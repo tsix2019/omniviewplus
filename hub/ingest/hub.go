@@ -25,18 +25,36 @@ const (
 	// limits, timestamps) uses the injected clock.
 	helloTimeout = 10 * time.Second
 	writeTimeout = 10 * time.Second
+	// inventoryWriteTimeout bounds how long the read loop waits for an
+	// inventory write, well under ovpv1.PingTimeout: pongs are only read
+	// while the read loop runs.
+	inventoryWriteTimeout = 5 * time.Second
 
 	maxAgeMS = 3_600_000 // reports older than one hour are dropped
 )
 
+// Options configures a Hub.
+//
+// The callbacks run on the goroutine that serves the device's connection,
+// which is also the one reading its frames: while a callback runs, nothing
+// else from that agent is read, not even the pong the ping loop waits for.
+// A callback must therefore return quickly (well under ovpv1.PingTimeout;
+// hand slow work to another goroutine) and must not call Hub.Close, which
+// waits for these goroutines to finish.
 type Options struct {
 	Store          *store.Store
 	Clock          clock.Clock
 	ReportInterval time.Duration
 	HubVersion     string
-	OnReport       func(deviceID int64, tsMS int64, samples []*ovpv1.Sample)
-	OnProbe        func(deviceID int64, r *ovpv1.ProbeResult)
-	OnStatus       func(deviceID int64, online bool)
+	// OnReport is called for every accepted Report with the hub time the
+	// samples were stored at. See the callback rules above.
+	OnReport func(deviceID int64, tsMS int64, samples []*ovpv1.Sample)
+	// OnProbe is called for every accepted probe result, with CheckedAtMs
+	// already converted to hub time. See the callback rules above.
+	OnProbe func(deviceID int64, r *ovpv1.ProbeResult)
+	// OnStatus is called when a device comes online or goes offline. Calls
+	// are serialized across devices. See the callback rules above.
+	OnStatus func(deviceID int64, online bool)
 }
 
 // Hub accepts agent connections and keeps the registry of live sessions.
@@ -53,7 +71,8 @@ type Hub struct {
 	onUpgrade func(deviceID int64, r *ovpv1.UpgradeResult)
 	handlers  sync.WaitGroup // ServeHTTP calls admitted before Close
 
-	frameDone func() // test hook: called after each agent frame was handled
+	frameDone  func()        // test hook: called after each agent frame was handled
+	invTimeout time.Duration // inventoryWriteTimeout; tests shorten it
 }
 
 func New(o Options) *Hub {
@@ -64,7 +83,7 @@ func New(o Options) *Hub {
 		o.ReportInterval = 30 * time.Second
 	}
 	return &Hub{
-		o: o, log: slog.Default(), lim: defaultLimits(),
+		o: o, log: slog.Default(), lim: defaultLimits(), invTimeout: inventoryWriteTimeout,
 		sessions: make(map[int64]*session), conns: make(map[*websocket.Conn]struct{}),
 	}
 }
@@ -459,7 +478,10 @@ func (h *Hub) Disconnect(deviceID int64, code int) {
 	}
 }
 
-// OnUpgradeResult registers the callback for UpgradeResult frames.
+// OnUpgradeResult registers the callback for UpgradeResult frames. Version
+// and Error are cleaned before the call. The callback follows the same rules
+// as the Options callbacks: it runs on the connection's read goroutine, must
+// return quickly (well under ovpv1.PingTimeout) and must not call Close.
 func (h *Hub) OnUpgradeResult(fn func(deviceID int64, r *ovpv1.UpgradeResult)) {
 	h.mu.Lock()
 	h.onUpgrade = fn

@@ -1,7 +1,12 @@
 package ingest
 
 import (
+	"context"
+	"errors"
 	"time"
+
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 
 	"github.com/tsix2019/omniviewplus/hub/store"
 	ovpv1 "github.com/tsix2019/omniviewplus/proto/ovp/v1"
@@ -58,8 +63,39 @@ func (s *session) handle(now time.Time, m *ovpv1.AgentMessage) (code int, reason
 	return 0, ""
 }
 
+// saveInventory stores an inventory document, waiting at most invTimeout.
+// On timeout the frame is dropped; the agent sends its inventory again later.
 func (s *session) saveInventory(kind string, doc []byte) {
-	if err := s.hub.o.Store.SaveInventory(s.ctx, s.deviceID, kind, doc); err != nil {
+	ctx, cancel := context.WithTimeout(s.ctx, s.hub.invTimeout)
+	defer cancel()
+	// Once the store has queued a write it waits for the writer goroutine
+	// regardless of ctx, and the writer may be busy for minutes with a
+	// VACUUM INTO. So wait here instead. An abandoned write finds ctx done
+	// when the writer reaches it and is not applied.
+	res := make(chan error, 1)
+	go func() { res <- s.hub.o.Store.SaveInventory(ctx, s.deviceID, kind, doc) }()
+	var err error
+	select {
+	case err = <-res:
+	case <-ctx.Done():
+		select {
+		case err = <-res: // finished at the same moment
+		default:
+			err = ctx.Err()
+		}
+	}
+
+	var se *sqlite.Error
+	switch {
+	case err == nil:
+	case errors.Is(err, context.DeadlineExceeded):
+		s.hub.log.Warn("ingest: inventory write timed out, frame dropped", "device", s.deviceID, "kind", kind)
+	case errors.Is(err, context.Canceled),
+		errors.As(err, &se) && se.Code() == sqlite3.SQLITE_CONSTRAINT_FOREIGNKEY:
+		// The connection is closing, or the device was deleted while this
+		// frame was in flight.
+		s.hub.log.Debug("ingest: cannot save inventory", "device", s.deviceID, "kind", kind, "err", err)
+	default:
 		s.hub.log.Error("ingest: cannot save inventory", "device", s.deviceID, "kind", kind, "err", err)
 	}
 }

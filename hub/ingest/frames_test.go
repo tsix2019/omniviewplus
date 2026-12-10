@@ -2,7 +2,11 @@ package ingest
 
 import (
 	"context"
+	"database/sql"
+	"log/slog"
+	"math"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -242,9 +246,185 @@ func TestOversizedHardwareIsRejected(t *testing.T) {
 
 	big := `{"x":"` + strings.Repeat("a", validate.MaxHardwareBytes) + `"}`
 	send(t, c, &ovpv1.AgentMessage{Body: &ovpv1.AgentMessage_Hardware{Hardware: &ovpv1.Hardware{Json: []byte(big)}}})
-	e.waitFrames(t, 1)
+	send(t, c, &ovpv1.AgentMessage{Body: &ovpv1.AgentMessage_Hardware{Hardware: &ovpv1.Hardware{Json: []byte(`"Intel N100"`)}}})
+	e.waitFrames(t, 2)
 	if n := e.count(t, `SELECT COUNT(*) FROM device_inventory`); n != 0 {
-		t.Fatalf("device_inventory = %d rows; inventory above the size limit must be rejected", n)
+		t.Fatalf("device_inventory = %d rows; inventory above the size limit or not a JSON object must be rejected", n)
+	}
+
+	// Both rejected frames used a token; wait for one to come back.
+	e.clk.Advance(30 * time.Second)
+	send(t, c, &ovpv1.AgentMessage{Body: &ovpv1.AgentMessage_Hardware{Hardware: &ovpv1.Hardware{
+		Json: []byte(`{"cpu":{"model":"Intel N100"}}`)}}})
+	e.waitFrames(t, 1)
+	if s := e.text(t, `SELECT json FROM device_inventory WHERE kind = 'hardware'`); !strings.Contains(s, "Intel N100") {
+		t.Fatalf("hardware inventory = %q; a valid frame after rejected ones must be saved", s)
+	}
+}
+
+func netInfoMsg(doc string) *ovpv1.AgentMessage {
+	return &ovpv1.AgentMessage{Body: &ovpv1.AgentMessage_NetInfo{NetInfo: &ovpv1.NetInfo{Json: []byte(doc)}}}
+}
+
+func TestInvalidNetInfoIsRejected(t *testing.T) {
+	e := newEnv(t)
+	_, tok := e.addDevice(t, "web-1")
+	c, _, _ := e.connect(t, bearer(tok), helloMsg())
+
+	send(t, c, netInfoMsg(`{"x":"`+strings.Repeat("a", validate.MaxNetInfoBytes)+`"}`))
+	send(t, c, netInfoMsg(`["192.168.1.10"]`))
+	send(t, c, netInfoMsg(`{"private_ips":`))
+	e.waitFrames(t, 3)
+	if n := e.count(t, `SELECT COUNT(*) FROM device_inventory`); n != 0 {
+		t.Fatalf("device_inventory = %d rows; oversized, non-object and malformed netinfo must be rejected", n)
+	}
+
+	send(t, c, netInfoMsg(`{"private_ips":["10.0.0.1"]}`))
+	e.waitFrames(t, 1)
+	if s := e.text(t, `SELECT json FROM device_inventory WHERE kind = 'netinfo'`); !strings.Contains(s, "10.0.0.1") {
+		t.Fatalf("netinfo inventory = %q", s)
+	}
+}
+
+func TestReportKeepsValidSamples(t *testing.T) {
+	e := newEnv(t)
+	id, tok := e.addDevice(t, "web-1")
+	c, _, _ := e.connect(t, bearer(tok), helloMsg())
+
+	send(t, c, reportMsg(0,
+		sample("cpu.usage", "", 10),
+		sample("Bad Metric!", "", 1),
+		sample("mem.used", "", math.NaN()),
+		sample("mem.total", "", math.Inf(1)),
+		sample("disk.usage", "/", 50),
+	))
+	e.waitFrames(t, 1)
+	ev := e.waitReport(t)
+	if len(ev.samples) != 2 || ev.samples[0].GetMetric() != "cpu.usage" || ev.samples[1].GetMetric() != "disk.usage" {
+		t.Fatalf("OnReport samples = %+v, want the two valid ones", ev.samples)
+	}
+	e.flush(t)
+	if n := e.count(t, `SELECT COUNT(*) FROM samples_raw`); n != 2 {
+		t.Fatalf("samples_raw = %d rows, want 2", n)
+	}
+	if _, ok := e.st.LatestValue(id, "disk.usage", "/"); !ok {
+		t.Fatal("the valid sample after the invalid ones was not stored")
+	}
+}
+
+func TestUpgradeResultFloodIsNotRateLimited(t *testing.T) {
+	e := newEnv(t)
+	_, tok := e.addDevice(t, "web-1")
+	got := make(chan struct{}, 1024)
+	e.hub.OnUpgradeResult(func(int64, *ovpv1.UpgradeResult) { got <- struct{}{} })
+	c, _, _ := e.connect(t, bearer(tok), helloMsg())
+
+	// Longer than the rate limiter's grace period, at a rate no limited
+	// frame kind allows.
+	for sec := 0; sec <= 31; sec++ {
+		for i := 0; i < 10; i++ {
+			send(t, c, &ovpv1.AgentMessage{Body: &ovpv1.AgentMessage_UpgradeResult{UpgradeResult: &ovpv1.UpgradeResult{Version: "0.2.0", Ok: true}}})
+		}
+		e.waitFrames(t, 10)
+		e.clk.Advance(time.Second)
+	}
+	if n := len(got); n != 320 {
+		t.Fatalf("OnUpgradeResult fired %d times, want 320", n)
+	}
+	send(t, c, reportMsg(0, sample("cpu.usage", "", 1)))
+	e.waitFrames(t, 1)
+	e.waitReport(t) // the connection is still open
+}
+
+// logRecorder keeps every log record for inspection.
+type logRecorder struct {
+	mu   sync.Mutex
+	recs []slog.Record
+}
+
+func (r *logRecorder) Enabled(context.Context, slog.Level) bool { return true }
+func (r *logRecorder) WithAttrs([]slog.Attr) slog.Handler       { return r }
+func (r *logRecorder) WithGroup(string) slog.Handler            { return r }
+func (r *logRecorder) Handle(_ context.Context, rec slog.Record) error {
+	r.mu.Lock()
+	r.recs = append(r.recs, rec.Clone())
+	r.mu.Unlock()
+	return nil
+}
+
+// levels returns the levels of the records whose message starts with msg.
+func (r *logRecorder) levels(msg string) []slog.Level {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []slog.Level
+	for _, rec := range r.recs {
+		if strings.HasPrefix(rec.Message, msg) {
+			out = append(out, rec.Level)
+		}
+	}
+	return out
+}
+
+func TestInventoryWriteIsBounded(t *testing.T) {
+	e := newEnv(t)
+	logs := &logRecorder{}
+	e.hub.log = slog.New(logs)
+	e.hub.invTimeout = 50 * time.Millisecond
+	_, tok := e.addDevice(t, "web-1")
+	c, _, _ := e.connect(t, bearer(tok), helloMsg())
+
+	// Occupy the store's writer goroutine, as a long VACUUM INTO would.
+	started, release := make(chan struct{}), make(chan struct{})
+	writerDone := make(chan error, 1)
+	go func() {
+		writerDone <- e.st.Write(context.Background(), func(*sql.Tx) error {
+			close(started)
+			<-release
+			return nil
+		})
+	}()
+	released := false
+	unblock := func() {
+		if !released {
+			released = true
+			close(release)
+			<-writerDone
+		}
+	}
+	defer unblock()
+	<-started
+
+	send(t, c, &ovpv1.AgentMessage{Body: &ovpv1.AgentMessage_Hardware{Hardware: &ovpv1.Hardware{
+		Json: []byte(`{"cpu":{"model":"stuck"}}`)}}})
+	send(t, c, reportMsg(0, sample("cpu.usage", "", 1)))
+	e.waitFrames(t, 2)
+	e.waitReport(t) // the read loop moved on while the writer was busy
+	if lv := logs.levels("ingest: inventory write timed out"); len(lv) != 1 || lv[0] != slog.LevelWarn {
+		t.Fatalf("timeout log levels = %v, want one Warn", lv)
+	}
+
+	unblock()
+	e.flush(t) // queued behind the abandoned write, so that one is done too
+	if n := e.count(t, `SELECT COUNT(*) FROM device_inventory`); n != 0 {
+		t.Fatalf("device_inventory = %d rows; a timed-out inventory frame must be dropped", n)
+	}
+}
+
+func TestInventoryForDeletedDeviceIsLoggedAtDebug(t *testing.T) {
+	e := newEnv(t)
+	logs := &logRecorder{}
+	e.hub.log = slog.New(logs)
+	id, tok := e.addDevice(t, "web-1")
+	c, _, _ := e.connect(t, bearer(tok), helloMsg())
+
+	// The device is deleted while its connection is still open (the hub
+	// disconnects it right after, but frames may already be in flight).
+	e.exec(t, `DELETE FROM devices WHERE id = ?`, id)
+	send(t, c, &ovpv1.AgentMessage{Body: &ovpv1.AgentMessage_Hardware{Hardware: &ovpv1.Hardware{
+		Json: []byte(`{"cpu":{"model":"gone"}}`)}}})
+	e.waitFrames(t, 1)
+	if lv := logs.levels("ingest: cannot save inventory"); len(lv) != 1 || lv[0] != slog.LevelDebug {
+		t.Fatalf("log levels = %v, want one Debug record", lv)
 	}
 }
 
