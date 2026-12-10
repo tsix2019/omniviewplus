@@ -92,6 +92,8 @@ func (s *Store) DeleteChannel(ctx context.Context, id int64) error {
 				return err
 			}
 			var ids []int64
+			// A rule with malformed channel_ids is skipped (left unchanged) so that one
+			// corrupt rule cannot block deleting a channel.
 			if err := json.Unmarshal([]byte(raw), &ids); err != nil {
 				continue
 			}
@@ -145,7 +147,7 @@ func (s *Store) ListChannels(ctx context.Context) ([]Channel, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []Channel
+	out := []Channel{}
 	for rows.Next() {
 		c, err := scanChannel(rows)
 		if err != nil {

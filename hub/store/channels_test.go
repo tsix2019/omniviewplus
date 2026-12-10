@@ -116,3 +116,108 @@ func TestInsertSystemAudit(t *testing.T) {
 		t.Fatalf("unexpected row: %d %v %q %q %q %q %q", at, userID, username, ip, action, target, detail)
 	}
 }
+
+func TestListChannelsEmptyNonNil(t *testing.T) {
+	st := p5Store(t)
+	list, err := st.ListChannels(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if list == nil || len(list) != 0 {
+		t.Fatalf("want non-nil empty slice, got %#v", list)
+	}
+}
+
+func seedRules(t *testing.T, st *Store, values string) {
+	t.Helper()
+	ctx := context.Background()
+	err := st.Write(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `INSERT INTO alert_rules(name,scope_type,kind,channel_ids,created_at) VALUES `+values)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("seed rules: %v", err)
+	}
+}
+
+func ruleChannelIDs(t *testing.T, st *Store, name string) string {
+	t.Helper()
+	var ids string
+	if err := st.Reader().QueryRowContext(context.Background(), `SELECT channel_ids FROM alert_rules WHERE name=?`, name).Scan(&ids); err != nil {
+		t.Fatal(err)
+	}
+	return ids
+}
+
+func TestDeleteChannelMalformedRuleLeftUnchanged(t *testing.T) {
+	st := p5Store(t)
+	ctx := context.Background()
+	id, _ := st.CreateChannel(ctx, &Channel{Name: "a", Type: "wecom", ConfigEnc: []byte{1}, Enabled: true, MinSeverity: "info", CreatedAt: 1})
+	seedRules(t, st, `('bad','global','offline','not json',1), ('ok','global','probe','[1]',1)`)
+	if err := st.DeleteChannel(ctx, id); err != nil {
+		t.Fatalf("delete must succeed despite malformed rule: %v", err)
+	}
+	if got := ruleChannelIDs(t, st, "bad"); got != "not json" {
+		t.Errorf("malformed rule changed: %q", got)
+	}
+	if got := ruleChannelIDs(t, st, "ok"); got != "[]" {
+		t.Errorf("ok rule = %q, want []", got)
+	}
+}
+
+func TestDeleteChannelDoesNotMatchIDSubstrings(t *testing.T) {
+	st := p5Store(t)
+	ctx := context.Background()
+	var first int64
+	for i := 1; i <= 12; i++ {
+		id, err := st.CreateChannel(ctx, &Channel{Name: string(rune('a' + i)), Type: "wecom", ConfigEnc: []byte{1}, Enabled: true, MinSeverity: "info", CreatedAt: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 1 {
+			first = id
+		}
+	}
+	seedRules(t, st, `('r','global','offline','[1,12]',1)`)
+	if err := st.DeleteChannel(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	if got := ruleChannelIDs(t, st, "r"); got != "[12]" {
+		t.Errorf("channel_ids = %q, want [12]", got)
+	}
+}
+
+func TestUpdateChannelKeepsTypeAndCreatedAt(t *testing.T) {
+	st := p5Store(t)
+	ctx := context.Background()
+	id, _ := st.CreateChannel(ctx, &Channel{Name: "a", Type: "feishu", ConfigEnc: []byte{1}, Enabled: true, MinSeverity: "info", CreatedAt: 1000})
+	err := st.UpdateChannel(ctx, &Channel{ID: id, Name: "b", Type: "bark", ConfigEnc: []byte{2}, Enabled: false, MinSeverity: "critical", CreatedAt: 9999})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.GetChannel(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Type != "feishu" || got.CreatedAt != 1000 || got.Name != "b" || got.Enabled || got.MinSeverity != "critical" || !bytes.Equal(got.ConfigEnc, []byte{2}) {
+		t.Fatalf("unexpected row: %+v", got)
+	}
+}
+
+func TestUpdateChannelFailedRenameLeavesRowUnchanged(t *testing.T) {
+	st := p5Store(t)
+	ctx := context.Background()
+	id, _ := st.CreateChannel(ctx, &Channel{Name: "a", Type: "feishu", ConfigEnc: []byte{1}, Enabled: true, MinSeverity: "info", CreatedAt: 1000})
+	_, _ = st.CreateChannel(ctx, &Channel{Name: "taken", Type: "bark", ConfigEnc: []byte{3}, Enabled: true, MinSeverity: "info", CreatedAt: 1001})
+	err := st.UpdateChannel(ctx, &Channel{ID: id, Name: "taken", ConfigEnc: []byte{9}, Enabled: false, MinSeverity: "critical"})
+	if !errors.Is(err, ErrChannelNameTaken) {
+		t.Fatalf("got %v", err)
+	}
+	got, err := st.GetChannel(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Name != "a" || !bytes.Equal(got.ConfigEnc, []byte{1}) || !got.Enabled || got.MinSeverity != "info" || got.Type != "feishu" || got.CreatedAt != 1000 {
+		t.Fatalf("row changed: %+v", got)
+	}
+}
