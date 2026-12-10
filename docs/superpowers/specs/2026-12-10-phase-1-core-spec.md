@@ -412,6 +412,8 @@ SHA-256(`machine-id` + 主网卡 MAC) 的十六进制。`machine-id` 来源：Li
 
 `ovp-agent install` 负责把自身复制到上述位置并设置属主与权限；`install.sh`、`install.ps1` 只负责下载、校验并调用它。服务端二进制同理安装在 `/opt/ovp-hub/`。
 
+安全约束（实现时确定）：程序目录归服务账户所有，意味着服务账户可以改写日后被 root 运行的程序（例如 `sudo ovp-agent uninstall`）。因此：`install.sh` 必须把下载放在 root 所有的临时目录，替换 `/usr/local/bin/ovp-agent` 与 `/opt/ovp-agent/ovp-agent` 只用改名，绝不顺着符号链接写入；以 root 身份运行 `install`/`uninstall` 时若可执行文件或其目录不归 root 所有，程序打印警告并建议改用新下载的副本。是否改为「程序归 root、升级经特权助手」留待维护者决定。
+
 ### 7.8 自升级
 
 1. 收到 `Upgrade`（或本机 `update` 命令）且 `install_type=binary`、`update_check=true` 时执行；否则回 `UpgradeResult{ok:false, error:"managed install"}`。
