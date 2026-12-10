@@ -1,0 +1,182 @@
+package store
+
+import (
+	"context"
+	"strings"
+)
+
+type Point struct {
+	TS       int64
+	Avg, Max float64
+}
+
+type SeriesData struct {
+	DeviceID      int64
+	Metric, Label string
+	Points        []Point
+}
+
+const (
+	minuteMS = 60_000
+	hourMS   = 3_600_000
+
+	rawRangeMS  = 2 * hourMS  // ranges up to this read samples_raw
+	m1RangeMS   = 48 * hourMS // ranges up to this read samples_1m
+	m1MaxPoints = 1440
+	h1MaxPoints = 1000
+)
+
+func placeholders(n int) string {
+	return strings.TrimSuffix(strings.Repeat("?,", n), ",")
+}
+
+// QueryRange returns the history of every series matching the devices,
+// metrics and (optional) label, reading the table that fits the range.
+func (s *Store) QueryRange(ctx context.Context, deviceIDs []int64, metrics []string, label *string, fromMS, toMS int64) ([]SeriesData, error) {
+	if len(deviceIDs) == 0 || len(metrics) == 0 || toMS < fromMS {
+		return nil, nil
+	}
+	args := make([]any, 0, len(deviceIDs)+len(metrics)+1)
+	for _, id := range deviceIDs {
+		args = append(args, id)
+	}
+	for _, m := range metrics {
+		args = append(args, m)
+	}
+	q := `SELECT id, device_id, metric, label FROM series WHERE device_id IN (` + placeholders(len(deviceIDs)) +
+		`) AND metric IN (` + placeholders(len(metrics)) + `)`
+	if label != nil {
+		q += ` AND label = ?`
+		args = append(args, *label)
+	}
+	q += ` ORDER BY device_id, metric, label`
+
+	rows, err := s.r.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	var ids []int64
+	var out []SeriesData
+	for rows.Next() {
+		var id int64
+		var sd SeriesData
+		if err := rows.Scan(&id, &sd.DeviceID, &sd.Metric, &sd.Label); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		ids = append(ids, id)
+		out = append(out, sd)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	span := toMS - fromMS
+	for i, id := range ids {
+		var pts []Point
+		switch {
+		case span <= rawRangeMS:
+			pts, err = s.rawPoints(ctx, id, fromMS, toMS)
+		case span <= m1RangeMS:
+			pts, err = s.aggPoints(ctx, "samples_1m", id, fromMS, toMS, minuteMS, m1MaxPoints)
+		default:
+			pts, err = s.aggPoints(ctx, "samples_1h", id, fromMS, toMS, hourMS, h1MaxPoints)
+		}
+		if err != nil {
+			return nil, err
+		}
+		out[i].Points = pts
+	}
+	return out, nil
+}
+
+func (s *Store) rawPoints(ctx context.Context, seriesID, fromMS, toMS int64) ([]Point, error) {
+	rows, err := s.r.QueryContext(ctx,
+		`SELECT ts, value FROM samples_raw WHERE series_id = ? AND ts >= ? AND ts <= ? ORDER BY ts`, seriesID, fromMS, toMS)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Point{}
+	for rows.Next() {
+		var p Point
+		if err := rows.Scan(&p.TS, &p.Avg); err != nil {
+			return nil, err
+		}
+		p.Max = p.Avg
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+type aggRow struct {
+	ts       int64
+	avg, max float64
+	n        int64
+}
+
+// aggPoints reads one of the downsampled tables. table is a constant chosen
+// by QueryRange, never user input.
+func (s *Store) aggPoints(ctx context.Context, table string, seriesID, fromMS, toMS, stepMS int64, maxPoints int) ([]Point, error) {
+	lower := fromMS - fromMS%stepMS
+	rows, err := s.r.QueryContext(ctx,
+		`SELECT ts, avg, max, n FROM `+table+` WHERE series_id = ? AND ts >= ? AND ts <= ? ORDER BY ts`, seriesID, lower, toMS)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var raw []aggRow
+	for rows.Next() {
+		var r aggRow
+		if err := rows.Scan(&r.ts, &r.avg, &r.max, &r.n); err != nil {
+			return nil, err
+		}
+		raw = append(raw, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return rebucket(raw, stepMS, maxPoints), nil
+}
+
+// rebucket merges neighbouring buckets until at most maxPoints remain. The
+// merged average is weighted by the sample count of each bucket.
+func rebucket(rows []aggRow, stepMS int64, maxPoints int) []Point {
+	out := make([]Point, 0, min(len(rows), maxPoints))
+	if len(rows) <= maxPoints {
+		for _, r := range rows {
+			out = append(out, Point{TS: r.ts, Avg: r.avg, Max: r.max})
+		}
+		return out
+	}
+	first := rows[0].ts
+	steps := (rows[len(rows)-1].ts-first)/stepMS + 1
+	k := (steps + int64(maxPoints) - 1) / int64(maxPoints)
+	width := k * stepMS
+
+	cur := int64(-1)
+	var sum, mx float64
+	var n int64
+	emit := func() {
+		if n > 0 {
+			out = append(out, Point{TS: first + cur*width, Avg: sum / float64(n), Max: mx})
+		}
+	}
+	for _, r := range rows {
+		idx := (r.ts - first) / width
+		if idx != cur {
+			emit()
+			cur, sum, n, mx = idx, 0, 0, r.max
+		}
+		sum += r.avg * float64(r.n)
+		n += r.n
+		if r.max > mx {
+			mx = r.max
+		}
+	}
+	emit()
+	return out
+}
