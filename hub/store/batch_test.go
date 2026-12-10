@@ -280,3 +280,157 @@ func TestTakeRawDirtyMin(t *testing.T) {
 		t.Fatal("the mark must reset after it is taken")
 	}
 }
+
+func TestReusedSeriesIDIsNotUpdated(t *testing.T) {
+	st, _ := openTest(t)
+	ctx := context.Background()
+	a := mustDevice(t, st, "a")
+	b := mustDevice(t, st, "b")
+	st.AppendSamples([]SamplePoint{{a, "cpu.usage", "", t0, 1}})
+	if err := st.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	old := queryInt(t, st, `SELECT id FROM series WHERE device_id = ?`, a)
+	// The series is deleted behind the cache's back (ForgetDevice is not
+	// called) and its id is handed to a series of another device.
+	mustExec(t, st, `DELETE FROM samples_raw WHERE series_id = ?`, old)
+	mustExec(t, st, `DELETE FROM series WHERE id = ?`, old)
+	mustExec(t, st, `INSERT INTO series(id, device_id, metric, label, last_ts, last_value) VALUES(?, ?, 'mem.usage', '', ?, 33)`, old, b, t0+500)
+	mustExec(t, st, `INSERT INTO samples_raw(series_id, ts, value) VALUES(?, ?, 33)`, old, t0+500)
+
+	st.AppendSamples([]SamplePoint{{a, "cpu.usage", "", t0 + 1000, 7}})
+	if err := st.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var ts int64
+	var v float64
+	if err := st.Reader().QueryRow(`SELECT last_ts, last_value FROM series WHERE id = ?`, old).Scan(&ts, &v); err != nil {
+		t.Fatal(err)
+	}
+	if ts != t0+500 || v != 33 {
+		t.Fatalf("the series that reused the id was changed: last_ts = %d, last_value = %v", ts, v)
+	}
+	if n := queryInt(t, st, `SELECT COUNT(*) FROM samples_raw WHERE series_id = ?`, old); n != 1 {
+		t.Fatalf("samples_raw rows of the reused id = %d, want 1", n)
+	}
+	if n := queryInt(t, st, `SELECT ts FROM samples_raw WHERE series_id = ?`, old); n != t0+500 {
+		t.Fatalf("samples_raw row of the reused id has ts %d", n)
+	}
+	id := queryInt(t, st, `SELECT id FROM series WHERE device_id = ? AND metric = 'cpu.usage'`, a)
+	if id == old {
+		t.Fatal("the old key was not given a new series")
+	}
+	if n := queryInt(t, st, `SELECT COUNT(*) FROM samples_raw WHERE series_id = ?`, id); n != 1 {
+		t.Fatalf("samples_raw rows of the new series = %d, want 1", n)
+	}
+	if got, ok := st.LatestValue(a, "cpu.usage", ""); !ok || got != (Latest{"cpu.usage", "", t0 + 1000, 7}) {
+		t.Fatalf("LatestValue = %+v, %v", got, ok)
+	}
+}
+
+func TestForgetDeviceReloadsExistingSeries(t *testing.T) {
+	st, _ := openTest(t)
+	ctx := context.Background()
+	dev := mustDevice(t, st, "a")
+	st.AppendSamples([]SamplePoint{
+		{dev, "cpu.usage", "", t0 + 60000, 80},
+		{dev, "mem.usage", "", t0, 40},
+		{dev, "disk.usage", "/", t0, 55},
+	})
+	if err := st.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	st.ForgetDevice(dev)
+	// One existing series (with an older, backfilled point) and one new one.
+	st.AppendSamples([]SamplePoint{{dev, "cpu.usage", "", t0, 5}, {dev, "net.rx_bps", "", t0, 1000}})
+	if err := st.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	st.b.cmu.RLock()
+	n := len(st.b.cache[dev])
+	st.b.cmu.RUnlock()
+	if n != 4 {
+		t.Fatalf("cached series = %d, want 4 (all of them count against the cap)", n)
+	}
+	if got, ok := st.LatestValue(dev, "mem.usage", ""); !ok || got != (Latest{"mem.usage", "", t0, 40}) {
+		t.Fatalf("untouched series: LatestValue = %+v, %v", got, ok)
+	}
+	if got, ok := st.LatestValue(dev, "cpu.usage", ""); !ok || got != (Latest{"cpu.usage", "", t0 + 60000, 80}) {
+		t.Fatalf("existing series regressed: LatestValue = %+v, %v", got, ok)
+	}
+	if got, ok := st.LatestValue(dev, "net.rx_bps", ""); !ok || got != (Latest{"net.rx_bps", "", t0, 1000}) {
+		t.Fatalf("new series: LatestValue = %+v, %v", got, ok)
+	}
+}
+
+func TestSeriesLimitCountsExistingSeriesAfterForget(t *testing.T) {
+	st, _ := openTest(t)
+	ctx := context.Background()
+	dev := mustDevice(t, st, "a")
+	pts := make([]SamplePoint, maxSeriesPerDevice)
+	for i := range pts {
+		pts[i] = SamplePoint{dev, "disk.usage", fmt.Sprintf("/mnt/%d", i), t0, 1}
+	}
+	st.AppendSamples(pts)
+	if err := st.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	st.ForgetDevice(dev)
+	st.AppendSamples([]SamplePoint{{dev, "disk.usage", "/mnt/0", t0 + 1000, 2}, {dev, "disk.usage", "/one-more", t0, 1}})
+	if err := st.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := queryInt(t, st, `SELECT COUNT(*) FROM series`); n != maxSeriesPerDevice {
+		t.Fatalf("series = %d, want %d", n, maxSeriesPerDevice)
+	}
+	if n := queryInt(t, st, `SELECT COUNT(*) FROM samples_raw`); n != maxSeriesPerDevice+1 {
+		t.Fatalf("samples_raw = %d, want %d", n, maxSeriesPerDevice+1)
+	}
+	if got, ok := st.LatestValue(dev, "disk.usage", "/mnt/0"); !ok || got.TS != t0+1000 || got.Value != 2 {
+		t.Fatalf("LatestValue = %+v, %v", got, ok)
+	}
+}
+
+func TestFailedCommitLeavesCacheAndDirtyMarkUnchanged(t *testing.T) {
+	st, _ := openTest(t)
+	ctx := context.Background()
+	dev := mustDevice(t, st, "a")
+	st.AppendSamples([]SamplePoint{{dev, "cpu.usage", "", t0, 10}})
+	if err := st.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	st.TakeRawDirtyMin() // reset the mark
+	mustExec(t, st, `CREATE TRIGGER fail_raw BEFORE INSERT ON samples_raw BEGIN SELECT RAISE(ABORT, 'injected failure'); END`)
+
+	st.AppendSamples([]SamplePoint{{dev, "cpu.usage", "", t0 + 1000, 20}, {dev, "mem.usage", "", t0 + 1000, 30}})
+	if err := st.Flush(ctx); err == nil {
+		t.Fatal("Flush succeeded although the commit was made to fail")
+	}
+	if got, ok := st.LatestValue(dev, "cpu.usage", ""); !ok || got != (Latest{"cpu.usage", "", t0, 10}) {
+		t.Fatalf("cache changed by a failed commit: LatestValue = %+v, %v", got, ok)
+	}
+	if got, ok := st.LatestValue(dev, "mem.usage", ""); ok {
+		t.Fatalf("series of a failed commit was cached: %+v", got)
+	}
+	if ts, ok := st.TakeRawDirtyMin(); ok {
+		t.Fatalf("dirty mark set by a failed commit: %d", ts)
+	}
+	if n := queryInt(t, st, `SELECT COUNT(*) FROM series`); n != 1 {
+		t.Fatalf("series = %d after rollback, want 1", n)
+	}
+	if n := queryInt(t, st, `SELECT last_ts FROM series`); n != t0 {
+		t.Fatalf("series.last_ts = %d after rollback, want %d", n, t0)
+	}
+
+	// The failed batch was dropped, not kept for a retry.
+	mustExec(t, st, `DROP TRIGGER fail_raw`)
+	if err := st.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := queryInt(t, st, `SELECT COUNT(*) FROM samples_raw`); n != 1 {
+		t.Fatalf("samples_raw = %d, want 1", n)
+	}
+	if _, ok := st.TakeRawDirtyMin(); ok {
+		t.Fatal("dirty mark set without a committed sample")
+	}
+}

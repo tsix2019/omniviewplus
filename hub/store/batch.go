@@ -197,17 +197,30 @@ func (s *Store) LatestByDevice(ctx context.Context, deviceID int64) ([]Latest, e
 	return out, rows.Err()
 }
 
+type devKey struct {
+	dev int64
+	key seriesKey
+}
+
+// seriesBatch is what one commit does to one series.
+type seriesBatch struct {
+	id    int64 // 0 = not resolved yet
+	ts    int64 // newest timestamp in this batch
+	value float64
+	skip  bool
+}
+
 type cacheUpdate struct {
-	dev   int64
-	key   seriesKey
+	devKey
 	id    int64
-	ts    int64
+	ts    int64 // the series row's last_ts and last_value after the update
 	value float64
 }
 
 type commitResult struct {
+	loaded    map[int64]map[seriesKey]*seriesEntry // devices whose series were read from the database
 	updates   []cacheUpdate
-	evict     []cacheUpdate // only dev and key are set
+	evict     []devKey
 	minTS     int64
 	overLimit int
 }
@@ -280,88 +293,95 @@ func (s *Store) commitSamples(tx *sql.Tx, pts []SamplePoint, res *commitResult) 
 	if len(pts) == 0 {
 		return nil
 	}
-	type devKey struct {
-		dev int64
-		key seriesKey
-	}
-	type agg struct {
-		id    int64 // 0 = series not created yet
-		ts    int64 // newest timestamp in this batch
-		value float64
-		skip  bool
-	}
-	aggs := make(map[devKey]*agg)
+	aggs := make(map[devKey]*seriesBatch)
 	var order []devKey
+	known := make(map[int64]map[seriesKey]*seriesEntry)
 	added := make(map[int64]int)
 
 	// Pass 1: resolve each distinct series and find its newest point.
-	s.b.cmu.RLock()
 	for i := range pts {
 		p := &pts[i]
 		k := devKey{p.DeviceID, seriesKey{p.Metric, p.Label}}
-		a := aggs[k]
-		if a != nil {
+		if a := aggs[k]; a != nil {
 			if p.TS >= a.ts {
 				a.ts, a.value = p.TS, p.Value
 			}
 			continue
 		}
-		a = &agg{ts: p.TS, value: p.Value}
-		if e := s.b.cache[p.DeviceID][k.key]; e != nil {
+		m, ok := known[k.dev]
+		if !ok {
+			var err error
+			if m, err = s.knownSeries(tx, k.dev, res); err != nil {
+				return err
+			}
+			known[k.dev] = m
+		}
+		a := &seriesBatch{ts: p.TS, value: p.Value}
+		if e := m[k.key]; e != nil {
 			a.id = e.id
-		} else if len(s.b.cache[p.DeviceID])+added[p.DeviceID] >= maxSeriesPerDevice {
+		} else if len(m)+added[k.dev] >= maxSeriesPerDevice {
 			a.skip = true
 			res.overLimit++
 		} else {
-			added[p.DeviceID]++
+			added[k.dev]++
 		}
 		aggs[k] = a
 		order = append(order, k)
 	}
-	s.b.cmu.RUnlock()
 
 	// Pass 2: create missing series and move last_ts/last_value forward.
+	// Series ids are reused (no AUTOINCREMENT), so the update matches the
+	// full key: a stale cached id then matches nothing instead of the series
+	// that now owns the id.
 	upd, err := tx.Prepare(`UPDATE series SET
 		last_value = CASE WHEN ?1 >= last_ts THEN ?2 ELSE last_value END,
-		last_ts = MAX(last_ts, ?1) WHERE id = ?3`)
+		last_ts = MAX(last_ts, ?1)
+		WHERE id = ?3 AND device_id = ?4 AND metric = ?5 AND label = ?6
+		RETURNING last_ts, last_value`)
 	if err != nil {
 		return err
 	}
 	defer upd.Close()
+	advance := func(k devKey, a *seriesBatch) (u cacheUpdate, ok bool, err error) {
+		u = cacheUpdate{devKey: k, id: a.id}
+		err = upd.QueryRow(a.ts, a.value, a.id, k.dev, k.key.metric, k.key.label).Scan(&u.ts, &u.value)
+		if errors.Is(err, sql.ErrNoRows) {
+			return u, false, nil
+		}
+		return u, err == nil, err
+	}
 	for _, k := range order {
 		a := aggs[k]
 		if a.skip {
 			continue
 		}
-		if a.id == 0 {
-			// The WHERE EXISTS guard keeps samples of deleted devices from
-			// failing the whole batch on the foreign key.
-			if _, err := tx.Exec(`INSERT INTO series(device_id, metric, label)
-				SELECT ?1, ?2, ?3 WHERE EXISTS (SELECT 1 FROM devices WHERE id = ?1)
-				ON CONFLICT(device_id, metric, label) DO NOTHING`, k.dev, k.key.metric, k.key.label); err != nil {
+		var u cacheUpdate
+		ok := false
+		if a.id != 0 {
+			if u, ok, err = advance(k, a); err != nil {
 				return err
 			}
-			err := tx.QueryRow(`SELECT id FROM series WHERE device_id = ? AND metric = ? AND label = ?`,
-				k.dev, k.key.metric, k.key.label).Scan(&a.id)
-			if errors.Is(err, sql.ErrNoRows) {
+			if !ok {
+				// The cached series was deleted behind the cache's back.
+				res.evict = append(res.evict, k)
+			}
+		}
+		if !ok {
+			if a.id, err = resolveSeries(tx, k); err != nil {
+				return err
+			}
+			if a.id == 0 { // the device does not exist
 				a.skip = true
 				continue
 			}
-			if err != nil {
+			if u, ok, err = advance(k, a); err != nil {
 				return err
 			}
+			if !ok {
+				return errors.New("store: series vanished inside the batch transaction")
+			}
 		}
-		r, err := upd.Exec(a.ts, a.value, a.id)
-		if err != nil {
-			return err
-		}
-		if n, _ := r.RowsAffected(); n == 0 {
-			// The cached series id no longer exists (its device was deleted).
-			a.skip = true
-			res.evict = append(res.evict, cacheUpdate{dev: k.dev, key: k.key})
-			continue
-		}
-		res.updates = append(res.updates, cacheUpdate{dev: k.dev, key: k.key, id: a.id, ts: a.ts, value: a.value})
+		res.updates = append(res.updates, u)
 	}
 
 	// Pass 3: insert the points.
@@ -384,6 +404,63 @@ func (s *Store) commitSamples(tx *sql.Tx, pts []SamplePoint, res *commitResult) 
 		}
 	}
 	return nil
+}
+
+// knownSeries returns the cached series of a device. A device without a
+// cache entry (first seen, or dropped by ForgetDevice) gets all its existing
+// series loaded from the database, so the per-device cap counts them and an
+// existing series is not mistaken for a new one; the loaded entries reach
+// the shared cache only when the batch commits. Inner cache maps are only
+// changed on the writer goroutine, so the caller may read the returned map
+// without holding cmu.
+func (s *Store) knownSeries(tx *sql.Tx, dev int64, res *commitResult) (map[seriesKey]*seriesEntry, error) {
+	s.b.cmu.RLock()
+	m := s.b.cache[dev]
+	s.b.cmu.RUnlock()
+	if m != nil {
+		return m, nil
+	}
+	rows, err := tx.Query(`SELECT id, metric, label, last_ts, last_value FROM series WHERE device_id = ?`, dev)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	m = make(map[seriesKey]*seriesEntry)
+	for rows.Next() {
+		var k seriesKey
+		e := &seriesEntry{}
+		if err := rows.Scan(&e.id, &k.metric, &k.label, &e.ts, &e.value); err != nil {
+			return nil, err
+		}
+		m[k] = e
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if res.loaded == nil {
+		res.loaded = make(map[int64]map[seriesKey]*seriesEntry)
+	}
+	res.loaded[dev] = m
+	return m, nil
+}
+
+// resolveSeries returns the id of a series, creating it if needed, or 0 if
+// its device does not exist.
+func resolveSeries(tx *sql.Tx, k devKey) (int64, error) {
+	// The WHERE EXISTS guard keeps samples of deleted devices from failing
+	// the whole batch on the foreign key.
+	if _, err := tx.Exec(`INSERT INTO series(device_id, metric, label)
+		SELECT ?1, ?2, ?3 WHERE EXISTS (SELECT 1 FROM devices WHERE id = ?1)
+		ON CONFLICT(device_id, metric, label) DO NOTHING`, k.dev, k.key.metric, k.key.label); err != nil {
+		return 0, err
+	}
+	var id int64
+	err := tx.QueryRow(`SELECT id FROM series WHERE device_id = ? AND metric = ? AND label = ?`,
+		k.dev, k.key.metric, k.key.label).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return id, err
 }
 
 func commitProbes(tx *sql.Tx, rows []probeRow) error {
@@ -418,23 +495,33 @@ func commitProbes(tx *sql.Tx, rows []probeRow) error {
 func (s *Store) applyCommit(res commitResult) {
 	b := &s.b
 	b.cmu.Lock()
-	for _, u := range res.evict {
-		delete(b.cache[u.dev], u.key)
+	for dev, m := range res.loaded {
+		if b.cache[dev] == nil {
+			b.cache[dev] = m
+		}
+	}
+	for _, k := range res.evict {
+		delete(b.cache[k.dev], k.key)
 	}
 	for _, u := range res.updates {
+		// A device's map is only ever created complete (initBatch or
+		// knownSeries). If ForgetDevice dropped it during this commit, leave
+		// it absent so the next batch reloads the device from the database.
 		m := b.cache[u.dev]
 		if m == nil {
-			m = make(map[seriesKey]*seriesEntry)
-			b.cache[u.dev] = m
+			continue
 		}
 		e := m[u.key]
 		if e == nil {
 			e = &seriesEntry{}
 			m[u.key] = e
 		}
-		e.id = u.id
-		if u.ts >= e.ts {
-			e.ts, e.value = u.ts, u.value
+		// u carries the row's values after the update, which never move back.
+		e.id, e.ts, e.value = u.id, u.ts, u.value
+	}
+	for dev := range res.loaded {
+		if m, ok := b.cache[dev]; ok && len(m) == 0 {
+			delete(b.cache, dev) // e.g. samples of a device that does not exist
 		}
 	}
 	b.cmu.Unlock()
