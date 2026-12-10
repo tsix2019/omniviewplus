@@ -1,0 +1,203 @@
+package config
+
+import (
+	"errors"
+	"flag"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func env(m map[string]string) func(string) string {
+	return func(k string) string { return m[k] }
+}
+
+func writeFile(t *testing.T, content string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestLoadDefaults(t *testing.T) {
+	c, err := Load([]string{"--config", writeFile(t, "")}, env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Collectors != "all" || c.ProbeAllow != "local" || !c.UpdateCheck || c.LogLevel != "info" {
+		t.Errorf("unexpected defaults: %+v", c)
+	}
+	if c.StateDir != DefaultStateDir() {
+		t.Errorf("StateDir = %q, want %q", c.StateDir, DefaultStateDir())
+	}
+}
+
+func TestLoadPrecedence(t *testing.T) {
+	path := writeFile(t, "hub: https://file.example\nname: from-file\ncollectors: all,-net\nupdate_check: false\n")
+	c, err := Load(
+		[]string{"--config", path, "--hub", "https://flag.example/"},
+		env(map[string]string{"OVP_HUB": "https://env.example", "OVP_NAME": "from-env"}),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Hub != "https://flag.example" {
+		t.Errorf("Hub = %q, want flag value without trailing slash", c.Hub)
+	}
+	if c.Name != "from-env" {
+		t.Errorf("Name = %q, want env to beat file", c.Name)
+	}
+	if c.Collectors != "all,-net" {
+		t.Errorf("Collectors = %q, want file value", c.Collectors)
+	}
+	if c.UpdateCheck {
+		t.Error("UpdateCheck = true, want file value false")
+	}
+	if c.Path != path {
+		t.Errorf("Path = %q, want %q", c.Path, path)
+	}
+}
+
+func TestLoadUpdateCheck(t *testing.T) {
+	path := writeFile(t, "update_check: true\n")
+	c, err := Load([]string{"--config", path}, env(map[string]string{"OVP_UPDATE_CHECK": "false"}))
+	if err != nil || c.UpdateCheck {
+		t.Fatalf("env false should win over file: %v %+v", err, c)
+	}
+	c, err = Load([]string{"--config", path, "--update-check=true"}, env(map[string]string{"OVP_UPDATE_CHECK": "false"}))
+	if err != nil || !c.UpdateCheck {
+		t.Fatalf("flag true should win over env: %v %+v", err, c)
+	}
+}
+
+func TestLoadAllEnvKeys(t *testing.T) {
+	e := map[string]string{
+		"OVP_HUB": "https://h", "OVP_TOKEN": "t", "OVP_TOKEN_FILE": "tf", "OVP_ENROLL_TOKEN": "e",
+		"OVP_NAME": "n", "OVP_STATE_DIR": "sd", "OVP_COLLECTORS": "host", "OVP_PROBE_ALLOW": "any",
+		"OVP_CA_FILE": "ca", "OVP_PUBLIC_IP_URL": "https://ip", "OVP_GITHUB_MIRROR": "https://m",
+		"OVP_LOG_LEVEL": "debug",
+	}
+	c, err := Load([]string{"--config", writeFile(t, "")}, env(e))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Config{
+		Hub: "https://h", Token: "t", TokenFile: "tf", EnrollToken: "e", Name: "n", StateDir: "sd",
+		Collectors: "host", ProbeAllow: "any", CAFile: "ca", PublicIPURL: "https://ip",
+		UpdateCheck: true, GitHubMirror: "https://m", LogLevel: "debug", Path: c.Path,
+	}
+	if *c != want {
+		t.Errorf("got %+v\nwant %+v", *c, want)
+	}
+}
+
+func TestLoadErrors(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "nope.yaml")
+	cases := map[string]struct {
+		args []string
+		env  map[string]string
+	}{
+		"explicit file missing": {args: []string{"--config", missing}},
+		"unknown file key":      {args: []string{"--config", writeFile(t, "hubb: x\n")}},
+		"bad bool env":          {args: []string{"--config", writeFile(t, "")}, env: map[string]string{"OVP_UPDATE_CHECK": "maybe"}},
+		"stray argument":        {args: []string{"--config", writeFile(t, ""), "extra"}},
+		"unknown flag":          {args: []string{"--nope"}},
+	}
+	for name, tc := range cases {
+		if _, err := Load(tc.args, env(tc.env)); err == nil {
+			t.Errorf("%s: expected an error", name)
+		}
+	}
+	if _, err := Load([]string{"-h"}, env(nil)); !errors.Is(err, flag.ErrHelp) {
+		t.Errorf("-h: err = %v, want flag.ErrHelp", err)
+	}
+}
+
+func TestValidate(t *testing.T) {
+	ok := Config{Hub: "https://mon.example.com", LogLevel: "info", ProbeAllow: "local"}
+	if err := ok.Validate(); err != nil {
+		t.Errorf("valid config rejected: %v", err)
+	}
+	bad := []Config{
+		{Hub: "", LogLevel: "info", ProbeAllow: "local"},
+		{Hub: "mon.example.com", LogLevel: "info", ProbeAllow: "local"},
+		{Hub: "ftp://mon.example.com", LogLevel: "info", ProbeAllow: "local"},
+		{Hub: "https://mon.example.com", LogLevel: "loud", ProbeAllow: "local"},
+		{Hub: "https://mon.example.com", LogLevel: "info", ProbeAllow: ""},
+	}
+	for i, c := range bad {
+		if err := c.Validate(); err == nil {
+			t.Errorf("case %d: expected an error for %+v", i, c)
+		}
+	}
+}
+
+func TestStaticToken(t *testing.T) {
+	c := Config{Token: "ovp_dev_inline", TokenFile: "ignored"}
+	if tok, err := c.StaticToken(); err != nil || tok != "ovp_dev_inline" {
+		t.Errorf("inline: %q %v", tok, err)
+	}
+	p := filepath.Join(t.TempDir(), "token")
+	os.WriteFile(p, []byte("  ovp_dev_file\n"), 0o600)
+	c = Config{TokenFile: p}
+	if tok, err := c.StaticToken(); err != nil || tok != "ovp_dev_file" {
+		t.Errorf("file: %q %v", tok, err)
+	}
+	c = Config{TokenFile: p + ".missing"}
+	if _, err := c.StaticToken(); err == nil {
+		t.Error("missing token file should be an error")
+	}
+	c = Config{}
+	if tok, err := c.StaticToken(); err != nil || tok != "" {
+		t.Errorf("empty: %q %v", tok, err)
+	}
+}
+
+func TestSaveRoundTrip(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sub", "config.yaml")
+	in := Config{Hub: "https://h", Token: "ovp_dev_x", StateDir: "/s", Collectors: "all", ProbeAllow: "local", LogLevel: "warn"}
+	if err := in.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	out, err := Load([]string{"--config", path}, env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.Path = path
+	if *out != in {
+		t.Errorf("round trip mismatch:\n got %+v\nwant %+v", *out, in)
+	}
+}
+
+func TestDefaultPaths(t *testing.T) {
+	if got := defaultPath("linux", ""); got != "/etc/ovp-agent/config.yaml" {
+		t.Error(got)
+	}
+	if got := defaultPath("darwin", ""); got != "/usr/local/etc/ovp-agent/config.yaml" {
+		t.Error(got)
+	}
+	if got := defaultPath("windows", `D:\PD`); got != `D:\PD\OmniViewPlus\agent\config.yaml` {
+		t.Error(got)
+	}
+	if got := defaultStateDir("linux", ""); got != "/var/lib/ovp-agent" {
+		t.Error(got)
+	}
+	if got := defaultStateDir("windows", ""); got != `C:\ProgramData\OmniViewPlus\agent` {
+		t.Error(got)
+	}
+}
+
+func TestLevelAndInstallType(t *testing.T) {
+	if (&Config{LogLevel: "debug"}).Level() != slog.LevelDebug || (&Config{LogLevel: "error"}).Level() != slog.LevelError {
+		t.Error("Level mapping is wrong")
+	}
+	if InstallType(env(nil)) != "binary" {
+		t.Error("default install type should be binary")
+	}
+	if InstallType(env(map[string]string{"OVP_INSTALL_TYPE": "docker"})) != "docker" {
+		t.Error("OVP_INSTALL_TYPE should win")
+	}
+}

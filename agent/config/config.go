@@ -1,0 +1,256 @@
+// Package config loads the agent configuration. Precedence, highest first:
+// command-line flags, OVP_* environment variables, the YAML config file.
+package config
+
+import (
+	"bytes"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/url"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+)
+
+// Config holds every agent setting from spec section 7.2.
+type Config struct {
+	Hub          string `yaml:"hub"`
+	Token        string `yaml:"token,omitempty"`
+	TokenFile    string `yaml:"token_file,omitempty"`
+	EnrollToken  string `yaml:"enroll_token,omitempty"`
+	Name         string `yaml:"name,omitempty"`
+	StateDir     string `yaml:"state_dir"`
+	Collectors   string `yaml:"collectors"`
+	ProbeAllow   string `yaml:"probe_allow"`
+	CAFile       string `yaml:"ca_file,omitempty"`
+	PublicIPURL  string `yaml:"public_ip_url,omitempty"`
+	UpdateCheck  bool   `yaml:"update_check"`
+	GitHubMirror string `yaml:"github_mirror,omitempty"`
+	LogLevel     string `yaml:"log_level"`
+
+	// Path is the config file path in effect. It is never written to the file.
+	Path string `yaml:"-"`
+}
+
+type option struct {
+	env, flag, usage string
+	dst              *string
+}
+
+func (c *Config) options() []option {
+	return []option{
+		{"OVP_HUB", "hub", "hub URL, e.g. https://mon.example.com (required)", &c.Hub},
+		{"OVP_TOKEN", "token", "device token", &c.Token},
+		{"OVP_TOKEN_FILE", "token-file", "read the device token from this file", &c.TokenFile},
+		{"OVP_ENROLL_TOKEN", "enroll-token", "enrollment token", &c.EnrollToken},
+		{"OVP_NAME", "name", "display name used at first enrollment", &c.Name},
+		{"OVP_STATE_DIR", "state-dir", "directory for the state file", &c.StateDir},
+		{"OVP_COLLECTORS", "collectors", "comma-separated collectors; -name disables one, e.g. all,-diskio", &c.Collectors},
+		{"OVP_PROBE_ALLOW", "probe-allow", "probe targets: local, any, none, or CIDR/hostname list", &c.ProbeAllow},
+		{"OVP_CA_FILE", "ca-file", "CA bundle for a hub with a private certificate", &c.CAFile},
+		{"OVP_PUBLIC_IP_URL", "public-ip-url", "URL returning this host's public IP (off when empty)", &c.PublicIPURL},
+		{"OVP_GITHUB_MIRROR", "github-mirror", "GitHub download mirror prefix", &c.GitHubMirror},
+		{"OVP_LOG_LEVEL", "log-level", "debug, info, warn or error", &c.LogLevel},
+	}
+}
+
+func winBase(programData string) string {
+	if programData == "" {
+		programData = `C:\ProgramData`
+	}
+	return programData + `\OmniViewPlus\agent`
+}
+
+func defaultPath(goos, programData string) string {
+	switch goos {
+	case "windows":
+		return winBase(programData) + `\config.yaml`
+	case "darwin":
+		return "/usr/local/etc/ovp-agent/config.yaml"
+	default:
+		return "/etc/ovp-agent/config.yaml"
+	}
+}
+
+func defaultStateDir(goos, programData string) string {
+	switch goos {
+	case "windows":
+		return winBase(programData)
+	case "darwin":
+		return "/usr/local/var/ovp-agent"
+	default:
+		return "/var/lib/ovp-agent"
+	}
+}
+
+// DefaultPath returns the platform's default config file path.
+func DefaultPath() string { return defaultPath(runtime.GOOS, os.Getenv("ProgramData")) }
+
+// DefaultStateDir returns the platform's default state directory.
+func DefaultStateDir() string { return defaultStateDir(runtime.GOOS, os.Getenv("ProgramData")) }
+
+type flags struct {
+	set         *flag.FlagSet
+	values      []*string
+	configPath  *string
+	updateCheck *bool
+}
+
+func newFlags(opts []option) *flags {
+	f := &flags{set: flag.NewFlagSet("ovp-agent", flag.ContinueOnError)}
+	f.set.SetOutput(io.Discard)
+	for _, o := range opts {
+		f.values = append(f.values, f.set.String(o.flag, "", o.usage+" ["+o.env+"]"))
+	}
+	f.configPath = f.set.String("config", "", "config file path (default "+DefaultPath()+")")
+	f.updateCheck = f.set.Bool("update-check", true, "allow hub-pushed upgrades and local update checks [OVP_UPDATE_CHECK]")
+	return f
+}
+
+// Usage prints every flag with its environment variable.
+func Usage(w io.Writer) {
+	f := newFlags((&Config{}).options())
+	f.set.SetOutput(w)
+	f.set.PrintDefaults()
+}
+
+// Load applies defaults, then the YAML file, then environment, then flags.
+func Load(args []string, getenv func(string) string) (*Config, error) {
+	c := &Config{
+		StateDir:    DefaultStateDir(),
+		Collectors:  "all",
+		ProbeAllow:  "local",
+		UpdateCheck: true,
+		LogLevel:    "info",
+	}
+	opts := c.options()
+	f := newFlags(opts)
+	if err := f.set.Parse(args); err != nil {
+		return nil, err
+	}
+	if f.set.NArg() > 0 {
+		return nil, fmt.Errorf("unexpected argument %q", f.set.Arg(0))
+	}
+
+	c.Path = *f.configPath
+	explicit := c.Path != ""
+	if !explicit {
+		c.Path = DefaultPath()
+	}
+	data, err := os.ReadFile(c.Path)
+	switch {
+	case err == nil:
+		dec := yaml.NewDecoder(bytes.NewReader(data))
+		dec.KnownFields(true)
+		if err := dec.Decode(c); err != nil && !errors.Is(err, io.EOF) {
+			return nil, fmt.Errorf("config file %s: %w", c.Path, err)
+		}
+	case explicit || !errors.Is(err, os.ErrNotExist):
+		return nil, fmt.Errorf("config file: %w", err)
+	}
+
+	for _, o := range opts {
+		if v := getenv(o.env); v != "" {
+			*o.dst = v
+		}
+	}
+	if v := getenv("OVP_UPDATE_CHECK"); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return nil, fmt.Errorf("OVP_UPDATE_CHECK: invalid boolean %q", v)
+		}
+		c.UpdateCheck = b
+	}
+
+	set := map[string]bool{}
+	f.set.Visit(func(fl *flag.Flag) { set[fl.Name] = true })
+	for i, o := range opts {
+		if set[o.flag] {
+			*o.dst = *f.values[i]
+		}
+	}
+	if set["update-check"] {
+		c.UpdateCheck = *f.updateCheck
+	}
+
+	c.Hub = strings.TrimRight(c.Hub, "/")
+	return c, nil
+}
+
+// Validate checks the settings that every subcommand talking to a hub needs.
+func (c *Config) Validate() error {
+	if c.Hub == "" {
+		return errors.New("hub address is required (--hub, OVP_HUB or `hub:` in the config file)")
+	}
+	u, err := url.Parse(c.Hub)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return fmt.Errorf("hub address %q must look like https://mon.example.com", c.Hub)
+	}
+	switch c.LogLevel {
+	case "debug", "info", "warn", "error":
+	default:
+		return fmt.Errorf("log level %q must be debug, info, warn or error", c.LogLevel)
+	}
+	if strings.TrimSpace(c.ProbeAllow) == "" {
+		return errors.New("probe_allow must not be empty (use none to disable probes)")
+	}
+	return nil
+}
+
+// StaticToken returns the configured device token: Token, else the trimmed
+// contents of TokenFile, else "".
+func (c *Config) StaticToken() (string, error) {
+	if c.Token != "" {
+		return c.Token, nil
+	}
+	if c.TokenFile == "" {
+		return "", nil
+	}
+	b, err := os.ReadFile(c.TokenFile)
+	if err != nil {
+		return "", fmt.Errorf("token file: %w", err)
+	}
+	return strings.TrimSpace(string(b)), nil
+}
+
+// Level maps LogLevel to a slog level; unknown values mean info.
+func (c *Config) Level() slog.Level {
+	switch c.LogLevel {
+	case "debug":
+		return slog.LevelDebug
+	case "warn":
+		return slog.LevelWarn
+	case "error":
+		return slog.LevelError
+	default:
+		return slog.LevelInfo
+	}
+}
+
+// Save writes the configuration as YAML with mode 0600.
+func (c *Config) Save(path string) error {
+	data, err := yaml.Marshal(c)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(path, data, 0o600)
+}
+
+// InstallType reports how this agent was installed: OVP_INSTALL_TYPE
+// (docker, package) or "binary".
+func InstallType(getenv func(string) string) string {
+	if v := strings.TrimSpace(getenv("OVP_INSTALL_TYPE")); v != "" {
+		return v
+	}
+	return "binary"
+}
