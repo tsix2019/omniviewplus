@@ -77,9 +77,35 @@ func TestVerifyPasswordWithKnownKey(t *testing.T) {
 	if VerifyPassword(h, "Password") {
 		t.Fatal("assembled hash verifies with the wrong password")
 	}
+	// Fixed literal computed independently (Python hashlib.pbkdf2_hmac): pins the
+	// stored format, including the standard base64 alphabet ('/' below).
+	const fixed = "pbkdf2-sha256$4096$MDEyMzQ1Njc4OWFiY2RlZg$YV7u5lKp/hz59CfWIYUmqTet0BgHmFSyqhGHXXWYN6w"
+	if !VerifyPassword(fixed, "password") {
+		t.Fatal("fixed stored-format hash does not verify")
+	}
+	if VerifyPassword(fixed, "Password") {
+		t.Fatal("fixed stored-format hash verifies with the wrong password")
+	}
 }
 
 func TestVerifyPasswordRejectsMalformed(t *testing.T) {
+	enc := base64.RawStdEncoding
+	salt16 := []byte("0123456789abcdef")
+	salt32 := []byte("0123456789abcdef0123456789abcdef")
+	// Each of these hashes is internally consistent (the key really derives from
+	// the password and salt), so only the length rule can reject it.
+	key64, _ := pbkdf2.Key(sha256.New, "password", salt16, 1000, 64)
+	key32, _ := pbkdf2.Key(sha256.New, "password", salt32, 1000, 32)
+	lengthCases := []string{
+		"pbkdf2-sha256$1000$" + enc.EncodeToString(salt16) + "$" + enc.EncodeToString(key64[:16]), // short key
+		"pbkdf2-sha256$1000$" + enc.EncodeToString(salt16) + "$" + enc.EncodeToString(key64),      // long key
+		"pbkdf2-sha256$1000$" + enc.EncodeToString(salt32) + "$" + enc.EncodeToString(key32),      // long salt
+	}
+	for _, bad := range lengthCases {
+		if VerifyPassword(bad, "password") {
+			t.Errorf("VerifyPassword(%q) = true; want false", bad)
+		}
+	}
 	for _, bad := range []string{
 		"",
 		"plaintext",
@@ -90,11 +116,7 @@ func TestVerifyPasswordRejectsMalformed(t *testing.T) {
 		"pbkdf2-sha256$99999999999$c2FsdA$xeR41ZKIyEGqUw22hFxMjZYok6ABzk4RpJY4c6qYE0o",
 		"pbkdf2-sha256$1000$!!!$xeR41ZKIyEGqUw22hFxMjZYok6ABzk4RpJY4c6qYE0o",
 		"pbkdf2-sha256$1000$c2FsdA$",
-		// Wrong key length (1 byte, 64 bytes) and wrong salt length (4 bytes, 32 bytes).
-		"pbkdf2-sha256$1000$AAECAwQFBgcICQoLDA0ODw$AA",
-		"pbkdf2-sha256$1000$AAECAwQFBgcICQoLDA0ODw$" + strings.Repeat("A", 86),
-		"pbkdf2-sha256$4096$c2FsdA$xeR41ZKIyEGqUw22hFxMjZYok6ABzk4RpJY4c6qYE0o",
-		"pbkdf2-sha256$4096$" + strings.Repeat("A", 43) + "$xeR41ZKIyEGqUw22hFxMjZYok6ABzk4RpJY4c6qYE0o",
+		// Wrong-length keys and salts built from really derived keys: see below.
 	} {
 		if VerifyPassword(bad, "password") {
 			t.Errorf("VerifyPassword(%q) = true; want false", bad)
