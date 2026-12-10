@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"net/mail"
 	"reflect"
 	"strconv"
 	"strings"
@@ -238,15 +237,25 @@ func TestAllChannelTypesRegistered(t *testing.T) {
 func TestEmailRejectsCommentInjection(t *testing.T) {
 	ch := mustChannel(t, "email")
 	inj := "a@example.com (x\r\nBcc: y@z.com)"
-	if _, err := mail.ParseAddress("a@example.com (x\r\nBcc: y@z.com)"); err != nil {
-		t.Logf("stdlib now rejects it too: %v", err)
+	// json.Marshal escapes CR/LF, so they reach parseAddr as real characters.
+	mk := func(from, to string) json.RawMessage {
+		raw, err := json.Marshal(map[string]any{"host": "h", "port": 25, "from": from, "to": []string{to}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
 	}
-	for _, cfg := range []string{
-		`{"host":"h","port":25,"from":"` + inj + `","to":["a@example.com"]}`,
-		`{"host":"h","port":25,"from":"ovp@example.com","to":["` + inj + `"]}`,
+	for name, cfg := range map[string]json.RawMessage{
+		"from": mk(inj, "a@example.com"),
+		"to":   mk("ovp@example.com", inj),
 	} {
-		if err := ch.Validate(json.RawMessage(cfg)); err == nil {
-			t.Errorf("accepted %s", cfg)
+		err := ch.Validate(cfg)
+		if err == nil {
+			t.Errorf("%s: accepted %s", name, cfg)
+			continue
+		}
+		if strings.Contains(err.Error(), "invalid config") {
+			t.Errorf("%s: rejected before reaching the address check: %v", name, err)
 		}
 	}
 }

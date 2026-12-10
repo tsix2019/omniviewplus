@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/mail"
 	"net/smtp"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -131,8 +132,10 @@ func smtpFail(ctx context.Context, c emailConfig, step string, err error) error 
 	e := &scrubbedError{msg: "email: " + step + ": " + cleanErrMsg(text)}
 	// A deadline or cancel surfaces from the connection as os.ErrDeadlineExceeded
 	// or net.ErrClosed, so the context itself is the authority.
+	var ne net.Error
 	switch {
-	case errors.Is(ctx.Err(), context.DeadlineExceeded), errors.Is(err, context.DeadlineExceeded):
+	case errors.Is(ctx.Err(), context.DeadlineExceeded), errors.Is(err, context.DeadlineExceeded),
+		errors.Is(err, os.ErrDeadlineExceeded), errors.As(err, &ne) && ne.Timeout():
 		e.wrap = context.DeadlineExceeded
 	case errors.Is(ctx.Err(), context.Canceled), errors.Is(err, context.Canceled):
 		e.wrap = context.Canceled
