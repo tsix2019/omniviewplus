@@ -1,0 +1,88 @@
+// Package validate checks and sanitises protocol messages that arrive from
+// the network. The hub passes every inbound agent message through it before
+// use; the agent does the same with probe specs sent by the hub.
+package validate
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
+
+// Frame limits.
+const (
+	MaxFrameBytes   = 1 << 20 // one WebSocket frame
+	MaxSamples      = 4000    // samples in one Report
+	MaxProbeResults = 500     // probe results in one Report
+)
+
+// ErrInvalid is wrapped by every error this package returns. A message that
+// fails validation must be dropped by the caller.
+var ErrInvalid = errors.New("validate: invalid")
+
+func invalid(format string, args ...any) error {
+	return fmt.Errorf("%w: %s", ErrInvalid, fmt.Sprintf(format, args...))
+}
+
+// CleanString removes control characters and invalid UTF-8 from s and
+// truncates the result to at most max characters (Unicode code points).
+// It returns "" when max <= 0.
+func CleanString(s string, max int) string {
+	if max <= 0 {
+		return ""
+	}
+	if isClean(s, max) {
+		return s
+	}
+	var b strings.Builder
+	n := 0
+	for i := 0; i < len(s) && n < max; {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		i += size
+		if r == utf8.RuneError && size == 1 {
+			continue // invalid UTF-8 byte
+		}
+		if unicode.IsControl(r) {
+			continue
+		}
+		b.WriteRune(r)
+		n++
+	}
+	return b.String()
+}
+
+// isClean reports whether CleanString(s, max) would return s unchanged.
+func isClean(s string, max int) bool {
+	n := 0
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		i += size
+		if r == utf8.RuneError && size == 1 || unicode.IsControl(r) {
+			return false
+		}
+		n++
+		if n > max {
+			return false
+		}
+	}
+	return true
+}
+
+// MetricName reports whether s matches ^[a-z][a-z0-9_.]{0,63}$.
+func MetricName(s string) bool {
+	if len(s) < 1 || len(s) > 64 {
+		return false
+	}
+	if s[0] < 'a' || s[0] > 'z' {
+		return false
+	}
+	for i := 1; i < len(s); i++ {
+		c := s[i]
+		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_' || c == '.') {
+			return false
+		}
+	}
+	return true
+}
