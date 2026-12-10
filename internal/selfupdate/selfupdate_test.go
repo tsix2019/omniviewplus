@@ -202,3 +202,50 @@ func TestExecutableResolvesToAFile(t *testing.T) {
 		t.Errorf("Executable() = %q, %v", p, err)
 	}
 }
+
+func TestReplaceRejectsOtherDirectory(t *testing.T) {
+	exe := fakeExe(t)
+	newPath := newBinary(t, exe, "ovp-agent 0.2.0")
+	other := filepath.Join(t.TempDir(), filepath.Base(newPath))
+	if err := os.Rename(newPath, other); err != nil {
+		t.Fatal(err)
+	}
+	if err := Replace(other, "0.2.0"); err == nil {
+		t.Fatal("Replace must reject a file from another directory")
+	}
+	if read(t, exe) != "old" || Pending() || !exists(other) {
+		t.Error("a rejected upgrade must not touch anything")
+	}
+}
+
+func TestReplacePreservesMode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("permission bits are not meaningful on Windows")
+	}
+	exe := fakeExe(t)
+	if err := os.Chmod(exe, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	newPath := newBinary(t, exe, "ovp-agent 0.2.0")
+	if err := Replace(newPath, "0.2.0"); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(exe)
+	if err != nil || info.Mode().Perm() != 0o750 {
+		t.Errorf("mode = %v, %v; want 0750", info.Mode().Perm(), err)
+	}
+}
+
+func TestRollbackWhenBinaryMissing(t *testing.T) {
+	exe := fakeExe(t)
+	write(t, exe+".bak", "previous")
+	if err := os.Remove(exe); err != nil {
+		t.Fatal(err)
+	}
+	if err := Rollback(); err != nil {
+		t.Fatalf("Rollback: %v", err)
+	}
+	if read(t, exe) != "previous" || Pending() {
+		t.Error("the backup must be restored even when the executable is gone")
+	}
+}
