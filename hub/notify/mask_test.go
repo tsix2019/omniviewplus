@@ -110,12 +110,12 @@ func TestMergeMasked(t *testing.T) {
 		t.Fatal("masked address accepted without a stored value")
 	}
 	// Non-string and unrelated fields pass through.
-	got, err = MergeMasked(json.RawMessage(`{"host":"h","port":465,"password":"********","to":["a@x"]}`),
+	got, err = MergeMasked(json.RawMessage(`{"host":"old","port":25,"password":"********","to":["a@x"]}`),
 		json.RawMessage(`{"host":"old","port":25,"password":"pw","to":["b@x"]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]any{"host": "h", "port": float64(465), "password": "pw", "to": []any{"a@x"}}
+	want := map[string]any{"host": "old", "port": float64(25), "password": "pw", "to": []any{"a@x"}}
 	if !reflect.DeepEqual(asMap(t, got), want) {
 		t.Fatalf("got %s", got)
 	}
@@ -170,6 +170,110 @@ func TestMergeMaskedFragment(t *testing.T) {
 	got, err = MergeMasked(json.RawMessage(`{"webhook":"https://h.example.com/a/b/"}`), old)
 	if err != nil || asMap(t, got)["webhook"] != "https://h.example.com/a/b/" {
 		t.Fatalf("explicit new value: %s, %v", got, err)
+	}
+}
+
+func TestMergeMaskedRejectsMovedDestination(t *testing.T) {
+	cases := []struct{ name, old, moved string }{
+		{"bark", `{"server":"https://api.day.app","key":"K"}`, `{"server":"https://evil.example.com","key":"********"}`},
+		{"telegram", `{"bot_token":"123:ABC","chat_id":"1","api_base":"https://api.telegram.org"}`,
+			`{"bot_token":"********","chat_id":"1","api_base":"https://evil.example.com"}`},
+		{"telegram api_base added", `{"bot_token":"123:ABC","chat_id":"1"}`,
+			`{"bot_token":"********","chat_id":"1","api_base":"https://evil.example.com"}`},
+		{"ntfy", `{"server":"https://ntfy.sh","topic":"ovp","token":"tk"}`, `{"server":"https://evil.example.com","topic":"ovp","token":"********"}`},
+		{"email host", `{"host":"smtp.x","port":587,"username":"u","password":"pw"}`, `{"host":"evil.example.com","port":587,"username":"u","password":"********"}`},
+		{"email port", `{"host":"smtp.x","port":587,"username":"u","password":"pw"}`, `{"host":"smtp.x","port":25,"username":"u","password":"********"}`},
+		{"email username", `{"host":"smtp.x","port":587,"username":"u","password":"pw"}`, `{"host":"smtp.x","port":587,"username":"v","password":"********"}`},
+		{"email host dropped", `{"host":"smtp.x","port":587,"username":"u","password":"pw"}`, `{"port":587,"username":"u","password":"********"}`},
+	}
+	for _, c := range cases {
+		if _, err := MergeMasked(json.RawMessage(c.moved), json.RawMessage(c.old)); err == nil {
+			t.Errorf("%s: restored secret accepted for a changed destination", c.name)
+		}
+		// An unchanged destination keeps working.
+		if _, err := MergeMasked(MaskConfig(json.RawMessage(c.old)), json.RawMessage(c.old)); err != nil {
+			t.Errorf("%s: masked round trip: %v", c.name, err)
+		}
+	}
+	// A freshly entered secret may come with a new destination.
+	got, err := MergeMasked(json.RawMessage(`{"server":"https://new.example.com","key":"NEWKEY"}`),
+		json.RawMessage(`{"server":"https://api.day.app","key":"K"}`))
+	if err != nil {
+		t.Fatalf("new destination with a new secret: %v", err)
+	}
+	if m := asMap(t, got); m["server"] != "https://new.example.com" || m["key"] != "NEWKEY" {
+		t.Fatalf("got %s", got)
+	}
+}
+
+func TestSecretKeysAreCaseInsensitive(t *testing.T) {
+	// "ſ" is the long s; encoding/json folds it to "s" when matching fields.
+	for _, key := range []string{"PASSWORD", "Password", `paſſword`} {
+		in := json.RawMessage(`{"` + key + `":"pw","host":"h"}`)
+		name := jsonString(t, key)
+		if m := asMap(t, MaskConfig(in)); m[name] != Mask {
+			t.Errorf("%q not masked: %v", key, m)
+		}
+		got, err := MergeMasked(MaskConfig(in), in)
+		if err != nil || asMap(t, got)[name] != "pw" {
+			t.Errorf("%q round trip: %s, %v", key, got, err)
+		}
+		if _, err := MergeMasked(MaskConfig(in), nil); err == nil {
+			t.Errorf("%q: masked value accepted without a stored one", key)
+		}
+	}
+	// URL keys too.
+	m := asMap(t, MaskConfig(json.RawMessage(`{"WebHook":"https://u@h/x/tok"}`)))
+	if m["WebHook"] != "https://********@h/x/********" {
+		t.Errorf("url key: %v", m)
+	}
+}
+
+func jsonString(t *testing.T, escaped string) string {
+	t.Helper()
+	var s string
+	if err := json.Unmarshal([]byte(`"`+escaped+`"`), &s); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func TestServerAndAPIBaseAreMaskedAsURLs(t *testing.T) {
+	in := json.RawMessage(`{"server":"https://u:p@ntfy.example.com/base/tok","api_base":"https://api.example.com/bot/x?k=1#f","key":"K"}`)
+	m := asMap(t, MaskConfig(in))
+	if m["server"] != "https://********@ntfy.example.com/base/********" || m["api_base"] != "https://api.example.com/bot/********?********#********" {
+		t.Fatalf("got %v", m)
+	}
+	if got, err := MergeMasked(MaskConfig(in), in); err != nil || !reflect.DeepEqual(asMap(t, got), asMap(t, in)) {
+		t.Fatalf("round trip: %s, %v", got, err)
+	}
+	if _, err := MergeMasked(json.RawMessage(`{"server":"https://********@evil.example.com/base/********"}`), in); err == nil {
+		t.Fatal("masked server accepted for another host")
+	}
+}
+
+func TestPartiallyMaskedSecretRejected(t *testing.T) {
+	old := json.RawMessage(`{"password":"pw"}`)
+	for _, v := range []string{"********x", "x********", "pre********fix"} {
+		in, _ := json.Marshal(map[string]string{"password": v})
+		if _, err := MergeMasked(in, old); err == nil {
+			t.Errorf("partially masked secret %q accepted", v)
+		}
+	}
+}
+
+func TestMaskConfigMasksNonStringSecrets(t *testing.T) {
+	m := asMap(t, MaskConfig(json.RawMessage(`{"token":12345,"secret":{"a":"b"},"key":["x"],"password":null,"bot_token":""}`)))
+	want := map[string]any{"token": Mask, "secret": Mask, "key": Mask, "password": nil, "bot_token": ""}
+	if !reflect.DeepEqual(m, want) {
+		t.Fatalf("got %v", m)
+	}
+}
+
+func TestMergeMaskedDoesNotEscapeHTML(t *testing.T) {
+	got, err := MergeMasked(json.RawMessage(`{"topic":"a<b>&c"}`), nil)
+	if err != nil || string(got) != `{"topic":"a<b>&c"}` {
+		t.Fatalf("got %s, %v", got, err)
 	}
 }
 
