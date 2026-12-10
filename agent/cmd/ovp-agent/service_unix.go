@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"unicode"
 	"unicode/utf8"
 
@@ -51,6 +53,7 @@ const (
 func init() {
 	installService = func(cfg *config.Config, exe string) (string, error) { return hostSystem().install(cfg, exe) }
 	uninstallService = func() (string, error) { return hostSystem().uninstall() }
+	checkPrivileges = func(exe string) (string, error) { return hostSystem().preflight(exe) }
 }
 
 // system is the host as seen by the installer. Tests point root at a
@@ -61,6 +64,10 @@ type system struct {
 	euid int
 	run  func(name string, args ...string) error
 	has  func(name string) bool // is the command on PATH?
+	// chown sets owner and group of path without following a symlink there.
+	chown func(path, owner, group string) error
+	// owner returns the uid that owns path.
+	owner func(path string) (uint32, error)
 }
 
 func hostSystem() *system {
@@ -78,7 +85,59 @@ func hostSystem() *system {
 			_, err := exec.LookPath(name)
 			return err == nil
 		},
+		chown: lchown,
+		owner: func(path string) (uint32, error) {
+			fi, err := os.Stat(path)
+			if err != nil {
+				return 0, err
+			}
+			st, ok := fi.Sys().(*syscall.Stat_t)
+			if !ok {
+				return 0, fmt.Errorf("%s: no owner information", path)
+			}
+			return st.Uid, nil
+		},
 	}
+}
+
+// lchown changes ownership by user and group name. It never follows a symlink:
+// the service user can put one wherever it may write.
+func lchown(path, owner, group string) error {
+	u, err := user.Lookup(owner)
+	if err != nil {
+		return err
+	}
+	g, err := user.LookupGroup(group)
+	if err != nil {
+		return err
+	}
+	uid, err := strconv.Atoi(u.Uid)
+	if err != nil {
+		return err
+	}
+	gid, err := strconv.Atoi(g.Gid)
+	if err != nil {
+		return err
+	}
+	return os.Lchown(path, uid, gid)
+}
+
+// preflight runs before install and uninstall do anything else. Besides
+// requiring root it warns when root is about to run a binary that someone
+// else can modify: under systemd and OpenRC the installed binary and its
+// directory belong to the service user, so a compromised service could have
+// replaced the file that "sudo ovp-agent" now executes.
+func (s *system) preflight(exe string) (warning string, err error) {
+	if s.euid != 0 {
+		return "", errors.New("managing the service needs root; run the command again with sudo")
+	}
+	for _, p := range []string{exe, filepath.Dir(exe)} {
+		if uid, err := s.owner(s.path(p)); err == nil && uid != 0 {
+			return fmt.Sprintf("warning: running %s as root although %s is not owned by root, so another account "+
+				"(such as the %s service user) may have modified it; prefer a freshly downloaded copy, e.g. through install.sh", exe, p, serviceUser), nil
+		}
+	}
+	return "", nil
 }
 
 func (s *system) path(p string) string { return filepath.Join(s.root, p) }
@@ -142,8 +201,11 @@ func (s *system) install(cfg *config.Config, exe string) (string, error) {
 		return "", fmt.Errorf("install the binary to %s: %w", bin, err)
 	}
 	if dedicatedUser {
-		if err := s.run("chown", "-R", serviceUser+":"+serviceUser, s.path(ownedBinDir)); err != nil {
-			return "", err
+		// Only what install made is handed over; the service creates the rest.
+		for _, p := range []string{ownedBinDir, ownedBinPath} {
+			if err := s.chown(s.path(p), serviceUser, serviceUser); err != nil {
+				return "", err
+			}
 		}
 		if err := s.link(ownedBinPath, localBinPath); err != nil {
 			return "", err
@@ -156,7 +218,12 @@ func (s *system) install(cfg *config.Config, exe string) (string, error) {
 	if err := cfg.Save(cfgFile); err != nil {
 		return "", err
 	}
+	// Missing parents of a custom state directory are ordinary directories;
+	// only the state directory itself is private.
 	stateDir := s.path(cfg.StateDir)
+	if err := os.MkdirAll(filepath.Dir(stateDir), 0o755); err != nil {
+		return "", err
+	}
 	if err := os.MkdirAll(stateDir, 0o700); err != nil {
 		return "", err
 	}
@@ -165,14 +232,14 @@ func (s *system) install(cfg *config.Config, exe string) (string, error) {
 		if err := os.Chmod(cfgFile, 0o640); err != nil {
 			return "", err
 		}
-		if err := s.run("chown", "root:"+serviceUser, cfgFile); err != nil {
+		if err := s.chown(cfgFile, "root", serviceUser); err != nil {
 			return "", err
 		}
 		// The state directory holds the device token; only the service enters it.
 		if err := os.Chmod(stateDir, 0o700); err != nil {
 			return "", err
 		}
-		if err := s.run("chown", "-R", serviceUser+":"+serviceUser, stateDir); err != nil {
+		if err := s.chown(stateDir, serviceUser, serviceUser); err != nil {
 			return "", err
 		}
 	}
@@ -285,8 +352,8 @@ func checkPaths(mgr, cfgPath, stateDir string) error {
 	if mgr != mgrSystemd && mgr != mgrOpenRC {
 		return nil
 	}
-	// The state directory is chowned recursively to the service user, and
-	// uninstall deletes /opt/ovp-agent: neither may contain anything else.
+	// The state directory is made private to the service user, and uninstall
+	// deletes /opt/ovp-agent: neither may be shared with anything else.
 	if strings.Count(stateDir, "/") < 2 || sharedDirs[stateDir] {
 		return fmt.Errorf("the state directory %s is a shared system directory; use a directory of its own such as %s", stateDir, config.DefaultStateDir())
 	}

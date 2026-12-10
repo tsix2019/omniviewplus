@@ -5,6 +5,7 @@ package main
 import (
 	"errors"
 	"os"
+	"os/user"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -19,6 +20,7 @@ const testExe = "/tmp/dl/ovp-agent"
 type recorder struct {
 	cmds       []string
 	userExists bool
+	owners     map[string]uint32 // uid by full path; missing means root
 }
 
 // fakeSystem builds a system rooted in a temporary directory. markers are
@@ -53,6 +55,11 @@ func fakeSystem(t *testing.T, goos string, tools []string, markers ...string) (*
 			return nil
 		},
 		has: func(name string) bool { return slices.Contains(tools, name) },
+		chown: func(path, owner, group string) error {
+			rec.cmds = append(rec.cmds, "lchown "+owner+":"+group+" "+path)
+			return nil
+		},
+		owner: func(path string) (uint32, error) { return rec.owners[path], nil },
 	}, rec
 }
 
@@ -114,9 +121,10 @@ func TestInstallSystemd(t *testing.T) {
 	wantCmds(t, rec,
 		"id -u ovp-agent",
 		"useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin ovp-agent",
-		"chown -R ovp-agent:ovp-agent "+s.path("/opt/ovp-agent"),
-		"chown root:ovp-agent "+s.path("/etc/ovp-agent/config.yaml"),
-		"chown -R ovp-agent:ovp-agent "+s.path("/var/lib/ovp-agent"),
+		"lchown ovp-agent:ovp-agent "+s.path("/opt/ovp-agent"),
+		"lchown ovp-agent:ovp-agent "+s.path("/opt/ovp-agent/ovp-agent"),
+		"lchown root:ovp-agent "+s.path("/etc/ovp-agent/config.yaml"),
+		"lchown ovp-agent:ovp-agent "+s.path("/var/lib/ovp-agent"),
 		"systemctl daemon-reload",
 		"systemctl enable ovp-agent.service",
 		"systemctl restart ovp-agent.service",
@@ -211,9 +219,10 @@ func TestInstallOpenRC(t *testing.T) {
 		"id -u ovp-agent",
 		"addgroup -S ovp-agent",
 		"adduser -S -D -H -h /nonexistent -s /sbin/nologin -G ovp-agent ovp-agent",
-		"chown -R ovp-agent:ovp-agent "+s.path("/opt/ovp-agent"),
-		"chown root:ovp-agent "+s.path("/etc/ovp-agent/config.yaml"),
-		"chown -R ovp-agent:ovp-agent "+s.path("/var/lib/ovp-agent"),
+		"lchown ovp-agent:ovp-agent "+s.path("/opt/ovp-agent"),
+		"lchown ovp-agent:ovp-agent "+s.path("/opt/ovp-agent/ovp-agent"),
+		"lchown root:ovp-agent "+s.path("/etc/ovp-agent/config.yaml"),
+		"lchown ovp-agent:ovp-agent "+s.path("/var/lib/ovp-agent"),
 		"rc-update add ovp-agent default",
 		"rc-service ovp-agent restart",
 	)
@@ -459,5 +468,73 @@ func TestInstallRejectsUnsafePaths(t *testing.T) {
 		if len(rec.cmds) != 0 {
 			t.Errorf("%s: ran %v before refusing", c.name, rec.cmds)
 		}
+	}
+}
+
+// Only the state directory itself is private; parents install has to create
+// for a custom location stay ordinary directories.
+func TestInstallNestedStateDir(t *testing.T) {
+	s, rec := fakeSystem(t, "linux", []string{"useradd"}, "run/systemd/system")
+	rec.userExists = true
+	cfg := testConfig()
+	cfg.StateDir = "/srv/ovp/state"
+	if _, err := s.install(cfg, testExe); err != nil {
+		t.Fatal(err)
+	}
+	for p, want := range map[string]os.FileMode{"/srv": 0o755, "/srv/ovp": 0o755, "/srv/ovp/state": 0o700} {
+		if info, err := os.Stat(s.path(p)); err != nil || info.Mode().Perm() != want {
+			t.Errorf("%s mode = %v, %v; want %v", p, info.Mode().Perm(), err, want)
+		}
+	}
+	if !slices.Contains(rec.cmds, "lchown ovp-agent:ovp-agent "+s.path("/srv/ovp/state")) ||
+		slices.Contains(rec.cmds, "lchown ovp-agent:ovp-agent "+s.path("/srv/ovp")) {
+		t.Errorf("only the state directory itself goes to the service user: %v", rec.cmds)
+	}
+}
+
+func TestPreflight(t *testing.T) {
+	s, rec := fakeSystem(t, "linux", nil, "run/systemd/system")
+	const exe = "/opt/ovp-agent/ovp-agent"
+
+	if warning, err := s.preflight(exe); err != nil || warning != "" {
+		t.Errorf("root-owned binary: warning %q, err %v; want neither", warning, err)
+	}
+	for _, owned := range []string{exe, "/opt/ovp-agent"} {
+		rec.owners = map[string]uint32{s.path(owned): 999}
+		warning, err := s.preflight(exe)
+		if err != nil || !strings.Contains(warning, "not owned by root") || !strings.Contains(warning, exe) {
+			t.Errorf("%s owned by the service user: warning %q, err %v", owned, warning, err)
+		}
+	}
+
+	s.euid = 1000
+	if _, err := s.preflight(exe); err == nil || !strings.Contains(err.Error(), "root") {
+		t.Errorf("non-root: err = %v, want a message about root", err)
+	}
+	if len(rec.cmds) != 0 {
+		t.Errorf("preflight ran %v", rec.cmds)
+	}
+}
+
+// The real lchown resolves names; changing to one's own user and group is
+// allowed without root. On a symlink it changes the link, not its target.
+func TestLchownByName(t *testing.T) {
+	u, err := user.Current()
+	if err != nil {
+		t.Skip(err)
+	}
+	g, err := user.LookupGroupId(u.Gid)
+	if err != nil {
+		t.Skip(err)
+	}
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink("/nonexistent/target", link); err != nil {
+		t.Fatal(err)
+	}
+	if err := lchown(link, u.Username, g.Name); err != nil {
+		t.Fatal(err)
+	}
+	if err := lchown(link, "no-such-user-ovp", g.Name); err == nil {
+		t.Error("an unknown user must be an error")
 	}
 }
