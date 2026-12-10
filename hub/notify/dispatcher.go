@@ -1,0 +1,236 @@
+package notify
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/tsix2019/omniviewplus/hub/secret"
+	"github.com/tsix2019/omniviewplus/hub/store"
+	"github.com/tsix2019/omniviewplus/internal/clock"
+)
+
+const queueSize = 200
+
+var (
+	errQueueFull = errors.New("queue full")
+	errPermanent = errors.New("permanent failure")
+)
+
+// Dispatcher fans messages out to channels. Each channel has its own queue and
+// worker goroutine, so a slow or failing channel never delays the others.
+type Dispatcher struct {
+	st  *store.Store
+	box *secret.Box
+	clk clock.Clock
+
+	sendTimeout time.Duration
+	backoff     []time.Duration
+
+	// afterSuppress, when set, is called each time the rate limiter folds a message into the digest.
+	afterSuppress func()
+
+	ctx    context.Context
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
+
+	mu      sync.Mutex
+	workers map[int64]*worker
+	closed  bool // set by Close; no worker is started afterwards
+}
+
+// delivery tracks one message across its target channels so that the fallback
+// runs only when every target has failed.
+type delivery struct {
+	mu       sync.Mutex
+	msg      Message
+	pending  int
+	ok       bool
+	tried    []int64
+	fallback []int64
+}
+
+func NewDispatcher(st *store.Store, box *secret.Box, clk clock.Clock) *Dispatcher {
+	ctx, cancel := context.WithCancel(context.Background())
+	return &Dispatcher{
+		st: st, box: box, clk: clk,
+		sendTimeout: 10 * time.Second,
+		backoff:     []time.Duration{2 * time.Second, 8 * time.Second, 30 * time.Second},
+		ctx:         ctx, cancel: cancel,
+		workers: map[int64]*worker{},
+	}
+}
+
+// Close stops every worker, including ones waiting to retry or blocked in a
+// send, and waits for them. Queued messages are discarded. Send after Close
+// does nothing. Close may be called more than once.
+func (d *Dispatcher) Close() {
+	d.mu.Lock()
+	d.closed = true // under mu, so no worker() call can wg.Add after Wait starts
+	d.mu.Unlock()
+	d.cancel()
+	d.wg.Wait()
+}
+
+// SealConfig encrypts a channel config for storage.
+func (d *Dispatcher) SealConfig(cfg json.RawMessage) ([]byte, error) { return d.box.Seal(cfg) }
+
+// OpenConfig decrypts a stored channel config.
+func (d *Dispatcher) OpenConfig(enc []byte) (json.RawMessage, error) { return d.box.Unseal(enc) }
+
+// Send queues msg for the given channels; an empty list means every enabled
+// channel. It never blocks on the network.
+func (d *Dispatcher) Send(channelIDs []int64, msg Message) {
+	if d.ctx.Err() != nil {
+		return
+	}
+	if msg.At.IsZero() {
+		msg.At = d.clk.Now()
+	}
+	all, err := d.st.ListChannels(d.ctx)
+	if err != nil {
+		if d.ctx.Err() == nil {
+			slog.Error("notify: list channels failed", "err", err)
+		}
+		return
+	}
+	want := make(map[int64]bool, len(channelIDs))
+	for _, id := range channelIDs {
+		want[id] = true
+	}
+	var targets []int64
+	others := []int64{}
+	for _, c := range all {
+		if !c.Enabled {
+			continue
+		}
+		if msg.Event != EventSecurity && !SeverityAtLeast(msg.Severity, c.MinSeverity) {
+			continue
+		}
+		if len(want) == 0 || want[c.ID] {
+			targets = append(targets, c.ID)
+		} else {
+			others = append(others, c.ID)
+		}
+	}
+	if len(targets) == 0 {
+		return
+	}
+	del := &delivery{msg: msg, pending: len(targets), fallback: others}
+	for _, id := range targets {
+		d.enqueue(id, job{msg: msg, del: del, retry: true})
+	}
+}
+
+// Security sends a security event to every enabled channel, ignoring min severity.
+func (d *Dispatcher) Security(title, body string) {
+	d.Send(nil, Message{Event: EventSecurity, Severity: "critical", Title: title, Body: body})
+}
+
+// Test sends one test message synchronously and returns the channel's verdict.
+// It works for disabled channels too, so a channel can be tried before enabling it.
+func (d *Dispatcher) Test(ctx context.Context, channelID int64) error {
+	msg := Message{Event: EventTest, Severity: "info", Title: "Test notification",
+		Body: "This is a test message from OmniViewPlus.", At: d.clk.Now()}
+	return d.sendOnce(ctx, channelID, msg, true)
+}
+
+// enqueue hands j to the channel's worker without blocking. A full queue counts
+// as a failed job; after Close the job is dropped.
+func (d *Dispatcher) enqueue(channelID int64, j job) {
+	w := d.worker(channelID)
+	if w == nil {
+		return
+	}
+	select {
+	case w.queue <- j:
+	default:
+		d.finish(j.del, channelID, errQueueFull)
+	}
+}
+
+// worker returns the channel's worker, starting it on first use. It returns nil
+// once the dispatcher is closed.
+func (d *Dispatcher) worker(channelID int64) *worker {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.closed {
+		return nil
+	}
+	w, ok := d.workers[channelID]
+	if !ok {
+		w = &worker{d: d, id: channelID, queue: make(chan job, queueSize)}
+		d.workers[channelID] = w
+		d.wg.Add(1)
+		go func() {
+			defer d.wg.Done()
+			w.run()
+		}()
+	}
+	return w
+}
+
+// finish records the outcome of one job. When every target of a delivery has
+// failed it writes an audit entry and sends once to each fallback channel.
+// During shutdown the outcome is unknown, so nothing is logged, audited or resent.
+func (d *Dispatcher) finish(del *delivery, channelID int64, err error) {
+	if d.ctx.Err() != nil {
+		return
+	}
+	if err != nil {
+		slog.Warn("notify: send failed", "channel", channelID, "err", err)
+	}
+	if del == nil {
+		return
+	}
+	del.mu.Lock()
+	del.pending--
+	del.tried = append(del.tried, channelID)
+	if err == nil {
+		del.ok = true
+	}
+	failed := del.pending == 0 && !del.ok
+	del.mu.Unlock()
+	if !failed {
+		return
+	}
+	detail := map[string]any{
+		"event": del.msg.Event, "title": del.msg.Title,
+		"failed_channels": del.tried, "fallback_channels": del.fallback,
+	}
+	if err := d.st.InsertSystemAudit(d.ctx, d.clk.Now().UnixMilli(), "notify.failed", "channels", detail); err != nil {
+		slog.Error("notify: audit failed", "err", err)
+	}
+	for _, id := range del.fallback {
+		d.enqueue(id, job{msg: del.msg, retry: false})
+	}
+}
+
+// sendOnce loads the channel fresh, decrypts its config and makes one attempt.
+func (d *Dispatcher) sendOnce(ctx context.Context, channelID int64, msg Message, allowDisabled bool) error {
+	c, err := d.st.GetChannel(ctx, channelID)
+	if errors.Is(err, store.ErrNotFound) {
+		return fmt.Errorf("%w: channel no longer exists", errPermanent)
+	}
+	if err != nil {
+		return err
+	}
+	if !c.Enabled && !allowDisabled {
+		return fmt.Errorf("%w: channel is disabled", errPermanent)
+	}
+	impl, ok := Get(c.Type)
+	if !ok {
+		return fmt.Errorf("%w: unknown channel type %q", errPermanent, c.Type)
+	}
+	cfg, err := d.box.Unseal(c.ConfigEnc)
+	if err != nil {
+		return fmt.Errorf("%w: cannot decrypt channel config", errPermanent)
+	}
+	ctx, cancel := context.WithTimeout(ctx, d.sendTimeout)
+	defer cancel()
+	return impl.Send(ctx, cfg, msg)
+}
