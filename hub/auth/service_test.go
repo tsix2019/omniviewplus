@@ -489,6 +489,174 @@ func TestHashCostZeroUsesProductionStrength(t *testing.T) {
 	}
 }
 
+// enableTOTP turns two-step verification on for "root".
+func enableTOTP(t *testing.T, e *svcEnv) (secretB32 string, recovery []string) {
+	t.Helper()
+	ctx := context.Background()
+	secretB32, _, err := e.svc.BeginTOTP(ctx, e.uid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := TOTPCode(secretB32, e.clk.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	recovery, err = e.svc.ConfirmTOTP(ctx, e.uid, code)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return secretB32, recovery
+}
+
+// lockRootFromElsewhere locks the "user:root" key with failures from other
+// addresses, as concurrent requests would while another attempt is hashing.
+func lockRootFromElsewhere(t *testing.T, e *svcEnv) {
+	t.Helper()
+	for i := 1; i <= LoginMaxFailures; i++ {
+		e.svc.CheckLogin(context.Background(), "root", "bad", "", "10.0.1."+strconv.Itoa(i))
+	}
+	if _, locked := e.svc.Limiter.Locked("user:root"); !locked {
+		t.Fatal("user:root is not locked")
+	}
+}
+
+// An attempt that passed the initial lockout check before the key was locked
+// by concurrent failures must not get a verdict on its password.
+func TestInFlightLoginSeesLockout(t *testing.T) {
+	e := newSvcEnv(t)
+	ctx := context.Background()
+	keys := loginKeys("root", "10.0.0.50")
+	if err := e.svc.lockedErr(keys); err != nil {
+		t.Fatal(err) // the attempt passes the initial check
+	}
+	lockRootFromElsewhere(t, e) // ... and the key locks while it is hashing
+
+	for _, c := range []struct{ name, pw string }{{"correct password", testPassword}, {"wrong password", "wrong-password"}} {
+		u, err := e.svc.verifyLogin(ctx, keys, "root", c.pw, "")
+		var locked *LockedError
+		if u != nil || !errors.As(err, &locked) || locked.JustLocked || !locked.Until.Equal(e.clk.Now().Add(LoginLockout)) {
+			t.Fatalf("in-flight login with %s: user returned %v, err %#v; want *LockedError", c.name, u != nil, err)
+		}
+	}
+	if _, locked := e.svc.Limiter.Locked("user:root"); !locked {
+		t.Fatal("an in-flight correct password reset the locked user key")
+	}
+}
+
+// With two-step verification on, an in-flight attempt neither learns that its
+// password is right (ErrTOTPRequired) nor burns a recovery code.
+func TestInFlightLoginWithTOTPSeesLockout(t *testing.T) {
+	e := newSvcEnv(t)
+	ctx := context.Background()
+	_, recovery := enableTOTP(t, e)
+	keys := loginKeys("root", "10.0.0.50")
+	lockRootFromElsewhere(t, e)
+
+	for _, c := range []struct{ name, code string }{{"no code", ""}, {"recovery code", recovery[0]}} {
+		var locked *LockedError
+		if _, err := e.svc.verifyLogin(ctx, keys, "root", testPassword, c.code); !errors.As(err, &locked) {
+			t.Fatalf("in-flight login with %s err = %v; want *LockedError", c.name, err)
+		}
+	}
+	e.clk.Advance(LoginLockout)
+	if _, err := e.svc.CheckLogin(ctx, "root", testPassword, recovery[0], "10.0.0.50"); err != nil {
+		t.Fatalf("recovery code was consumed by a locked attempt: %v", err)
+	}
+}
+
+func TestNilSecretBox(t *testing.T) {
+	e := newSvcEnv(t)
+	ctx := context.Background()
+	_, recovery := enableTOTP(t, e)
+	svc := NewService(e.st, nil, e.clk)
+	svc.HashCost = 1000
+
+	if _, err := svc.CheckLogin(ctx, "root", testPassword, recovery[0], "ip"); !errors.Is(err, errNoSecretBox) {
+		t.Fatalf("CheckLogin of a TOTP user err = %v", err)
+	}
+	if _, _, err := svc.BeginTOTP(ctx, e.uid); !errors.Is(err, errNoSecretBox) {
+		t.Fatalf("BeginTOTP err = %v", err)
+	}
+	pendingSecret, _ := NewTOTPSecret()
+	svc.pending[e.uid] = pendingTOTP{secret: pendingSecret, expires: e.clk.Now().Add(time.Minute)}
+	code, _ := TOTPCode(pendingSecret, e.clk.Now())
+	if _, err := svc.ConfirmTOTP(ctx, e.uid, code); !errors.Is(err, errNoSecretBox) {
+		t.Fatalf("ConfirmTOTP err = %v", err)
+	}
+	// The command-line rescue path works without a box.
+	if err := svc.DisableTOTP(ctx, e.uid); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.SetPassword(ctx, e.uid, "rescue-password-1", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.CheckLogin(ctx, "root", "rescue-password-1", "", "ip"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestWarmComputesDummyHash(t *testing.T) {
+	svc := NewService(nil, nil, clock.NewFake(time.UnixMilli(1_790_000_000_000)))
+	svc.HashCost = 1000
+	if svc.dummyHash != "" {
+		t.Fatal("NewService computed the dummy hash")
+	}
+	svc.Warm()
+	if !strings.HasPrefix(svc.dummyHash, "pbkdf2-sha256$1000$") || !VerifyPassword(svc.dummyHash, "dummy-password-for-timing") {
+		t.Fatalf("dummy hash after Warm = %q", svc.dummyHash)
+	}
+}
+
+// A correct password without the code is not a failure: it never locks.
+func TestTOTPRequiredDoesNotCountAsFailure(t *testing.T) {
+	e := newSvcEnv(t)
+	ctx := context.Background()
+	secretB32, _ := enableTOTP(t, e)
+	for i := 1; i <= LoginMaxFailures+1; i++ {
+		if _, err := e.svc.Login(ctx, "root", testPassword, "", "10.0.0.9", ""); !errors.Is(err, ErrTOTPRequired) {
+			t.Fatalf("attempt %d err = %v", i, err)
+		}
+	}
+	code, _ := TOTPCode(secretB32, e.clk.Now())
+	if _, err := e.svc.Login(ctx, "root", testPassword, code, "10.0.0.9", ""); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A successful login resets only the user key; the address keeps counting.
+func TestSuccessfulLoginKeepsIPCounter(t *testing.T) {
+	e := newSvcEnv(t)
+	ctx := context.Background()
+	for i := 1; i < LoginMaxFailures; i++ {
+		if _, err := e.svc.Login(ctx, "ghost", "bad", "", "10.0.0.9", ""); !errors.Is(err, ErrInvalidCredentials) {
+			t.Fatalf("attempt %d err = %v", i, err)
+		}
+	}
+	if _, err := e.svc.Login(ctx, "root", testPassword, "", "10.0.0.9", ""); err != nil {
+		t.Fatal(err)
+	}
+	var locked *LockedError
+	if _, err := e.svc.Login(ctx, "ghost2", "bad", "", "10.0.0.9", ""); !errors.As(err, &locked) || !locked.JustLocked {
+		t.Fatalf("5th failure from the address err = %#v; want it to lock", err)
+	}
+}
+
+func TestDisabledUserTokenRejected(t *testing.T) {
+	e := newSvcEnv(t)
+	ctx := context.Background()
+	plain, _, err := e.svc.CreateAPIToken(ctx, e.uid, "bot", "write", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.AuthenticateToken(ctx, plain); err != nil {
+		t.Fatal(err)
+	}
+	disableRoot(t, e)
+	if _, err := e.svc.AuthenticateToken(ctx, plain); !errors.Is(err, ErrUnauthenticated) {
+		t.Fatalf("disabled user's token err = %v", err)
+	}
+}
+
 func mustHash(t *testing.T, e *svcEnv, pw string) string {
 	t.Helper()
 	h, err := e.svc.Hash(pw)

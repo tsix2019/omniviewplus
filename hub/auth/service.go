@@ -50,6 +50,9 @@ var (
 	ErrTOTPAlreadyEnabled  = errors.New("auth: two-step verification is already enabled")
 	ErrTOTPNotStarted      = errors.New("auth: two-step verification setup was not started or has expired")
 	ErrInvalidTokenRequest = errors.New("auth: invalid API token request")
+
+	// errNoSecretBox is returned by the TOTP methods of a Service built without a secret.Box.
+	errNoSecretBox = errors.New("auth: secret box not configured")
 )
 
 // LockedError is returned by Login while the IP address or user name is locked out.
@@ -96,8 +99,8 @@ type pendingTOTP struct {
 	expires time.Time
 }
 
-// NewService returns a Service. box may be nil; then only the methods that
-// seal or unseal TOTP secrets are unusable.
+// NewService returns a Service. box may be nil; then the methods that seal
+// or unseal TOTP secrets return an error (the rest work).
 func NewService(st *store.Store, box *secret.Box, clk clock.Clock) *Service {
 	return &Service{
 		HashCost: PasswordIterations,
@@ -291,6 +294,12 @@ func (s *Service) dummy() string {
 	return s.dummyHash
 }
 
+// Warm computes the dummy hash used for unknown-user logins, so the first
+// such login is not slower than later ones. Call it once HashCost is final
+// (the hub calls it after configuring the Service); NewService does not,
+// because HashCost may still change after construction.
+func (s *Service) Warm() { s.dummy() }
+
 // Login checks the password and, when two-step verification is on, the TOTP
 // or recovery code, then starts a session. Errors: *LockedError,
 // ErrInvalidCredentials, ErrTOTPRequired, ErrInvalidTOTP.
@@ -313,16 +322,38 @@ func (s *Service) Login(ctx context.Context, username, password, code, ip, userA
 // does so with (*api.Server).StartSession). Errors: *LockedError,
 // ErrInvalidCredentials, ErrTOTPRequired, ErrInvalidTOTP.
 func (s *Service) CheckLogin(ctx context.Context, username, password, code, ip string) (*store.User, error) {
+	keys := loginKeys(username, ip)
+	if err := s.lockedErr(keys); err != nil {
+		return nil, err
+	}
+	return s.verifyLogin(ctx, keys, username, password, code)
+}
+
+// loginKeys returns the limiter keys of a login attempt: "ip:<ip>" and
+// "user:<lower-cased name, at most maxLoginNameLen bytes>".
+func loginKeys(username, ip string) []string {
 	name := strings.ToLower(username)
 	if len(name) > maxLoginNameLen {
 		name = name[:maxLoginNameLen] // never store attacker-sized limiter keys
 	}
-	keys := []string{"ip:" + ip, "user:" + name}
+	return []string{"ip:" + ip, "user:" + name}
+}
+
+// lockedErr returns a *LockedError when any of keys is locked, otherwise nil.
+func (s *Service) lockedErr(keys []string) error {
 	for _, k := range keys {
 		if until, locked := s.Limiter.Locked(k); locked {
-			return nil, &LockedError{Until: until}
+			return &LockedError{Until: until}
 		}
 	}
+	return nil
+}
+
+// verifyLogin is CheckLogin after the initial lockout check. Password hashing
+// takes long enough for concurrent attempts to lock a key meanwhile, so every
+// answer that would reveal something about the password re-checks the lock:
+// once a key is locked, in-flight attempts get *LockedError, never a verdict.
+func (s *Service) verifyLogin(ctx context.Context, keys []string, username, password, code string) (*store.User, error) {
 	fail := func(reason error) error {
 		lockedNow := false
 		for _, k := range keys {
@@ -332,6 +363,9 @@ func (s *Service) CheckLogin(ctx context.Context, username, password, code, ip s
 		}
 		if lockedNow {
 			return &LockedError{Until: s.clk.Now().Add(LoginLockout), JustLocked: true}
+		}
+		if err := s.lockedErr(keys); err != nil {
+			return err
 		}
 		return reason
 	}
@@ -351,6 +385,11 @@ func (s *Service) CheckLogin(ctx context.Context, username, password, code, ip s
 	if !VerifyPassword(u.PasswordHash, password) || u.Disabled {
 		return nil, fail(ErrInvalidCredentials)
 	}
+	// The password is right. Re-check before saying anything that confirms
+	// it (ErrTOTPRequired, success) and before a recovery code is consumed.
+	if err := s.lockedErr(keys); err != nil {
+		return nil, err
+	}
 	if u.TOTPSecretEnc != nil {
 		if code == "" {
 			return nil, ErrTOTPRequired
@@ -362,12 +401,18 @@ func (s *Service) CheckLogin(ctx context.Context, username, password, code, ip s
 		if !ok {
 			return nil, fail(ErrInvalidTOTP)
 		}
+		if err := s.lockedErr(keys); err != nil {
+			return nil, err
+		}
 	}
 	s.Limiter.Reset(keys[1])
 	return u, nil
 }
 
 func (s *Service) checkSecondFactor(ctx context.Context, u *store.User, code string) (bool, error) {
+	if s.box == nil {
+		return false, errNoSecretBox
+	}
 	code = strings.TrimSpace(code)
 	secretRaw, err := s.box.Unseal(u.TOTPSecretEnc)
 	if err != nil {
@@ -473,6 +518,9 @@ func (s *Service) Hash(password string) (string, error) {
 
 // BeginTOTP generates a secret and keeps it in memory for 10 minutes until ConfirmTOTP.
 func (s *Service) BeginTOTP(ctx context.Context, userID int64) (secretB32, uri string, err error) {
+	if s.box == nil {
+		return "", "", errNoSecretBox // ConfirmTOTP could never seal the secret
+	}
 	u, err := s.st.UserByID(ctx, userID)
 	if err != nil {
 		return "", "", err
@@ -493,6 +541,9 @@ func (s *Service) BeginTOTP(ctx context.Context, userID int64) (secretB32, uri s
 // ConfirmTOTP checks a code against the pending secret, enables two-step
 // verification and returns the recovery codes (shown to the user once).
 func (s *Service) ConfirmTOTP(ctx context.Context, userID int64, code string) ([]string, error) {
+	if s.box == nil {
+		return nil, errNoSecretBox
+	}
 	s.mu.Lock()
 	p, ok := s.pending[userID]
 	s.mu.Unlock()
