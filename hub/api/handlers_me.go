@@ -4,7 +4,6 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
-	"strings"
 
 	"github.com/tsix2019/omniviewplus/hub/auth"
 	"github.com/tsix2019/omniviewplus/hub/store"
@@ -43,44 +42,6 @@ func errInvalidPassword() error {
 
 func errInvalidTOTP() error {
 	return Error(http.StatusBadRequest, "invalid_totp", "wrong verification code")
-}
-
-// passwordLimiterKeys are the login limiter keys a wrong current password
-// counts against: the same ones a sign-in as username from this address uses.
-func passwordLimiterKeys(r *http.Request, username string) []string {
-	return []string{"ip:" + clientIP(r), "user:" + strings.ToLower(username)}
-}
-
-// lockedFor returns a *auth.LockedError when any of keys is locked, otherwise nil.
-func (s *Server) lockedFor(keys []string) error {
-	for _, k := range keys {
-		if until, locked := s.auth.Limiter.Locked(k); locked {
-			return &auth.LockedError{Until: until}
-		}
-	}
-	return nil
-}
-
-// failCurrentPassword counts a wrong current password against keys. It
-// returns the fresh *auth.LockedError (after auditing it and raising the
-// security event) when this failure locked a key, the existing one when a
-// key is locked already, and invalid_password otherwise.
-func (s *Server) failCurrentPassword(r *http.Request, keys []string) error {
-	lockedNow := false
-	for _, k := range keys {
-		if s.auth.Limiter.Fail(k) {
-			lockedNow = true
-		}
-	}
-	if lockedNow {
-		p := principal(r)
-		s.noteFreshLock(r, &p.UserID, p.Username)
-		return &auth.LockedError{Until: s.d.Clock.Now().Add(auth.LoginLockout), JustLocked: true}
-	}
-	if err := s.lockedFor(keys); err != nil {
-		return err
-	}
-	return errInvalidPassword()
 }
 
 // apiTokenJSON is the ApiToken schema.
@@ -142,17 +103,19 @@ func (s *Server) handleMyPassword(w http.ResponseWriter, r *http.Request) error 
 		return err
 	}
 	p := principal(r)
-	// Re-entering the current password is a password guess like a sign-in:
-	// it shares the login lockout, so a hijacked session cannot brute-force it.
-	keys := passwordLimiterKeys(r, p.Username)
-	if err := s.lockedFor(keys); err != nil {
-		return err
-	}
-	err := s.auth.ChangePassword(r.Context(), p.UserID, req.Current, req.New, stateOf(r).who.SessionID)
-	if errors.Is(err, auth.ErrInvalidCredentials) {
-		return s.failCurrentPassword(r, keys)
-	}
-	if err != nil {
+	// ChangePassword shares the login lockout, so a hijacked session cannot
+	// brute-force the current password.
+	err := s.auth.ChangePassword(r.Context(), p.UserID, req.Current, req.New, stateOf(r).who.SessionID, clientIP(r))
+	var locked *auth.LockedError
+	switch {
+	case errors.As(err, &locked):
+		if locked.JustLocked {
+			s.noteFreshLock(r, &p.UserID, p.Username)
+		}
+		return err // writeError answers 429 locked with Retry-After
+	case errors.Is(err, auth.ErrInvalidCredentials):
+		return errInvalidPassword()
+	case err != nil:
 		return passwordError(err)
 	}
 	s.Audit(r, "me.password", selfTarget(r), nil)
@@ -244,10 +207,11 @@ func (s *Server) handleTOTPDisable(w http.ResponseWriter, r *http.Request) error
 	if err := s.auth.DisableTOTP(ctx, uid); err != nil {
 		return err
 	}
+	// Record the change before anything else can fail.
+	s.Audit(r, "me.totp.disable", selfTarget(r), nil)
 	if err := s.d.Store.DeleteUserSessions(ctx, uid, auth.HashSessionID(stateOf(r).who.SessionID)); err != nil {
 		return err
 	}
-	s.Audit(r, "me.totp.disable", selfTarget(r), nil)
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }

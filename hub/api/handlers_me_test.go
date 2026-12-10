@@ -174,6 +174,26 @@ func TestChangeOwnPasswordLockout(t *testing.T) {
 	wantStatus(t, e.do(t, a, "POST", "/api/v1/me/password", good), 204)
 }
 
+// A successful change does not reset the failure counters.
+func TestChangeOwnPasswordSuccessDoesNotReset(t *testing.T) {
+	e := newEnv(t)
+	a := e.actor(t, auth.RoleViewer)
+	const path = "/api/v1/me/password"
+
+	for i := 0; i < auth.LoginMaxFailures-1; i++ {
+		wantError(t, e.do(t, a, "POST", path, map[string]string{"current_password": "wrong-password", "new_password": "brand-new-password"}), 400, "invalid_password")
+	}
+	wantStatus(t, e.do(t, a, "POST", path, map[string]string{"current_password": testPassword, "new_password": "brand-new-password"}), 204)
+	rec := e.do(t, a, "POST", path, map[string]string{"current_password": "wrong-password", "new_password": "even-newer-password"})
+	wantError(t, rec, 429, "locked")
+	if got := rec.Header().Get("Retry-After"); got != "900" {
+		t.Fatalf("Retry-After = %q; want 900", got)
+	}
+	// The new password is still in place.
+	e.clk.Advance(auth.LoginLockout)
+	wantStatus(t, e.do(t, nil, "POST", "/api/v1/auth/login", map[string]string{"username": a.name, "password": "brand-new-password"}), 200)
+}
+
 func TestTOTPEnrolmentOverAPI(t *testing.T) {
 	e := newEnv(t)
 	a := e.actor(t, auth.RoleViewer)
@@ -314,6 +334,30 @@ func TestDisableTOTPLockout(t *testing.T) {
 	e.clk.Advance(auth.LoginLockout)
 	good["totp"] = e.currentTOTP(t, secretB32)
 	wantStatus(t, e.do(t, a, "POST", path, good), 204)
+}
+
+// Wrong codes with the right password are failures too.
+func TestDisableTOTPWrongCodesLockOut(t *testing.T) {
+	e := newEnv(t)
+	a := e.actor(t, auth.RoleViewer)
+	secretB32, _ := e.enableTOTP(t, a)
+	const path = "/api/v1/me/totp/disable"
+
+	bad := map[string]string{"current_password": testPassword, "totp": e.wrongTOTP(t, secretB32)}
+	for i := 0; i < auth.LoginMaxFailures-1; i++ {
+		wantError(t, e.do(t, a, "POST", path, bad), 400, "invalid_totp")
+	}
+	rec := e.do(t, a, "POST", path, bad)
+	wantError(t, rec, 429, "locked")
+	if got := rec.Header().Get("Retry-After"); got != "900" {
+		t.Fatalf("Retry-After = %q; want 900", got)
+	}
+	e.wantAudit(t, "login.locked", "user:"+a.name, a.name)
+	good := map[string]string{"current_password": testPassword, "totp": e.currentTOTP(t, secretB32)}
+	wantError(t, e.do(t, a, "POST", path, good), 429, "locked")
+	if !e.totpEnabled(t, a.id) {
+		t.Fatal("two-step verification was turned off while locked")
+	}
 }
 
 func TestOwnAPITokens(t *testing.T) {

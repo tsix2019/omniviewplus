@@ -434,14 +434,14 @@ func TestChangeAndSetPassword(t *testing.T) {
 	keep, _, _ := e.svc.CreateSession(ctx, e.uid, "ip", "ua")
 	drop, _, _ := e.svc.CreateSession(ctx, e.uid, "ip", "ua")
 
-	if err := e.svc.ChangePassword(ctx, e.uid, "wrong", "new-password-123", keep); !errors.Is(err, ErrInvalidCredentials) {
+	if err := e.svc.ChangePassword(ctx, e.uid, "wrong", "new-password-123", keep, "10.0.0.9"); !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatalf("wrong current password err = %v", err)
 	}
-	if err := e.svc.ChangePassword(ctx, e.uid, testPassword, "short", keep); !errors.Is(err, ErrPasswordTooShort) {
+	if err := e.svc.ChangePassword(ctx, e.uid, testPassword, "short", keep, "10.0.0.9"); !errors.Is(err, ErrPasswordTooShort) {
 		t.Fatalf("short password err = %v", err)
 	}
 	e.st.SetUserPassword(ctx, e.uid, mustHash(t, e, testPassword), true)
-	if err := e.svc.ChangePassword(ctx, e.uid, testPassword, "new-password-123", keep); err != nil {
+	if err := e.svc.ChangePassword(ctx, e.uid, testPassword, "new-password-123", keep, "10.0.0.9"); err != nil {
 		t.Fatal(err)
 	}
 	u, _ := e.st.UserByID(ctx, e.uid)
@@ -561,6 +561,112 @@ func TestInFlightLoginWithTOTPSeesLockout(t *testing.T) {
 	e.clk.Advance(LoginLockout)
 	if _, err := e.svc.CheckLogin(ctx, "root", testPassword, recovery[0], "10.0.0.50"); err != nil {
 		t.Fatalf("recovery code was consumed by a locked attempt: %v", err)
+	}
+}
+
+// wantPasswordUnchanged checks that root still has testPassword and that the
+// session sid is still valid.
+func wantPasswordUnchanged(t *testing.T, e *svcEnv, sid string) {
+	t.Helper()
+	u, err := e.st.UserByID(context.Background(), e.uid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !VerifyPassword(u.PasswordHash, testPassword) {
+		t.Fatal("the password was changed")
+	}
+	if _, err := e.svc.AuthenticateSession(context.Background(), sid); err != nil {
+		t.Fatalf("a session was ended: %v", err)
+	}
+}
+
+// Wrong current passwords share the login lockout; while locked even the right
+// one changes nothing, and a success never resets the counters.
+func TestChangePasswordLockout(t *testing.T) {
+	e := newSvcEnv(t)
+	ctx := context.Background()
+	other, _, _ := e.svc.CreateSession(ctx, e.uid, "ip", "ua")
+	const ip = "10.0.0.50"
+
+	for i := 0; i < LoginMaxFailures-1; i++ {
+		if err := e.svc.ChangePassword(ctx, e.uid, "wrong", "new-password-123", "", ip); !errors.Is(err, ErrInvalidCredentials) {
+			t.Fatalf("failure %d err = %v", i+1, err)
+		}
+	}
+	var locked *LockedError
+	err := e.svc.ChangePassword(ctx, e.uid, "wrong", "new-password-123", "", ip)
+	if !errors.As(err, &locked) || !locked.JustLocked || !locked.Until.Equal(e.clk.Now().Add(LoginLockout)) {
+		t.Fatalf("fifth failure err = %#v; want a fresh *LockedError", err)
+	}
+	for _, next := range []string{"new-password-123", "short"} {
+		err := e.svc.ChangePassword(ctx, e.uid, testPassword, next, "", ip)
+		if !errors.As(err, &locked) || locked.JustLocked {
+			t.Fatalf("right password while locked (new %q) err = %v; want *LockedError", next, err)
+		}
+	}
+	wantPasswordUnchanged(t, e, other)
+	if _, err := e.svc.CheckLogin(ctx, "root", testPassword, "", "10.9.9.9"); !errors.As(err, &locked) {
+		t.Fatalf("sign-in as root while locked err = %v; want *LockedError", err)
+	}
+
+	// After the lockout: 4 failures, a success, then one more failure locks again.
+	e.clk.Advance(LoginLockout)
+	for i := 0; i < LoginMaxFailures-1; i++ {
+		e.svc.ChangePassword(ctx, e.uid, "wrong", "new-password-123", "", "10.0.0.51")
+	}
+	if err := e.svc.ChangePassword(ctx, e.uid, testPassword, "new-password-123", "", "10.0.0.51"); err != nil {
+		t.Fatal(err)
+	}
+	err = e.svc.ChangePassword(ctx, e.uid, "wrong", "newer-password-456", "", "10.0.0.51")
+	if !errors.As(err, &locked) || !locked.JustLocked {
+		t.Fatalf("failure after a success err = %v; want a fresh *LockedError (no reset on success)", err)
+	}
+}
+
+// A change that passed the initial lockout check before concurrent failures
+// locked a key gets *LockedError: no verdict on the password, no policy
+// error that would confirm it, and nothing committed.
+func TestInFlightChangePasswordSeesLockout(t *testing.T) {
+	e := newSvcEnv(t)
+	ctx := context.Background()
+	keep, _, _ := e.svc.CreateSession(ctx, e.uid, "ip", "ua")
+	other, _, _ := e.svc.CreateSession(ctx, e.uid, "ip", "ua")
+	u, err := e.st.UserByID(ctx, e.uid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := loginKeys(u.Username, "10.0.0.50")
+	if err := e.svc.lockedErr(keys); err != nil {
+		t.Fatal(err) // the change passes the initial check
+	}
+	lockRootFromElsewhere(t, e) // ... and the user key locks while it is hashing
+
+	for _, c := range []struct{ name, current, next string }{
+		{"right password", testPassword, "new-password-123"},
+		{"right password, too-short new one", testPassword, "short"},
+		{"wrong password", "wrong-password", "new-password-123"},
+	} {
+		err := e.svc.changePassword(ctx, u, keys, c.current, c.next, keep)
+		var locked *LockedError
+		if !errors.As(err, &locked) || locked.JustLocked {
+			t.Fatalf("in-flight change with %s err = %#v; want *LockedError", c.name, err)
+		}
+	}
+	wantPasswordUnchanged(t, e, other)
+
+	// The last step re-checks too: a key that locks while the new password is
+	// being hashed stops the commit.
+	hash, err := HashPasswordCost("new-password-123", e.svc.cost())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var locked *LockedError
+	if err := e.svc.commitPassword(ctx, e.uid, keys, hash, keep); !errors.As(err, &locked) {
+		t.Fatalf("commit while locked err = %v; want *LockedError", err)
+	}
+	wantPasswordUnchanged(t, e, other)
+	if _, locked := e.svc.Limiter.Locked("user:root"); !locked {
+		t.Fatal("the locked user key was reset")
 	}
 }
 

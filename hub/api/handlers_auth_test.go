@@ -169,7 +169,7 @@ func TestLoginWithTOTP(t *testing.T) {
 	if e.auditCount(t) != before {
 		t.Fatal("totp_required must not be audited as a failure")
 	}
-	wantError(t, e.do(t, nil, "POST", "/api/v1/auth/login", login("000000")), 401, "invalid_totp")
+	wantError(t, e.do(t, nil, "POST", "/api/v1/auth/login", login(e.wrongTOTP(t, secretB32))), 401, "invalid_totp")
 	e.wantAudit(t, "login.fail", "user:root", "root")
 
 	rec := e.do(t, nil, "POST", "/api/v1/auth/login", login(code))

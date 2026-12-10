@@ -349,26 +349,32 @@ func (s *Service) lockedErr(keys []string) error {
 	return nil
 }
 
+// fail records a wrong password or code against every key. It returns a
+// *LockedError with JustLocked when this failure locked a key, a plain
+// *LockedError when a key is locked already (another request locked it while
+// this one was hashing), and reason otherwise.
+func (s *Service) fail(keys []string, reason error) error {
+	lockedNow := false
+	for _, k := range keys {
+		if s.Limiter.Fail(k) {
+			lockedNow = true
+		}
+	}
+	if lockedNow {
+		return &LockedError{Until: s.clk.Now().Add(LoginLockout), JustLocked: true}
+	}
+	if err := s.lockedErr(keys); err != nil {
+		return err
+	}
+	return reason
+}
+
 // verifyLogin is CheckLogin after the initial lockout check. Password hashing
 // takes long enough for concurrent attempts to lock a key meanwhile, so every
 // answer that would reveal something about the password re-checks the lock:
 // once a key is locked, in-flight attempts get *LockedError, never a verdict.
 func (s *Service) verifyLogin(ctx context.Context, keys []string, username, password, code string) (*store.User, error) {
-	fail := func(reason error) error {
-		lockedNow := false
-		for _, k := range keys {
-			if s.Limiter.Fail(k) {
-				lockedNow = true
-			}
-		}
-		if lockedNow {
-			return &LockedError{Until: s.clk.Now().Add(LoginLockout), JustLocked: true}
-		}
-		if err := s.lockedErr(keys); err != nil {
-			return err
-		}
-		return reason
-	}
+	fail := func(reason error) error { return s.fail(keys, reason) }
 
 	var u *store.User
 	err := store.ErrNotFound // over-long names are treated as unknown users
@@ -464,20 +470,52 @@ func (s *Service) consumeRecoveryCode(ctx context.Context, userID int64, code st
 // ---------- passwords ----------
 
 // ChangePassword verifies the current password, stores the new one, clears
-// must_change_password and ends every other session of the user.
-func (s *Service) ChangePassword(ctx context.Context, userID int64, current, next, keepSessionID string) error {
+// must_change_password and ends every other session of the user. Re-entering
+// the current password is a guess like a sign-in, so it shares the login
+// lockout of ip and the user's name: a wrong current password counts as a
+// failure, and while either key is locked nothing is checked or changed.
+// The counters are never reset here. Errors: *LockedError,
+// ErrInvalidCredentials, ErrPasswordTooShort, ErrPasswordTooLong.
+func (s *Service) ChangePassword(ctx context.Context, userID int64, current, next, keepSessionID, ip string) error {
 	u, err := s.st.UserByID(ctx, userID)
 	if err != nil {
 		return err
 	}
+	keys := loginKeys(u.Username, ip)
+	if err := s.lockedErr(keys); err != nil {
+		return err
+	}
+	return s.changePassword(ctx, u, keys, current, next, keepSessionID)
+}
+
+// changePassword is ChangePassword after the initial lockout check. Like
+// verifyLogin it re-checks the lock after hashing, so a request that was
+// already in flight when concurrent failures locked a key gets *LockedError
+// and commits nothing.
+func (s *Service) changePassword(ctx context.Context, u *store.User, keys []string, current, next, keepSessionID string) error {
 	if !VerifyPassword(u.PasswordHash, current) {
-		return ErrInvalidCredentials
+		return s.fail(keys, ErrInvalidCredentials)
+	}
+	// The password is right. Re-check before a policy error on next could
+	// confirm that to a request that is already locked out.
+	if err := s.lockedErr(keys); err != nil {
+		return err
 	}
 	if err := ValidatePassword(next); err != nil {
 		return err
 	}
 	hash, err := HashPasswordCost(next, s.cost())
 	if err != nil {
+		return err
+	}
+	return s.commitPassword(ctx, u.ID, keys, hash, keepSessionID)
+}
+
+// commitPassword stores the new hash and ends the user's other sessions,
+// unless a key was locked while the new password was being hashed: then it
+// returns *LockedError and changes nothing.
+func (s *Service) commitPassword(ctx context.Context, userID int64, keys []string, hash, keepSessionID string) error {
+	if err := s.lockedErr(keys); err != nil {
 		return err
 	}
 	if err := s.st.SetUserPassword(ctx, userID, hash, false); err != nil {
