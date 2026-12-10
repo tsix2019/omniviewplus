@@ -3,7 +3,9 @@ package stream
 import (
 	"fmt"
 	"reflect"
+	"sort"
 	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -111,6 +113,56 @@ func TestBusOnSubscribeHook(t *testing.T) {
 	defer cancel()
 	if !reflect.DeepEqual(got, []string{"device:3"}) {
 		t.Fatalf("hook calls = %v", got)
+	}
+
+	// Two distinct topics plus a duplicate: once per distinct topic.
+	mu.Lock()
+	got = nil
+	mu.Unlock()
+	_, cancel2 := b.Subscribe([]string{"a", "b", "a"})
+	defer cancel2()
+	mu.Lock()
+	defer mu.Unlock()
+	sort.Strings(got)
+	if !reflect.DeepEqual(got, []string{"a", "b"}) {
+		t.Fatalf("hook calls = %v; want one per distinct topic", got)
+	}
+}
+
+func TestBusFullSubscriberNeverBlocksPublishers(t *testing.T) {
+	b := NewBus()
+	stuck, cancelStuck := b.Subscribe([]string{"overview"}) // never reads
+	defer cancelStuck()
+	live, cancelLive := b.Subscribe([]string{"overview"})
+	defer cancelLive()
+
+	var received atomic.Int64
+	drained := make(chan struct{})
+	go func() {
+		defer close(drained)
+		for range live {
+			received.Add(1)
+		}
+	}()
+
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			for j := 0; j < 200; j++ {
+				b.Publish("overview", "n", fmt.Sprint(i, j))
+			}
+		}(i)
+	}
+	wg.Wait()
+	if len(stuck) != 64 {
+		t.Fatalf("stuck subscriber buffered %d events; want 64", len(stuck))
+	}
+	cancelLive() // closes the channel; the drain goroutine exits
+	<-drained
+	if received.Load() == 0 {
+		t.Fatal("draining subscriber received nothing")
 	}
 }
 

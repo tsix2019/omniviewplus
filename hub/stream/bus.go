@@ -1,4 +1,3 @@
-// Package stream is the hub's in-process publish/subscribe bus and its SSE endpoint.
 package stream
 
 import (
@@ -12,7 +11,8 @@ import (
 // before the oldest ones are dropped.
 const subscriberBuffer = 64
 
-// Event is one published message. Data is JSON.
+// Event is one published message. Data is JSON. The same Data slice is
+// shared between all subscribers of the event and must be treated as read-only.
 type Event struct {
 	Topic, Name string
 	Data        []byte
@@ -31,6 +31,7 @@ type subscriber struct {
 	ch     chan Event
 }
 
+// NewBus returns an empty bus ready for use.
 func NewBus() *Bus {
 	return &Bus{subs: map[*subscriber]struct{}{}, counts: map[string]int{}}
 }
@@ -39,16 +40,23 @@ func NewBus() *Bus {
 // never blocks: a subscriber whose buffer is full loses its oldest event.
 func (b *Bus) Publish(topic, name string, data any) {
 	b.mu.RLock()
-	defer b.mu.RUnlock()
-	if b.counts[topic] == 0 {
+	n := b.counts[topic]
+	b.mu.RUnlock()
+	if n == 0 {
 		return
 	}
+	// Marshal outside the lock so a slow or re-entrant MarshalJSON cannot
+	// stall other publishers behind a pending writer.
 	raw, err := json.Marshal(data)
 	if err != nil {
 		slog.Error("stream: marshal event", "topic", topic, "event", name, "err", err)
 		return
 	}
 	ev := Event{Topic: topic, Name: name, Data: raw}
+	// The read lock is held across every channel operation so that cancel
+	// (which closes the channel under the write lock) can never race a send.
+	b.mu.RLock()
+	defer b.mu.RUnlock()
 	for s := range b.subs {
 		if _, ok := s.topics[topic]; !ok {
 			continue
