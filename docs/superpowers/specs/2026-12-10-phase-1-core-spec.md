@@ -1358,7 +1358,7 @@ func (h *Hub) Close()
 ```
 
 - 数据库文件为 `<data_dir>/ovp.db`。
-- 每次用注册令牌认证成功都会在 `Welcome.issued_token` 下发设备令牌：指纹已登记的设备令牌被轮换且不消耗 `max_uses`。采集端只要收到非空的 `issued_token` 就覆盖本地保存的令牌。
+- 每次用注册令牌认证成功都会在 `Welcome.issued_token` 下发设备令牌：指纹已登记的设备令牌被轮换且不消耗 `max_uses`。采集端只要收到非空的 `issued_token` 就覆盖本地保存的令牌。 因此「持有有效注册令牌 + 知道某设备的指纹」就能轮换该设备的令牌并挤掉它的采集端：指纹应视为敏感信息（不在界面、日志、公开状态页中显示完整指纹），注册令牌应设有效期或次数上限。
 - `Report` 限流为令牌桶：每秒 2 帧、突发 600 帧（容纳断线补传）。
 - 令牌无效时先完成 WebSocket 握手再以 4003 关闭（HTTP 状态码无法携带关闭码）。
 - 删除设备或轮换令牌后，接口层须调用 `store.ForgetDevice(id)` 与 `ingest.Disconnect(id, ovpv1.CloseBadToken)`。
