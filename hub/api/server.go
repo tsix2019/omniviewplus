@@ -404,3 +404,9 @@ func (s *Server) auditAs(r *http.Request, userID *int64, username, action, targe
 		slog.Error("api: write audit log", "action", action, "err", err)
 	}
 }
+
+// SetHashCost sets the PBKDF2 iteration count for password hashes the server
+// creates (and for the unknown-user dummy hash). It is for tests and fixtures,
+// must be called before the server handles any request, and production never
+// calls it.
+func (s *Server) SetHashCost(n int) { s.auth.HashCost = n }

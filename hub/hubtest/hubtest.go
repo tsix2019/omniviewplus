@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -107,6 +108,7 @@ func New(t testing.TB, tweak ...func(*config.Config)) *Env {
 	hub := ingest.New(ingest.Options{Store: st, Clock: clk, ReportInterval: 30 * time.Second, HubVersion: "test"})
 	t.Cleanup(hub.Close)
 	srv := api.New(api.Deps{Store: st, Ingest: hub, Bus: bus, Secret: box, Clock: clk, Config: cfg})
+	srv.SetHashCost(1000) // cheap on purpose; production uses 600000
 	t.Cleanup(srv.CloseStreams)
 
 	e := &Env{
@@ -243,10 +245,28 @@ var (
 )
 
 // SpecPath returns the absolute path of proto/openapi.yaml, found relative
-// to this source file so that it works from any package's test.
+// to this source file so that it works from any package's test. When the
+// binary was built with -trimpath the source path does not exist; SpecPath
+// then walks up from the working directory to the directory holding go.mod.
 func SpecPath() string {
 	_, file, _, _ := runtime.Caller(0)
-	return filepath.Join(filepath.Dir(file), "..", "..", "proto", "openapi.yaml")
+	p := filepath.Join(filepath.Dir(file), "..", "..", "proto", "openapi.yaml")
+	if _, err := os.Stat(p); err == nil {
+		return p
+	}
+	if dir, err := os.Getwd(); err == nil {
+		for {
+			if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+				return filepath.Join(dir, "proto", "openapi.yaml")
+			}
+			parent := filepath.Dir(dir)
+			if parent == dir {
+				break
+			}
+			dir = parent
+		}
+	}
+	return p
 }
 
 func loadDoc() (*openapi3.T, error) {
@@ -283,7 +303,7 @@ func findPath(d *openapi3.T, reqPath string) (string, *openapi3.PathItem) {
 				break
 			}
 		}
-		if ok && literal > bestLiteral {
+		if ok && (literal > bestLiteral || (literal == bestLiteral && tmpl < best)) {
 			best, bestLiteral = tmpl, literal
 		}
 	}

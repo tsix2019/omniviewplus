@@ -310,16 +310,69 @@ func TestOnlyTestsImportHubtest(t *testing.T) {
 	if _, err := exec.LookPath("go"); err != nil {
 		t.Skip("the go tool is not on PATH")
 	}
-	cmd := exec.Command("go", "list", "-tags", "nowebui", "-deps", "-f", "{{.ImportPath}}",
-		"github.com/tsix2019/omniviewplus/hub/cmd/ovp-hub")
-	cmd.Stderr = os.Stderr
-	out, err := cmd.Output()
-	if err != nil {
-		t.Fatalf("go list: %v", err)
-	}
-	for _, pkg := range strings.Fields(string(out)) {
-		if strings.HasSuffix(pkg, "/hub/hubtest") || strings.HasPrefix(pkg, "github.com/getkin/kin-openapi") {
-			t.Errorf("ovp-hub links %s; only _test.go files may import hub/hubtest", pkg)
+	for _, main := range []string{"hub/cmd/ovp-hub", "agent/cmd/ovp-agent"} {
+		cmd := exec.Command("go", "list", "-tags", "nowebui", "-deps", "-f", "{{.ImportPath}}",
+			"github.com/tsix2019/omniviewplus/"+main)
+		cmd.Stderr = os.Stderr
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("go list %s: %v", main, err)
 		}
+		for _, pkg := range strings.Fields(string(out)) {
+			if strings.HasSuffix(pkg, "/hub/hubtest") || strings.HasPrefix(pkg, "github.com/getkin/kin-openapi") {
+				t.Errorf("%s links %s; only _test.go files may import hub/hubtest", main, pkg)
+			}
+		}
+	}
+}
+
+// An unknown user is answered with the same error as a wrong password; the
+// harness runs it at the cheap hash cost.
+func TestUnknownUserLogin(t *testing.T) {
+	e := New(t)
+	resp := e.Do(Anonymous, "POST", "/api/v1/auth/login", map[string]string{"username": "nobody", "password": Password})
+	if resp.Status != 401 || resp.ErrorCode() != "invalid_credentials" {
+		t.Fatalf("unknown user: %d %s", resp.Status, resp.Body)
+	}
+}
+
+// Of two templates with the same number of literal segments the
+// lexicographically smaller one wins, whatever the map order.
+func TestFindPathTieIsDeterministic(t *testing.T) {
+	d, err := openapi3.NewLoader().LoadFromData([]byte(`openapi: 3.0.3
+info: {title: ties, version: "1"}
+paths:
+  /a/{x}/c: {get: {responses: {"200": {description: ok}}}}
+  /a/b/{y}: {get: {responses: {"200": {description: ok}}}}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 50; i++ {
+		if got, _ := findPath(d, "/a/b/c"); got != "/a/b/{y}" {
+			t.Fatalf("findPath = %q; want /a/b/{y}", got)
+		}
+	}
+}
+
+// A "3XX" response key covers a 302; a 4xx is not covered by it.
+func TestValidateRedirectWildcard(t *testing.T) {
+	d, err := openapi3.NewLoader().LoadFromData([]byte(`openapi: 3.0.3
+info: {title: wildcard, version: "1"}
+paths:
+  /go:
+    get:
+      responses:
+        "3XX": {description: Redirect.}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest("GET", Origin+"/go", nil)
+	if err := validateDoc(d, req, &Response{Status: 302, Header: http.Header{}, Body: []byte("<a>x</a>")}); err != nil {
+		t.Fatalf("3XX did not cover 302: %v", err)
+	}
+	if err := validateDoc(d, req, &Response{Status: 404, Header: http.Header{}, Body: nil}); err == nil {
+		t.Fatal("3XX covered a 404")
 	}
 }
