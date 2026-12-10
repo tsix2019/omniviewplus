@@ -51,6 +51,8 @@
 | 通知 | 飞书、企业微信、钉钉、Bark、Webhook、邮件、Telegram、ntfy；密钥加密存储 |
 | 网页面板 | 总览、设备详情、性能看板、告警、设置；中英双语；玻璃风格；深浅色；响应式；PWA |
 | 部署 | 多架构 Docker 镜像、compose 示例、`install.sh`、`install.ps1`、GoReleaser + release-please |
+| 检查更新 | 服务端与采集端从 GitHub Releases 检查更新；`ovp-hub update`、`ovp-agent update`；发布物签名校验；下载镜像前缀 |
+| 关于与联系 | 网页「关于」页（版本、检查更新、联系邮箱、仓库链接）；`version` 命令输出联系方式 |
 | 官网与文档 | VitePress 站点骨架、首页、快速开始、Docker 与脚本安装指南、配置参考、API 参考、GitHub Pages 部署 |
 
 **验收标准**
@@ -146,14 +148,15 @@
 - 桌面小组件（在线数、指定设备指标、进行中告警数）
 - iOS 实时活动（持续中的严重告警）
 - 服务端：配对二维码、设备推送令牌管理、给小组件用的摘要接口
-- 隐私政策、应用商店素材
-- 上架 App Store、Google Play，并在 GitHub Releases 提供 APK
+- 两种构建渠道：`direct`（自行下载，功能全开）和 `store`（按商店规则隐藏应用内自更新、赞助链接）
+- 「关于」页：检查更新（走 GitHub Releases）、联系作者、仓库与问题反馈链接
+- 隐私政策
+- 发布：安卓 APK 和未签名 iOS 包放到 GitHub Releases；**暂不上架 App Store 和 Google Play**，`store` 渠道只在 CI 中保持可构建
 
 **前置条件（需你准备）**
 
-- Apple 开发者账号（99 美元/年）
-- Google Play 开发者账号（25 美元一次；个人新账号需组织 12 名测试者连续 14 天封闭测试）
-- 推送中继的运行环境
+- 推送中继的运行环境；iOS 推送另需 Apple 开发者账号的推送密钥（没有时 iOS 端只能使用 ntfy、Bark 等自托管渠道）
+- 将来上架时再准备 Apple 开发者账号和 Google Play 开发者账号
 
 **验收标准**
 

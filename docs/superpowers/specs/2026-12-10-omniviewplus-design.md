@@ -83,7 +83,12 @@ OmniViewPlus 是它的**全新重写**的开源继任者（不拷贝 OmniView �
 |---|---|
 | 服务端二进制 | `ovp-hub` |
 | 采集端二进制 | `ovp-agent` |
-| Docker 镜像 | `omniviewplus/hub`、`omniviewplus/agent` |
+| GitHub 仓库 | `tsix2019/omniviewplus` |
+| Go 模块路径 | `github.com/tsix2019/omniviewplus` |
+| Docker 镜像 | `ghcr.io/tsix2019/omniviewplus-hub`、`ghcr.io/tsix2019/omniviewplus-agent` |
+| 官网地址 | `https://tsix2019.github.io/omniviewplus/` |
+| App 包名 | `com.tsix2019.omniviewplus` |
+| 联系邮箱 | `tsix2019@gmail.com` |
 | OpenWrt 包 | `omniviewplus-agent`、`luci-app-omniviewplus` |
 | 环境变量前缀 | `OVP_` |
 | 默认端口 | 4399（与 OmniView 相同） |
@@ -329,11 +334,23 @@ iOS 推送必须经过 APNs，而每个自托管服务端无法持有项目的�
 
 ### 9.4 分发
 
-| 渠道 | 要求 |
-|---|---|
-| App Store / TestFlight | Apple 开发者账号（99 美元/年） |
-| Google Play | 25 美元一次；个人新账号需 12 名测试者连续 14 天封闭测试 |
-| GitHub Releases | 直接提供 APK |
+App 有两种构建渠道，由构建时的 `OVP_CHANNEL` 决定，运行时不可切换：
+
+| 渠道 | 用途 | 功能 |
+|---|---|---|
+| `direct`（默认） | 用户自己下载安装：GitHub Releases 的安卓 APK、自行签名或侧载的 iOS 包 | 全部功能开启 |
+| `store` | 将来上架 App Store 和 Google Play 时使用 | 按商店规则隐藏受限功能 |
+
+`store` 渠道隐藏的功能（单一来源是 `/mobile` 里的一张功能开关表，界面只读这张表）：
+
+| 功能 | `direct` | `store` | 原因 |
+|---|---|---|---|
+| 应用内检查更新并下载安装包 | 开 | 关（改为跳转到商店页面） | 两家商店都禁止应用绕过商店自行更新 |
+| 赞助/捐赠的外部链接 | 开 | 关 | 商店对站外付款链接有限制 |
+| 安卓「安装未知来源应用」权限 | 声明 | 不声明 | 仅自更新需要 |
+| 其余全部功能（含联系作者、推送、小组件） | 开 | 开 | 无限制 |
+
+**当前阶段不上架商店**：只发布 `direct` 渠道的包（安卓 APK 放到 GitHub Releases；iOS 提供未签名的 IPA 和自行构建说明）。`store` 渠道的构建配置同样在 CI 中构建以保证不腐化，但不提交审核。上架所需的账号和费用见调研报告第 7 节。
 
 ## 10. 部署矩阵
 
@@ -409,7 +426,39 @@ VitePress，中英双语，部署到 GitHub Pages。
 - 沿用经过验证的设计思路：采集端主动外连、严格输入校验、带回滚的自升级、磁盘空间保护、文档中如实标注未验证的部分。
 - 提供从 OmniView 迁移的说明（重新安装采集端；历史数据不迁移）。
 
-## 15. 待各期详细规格确定的事项
+## 15. 检查更新与联系作者
+
+### 15.1 检查更新（走 GitHub）
+
+所有组件都从 `tsix2019/omniviewplus` 的 GitHub Releases 获取最新版本信息（`https://api.github.com/repos/tsix2019/omniviewplus/releases/latest`）。
+
+| 组件 | 行为 |
+|---|---|
+| `ovp-hub` | 每 24 小时检查一次（可在配置中关闭）；有新版本时在网页面板「关于」页和顶部显示提示，并附更新日志链接。二进制安装可执行 `ovp-hub update` 下载、校验并替换自身；Docker 和包管理器安装只提示，不自替换。 |
+| `ovp-agent` | 两条路径：① 由服务端统一推送升级（服务端从 GitHub Releases 下载对应架构的采集端并校验后下发）；② 采集端本机执行 `ovp-agent update` 直接从 GitHub 检查并升级。包管理器和 Docker 安装只提示。 |
+| 网页面板 | 「关于」页显示当前版本、最新版本、「立即检查」按钮。 |
+| 手机 App | 「关于」页显示当前版本与「检查更新」；`direct` 渠道可直接下载新版 APK（iOS 跳转到 Releases 页面），`store` 渠道跳转到商店。启动时每天最多自动检查一次。 |
+
+共同规则：
+
+- 下载的文件必须通过 `SHA256SUMS` 校验，且 `SHA256SUMS` 的签名通过内置公钥验证。
+- 可配置下载镜像前缀（`OVP_GITHUB_MIRROR`），供访问 GitHub 困难的网络使用；校验规则不变。
+- 检查更新只发送一个普通的 HTTPS 请求，不附带任何设备或用户信息；可完全关闭（`OVP_UPDATE_CHECK=false`）。
+- 版本比较按语义化版本；预发布版本默认不提示。
+
+### 15.2 联系作者
+
+联系邮箱 `tsix2019@gmail.com` 出现在以下位置：
+
+- `README.md`、`README.zh-CN.md`、`SECURITY.md`（漏洞报告）、`CODE_OF_CONDUCT.md`（举报）、`PRIVACY.md`
+- 官网页脚和「联系」页
+- `ovp-hub version`、`ovp-agent version` 的输出
+- 网页面板「关于」页：邮箱、GitHub 仓库、提交问题链接
+- 手机 App「关于」页：「联系作者」（打开邮件客户端，自动带上 App 版本和系统版本，不带服务器信息）、GitHub 仓库、提交问题链接
+
+邮箱在代码中只定义一处（`/proto` 下的项目元信息常量，构建时可覆盖），其余位置引用它。
+
+## 16. 待各期详细规格确定的事项
 
 以下不影响总体架构，在对应期的详细规格中确定：
 
