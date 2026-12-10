@@ -1,0 +1,305 @@
+package api
+
+import (
+	"fmt"
+	"net/http"
+	"regexp"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/tsix2019/omniviewplus/hub/auth"
+	"github.com/tsix2019/omniviewplus/hub/ingest"
+	"github.com/tsix2019/omniviewplus/hub/store"
+	ovpv1 "github.com/tsix2019/omniviewplus/proto/ovp/v1"
+	"github.com/tsix2019/omniviewplus/proto/validate"
+)
+
+func init() { registrars = append(registrars, (*Server).registerDeviceWriteRoutes) }
+
+func (s *Server) registerDeviceWriteRoutes() {
+	s.Handle("POST /api/v1/devices", auth.RoleOperator, s.handleCreateDevice)
+	s.Handle("PATCH /api/v1/devices/{id}", auth.RoleOperator, s.handlePatchDevice)
+	s.Handle("DELETE /api/v1/devices/{id}", auth.RoleOperator, s.handleDeleteDevice)
+	s.Handle("POST /api/v1/devices/{id}/rotate-token", auth.RoleOperator, s.handleRotateDeviceToken)
+	s.Handle("POST /api/v1/devices/{id}/inventory/refresh", auth.RoleOperator, s.handleRefreshInventory)
+	s.Handle("GET /api/v1/enroll-tokens", auth.RoleOperator, s.handleListEnrollTokens)
+	s.Handle("POST /api/v1/enroll-tokens", auth.RoleOperator, s.handleCreateEnrollToken)
+	s.Handle("DELETE /api/v1/enroll-tokens/{id}", auth.RoleOperator, s.handleDeleteEnrollToken)
+}
+
+const (
+	maxNameLen  = 64
+	maxGroupLen = 64
+	maxNoteLen  = 512
+)
+
+// cleanText strips control characters and surrounding spaces and enforces a
+// length in characters. min is 0 or 1.
+func cleanText(field, v string, min, max int) (string, error) {
+	v = strings.TrimSpace(validate.CleanString(v, 4*max))
+	if n := utf8.RuneCountInString(v); n < min || n > max {
+		return "", badRequest(fmt.Sprintf("%s must be %d to %d characters long", field, min, max))
+	}
+	return v, nil
+}
+
+// installJSON is the InstallCommands schema.
+type installJSON struct {
+	Sh  string `json:"sh"`
+	Ps1 string `json:"ps1"`
+}
+
+var safeHostRe = regexp.MustCompile(`^[A-Za-z0-9.\-:\[\]]+$`)
+
+// baseURL is the address agents should use: public_url when configured,
+// otherwise the scheme and host of the current request.
+func (s *Server) baseURL(r *http.Request) (string, error) {
+	if p := strings.TrimRight(s.publicURL(), "/"); p != "" {
+		return p, nil
+	}
+	host := r.Host
+	if !safeHostRe.MatchString(host) { // the host ends up inside a shell command
+		return "", badRequest("cannot derive the hub address from this request; set public_url")
+	}
+	if IsHTTPS(r) {
+		return "https://" + host, nil
+	}
+	return "http://" + host, nil
+}
+
+// installCommands renders the one-line installers. flag is "token" or "enroll-token".
+func installCommands(base, flag, token string) installJSON {
+	psFlag := "Token"
+	if flag == "enroll-token" {
+		psFlag = "EnrollToken"
+	}
+	return installJSON{
+		Sh:  fmt.Sprintf("curl -fsSL %s/install.sh | sh -s -- --hub %s --%s %s", base, base, flag, token),
+		Ps1: fmt.Sprintf("& ([scriptblock]::Create((irm %s/install.ps1))) -Hub %s -%s %s", base, base, psFlag, token),
+	}
+}
+
+func deviceTarget(id int64) string { return "device:" + strconv.FormatInt(id, 10) }
+
+func (s *Server) handleCreateDevice(w http.ResponseWriter, r *http.Request) error {
+	var req struct {
+		Name  string `json:"name"`
+		Group string `json:"group"`
+		Note  string `json:"note"`
+	}
+	if err := DecodeJSON(r, &req); err != nil {
+		return err
+	}
+	name, err := cleanText("name", req.Name, 1, maxNameLen)
+	if err != nil {
+		return err
+	}
+	group, err := cleanText("group", req.Group, 0, maxGroupLen)
+	if err != nil {
+		return err
+	}
+	note, err := cleanText("note", req.Note, 0, maxNoteLen)
+	if err != nil {
+		return err
+	}
+	base, err := s.baseURL(r)
+	if err != nil {
+		return err
+	}
+	plain, hash := ingest.NewToken(ingest.PrefixDevice)
+	id, err := s.d.Store.CreateDevice(r.Context(), name, group, hash, "")
+	if err != nil {
+		return err
+	}
+	if note != "" {
+		if err := s.d.Store.UpdateDeviceMeta(r.Context(), id, nil, nil, &note); err != nil {
+			return err
+		}
+	}
+	d, err := s.d.Store.GetDevice(r.Context(), id)
+	if err != nil {
+		return err
+	}
+	s.Audit(r, "device.create", deviceTarget(id), map[string]any{"name": name, "group": group})
+	WriteJSON(w, http.StatusCreated, map[string]any{
+		"device":  s.toDeviceJSON(d),
+		"token":   plain,
+		"install": installCommands(base, "token", plain),
+	})
+	return nil
+}
+
+func (s *Server) handlePatchDevice(w http.ResponseWriter, r *http.Request) error {
+	id, err := pathID(r, "id")
+	if err != nil {
+		return err
+	}
+	var req struct {
+		Name  *string `json:"name"`
+		Group *string `json:"group"`
+		Note  *string `json:"note"`
+	}
+	if err := DecodeJSON(r, &req); err != nil {
+		return err
+	}
+	changed := map[string]any{}
+	for _, f := range []struct {
+		field    string
+		ptr      *string
+		min, max int
+	}{{"name", req.Name, 1, maxNameLen}, {"group", req.Group, 0, maxGroupLen}, {"note", req.Note, 0, maxNoteLen}} {
+		if f.ptr == nil {
+			continue
+		}
+		v, err := cleanText(f.field, *f.ptr, f.min, f.max)
+		if err != nil {
+			return err
+		}
+		*f.ptr = v
+		changed[f.field] = v
+	}
+	if len(changed) == 0 {
+		return badRequest("nothing to change: send name, group or note")
+	}
+	if err := s.d.Store.UpdateDeviceMeta(r.Context(), id, req.Name, req.Group, req.Note); err != nil {
+		return err
+	}
+	d, err := s.d.Store.GetDevice(r.Context(), id)
+	if err != nil {
+		return err
+	}
+	s.Audit(r, "device.update", deviceTarget(id), changed)
+	WriteJSON(w, http.StatusOK, s.toDeviceJSON(d))
+	return nil
+}
+
+func (s *Server) handleDeleteDevice(w http.ResponseWriter, r *http.Request) error {
+	d, err := s.deviceFromPath(r)
+	if err != nil {
+		return err
+	}
+	if err := s.d.Store.DeleteDevice(r.Context(), d.ID); err != nil {
+		return err
+	}
+	s.d.Store.ForgetDevice(d.ID)
+	s.ing.Disconnect(d.ID, ovpv1.CloseBadToken)
+	s.Audit(r, "device.delete", deviceTarget(d.ID), map[string]any{"name": d.Name})
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (s *Server) handleRotateDeviceToken(w http.ResponseWriter, r *http.Request) error {
+	id, err := pathID(r, "id")
+	if err != nil {
+		return err
+	}
+	base, err := s.baseURL(r)
+	if err != nil {
+		return err
+	}
+	plain, hash := ingest.NewToken(ingest.PrefixDevice)
+	if err := s.d.Store.SetDeviceTokenHash(r.Context(), id, hash); err != nil {
+		return err
+	}
+	s.d.Store.ForgetDevice(id)
+	s.ing.Disconnect(id, ovpv1.CloseBadToken)
+	s.Audit(r, "device.rotate_token", deviceTarget(id), nil)
+	WriteJSON(w, http.StatusOK, map[string]any{"token": plain, "install": installCommands(base, "token", plain)})
+	return nil
+}
+
+func (s *Server) handleRefreshInventory(w http.ResponseWriter, r *http.Request) error {
+	d, err := s.deviceFromPath(r)
+	if err != nil {
+		return err
+	}
+	sent := s.ing.RefreshHardware(d.ID)
+	s.Audit(r, "device.inventory_refresh", deviceTarget(d.ID), map[string]any{"sent": sent})
+	WriteJSON(w, http.StatusOK, map[string]bool{"sent": sent})
+	return nil
+}
+
+// enrollTokenJSON is the EnrollToken schema.
+type enrollTokenJSON struct {
+	ID        int64  `json:"id"`
+	Name      string `json:"name"`
+	Group     string `json:"group"`
+	ExpiresAt *int64 `json:"expires_at"`
+	MaxUses   int    `json:"max_uses"`
+	Uses      int    `json:"uses"`
+	CreatedAt int64  `json:"created_at"`
+}
+
+func toEnrollTokenJSON(t *store.EnrollTokenRow) enrollTokenJSON {
+	return enrollTokenJSON{ID: t.ID, Name: t.Name, Group: t.Group, ExpiresAt: t.ExpiresAt, MaxUses: t.MaxUses, Uses: t.Uses, CreatedAt: t.CreatedAt}
+}
+
+func (s *Server) handleListEnrollTokens(w http.ResponseWriter, r *http.Request) error {
+	toks, err := s.d.Store.ListEnrollTokens(r.Context())
+	if err != nil {
+		return err
+	}
+	items := make([]enrollTokenJSON, 0, len(toks))
+	for i := range toks {
+		items = append(items, toEnrollTokenJSON(&toks[i]))
+	}
+	WriteJSON(w, http.StatusOK, newList(items))
+	return nil
+}
+
+func (s *Server) handleCreateEnrollToken(w http.ResponseWriter, r *http.Request) error {
+	var req struct {
+		Name      string `json:"name"`
+		Group     string `json:"group"`
+		ExpiresAt *int64 `json:"expires_at"`
+		MaxUses   int    `json:"max_uses"`
+	}
+	if err := DecodeJSON(r, &req); err != nil {
+		return err
+	}
+	name, err := cleanText("name", req.Name, 1, maxNameLen)
+	if err != nil {
+		return err
+	}
+	group, err := cleanText("group", req.Group, 0, maxGroupLen)
+	if err != nil {
+		return err
+	}
+	now := s.d.Clock.Now().UnixMilli()
+	if req.ExpiresAt != nil && *req.ExpiresAt <= now {
+		return badRequest("expires_at must be in the future")
+	}
+	if req.MaxUses < 0 || req.MaxUses > 100000 {
+		return badRequest("max_uses must be between 0 and 100000")
+	}
+	base, err := s.baseURL(r)
+	if err != nil {
+		return err
+	}
+	plain, hash := ingest.NewToken(ingest.PrefixEnroll)
+	id, err := s.d.Store.CreateEnrollToken(r.Context(), name, hash, group, req.ExpiresAt, req.MaxUses, now)
+	if err != nil {
+		return err
+	}
+	s.Audit(r, "enroll_token.create", "enroll_token:"+strconv.FormatInt(id, 10), map[string]any{"name": name, "group": group, "max_uses": req.MaxUses})
+	WriteJSON(w, http.StatusCreated, map[string]any{
+		"enroll_token": enrollTokenJSON{ID: id, Name: name, Group: group, ExpiresAt: req.ExpiresAt, MaxUses: req.MaxUses, CreatedAt: now},
+		"token":        plain,
+		"install":      installCommands(base, "enroll-token", plain),
+	})
+	return nil
+}
+
+func (s *Server) handleDeleteEnrollToken(w http.ResponseWriter, r *http.Request) error {
+	id, err := pathID(r, "id")
+	if err != nil {
+		return err
+	}
+	if err := s.d.Store.DeleteEnrollToken(r.Context(), id); err != nil {
+		return err
+	}
+	s.Audit(r, "enroll_token.delete", "enroll_token:"+strconv.FormatInt(id, 10), nil)
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
