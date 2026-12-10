@@ -1,0 +1,171 @@
+package api
+
+import (
+	"errors"
+	"net/http"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/tsix2019/omniviewplus/hub/auth"
+	"github.com/tsix2019/omniviewplus/hub/store"
+	"github.com/tsix2019/omniviewplus/proto/validate"
+)
+
+func init() { registrars = append(registrars, (*Server).registerAuthRoutes) }
+
+func (s *Server) registerAuthRoutes() {
+	s.handlePublic("GET /api/v1/setup", s.handleGetSetup)
+	s.handlePublic("POST /api/v1/setup", s.handlePostSetup)
+	s.handlePublic("POST /api/v1/auth/login", s.handleLogin)
+	s.Handle("POST /api/v1/auth/logout", auth.RoleViewer, s.handleLogout)
+}
+
+var usernameRe = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
+
+// validLocale reports whether l is a locale the panel ships ("" follows the browser).
+func validLocale(l string) bool { return l == "" || l == "en" || l == "zh-CN" }
+
+// userJSON is the User schema.
+type userJSON struct {
+	ID                 int64  `json:"id"`
+	Username           string `json:"username"`
+	Role               string `json:"role"`
+	Locale             string `json:"locale"`
+	TOTPEnabled        bool   `json:"totp_enabled"`
+	MustChangePassword bool   `json:"must_change_password"`
+	Disabled           bool   `json:"disabled"`
+	CreatedAt          int64  `json:"created_at"`
+}
+
+func toUserJSON(u *store.User) userJSON {
+	return userJSON{
+		ID: u.ID, Username: u.Username, Role: u.Role, Locale: u.Locale,
+		TOTPEnabled: u.TOTPSecretEnc != nil, MustChangePassword: u.MustChangePassword,
+		Disabled: u.Disabled, CreatedAt: u.CreatedAt,
+	}
+}
+
+// passwordError turns the auth package's policy errors into 400s.
+func passwordError(err error) error {
+	if errors.Is(err, auth.ErrPasswordTooShort) || errors.Is(err, auth.ErrPasswordTooLong) {
+		return badRequest("password must be 10 to 256 characters long")
+	}
+	return err
+}
+
+// noteFreshLock records a lockout that the current request has just
+// triggered: the audit entry "login.locked" and the security event. Callers
+// invoke it only for a *auth.LockedError with JustLocked set, so it runs once
+// per lockout. userID may be nil when the caller is not signed in.
+func (s *Server) noteFreshLock(r *http.Request, userID *int64, name string) {
+	s.auditAs(r, userID, name, "login.locked", "user:"+name, map[string]any{"minutes": int(auth.LoginLockout.Minutes())})
+	s.fireSecurity("Login locked after repeated failures",
+		"User name: "+name+"\nAddress: "+clientIP(r)+"\nLocked for 15 minutes after 5 failed sign-in attempts.")
+}
+
+func (s *Server) handleGetSetup(w http.ResponseWriter, r *http.Request) error {
+	done, err := s.isSetUp(r.Context())
+	if err != nil {
+		return err
+	}
+	WriteJSON(w, http.StatusOK, map[string]bool{"required": !done})
+	return nil
+}
+
+func (s *Server) handlePostSetup(w http.ResponseWriter, r *http.Request) error {
+	alreadyDone := Error(http.StatusConflict, "already_initialized", "an administrator already exists")
+	done, err := s.isSetUp(r.Context())
+	if err != nil {
+		return err
+	}
+	if done {
+		return alreadyDone
+	}
+	var req struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+		Locale   string `json:"locale"`
+	}
+	if err := DecodeJSON(r, &req); err != nil {
+		return err
+	}
+	if !usernameRe.MatchString(req.Username) {
+		return badRequest("username must be 1 to 64 characters of A-Z a-z 0-9 _ . -")
+	}
+	if !validLocale(req.Locale) {
+		return badRequest(`locale must be "", "en" or "zh-CN"`)
+	}
+	hash, err := s.auth.Hash(req.Password)
+	if err != nil {
+		return passwordError(err)
+	}
+	id, err := s.d.Store.CreateFirstAdmin(r.Context(), req.Username, hash, req.Locale, s.d.Clock.Now().UnixMilli())
+	if errors.Is(err, store.ErrConflict) {
+		return alreadyDone
+	}
+	if err != nil {
+		return err
+	}
+	s.setupDone.Store(true)
+	if err := s.StartSession(w, r, id); err != nil {
+		return err
+	}
+	s.auditAs(r, &id, req.Username, "setup.create_admin", "user:"+strconv.FormatInt(id, 10), nil)
+	u, err := s.d.Store.UserByID(r.Context(), id)
+	if err != nil {
+		return err
+	}
+	WriteJSON(w, http.StatusCreated, toUserJSON(u))
+	return nil
+}
+
+func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) error {
+	var req struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+		TOTP     string `json:"totp"`
+	}
+	if err := DecodeJSON(r, &req); err != nil {
+		return err
+	}
+	name := validate.CleanString(strings.TrimSpace(req.Username), 64)
+	u, err := s.auth.CheckLogin(r.Context(), name, req.Password, req.TOTP, clientIP(r))
+
+	var locked *auth.LockedError
+	switch {
+	case errors.As(err, &locked):
+		if locked.JustLocked {
+			s.noteFreshLock(r, nil, name)
+		}
+		return err // writeError answers 429 locked with Retry-After
+	case errors.Is(err, auth.ErrInvalidCredentials):
+		s.auditAs(r, nil, name, "login.fail", "user:"+name, map[string]any{"reason": "credentials"})
+		return Error(http.StatusUnauthorized, "invalid_credentials", "wrong user name or password")
+	case errors.Is(err, auth.ErrTOTPRequired):
+		return Error(http.StatusUnauthorized, "totp_required", "enter the code from your authenticator app")
+	case errors.Is(err, auth.ErrInvalidTOTP):
+		s.auditAs(r, nil, name, "login.fail", "user:"+name, map[string]any{"reason": "totp"})
+		return Error(http.StatusUnauthorized, "invalid_totp", "wrong verification code")
+	case err != nil:
+		return err
+	}
+
+	if err := s.StartSession(w, r, u.ID); err != nil {
+		return err
+	}
+	WriteJSON(w, http.StatusOK, toUserJSON(u))
+	return nil
+}
+
+func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) error {
+	if st := stateOf(r); st.who.SessionID != "" {
+		if err := s.auth.Logout(r.Context(), st.who.SessionID); err != nil {
+			return err
+		}
+		s.clearSessionCookie(w, r)
+	}
+	s.Audit(r, "logout", "user:"+strconv.FormatInt(principal(r).UserID, 10), nil)
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
