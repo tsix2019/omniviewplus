@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +14,7 @@ import (
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/svc"
+	"golang.org/x/sys/windows/svc/mgr"
 
 	"github.com/tsix2019/omniviewplus/agent/config"
 )
@@ -67,8 +69,8 @@ func TestServiceHandlerStopsOnRequest(t *testing.T) {
 	}
 
 	requests <- svc.ChangeRequest{Cmd: svc.Stop}
-	if s := next(t, statuses, "StopPending"); s.State != svc.StopPending {
-		t.Errorf("status after stop = %v", s.State)
+	if s := next(t, statuses, "StopPending"); s.State != svc.StopPending || s.WaitHint == 0 {
+		t.Errorf("status after stop = %+v, want StopPending with a wait hint", s)
 	}
 	next(t, stopped, "the agent to stop")
 	if r := next(t, done, "Execute to return"); r.specific || r.code != 0 {
@@ -249,6 +251,70 @@ func TestCheckOwners(t *testing.T) {
 	}
 	if err := checkOwners(t.TempDir(), ownerOf); err != nil {
 		t.Errorf("the test's own temporary directory: %v", err)
+	}
+}
+
+// A reinstall that the checks refuse must not stop the running service, so
+// install validates everything before it connects to the service manager.
+func TestInstallValidatesBeforeTouchingTheService(t *testing.T) {
+	t.Setenv("ProgramFiles", t.TempDir())
+	connected := 0
+	origConnect, origOwner := connectSCM, fileOwner
+	t.Cleanup(func() { connectSCM, fileOwner = origConnect, origOwner })
+	connectSCM = func() (*mgr.Mgr, error) {
+		connected++
+		return nil, errors.New("fake service manager")
+	}
+	users := mustSID(t, "S-1-5-32-545")
+	var squatted string // fileOwner reports this directory as owned by Users
+	fileOwner = func(p string) (*windows.SID, error) {
+		if strings.EqualFold(p, squatted) {
+			return users, nil
+		}
+		return ownerOf(p)
+	}
+
+	base := t.TempDir()
+	stateDir := filepath.Join(base, "state")
+	confDir := filepath.Join(base, "conf")
+	cases := []struct {
+		name, squat, foreign, want string
+	}{
+		{"squatted state directory", stateDir, "", "belongs to"},
+		{"squatted configuration directory", confDir, "", "belongs to"},
+		{"shared state directory", "", "notes.txt", "contains notes.txt"},
+	}
+	for _, c := range cases {
+		for _, d := range []string{stateDir, confDir} {
+			if err := os.RemoveAll(d); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(d, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if c.foreign != "" {
+			if err := os.WriteFile(filepath.Join(stateDir, c.foreign), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		squatted = c.squat
+		cfg := &config.Config{Path: filepath.Join(confDir, "config.yaml"), StateDir: stateDir, Hub: "https://mon.example.com", Token: "ovp_dev_x"}
+		_, err := installWindowsService(cfg, os.Args[0])
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: err = %v, want one mentioning %q", c.name, err, c.want)
+		}
+		if connected != 0 {
+			t.Fatalf("%s: install connected to the service manager before its checks passed", c.name)
+		}
+	}
+
+	// Once the checks pass, install goes on to the service manager.
+	os.Remove(filepath.Join(stateDir, "notes.txt"))
+	squatted = ""
+	cfg := &config.Config{Path: filepath.Join(confDir, "config.yaml"), StateDir: stateDir, Hub: "https://mon.example.com", Token: "ovp_dev_x"}
+	if _, err := installWindowsService(cfg, os.Args[0]); err == nil || !strings.Contains(err.Error(), "fake service manager") || connected != 1 {
+		t.Errorf("valid paths: err = %v after %d connections, want the fake service manager's error", err, connected)
 	}
 }
 

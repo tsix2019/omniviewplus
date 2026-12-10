@@ -17,6 +17,7 @@ import (
 	"golang.org/x/sys/windows/svc/mgr"
 
 	"github.com/tsix2019/omniviewplus/agent/config"
+	"github.com/tsix2019/omniviewplus/agent/state"
 	"github.com/tsix2019/omniviewplus/internal/clock"
 	"github.com/tsix2019/omniviewplus/proto/meta"
 )
@@ -32,11 +33,6 @@ const (
 	// Well-known SID, used so that icacls works on every display language.
 	sidLocalService = "*S-1-5-19"
 
-	// stateDirSDDL is the protected DACL agent/state gives the state
-	// directory: full control for SYSTEM, Administrators, LocalService and the
-	// owner, inherited by everything created inside. LocalService needs full
-	// control because the agent reapplies this DACL whenever it saves state.
-	stateDirSDDL = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;LS)(A;OICI;FA;;;OW)"
 	// configSDDL protects the configuration file, which holds tokens: full
 	// control for SYSTEM, Administrators and the owner (the administrator who
 	// ran install), read-only for the service account, nothing for anyone else.
@@ -44,6 +40,12 @@ const (
 
 	// trustedInstallerSID is NT SERVICE\TrustedInstaller, owner of system folders.
 	trustedInstallerSID = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"
+)
+
+// Seams for tests: the service manager connection and the owner lookup.
+var (
+	connectSCM = mgr.Connect
+	fileOwner  = ownerOf
 )
 
 func init() {
@@ -186,11 +188,12 @@ func securityAttributes(sddl string) (*windows.SecurityAttributes, error) {
 }
 
 // secureStateDir gives the state directory the protected DACL of agent/state
-// (see stateDirSDDL), so that the service can write it and ordinary users
-// cannot read it. A missing directory is created with that DACL in place; the
-// owners are checked before an existing directory gets it.
+// (state.DirSDDL), so that the service can write it and ordinary users cannot
+// read it. A missing directory is created with that DACL in place; the owners
+// are checked (again: the directory may have appeared since validateInstall)
+// before an existing directory gets it.
 func secureStateDir(dir string) error {
-	sa, err := securityAttributes(stateDirSDDL)
+	sa, err := securityAttributes(state.DirSDDL)
 	if err != nil {
 		return err
 	}
@@ -207,15 +210,10 @@ func secureStateDir(dir string) error {
 	if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() {
 		return fmt.Errorf("the state directory %s is not a directory", dir)
 	}
-	if err := checkOwners(dir, ownerOf); err != nil {
+	if err := checkOwners(dir, fileOwner); err != nil {
 		return err
 	}
-	acl, _, err := sa.SecurityDescriptor.DACL()
-	if err != nil {
-		return err
-	}
-	return windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT,
-		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil)
+	return state.RestrictDir(dir)
 }
 
 // writeConfig saves the configuration with the DACL of configSDDL. An
@@ -226,7 +224,7 @@ func writeConfig(cfg *config.Config) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	if err := checkOwners(dir, ownerOf); err != nil {
+	if err := checkOwners(dir, fileOwner); err != nil {
 		return err
 	}
 	if err := os.Remove(cfg.Path); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -284,16 +282,29 @@ func placeBinary(exe, dst string) error {
 	return nil
 }
 
-func installWindowsService(cfg *config.Config, exe string) (string, error) {
-	bin := windowsBinaryPath(os.Getenv("ProgramFiles"))
-	if err := checkWindowsPaths(cfg.Path, cfg.StateDir, filepath.Dir(bin), os.Getenv("SystemRoot")); err != nil {
-		return "", err
+// validateInstall runs every check that only reads, so that a refused
+// reinstall leaves the running service alone. secureStateDir and writeConfig
+// check the owners again once the directories exist.
+func validateInstall(cfg *config.Config, binDir, systemRoot string) error {
+	if err := checkWindowsPaths(cfg.Path, cfg.StateDir, binDir, systemRoot); err != nil {
+		return err
 	}
 	if err := checkDedicated(cfg.StateDir, cfg.Path); err != nil {
+		return err
+	}
+	if err := checkOwners(cfg.StateDir, fileOwner); err != nil {
+		return err
+	}
+	return checkOwners(filepath.Dir(cfg.Path), fileOwner)
+}
+
+func installWindowsService(cfg *config.Config, exe string) (string, error) {
+	bin := windowsBinaryPath(os.Getenv("ProgramFiles"))
+	if err := validateInstall(cfg, filepath.Dir(bin), os.Getenv("SystemRoot")); err != nil {
 		return "", err
 	}
 
-	m, err := mgr.Connect()
+	m, err := connectSCM()
 	if err != nil {
 		return "", fmt.Errorf("connect to the service manager (run from an elevated prompt): %w", err)
 	}
@@ -373,7 +384,7 @@ func installWindowsService(cfg *config.Config, exe string) (string, error) {
 }
 
 func uninstallWindowsService() (string, error) {
-	m, err := mgr.Connect()
+	m, err := connectSCM()
 	if err != nil {
 		return "", fmt.Errorf("connect to the service manager (run from an elevated prompt): %w", err)
 	}

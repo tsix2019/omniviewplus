@@ -4,16 +4,18 @@ package state
 
 import "golang.org/x/sys/windows"
 
-// stateSDDL grants full control, with object and container inheritance, only
+// DirSDDL grants full control, with object and container inheritance, only
 // to SYSTEM, Administrators, LocalService (the agent service account) and the
 // owner. The DACL is protected, so nothing is inherited from the parent
-// (e.g. the Users read ACE of %ProgramData%).
-const stateSDDL = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;LS)(A;OICI;FA;;;OW)"
+// (e.g. the Users read ACE of %ProgramData%). LocalService needs full control
+// because Save reapplies the DACL, which takes WRITE_DAC.
+const DirSDDL = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;LS)(A;OICI;FA;;;OW)"
 
-// restrictDir applies the protected DACL to dir. Files created in dir
-// afterwards (and existing children) inherit it; rename keeps a file's DACL.
-func restrictDir(dir string) error {
-	sd, err := windows.SecurityDescriptorFromString(stateSDDL)
+// RestrictDir applies the protected DACL of DirSDDL to dir. Files created in
+// dir afterwards (and existing children) inherit it; rename keeps a file's
+// DACL. The installer uses it too.
+func RestrictDir(dir string) error {
+	sd, err := windows.SecurityDescriptorFromString(DirSDDL)
 	if err != nil {
 		return err
 	}

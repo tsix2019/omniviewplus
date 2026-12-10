@@ -11,6 +11,10 @@ import (
 // serviceName is the Windows service name of spec section 7.7.
 const serviceName = "OmniViewPlusAgent"
 
+// stopWaitHint tells the service manager how long a stop may take before it
+// should consider the service hung, in milliseconds.
+const stopWaitHint = 30_000
+
 // runAsService runs fn as a Windows service when the process was started by
 // the service control manager; otherwise it reports handled == false.
 func runAsService(fn func(ctx context.Context) int) (handled bool, code int) {
@@ -52,7 +56,7 @@ func (h *serviceHandler) Execute(_ []string, requests <-chan svc.ChangeRequest, 
 			case svc.Interrogate:
 				status <- req.CurrentStatus
 			case svc.Stop, svc.Shutdown:
-				status <- svc.Status{State: svc.StopPending}
+				status <- svc.Status{State: svc.StopPending, WaitHint: stopWaitHint}
 				cancel()
 				h.code = <-done
 				return false, 0
