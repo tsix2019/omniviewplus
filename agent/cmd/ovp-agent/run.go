@@ -1,0 +1,307 @@
+package main
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"runtime"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/tsix2019/omniviewplus/agent/collector"
+	"github.com/tsix2019/omniviewplus/agent/config"
+	"github.com/tsix2019/omniviewplus/agent/inventory"
+	"github.com/tsix2019/omniviewplus/agent/probe"
+	"github.com/tsix2019/omniviewplus/agent/state"
+	"github.com/tsix2019/omniviewplus/agent/transport"
+	"github.com/tsix2019/omniviewplus/agent/upgrade"
+	"github.com/tsix2019/omniviewplus/internal/clock"
+	"github.com/tsix2019/omniviewplus/proto/meta"
+	ovpv1 "github.com/tsix2019/omniviewplus/proto/ovp/v1"
+	"github.com/tsix2019/omniviewplus/proto/validate"
+)
+
+const publicIPTimeout = 10 * time.Second
+
+func runAgent(args []string) int {
+	cfg, err := config.Load(args, os.Getenv)
+	if errors.Is(err, flag.ErrHelp) {
+		config.Usage(stdout)
+		return 0
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, "ovp-agent:", err)
+		return 2
+	}
+	if err := cfg.Validate(); err != nil {
+		fmt.Fprintln(stderr, "ovp-agent:", err)
+		return 2
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return serve(ctx, cfg, clock.Real(), os.Exit)
+}
+
+// serve wires the components together and runs until ctx is done. It
+// returns the process exit code: 0 after a clean stop, 2 for a
+// configuration problem.
+func serve(ctx context.Context, cfg *config.Config, clk clock.Clock, exit func(int)) int {
+	log := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: cfg.Level()}))
+	fail := func(err error) int {
+		fmt.Fprintln(stderr, "ovp-agent:", err)
+		return 2
+	}
+
+	// Credentials: static token > token saved at enrollment > enrollment token.
+	// A state file written for another hub is ignored (TokenFor returns "").
+	token, err := cfg.StaticToken()
+	if err != nil {
+		return fail(err)
+	}
+	saved := &state.State{}
+	if st, err := state.Load(cfg.StateDir); err != nil {
+		log.Warn("ignoring unreadable state file", "dir", cfg.StateDir, "err", err)
+	} else if st.TokenFor(cfg.Hub) != "" {
+		saved = st
+	}
+	if token == "" {
+		token = saved.Token
+	}
+	enroll, fingerprint := cfg.EnrollToken, ""
+	if enroll != "" {
+		fingerprint, err = state.Fingerprint(cfg.StateDir)
+		if err != nil {
+			log.Warn("cannot compute the machine fingerprint; enrollment is unavailable", "err", err)
+			enroll = ""
+		}
+	}
+	if token == "" && enroll == "" {
+		return fail(errors.New("no credentials: set OVP_TOKEN, OVP_TOKEN_FILE or OVP_ENROLL_TOKEN"))
+	}
+
+	hubClient, err := hubHTTPClient(cfg.CAFile)
+	if err != nil {
+		return fail(err)
+	}
+	allow, err := probe.ParseAllowlist(cfg.ProbeAllow)
+	if err != nil {
+		return fail(err)
+	}
+	if unknown := collector.Unknown(cfg.Collectors); len(unknown) > 0 {
+		log.Warn("unknown collectors in configuration", "names", unknown)
+	}
+	// The runner is not safe for concurrent use: only the transport loop
+	// calls it, through Options.Collect.
+	runner := collector.NewRunner(collector.Enabled(cfg.Collectors), clk, log)
+	sched := probe.NewScheduler(allow, clk, log)
+	hello, err := buildHello(ctx, cfg, runner.Unsupported())
+	if err != nil {
+		return fail(err)
+	}
+	up, err := upgrade.New(upgrade.Options{
+		HubURL:         cfg.Hub,
+		HTTPClient:     hubClient,
+		InstallType:    hello.InstallType,
+		UpdateCheck:    cfg.UpdateCheck,
+		CurrentVersion: meta.Version,
+		Clock:          clk,
+		Log:            log,
+		Exit:           exit,
+	})
+	if err != nil {
+		return fail(err)
+	}
+
+	var (
+		client      *transport.Client
+		samples     sampleBuf
+		bg          tasks
+		welcomed    = make(chan struct{})
+		welcomeOnce sync.Once
+		ipClient    = &http.Client{Timeout: publicIPTimeout}
+	)
+	client, err = transport.New(transport.Options{
+		HubURL:      cfg.Hub,
+		Token:       token,
+		EnrollToken: enroll,
+		Fingerprint: fingerprint,
+		Hello:       hello,
+		HTTPClient:  hubClient,
+		Clock:       clk,
+		Log:         log,
+		Collect: func(ctx context.Context) []*ovpv1.Sample {
+			return samples.convert(runner.Collect(ctx))
+		},
+		DrainProbes: func() []*ovpv1.ProbeResult {
+			// Probes cut short by shutdown would read as failures; drop them.
+			if ctx.Err() != nil {
+				return nil
+			}
+			return sched.Drain()
+		},
+		SetProbes: sched.SetSpecs,
+		Hardware:  inventory.Hardware,
+		NetInfo: func(ctx context.Context) ([]byte, error) {
+			return inventory.NetInfo(ctx, cfg.PublicIPURL, ipClient)
+		},
+		OnWelcome: func(w *ovpv1.Welcome) {
+			// The hub issues a device token whenever we authenticate with the
+			// enrollment token (first enrollment or a rotation). The state
+			// file is written only when that token differs from the stored one.
+			// Called on the transport loop only, so saved needs no lock.
+			if t := w.GetIssuedToken(); t != "" && (t != saved.Token || w.GetDeviceId() != saved.DeviceID) {
+				st := &state.State{DeviceID: w.GetDeviceId(), Token: t, Hub: cfg.Hub}
+				if err := state.Save(cfg.StateDir, st); err != nil {
+					log.Error("cannot save the device token; the agent will enroll again after a restart", "err", err)
+				} else {
+					saved = st
+				}
+			}
+			welcomeOnce.Do(func() { close(welcomed) })
+		},
+		OnUpgrade: func(u *ovpv1.Upgrade) {
+			// The transport calls this on its own goroutine; serve waits for
+			// it so a stop never interrupts a binary replacement.
+			bg.do(func() {
+				if res := up.Handle(ctx, u); res != nil {
+					client.SendUpgradeResult(res)
+				}
+			})
+		},
+	})
+	if err != nil {
+		return fail(err)
+	}
+
+	bg.goFunc(func() { sched.Run(ctx) })
+	bg.goFunc(func() {
+		// After a self-upgrade: confirm the new binary once the hub accepts
+		// it, or roll back and exit after 60 seconds.
+		if up.Guard(ctx, welcomed) {
+			client.SendUpgradeResult(&ovpv1.UpgradeResult{Version: meta.Version, Ok: true})
+		}
+	})
+
+	log.Info("starting", "version", meta.Version, "hub", cfg.Hub)
+	if err := client.Run(ctx); errors.Is(err, transport.ErrProtocolMismatch) {
+		// Reconnecting cannot help. Stay up so the service manager does not
+		// restart us in a loop; a pending upgrade still rolls back via Guard.
+		log.Error("the hub does not support this agent's protocol version; upgrade the hub or this agent")
+		<-ctx.Done()
+	}
+	bg.wait()
+	log.Info("stopped")
+	return 0
+}
+
+// buildHello describes this agent to the hub.
+func buildHello(ctx context.Context, cfg *config.Config, unsupported []string) (*ovpv1.Hello, error) {
+	hostname, _ := os.Hostname()
+	platform, kernel := inventory.Platform(ctx)
+	h := &ovpv1.Hello{
+		Protocol:           ovpv1.ProtocolVersion,
+		AgentVersion:       meta.Version,
+		InstallType:        config.InstallType(os.Getenv),
+		Hostname:           hostname,
+		Os:                 runtime.GOOS,
+		Arch:               runtime.GOARCH,
+		Platform:           platform,
+		Kernel:             kernel,
+		UnsupportedMetrics: unsupported,
+		NameHint:           cfg.Name,
+	}
+	if err := validate.Hello(h); err != nil {
+		return nil, fmt.Errorf("cannot describe this host to the hub: %w", err)
+	}
+	return h, nil
+}
+
+// hubHTTPClient returns the client used for the WebSocket handshake and for
+// downloads from the hub. caFile adds a private CA to the system roots.
+func hubHTTPClient(caFile string) (*http.Client, error) {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	if caFile != "" {
+		pem, err := os.ReadFile(caFile)
+		if err != nil {
+			return nil, fmt.Errorf("ca_file: %w", err)
+		}
+		pool, err := x509.SystemCertPool()
+		if err != nil || pool == nil {
+			pool = x509.NewCertPool()
+		}
+		if !pool.AppendCertsFromPEM(pem) {
+			return nil, fmt.Errorf("ca_file %s contains no PEM certificate", caFile)
+		}
+		tr.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+	}
+	return &http.Client{Transport: tr}, nil
+}
+
+// sampleBuf converts collector samples to protocol samples, reusing the
+// message structs between reports to keep the heap small. This is safe
+// because the transport encodes a report before it collects the next one.
+type sampleBuf struct{ pool []*ovpv1.Sample }
+
+func (b *sampleBuf) convert(in []collector.Sample) []*ovpv1.Sample {
+	for len(b.pool) < len(in) {
+		b.pool = append(b.pool, &ovpv1.Sample{})
+	}
+	out := b.pool[:len(in)]
+	for i, s := range in {
+		out[i].Metric, out[i].Label, out[i].Value = s.Metric, s.Label, s.Value
+	}
+	return out
+}
+
+// tasks tracks the work serve waits for before it returns. Once wait has
+// begun, new work is refused.
+type tasks struct {
+	mu      sync.Mutex
+	stopped bool
+	wg      sync.WaitGroup
+}
+
+func (t *tasks) enter() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.stopped {
+		return false
+	}
+	t.wg.Add(1)
+	return true
+}
+
+// do runs f on the calling goroutine, unless serve is already stopping.
+func (t *tasks) do(f func()) {
+	if !t.enter() {
+		return
+	}
+	defer t.wg.Done()
+	f()
+}
+
+// goFunc runs f on a new goroutine, unless serve is already stopping.
+func (t *tasks) goFunc(f func()) {
+	if !t.enter() {
+		return
+	}
+	go func() {
+		defer t.wg.Done()
+		f()
+	}()
+}
+
+func (t *tasks) wait() {
+	t.mu.Lock()
+	t.stopped = true
+	t.mu.Unlock()
+	t.wg.Wait()
+}

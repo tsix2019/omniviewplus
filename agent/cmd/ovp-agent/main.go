@@ -24,6 +24,7 @@ type command struct {
 // table is the dispatch table. To add a subcommand, add one line here.
 func table() []command {
 	return []command{
+		{"run", "run in the foreground (default)", runAgent},
 		{"version", "print version and contact information", runVersion},
 		{"diagnose", "print one reading of every collector and what this platform lacks", runDiagnose},
 	}
