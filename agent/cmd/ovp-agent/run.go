@@ -31,6 +31,9 @@ import (
 
 const publicIPTimeout = 10 * time.Second
 
+// saveState persists the device token; tests count the writes.
+var saveState = state.Save
+
 func runAgent(args []string) int {
 	cfg, err := config.Load(args, os.Getenv)
 	if errors.Is(err, flag.ErrHelp) {
@@ -47,6 +50,12 @@ func runAgent(args []string) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	go func() {
+		// Restore default signal handling once a stop was requested, so a
+		// second Ctrl-C ends the process even if shutdown hangs.
+		<-ctx.Done()
+		stop()
+	}()
 	return serve(ctx, cfg, clock.Real(), os.Exit)
 }
 
@@ -140,15 +149,9 @@ func serve(ctx context.Context, cfg *config.Config, clk clock.Clock, exit func(i
 		Collect: func(ctx context.Context) []*ovpv1.Sample {
 			return samples.convert(runner.Collect(ctx))
 		},
-		DrainProbes: func() []*ovpv1.ProbeResult {
-			// Probes cut short by shutdown would read as failures; drop them.
-			if ctx.Err() != nil {
-				return nil
-			}
-			return sched.Drain()
-		},
-		SetProbes: sched.SetSpecs,
-		Hardware:  inventory.Hardware,
+		DrainProbes: sched.Drain, // runs cut short by shutdown are never recorded
+		SetProbes:   sched.SetSpecs,
+		Hardware:    inventory.Hardware,
 		NetInfo: func(ctx context.Context) ([]byte, error) {
 			return inventory.NetInfo(ctx, cfg.PublicIPURL, ipClient)
 		},
@@ -159,7 +162,7 @@ func serve(ctx context.Context, cfg *config.Config, clk clock.Clock, exit func(i
 			// Called on the transport loop only, so saved needs no lock.
 			if t := w.GetIssuedToken(); t != "" && (t != saved.Token || w.GetDeviceId() != saved.DeviceID) {
 				st := &state.State{DeviceID: w.GetDeviceId(), Token: t, Hub: cfg.Hub}
-				if err := state.Save(cfg.StateDir, st); err != nil {
+				if err := saveState(cfg.StateDir, st); err != nil {
 					log.Error("cannot save the device token; the agent will enroll again after a restart", "err", err)
 				} else {
 					saved = st

@@ -200,6 +200,9 @@ func (s *Scheduler) exec(ctx context.Context, id int64, e *entry, spec *ovpv1.Pr
 	at := s.clk.Now()
 	res := s.run(ctx, spec, s.allow)
 	<-s.sem
+	if ctx.Err() != nil {
+		return // cut short by shutdown: not a verdict on the target
+	}
 
 	s.record(&ovpv1.ProbeResult{
 		ProbeId:     id,

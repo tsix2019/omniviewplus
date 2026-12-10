@@ -205,6 +205,35 @@ func TestSchedulerLimitsConcurrency(t *testing.T) {
 	}
 }
 
+func TestSchedulerDropsResultsOfCancelledRuns(t *testing.T) {
+	s := NewScheduler(mustAllow(t, "none"), clock.NewFake(schedStart), slog.New(slog.DiscardHandler))
+	started := make(chan struct{})
+	s.run = func(ctx context.Context, _ *ovpv1.ProbeSpec, _ Allowlist) Result {
+		close(started) // the fake clock never advances, so this probe runs once
+		<-ctx.Done()
+		return Result{OK: false, Detail: "context canceled"}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	finished := make(chan struct{})
+	go func() { s.Run(ctx); close(finished) }()
+
+	s.SetSpecs([]*ovpv1.ProbeSpec{tcpSpec(1, 10)})
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the probe did not start")
+	}
+	cancel()
+	select {
+	case <-finished: // Run waits for its workers
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not return after cancellation")
+	}
+	if got := s.Drain(); len(got) != 0 {
+		t.Errorf("a run cut short by cancellation was recorded: %v", got)
+	}
+}
+
 func TestSchedulerKeepsNewest500Results(t *testing.T) {
 	s := NewScheduler(mustAllow(t, "none"), clock.NewFake(schedStart), slog.New(slog.DiscardHandler))
 	for i := int64(0); i < 600; i++ {
