@@ -352,3 +352,46 @@ func TestUpgradeResultWaitsForWelcome(t *testing.T) {
 		t.Errorf("UpgradeResult = %v", r)
 	}
 }
+
+// A boost can never be slower than the base interval, so a huge SetRate
+// interval must not silence the agent.
+func TestSetRateBoostNeverSlowerThanBase(t *testing.T) {
+	h := newHarness(t, nil)
+	hc := h.connect()
+	recv(t, hc.reports, "first Report")
+	hc.setRate(3600, 90)
+	hc.refreshHardware()
+	recv(t, hc.hardware, "Hardware after RefreshHardware")
+	if s := h.sync(); s.Interval != 30*time.Second {
+		t.Fatalf("interval = %v, want it bounded by the 30s base", s.Interval)
+	}
+	for i := 1; i <= 6; i++ { // 180s: across the boost expiry at +90s
+		if s := h.advance(30 * time.Second); s.Sent != uint64(1+i) {
+			t.Fatalf("at +%ds: sent %d, want %d", 30*i, s.Sent, 1+i)
+		}
+	}
+}
+
+// When the TTL ends the base interval is back at once: no gap longer than base.
+func TestSetRateExpiryRestoresBaseInterval(t *testing.T) {
+	h := newHarness(t, nil)
+	hc := h.connect()
+	recv(t, hc.reports, "first Report")
+	hc.setRate(1, 5)
+	hc.refreshHardware()
+	recv(t, hc.hardware, "Hardware after RefreshHardware")
+	for i := 1; i <= 5; i++ {
+		if s := h.advance(time.Second); s.Sent != uint64(1+i) {
+			t.Fatalf("at +%ds: sent %d, want %d", i, s.Sent, 1+i)
+		}
+	}
+	if s := h.sync(); s.Interval != 30*time.Second {
+		t.Errorf("after the TTL: interval = %v, want the base", s.Interval)
+	}
+	if s := h.advance(29 * time.Second); s.Sent != 6 {
+		t.Errorf("at +34s: %+v, want no report yet", s)
+	}
+	if s := h.advance(time.Second); s.Sent != 7 {
+		t.Errorf("at +35s: %+v, want a report one base interval after the last", s)
+	}
+}

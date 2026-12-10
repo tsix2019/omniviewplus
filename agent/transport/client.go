@@ -270,7 +270,7 @@ func (c *Client) untilNext(now time.Time) time.Duration {
 // the base interval.
 func (c *Client) interval(now time.Time) time.Duration {
 	if c.boost > 0 && now.Before(c.boostEnd) {
-		return c.boost
+		return min(c.boost, c.base) // a boost is never slower than the base interval
 	}
 	return c.base
 }
