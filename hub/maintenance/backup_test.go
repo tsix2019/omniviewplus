@@ -285,3 +285,15 @@ func TestBackupModesUnix(t *testing.T) {
 		t.Fatalf("temp dir must be cleaned up, got %v", entries)
 	}
 }
+
+func TestBackupSameSecondIsErrBackupExists(t *testing.T) {
+	st, clk := newStore(t)
+	ctx := context.Background()
+	dir := t.TempDir()
+	if _, err := Backup(ctx, st, dir, 7, clk); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Backup(ctx, st, dir, 7, clk); !errors.Is(err, ErrBackupExists) {
+		t.Fatalf("second backup error = %v; want ErrBackupExists", err)
+	}
+}

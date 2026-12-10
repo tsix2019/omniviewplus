@@ -162,7 +162,7 @@ func TestStreamRoute(t *testing.T) {
 	srv := httptest.NewServer(e.h)
 	t.Cleanup(srv.Close)
 	open := func(topics string) (*http.Response, *bufio.Reader, context.CancelFunc) {
-		ctx, cancel := context.WithCancel(context.Background())
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second) // a missing event fails the read instead of hanging
 		req, _ := http.NewRequestWithContext(ctx, "GET", srv.URL+"/api/v1/stream?topics="+topics, nil)
 		req.AddCookie(&http.Cookie{Name: auth.SessionCookie, Value: viewer.cookie})
 		resp, err := http.DefaultClient.Do(req)
@@ -224,4 +224,31 @@ func TestStreamRoute(t *testing.T) {
 	if n := e.auditCount(t); n != 0 {
 		t.Fatalf("opening streams wrote %d audit entries", n)
 	}
+}
+
+func TestBackupSameSecondConflict(t *testing.T) {
+	e := newEnv(t)
+	admin := e.actor(t, auth.RoleAdmin)
+	wantStatus(t, e.do(t, admin, "POST", "/api/v1/system/backups", nil), 201)
+	wantError(t, e.do(t, admin, "POST", "/api/v1/system/backups", nil), 409, "conflict")
+}
+
+func TestBackupDownloadRefusesSymlink(t *testing.T) {
+	e := newEnv(t)
+	admin := e.actor(t, auth.RoleAdmin)
+	dir := filepath.Join(e.dir, "backups")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(t.TempDir(), "secret.txt")
+	os.WriteFile(target, []byte("secret"), 0o600)
+	if err := os.Symlink(target, filepath.Join(dir, "ovp-20270115-030000.db")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	wantError(t, e.do(t, admin, "GET", "/api/v1/system/backups/ovp-20270115-030000.db", nil), 404, "not_found")
+}
+
+func TestBackupsRequireAdmin(t *testing.T) {
+	e := newEnv(t)
+	wantError(t, e.do(t, e.actor(t, auth.RoleOperator), "GET", "/api/v1/system/backups", nil), 403, "forbidden")
 }

@@ -11,12 +11,21 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/tsix2019/omniviewplus/hub/store"
 	"github.com/tsix2019/omniviewplus/internal/clock"
 	"github.com/tsix2019/omniviewplus/internal/fsperm"
 )
+
+// ErrBackupExists is returned by Backup when the snapshot name (one-second
+// resolution) is already taken.
+var ErrBackupExists = errors.New("maintenance: a backup with this name already exists")
+
+// backupMu serialises Backup so the scheduled runner and the API never share
+// a temporary file.
+var backupMu sync.Mutex
 
 type BackupInfo struct {
 	Name      string
@@ -42,6 +51,8 @@ func ensurePrivateDir(dir string) error {
 // and then prunes all but the newest keep snapshots. Pruning only removes
 // regular files whose names match the backup pattern exactly.
 func Backup(ctx context.Context, st *store.Store, dir string, keep int, clk clock.Clock) (BackupInfo, error) {
+	backupMu.Lock()
+	defer backupMu.Unlock()
 	if err := ensurePrivateDir(dir); err != nil {
 		return BackupInfo{}, fmt.Errorf("maintenance: %w", err)
 	}
@@ -49,7 +60,7 @@ func Backup(ctx context.Context, st *store.Store, dir string, keep int, clk cloc
 	name := "ovp-" + now.Format(backupLayout) + ".db"
 	final := filepath.Join(dir, name)
 	if _, err := os.Lstat(final); err == nil {
-		return BackupInfo{}, fmt.Errorf("maintenance: backup %s already exists", name)
+		return BackupInfo{}, fmt.Errorf("%w: %s", ErrBackupExists, name)
 	}
 	tmp := final + ".tmp"
 	_ = os.Remove(tmp)

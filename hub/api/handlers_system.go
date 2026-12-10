@@ -2,6 +2,7 @@ package api
 
 import (
 	"errors"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -121,8 +122,15 @@ func (s *Server) handleListBackups(w http.ResponseWriter, r *http.Request) error
 
 func (s *Server) handleCreateBackup(w http.ResponseWriter, r *http.Request) error {
 	info, err := maintenance.Backup(r.Context(), s.d.Store, s.backupDir(), s.backupKeep(), s.d.Clock)
-	if err != nil {
+	if errors.Is(err, maintenance.ErrBackupExists) {
+		return Error(http.StatusConflict, "conflict", "a backup was already created in this second; try again")
+	}
+	if err != nil && info.Name == "" {
 		return err
+	}
+	if err != nil {
+		// The snapshot is safe; only pruning old ones failed.
+		slog.Error("api: backup prune failed", "err", err)
 	}
 	s.Audit(r, "backup.create", "backup:"+info.Name, map[string]any{"size": info.Size})
 	WriteJSON(w, http.StatusCreated, backupJSON{Name: info.Name, Size: info.Size, CreatedAt: info.CreatedAt})
@@ -134,7 +142,13 @@ func (s *Server) handleDownloadBackup(w http.ResponseWriter, r *http.Request) er
 	if !backupNameRe.MatchString(name) { // also rules out any path traversal
 		return notFound()
 	}
-	f, err := os.Open(filepath.Join(s.backupDir(), name))
+	path := filepath.Join(s.backupDir(), name)
+	if li, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) || (err == nil && !li.Mode().IsRegular()) {
+		return notFound() // symlinks and directories are never served
+	} else if err != nil {
+		return err
+	}
+	f, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return notFound()
 	}
