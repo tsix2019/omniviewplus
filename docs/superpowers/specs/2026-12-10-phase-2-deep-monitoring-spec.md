@@ -198,7 +198,8 @@ ALTER TABLE probe_results_1h ADD COLUMN avg_value REAL;
 
 ALTER TABLE alert_rules ADD COLUMN escalate_after_sec INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE alert_rules ADD COLUMN escalate_channel_ids TEXT NOT NULL DEFAULT '[]';
-ALTER TABLE alerts ADD COLUMN escalated_at INTEGER;
+-- alerts：重建，device_id 改为可空（服务端执行的探测没有所属设备），并新增
+--   escalated_at INTEGER
 
 CREATE TABLE traffic_plans (
   device_id INTEGER PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
@@ -276,6 +277,26 @@ CREATE UNIQUE INDEX users_oidc ON users(oidc_subject) WHERE oidc_subject <> '';
 
 - 探测的 `value`：`tls`、`domain` 的剩余天数低于 `min_days` 即探测失败，沿用探测告警路径，告警详情中带剩余天数。
 - 新增默认全局规则：`smart.health` < 1（critical，持续 0 秒）、`pool.health` > 0（critical）、`svc.failed` > 0（warning，持续 300 秒）、`temp.celsius` > 85（warning，持续 300 秒，恢复 < 80）。
+
+### 7.2.1 慢指标的无数据判定
+
+第 1 期规定「最新值超过 3 倍上报间隔未更新视为无数据」。第 2 期的慢指标采集间隔远大于上报间隔，按此规则永远处于无数据状态。因此 `proto/metrics` 新增：
+
+```go
+// ExpectedInterval 返回该指标的预期更新间隔；0 表示跟随上报间隔
+func ExpectedInterval(name string) time.Duration
+```
+
+| 指标前缀 | 预期间隔 |
+|---|---|
+| `smart.` | 30 分钟 |
+| `pool.`、`svc.` | 5 分钟 |
+| `pkg.` | 6 小时 |
+| `traffic.` | 1 分钟 |
+| `container.` | `max(上报间隔, 10 秒)` |
+| 其他 | 上报间隔 |
+
+告警引擎的无数据窗口改为 `3 × max(上报间隔, ExpectedInterval(metric))`。该函数由计划 1 建立，引擎改动由计划 3 完成。
 
 ### 7.3 升级
 
@@ -355,7 +376,11 @@ CREATE UNIQUE INDEX users_oidc ON users(oidc_subject) WHERE oidc_subject <> '';
 - 流程：`GET /api/v1/auth/oidc/start` → 授权码 + PKCE + `state`/`nonce`（存短期签名 Cookie）→ `GET /api/v1/auth/oidc/callback` → 校验 ID Token → 按 `sub` 找用户；找不到且 `auto_create` 为真则创建，否则拒绝 → 建立会话。
 - 回调地址为 `<public_url>/api/v1/auth/oidc/callback`，因此启用 OIDC 要求已配置 `public_url`。
 - `disable_password_login` 为真时，本地密码登录只对管理员保留（防止锁死）。
-- `GET /api/v1/auth/providers`（公开）返回登录页需要的信息：`{password: true, oidc: {enabled, label}}`。
+- `GET /api/v1/auth/providers`（公开）返回登录页需要的信息：`{password: true, password_admin_only: false, oidc: {enabled, label}}`。
+- 已有本地用户绑定 OIDC 身份：`GET /api/v1/me/oidc`（是否已绑定）、`POST /api/v1/me/oidc/link`（发起一次绑定流程，回调后把 `sub` 写入当前用户）、`DELETE /api/v1/me/oidc`（解绑；没有本地密码的自动创建用户不能解绑）。
+- 角色映射在创建用户时应用，之后每次登录按声明重新同步；最后一个管理员不会被降级。
+- 回调失败时 302 跳转到 `/login?oidc_error=<代码>`；OIDC 未启用时相关端点返回 404。
+- `state`/`nonce`/PKCE 校验值存放在用 `secret.Box` 加密的短期 Cookie 中。
 
 ### 8.5 Prometheus 导出
 
@@ -364,7 +389,7 @@ CREATE UNIQUE INDEX users_oidc ON users(oidc_subject) WHERE oidc_subject <> '';
 
 ### 8.6 S3 备份
 
-配置 `backup.s3.endpoint`、`region`、`bucket`、`prefix`、`access_key`、`secret_key`（对应 `OVP_BACKUP_S3_*`）、`backup.s3.keep`（默认 30）。本地备份成功后上传同名对象，并按 `keep` 清理旧对象。上传失败只记日志和审计，不影响本地备份。
+配置 `backup.s3.endpoint`、`region`、`bucket`、`prefix`、`access_key`、`secret_key`（对应 `OVP_BACKUP_S3_*`）、`backup.s3.keep`（默认 30）。本地备份成功后上传同名对象，并按 `keep` 清理旧对象。上传失败只记日志和审计，不影响本地备份。S3 只通过配置文件或环境变量配置，界面不提供编辑；`GET /api/v1/system/s3`（admin）返回只读状态（是否启用、端点、桶、最近一次上传的时间与结果，不含密钥）。`ovp-hub backup <file>` 命令不触发上传。
 
 ## 9. 接口与实时通道增量
 
@@ -402,7 +427,8 @@ CREATE UNIQUE INDEX users_oidc ON users(oidc_subject) WHERE oidc_subject <> '';
 | `/dashboards`、`/dashboards/:id` | 看板列表与编辑（编辑模式下可拖拽、缩放、增删组件） | v0.4 |
 | `/settings/status-pages` | 状态页管理与事件公告 | v0.4 |
 | `/status/:slug` | 公开状态页（无需登录，不加载内部接口） | v0.4 |
-| `/settings/system` | 增加 OIDC 与 S3 备份设置 | v0.4 |
+| `/settings/system` | 增加 OIDC 设置与 S3 备份状态（只读） | v0.4 |
+| `/account` | 增加绑定/解绑 OIDC 身份 | v0.4 |
 
 登录页根据 `/auth/providers` 显示 OIDC 按钮。所有新页面中英双语。
 
@@ -425,7 +451,7 @@ CREATE UNIQUE INDEX users_oidc ON users(oidc_subject) WHERE oidc_subject <> '';
 5. 流量账本在采集端重启（计数器归零）后用量不回退、不重复计算。
 6. 公开状态页在未登录状态下不泄露任何未公开设备的信息；独立域名下无法访问登录页。
 7. 用一个常见的 OIDC 提供方（如 Authentik 或 Keycloak）完成登录验证。
-8. Prometheus 能抓取 `/metrics` 并通过 `promtool check metrics`。
+8. Prometheus 能抓取 `/metrics`；`promtool check metrics` 除三条已记录的命名建议（`ovp_probe_latency_ms`、`ovp_smart_power_on_hours`、`ovp_traffic_days_left`，为与面板指标名保持一致而保留）外无其他问题。超过 24 小时未更新的序列不导出。
 9. 第 1 期的采集端连接第 2 期的服务端可正常工作（界面提示需要升级才能使用新功能）。
 
 ## 13. 实施计划拆分
@@ -438,3 +464,5 @@ CREATE UNIQUE INDEX users_oidc ON users(oidc_subject) WHERE oidc_subject <> '';
 | 4 | 需要关注、看板、状态页（服务端） | v0.4 | 2、3 |
 | 5 | OIDC、Prometheus 导出、S3 备份 | v0.4 | 第 1 期 |
 | 6 | 网页：第 2 期全部页面 | v0.2–v0.4 | 1–5 |
+
+执行顺序：计划 1 → 计划 3 的 Task 1（重建 `alerts`，`device_id` 可空）→ 计划 2 → 计划 3 其余任务 → 计划 5 → 计划 4 → 计划 6。计划 2 的服务端探测依赖 `alerts.device_id` 可空，计划 3 的告警升级依赖计划 2 的四参数 `silenced`，所以计划 3 拆成两段执行。不分页的列表接口与第 1 期一致，也返回 `"next_cursor": null`。

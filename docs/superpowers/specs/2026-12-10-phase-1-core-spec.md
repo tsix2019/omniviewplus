@@ -40,7 +40,7 @@
 
 其余用标准库：`net/http`（方法模式路由）、`crypto/pbkdf2`、`crypto/aes`+`cipher`（GCM）、`crypto/ed25519`、`net/smtp`、`log/slog`、`embed`。TOTP 按 RFC 6238 自行实现（约 40 行），不引入依赖。
 
-**前端依赖**：Vue 3、TypeScript、Vite、vue-router、Pinia、vue-i18n、ECharts、vite-plugin-pwa、Vitest、@vue/test-utils、openapi-typescript。不用 UI 组件库。
+**前端依赖**：Vue 3、TypeScript、Vite、vue-router、Pinia、vue-i18n、ECharts、vite-plugin-pwa、Vitest、@vue/test-utils、openapi-typescript，以及生成二维码的 `uqr`（MIT、无运行时依赖；TOTP 绑定与手机配对共用）。不用 UI 组件库，不用 ESLint（类型检查与测试代替）。
 
 ## 3. 目录结构
 
@@ -402,6 +402,16 @@ SHA-256(`machine-id` + 主网卡 MAC) 的十六进制。`machine-id` 来源：Li
 | launchd | `/Library/LaunchDaemons/com.tsix2019.omniviewplus.agent.plist` | root |
 | Windows | 服务名 `OmniViewPlusAgent` | LocalService |
 
+**安装目录与自升级权限**：自升级要在二进制所在目录内改名替换，而加固后的服务账号默认写不了系统目录。因此二进制安装在服务账号自己拥有的目录里：
+
+| 系统 | 二进制位置 | 说明 |
+|---|---|---|
+| systemd、OpenRC | `/opt/ovp-agent/ovp-agent` | 目录属主为 `ovp-agent` 用户；`/usr/local/bin/ovp-agent` 是指向它的符号链接；systemd 单元加 `ReadWritePaths=/opt/ovp-agent` |
+| procd、launchd | `/usr/local/bin/ovp-agent`（OpenWrt 为 `/usr/bin/ovp-agent`） | 以 root 运行，无需调整 |
+| Windows | `%ProgramFiles%\OmniViewPlus\agent\ovp-agent.exe` | 安装时授予 LocalService 对该目录的修改权限 |
+
+`ovp-agent install` 负责把自身复制到上述位置并设置属主与权限；`install.sh`、`install.ps1` 只负责下载、校验并调用它。服务端二进制同理安装在 `/opt/ovp-hub/`。
+
 ### 7.8 自升级
 
 1. 收到 `Upgrade`（或本机 `update` 命令）且 `install_type=binary`、`update_check=true` 时执行；否则回 `UpgradeResult{ok:false, error:"managed install"}`。
@@ -698,7 +708,7 @@ func (b *Box) Unseal(sealed []byte) ([]byte, error)
 
 ### 9.1 规则生效
 
-对每台设备、每种 `(kind, metric)`，取最具体的一条启用规则：`device` > `group` > `global`。`offline` 和 `probe` 类规则的 `metric` 为空。首次启动时写入默认全局规则：
+对每台设备、每种 `(kind, metric)`，取最具体的作用域层级（`device` > `group` > `global`）上的**全部**启用规则；同一层级可以有多条（例如同一指标的 warning 与 critical 两档），各自独立求值；更低层级的规则被完全覆盖。`offline` 和 `probe` 类规则的 `metric` 为空；它们的去重键不含规则 ID，同一层级有多条时由阈值最低的一条决定（并列取 ID 最小的）。引擎内部供后续各期扩展的三个函数（包 `alert`）：`effectiveRules(rules []store.AlertRule, dev *store.Device) []store.AlertRule`、`seedDefaultRules(ctx, st, nowMS) error`、`silenced(silences []store.Silence, dev *store.Device, nowMS int64) bool`。首次启动时写入默认全局规则：
 
 | 名称 | 条件 | 持续 | 级别 |
 |---|---|---|---|
@@ -767,7 +777,7 @@ func Get(typ string) (Channel, bool)
 - 限流：每个渠道每分钟最多 20 条；超出部分合并为一条「另有 N 条告警」摘要，在下一分钟发送。
 - 某条消息在指定渠道全部失败时，改发到其余启用的渠道各一次，并写审计日志。
 - 渠道的 `min_severity` 过滤低级别消息。
-- 接口返回渠道配置时，密钥类字段（`secret`、`password`、`key`、`bot_token`、`token`，以及 `webhook`/`url` 中的查询串）以 `********` 掩码；更新时提交掩码值表示不修改。
+- 接口返回渠道配置时，密钥类字段（`secret`、`password`、`key`、`bot_token`、`token`，以及 `webhook`/`url` 中的查询串**和路径最后一段**——飞书的令牌在路径里）以 `********` 掩码；更新时提交的值与已存值的掩码形式完全相同表示不修改，含掩码但不完全相同则返回 400。
 - 安全事件（登录被锁定、管理员密码被重置）以 `security` 事件发往全部启用渠道。
 
 飞书、企业微信、钉钉的请求体格式必须对照各自官方文档编写，并在计划中安排真实机器人验证步骤。
@@ -1251,6 +1261,188 @@ func NewEngine(st *store.Store, ing *ingest.Hub, n *notify.Dispatcher, bus *stre
 func (e *Engine) Run(ctx context.Context)
 func (e *Engine) RegisterRoutes(s *api.Server)                     // rules、channels、silences、alerts 路由
 ```
+
+### 19.1 补充约定（编写计划 1 时确定）
+
+```go
+// ---------- proto/metrics（计划 1）----------
+package metrics
+
+const (
+    CPUUsage, CPUCoreUsage                    = "cpu.usage", "cpu.core.usage"
+    MemUsed, MemTotal, MemUsage               = "mem.used", "mem.total", "mem.usage"
+    SwapUsed, SwapTotal                       = "swap.used", "swap.total"
+    Load1, Load5, Load15, Uptime              = "load.1", "load.5", "load.15", "uptime"
+    DiskUsed, DiskTotal, DiskUsage            = "disk.used", "disk.total", "disk.usage"
+    DiskIOReadBPS, DiskIOWriteBPS, DiskIOBusy = "diskio.read_bps", "diskio.write_bps", "diskio.busy"
+    NetRxBPS, NetTxBPS                        = "net.rx_bps", "net.tx_bps"
+    NetRxTotal, NetTxTotal                    = "net.rx_total", "net.tx_total"
+
+    MaxLabelLen        = 128
+    MaxSeriesPerDevice = 2000
+    MaxCPUCores        = 64
+)
+func All() []string
+func IsPercent(name string) bool
+
+// ---------- proto/meta（计划 1）----------
+func VersionText(binary string) string        // 第 4 节的三行 version 输出
+
+// ---------- proto/validate（计划 1）追加 ----------
+var ErrInvalid = errors.New("validate: invalid")   // 所有校验错误都包装它
+const (
+    MaxHardwareBytes = 64 << 10
+    MaxNetInfoBytes  = 8 << 10
+    MinProbeIntervalSec, MaxProbeIntervalSec = 10, 3600
+    MinProbeTimeoutSec, MaxProbeTimeoutSec   = 1, 30
+)
+
+// ---------- internal/clock（计划 1）追加 ----------
+func (f *Fake) BlockUntil(n int)              // 阻塞到有 n 个等待者（After/Ticker）为止
+
+// ---------- proto/ovp/v1/consts.go（手写，计划 1 建立；采集端与服务端共用）----------
+package ovpv1
+
+const (
+    Subprotocol     = "ovp.v1"
+    ProtocolVersion = 1
+
+    CloseProtocol    = 4001   // 协议不兼容
+    CloseBadToken    = 4003   // 令牌无效
+    CloseReplaced    = 4008   // 被新连接顶替
+    CloseRateLimited = 4029   // 限流
+
+    PingInterval = 25 * time.Second
+    PingTimeout  = 10 * time.Second
+
+    HeaderEnroll      = "X-OVP-Enroll"
+    HeaderFingerprint = "X-OVP-Fingerprint"
+)
+```
+
+其他约定：
+
+- 生成代码的字段名遵循 protoc-gen-go 的规则：`Hello.Os`、`ProbeResult.ProbeId`、`Welcome.DeviceId`、`Hardware.Json`、`Upgrade.Url`、`Upgrade.Sha256`、`SetRate.TtlSec`；oneof 包装类型为 `AgentMessage_Hello`、`HubMessage_SetRate` 等。
+- `go.mod` 在 `go 1.26` 之外另写 `toolchain` 行；构建与生成脚本放在 `scripts/*.sh`，不使用 Makefile；协议代码用 buf 生成（`go run` 方式调用，不进入 `go.mod`）。
+- `validate.Hello` 不把 `os` 限定为三种系统（为 FreeBSD 预留）；`validate.Report` 在超过帧上限时整帧报错；`validate.ProbeSpec` 对越界值报错而不是钳制，调用方须先填默认值（间隔 60、超时 10）。
+- `semver.Compare` 对非法输入：非法版本低于任何合法版本，两个非法版本相等（因此 `dev` 低于任何发布版）。
+- 限流（6.3 末条）和 `age_ms` 超过 1 小时丢弃（6.2 第 7 条）由 `hub/ingest` 实现，不在 `proto/validate`。
+- `.gitignore`、`.gitattributes`、`.editorconfig` 由计划 1 建立，计划 8 不重复创建。`hub/webui/dist/` 被忽略；`nowebui` 构建标签下的占位页面放在 `hub/webui/placeholder/`（入库）。
+- 硬件清单与 IP 信息的包为 `agent/inventory`。
+
+### 19.2 补充约定（编写计划 3 时确定）
+
+```go
+// ---------- hub/config ----------
+func Load(args []string, getenv func(string) string) (*Config, []string, error)   // 返回剩余参数
+func (c *Config) DBPath() string                    // <data_dir>/ovp.db
+// 字段：Listen、DataDir、PublicURL、TLSCert、TLSKey、TrustedProxies、ReportInterval、
+//       Retention{Raw,M1,H1,Alerts,Audit}、MinFreeMB、Backup{Dir,Interval,Keep}、
+//       Update{Check,GithubMirror}、LogLevel
+// 命令行参数名由配置键机械推导（--data-dir、--retention-raw…），另有 --config
+
+// ---------- hub/store 追加 ----------
+var ErrClosed, ErrEnrollExpired, ErrEnrollExhausted error
+func (s *Store) EnrollDevice(ctx context.Context, p EnrollParams) (EnrollResult, error)
+func (s *Store) ForgetDevice(id int64)              // 删除设备后清理内存缓存
+func (s *Store) SetSampleWritesPaused(bool)
+func (s *Store) VacuumInto(ctx context.Context, file string) error
+func (s *Store) IntegrityCheck(ctx context.Context) error
+func (s *Store) SchemaVersion(ctx context.Context) (int, error)
+
+// ---------- hub/ingest 追加 ----------
+const ( PrefixDevice = "ovp_dev_"; PrefixEnroll = "ovp_enr_"; PrefixAPI = "ovp_pat_" )
+func (h *Hub) Close()
+```
+
+- 数据库文件为 `<data_dir>/ovp.db`。
+- 每次用注册令牌认证成功都会在 `Welcome.issued_token` 下发设备令牌：指纹已登记的设备令牌被轮换且不消耗 `max_uses`。采集端只要收到非空的 `issued_token` 就覆盖本地保存的令牌。
+- `Report` 限流为令牌桶：每秒 2 帧、突发 600 帧（容纳断线补传）。
+- 令牌无效时先完成 WebSocket 握手再以 4003 关闭（HTTP 状态码无法携带关闭码）。
+- 删除设备或轮换令牌后，接口层须调用 `store.ForgetDevice(id)` 与 `ingest.Disconnect(id, ovpv1.CloseBadToken)`。
+- 根中间件按 `trusted_proxies` 改写 `r.RemoteAddr`，处理器直接读取它作为客户端 IP。
+- `hub/cmd/ovp-hub` 的扩展点以注释标记给出：`// cmd:extend`（追加子命令，形如 `command{name, summary, run func(ctx, args, stdout, stderr) int}`）、`// app:fields`、`// wire:bus`、`// wire:api`、`// wire:alert`、`// wire:update`。装配时可用的成员：`a.cfg`、`a.clk`、`a.log`、`a.box`、`a.st`、`a.ing`、`a.mux`（`*http.ServeMux`）、`a.background(fn func(ctx))`，以及回调切片 `a.reportSinks`、`a.probeSinks`、`a.statusSinks`（只能在开始监听前追加）。
+
+### 19.3 补充约定（编写计划 4 时确定）
+
+```go
+// ---------- hub/api 追加 ----------
+func (s *Server) OnSecurity(fn func(title, body string))   // 登录锁定等安全事件；计划 5 在 wire:alert 处接上 disp.Security
+func (s *Server) SetFallback(h http.Handler)               // 非 /api/ 路径的回退（网页面板）
+func (s *Server) Routes() []Route
+
+// ---------- hub/stream 追加 ----------
+const ( TopicOverview = "overview"; TopicAlerts = "alerts" )
+func DeviceTopic(id int64) string
+func ParseTopics(s string) ([]string, error)
+func (b *Bus) Topics() []string
+func (b *Bus) OnSubscribe(fn func(topic string))
+
+// ---------- hub/store 追加 ----------
+var ErrConflict error
+
+// ---------- hub/hubtest（测试装配包，计划 4 建立；后续所有计划的路由测试共用）----------
+const (
+	Anonymous auth.Role = ""         // 不带凭据
+	ReadOnly  auth.Role = "readonly" // 用 read 范围的令牌（属于 admin 用户）
+
+	Password         = "correct-horse-battery" // New 创建的每个用户的密码
+	Origin           = "http://hub.test"
+	RemoteAddr       = "192.0.2.1:40000"
+	StartMS    int64 = 1_790_000_000_000 // 假时钟起点（Unix 毫秒）
+)
+
+type Env struct {
+	Server  *api.Server  // 发请求前可在其上注册更多路由
+	Handler http.Handler // Server.Handler()
+	Store   *store.Store
+	Clock   *clock.Fake
+	Bus     *stream.Bus
+	Secret  *secret.Box
+	Ingest  *ingest.Hub  // 真实对象，没有采集端连接：所有设备离线
+	Config  *config.Config
+	Dir     string       // 临时数据目录
+}
+
+type Response struct {
+	Status int
+	Header http.Header
+	Body   []byte
+}
+
+func New(t testing.TB, tweak ...func(*config.Config)) *Env
+func (e *Env) UserID(role auth.Role) int64
+func (e *Env) Token(role auth.Role) string
+func (e *Env) Do(role auth.Role, method, path string, body any) *Response    // 按 proto/openapi.yaml 校验
+func (e *Env) DoRaw(role auth.Role, method, path string, body any) *Response // 不校验
+func (r *Response) JSON(v any)
+func (r *Response) ErrorCode() string
+func SpecPath() string
+```
+
+- `hubtest.New` 创建三个以角色命名的用户（`admin` 的 ID 为 1、`operator`、`viewer`），各有一个 write 范围的 API 令牌，另有一个属于 `admin` 的 read 范围令牌。`Do` 一律用 `Authorization: Bearer` 认证（因此不涉及 CSRF），非 GET/HEAD 请求自动带 `Content-Type: application/json`；`body` 可为 nil、`[]byte`、`string` 或可序列化为 JSON 的值。
+- `Do` 校验路径、方法、状态码与响应体是否符合 `proto/openapi.yaml`，不符合时 `t.Errorf` 但仍返回响应。后续计划必须先把自己的路径写进 `openapi.yaml`，再写基于 `Do` 的测试。不在描述里的路径（测试路由、面板）和事件流用 `DoRaw`。
+- 需要 Cookie 会话的测试用 `POST /api/v1/auth/login` 与 `hubtest.Password` 自行登录。需要在线设备或观察 `PushConfig`、`SendUpgrade` 调用的测试在各自的包内做，不经 `hubtest`。
+- `hub/api` 包内测试因导入环不能使用 `hubtest`，保留自己的内部装配。
+- `hub/hubtest` 与 `kin-openapi` 只允许被测试引用：`TestOnlyTestsImportHubtest` 检查 `ovp-hub` 的依赖闭包中不含这两者。
+- 任何计划不得另建同类装配包（如 `hub/internal/hubtest`）或在本包中重复定义上述符号；需要额外辅助函数时放在各自包的 `_test.go` 里。
+
+- 主程序里总线与接口服务的字段名为 `a.bus`、`a.api`。`api.Server.Handler()` 一次性挂在 `/` 上（接口、其余 `/api/` 路径的 JSON 404、面板回退）；`/healthz`、`/ws/agent`、`/install.sh`、`/dl/` 等以更具体的路径注册在根路由上。
+- OpenAPI 为 3.0，路径写全（`/api/v1/...`），公共组件名为 `Error`、`Limit`、`Cursor`。
+- HTTPS 的判定：`r.TLS != nil`，或该请求的直连对端在 `trusted_proxies` 内且 `X-Forwarded-Proto: https`（按请求判断，不是「只要配置了可信代理」）。不采信 `X-Forwarded-Host`。根中间件 `realIP` 在改写 `RemoteAddr` 之前调用 `api.NoteForwardedProto(r, trusted []netip.Prefix) *http.Request` 把结论写入请求上下文，`hub/api` 导出 `func IsHTTPS(r *http.Request) bool` 供其他包使用（它自己不读请求头）。
+- 其他包需要为某个用户建立登录会话时（如 OIDC 回调），调用 `func (s *Server) StartSession(w http.ResponseWriter, r *http.Request, userID int64) error`（计划 4 提供）：创建会话、按 `IsHTTPS` 设置 Cookie 并写审计 `login.success`（`users` 表没有最后登录时间列，以会话的 `created_at` 与审计记录为准）。密码登录与初始化也走这一函数，成功登录的审计动作统一为 `login.success`。
+- 迁移文件：`hub/store/migrations/000N_v0N.sql`，版本号必须连续。分配：2 = `0002_v02.sql`（第 2 期计划 1），3 = `0003_v03.sql`（第 2 期计划 2、3 共用，语句互不依赖），4 = `0004_v04.sql`（第 2 期计划 4、5 共用），5 = 第 4 期手机端，6 起按第 5 期计划执行顺序分配。共用同一文件的计划各自追加到末尾。
+- 凭据不匹配的 400 保留专用错误码：`invalid_password`（当前密码错误）、`invalid_totp`（验证码错误）。
+- 参数校验失败统一返回 400 `bad_request`（不使用 `invalid_request`）。
+- 不需要登录的公开路由用 `func (s *Server) HandlePublic(pattern string, h http.HandlerFunc)` 注册（计划 4 提供）；`Handle` 传入非法角色会 panic。公开路由的 OpenAPI 操作写 `security: []` 且不带 `x-min-role`。
+- `must_change_password` 为真时，除 `GET /me`、`POST /me/password`、登出外的接口返回 403 `password_change_required`。
+- 修改密码、TOTP、API 令牌管理只接受 Cookie 会话，用 API 令牌访问返回 403 `session_required`。
+- CSRF 规则同样适用于没有请求体的变更请求：Cookie 会话下的 DELETE 和空 POST 也必须带 `Content-Type: application/json`。
+- 未初始化时，除 `/api/v1/setup` 外的全部 `/api/v1` 路由返回 409 `setup_required`。
+- 探测历史：跨度不超过 6 小时用原始结果，更长用小时聚合。
+- 订阅 `device:<id>` 时立即发一次加速指令，之后每 60 秒一次。
+- 没有网页构建产物时，`hub/webui` 与 `hub/cmd/ovp-hub` 需要 `-tags nowebui` 才能编译；开发脚本和 CI 的后端任务默认带该标签。
+- 通过命令行重置密码时服务不在运行，只写审计日志，不发通知。
 
 `ovp-hub serve` 的装配顺序：`config` → `secret.Open` → `store.Open` → `stream.NewBus` → `ingest.New` → `api.New` → `notify.NewDispatcher` → `alert.NewEngine`（并 `RegisterRoutes`）→ `update`（并注册路由）→ `maintenance` → 启动 HTTP 服务。
 

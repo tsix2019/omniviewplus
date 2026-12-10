@@ -132,7 +132,9 @@ procd 脚本要点：`USE_PROCD=1`、`START=95`；`enabled` 为 0 或 `hub` 为�
 | SDK | 包格式 | 架构 |
 |---|---|---|
 | 24.10 | ipk | `x86_64`、`aarch64_generic`、`aarch64_cortex-a53`、`arm_cortex-a7_neon-vfpv4`、`arm_cortex-a9`、`mipsel_24kc`、`mips_24kc`、`riscv64_riscv64` |
-| 25.12 | apk | 同上 |
+| 25.12 | apk | 同上，但 RISC-V 在 25.12 改名为 `riscv64_generic` |
+
+构建矩阵只在 `packaging/openwrt/targets.txt` 中定义（计划 2）。软件源目录按包管理器选择：apk 用 `25.12/`，opkg 用 `24.10/`。
 
 - 软件源目录结构：`openwrt/<24.10|25.12>/<架构>/`，含包文件、索引和签名。ipk 源用 usign 密钥签名，apk 源用 EC P-256 密钥签名；私钥存 GitHub Actions 机密 `OVP_OPENWRT_USIGN_KEY`、`OVP_OPENWRT_APK_KEY`，公钥放在 `packaging/openwrt/keys/` 并发布到软件源根目录。
 - 软件源打包为发布物 `openwrt-feed.tar.gz`；`site.yml` 部署官网时下载最新发布的该文件并解压到站点的 `/openwrt/` 下，因此软件源地址为 `https://tsix2019.github.io/omniviewplus/openwrt/<版本>/<架构>/`。
@@ -187,6 +189,13 @@ procd 脚本要点：`USE_PROCD=1`、`START=95`；`enabled` 为 0 或 `hub` 为�
 
 官网「安装」栏新增每个平台一页（中英文）：OpenWrt/iStoreOS、群晖、威联通、飞牛、unRAID、CasaOS/ZimaOS、TrueNAS、Proxmox、Kubernetes、包管理器。每页固定结构：适用版本、安装步骤、配置、升级、卸载、该平台已知限制、**验证状态**（「已在 <型号/版本> 实测」或「未验证」）。
 
+页面路径与标题写法（计划 4 在 `site/scripts/check-docs.mjs` 中强制检查，各计划必须一致）：
+
+- 路径：`site/guide/install-<平台>.md`，中文页为 `site/zh/guide/install-<平台>.md`；平台名为 `openwrt`（计划 2）、`synology`、`qnap`、`fnos`、`unraid`、`casaos`、`truenas`（计划 3）、`proxmox`、`kubernetes`、`packages`、`overview`（计划 4）。
+- 英文页依次为二级标题 `## Supported versions`、`## Install`、`## Configuration`、`## Upgrade`、`## Uninstall`、`## Known limitations`、`## Verification status`；验证状态一节首行为 `**Not verified.**` 或 `**Verified on <型号/版本>.**`。
+- 中文页依次为 `## 适用版本`、`## 安装步骤`、`## 配置`、`## 升级`、`## 卸载`、`## 已知限制`、`## 验证状态`；首行为 `**未验证。**` 或 `**已在 <型号/版本> 实测。**`。
+- 中英文页的代码块逐字一致。新平台页须同时加入 `check-docs.mjs` 的 `PAGES` 列表，并在 `install-overview.md`（中英文）的支持矩阵中链接。
+
 ## 7. 维护者前置条件
 
 | 事项 | 用途 |
@@ -194,6 +203,7 @@ procd 脚本要点：`USE_PROCD=1`、`START=95`；`enabled` 为 0 或 `hub` 为�
 | 生成 usign 与 apk 签名密钥并存入仓库机密 | OpenWrt 软件源 |
 | 创建 `tsix2019/homebrew-tap`、`tsix2019/scoop-bucket` 仓库与访问令牌 | 包管理器 |
 | 飞牛开发者证书 | fpk 签名（可选） |
+| 创建 `tsix2019/omniviewplus-unraid` 仓库（根目录放 `ca_profile.xml` 与模板的副本） | unRAID 社区应用要求独立仓库 |
 | 向 iStore、unRAID CA、TrueNAS、Proxmox community-scripts、WinGet 提交 PR | 上架（手动） |
 | 可用于实测的设备：OpenWrt 24.10 与 25.12 各一台、群晖一台 | 验收 |
 
