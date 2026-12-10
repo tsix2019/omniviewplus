@@ -2,8 +2,10 @@ package maintenance
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -178,5 +180,108 @@ func TestBackupTo(t *testing.T) {
 	err := BackupTo(ctx, st, file)
 	if err == nil || !strings.Contains(err.Error(), "already exists") {
 		t.Fatalf("err = %v, want an 'already exists' error", err)
+	}
+}
+
+func TestBackupVerificationFailureKeepsOldBackups(t *testing.T) {
+	st, clk := newStore(t)
+	ctx := context.Background()
+	dir := t.TempDir()
+	for i := 0; i < 2; i++ {
+		if _, err := Backup(ctx, st, dir, 2, clk); err != nil {
+			t.Fatal(err)
+		}
+		clk.Advance(time.Hour)
+	}
+	orig := verifySnapshot
+	verifySnapshot = func(context.Context, string) error { return errors.New("corrupt") }
+	defer func() { verifySnapshot = orig }()
+	if _, err := Backup(ctx, st, dir, 1, clk); err == nil || !strings.Contains(err.Error(), "corrupt") {
+		t.Fatalf("err = %v", err)
+	}
+	list, _ := ListBackups(dir)
+	if len(list) != 2 {
+		t.Fatalf("old backups must all survive, got %+v", list)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "ovp-20270115-100000.db")); !os.IsNotExist(err) {
+		t.Fatal("the bad snapshot must be deleted")
+	}
+}
+
+func TestVerifySnapshotRejectsGarbage(t *testing.T) {
+	st, _ := newStore(t)
+	good := filepath.Join(t.TempDir(), "good.db")
+	if err := st.VacuumInto(context.Background(), good); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifySnapshot(context.Background(), good); err != nil {
+		t.Fatalf("good snapshot: %v", err)
+	}
+	bad := filepath.Join(t.TempDir(), "bad.db")
+	if err := os.WriteFile(bad, []byte(strings.Repeat("not a database", 200)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifySnapshot(context.Background(), bad); err == nil {
+		t.Fatal("garbage must fail verification")
+	}
+}
+
+func TestBackupNeverPrunesNewSnapshot(t *testing.T) {
+	st, clk := newStore(t)
+	ctx := context.Background()
+	dir := t.TempDir()
+	future := filepath.Join(dir, "ovp-20300101-000000.db")
+	if err := os.WriteFile(future, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	info, err := Backup(ctx, st, dir, 1, clk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, info.Name)); err != nil {
+		t.Fatalf("new snapshot must survive: %v", err)
+	}
+}
+
+func TestBackupKeepZeroDisablesPruning(t *testing.T) {
+	st, clk := newStore(t)
+	ctx := context.Background()
+	dir := t.TempDir()
+	for i := 0; i < 3; i++ {
+		if _, err := Backup(ctx, st, dir, 0, clk); err != nil {
+			t.Fatal(err)
+		}
+		clk.Advance(time.Hour)
+	}
+	if list, _ := ListBackups(dir); len(list) != 3 {
+		t.Fatalf("keep=0 must not prune, got %+v", list)
+	}
+}
+
+func TestBackupModesUnix(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX modes only")
+	}
+	st, clk := newStore(t)
+	ctx := context.Background()
+	dir := filepath.Join(t.TempDir(), "backups")
+	info, err := Backup(ctx, st, dir, 3, clk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "sub", "manual.db")
+	if err := BackupTo(ctx, st, file); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]os.FileMode{
+		dir: 0o700, filepath.Join(dir, info.Name): 0o600,
+		filepath.Dir(file): 0o700, file: 0o600,
+	} {
+		if fi, err := os.Stat(path); err != nil || fi.Mode().Perm() != want {
+			t.Fatalf("%s: mode %v, %v; want %v", path, fi.Mode().Perm(), err, want)
+		}
+	}
+	if entries, _ := os.ReadDir(filepath.Dir(file)); len(entries) != 1 {
+		t.Fatalf("temp dir must be cleaned up, got %v", entries)
 	}
 }
