@@ -17,7 +17,8 @@ import (
 
 // DirSDDL is the protected Windows DACL applied to the data directory that
 // holds master.key: full control for SYSTEM, Administrators and the owner only.
-const DirSDDL = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;OW)"
+// hub/store applies the same DACL to the directory holding ovp.db.
+const DirSDDL = fsperm.PrivateDirSDDL
 
 const (
 	keyFile = "master.key"

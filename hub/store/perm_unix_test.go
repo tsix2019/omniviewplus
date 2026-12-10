@@ -1,0 +1,50 @@
+//go:build !windows
+
+package store
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/tsix2019/omniviewplus/internal/clock"
+)
+
+// Even with a permissive umask, and with a database file left world-readable
+// by an earlier run, ovp.db, -wal and -shm end up 0600.
+func TestDatabaseFilesArePrivate(t *testing.T) {
+	old := syscall.Umask(0)
+	defer syscall.Umask(old)
+
+	for _, existing := range []bool{false, true} {
+		path := filepath.Join(t.TempDir(), "data", "ovp.db")
+		if existing {
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		st, err := Open(context.Background(), path, clock.NewFake(time.UnixMilli(t0)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		mustExec(t, st, `INSERT INTO settings(key, value) VALUES('k', 'v')`)
+		for _, p := range []string{path, path + "-wal", path + "-shm"} {
+			fi, err := os.Stat(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if m := fi.Mode().Perm(); m != 0o600 {
+				t.Errorf("existing=%v: %s has mode %v, want 0600", existing, filepath.Base(p), m)
+			}
+		}
+		if err := st.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
