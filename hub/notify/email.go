@@ -1,0 +1,179 @@
+package notify
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"mime"
+	"mime/quotedprintable"
+	"net"
+	"net/mail"
+	"net/smtp"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Email over SMTP, using only net/smtp.
+type email struct{}
+
+type emailConfig struct {
+	Host     string   `json:"host"`
+	Port     int      `json:"port"`
+	Username string   `json:"username"`
+	Password string   `json:"password"`
+	From     string   `json:"from"`
+	To       []string `json:"to"`
+	TLS      string   `json:"tls"` // starttls (default) | tls | none
+}
+
+func init() { Register(email{}) }
+
+func (email) Type() string { return "email" }
+
+func parseEmailConfig(raw json.RawMessage) (emailConfig, error) {
+	var c emailConfig
+	if err := decodeConfig(raw, &c); err != nil {
+		return c, err
+	}
+	if c.TLS == "" {
+		c.TLS = "starttls"
+	}
+	if c.Host == "" || strings.ContainsAny(c.Host, " \r\n") {
+		return c, errors.New("host is required")
+	}
+	if c.Port < 1 || c.Port > 65535 {
+		return c, errors.New("port must be between 1 and 65535")
+	}
+	if _, err := mail.ParseAddress(c.From); err != nil {
+		return c, errors.New("from is not a valid address")
+	}
+	if len(c.To) == 0 {
+		return c, errors.New("to needs at least one address")
+	}
+	for _, to := range c.To {
+		if _, err := mail.ParseAddress(to); err != nil {
+			return c, fmt.Errorf("to: %q is not a valid address", to)
+		}
+	}
+	switch c.TLS {
+	case "starttls", "tls", "none":
+	default:
+		return c, errors.New("tls must be starttls, tls or none")
+	}
+	return c, nil
+}
+
+func (email) Validate(raw json.RawMessage) error {
+	_, err := parseEmailConfig(raw)
+	return err
+}
+
+// buildEmail renders the RFC 5322 message with CRLF line endings.
+func buildEmail(c emailConfig, msg Message) []byte {
+	var b bytes.Buffer
+	header := func(k, v string) { b.WriteString(k + ": " + v + "\r\n") }
+	subject := strings.NewReplacer("\r", " ", "\n", " ").Replace(msg.Subject())
+	header("From", c.From)
+	header("To", strings.Join(c.To, ", "))
+	header("Subject", mime.QEncoding.Encode("utf-8", subject))
+	header("Date", msg.At.UTC().Format(time.RFC1123Z))
+	header("MIME-Version", "1.0")
+	header("Content-Type", "text/plain; charset=utf-8")
+	header("Content-Transfer-Encoding", "quoted-printable")
+	b.WriteString("\r\n")
+	qp := quotedprintable.NewWriter(&b)
+	_, _ = qp.Write([]byte(msg.Text()))
+	_ = qp.Close()
+	b.WriteString("\r\n")
+	return b.Bytes()
+}
+
+// smtpFail builds a one-line, bounded error for a failed SMTP step. Server reply
+// text is untrusted (it may echo the AUTH exchange), so the credentials are masked
+// and the text is cut down by cleanErrMsg. Only the context sentinels stay
+// reachable through errors.Is.
+func smtpFail(c emailConfig, step string, err error) error {
+	text := err.Error()
+	for _, secret := range []string{c.Password, c.Username} {
+		if secret != "" {
+			text = strings.ReplaceAll(text, secret, "***")
+		}
+	}
+	e := &scrubbedError{msg: "email: " + step + ": " + cleanErrMsg(text)}
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		e.wrap = context.DeadlineExceeded
+	case errors.Is(err, context.Canceled):
+		e.wrap = context.Canceled
+	}
+	return e
+}
+
+func (email) Send(ctx context.Context, raw json.RawMessage, msg Message) error {
+	c, err := parseEmailConfig(raw)
+	if err != nil {
+		return err
+	}
+	var dialer net.Dialer
+	rawConn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(c.Host, strconv.Itoa(c.Port)))
+	if err != nil {
+		return smtpFail(c, "connect", err)
+	}
+	defer rawConn.Close()
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = rawConn.SetDeadline(deadline)
+	}
+	// Cancellation without a deadline must also interrupt a blocked session.
+	defer context.AfterFunc(ctx, func() { _ = rawConn.Close() })()
+	var conn net.Conn = rawConn
+	tlsConfig := &tls.Config{ServerName: c.Host, MinVersion: tls.VersionTLS12}
+	if c.TLS == "tls" {
+		conn = tls.Client(rawConn, tlsConfig)
+	}
+	client, err := smtp.NewClient(conn, c.Host)
+	if err != nil {
+		return smtpFail(c, "greeting", err)
+	}
+	defer client.Close()
+	if c.TLS == "starttls" {
+		if ok, _ := client.Extension("STARTTLS"); !ok {
+			return errors.New("email: server does not offer STARTTLS")
+		}
+		if err := client.StartTLS(tlsConfig); err != nil {
+			return smtpFail(c, "starttls", err)
+		}
+	}
+	if c.Username != "" {
+		if err := client.Auth(smtp.PlainAuth("", c.Username, c.Password, c.Host)); err != nil {
+			return smtpFail(c, "auth", err)
+		}
+	}
+	from, _ := mail.ParseAddress(c.From)
+	if err := client.Mail(from.Address); err != nil {
+		return smtpFail(c, "mail from", err)
+	}
+	for _, to := range c.To {
+		addr, _ := mail.ParseAddress(to)
+		if err := client.Rcpt(addr.Address); err != nil {
+			return smtpFail(c, "rcpt to", err)
+		}
+	}
+	w, err := client.Data()
+	if err != nil {
+		return smtpFail(c, "data", err)
+	}
+	if _, err := w.Write(buildEmail(c, msg)); err != nil {
+		return smtpFail(c, "write", err)
+	}
+	if err := w.Close(); err != nil {
+		return smtpFail(c, "data end", err)
+	}
+	if err := client.Quit(); err != nil {
+		return smtpFail(c, "quit", err)
+	}
+	return nil
+}
