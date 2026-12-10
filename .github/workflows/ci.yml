@@ -1,0 +1,75 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Vet
+        run: go vet ./...
+      - name: Test
+        run: go test ./...
+      - name: Test with the race detector
+        if: runner.os == 'Linux'
+        env:
+          CGO_ENABLED: "1"
+        run: go test -race ./...
+
+  generated:
+    name: generated code and formatting
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Check formatting
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "These files are not gofmt-formatted:"
+            echo "$unformatted"
+            exit 1
+          fi
+      - name: Check go.mod and go.sum are tidy
+        run: go mod tidy -diff
+      - name: Regenerate protocol code
+        run: sh scripts/gen.sh
+      - name: Check generated code is up to date
+        run: |
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "Generated code is stale. Run: sh scripts/gen.sh"
+            git status --short
+            git diff
+            exit 1
+          fi
+
+  # Extension points for plan 7 (update, install and release). Add these as
+  # new jobs below; do not change the two jobs above.
+  #   cross-compile   build every release target with CGO_ENABLED=0
+  #   qemu-smoke      run "ovp-agent diagnose" for mipsle and armv7 under QEMU user mode
+  #   web             type-check, test and build the web panel
+  #   openapi         validate proto/openapi.yaml
+  #   i18n            check that both locale files have the same keys
+  #   goreleaser      GoReleaser snapshot build
