@@ -43,10 +43,14 @@ var (
 )
 
 // Register makes a channel type available. Channel files call it from init().
+// It panics when the type is already registered, like database/sql.Register.
 func Register(c Channel) {
 	regMu.Lock()
+	defer regMu.Unlock()
+	if _, dup := registry[c.Type()]; dup {
+		panic("notify: Register called twice for channel type " + c.Type())
+	}
 	registry[c.Type()] = c
-	regMu.Unlock()
 }
 
 // Get returns the channel implementation for a type name.

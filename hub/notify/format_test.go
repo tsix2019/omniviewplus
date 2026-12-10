@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -50,6 +52,14 @@ func TestTruncateBytes(t *testing.T) {
 	if got := truncateBytes("hello", 10); got != "hello" {
 		t.Errorf("short string changed: %q", got)
 	}
+	for max := -1; max <= 2; max++ {
+		if got := truncateBytes("hello", max); got != "" {
+			t.Errorf("max=%d: got %q, want empty", max, got)
+		}
+	}
+	if got := truncateBytes("hello", 3); got != "..." {
+		t.Errorf("max=3: got %q", got)
+	}
 	long := strings.Repeat("告警", 100) // 600 bytes
 	got := truncateBytes(long, 50)
 	if len(got) > 50 || !strings.HasSuffix(got, "...") || !utf8.ValidString(got) {
@@ -78,7 +88,7 @@ func TestSeverity(t *testing.T) {
 		want     bool
 	}{
 		{"info", "info", true}, {"info", "warning", false}, {"warning", "warning", true},
-		{"critical", "warning", true}, {"warning", "critical", false}, {"", "info", true}, {"critical", "", true},
+		{"critical", "warning", true}, {"warning", "critical", false}, {"", "info", true}, {"critical", "", true}, {"critical", "bogus", true},
 	}
 	for _, c := range cases {
 		if got := SeverityAtLeast(c.sev, c.min); got != c.want {
@@ -100,6 +110,7 @@ func (s stubChannel) Send(context.Context, json.RawMessage, Message) error { ret
 
 func TestRegistry(t *testing.T) {
 	Register(stubChannel{"zz-stub"})
+	t.Cleanup(func() { unregister("zz-stub") })
 	c, ok := Get("zz-stub")
 	if !ok || c.Type() != "zz-stub" {
 		t.Fatal("registered channel not found")
@@ -108,9 +119,15 @@ func TestRegistry(t *testing.T) {
 		t.Fatal("unknown type found")
 	}
 	types := Types()
-	if types[len(types)-1] != "zz-stub" {
+	if !sort.StringsAreSorted(types) || !slices.Contains(types, "zz-stub") {
 		t.Fatalf("Types() not sorted or missing stub: %v", types)
 	}
+	defer func() {
+		if recover() == nil {
+			t.Error("duplicate Register did not panic")
+		}
+	}()
+	Register(stubChannel{"zz-stub"})
 }
 
 func TestDecodeConfigAndURL(t *testing.T) {
@@ -212,5 +229,93 @@ func TestPostBytesErrorsNeverLeakSecrets(t *testing.T) {
 	_, _, err := postBytes(context.Background(), "http://bad host/hook/PARSESECRET\x7f", nil, nil)
 	if err == nil || strings.Contains(err.Error(), "PARSESECRET") {
 		t.Errorf("parse error leaks URL or is nil: %v", err)
+	}
+}
+
+func TestDecodeConfigRejectsNullAndTrailing(t *testing.T) {
+	var c struct {
+		A string `json:"a"`
+	}
+	for _, bad := range []string{`null`, ` null `, `{"a":"x"} {"a":"y"}`, `{"a":"x"}x`, ``} {
+		if err := decodeConfig(json.RawMessage(bad), &c); err == nil {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+	if err := decodeConfig(json.RawMessage(" {\"a\":\"x\"}\n"), &c); err != nil {
+		t.Errorf("rejected padded object: %v", err)
+	}
+}
+
+func TestValidateHTTPURLHost(t *testing.T) {
+	for _, bad := range []string{"https://:443", "http://:80/x"} {
+		if err := validateHTTPURL("webhook", bad); err == nil {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+	if err := validateHTTPURL("webhook", "https://user:pw@example.com/hook"); err != nil {
+		t.Errorf("rejected userinfo url: %v", err)
+	}
+}
+
+func TestCheckErrcodeBoundsMessage(t *testing.T) {
+	body := `{"errcode":1,"errmsg":"` + strings.Repeat("x\n", 500) + `"}`
+	err := checkErrcode("wecom", 200, []byte(body))
+	if err == nil || strings.Contains(err.Error(), "\n") || len(err.Error()) > 260 {
+		t.Fatalf("message not bounded: %v", err)
+	}
+}
+
+func TestRedirectsAreNotFollowed(t *testing.T) {
+	target, hits := captureServer(t, 200, `{"errcode":0}`)
+	for _, code := range []int{http.StatusFound, http.StatusTemporaryRedirect} {
+		origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, target.URL+"/landing", code)
+		}))
+		defer origin.Close()
+		status, body, err := postJSON(context.Background(), origin.URL+"/hook", http.Header{"X-Secret": {"1"}}, map[string]string{"a": "b"})
+		if err != nil || status != code {
+			t.Fatalf("%d: status=%d err=%v", code, status, err)
+		}
+		if err := checkErrcode("wecom", status, body); err == nil {
+			t.Errorf("%d counted as success", code)
+		}
+	}
+	select {
+	case r := <-hits:
+		t.Fatalf("redirect target received a request: %+v", r)
+	default:
+	}
+}
+
+func TestMalformedLocationDoesNotLeak(t *testing.T) {
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", "http://%zz/?key=SECRET")
+		w.WriteHeader(http.StatusFound)
+	}))
+	defer origin.Close()
+	status, body, err := postJSON(context.Background(), origin.URL+"/hook", nil, map[string]string{})
+	if err != nil {
+		if strings.Contains(err.Error(), "SECRET") {
+			t.Fatalf("error leaks: %v", err)
+		}
+		return
+	}
+	if err := checkErrcode("wecom", status, body); err == nil || strings.Contains(err.Error(), "SECRET") {
+		t.Fatalf("unexpected result: %v", err)
+	}
+}
+
+func TestResponseReadErrorIsRedacted(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "100")
+		_, _ = w.Write([]byte("short"))
+	}))
+	defer srv.Close()
+	_, _, err := postJSON(context.Background(), srv.URL+"/hook/READSECRET?key=READKEY", nil, map[string]string{})
+	if err == nil {
+		t.Fatal("truncated body accepted")
+	}
+	if strings.Contains(err.Error(), "READSECRET") || strings.Contains(err.Error(), "READKEY") || strings.Contains(err.Error(), srv.URL) {
+		t.Fatalf("error leaks URL: %v", err)
 	}
 }

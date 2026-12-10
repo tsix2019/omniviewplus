@@ -41,3 +41,10 @@ func recv[T any](t *testing.T, ch <-chan T) T {
 		panic("unreachable")
 	}
 }
+
+// unregister removes a channel type; tests use it to clean up stubs.
+func unregister(typ string) {
+	regMu.Lock()
+	delete(registry, typ)
+	regMu.Unlock()
+}

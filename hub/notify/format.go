@@ -63,6 +63,8 @@ func ValidSeverity(s string) bool { return severityRank(s) > 0 }
 
 // SeverityAtLeast reports whether sev passes a channel's min severity.
 // An unknown or empty severity counts as info.
+// An unknown or empty min passes everything (errs toward sending); callers must
+// validate min_severity with ValidSeverity before storing it.
 func SeverityAtLeast(sev, min string) bool {
 	r := severityRank(sev)
 	if r == 0 {
@@ -72,9 +74,13 @@ func SeverityAtLeast(sev, min string) bool {
 }
 
 // truncateBytes shortens s to at most max bytes of valid UTF-8, ending in "..." when cut.
+// When max is below 3 there is no room for the ellipsis and the result is empty.
 func truncateBytes(s string, max int) string {
 	if len(s) <= max {
 		return s
+	}
+	if max < 3 {
+		return ""
 	}
 	cut := max - 3
 	for cut > 0 && !utf8.RuneStart(s[cut]) {
