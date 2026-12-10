@@ -48,15 +48,15 @@ func parseEmailConfig(raw json.RawMessage) (emailConfig, error) {
 	if c.Port < 1 || c.Port > 65535 {
 		return c, errors.New("port must be between 1 and 65535")
 	}
-	if _, err := mail.ParseAddress(c.From); err != nil {
+	if _, err := parseAddr(c.From); err != nil {
 		return c, errors.New("from is not a valid address")
 	}
 	if len(c.To) == 0 {
 		return c, errors.New("to needs at least one address")
 	}
 	for _, to := range c.To {
-		if _, err := mail.ParseAddress(to); err != nil {
-			return c, fmt.Errorf("to: %q is not a valid address", to)
+		if _, err := parseAddr(to); err != nil {
+			return c, fmt.Errorf("to: %q is not a valid address", cleanErrMsg(to))
 		}
 	}
 	switch c.TLS {
@@ -65,6 +65,27 @@ func parseEmailConfig(raw json.RawMessage) (emailConfig, error) {
 		return c, errors.New("tls must be starttls, tls or none")
 	}
 	return c, nil
+}
+
+// parseAddr is mail.ParseAddress plus a ban on control characters: the parser
+// accepts CR/LF inside a parenthesised comment, which would inject headers.
+func parseAddr(s string) (*mail.Address, error) {
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			return nil, errors.New("control character in address")
+		}
+	}
+	return mail.ParseAddress(s)
+}
+
+// headerAddr renders an address for a header from the parsed form, so comments
+// are dropped and non-ASCII display names are RFC 2047 encoded.
+func headerAddr(s string) string {
+	a, err := parseAddr(s)
+	if err != nil {
+		return "" // unreachable for validated configs
+	}
+	return a.String()
 }
 
 func (email) Validate(raw json.RawMessage) error {
@@ -77,8 +98,12 @@ func buildEmail(c emailConfig, msg Message) []byte {
 	var b bytes.Buffer
 	header := func(k, v string) { b.WriteString(k + ": " + v + "\r\n") }
 	subject := strings.NewReplacer("\r", " ", "\n", " ").Replace(msg.Subject())
-	header("From", c.From)
-	header("To", strings.Join(c.To, ", "))
+	to := make([]string, len(c.To))
+	for i, t := range c.To {
+		to[i] = headerAddr(t)
+	}
+	header("From", headerAddr(c.From))
+	header("To", strings.Join(to, ", "))
 	header("Subject", mime.QEncoding.Encode("utf-8", subject))
 	header("Date", msg.At.UTC().Format(time.RFC1123Z))
 	header("MIME-Version", "1.0")
@@ -96,7 +121,7 @@ func buildEmail(c emailConfig, msg Message) []byte {
 // text is untrusted (it may echo the AUTH exchange), so the credentials are masked
 // and the text is cut down by cleanErrMsg. Only the context sentinels stay
 // reachable through errors.Is.
-func smtpFail(c emailConfig, step string, err error) error {
+func smtpFail(ctx context.Context, c emailConfig, step string, err error) error {
 	text := err.Error()
 	for _, secret := range []string{c.Password, c.Username} {
 		if secret != "" {
@@ -104,10 +129,12 @@ func smtpFail(c emailConfig, step string, err error) error {
 		}
 	}
 	e := &scrubbedError{msg: "email: " + step + ": " + cleanErrMsg(text)}
+	// A deadline or cancel surfaces from the connection as os.ErrDeadlineExceeded
+	// or net.ErrClosed, so the context itself is the authority.
 	switch {
-	case errors.Is(err, context.DeadlineExceeded):
+	case errors.Is(ctx.Err(), context.DeadlineExceeded), errors.Is(err, context.DeadlineExceeded):
 		e.wrap = context.DeadlineExceeded
-	case errors.Is(err, context.Canceled):
+	case errors.Is(ctx.Err(), context.Canceled), errors.Is(err, context.Canceled):
 		e.wrap = context.Canceled
 	}
 	return e
@@ -121,7 +148,7 @@ func (email) Send(ctx context.Context, raw json.RawMessage, msg Message) error {
 	var dialer net.Dialer
 	rawConn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(c.Host, strconv.Itoa(c.Port)))
 	if err != nil {
-		return smtpFail(c, "connect", err)
+		return smtpFail(ctx, c, "connect", err)
 	}
 	defer rawConn.Close()
 	if deadline, ok := ctx.Deadline(); ok {
@@ -136,7 +163,7 @@ func (email) Send(ctx context.Context, raw json.RawMessage, msg Message) error {
 	}
 	client, err := smtp.NewClient(conn, c.Host)
 	if err != nil {
-		return smtpFail(c, "greeting", err)
+		return smtpFail(ctx, c, "greeting", err)
 	}
 	defer client.Close()
 	if c.TLS == "starttls" {
@@ -144,36 +171,36 @@ func (email) Send(ctx context.Context, raw json.RawMessage, msg Message) error {
 			return errors.New("email: server does not offer STARTTLS")
 		}
 		if err := client.StartTLS(tlsConfig); err != nil {
-			return smtpFail(c, "starttls", err)
+			return smtpFail(ctx, c, "starttls", err)
 		}
 	}
 	if c.Username != "" {
 		if err := client.Auth(smtp.PlainAuth("", c.Username, c.Password, c.Host)); err != nil {
-			return smtpFail(c, "auth", err)
+			return smtpFail(ctx, c, "auth", err)
 		}
 	}
-	from, _ := mail.ParseAddress(c.From)
+	from, _ := parseAddr(c.From)
 	if err := client.Mail(from.Address); err != nil {
-		return smtpFail(c, "mail from", err)
+		return smtpFail(ctx, c, "mail from", err)
 	}
 	for _, to := range c.To {
-		addr, _ := mail.ParseAddress(to)
+		addr, _ := parseAddr(to)
 		if err := client.Rcpt(addr.Address); err != nil {
-			return smtpFail(c, "rcpt to", err)
+			return smtpFail(ctx, c, "rcpt to", err)
 		}
 	}
 	w, err := client.Data()
 	if err != nil {
-		return smtpFail(c, "data", err)
+		return smtpFail(ctx, c, "data", err)
 	}
 	if _, err := w.Write(buildEmail(c, msg)); err != nil {
-		return smtpFail(c, "write", err)
+		return smtpFail(ctx, c, "write", err)
 	}
 	if err := w.Close(); err != nil {
-		return smtpFail(c, "data end", err)
+		return smtpFail(ctx, c, "data end", err)
 	}
-	if err := client.Quit(); err != nil {
-		return smtpFail(c, "quit", err)
-	}
+	// The server has accepted the message. A failing QUIT must not turn this into
+	// an error, or the caller would retry and deliver a duplicate.
+	_ = client.Quit()
 	return nil
 }
