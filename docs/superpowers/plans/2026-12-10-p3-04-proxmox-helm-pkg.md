@@ -20,7 +20,7 @@
 - 「所有封装只做三件事：放置二进制或镜像、把平台配置转成 `OVP_*` 环境变量、注册服务。任何业务逻辑都不放在封装里。」
 - 「所有平台包设置 `OVP_INSTALL_TYPE=package`（Docker 类为 `docker`），不自升级，只提示新版本。」
 - chart 发布地址：`ghcr.io/tsix2019/charts/omniviewplus`（OCI）。
-- 附属仓库：`tsix2019/homebrew-tap`、`tsix2019/scoop-bucket`，由维护者预先创建。
+- 附属仓库：`tsix2019/omniviewplus-packages`（Homebrew cask、Scoop 清单与 unRAID 模板共用），由维护者预先创建。
 - 官网每个平台页的固定结构：适用版本、安装步骤、配置、升级、卸载、该平台已知限制、**验证状态**（「已在 <型号/版本> 实测」或「未验证」）。
 - **不得编造验证结论。** 本计划写出的每个平台页的验证状态一律是「未验证」；只有任务 11 里有人在真实环境走通并记录了版本之后才能改。
 - 提交规范：约定式提交，提交信息用英文。代码标识符、注释、日志用英文；文档中英双语，每个页面两种语言都要有。
@@ -291,7 +291,7 @@ grep -nE 'tsix2019' lychee.toml
 ls site/guide/ | grep -E '^install-' ; ls site/zh/guide/ | grep -E '^install-'
 ```
 
-Expected: 文件都存在；`PAGES` 是一个页面路径数组；`check-docs.mjs` 在顶层定义了 `const en =`（英文页面路径的集合）、`const zh =`、`const all =`、`const problems =`、`function read(`，并以 `if (problems.length > 0)` 汇总块结尾（任务 8、10 在汇总块之前插入检查）；英文侧边栏有 `Getting started` 分组，中文侧边栏有 `开始使用` 分组；`check` 脚本依次运行 `check-meta.mjs` 和 `check-docs.mjs`；`lychee.toml` 排除了 `github.com/tsix2019/omniviewplus` 与 `raw.githubusercontent.com/tsix2019/omniviewplus`（所以文档里指向本仓库的链接不会在发布前被判为死链，而指向 `tsix2019/homebrew-tap` 之类其他仓库的链接**会**被检查——本计划的页面因此只把它们写成行内代码，不写成链接）。最后一条列出已有的 `install-*` 页面：记下计划 1–3 已经合入了哪些平台页以及它们的实际文件名，任务 10 要用。
+Expected: 文件都存在；`PAGES` 是一个页面路径数组；`check-docs.mjs` 在顶层定义了 `const en =`（英文页面路径的集合）、`const zh =`、`const all =`、`const problems =`、`function read(`，并以 `if (problems.length > 0)` 汇总块结尾（任务 8、10 在汇总块之前插入检查）；英文侧边栏有 `Getting started` 分组，中文侧边栏有 `开始使用` 分组；`check` 脚本依次运行 `check-meta.mjs` 和 `check-docs.mjs`；`lychee.toml` 排除了 `github.com/tsix2019/omniviewplus` 与 `raw.githubusercontent.com/tsix2019/omniviewplus`（所以文档里指向本仓库的链接不会在发布前被判为死链，而指向 `tsix2019/omniviewplus-packages` 之类其他仓库的链接**会**被检查——本计划的页面因此只把它们写成行内代码，不写成链接）。最后一条列出已有的 `install-*` 页面：记下计划 1–3 已经合入了哪些平台页以及它们的实际文件名，任务 10 要用。
 
 - [ ] **Step 9: 写核对记录**
 
@@ -2616,10 +2616,10 @@ git commit -m "feat(agent): keep package-managed installs managed after register
   - 第 1 期的 `.goreleaser.yaml`：`version: 2`；`archives` 中 id 为 `agent` 的条目产出 `ovp-agent_<version>_<os>_<arch>.tar.gz`（Windows 为 `.zip`），覆盖 `darwin/amd64`、`darwin/arm64`、`linux/amd64`、`linux/arm64`、`windows/amd64`、`windows/arm64` 等目标；压缩包内可执行文件名为 `ovp-agent`（Windows 为 `ovp-agent.exe`）。
   - 任务 4 的路径规则：Homebrew cask 把文件放在 `<prefix>/Caskroom/ovp-agent/<版本>/`；Scoop 放在 `…\scoop\apps\ovp-agent\…`；WinGet 包标识符必须是 `tsix2019.OmniViewPlusAgent`（`installtype.UpgradeCommand` 里写的就是它）。
 - Produces:
-  - Homebrew cask `ovp-agent`，发布到 `tsix2019/homebrew-tap` 的 `Casks/ovp-agent.rb`；用户命令 `brew install --cask tsix2019/tap/ovp-agent`。
-  - Scoop 清单 `ovp-agent`，发布到 `tsix2019/scoop-bucket` 根目录的 `ovp-agent.json`；用户命令 `scoop bucket add tsix2019 https://github.com/tsix2019/scoop-bucket` 后 `scoop install tsix2019/ovp-agent`。
+  - Homebrew cask `ovp-agent`，发布到 `tsix2019/omniviewplus-packages` 的 `Casks/ovp-agent.rb`；用户命令 `brew tap tsix2019/omniviewplus https://github.com/tsix2019/omniviewplus-packages` 后 `brew install --cask tsix2019/omniviewplus/ovp-agent`。
+  - Scoop 清单 `ovp-agent`，发布到同一仓库根目录的 `ovp-agent.json`；用户命令 `scoop bucket add omniviewplus https://github.com/tsix2019/omniviewplus-packages` 后 `scoop install omniviewplus/ovp-agent`。
   - WinGet 清单（包标识符 `tsix2019.OmniViewPlusAgent`），只生成到 `dist/winget/` 下，不自动提交。
-  - 环境变量约定：`OVP_PKG_REPO_TOKEN`（对两个附属仓库有内容写权限的令牌）。已设置时向两个仓库提交（预发布版本除外）；未设置时只在 `dist/` 里生成清单。任务 7 在 `release.yml` 中把同名机密传给 GoReleaser。
+  - 环境变量约定：`OVP_PKG_REPO_TOKEN`（对附属仓库 `tsix2019/omniviewplus-packages` 有内容写权限的令牌）。已设置时向该仓库提交（预发布版本除外）；未设置时只在 `dist/` 里生成清单。任务 7 在 `release.yml` 中把同名机密传给 GoReleaser。
   - 快照构建后的文件：`dist/homebrew/Casks/ovp-agent.rb`、`dist/scoop/ovp-agent.json`、`dist/winget/` 下三份 `.yaml`。任务 7 的 CI 断言这些文件存在。
 
 **只发布采集端。** 服务端压缩包里除了 `ovp-hub` 还有 `agents/` 目录和 systemd 单元，不是这三个包管理器擅长的「单个命令行程序」；规格第 5 节点名的也只是采集端的服务注册。见文末「规格澄清」第 3 条。
@@ -2646,9 +2646,10 @@ Expected: 版本不低于 `2.19`（`install_steps` 自 v2.19 起可用）。更�
 # directory they are installed in (internal/installtype), so they never
 # replace themselves; "ovp-agent update" prints the manager's upgrade command.
 #
-# OVP_PKG_REPO_TOKEN is a token with write access to tsix2019/homebrew-tap and
-# tsix2019/scoop-bucket (docs/maintainers/package-managers.md). Without it the
-# manifests are only written to dist/.
+# OVP_PKG_REPO_TOKEN is a token with write access to
+# tsix2019/omniviewplus-packages (docs/maintainers/package-managers.md), which
+# holds the Homebrew cask (Casks/), the Scoop manifest (repository root) and
+# the unRAID templates. Without it the manifests are only written to dist/.
 # ---------------------------------------------------------------------------
 
 homebrew_casks:
@@ -2672,7 +2673,8 @@ homebrew_casks:
           end
     repository:
       owner: tsix2019
-      name: homebrew-tap
+      name: omniviewplus-packages
+      directory: Casks
       token: '{{ envOrDefault "OVP_PKG_REPO_TOKEN" "" }}'
 
 scoops:
@@ -2688,7 +2690,7 @@ scoops:
         Write-Host 'To run the agent as a Windows service, open an elevated prompt and run: ovp-agent install --hub HUB_URL --enroll-token TOKEN'
     repository:
       owner: tsix2019
-      name: scoop-bucket
+      name: omniviewplus-packages
       token: '{{ envOrDefault "OVP_PKG_REPO_TOKEN" "" }}'
 
 winget:
@@ -2779,8 +2781,8 @@ Docker image, a release archive and the platform packages.
 
 | Manager | Where it is published | Automatic |
 |---|---|---|
-| Homebrew | `Casks/ovp-agent.rb` in `tsix2019/homebrew-tap` | Yes, once the token below exists |
-| Scoop | `ovp-agent.json` in `tsix2019/scoop-bucket` | Yes, once the token below exists |
+| Homebrew | `Casks/ovp-agent.rb` in `tsix2019/omniviewplus-packages` | Yes, once the token below exists |
+| Scoop | `ovp-agent.json` at the root of `tsix2019/omniviewplus-packages` | Yes, once the token below exists |
 | WinGet | `manifests/t/tsix2019/OmniViewPlusAgent/<version>/` in `microsoft/winget-pkgs` | No. A maintainer opens the pull request |
 
 Pre-releases (tags such as `v1.0.0-rc.1`) are never pushed to Homebrew or Scoop.
@@ -2789,7 +2791,7 @@ Pre-releases (tags such as `v1.0.0-rc.1`) are never pushed to Homebrew or Scoop.
 
 | Secret | Used by | What it is |
 |---|---|---|
-| `OVP_PKG_REPO_TOKEN` | `release.yml`, passed to GoReleaser | Fine-grained personal access token with **Contents: Read and write** on `tsix2019/homebrew-tap` and `tsix2019/scoop-bucket`, and nothing else |
+| `OVP_PKG_REPO_TOKEN` | `release.yml`, passed to GoReleaser | Fine-grained personal access token with **Contents: Read and write** on `tsix2019/omniviewplus-packages`, and nothing else |
 
 The default `GITHUB_TOKEN` of a workflow cannot push to another repository, which
 is why a separate token is needed. Without the secret a release still succeeds:
@@ -2797,13 +2799,14 @@ GoReleaser writes the manifests to `dist/` and pushes nothing.
 
 ## One-time setup
 
-1. Create two public repositories, each with a first commit (tick "Add a README
-   file"; GoReleaser pushes to the default branch, so the branch has to exist):
-   - `tsix2019/homebrew-tap`. The name matters: `brew` maps the tap
-     `tsix2019/tap` to the repository `tsix2019/homebrew-tap`.
-   - `tsix2019/scoop-bucket`.
+1. Create one public repository, `tsix2019/omniviewplus-packages`, with a first
+   commit (tick "Add a README file"; GoReleaser pushes to the default branch,
+   so the branch has to exist). It holds the Homebrew cask in `Casks/`, the
+   Scoop manifest at the root and the unRAID templates (phase-3 plan 3). Its
+   name does not start with `homebrew-`, so users tap it with the full URL:
+   `brew tap tsix2019/omniviewplus https://github.com/tsix2019/omniviewplus-packages`.
 2. Create the token: GitHub, Settings, Developer settings, Fine-grained tokens.
-   Repository access: only the two repositories above. Permissions:
+   Repository access: only `tsix2019/omniviewplus-packages`. Permissions:
    Contents: Read and write. Give it an expiry date and put the date in your calendar.
 3. Store it as the repository secret `OVP_PKG_REPO_TOKEN` of `tsix2019/omniviewplus`:
 
@@ -2811,16 +2814,17 @@ GoReleaser writes the manifests to `dist/` and pushes nothing.
    gh secret set OVP_PKG_REPO_TOKEN --repo tsix2019/omniviewplus
    ```
 
-4. After the next release, check that both repositories received a commit, and
+4. After the next release, check that `tsix2019/omniviewplus-packages` received the cask and manifest commits, and
    that these work on a clean machine:
 
    ```sh
-   brew install --cask tsix2019/tap/ovp-agent && ovp-agent version
+   brew tap tsix2019/omniviewplus https://github.com/tsix2019/omniviewplus-packages
+   brew install --cask tsix2019/omniviewplus/ovp-agent && ovp-agent version
    ```
 
    ```powershell
-   scoop bucket add tsix2019 https://github.com/tsix2019/scoop-bucket
-   scoop install tsix2019/ovp-agent
+   scoop bucket add omniviewplus https://github.com/tsix2019/omniviewplus-packages
+   scoop install omniviewplus/ovp-agent
    ovp-agent version
    ```
 
@@ -2877,8 +2881,8 @@ then, a report of "ovp-agent is damaged and cannot be opened" after
 
 Create a new token as in step 2, run the `gh secret set` command again, then
 delete the old token on GitHub. If the token leaks, delete it first: it can
-write to the two repositories above and to nothing else. Then look through
-their commit history for commits that did not come from a release.
+write to `tsix2019/omniviewplus-packages` and to nothing else. Then look through
+its commit history for commits that did not come from a release.
 ````
 
 - [ ] **Step 6: 提交**
@@ -2997,7 +3001,7 @@ Expected: 前两个脚本的末行分别是 `proxmox-test: OK`、`helm-test: OK`
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           OVP_RELEASE_SIGNING_KEY: ${{ secrets.OVP_RELEASE_SIGNING_KEY }}
-          # Write access to tsix2019/homebrew-tap and tsix2019/scoop-bucket.
+          # Write access to tsix2019/omniviewplus-packages.
           # Empty when the secret does not exist: the manifests are then only generated.
           OVP_PKG_REPO_TOKEN: ${{ secrets.OVP_PKG_REPO_TOKEN }}
 ```
@@ -3150,7 +3154,7 @@ git commit -m "ci: check the packaging on every pull request and publish the cha
   - 任务 1：安装命令 `bash -c "$(curl -fsSL https://raw.githubusercontent.com/tsix2019/omniviewplus/main/packaging/proxmox/ct/omniviewplus.sh)"`；容器内布局 `/opt/ovp-hub/{ovp-hub,agents/,.env,data/}`、服务 `ovp-hub`、版本文件 `~/.ovp-hub`；默认规格 Debian 13、1 核、512 MB、4 GB、非特权；`.env` 三行 `OVP_LISTEN=:4399`、`OVP_DATA_DIR=/opt/ovp-hub/data`、`OVP_INSTALL_TYPE=package`。
   - 任务 2、3：chart `oci://ghcr.io/tsix2019/charts/omniviewplus`；`values.yaml` 的全部键（`hub.enabled`、`hub.image.{repository,tag,pullPolicy}`、`hub.publicUrl`、`hub.trustedProxies`、`hub.extraEnv`、`hub.envFromSecret`、`hub.service.{type,port,annotations}`、`hub.ingress.{enabled,className,annotations,host,path,pathType,tlsSecretName}`、`hub.persistence.{enabled,storageClass,accessModes,size,existingClaim}`、`hub.{resources,podAnnotations,nodeSelector,tolerations,affinity}`、`agent.enabled`、`agent.image.*`、`agent.hubUrl`、`agent.existingSecret`、`agent.secretKey`、`agent.enrollToken`、`agent.state.hostPath`、`agent.hostEnv`、`agent.extraEnv`、`agent.securityContext`、`agent.{resources,podAnnotations,nodeSelector,tolerations}`、`imagePullSecrets`、`nameOverride`、`fullnameOverride`）；发布名 `ovp`、命名空间 `monitoring` 时的资源名 `ovp-omniviewplus-hub`、`ovp-omniviewplus-hub-0`、PVC `data-ovp-omniviewplus-hub-0`、DaemonSet `ovp-omniviewplus-agent`。
   - 任务 4、5：升级命令 `brew upgrade --cask ovp-agent`、`scoop update ovp-agent`、`winget upgrade --id tsix2019.OmniViewPlusAgent`；标记文件后缀 `.managed-by`；路径特征 `/Caskroom/`、`/Cellar/`、`\scoop\apps\`、`\WinGet\Packages\`、`\WinGet\Links\`；Windows 服务副本 `%ProgramFiles%\OmniViewPlus\agent\ovp-agent.exe`。
-  - 任务 6：cask `tsix2019/tap/ovp-agent`；bucket 地址 `https://github.com/tsix2019/scoop-bucket`、清单 `tsix2019/ovp-agent`；WinGet 包标识符 `tsix2019.OmniViewPlusAgent`（尚未提交到 `microsoft/winget-pkgs`）。
+  - 任务 6：cask `tsix2019/omniviewplus/ovp-agent`；bucket 地址 `https://github.com/tsix2019/omniviewplus-packages`、清单 `omniviewplus/ovp-agent`；WinGet 包标识符 `tsix2019.OmniViewPlusAgent`（尚未提交到 `microsoft/winget-pkgs`）。
 - Produces:
   - `check-docs.mjs` 第 5 项检查：`site/guide/` 下除 `install-docker.md`、`install-script.md`、`install-overview.md` 之外的每个 `install-*.md`（及其 `zh/` 对应页）都是「平台页」，必须按顺序含有下列二级标题，且「验证状态」一节的第一行是固定格式的状态行：
 
@@ -3164,7 +3168,7 @@ git commit -m "ci: check the packaging on every pull request and publish the cha
 
 **写作约束（三个页面都适用）：**
 - 尖括号占位符（`<token>`、`<CTID>` 等）只出现在代码块或行内代码里——VitePress 把正文里的 `<…>` 当作 HTML 标签，会导致构建失败。正文里也不出现两个连续的左花括号（Vue 插值语法）。
-- 指向 `tsix2019/homebrew-tap`、`tsix2019/scoop-bucket` 这类尚可能不存在的仓库时只写行内代码，不写链接（见任务 0 Step 8 关于 `lychee.toml` 的说明）。
+- 指向 `tsix2019/omniviewplus-packages` 这类尚可能不存在的仓库时只写行内代码，不写链接（见任务 0 Step 8 关于 `lychee.toml` 的说明）。
 - 不链接 `/guide/install-overview`：它在任务 10 才创建，提前链接会让 VitePress 构建报死链。
 
 - [ ] **Step 1: 扩充 `PAGES` 并加入平台页检查（先写检查）**
@@ -3587,7 +3591,7 @@ Only the agent is packaged. Run the hub with [Docker](/guide/install-docker) or 
 
 | Package manager | Systems | Package |
 |---|---|---|
-| Homebrew | macOS on Apple silicon and Intel; Linux on `amd64` and `arm64` | cask `tsix2019/tap/ovp-agent` |
+| Homebrew | macOS on Apple silicon and Intel; Linux on `amd64` and `arm64` | cask `tsix2019/omniviewplus/ovp-agent` |
 | Scoop | Windows 10 and 11 on `amd64` and `arm64` | `ovp-agent` in the bucket `tsix2019` |
 | WinGet | Windows 10 and 11 on `amd64` and `arm64` | `tsix2019.OmniViewPlusAgent`, **not yet available** (see Known limitations) |
 
@@ -3601,7 +3605,8 @@ You need the hub's address and a token from the panel. Under **Settings → Devi
 ### Homebrew
 
 ```sh
-brew install --cask tsix2019/tap/ovp-agent
+brew tap tsix2019/omniviewplus https://github.com/tsix2019/omniviewplus-packages
+brew install --cask tsix2019/omniviewplus/ovp-agent
 ovp-agent version
 ```
 
@@ -3618,8 +3623,8 @@ Always start the Homebrew copy through `"$(brew --prefix)/bin/ovp-agent"` when y
 ### Scoop
 
 ```powershell
-scoop bucket add tsix2019 https://github.com/tsix2019/scoop-bucket
-scoop install tsix2019/ovp-agent
+scoop bucket add omniviewplus https://github.com/tsix2019/omniviewplus-packages
+scoop install omniviewplus/ovp-agent
 ovp-agent version
 ```
 
@@ -4081,7 +4086,7 @@ CI 会检查 chart（`helm lint`），用几组取值渲染，并用 kubeconform
 
 | 包管理器 | 系统 | 包 |
 |---|---|---|
-| Homebrew | macOS（Apple 芯片与 Intel）；Linux（`amd64`、`arm64`） | cask `tsix2019/tap/ovp-agent` |
+| Homebrew | macOS（Apple 芯片与 Intel）；Linux（`amd64`、`arm64`） | cask `tsix2019/omniviewplus/ovp-agent` |
 | Scoop | Windows 10、11（`amd64`、`arm64`） | bucket `tsix2019` 中的 `ovp-agent` |
 | WinGet | Windows 10、11（`amd64`、`arm64`） | `tsix2019.OmniViewPlusAgent`，**暂不可用**（见「已知限制」） |
 
@@ -4095,7 +4100,8 @@ CI 会检查 chart（`helm lint`），用几组取值渲染，并用 kubeconform
 ### Homebrew
 
 ```sh
-brew install --cask tsix2019/tap/ovp-agent
+brew tap tsix2019/omniviewplus https://github.com/tsix2019/omniviewplus-packages
+brew install --cask tsix2019/omniviewplus/ovp-agent
 ovp-agent version
 ```
 
@@ -4112,8 +4118,8 @@ sudo "$(brew --prefix)/bin/ovp-agent" install --hub https://mon.example.com --en
 ### Scoop
 
 ```powershell
-scoop bucket add tsix2019 https://github.com/tsix2019/scoop-bucket
-scoop install tsix2019/ovp-agent
+scoop bucket add omniviewplus https://github.com/tsix2019/omniviewplus-packages
+scoop install omniviewplus/ovp-agent
 ovp-agent version
 ```
 
@@ -4572,7 +4578,8 @@ Expected: 服务端 Pod `1/1 Running`，每个节点一个采集端 Pod `1/1 Run
 在一台 macOS 机器上（有条件时再加一台装了 Homebrew 的 Linux）按 `docs/maintainers/package-managers.md`「One-time setup」第 4 步安装，然后按官网包管理器页注册服务、检查升级提示、卸载：
 
 ```bash
-brew install --cask tsix2019/tap/ovp-agent
+brew tap tsix2019/omniviewplus https://github.com/tsix2019/omniviewplus-packages
+brew install --cask tsix2019/omniviewplus/ovp-agent
 ovp-agent version
 ovp-agent update --check
 sudo "$(brew --prefix)/bin/ovp-agent" install --hub https://mon.example.com --enroll-token <token>
@@ -4592,8 +4599,8 @@ Expected: `ovp-agent version` 能运行（没有「已损坏」提示，说明�
 在一台 Windows 10 或 11 上：
 
 ```powershell
-scoop bucket add tsix2019 https://github.com/tsix2019/scoop-bucket
-scoop install tsix2019/ovp-agent
+scoop bucket add omniviewplus https://github.com/tsix2019/omniviewplus-packages
+scoop install omniviewplus/ovp-agent
 (Get-Command ovp-agent).Source
 ovp-agent update --check
 ```
@@ -4685,6 +4692,7 @@ git commit -m "docs: record the verification status of the Proxmox VE, Kubernete
 10. **「安装」栏。** 规格第 6 节说官网「安装」栏新增各平台页。第 1 期侧边栏没有「安装」分组（安装页在「Getting started / 开始使用」下），本计划新建 `Installation` / `安装` 分组，放总览页和全部平台页；第 1 期的 Docker 与脚本安装页留在原分组不动。
 11. **总览页链接尚未存在的平台页。** 总览页要「链接所有平台页」，但计划 1–3 可能晚于本计划合入。本计划只链接已存在的页面，其余写成「文档尚未发布」，由 `check-docs.mjs` 第 6 项检查保证后来者补上链接。
 12. **Proxmox 宿主机上的采集端。** 规格第 5 节写「PVE 宿主机上的采集端用通用 `install.sh`」。本计划没有为宿主机另写脚本，文档直接使用面板「添加设备」给出的命令；卸载步骤沿用 `ovp-agent uninstall`（保留配置与状态，再手动删除）。
+13. **一个附属仓库（维护者决定，2026-12-10）。** Homebrew cask、Scoop 清单与 unRAID 模板共用 `tsix2019/omniviewplus-packages`：cask 在 `Casks/`（`homebrew_casks[].repository.directory: Casks`），Scoop 清单在根目录，unRAID 模板在 `unraid/`、`ca_profile.xml` 在根目录（计划 3）。仓库名不以 `homebrew-` 开头，所以文档里的 tap 命令带完整地址：`brew tap tsix2019/omniviewplus https://github.com/tsix2019/omniviewplus-packages`，之后 `brew install --cask tsix2019/omniviewplus/ovp-agent`；Scoop 的 bucket 名为 `omniviewplus`。`OVP_PKG_REPO_TOKEN` 只对这一个仓库有写权限。
 
 ---
 
@@ -4704,7 +4712,7 @@ git commit -m "docs: record the verification status of the Proxmox VE, Kubernete
 | 发布到 `ghcr.io/tsix2019/charts/omniviewplus`（OCI） | 7 Step 4 |
 | Homebrew tap、Scoop bucket、WinGet 清单（GoReleaser v2 现行键） | 6 |
 | 平台包 `OVP_INSTALL_TYPE=package`、不自升级、只提示（3 期 §1；1 期 §13） | 1（`.env`）、4、5 |
-| 维护者前置条件：两个附属仓库与令牌、WinGet/community-scripts 手动提交（3 期 §7） | 6 Step 5、1 Step 8、7 Step 6 |
+| 维护者前置条件：附属仓库 `omniviewplus-packages` 与令牌、WinGet/community-scripts 手动提交（3 期 §7） | 6 Step 5、1 Step 8、7 Step 6 |
 | 每个平台一页中英文、固定七项结构、验证状态默认「未验证」（3 期 §6、§8.5） | 8、9；结构由 `check-docs.mjs` 强制 |
 | 安装总览与支持矩阵，链接第 3 期全部平台页 | 10 |
 | 调研报告回写（3 期文首注意事项、§8.6） | 10 Step 8 |
@@ -4716,7 +4724,7 @@ git commit -m "docs: record the verification status of the Proxmox VE, Kubernete
 - 安装命令 `…/packaging/proxmox/ct/omniviewplus.sh`：任务 1 Interfaces、`SUBMITTING.md`、任务 8/9 页面一致。
 - 容器内路径 `/opt/ovp-hub/{.env,data}`、服务 `ovp-hub`、版本文件 `~/.ovp-hub`：任务 1 脚本、测试、页面一致。
 - chart 引用 `oci://ghcr.io/tsix2019/charts/omniviewplus`、资源名 `ovp-omniviewplus-hub`、`ovp-omniviewplus-hub-0`、`data-ovp-omniviewplus-hub-0`、Secret 键 `enroll-token`：任务 2/3 测试断言、`NOTES.txt`、任务 7 工作流、任务 8/9 页面一致。
-- 升级命令 `brew upgrade --cask ovp-agent`、`scoop update ovp-agent`、`winget upgrade --id tsix2019.OmniViewPlusAgent` 与包名 `tsix2019/tap/ovp-agent`、`tsix2019/ovp-agent`、`tsix2019.OmniViewPlusAgent`：任务 4 测试、任务 6 配置、任务 7 CI 断言、维护者文档、任务 8/9 页面一致。
+- 升级命令 `brew upgrade --cask ovp-agent`、`scoop update ovp-agent`、`winget upgrade --id tsix2019.OmniViewPlusAgent` 与包名 `tsix2019/omniviewplus/ovp-agent`、`omniviewplus/ovp-agent`、`tsix2019.OmniViewPlusAgent`：任务 4 测试、任务 6 配置、任务 7 CI 断言、维护者文档、任务 8/9 页面一致。
 - 标记文件后缀 `.managed-by`、Windows 服务副本路径：任务 4、5、8/9、11 一致。
 - 中英文标题与状态行：任务 8 的检查、任务 8/9 页面、任务 11 的格式一致；中文状态行的空格要求在任务 11 中写明。
 

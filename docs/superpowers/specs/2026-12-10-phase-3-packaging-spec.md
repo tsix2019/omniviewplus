@@ -183,7 +183,7 @@ procd 脚本要点：`USE_PROCD=1`、`START=95`；`enabled` 为 0 或 `hub` 为�
 
 - **Proxmox VE**：`packaging/proxmox/ct/omniviewplus.sh` 与 `install/omniviewplus-install.sh`，遵循 community-scripts 的约定（创建 Debian LXC、安装服务端二进制与 systemd 单元）。PVE 宿主机上的采集端用通用 `install.sh`。
 - **Helm**：`packaging/helm/omniviewplus/`：服务端为 StatefulSet（一个副本、PVC、Service、可选 Ingress）；采集端为 DaemonSet（`hostNetwork`、`hostPID`、只读挂载宿主根目录，使用注册令牌，令牌来自 Secret）。`helm lint` 与 `helm template` 进 CI；chart 发布到仓库的 OCI 注册表 `ghcr.io/tsix2019/charts/omniviewplus`。
-- **包管理器**：GoReleaser 生成 Homebrew tap（`tsix2019/homebrew-tap`）、Scoop bucket（`tsix2019/scoop-bucket`）、WinGet 清单。Windows 下通过 Scoop/WinGet 安装的采集端仍用 `ovp-agent install` 注册服务。这两个附属仓库需要维护者预先创建。
+- **包管理器**：GoReleaser 生成 Homebrew cask、Scoop 清单、WinGet 清单。cask（`Casks/`）与 Scoop 清单（根目录）发布到同一个附属仓库 `tsix2019/omniviewplus-packages`，unRAID 模板的副本与 `ca_profile.xml` 也放在这里，需要维护者预先创建。仓库名不以 `homebrew-` 开头，用户需带地址添加：`brew tap tsix2019/omniviewplus https://github.com/tsix2019/omniviewplus-packages`、`scoop bucket add omniviewplus https://github.com/tsix2019/omniviewplus-packages`。Windows 下通过 Scoop/WinGet 安装的采集端仍用 `ovp-agent install` 注册服务。
 
 ## 6. 文档
 
@@ -201,9 +201,8 @@ procd 脚本要点：`USE_PROCD=1`、`START=95`；`enabled` 为 0 或 `hub` 为�
 | 事项 | 用途 |
 |---|---|
 | 生成 usign 与 apk 签名密钥并存入仓库机密 | OpenWrt 软件源 |
-| 创建 `tsix2019/homebrew-tap`、`tsix2019/scoop-bucket` 仓库与访问令牌 | 包管理器 |
+| 创建附属仓库 `tsix2019/omniviewplus-packages` 与只对它有写权限的访问令牌（机密 `OVP_PKG_REPO_TOKEN`） | Homebrew、Scoop 清单与 unRAID 模板 |
 | 飞牛开发者证书 | fpk 签名（可选） |
-| 创建 `tsix2019/omniviewplus-unraid` 仓库（根目录放 `ca_profile.xml` 与模板的副本） | unRAID 社区应用要求独立仓库 |
 | 向 iStore、unRAID CA、TrueNAS、Proxmox community-scripts、WinGet 提交 PR | 上架（手动） |
 | 可用于实测的设备：OpenWrt 24.10 与 25.12 各一台、群晖一台 | 验收 |
 
