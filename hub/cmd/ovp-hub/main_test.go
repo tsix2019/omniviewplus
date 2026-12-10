@@ -6,6 +6,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,7 +16,9 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"google.golang.org/protobuf/proto"
 
+	"github.com/tsix2019/omniviewplus/hub/ingest"
 	"github.com/tsix2019/omniviewplus/hub/secret"
 	"github.com/tsix2019/omniviewplus/hub/store"
 	"github.com/tsix2019/omniviewplus/internal/clock"
@@ -106,31 +110,58 @@ func TestUnknownCommandAndHelp(t *testing.T) {
 	}
 }
 
-func TestServe(t *testing.T) {
+// server is an `ovp-hub serve` running in the background of a test.
+type server struct {
+	addr   string
+	logs   *syncBuffer
+	cancel context.CancelFunc
+	done   chan int
+}
+
+// startServe runs serve with dir as data directory on a free port and waits
+// until it listens.
+func startServe(t *testing.T, dir string) *server {
+	t.Helper()
 	isolateEnv(t)
-	dir := filepath.Join(t.TempDir(), "data") // serve creates it
 	addrc := make(chan net.Addr, 1)
 	testOnListen = func(a net.Addr) { addrc <- a }
 	t.Cleanup(func() { testOnListen = nil })
 
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	var logs syncBuffer
-	done := make(chan int, 1)
+	s := &server{logs: &syncBuffer{}, cancel: cancel, done: make(chan int, 1)}
+	t.Cleanup(cancel)
 	go func() {
 		// No explicit "serve": it is the default command.
-		done <- run(ctx, []string{"--data-dir", dir, "--listen", "127.0.0.1:0", "--backup-interval", "0"}, io.Discard, &logs)
+		s.done <- run(ctx, []string{"--data-dir", dir, "--listen", "127.0.0.1:0", "--backup-interval", "0"}, io.Discard, s.logs)
 	}()
-
-	var addr string
 	select {
 	case a := <-addrc:
-		addr = a.String()
-	case code := <-done:
-		t.Fatalf("serve exited early with code %d:\n%s", code, logs.String())
+		s.addr = a.String()
+	case code := <-s.done:
+		t.Fatalf("serve exited early with code %d:\n%s", code, s.logs.String())
 	case <-time.After(waitTimeout):
 		t.Fatal("serve did not start listening")
 	}
+	return s
+}
+
+// stop cancels serve's context and returns its exit code.
+func (s *server) stop(t *testing.T) int {
+	t.Helper()
+	s.cancel()
+	select {
+	case code := <-s.done:
+		return code
+	case <-time.After(waitTimeout):
+		t.Fatal("serve did not stop after its context was cancelled")
+		return -1
+	}
+}
+
+func TestServe(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "data") // serve creates it
+	s := startServe(t, dir)
+	addr := s.addr
 
 	resp, err := http.Get("http://" + addr + "/healthz")
 	if err != nil {
@@ -175,17 +206,108 @@ func TestServe(t *testing.T) {
 		}
 	}
 
-	cancel()
-	select {
-	case code := <-done:
-		if code != 0 {
-			t.Fatalf("serve exited with code %d:\n%s", code, logs.String())
-		}
-	case <-time.After(waitTimeout):
-		t.Fatal("serve did not stop after its context was cancelled")
+	if code := s.stop(t); code != 0 {
+		t.Fatalf("serve exited with code %d:\n%s", code, s.logs.String())
 	}
 	if _, err := http.Get("http://" + addr + "/healthz"); err == nil {
 		t.Fatal("the listener is still open after shutdown")
+	}
+}
+
+func TestServeShutdownClosesAgents(t *testing.T) {
+	dir := t.TempDir()
+	plain, hash := ingest.NewToken(ingest.PrefixDevice)
+	st, err := store.Open(context.Background(), filepath.Join(dir, "ovp.db"), clock.Real())
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := st.CreateDevice(context.Background(), "web-1", "", hash, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	s := startServe(t, dir)
+	ctx, cancel := context.WithTimeout(context.Background(), waitTimeout)
+	defer cancel()
+	hdr := http.Header{}
+	hdr.Set("Authorization", "Bearer "+plain)
+	c, _, err := websocket.Dial(ctx, "ws://"+s.addr+"/ws/agent", &websocket.DialOptions{
+		HTTPHeader: hdr, Subprotocols: []string{ovpv1.Subprotocol}})
+	if err != nil {
+		t.Fatalf("dial /ws/agent: %v", err)
+	}
+	defer c.CloseNow()
+	hello, err := proto.Marshal(&ovpv1.AgentMessage{Body: &ovpv1.AgentMessage_Hello{Hello: &ovpv1.Hello{
+		Protocol: ovpv1.ProtocolVersion, AgentVersion: "0.1.0", InstallType: "binary", Hostname: "web-1",
+		Os: "linux", Arch: "amd64", Platform: "ubuntu 24.04", Kernel: "6.8.0",
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Write(ctx, websocket.MessageBinary, hello); err != nil {
+		t.Fatal(err)
+	}
+	_, data, err := c.Read(ctx)
+	if err != nil {
+		t.Fatalf("no welcome: %v", err)
+	}
+	var welcome ovpv1.HubMessage
+	if err := proto.Unmarshal(data, &welcome); err != nil {
+		t.Fatal(err)
+	}
+	if welcome.GetWelcome().GetDeviceId() != id {
+		t.Fatalf("first frame = %v, want a welcome for device %d", &welcome, id)
+	}
+
+	// Shut down while the agent is connected: it is told to go away and
+	// serve still exits cleanly.
+	s.cancel()
+	for {
+		if _, _, err = c.Read(ctx); err != nil {
+			break
+		}
+	}
+	if websocket.CloseStatus(err) != websocket.StatusGoingAway {
+		t.Fatalf("agent connection ended with %v, want close code 1001", err)
+	}
+	if code := s.stop(t); code != 0 {
+		t.Fatalf("serve exited with code %d:\n%s", code, s.logs.String())
+	}
+}
+
+func TestRealIP(t *testing.T) {
+	var got string
+	inner := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { got = r.RemoteAddr })
+	serve := func(h http.Handler, remote, xff string) string {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.RemoteAddr = remote
+		if xff != "" {
+			r.Header.Set("X-Forwarded-For", xff)
+		}
+		got = ""
+		h.ServeHTTP(httptest.NewRecorder(), r)
+		return got
+	}
+
+	h := realIP(inner, []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")})
+	for _, tc := range []struct{ name, remote, xff, want string }{
+		{"trusted proxy chain", "10.1.2.3:5555", "203.0.113.7, 10.0.0.9", "203.0.113.7:5555"},
+		{"spoofed left entries are ignored", "10.1.2.3:5555", "1.2.3.4, 203.0.113.7", "203.0.113.7:5555"},
+		{"IPv6 client", "10.1.2.3:5555", "2001:db8::1", "[2001:db8::1]:5555"},
+		{"trusted peer without header", "10.1.2.3:5555", "", "10.1.2.3:5555"},
+		{"untrusted peer", "198.51.100.1:4444", "203.0.113.7", "198.51.100.1:4444"},
+	} {
+		if got := serve(h, tc.remote, tc.xff); got != tc.want {
+			t.Errorf("%s: RemoteAddr = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+
+	// Without trusted proxies the header is never honoured.
+	if got := serve(realIP(inner, nil), "10.1.2.3:5555", "203.0.113.7"); got != "10.1.2.3:5555" {
+		t.Errorf("no trusted proxies: RemoteAddr = %q", got)
 	}
 }
 

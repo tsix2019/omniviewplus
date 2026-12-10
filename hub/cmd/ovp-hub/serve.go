@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -27,6 +28,9 @@ import (
 // when the hub stops. It is an I/O deadline and uses real time.
 const shutdownGrace = 5 * time.Second
 
+// idleTimeout closes keep-alive connections that sit idle this long.
+const idleTimeout = 120 * time.Second
+
 // testOnListen, when set by a test, receives the listening address.
 var testOnListen func(net.Addr)
 
@@ -45,6 +49,11 @@ type app struct {
 
 	// Receivers of the ingest callbacks. Append to these only before
 	// listenAndServe starts; they are read without locking afterwards.
+	// Every sink is called synchronously on the agent connection's read
+	// loop (statusSinks additionally under ingest's hub-wide status lock,
+	// so a slow status sink stalls every device's online/offline change).
+	// A sink must return quickly, well under ovpv1.PingTimeout, handing
+	// slow work to another goroutine, and must not call back into a.ing.
 	reportSinks []func(deviceID int64, tsMS int64, samples []*ovpv1.Sample)
 	probeSinks  []func(deviceID int64, r *ovpv1.ProbeResult)
 	statusSinks []func(deviceID int64, online bool)
@@ -95,7 +104,7 @@ func cmdServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 
 // serve builds the components in dependency order and blocks until ctx ends
 // or the HTTP server fails.
-func (a *app) serve(ctx context.Context) error {
+func (a *app) serve(ctx context.Context) (err error) {
 	cfg := a.cfg
 	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
 		return fmt.Errorf("data directory: %w", err)
@@ -111,7 +120,13 @@ func (a *app) serve(ctx context.Context) error {
 		return err
 	}
 	a.st = st
-	defer st.Close() // commits buffered samples
+	// Close commits the buffered samples; losing them is an error.
+	defer func() {
+		if cerr := st.Close(); cerr != nil {
+			a.log.Error("ovp-hub: closing the database failed; buffered samples may be lost", "err", cerr)
+			err = errors.Join(err, fmt.Errorf("closing the database: %w", cerr))
+		}
+	}()
 
 	// wire:bus - plan 4 creates the event bus here (stream.NewBus) and
 	// appends its publishers to a.reportSinks, a.probeSinks, a.statusSinks.
@@ -183,14 +198,26 @@ func realIP(next http.Handler, trusted []netip.Prefix) http.Handler {
 // refused and in-flight requests finish, agents are told to go away,
 // background tasks stop. serve's deferred st.Close then flushes the store.
 func (a *app) listenAndServe(ctx context.Context) error {
-	ln, err := net.Listen("tcp", a.cfg.Listen)
-	if err != nil {
-		return err
-	}
+	// No ReadTimeout or WriteTimeout: they would cut long-lived streams
+	// (WebSocket, server-sent events).
 	srv := &http.Server{
 		Handler:           realIP(a.mux, a.cfg.TrustedProxies),
 		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       idleTimeout,
 		ErrorLog:          slog.NewLogLogger(a.log.Handler(), slog.LevelWarn),
+	}
+	if a.cfg.TLSCert != "" {
+		// Load the key pair up front so a bad certificate fails the start
+		// instead of the serve goroutine after "listening" was logged.
+		cert, err := tls.LoadX509KeyPair(a.cfg.TLSCert, a.cfg.TLSKey)
+		if err != nil {
+			return fmt.Errorf("tls: %w", err)
+		}
+		srv.TLSConfig = &tls.Config{Certificates: []tls.Certificate{cert}}
+	}
+	ln, err := net.Listen("tcp", a.cfg.Listen)
+	if err != nil {
+		return err
 	}
 
 	taskCtx, stopTasks := context.WithCancel(context.Background())
@@ -205,8 +232,8 @@ func (a *app) listenAndServe(ctx context.Context) error {
 
 	errc := make(chan error, 1)
 	go func() {
-		if a.cfg.TLSCert != "" {
-			errc <- srv.ServeTLS(ln, a.cfg.TLSCert, a.cfg.TLSKey)
+		if srv.TLSConfig != nil {
+			errc <- srv.ServeTLS(ln, "", "")
 		} else {
 			errc <- srv.Serve(ln)
 		}
@@ -229,6 +256,8 @@ func (a *app) listenAndServe(ctx context.Context) error {
 	// callbacks may still feed sinks backed by the background tasks.
 	sctx, cancel := context.WithTimeout(context.Background(), shutdownGrace)
 	if serr := srv.Shutdown(sctx); serr != nil {
+		a.log.Warn("ovp-hub: in-flight requests did not finish in time; closing their connections",
+			"grace", shutdownGrace, "err", serr)
 		srv.Close()
 	}
 	cancel()
