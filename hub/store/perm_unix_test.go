@@ -71,3 +71,23 @@ func TestOpenTightensDataDir(t *testing.T) {
 		t.Fatalf("data dir mode %v, want 0700", m)
 	}
 }
+
+// A snapshot holds credentials, so VacuumInto writes it with mode 0600 even
+// under a permissive umask.
+func TestVacuumIntoFileIsPrivate(t *testing.T) {
+	old := syscall.Umask(0)
+	defer syscall.Umask(old)
+
+	st, _ := openTest(t)
+	file := filepath.Join(t.TempDir(), "snap.db")
+	if err := st.VacuumInto(context.Background(), file); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := fi.Mode().Perm(); m != 0o600 {
+		t.Fatalf("snapshot has mode %v, want 0600", m)
+	}
+}
