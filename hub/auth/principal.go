@@ -6,9 +6,12 @@ import "context"
 type Role string
 
 const (
-	RoleViewer   Role = "viewer"
+	// RoleViewer may read data only.
+	RoleViewer Role = "viewer"
+	// RoleOperator may also change monitored resources.
 	RoleOperator Role = "operator"
-	RoleAdmin    Role = "admin"
+	// RoleAdmin may do everything, including user management.
+	RoleAdmin Role = "admin"
 )
 
 func (r Role) rank() int {

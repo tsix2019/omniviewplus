@@ -14,6 +14,8 @@ const (
 	LoginLockout     = 15 * time.Minute
 
 	limiterMaxKeys = 10000
+	// limiterPruneEvery bounds how often a full prune scan may run.
+	limiterPruneEvery = time.Minute
 )
 
 // Limiter counts failed logins per key (an IP address or a user name) in memory.
@@ -21,6 +23,8 @@ type Limiter struct {
 	clk clock.Clock
 	mu  sync.Mutex
 	m   map[string]*limiterEntry
+
+	lastPrune time.Time
 }
 
 type limiterEntry struct {
@@ -28,6 +32,7 @@ type limiterEntry struct {
 	lockedUntil time.Time
 }
 
+// NewLimiter returns an empty Limiter that reads time from clk.
 func NewLimiter(clk clock.Clock) *Limiter {
 	return &Limiter{clk: clk, m: map[string]*limiterEntry{}}
 }
@@ -48,8 +53,9 @@ func (l *Limiter) Fail(key string) (lockedNow bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.clk.Now()
-	if len(l.m) >= limiterMaxKeys {
+	if len(l.m) >= limiterMaxKeys && now.Sub(l.lastPrune) >= limiterPruneEvery {
 		l.prune(now)
+		l.lastPrune = now
 	}
 	e := l.m[key]
 	if e == nil {
