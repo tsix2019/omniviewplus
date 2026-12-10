@@ -1,0 +1,1422 @@
+openapi: 3.0.3
+info:
+  title: OmniViewPlus Hub API
+  version: 0.1.0
+  description: |
+    REST API of the OmniViewPlus hub. All paths are served by `ovp-hub`.
+
+    Conventions:
+    - Field names are snake_case. Every time is a Unix timestamp in milliseconds.
+    - Errors are `{"error": {"code": "...", "message": "..."}}` with a matching HTTP status.
+    - List responses are `{"items": [...], "next_cursor": "..."}`; `next_cursor` is null on the last page.
+      Paged lists accept `limit` (default 50, max 200) and `cursor`.
+    - Authenticate with the `ovp_session` cookie (set by login) or `Authorization: Bearer ovp_pat_...`.
+      Cookie-authenticated requests that change state must send `Content-Type: application/json`
+      and an `Origin` (or `Referer`) header matching the request host.
+    - `x-min-role` on an operation is the lowest role allowed to call it (`viewer` < `operator` < `admin`);
+      operations without it are public.
+    - While no user exists, every `/api/v1` operation except `/api/v1/setup` answers `409 setup_required`.
+  contact:
+    name: OmniViewPlus
+    url: https://github.com/tsix2019/omniviewplus
+    email: tsix2019@gmail.com
+  license:
+    name: Apache-2.0
+    url: https://www.apache.org/licenses/LICENSE-2.0
+servers:
+  - url: /
+security:
+  - cookieAuth: []
+  - bearerAuth: []
+tags:
+  - name: system
+  - name: auth
+  - name: me
+  - name: devices
+  - name: metrics
+  - name: probes
+  - name: users
+  - name: stream
+
+paths:
+  /healthz:
+    get:
+      tags: [system]
+      operationId: getHealth
+      summary: Liveness check
+      security: []
+      responses:
+        "200":
+          description: The hub is running.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/v1/setup:
+    get:
+      tags: [auth]
+      operationId: getSetup
+      summary: Whether the first-run wizard is still required
+      security: []
+      responses:
+        "200":
+          description: Setup state.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SetupStatus" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      tags: [auth]
+      operationId: postSetup
+      summary: Create the first administrator and sign in
+      description: Only works while no user exists; afterwards it answers `409 already_initialized`.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SetupRequest" }
+      responses:
+        "201":
+          description: Administrator created; the session cookie is set.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/v1/auth/login:
+    post:
+      tags: [auth]
+      operationId: postLogin
+      summary: Sign in
+      description: |
+        Error codes: `invalid_credentials` (401), `totp_required` (401, password was correct, resend with `totp`),
+        `invalid_totp` (401), `locked` (429, with `Retry-After` seconds).
+        `totp` accepts a 6-digit code or a one-time recovery code.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LoginRequest" }
+      responses:
+        "200":
+          description: Signed in; the session cookie is set.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/v1/auth/logout:
+    post:
+      tags: [auth]
+      operationId: postLogout
+      summary: Sign out
+      x-min-role: viewer
+      responses:
+        "204": { description: Signed out; the session cookie is cleared. }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/v1/me:
+    get:
+      tags: [me]
+      operationId: getMe
+      summary: Current user
+      x-min-role: viewer
+      responses:
+        "200":
+          description: The caller.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        default: { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [me]
+      operationId: patchMe
+      summary: Change own language
+      x-min-role: viewer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PatchMeRequest" }
+      responses:
+        "200":
+          description: Updated user.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/v1/me/password:
+    post:
+      tags: [me]
+      operationId: postMyPassword
+      summary: Change own password
+      description: Cookie session only (`session_required` with an API token). Ends the caller's other sessions. Error code `invalid_password` (400) when `current_password` is wrong. Wrong `current_password` attempts count toward the login lockout; `locked` (429, with `Retry-After`) when locked.
+      x-min-role: viewer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ChangePasswordRequest" }
+      responses:
+        "204": { description: Password changed. }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/v1/me/totp/begin:
+    post:
+      tags: [me]
+      operationId: postTotpBegin
+      summary: Start enabling two-step verification
+      description: Cookie session only. The secret stays pending for 10 minutes. `409 totp_already_enabled` if already on.
+      x-min-role: viewer
+      responses:
+        "200":
+          description: Secret to add to an authenticator app.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TotpBegin" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/v1/me/totp/confirm:
+    post:
+      tags: [me]
+      operationId: postTotpConfirm
+      summary: Confirm two-step verification with a code
+      description: Cookie session only. Errors `invalid_totp` (400), `totp_not_started` (409).
+      x-min-role: viewer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TotpConfirmRequest" }
+      responses:
+        "200":
+          description: Two-step verification is on. The recovery codes are shown only once.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TotpConfirm" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/v1/me/totp/disable:
+    post:
+      tags: [me]
+      operationId: disableTotp
+      summary: Turn two-step verification off
+      description: "Cookie session only. Requires the current password and a current TOTP code or a one-time recovery code. Ends the caller's other sessions. Errors: `invalid_password` (400), `invalid_totp` (400), `totp_not_enabled` (409), `locked` (429, with `Retry-After`)."
+      x-min-role: viewer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TotpDisableRequest" }
+      responses:
+        "204": { description: Two-step verification is off. }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/v1/me/tokens:
+    get:
+      tags: [me]
+      operationId: listMyTokens
+      summary: List own API tokens
+      x-min-role: viewer
+      responses:
+        "200":
+          description: API tokens (never paged; next_cursor is always null).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiTokenList" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      tags: [me]
+      operationId: createMyToken
+      summary: Create an API token
+      description: Cookie session only. The plain token is returned once.
+      x-min-role: viewer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateApiTokenRequest" }
+      responses:
+        "201":
+          description: Token created.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiTokenCreated" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/v1/me/tokens/{id}:
+    delete:
+      tags: [me]
+      operationId: deleteMyToken
+      summary: Delete an API token
+      description: Cookie session only.
+      x-min-role: viewer
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "204": { description: Token deleted. }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/v1/overview:
+    get:
+      tags: [devices]
+      operationId: getOverview
+      summary: Summary numbers and every device with its key metrics
+      x-min-role: viewer
+      responses:
+        "200":
+          description: Overview.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Overview" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/v1/devices:
+    post:
+      tags: [devices]
+      operationId: createDevice
+      summary: Create a device
+      description: Returns the device token once, with ready-to-paste install commands.
+      x-min-role: operator
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateDeviceRequest" }
+      responses:
+        "201":
+          description: Device created.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DeviceCreated" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/v1/devices/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [devices]
+      operationId: getDevice
+      summary: Device details and the latest value of every series
+      x-min-role: viewer
+      responses:
+        "200":
+          description: Device.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DeviceDetail" }
+        default: { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [devices]
+      operationId: patchDevice
+      summary: Rename a device or change its group or note
+      x-min-role: operator
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PatchDeviceRequest" }
+      responses:
+        "200":
+          description: Updated device.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Device" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [devices]
+      operationId: deleteDevice
+      summary: Delete a device with all its data and disconnect its agent
+      x-min-role: operator
+      responses:
+        "204": { description: Device deleted. }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/v1/devices/{id}/rotate-token:
+    post:
+      tags: [devices]
+      operationId: rotateDeviceToken
+      summary: Issue a new device token and disconnect the agent
+      x-min-role: operator
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: New token (shown once).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DeviceToken" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/v1/devices/{id}/series:
+    get:
+      tags: [metrics]
+      operationId: listDeviceSeries
+      summary: Series (metric + label) known for a device
+      x-min-role: viewer
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: Series (never paged; next_cursor is always null).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SeriesList" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/v1/devices/{id}/metrics:
+    get:
+      tags: [metrics]
+      operationId: getDeviceMetrics
+      summary: History of one or more metrics of a device
+      description: |
+        Resolution follows the range: up to 2 h raw samples, up to 48 h one-minute points (max 1440),
+        longer one-hour points (max 1000). For raw samples `avg` and `max` are both the sample value.
+      x-min-role: viewer
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - name: metric
+          in: query
+          required: true
+          description: Metric name; repeat the parameter for several metrics (max 20).
+          schema:
+            type: array
+            minItems: 1
+            maxItems: 20
+            items: { type: string }
+          style: form
+          explode: true
+        - $ref: "#/components/parameters/Label"
+        - $ref: "#/components/parameters/From"
+        - $ref: "#/components/parameters/To"
+      responses:
+        "200":
+          description: One entry per series.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MetricsResponse" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/v1/metrics:
+    get:
+      tags: [metrics]
+      operationId: getMetrics
+      summary: History of one metric across devices (performance board)
+      x-min-role: viewer
+      parameters:
+        - name: metric
+          in: query
+          required: true
+          schema: { type: string }
+        - $ref: "#/components/parameters/Label"
+        - $ref: "#/components/parameters/From"
+        - $ref: "#/components/parameters/To"
+        - name: device
+          in: query
+          required: false
+          description: Device id; repeat for several devices. Omitted means every device.
+          schema:
+            type: array
+            items: { type: integer, format: int64 }
+          style: form
+          explode: true
+      responses:
+        "200":
+          description: One entry per device and label.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MetricsResponse" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/v1/devices/{id}/inventory:
+    get:
+      tags: [devices]
+      operationId: getDeviceInventory
+      summary: Hardware and IP inventory reported by the agent
+      x-min-role: viewer
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: Inventory; parts the agent has not sent yet are null.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Inventory" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/v1/devices/{id}/inventory/refresh:
+    post:
+      tags: [devices]
+      operationId: refreshDeviceInventory
+      summary: Ask the agent to resend its hardware inventory
+      x-min-role: operator
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: Whether the request reached a connected agent.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InventoryRefresh" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/v1/enroll-tokens:
+    get:
+      tags: [devices]
+      operationId: listEnrollTokens
+      summary: List enrollment tokens
+      x-min-role: operator
+      responses:
+        "200":
+          description: Enrollment tokens (never paged; next_cursor is always null).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EnrollTokenList" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      tags: [devices]
+      operationId: createEnrollToken
+      summary: Create an enrollment token
+      description: The plain token is returned once, with install commands usable on many machines.
+      x-min-role: operator
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateEnrollTokenRequest" }
+      responses:
+        "201":
+          description: Token created.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EnrollTokenCreated" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/v1/enroll-tokens/{id}:
+    delete:
+      tags: [devices]
+      operationId: deleteEnrollToken
+      summary: Delete an enrollment token
+      x-min-role: operator
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "204": { description: Token deleted. Devices already enrolled keep working. }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/v1/devices/{id}/probes:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [probes]
+      operationId: listDeviceProbes
+      summary: Probes of a device
+      x-min-role: viewer
+      responses:
+        "200":
+          description: Probes (never paged; next_cursor is always null).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProbeList" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      tags: [probes]
+      operationId: createProbe
+      summary: Create a probe and push it to the agent
+      x-min-role: operator
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProbeInput" }
+      responses:
+        "201":
+          description: Probe created.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Probe" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/v1/probes/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    put:
+      tags: [probes]
+      operationId: updateProbe
+      summary: Replace a probe definition and push it to the agent
+      x-min-role: operator
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProbeInput" }
+      responses:
+        "200":
+          description: Updated probe.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Probe" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [probes]
+      operationId: deleteProbe
+      summary: Delete a probe and its history
+      x-min-role: operator
+      responses:
+        "204": { description: Probe deleted. }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/v1/probes/{id}/history:
+    get:
+      tags: [probes]
+      operationId: getProbeHistory
+      summary: Result history of a probe
+      description: Ranges up to 6 h return every result (`resolution` "raw"); longer ranges return hourly aggregates ("1h").
+      x-min-role: viewer
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/From"
+        - $ref: "#/components/parameters/To"
+      responses:
+        "200":
+          description: History, oldest first.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProbeHistory" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/v1/users:
+    get:
+      tags: [users]
+      operationId: listUsers
+      summary: List users
+      x-min-role: admin
+      responses:
+        "200":
+          description: Users (never paged; next_cursor is always null).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserList" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      tags: [users]
+      operationId: createUser
+      summary: Create a user
+      description: The new user must change the password at first sign-in. `409 conflict` when the name is taken.
+      x-min-role: admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateUserRequest" }
+      responses:
+        "201":
+          description: User created.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/v1/users/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    patch:
+      tags: [users]
+      operationId: patchUser
+      summary: Change a user's role, disabled flag or password
+      description: |
+        Setting `password` forces a change at next sign-in and ends the user's sessions.
+        `409 last_admin` when the change would leave no enabled administrator.
+      x-min-role: admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PatchUserRequest" }
+      responses:
+        "200":
+          description: Updated user.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [users]
+      operationId: deleteUser
+      summary: Delete a user
+      description: "`409 cannot_delete_self` for the caller, `409 last_admin` for the last enabled administrator."
+      x-min-role: admin
+      responses:
+        "204": { description: User deleted. }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/v1/audit:
+    get:
+      tags: [users]
+      operationId: listAudit
+      summary: Audit log, newest first
+      x-min-role: admin
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One page of audit entries.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AuditList" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/v1/system/about:
+    get:
+      tags: [system]
+      operationId: getAbout
+      summary: Version, project links, contact and update status
+      x-min-role: viewer
+      responses:
+        "200":
+          description: About.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/About" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/v1/system/backups:
+    get:
+      tags: [system]
+      operationId: listBackups
+      summary: List database backups, newest first
+      x-min-role: admin
+      responses:
+        "200":
+          description: Backups (never paged; next_cursor is always null).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BackupList" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      tags: [system]
+      operationId: createBackup
+      summary: Back up the database now
+      x-min-role: admin
+      responses:
+        "201":
+          description: Backup written.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Backup" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/v1/system/backups/{name}:
+    get:
+      tags: [system]
+      operationId: downloadBackup
+      summary: Download a backup file
+      x-min-role: admin
+      parameters:
+        - name: name
+          in: path
+          required: true
+          description: File name as listed, e.g. `ovp-20270115-030000.db`.
+          schema:
+            type: string
+            pattern: '^ovp-[0-9]{8}-[0-9]{6}\.db$'
+      responses:
+        "200":
+          description: The SQLite database file.
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/v1/stream:
+    get:
+      tags: [stream]
+      operationId: getStream
+      summary: Server-Sent Events
+      description: |
+        `text/event-stream`. The stream opens with the comment `: ok`; `: keep-alive` follows every 20 s.
+        Each event is `event: <name>` + `data: <json>`. At most 6 concurrent streams per user (`429 too_many_streams`).
+
+        | topic | event | data schema |
+        |---|---|---|
+        | `overview` | `device.status` | `StreamDeviceStatus` (on connect and disconnect of an agent) |
+        | `overview` | `device.summary` | `StreamDeviceSummary` (at most one per device every 5 s) |
+        | `device:<id>` | `metrics` | `StreamMetrics` (one per report) |
+        | `device:<id>` | `probe` | `StreamProbe` |
+        | `alerts` | `alert.fired`, `alert.resolved` | the alert object (defined with the alert routes) |
+
+        While a `device:<id>` topic has subscribers the hub keeps that agent reporting every second.
+      x-min-role: viewer
+      parameters:
+        - name: topics
+          in: query
+          required: true
+          description: Comma-separated topics, e.g. `overview,alerts,device:12` (max 32).
+          schema: { type: string }
+      responses:
+        "200":
+          description: Event stream.
+          content:
+            text/event-stream: {}
+        default: { $ref: "#/components/responses/Error" }
+
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: ovp_session
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: "Personal API token: `ovp_pat_` followed by 43 characters. `read` tokens may only send GET requests."
+
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { type: integer, format: int64, minimum: 1 }
+    Limit:
+      name: limit
+      in: query
+      required: false
+      schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+    Cursor:
+      name: cursor
+      in: query
+      required: false
+      description: Value of `next_cursor` from the previous page.
+      schema: { type: string }
+    From:
+      name: from
+      in: query
+      required: false
+      description: Start of the range, Unix ms. Default is one hour before `to`.
+      schema: { type: integer, format: int64 }
+    To:
+      name: to
+      in: query
+      required: false
+      description: End of the range, Unix ms. Default is now.
+      schema: { type: integer, format: int64 }
+    Label:
+      name: label
+      in: query
+      required: false
+      description: Only this label (send it empty for the unlabeled series). Omitted means every label.
+      allowEmptyValue: true
+      schema: { type: string }
+
+  responses:
+    Error:
+      description: |
+        Error. Common codes: `bad_request` (400), `unauthorized` (401), `forbidden`, `read_only_token`,
+        `csrf_failed`, `session_required`, `password_change_required` (403), `not_found` (404),
+        `conflict`, `setup_required` (409), `unsupported_media_type` (415), `internal` (500).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string }
+            message: { type: string }
+
+    Health:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [ok] }
+
+    Role:
+      type: string
+      enum: [viewer, operator, admin]
+
+    Severity:
+      type: string
+      enum: [info, warning, critical]
+
+    User:
+      type: object
+      required: [id, username, role, locale, totp_enabled, must_change_password, disabled, created_at]
+      properties:
+        id: { type: integer, format: int64 }
+        username: { type: string }
+        role: { $ref: "#/components/schemas/Role" }
+        locale: { type: string, description: 'Empty (follow the browser), "en" or "zh-CN".' }
+        totp_enabled: { type: boolean }
+        must_change_password: { type: boolean }
+        disabled: { type: boolean }
+        created_at: { type: integer, format: int64 }
+
+    UserList:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/User" }
+        next_cursor: { type: string, nullable: true }
+
+    Me:
+      type: object
+      required: [user, via_token, read_only]
+      properties:
+        user: { $ref: "#/components/schemas/User" }
+        via_token: { type: boolean, description: Authenticated with an API token rather than a session. }
+        read_only: { type: boolean, description: The API token has the read scope. }
+
+    SetupStatus:
+      type: object
+      required: [required]
+      properties:
+        required: { type: boolean }
+
+    SetupRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username: { type: string, pattern: '^[A-Za-z0-9_.-]{1,64}$' }
+        password: { type: string, minLength: 10, maxLength: 256 }
+        locale: { type: string, enum: ["", en, zh-CN] }
+
+    LoginRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username: { type: string }
+        password: { type: string }
+        totp: { type: string, description: 6-digit code or recovery code. }
+
+    PatchMeRequest:
+      type: object
+      required: [locale]
+      properties:
+        locale: { type: string, enum: ["", en, zh-CN] }
+
+    ChangePasswordRequest:
+      type: object
+      required: [current_password, new_password]
+      properties:
+        current_password: { type: string }
+        new_password: { type: string, minLength: 10, maxLength: 256 }
+
+    TotpBegin:
+      type: object
+      required: [secret, otpauth_uri]
+      properties:
+        secret: { type: string, description: Base32 secret for manual entry. }
+        otpauth_uri: { type: string, description: "otpauth:// URI to render as a QR code." }
+
+    TotpConfirmRequest:
+      type: object
+      required: [code]
+      properties:
+        code: { type: string }
+
+    TotpDisableRequest:
+      type: object
+      required: [current_password, totp]
+      properties:
+        current_password: { type: string }
+        totp: { type: string, description: 6-digit code or recovery code. }
+
+    TotpConfirm:
+      type: object
+      required: [recovery_codes]
+      properties:
+        recovery_codes:
+          type: array
+          minItems: 8
+          maxItems: 8
+          items: { type: string }
+
+    ApiToken:
+      type: object
+      required: [id, name, scope, expires_at, last_used_at, created_at]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        scope: { type: string, enum: [read, write] }
+        expires_at: { type: integer, format: int64, nullable: true, description: Null never expires. }
+        last_used_at: { type: integer, format: int64, nullable: true }
+        created_at: { type: integer, format: int64 }
+
+    ApiTokenList:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/ApiToken" }
+        next_cursor: { type: string, nullable: true }
+
+    CreateApiTokenRequest:
+      type: object
+      required: [name, scope]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 64 }
+        scope: { type: string, enum: [read, write] }
+        expires_at: { type: integer, format: int64, nullable: true }
+
+    ApiTokenCreated:
+      type: object
+      required: [api_token, token]
+      properties:
+        api_token: { $ref: "#/components/schemas/ApiToken" }
+        token: { type: string, description: "Plain token, shown once: ovp_pat_..." }
+
+    DeviceStatus:
+      type: string
+      enum: [online, offline, never]
+      description: '"never" means the agent has not connected yet.'
+
+    Device:
+      type: object
+      required: [id, name, group, note, hostname, os, arch, platform, kernel, agent_version, install_type,
+                 unsupported, last_seen, last_ip, created_at, online, status]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        group: { type: string }
+        note: { type: string }
+        hostname: { type: string }
+        os: { type: string }
+        arch: { type: string }
+        platform: { type: string }
+        kernel: { type: string }
+        agent_version: { type: string }
+        install_type: { type: string }
+        unsupported:
+          type: array
+          description: Metric names this agent cannot report.
+          items: { type: string }
+        last_seen: { type: integer, format: int64, description: 0 if never. }
+        last_ip: { type: string }
+        created_at: { type: integer, format: int64 }
+        online: { type: boolean }
+        status: { $ref: "#/components/schemas/DeviceStatus" }
+
+    LatestValue:
+      type: object
+      required: [metric, label, ts, value]
+      properties:
+        metric: { type: string }
+        label: { type: string }
+        ts: { type: integer, format: int64 }
+        value: { type: number }
+
+    DeviceDetail:
+      type: object
+      required: [device, latest]
+      properties:
+        device: { $ref: "#/components/schemas/Device" }
+        latest:
+          type: array
+          items: { $ref: "#/components/schemas/LatestValue" }
+
+    DeviceSummary:
+      type: object
+      required: [id, name, group, note, hostname, os, arch, platform, agent_version, last_ip, last_seen, online,
+                 status, cpu, mem, disk_max, rx_bps, tx_bps, uptime, probes_total, probes_failing, alerts_firing]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        group: { type: string }
+        note: { type: string }
+        hostname: { type: string }
+        os: { type: string }
+        arch: { type: string }
+        platform: { type: string }
+        agent_version: { type: string }
+        last_ip: { type: string }
+        last_seen: { type: integer, format: int64 }
+        online: { type: boolean }
+        status: { $ref: "#/components/schemas/DeviceStatus" }
+        cpu: { type: number, nullable: true, description: "cpu.usage in %; null when offline or unknown." }
+        mem: { type: number, nullable: true, description: "mem.usage in %." }
+        disk_max: { type: number, nullable: true, description: "Highest disk.usage over all mount points, in %." }
+        rx_bps: { type: number, nullable: true, description: Total net.rx_bps in bytes per second. }
+        tx_bps: { type: number, nullable: true, description: Total net.tx_bps in bytes per second. }
+        uptime: { type: number, nullable: true, description: Seconds. }
+        probes_total: { type: integer, description: Enabled probes. }
+        probes_failing: { type: integer, description: Enabled probes whose last result failed. }
+        alerts_firing: { type: integer }
+
+    OverviewSummary:
+      type: object
+      required: [total, online, offline, never_connected, firing_alerts, failing_probes]
+      properties:
+        total: { type: integer }
+        online: { type: integer }
+        offline: { type: integer }
+        never_connected: { type: integer }
+        firing_alerts: { type: integer }
+        failing_probes: { type: integer }
+
+    Overview:
+      type: object
+      required: [summary, groups, devices]
+      properties:
+        summary: { $ref: "#/components/schemas/OverviewSummary" }
+        groups:
+          type: array
+          description: Distinct non-empty group names, sorted.
+          items: { type: string }
+        devices:
+          type: array
+          items: { $ref: "#/components/schemas/DeviceSummary" }
+
+    SeriesInfo:
+      type: object
+      required: [metric, label, last_ts, last_value]
+      properties:
+        metric: { type: string }
+        label: { type: string }
+        last_ts: { type: integer, format: int64 }
+        last_value: { type: number }
+
+    SeriesList:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/SeriesInfo" }
+        next_cursor: { type: string, nullable: true }
+
+    MetricPoint:
+      type: object
+      required: [ts, avg, max]
+      properties:
+        ts: { type: integer, format: int64 }
+        avg: { type: number }
+        max: { type: number }
+
+    MetricSeries:
+      type: object
+      required: [device_id, metric, label, points]
+      properties:
+        device_id: { type: integer, format: int64 }
+        metric: { type: string }
+        label: { type: string }
+        points:
+          type: array
+          items: { $ref: "#/components/schemas/MetricPoint" }
+
+    MetricsResponse:
+      type: object
+      required: [from, to, series]
+      properties:
+        from: { type: integer, format: int64 }
+        to: { type: integer, format: int64 }
+        series:
+          type: array
+          items: { $ref: "#/components/schemas/MetricSeries" }
+
+    Inventory:
+      type: object
+      required: [hardware, hardware_updated_at, netinfo, netinfo_updated_at]
+      properties:
+        hardware:
+          type: object
+          nullable: true
+          additionalProperties: true
+          description: 'Hardware JSON as sent by the agent: {host, cpu, memory, disks, nics, board}.'
+        hardware_updated_at: { type: integer, format: int64, nullable: true }
+        netinfo:
+          type: object
+          nullable: true
+          additionalProperties: true
+          description: '{private_ips, public_ip, public_ip_source}.'
+        netinfo_updated_at: { type: integer, format: int64, nullable: true }
+
+    InventoryRefresh:
+      type: object
+      required: [sent]
+      properties:
+        sent: { type: boolean, description: False when the agent is offline. }
+
+    CreateDeviceRequest:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 64 }
+        group: { type: string, maxLength: 64 }
+        note: { type: string, maxLength: 512 }
+
+    PatchDeviceRequest:
+      type: object
+      properties:
+        name: { type: string, minLength: 1, maxLength: 64 }
+        group: { type: string, maxLength: 64 }
+        note: { type: string, maxLength: 512 }
+
+    InstallCommands:
+      type: object
+      required: [sh, ps1]
+      properties:
+        sh: { type: string, description: One-line command for Linux and macOS. }
+        ps1: { type: string, description: One-line PowerShell command for Windows. }
+
+    DeviceCreated:
+      type: object
+      required: [device, token, install]
+      properties:
+        device: { $ref: "#/components/schemas/Device" }
+        token: { type: string, description: "Plain device token, shown once: ovp_dev_..." }
+        install: { $ref: "#/components/schemas/InstallCommands" }
+
+    DeviceToken:
+      type: object
+      required: [token, install]
+      properties:
+        token: { type: string }
+        install: { $ref: "#/components/schemas/InstallCommands" }
+
+    EnrollToken:
+      type: object
+      required: [id, name, group, expires_at, max_uses, uses, created_at]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        group: { type: string, description: Group that enrolled devices join. }
+        expires_at: { type: integer, format: int64, nullable: true, description: Null never expires. }
+        max_uses: { type: integer, description: 0 is unlimited. }
+        uses: { type: integer }
+        created_at: { type: integer, format: int64 }
+
+    EnrollTokenList:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/EnrollToken" }
+        next_cursor: { type: string, nullable: true }
+
+    CreateEnrollTokenRequest:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 64 }
+        group: { type: string, maxLength: 64 }
+        expires_at: { type: integer, format: int64, nullable: true }
+        max_uses: { type: integer, minimum: 0, maximum: 100000 }
+
+    EnrollTokenCreated:
+      type: object
+      required: [enroll_token, token, install]
+      properties:
+        enroll_token: { $ref: "#/components/schemas/EnrollToken" }
+        token: { type: string, description: "Plain enrollment token, shown once: ovp_enr_..." }
+        install: { $ref: "#/components/schemas/InstallCommands" }
+
+    ProbeKind:
+      type: string
+      enum: [http, tcp, process]
+
+    Probe:
+      type: object
+      required: [id, device_id, name, kind, target, interval_sec, timeout_sec, expect, expect_status, severity,
+                 enabled, last_ok, last_checked_at]
+      properties:
+        id: { type: integer, format: int64 }
+        device_id: { type: integer, format: int64 }
+        name: { type: string }
+        kind: { $ref: "#/components/schemas/ProbeKind" }
+        target: { type: string, description: "http: URL; tcp: host:port; process: process name." }
+        interval_sec: { type: integer }
+        timeout_sec: { type: integer }
+        expect: { type: string, description: "http only: keyword the body must contain; may be empty." }
+        expect_status: { type: integer, description: "http only: expected status; 0 accepts 200-399." }
+        severity: { $ref: "#/components/schemas/Severity" }
+        enabled: { type: boolean }
+        last_ok: { type: boolean, nullable: true, description: Null until the first result arrives. }
+        last_checked_at: { type: integer, format: int64, description: 0 until the first result arrives. }
+
+    ProbeList:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Probe" }
+        next_cursor: { type: string, nullable: true }
+
+    ProbeInput:
+      type: object
+      required: [name, kind, target]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 64 }
+        kind: { $ref: "#/components/schemas/ProbeKind" }
+        target: { type: string, minLength: 1, maxLength: 512 }
+        interval_sec: { type: integer, minimum: 10, maximum: 3600, default: 60 }
+        timeout_sec: { type: integer, minimum: 1, maximum: 30, default: 10 }
+        expect: { type: string, maxLength: 256, default: "" }
+        expect_status: { type: integer, minimum: 0, maximum: 599, default: 0 }
+        severity: { type: string, enum: [info, warning, critical], default: warning }
+        enabled: { type: boolean, default: true }
+
+    ProbeHistoryPoint:
+      type: object
+      required: [ts, ok_count, total, latency_ms, detail]
+      properties:
+        ts: { type: integer, format: int64, description: Check time (raw) or start of the hour (1h). }
+        ok_count: { type: integer, description: Successful checks; 0 or 1 for raw points. }
+        total: { type: integer, description: Checks in this point; 1 for raw points. }
+        latency_ms: { type: number, description: Latency (raw) or average latency (1h). }
+        detail: { type: string, description: Failure reason for raw points; empty otherwise. }
+
+    ProbeHistory:
+      type: object
+      required: [probe_id, from, to, resolution, points]
+      properties:
+        probe_id: { type: integer, format: int64 }
+        from: { type: integer, format: int64 }
+        to: { type: integer, format: int64 }
+        resolution: { type: string, enum: [raw, 1h] }
+        points:
+          type: array
+          items: { $ref: "#/components/schemas/ProbeHistoryPoint" }
+
+    CreateUserRequest:
+      type: object
+      required: [username, password, role]
+      properties:
+        username: { type: string, pattern: '^[A-Za-z0-9_.-]{1,64}$' }
+        password: { type: string, minLength: 10, maxLength: 256 }
+        role: { $ref: "#/components/schemas/Role" }
+
+    PatchUserRequest:
+      type: object
+      properties:
+        role: { $ref: "#/components/schemas/Role" }
+        disabled: { type: boolean }
+        password: { type: string, minLength: 10, maxLength: 256 }
+
+    AuditEntry:
+      type: object
+      required: [id, at, user_id, username, ip, action, target, detail]
+      properties:
+        id: { type: integer, format: int64 }
+        at: { type: integer, format: int64 }
+        user_id: { type: integer, format: int64, nullable: true, description: Null for anonymous and command-line actions. }
+        username: { type: string }
+        ip: { type: string }
+        action: { type: string, description: 'For example "device.create", "login.fail".' }
+        target: { type: string, description: 'For example "device:12".' }
+        detail:
+          type: object
+          additionalProperties: true
+
+    AuditList:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/AuditEntry" }
+        next_cursor: { type: string, nullable: true }
+
+    UpdateInfo:
+      type: object
+      required: [enabled, checked_at, latest, available, notes_url]
+      properties:
+        enabled: { type: boolean, description: Whether update checks are on (OVP_UPDATE_CHECK). }
+        checked_at: { type: integer, format: int64, nullable: true, description: Null when never checked. }
+        latest: { type: string, nullable: true, description: Latest released version without the v prefix. }
+        available: { type: boolean, description: True when latest is newer than version. }
+        notes_url: { type: string, nullable: true }
+
+    About:
+      type: object
+      required: [name, version, commit, built, repo_url, issues_url, site_url, contact_email, license,
+                 install_type, update]
+      properties:
+        name: { type: string }
+        version: { type: string }
+        commit: { type: string }
+        built: { type: string }
+        repo_url: { type: string }
+        issues_url: { type: string }
+        site_url: { type: string }
+        contact_email: { type: string }
+        license: { type: string }
+        install_type: { type: string, enum: [binary, docker, package] }
+        update: { $ref: "#/components/schemas/UpdateInfo" }
+
+    Backup:
+      type: object
+      required: [name, size, created_at]
+      properties:
+        name: { type: string }
+        size: { type: integer, format: int64, description: Bytes. }
+        created_at: { type: integer, format: int64 }
+
+    BackupList:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Backup" }
+        next_cursor: { type: string, nullable: true }
+
+    StreamDeviceStatus:
+      type: object
+      required: [id, online, last_seen]
+      properties:
+        id: { type: integer, format: int64 }
+        online: { type: boolean }
+        last_seen: { type: integer, format: int64 }
+
+    StreamDeviceSummary:
+      type: object
+      required: [id, cpu, mem, disk_max, rx_bps, tx_bps]
+      properties:
+        id: { type: integer, format: int64 }
+        cpu: { type: number, nullable: true }
+        mem: { type: number, nullable: true }
+        disk_max: { type: number, nullable: true }
+        rx_bps: { type: number, nullable: true }
+        tx_bps: { type: number, nullable: true }
+
+    StreamMetrics:
+      type: object
+      required: [ts, samples]
+      properties:
+        ts: { type: integer, format: int64 }
+        samples:
+          type: array
+          items:
+            type: object
+            required: [metric, label, value]
+            properties:
+              metric: { type: string }
+              label: { type: string }
+              value: { type: number }
+
+    StreamProbe:
+      type: object
+      required: [id, ok, latency_ms, checked_at]
+      properties:
+        id: { type: integer, format: int64, description: Probe id. }
+        ok: { type: boolean }
+        latency_ms: { type: integer }
+        checked_at: { type: integer, format: int64 }
