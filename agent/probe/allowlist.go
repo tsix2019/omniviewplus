@@ -1,0 +1,115 @@
+// Package probe runs the availability checks the hub asks for, restricted by
+// a local allowlist so that a compromised hub cannot use the agent to scan
+// arbitrary targets.
+package probe
+
+import (
+	"errors"
+	"fmt"
+	"net/netip"
+	"strings"
+)
+
+// Probe kinds of phase 1.
+const (
+	KindHTTP    = "http"
+	KindTCP     = "tcp"
+	KindProcess = "process"
+)
+
+// Allowlist decides whether a probe may touch a target. target is an IP
+// address literal or a hostname, without port or scheme.
+type Allowlist interface {
+	Allowed(kind, target string) bool
+}
+
+type list struct {
+	any, none, local bool
+	prefixes         []netip.Prefix
+	hosts            map[string]bool
+}
+
+// ParseAllowlist parses an OVP_PROBE_ALLOW value.
+func ParseAllowlist(spec string) (Allowlist, error) {
+	l := &list{hosts: map[string]bool{}}
+	n := 0
+	for _, tok := range strings.Split(spec, ",") {
+		tok = strings.ToLower(strings.TrimSpace(tok))
+		if tok == "" {
+			continue
+		}
+		n++
+		switch tok {
+		case "any":
+			l.any = true
+		case "none":
+			l.none = true
+		case "local":
+			l.local = true
+		default:
+			if strings.Contains(tok, "/") {
+				p, err := netip.ParsePrefix(tok)
+				if err != nil {
+					return nil, fmt.Errorf("probe allowlist: bad CIDR %q", tok)
+				}
+				l.prefixes = append(l.prefixes, p.Masked())
+				continue
+			}
+			if a, err := netip.ParseAddr(tok); err == nil {
+				a = a.Unmap()
+				l.prefixes = append(l.prefixes, netip.PrefixFrom(a, a.BitLen()))
+				continue
+			}
+			if !validHostname(tok) {
+				return nil, fmt.Errorf("probe allowlist: %q is not a CIDR, IP address or hostname", tok)
+			}
+			l.hosts[strings.TrimSuffix(tok, ".")] = true
+		}
+	}
+	if n == 0 {
+		return nil, errors.New("probe allowlist: empty (use none to disable probes)")
+	}
+	if l.none && n > 1 {
+		return nil, errors.New("probe allowlist: none cannot be combined with other entries")
+	}
+	return l, nil
+}
+
+func validHostname(s string) bool {
+	if s == "" || len(s) > 253 {
+		return false
+	}
+	for _, r := range s {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '-', r == '.', r == '_':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func (l *list) Allowed(kind, target string) bool {
+	if kind == KindProcess {
+		return true
+	}
+	if l.none {
+		return false
+	}
+	if l.any {
+		return true
+	}
+	if a, err := netip.ParseAddr(target); err == nil {
+		a = a.Unmap().WithZone("")
+		if l.local && (a.IsLoopback() || a.IsPrivate() || a.IsLinkLocalUnicast()) {
+			return true
+		}
+		for _, p := range l.prefixes {
+			if p.Contains(a) {
+				return true
+			}
+		}
+		return false
+	}
+	return l.hosts[strings.TrimSuffix(strings.ToLower(target), ".")]
+}
