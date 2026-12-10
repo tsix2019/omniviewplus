@@ -1,0 +1,92 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tsix2019/omniviewplus/agent/config"
+	"github.com/tsix2019/omniviewplus/internal/clock"
+	"github.com/tsix2019/omniviewplus/proto/meta"
+)
+
+// capture redirects the package's stdout and stderr for one test.
+func capture(t *testing.T) (out, errOut *bytes.Buffer) {
+	t.Helper()
+	out, errOut = &bytes.Buffer{}, &bytes.Buffer{}
+	origOut, origErr := stdout, stderr
+	stdout, stderr = out, errOut
+	t.Cleanup(func() { stdout, stderr = origOut, origErr })
+	return out, errOut
+}
+
+func TestVersionCommand(t *testing.T) {
+	out, _ := capture(t)
+	if code := dispatch([]string{"version"}); code != 0 {
+		t.Fatalf("exit code %d", code)
+	}
+	if out.String() != meta.VersionText("ovp-agent") {
+		t.Errorf("version output:\n%s\nwant:\n%s", out, meta.VersionText("ovp-agent"))
+	}
+	// internal/selfupdate looks for the version as a separate word.
+	if fields := strings.Fields(out.String()); len(fields) < 2 || fields[0] != "ovp-agent" || fields[1] != meta.Version {
+		t.Errorf("version output must start with \"ovp-agent %s\": %q", meta.Version, out)
+	}
+}
+
+func TestUnknownCommand(t *testing.T) {
+	_, errOut := capture(t)
+	if code := dispatch([]string{"frobnicate"}); code != 2 {
+		t.Errorf("exit code %d, want 2", code)
+	}
+	if !strings.Contains(errOut.String(), `unknown command "frobnicate"`) || !strings.Contains(errOut.String(), "Commands:") {
+		t.Errorf("stderr = %q", errOut)
+	}
+}
+
+func TestHelpListsCommands(t *testing.T) {
+	out, _ := capture(t)
+	if code := dispatch([]string{"help"}); code != 0 {
+		t.Errorf("exit code %d", code)
+	}
+	for _, name := range []string{"version", "diagnose"} {
+		if !strings.Contains(out.String(), "  "+name) {
+			t.Errorf("help does not list %q:\n%s", name, out)
+		}
+	}
+}
+
+func TestDiagnosePrintsSamplesAndInventory(t *testing.T) {
+	out, _ := capture(t)
+	clk := clock.NewFake(time.Unix(1_800_000_000, 0))
+	done := make(chan int, 1)
+	go func() { done <- diagnose(context.Background(), out, &config.Config{Collectors: "all,-nosuch"}, clk) }()
+
+	clk.BlockUntil(1) // diagnose waits one second between its two readings
+	clk.Advance(time.Second)
+	select {
+	case code := <-done:
+		if code != 0 {
+			t.Fatalf("exit code %d", code)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("diagnose did not finish")
+	}
+	for _, want := range []string{
+		"ovp-agent " + meta.Version,
+		"collectors: ",
+		"host",
+		`unknown collectors in "all,-nosuch": nosuch`,
+		"unsupported metrics on this platform: ",
+		"mem.total",
+		"hardware inventory:",
+		`"cpu"`,
+		"network addresses:",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("diagnose output lacks %q:\n%s", want, out)
+		}
+	}
+}
