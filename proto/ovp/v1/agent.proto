@@ -1,0 +1,109 @@
+syntax = "proto3";
+package ovp.v1;
+option go_package = "github.com/tsix2019/omniviewplus/proto/ovp/v1;ovpv1";
+
+// Agent protocol, version 1.
+//
+// Transport: GET /ws/agent, WebSocket binary frames, subprotocol "ovp.v1".
+// Each frame carries one AgentMessage (agent to hub) or one HubMessage
+// (hub to agent). A frame is at most 1 MiB.
+
+// ---------- agent -> hub ----------
+message AgentMessage {
+  oneof body {
+    Hello hello = 1;
+    Report report = 2;
+    Hardware hardware = 3;
+    NetInfo net_info = 4;
+    UpgradeResult upgrade_result = 5;
+  }
+}
+
+message Hello {
+  uint32 protocol = 1;              // currently 1
+  string agent_version = 2;
+  string install_type = 3;          // binary | docker | package
+  string hostname = 4;
+  string os = 5;                    // linux | windows | darwin
+  string arch = 6;                  // GOARCH
+  string platform = 7;              // for example "ubuntu 24.04", "openwrt 24.10"
+  string kernel = 8;
+  repeated string unsupported_metrics = 9;
+  string name_hint = 10;            // optional, from OVP_NAME
+}
+
+message Sample {
+  string metric = 1;
+  string label = 2;
+  double value = 3;
+}
+
+message ProbeResult {
+  int64 probe_id = 1;
+  int64 checked_at_ms = 2;
+  bool ok = 3;
+  uint32 latency_ms = 4;
+  string detail = 5;                // failure reason, at most 256 characters
+}
+
+message Report {
+  int64 collected_at_ms = 1;        // agent clock
+  uint32 age_ms = 2;                // milliseconds between collection and sending; the hub derives the stored time from it
+  repeated Sample samples = 3;
+  repeated ProbeResult probe_results = 4;
+}
+
+message Hardware { bytes json = 1; }   // hardware inventory JSON, at most 64 KiB
+message NetInfo  { bytes json = 1; }   // IP information JSON, at most 8 KiB
+
+message UpgradeResult {
+  string version = 1;
+  bool ok = 2;
+  string error = 3;
+}
+
+// ---------- hub -> agent ----------
+message HubMessage {
+  oneof body {
+    Welcome welcome = 1;
+    Config config = 2;
+    SetRate set_rate = 3;
+    RefreshHardware refresh_hardware = 4;
+    Upgrade upgrade = 5;
+  }
+}
+
+message Welcome {
+  int64 device_id = 1;
+  string issued_token = 2;          // set only when an enroll token registers a device for the first time
+  string hub_version = 3;
+}
+
+message ProbeSpec {
+  int64 id = 1;
+  string kind = 2;                  // http | tcp | process
+  string target = 3;
+  uint32 interval_sec = 4;          // 10-3600
+  uint32 timeout_sec = 5;           // 1-30
+  string expect = 6;                // http: keyword expected in the response body, may be empty
+  uint32 expect_status = 7;         // http: expected status code, 0 means 200-399
+}
+
+message Config {
+  uint32 interval_sec = 1;          // base report interval, default 30
+  repeated ProbeSpec probes = 2;    // replaces the full probe list
+}
+
+message SetRate {
+  uint32 interval_sec = 1;          // temporary interval, minimum 1
+  uint32 ttl_sec = 2;               // the base interval returns after this many seconds, maximum 120
+}
+
+message RefreshHardware {}
+
+message Upgrade {
+  string version = 1;
+  string url = 2;                   // address under the hub's /dl/
+  string sha256 = 3;
+  uint64 size = 4;
+}
