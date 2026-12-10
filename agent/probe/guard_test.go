@@ -125,3 +125,11 @@ func TestGuardEmptyResolutionIsNotBlocked(t *testing.T) {
 		t.Errorf("err = %v, blocked = %v; want a plain resolution error", err, g.blocked.Load())
 	}
 }
+
+func TestGuardBlocksMetadataUnderLocal(t *testing.T) {
+	g, rec := newGuard(t, "local", []string{"169.254.169.254"})
+	_, err := g.DialContext(context.Background(), "tcp", "metadata.example:80")
+	if !errors.Is(err, errBlocked) || !g.blocked.Load() || len(rec.addrs) != 0 {
+		t.Errorf("err=%v blocked=%v dialed=%v", err, g.blocked.Load(), rec.addrs)
+	}
+}

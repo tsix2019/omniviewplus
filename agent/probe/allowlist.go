@@ -52,6 +52,12 @@ func ParseAllowlist(spec string) (Allowlist, error) {
 				if err != nil {
 					return nil, fmt.Errorf("probe allowlist: bad CIDR %q", tok)
 				}
+				if p.Addr().Is4In6() {
+					if p.Bits() < 96 {
+						return nil, fmt.Errorf("probe allowlist: IPv4-mapped CIDR %q must have a prefix length of at least 96", tok)
+					}
+					p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
+				}
 				l.prefixes = append(l.prefixes, p.Masked())
 				continue
 			}
@@ -101,7 +107,7 @@ func (l *list) Allowed(kind, target string) bool {
 	}
 	if a, err := netip.ParseAddr(target); err == nil {
 		a = a.Unmap().WithZone("")
-		if l.local && (a.IsLoopback() || a.IsPrivate() || a.IsLinkLocalUnicast()) {
+		if l.local && !metadataAddr(a) && (a.IsLoopback() || a.IsPrivate() || a.IsLinkLocalUnicast()) {
 			return true
 		}
 		for _, p := range l.prefixes {
@@ -113,3 +119,12 @@ func (l *list) Allowed(kind, target string) bool {
 	}
 	return l.hosts[strings.TrimSuffix(strings.ToLower(target), ".")]
 }
+
+// Cloud instance metadata endpoints. They hold credentials, so "local" never
+// covers them; only an explicit entry or "any" does.
+var (
+	metadataV4 = netip.MustParseAddr("169.254.169.254")
+	metadataV6 = netip.MustParseAddr("fd00:ec2::254")
+)
+
+func metadataAddr(a netip.Addr) bool { return a == metadataV4 || a == metadataV6 }

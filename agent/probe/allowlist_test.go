@@ -12,7 +12,7 @@ func mustAllow(t *testing.T, spec string) Allowlist {
 }
 
 func TestParseAllowlistErrors(t *testing.T) {
-	for _, spec := range []string{"", " , ", "none,local", "bad host!", "10.0.0.0/33"} {
+	for _, spec := range []string{"", " , ", "none,local", "bad host!", "10.0.0.0/33", "::ffff:10.0.0.0/64"} {
 		if _, err := ParseAllowlist(spec); err == nil {
 			t.Errorf("ParseAllowlist(%q) should fail", spec)
 		}
@@ -39,6 +39,17 @@ func TestAllowed(t *testing.T) {
 		{"local", KindHTTP, "2001:db8::1", false},
 		{"local", KindHTTP, "example.com", false},
 		{"local", KindHTTP, "localhost", false}, // decided after DNS resolution, not by name
+		{"local", KindHTTP, "169.254.169.254", false},
+		{"local", KindHTTP, "::ffff:169.254.169.254", false},
+		{"local", KindHTTP, "fd00:ec2::254", false},
+		{"local", KindHTTP, "169.254.1.1", true},
+		{"local", KindHTTP, "fe80::1", true},
+		{"169.254.169.254", KindHTTP, "169.254.169.254", true},
+		{"169.254.169.254/32", KindHTTP, "169.254.169.254", true},
+		{"local,169.254.169.254", KindHTTP, "169.254.169.254", true},
+		{"any", KindHTTP, "169.254.169.254", true},
+		{"::ffff:10.0.0.0/104", KindTCP, "10.1.1.1", true},
+		{"::ffff:10.0.0.0/104", KindTCP, "11.1.1.1", false},
 		{"any", KindHTTP, "8.8.8.8", true},
 		{"any", KindHTTP, "example.com", true},
 		{"none", KindTCP, "127.0.0.1", false},
