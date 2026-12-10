@@ -1,0 +1,242 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/netip"
+	"os"
+	"sync"
+	"time"
+
+	"github.com/tsix2019/omniviewplus/hub/config"
+	"github.com/tsix2019/omniviewplus/hub/ingest"
+	"github.com/tsix2019/omniviewplus/hub/maintenance"
+	"github.com/tsix2019/omniviewplus/hub/secret"
+	"github.com/tsix2019/omniviewplus/hub/store"
+	"github.com/tsix2019/omniviewplus/internal/clock"
+	"github.com/tsix2019/omniviewplus/proto/meta"
+	ovpv1 "github.com/tsix2019/omniviewplus/proto/ovp/v1"
+)
+
+// shutdownGrace bounds how long in-flight HTTP requests may take to finish
+// when the hub stops. It is an I/O deadline and uses real time.
+const shutdownGrace = 5 * time.Second
+
+// testOnListen, when set by a test, receives the listening address.
+var testOnListen func(net.Addr)
+
+// app is everything `ovp-hub serve` wires together. Later plans extend it at
+// the comments marked "app:fields" and "wire:...".
+type app struct {
+	cfg *config.Config
+	clk clock.Clock
+	log *slog.Logger
+	box *secret.Box
+	st  *store.Store
+	ing *ingest.Hub
+	mux *http.ServeMux
+	// app:fields - later plans add their components here
+	// (plan 4: bus *stream.Bus, api *api.Server; plan 5: alerts *alert.Engine).
+
+	// Receivers of the ingest callbacks. Append to these only before
+	// listenAndServe starts; they are read without locking afterwards.
+	reportSinks []func(deviceID int64, tsMS int64, samples []*ovpv1.Sample)
+	probeSinks  []func(deviceID int64, r *ovpv1.ProbeResult)
+	statusSinks []func(deviceID int64, online bool)
+
+	tasks []func(ctx context.Context)
+}
+
+// background registers a goroutine that runs while the hub serves. Its
+// context is cancelled on shutdown and serve waits for it to return.
+func (a *app) background(fn func(ctx context.Context)) { a.tasks = append(a.tasks, fn) }
+
+func (a *app) onReport(deviceID int64, tsMS int64, samples []*ovpv1.Sample) {
+	for _, fn := range a.reportSinks {
+		fn(deviceID, tsMS, samples)
+	}
+}
+
+func (a *app) onProbe(deviceID int64, r *ovpv1.ProbeResult) {
+	for _, fn := range a.probeSinks {
+		fn(deviceID, r)
+	}
+}
+
+func (a *app) onStatus(deviceID int64, online bool) {
+	for _, fn := range a.statusSinks {
+		fn(deviceID, online)
+	}
+}
+
+func cmdServe(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	cfg, rest, code, ok := loadConfig(args, stdout, stderr)
+	if !ok {
+		return code
+	}
+	if len(rest) > 0 {
+		fmt.Fprintf(stderr, "ovp-hub serve: unexpected argument %q\n", rest[0])
+		return 2
+	}
+	log := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: cfg.SlogLevel()}))
+	slog.SetDefault(log)
+	a := &app{cfg: cfg, clk: clock.Real(), log: log, mux: http.NewServeMux()}
+	if err := a.serve(ctx); err != nil {
+		log.Error("ovp-hub: stopped with an error", "err", err)
+		return 1
+	}
+	return 0
+}
+
+// serve builds the components in dependency order and blocks until ctx ends
+// or the HTTP server fails.
+func (a *app) serve(ctx context.Context) error {
+	cfg := a.cfg
+	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
+		return fmt.Errorf("data directory: %w", err)
+	}
+	box, err := secret.Open(cfg.DataDir, cfg.MasterKey)
+	if err != nil {
+		return err
+	}
+	a.box = box
+
+	st, err := store.Open(ctx, cfg.DBPath(), a.clk)
+	if err != nil {
+		return err
+	}
+	a.st = st
+	defer st.Close() // commits buffered samples
+
+	// wire:bus - plan 4 creates the event bus here (stream.NewBus) and
+	// appends its publishers to a.reportSinks, a.probeSinks, a.statusSinks.
+
+	a.ing = ingest.New(ingest.Options{
+		Store:          st,
+		Clock:          a.clk,
+		ReportInterval: cfg.ReportInterval,
+		HubVersion:     meta.Version,
+		OnReport:       a.onReport,
+		OnProbe:        a.onProbe,
+		OnStatus:       a.onStatus,
+	})
+	a.mux.HandleFunc("GET /healthz", healthz)
+	a.mux.Handle("GET /ws/agent", a.ing)
+
+	// wire:api - plan 4 creates the REST server here (api.New) and mounts
+	// it: a.mux.Handle("/api/v1/", ...); the web panel goes on "/".
+
+	// wire:alert - plan 5 creates notify.NewDispatcher and alert.NewEngine
+	// here, calls RegisterRoutes and a.background(engine.Run).
+
+	// wire:update - plan 7 adds the update checker, the /dl/ and installer
+	// routes and a.ing.OnUpgradeResult here.
+
+	m := maintenance.New(maintenance.Options{
+		Store:           st,
+		Clock:           a.clk,
+		Logger:          a.log,
+		DataDir:         cfg.DataDir,
+		MinFreeMB:       cfg.MinFreeMB,
+		RetentionRaw:    cfg.Retention.Raw,
+		RetentionM1:     cfg.Retention.M1,
+		RetentionH1:     cfg.Retention.H1,
+		RetentionAlerts: cfg.Retention.Alerts,
+		RetentionAudit:  cfg.Retention.Audit,
+		BackupDir:       cfg.Backup.Dir,
+		BackupInterval:  cfg.Backup.Interval,
+		BackupKeep:      cfg.Backup.Keep,
+	})
+	a.background(m.Run)
+
+	return a.listenAndServe(ctx)
+}
+
+func healthz(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	io.WriteString(w, `{"status":"ok"}`+"\n")
+}
+
+// realIP rewrites r.RemoteAddr to the real client address when the request
+// came through a trusted proxy, so that handlers can simply read RemoteAddr.
+func realIP(next http.Handler, trusted []netip.Prefix) http.Handler {
+	if len(trusted) == 0 {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, port, err := net.SplitHostPort(r.RemoteAddr)
+		if err != nil {
+			port = "0"
+		}
+		r.RemoteAddr = net.JoinHostPort(config.ClientIP(r, trusted), port)
+		next.ServeHTTP(w, r)
+	})
+}
+
+// listenAndServe starts the background tasks and the HTTP server, then waits
+// for ctx to end and shuts everything down in order: new connections are
+// refused and in-flight requests finish, agents are told to go away,
+// background tasks stop. serve's deferred st.Close then flushes the store.
+func (a *app) listenAndServe(ctx context.Context) error {
+	ln, err := net.Listen("tcp", a.cfg.Listen)
+	if err != nil {
+		return err
+	}
+	srv := &http.Server{
+		Handler:           realIP(a.mux, a.cfg.TrustedProxies),
+		ReadHeaderTimeout: 10 * time.Second,
+		ErrorLog:          slog.NewLogLogger(a.log.Handler(), slog.LevelWarn),
+	}
+
+	taskCtx, stopTasks := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	for _, fn := range a.tasks {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			fn(taskCtx)
+		}()
+	}
+
+	errc := make(chan error, 1)
+	go func() {
+		if a.cfg.TLSCert != "" {
+			errc <- srv.ServeTLS(ln, a.cfg.TLSCert, a.cfg.TLSKey)
+		} else {
+			errc <- srv.Serve(ln)
+		}
+	}()
+	a.log.Info("ovp-hub: listening", "addr", ln.Addr().String(), "version", meta.Version,
+		"tls", a.cfg.TLSCert != "", "data_dir", a.cfg.DataDir)
+	if testOnListen != nil {
+		testOnListen(ln.Addr())
+	}
+
+	select {
+	case err = <-errc:
+	case <-ctx.Done():
+		a.log.Info("ovp-hub: shutting down")
+		err = nil
+	}
+	// Shutdown closes the listener and waits for plain requests; upgraded
+	// (hijacked) WebSocket connections are not tracked by it, so ing.Close
+	// then tells agents to go away and waits for their handlers, whose
+	// callbacks may still feed sinks backed by the background tasks.
+	sctx, cancel := context.WithTimeout(context.Background(), shutdownGrace)
+	if serr := srv.Shutdown(sctx); serr != nil {
+		srv.Close()
+	}
+	cancel()
+	a.ing.Close()
+	stopTasks()
+	wg.Wait()
+	if errors.Is(err, http.ErrServerClosed) {
+		err = nil
+	}
+	return err
+}
