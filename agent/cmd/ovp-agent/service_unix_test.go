@@ -1,0 +1,463 @@
+//go:build !windows
+
+package main
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/tsix2019/omniviewplus/agent/config"
+)
+
+// testExe is where the "running" binary sits before install copies it.
+const testExe = "/tmp/dl/ovp-agent"
+
+type recorder struct {
+	cmds       []string
+	userExists bool
+}
+
+// fakeSystem builds a system rooted in a temporary directory. markers are
+// files to create (they drive service manager detection); tools are the
+// commands "found" on PATH.
+func fakeSystem(t *testing.T, goos string, tools []string, markers ...string) (*system, *recorder) {
+	t.Helper()
+	root := t.TempDir()
+	put := func(rel, content string) {
+		p := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, m := range markers {
+		put(m, "")
+	}
+	put(testExe, "agent binary")
+	rec := &recorder{}
+	return &system{
+		root: root,
+		goos: goos,
+		euid: 0,
+		run: func(name string, args ...string) error {
+			rec.cmds = append(rec.cmds, strings.TrimSpace(name+" "+strings.Join(args, " ")))
+			if name == "id" && !rec.userExists {
+				return errors.New("no such user")
+			}
+			return nil
+		},
+		has: func(name string) bool { return slices.Contains(tools, name) },
+	}, rec
+}
+
+func testConfig() *config.Config {
+	return &config.Config{
+		Hub: "https://mon.example.com", EnrollToken: "ovp_enr_x", Name: "web 1",
+		StateDir: "/var/lib/ovp-agent", Collectors: "all", ProbeAllow: "local",
+		UpdateCheck: true, LogLevel: "info", Path: "/etc/ovp-agent/config.yaml",
+	}
+}
+
+func readFile(t *testing.T, s *system, p string) string {
+	t.Helper()
+	b, err := os.ReadFile(s.path(p))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func wantLines(t *testing.T, text string, lines ...string) {
+	t.Helper()
+	for _, l := range lines {
+		if !strings.Contains(text, l) {
+			t.Errorf("missing %q in:\n%s", l, text)
+		}
+	}
+}
+
+func wantCmds(t *testing.T, rec *recorder, want ...string) {
+	t.Helper()
+	if !slices.Equal(rec.cmds, want) {
+		t.Errorf("commands:\n  %s\nwant:\n  %s", strings.Join(rec.cmds, "\n  "), strings.Join(want, "\n  "))
+	}
+}
+
+func TestInstallSystemd(t *testing.T) {
+	s, rec := fakeSystem(t, "linux", []string{"useradd"}, "run/systemd/system")
+	cfg := testConfig()
+	note, err := s.install(cfg, testExe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(note, "systemd") {
+		t.Errorf("note = %q", note)
+	}
+
+	wantLines(t, readFile(t, s, "/etc/systemd/system/ovp-agent.service"),
+		"User=ovp-agent",
+		"Group=ovp-agent",
+		`ExecStart="/opt/ovp-agent/ovp-agent" run --config "/etc/ovp-agent/config.yaml"`,
+		"Restart=always",
+		"NoNewPrivileges=yes",
+		"ProtectSystem=strict",
+		"ProtectHome=read-only",
+		"ReadWritePaths=/opt/ovp-agent /var/lib/ovp-agent",
+		"WantedBy=multi-user.target",
+	)
+	wantCmds(t, rec,
+		"id -u ovp-agent",
+		"useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin ovp-agent",
+		"chown -R ovp-agent:ovp-agent "+s.path("/opt/ovp-agent"),
+		"chown root:ovp-agent "+s.path("/etc/ovp-agent/config.yaml"),
+		"chown -R ovp-agent:ovp-agent "+s.path("/var/lib/ovp-agent"),
+		"systemctl daemon-reload",
+		"systemctl enable ovp-agent.service",
+		"systemctl restart ovp-agent.service",
+	)
+
+	// The binary was copied into the service-owned directory and is reachable on PATH.
+	if got := readFile(t, s, "/opt/ovp-agent/ovp-agent"); got != "agent binary" {
+		t.Errorf("installed binary = %q", got)
+	}
+	if info, err := os.Stat(s.path("/opt/ovp-agent/ovp-agent")); err != nil || info.Mode().Perm() != 0o755 {
+		t.Errorf("installed binary mode = %v, %v; want 0755", info.Mode().Perm(), err)
+	}
+	if target, err := os.Readlink(s.path("/usr/local/bin/ovp-agent")); err != nil || target != "/opt/ovp-agent/ovp-agent" {
+		t.Errorf("/usr/local/bin/ovp-agent -> %q, %v; want a symlink to /opt/ovp-agent/ovp-agent", target, err)
+	}
+
+	// The configuration was written where the service will read it, readable by the service group.
+	saved, err := config.Load([]string{"--config", s.path("/etc/ovp-agent/config.yaml")}, func(string) string { return "" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.Hub != cfg.Hub || saved.EnrollToken != cfg.EnrollToken || saved.Name != "web 1" || saved.StateDir != "/var/lib/ovp-agent" {
+		t.Errorf("saved config = %+v", saved)
+	}
+	if info, err := os.Stat(s.path("/etc/ovp-agent/config.yaml")); err != nil || info.Mode().Perm() != 0o640 {
+		t.Errorf("config file mode = %v, %v; want 0640", info.Mode().Perm(), err)
+	}
+	if info, err := os.Stat(s.path("/var/lib/ovp-agent")); err != nil || !info.IsDir() {
+		t.Errorf("state directory was not created: %v", err)
+	}
+}
+
+func TestInstallSystemdKeepsExistingUser(t *testing.T) {
+	s, rec := fakeSystem(t, "linux", []string{"useradd"}, "run/systemd/system")
+	rec.userExists = true
+	if _, err := s.install(testConfig(), testExe); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range rec.cmds {
+		if strings.HasPrefix(c, "useradd") || strings.HasPrefix(c, "adduser") {
+			t.Errorf("user already exists, but ran %q", c)
+		}
+	}
+}
+
+// The install script drops the download at /usr/local/bin/ovp-agent and runs
+// it from there; install must move it into /opt and leave a symlink behind.
+func TestInstallSystemdFromLocalBin(t *testing.T) {
+	s, rec := fakeSystem(t, "linux", []string{"useradd"}, "run/systemd/system")
+	rec.userExists = true
+	if err := os.MkdirAll(s.path("/usr/local/bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(s.path("/usr/local/bin/ovp-agent"), []byte("fresh download"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.install(testConfig(), "/usr/local/bin/ovp-agent"); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, s, "/opt/ovp-agent/ovp-agent"); got != "fresh download" {
+		t.Errorf("installed binary = %q", got)
+	}
+	if info, err := os.Lstat(s.path("/usr/local/bin/ovp-agent")); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Errorf("/usr/local/bin/ovp-agent should now be a symlink: %v, %v", info.Mode(), err)
+	}
+
+	// Running install again from the installed location must not copy the file onto itself.
+	if _, err := s.install(testConfig(), "/opt/ovp-agent/ovp-agent"); err != nil {
+		t.Fatalf("reinstall: %v", err)
+	}
+	if got := readFile(t, s, "/opt/ovp-agent/ovp-agent"); got != "fresh download" {
+		t.Errorf("binary after reinstall = %q", got)
+	}
+}
+
+func TestInstallOpenRC(t *testing.T) {
+	s, rec := fakeSystem(t, "linux", nil, "sbin/openrc-run") // no useradd: BusyBox tools
+	if _, err := s.install(testConfig(), testExe); err != nil {
+		t.Fatal(err)
+	}
+	wantLines(t, readFile(t, s, "/etc/init.d/ovp-agent"),
+		"#!/sbin/openrc-run",
+		`supervisor="supervise-daemon"`,
+		`command="/opt/ovp-agent/ovp-agent"`,
+		`command_args="run --config /etc/ovp-agent/config.yaml"`,
+		`command_user="ovp-agent:ovp-agent"`,
+	)
+	if info, err := os.Stat(s.path("/etc/init.d/ovp-agent")); err != nil || info.Mode().Perm() != 0o755 {
+		t.Errorf("init script mode = %v, %v; want 0755", info.Mode().Perm(), err)
+	}
+	wantCmds(t, rec,
+		"id -u ovp-agent",
+		"addgroup -S ovp-agent",
+		"adduser -S -D -H -h /nonexistent -s /sbin/nologin -G ovp-agent ovp-agent",
+		"chown -R ovp-agent:ovp-agent "+s.path("/opt/ovp-agent"),
+		"chown root:ovp-agent "+s.path("/etc/ovp-agent/config.yaml"),
+		"chown -R ovp-agent:ovp-agent "+s.path("/var/lib/ovp-agent"),
+		"rc-update add ovp-agent default",
+		"rc-service ovp-agent restart",
+	)
+}
+
+func TestReinstallOpenRCDoesNotAddTwice(t *testing.T) {
+	s, rec := fakeSystem(t, "linux", nil, "sbin/openrc-run", "etc/runlevels/default/ovp-agent")
+	rec.userExists = true
+	if _, err := s.install(testConfig(), testExe); err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(rec.cmds, "rc-update add ovp-agent default") {
+		t.Error("the service is already in the default runlevel; rc-update add must be skipped")
+	}
+	if !slices.Contains(rec.cmds, "rc-service ovp-agent restart") {
+		t.Error("a reinstall must restart the service")
+	}
+}
+
+func TestInstallProcd(t *testing.T) {
+	s, rec := fakeSystem(t, "linux", nil, "etc/openwrt_release", "run/systemd/system") // procd wins
+	cfg := testConfig()
+	cfg.StateDir = config.DefaultStateDir()
+	if _, err := s.install(cfg, testExe); err != nil {
+		t.Fatal(err)
+	}
+	wantLines(t, readFile(t, s, "/etc/init.d/ovp-agent"),
+		"#!/bin/sh /etc/rc.common",
+		"USE_PROCD=1",
+		"procd_set_param command '/usr/bin/ovp-agent' run --config '/etc/ovp-agent/config.yaml'",
+		"procd_set_param respawn 3600 5 0",
+	)
+	// Root runs the agent on OpenWrt: no user is created and nothing is chowned.
+	wantCmds(t, rec, "/etc/init.d/ovp-agent enable", "/etc/init.d/ovp-agent restart")
+	if got := readFile(t, s, "/usr/bin/ovp-agent"); got != "agent binary" {
+		t.Errorf("binary at /usr/bin/ovp-agent = %q", got)
+	}
+
+	// /var is a RAM disk on OpenWrt, so the default state directory moves to flash.
+	saved, err := config.Load([]string{"--config", s.path("/etc/ovp-agent/config.yaml")}, func(string) string { return "" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.StateDir != "/etc/ovp-agent" {
+		t.Errorf("state_dir = %q, want /etc/ovp-agent", saved.StateDir)
+	}
+}
+
+func TestInstallProcdKeepsCustomStateDir(t *testing.T) {
+	s, _ := fakeSystem(t, "linux", nil, "sbin/procd")
+	cfg := testConfig()
+	cfg.StateDir = "/mnt/usb/ovp-agent"
+	if _, err := s.install(cfg, testExe); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.StateDir != "/mnt/usb/ovp-agent" {
+		t.Errorf("state_dir = %q, want the configured directory", cfg.StateDir)
+	}
+}
+
+func TestInstallLaunchd(t *testing.T) {
+	s, rec := fakeSystem(t, "darwin", nil)
+	cfg := testConfig()
+	cfg.Path = "/usr/local/etc/ovp-agent/config & co.yaml"
+	if _, err := s.install(cfg, testExe); err != nil {
+		t.Fatal(err)
+	}
+	const plist = "/Library/LaunchDaemons/com.tsix2019.omniviewplus.agent.plist"
+	wantLines(t, readFile(t, s, plist),
+		"<key>Label</key>",
+		"<string>com.tsix2019.omniviewplus.agent</string>",
+		"<string>/usr/local/bin/ovp-agent</string>",
+		"<string>run</string>",
+		"<string>/usr/local/etc/ovp-agent/config &amp; co.yaml</string>",
+		"<key>KeepAlive</key>",
+		"<key>RunAtLoad</key>",
+	)
+	wantCmds(t, rec,
+		"launchctl bootout system/com.tsix2019.omniviewplus.agent",
+		"launchctl bootstrap system "+plist,
+	)
+}
+
+func TestInstallNeedsRoot(t *testing.T) {
+	s, rec := fakeSystem(t, "linux", nil, "run/systemd/system")
+	s.euid = 1000
+	if _, err := s.install(testConfig(), testExe); err == nil || !strings.Contains(err.Error(), "root") {
+		t.Errorf("err = %v, want a message about root", err)
+	}
+	if len(rec.cmds) != 0 {
+		t.Errorf("nothing may run without root, got %v", rec.cmds)
+	}
+}
+
+func TestInstallWithoutServiceManager(t *testing.T) {
+	s, _ := fakeSystem(t, "linux", nil)
+	if _, err := s.install(testConfig(), testExe); err == nil || !strings.Contains(err.Error(), "service manager") {
+		t.Errorf("err = %v, want a message about the missing service manager", err)
+	}
+}
+
+func TestUninstallSystemd(t *testing.T) {
+	s, rec := fakeSystem(t, "linux", []string{"useradd"}, "run/systemd/system")
+	if _, err := s.uninstall(); err == nil {
+		t.Error("uninstall must fail when the service is not installed")
+	}
+	if _, err := s.install(testConfig(), testExe); err != nil {
+		t.Fatal(err)
+	}
+	rec.cmds = nil
+	note, err := s.uninstall()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantCmds(t, rec, "systemctl disable --now ovp-agent.service", "systemctl daemon-reload")
+	for _, p := range []string{"/opt/ovp-agent", "/usr/local/bin/ovp-agent"} {
+		if _, err := os.Lstat(s.path(p)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s should have been removed: %v", p, err)
+		}
+	}
+	if _, err := os.Stat(s.path("/etc/systemd/system/ovp-agent.service")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the unit file is still there: %v", err)
+	}
+	if _, err := os.Stat(s.path("/etc/ovp-agent/config.yaml")); err != nil {
+		t.Errorf("the configuration must be kept: %v", err)
+	}
+	if !strings.Contains(note, "kept") {
+		t.Errorf("note = %q, want it to say what was kept", note)
+	}
+}
+
+func TestUninstallInitScripts(t *testing.T) {
+	cases := []struct {
+		name, goos, marker, file, bin string
+		want                          []string
+	}{
+		{"openrc", "linux", "sbin/openrc-run", "/etc/init.d/ovp-agent", "/opt/ovp-agent/ovp-agent",
+			[]string{"rc-service ovp-agent stop", "rc-update del ovp-agent default"}},
+		{"procd", "linux", "sbin/procd", "/etc/init.d/ovp-agent", "/usr/bin/ovp-agent",
+			[]string{"/etc/init.d/ovp-agent stop", "/etc/init.d/ovp-agent disable"}},
+		{"launchd", "darwin", "", "/Library/LaunchDaemons/com.tsix2019.omniviewplus.agent.plist", "/usr/local/bin/ovp-agent",
+			[]string{"launchctl bootout system/com.tsix2019.omniviewplus.agent"}},
+	}
+	for _, c := range cases {
+		var markers []string
+		if c.marker != "" {
+			markers = append(markers, c.marker)
+		}
+		s, rec := fakeSystem(t, c.goos, nil, markers...)
+		rec.userExists = true
+		if _, err := s.install(testConfig(), testExe); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if _, err := os.Stat(s.path(c.bin)); err != nil {
+			t.Fatalf("%s: install did not put the binary at %s: %v", c.name, c.bin, err)
+		}
+		rec.cmds = nil
+		if _, err := s.uninstall(); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		wantCmds(t, rec, c.want...)
+		for _, p := range []string{c.file, c.bin} {
+			if _, err := os.Stat(s.path(p)); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("%s: %s is still there", c.name, p)
+			}
+		}
+		if _, err := os.Stat(s.path("/etc/ovp-agent/config.yaml")); err != nil {
+			t.Errorf("%s: the configuration must be kept: %v", c.name, err)
+		}
+	}
+}
+
+// The state directory holds the device token: only the service may enter it,
+// whatever mode it had before.
+func TestInstallRestrictsStateDir(t *testing.T) {
+	s, rec := fakeSystem(t, "linux", []string{"useradd"}, "run/systemd/system")
+	rec.userExists = true
+	if err := os.MkdirAll(s.path("/var/lib/ovp-agent"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.install(testConfig(), testExe); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(s.path("/var/lib/ovp-agent")); err != nil || info.Mode().Perm() != 0o700 {
+		t.Errorf("state directory mode = %v, %v; want 0700", info.Mode().Perm(), err)
+	}
+}
+
+// The service user owns /opt/ovp-agent. A file it plants there must not make
+// root write through it on the next install.
+func TestInstallIgnoresPlantedTempFile(t *testing.T) {
+	s, rec := fakeSystem(t, "linux", []string{"useradd"}, "run/systemd/system")
+	rec.userExists = true
+	victim := filepath.Join(t.TempDir(), "victim")
+	if err := os.WriteFile(victim, []byte("untouched"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(s.path("/opt/ovp-agent"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(victim, s.path("/opt/ovp-agent/ovp-agent.new")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.install(testConfig(), testExe); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(victim); err != nil || string(b) != "untouched" {
+		t.Errorf("install wrote through a planted symlink: %q, %v", b, err)
+	}
+	if got := readFile(t, s, "/opt/ovp-agent/ovp-agent"); got != "agent binary" {
+		t.Errorf("installed binary = %q", got)
+	}
+}
+
+// Paths end up in service definitions; anything that could change their
+// meaning there is refused before the system is touched.
+func TestInstallRejectsUnsafePaths(t *testing.T) {
+	cases := []struct {
+		name, goos, marker string
+		edit               func(*config.Config)
+	}{
+		{"relative config", "linux", "run/systemd/system", func(c *config.Config) { c.Path = "config.yaml" }},
+		{"newline in config", "darwin", "", func(c *config.Config) { c.Path = "/etc/a\nb.yaml" }},
+		{"quote in config", "linux", "run/systemd/system", func(c *config.Config) { c.Path = `/etc/a".yaml` }},
+		{"specifier in config", "linux", "run/systemd/system", func(c *config.Config) { c.Path = "/etc/%h.yaml" }},
+		{"variable in config", "linux", "sbin/openrc-run", func(c *config.Config) { c.Path = "/etc/$(reboot).yaml" }},
+		{"space in state dir", "linux", "run/systemd/system", func(c *config.Config) { c.StateDir = "/var/lib/a b" }},
+		{"relative state dir", "linux", "sbin/procd", func(c *config.Config) { c.StateDir = "state" }},
+		{"top-level state dir", "linux", "run/systemd/system", func(c *config.Config) { c.StateDir = "/var" }},
+		{"config inside state dir", "linux", "sbin/openrc-run", func(c *config.Config) { c.StateDir = "/etc/ovp-agent" }},
+	}
+	for _, c := range cases {
+		var markers []string
+		if c.marker != "" {
+			markers = append(markers, c.marker)
+		}
+		s, rec := fakeSystem(t, c.goos, []string{"useradd"}, markers...)
+		cfg := testConfig()
+		c.edit(cfg)
+		if _, err := s.install(cfg, testExe); err == nil {
+			t.Errorf("%s: install accepted %q / %q", c.name, cfg.Path, cfg.StateDir)
+		}
+		if len(rec.cmds) != 0 {
+			t.Errorf("%s: ran %v before refusing", c.name, rec.cmds)
+		}
+	}
+}

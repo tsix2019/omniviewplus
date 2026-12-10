@@ -26,6 +26,8 @@ func table() []command {
 	return []command{
 		{"run", "run in the foreground (default)", runAgent},
 		{"version", "print version and contact information", runVersion},
+		{"install", "write the configuration file and register the agent as a system service", runInstall},
+		{"uninstall", "remove the system service (configuration and state are kept)", runUninstall},
 		{"diagnose", "print one reading of every collector and what this platform lacks", runDiagnose},
 	}
 }
