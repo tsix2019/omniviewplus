@@ -25,6 +25,34 @@ var (
 	destKeys = []string{"webhook", "url", "server", "api_base", "host", "port", "username"}
 )
 
+// optionalURLKeys may be absent or empty to select the channel's default.
+var optionalURLKeys = []string{"server", "api_base"}
+
+// checkCanonicalKeys rejects objects that two keys fold together ("host" and
+// "hoſt" decode into the same field, the last one winning) and keys that fold
+// to a known secret, URL or destination name without being byte-equal to it.
+func checkCanonicalKeys(m map[string]any) error {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	for i, a := range keys {
+		for _, b := range keys[i+1:] {
+			if strings.EqualFold(a, b) {
+				return errors.New("config has duplicate keys that differ only in case")
+			}
+		}
+		for _, set := range [][]string{secretKeys, urlKeys, destKeys} {
+			for _, c := range set {
+				if a != c && strings.EqualFold(a, c) {
+					return errors.New("config has a non-canonical key; use the exact lowercase field name")
+				}
+			}
+		}
+	}
+	return nil
+}
+
 func hasKey(set []string, k string) bool {
 	for _, s := range set {
 		if strings.EqualFold(s, k) {
@@ -124,6 +152,9 @@ func MergeMasked(newRaw, oldRaw json.RawMessage) (json.RawMessage, error) {
 	if len(oldRaw) > 0 {
 		_ = json.Unmarshal(oldRaw, &om)
 	}
+	if err := checkCanonicalKeys(nm); err != nil {
+		return nil, err
+	}
 	restored := false
 	for k, v := range nm {
 		s, ok := v.(string)
@@ -153,6 +184,15 @@ func MergeMasked(newRaw, oldRaw json.RawMessage) (json.RawMessage, error) {
 		for _, d := range destKeys {
 			nv, nok := lookupFold(nm, d)
 			ov, ook := lookupFold(om, d)
+			if hasKey(optionalURLKeys, d) {
+				// Absent and "" both mean "use the default".
+				if !nok {
+					nv, nok = "", true
+				}
+				if !ook {
+					ov, ook = "", true
+				}
+			}
 			if nok != ook || !reflect.DeepEqual(nv, ov) {
 				return nil, fmt.Errorf("%s changed: re-enter the secret when changing where the channel sends", d)
 			}

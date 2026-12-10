@@ -358,3 +358,19 @@ func TestPostBytesScrubsEveryError(t *testing.T) {
 		t.Errorf("plain error mishandled: %v", err)
 	}
 }
+
+func TestDecodeConfigRequiresCanonicalKeys(t *testing.T) {
+	var c struct {
+		Host string `json:"host"`
+		Skip string `json:"-"`
+		Pass string `json:"password,omitempty"`
+	}
+	for _, bad := range []string{`{"PASSWORD":"x"}`, `{"hoſt":"x"}`, `{"Host":"x"}`, `{"host":"a","host":"b"}`, `{"host":"a","hoſt":"b"}`, `{"Skip":"x"}`, `{"-":"x"}`} {
+		if err := decodeConfig(json.RawMessage(bad), &c); err == nil {
+			t.Errorf("accepted %s", bad)
+		}
+	}
+	if err := decodeConfig(json.RawMessage(`{"host":"h","password":"p"}`), &c); err != nil {
+		t.Errorf("rejected canonical keys: %v", err)
+	}
+}

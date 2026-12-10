@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"reflect"
 	"sort"
 	"strings"
 	"time"
@@ -22,8 +23,69 @@ var httpClient = &http.Client{
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 }
 
-// decodeConfig decodes a channel config strictly: unknown fields are errors.
+// configKeys returns the top-level keys of a JSON object in order, duplicates
+// included. ok is false when raw is not a well-formed JSON object.
+func configKeys(raw json.RawMessage) (keys []string, ok bool) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return nil, false
+	}
+	for dec.More() {
+		t, err := dec.Token()
+		k, isStr := t.(string)
+		if err != nil || !isStr {
+			return nil, false
+		}
+		keys = append(keys, k)
+		var skip json.RawMessage
+		if err := dec.Decode(&skip); err != nil {
+			return nil, false
+		}
+	}
+	return keys, true
+}
+
+// canonicalFieldNames lists the JSON names of the exported fields of the struct v points to.
+func canonicalFieldNames(v any) map[string]bool {
+	names := map[string]bool{}
+	t := reflect.TypeOf(v)
+	for t != nil && t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t == nil || t.Kind() != reflect.Struct {
+		return names
+	}
+	for i := 0; i < t.NumField(); i++ {
+		f := t.Field(i)
+		if !f.IsExported() {
+			continue
+		}
+		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		if name == "-" {
+			continue
+		}
+		if name == "" {
+			name = f.Name
+		}
+		names[name] = true
+	}
+	return names
+}
+
+// decodeConfig decodes a channel config strictly: unknown fields, keys that
+// are not byte-equal to a field's JSON name (encoding/json would match them
+// case-insensitively, e.g. "hoſt") and duplicate keys are errors.
 func decodeConfig(raw json.RawMessage, v any) error {
+	if keys, ok := configKeys(raw); ok {
+		names := canonicalFieldNames(v)
+		seen := map[string]bool{}
+		for _, k := range keys {
+			if !names[k] || seen[k] {
+				return errors.New("invalid config: unknown, duplicate or non-canonical field")
+			}
+			seen[k] = true
+		}
+	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {

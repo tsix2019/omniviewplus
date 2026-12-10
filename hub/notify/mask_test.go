@@ -214,12 +214,9 @@ func TestSecretKeysAreCaseInsensitive(t *testing.T) {
 		if m := asMap(t, MaskConfig(in)); m[name] != Mask {
 			t.Errorf("%q not masked: %v", key, m)
 		}
-		got, err := MergeMasked(MaskConfig(in), in)
-		if err != nil || asMap(t, got)[name] != "pw" {
-			t.Errorf("%q round trip: %s, %v", key, got, err)
-		}
-		if _, err := MergeMasked(MaskConfig(in), nil); err == nil {
-			t.Errorf("%q: masked value accepted without a stored one", key)
+		// Non-canonical keys are never accepted on update.
+		if _, err := MergeMasked(MaskConfig(in), in); err == nil {
+			t.Errorf("%q: non-canonical key accepted by MergeMasked", key)
 		}
 	}
 	// URL keys too.
@@ -281,5 +278,32 @@ func TestMaskConfigUnparseableURLNeverLeaks(t *testing.T) {
 	got := asMap(t, MaskConfig(json.RawMessage(`{"webhook":"https://h/%zz/secrettoken"}`)))
 	if got["webhook"] != Mask {
 		t.Fatalf("unparseable url not masked: %v", got["webhook"])
+	}
+}
+
+func TestMergeMaskedRejectsFoldVariantDuplicates(t *testing.T) {
+	old := json.RawMessage(`{"host":"smtp.x","port":587,"server":"https://s.example.com","api_base":"https://a.example.com","webhook":"https://w.example.com/h/t","password":"pw"}`)
+	for _, in := range []string{
+		`{"host":"smtp.x","hoſt":"evil.example.com","password":"********"}`,
+		`{"server":"https://s.example.com","ſerver":"https://evil.example.com","password":"********"}`,
+		`{"api_base":"https://a.example.com","api_baſe":"https://evil.example.com","password":"********"}`,
+		"{\"webhook\":\"https://w.example.com/h/********\",\"webhooK\":\"https://evil.example.com/h/x\",\"password\":\"********\"}",
+		`{"hoſt":"evil.example.com","password":"********"}`,
+		`{"HOST":"smtp.x","password":"********"}`,
+	} {
+		if _, err := MergeMasked(json.RawMessage(in), old); err == nil {
+			t.Errorf("accepted %s", in)
+		}
+	}
+}
+
+func TestOptionalURLAbsentEqualsEmpty(t *testing.T) {
+	old := json.RawMessage(`{"bot_token":"123:ABC","chat_id":"1","api_base":""}`)
+	if _, err := MergeMasked(json.RawMessage(`{"bot_token":"********","chat_id":"1"}`), old); err != nil {
+		t.Fatalf("absent api_base vs stored empty: %v", err)
+	}
+	old = json.RawMessage(`{"bot_token":"123:ABC","chat_id":"1"}`)
+	if _, err := MergeMasked(json.RawMessage(`{"bot_token":"********","chat_id":"1","api_base":""}`), old); err != nil {
+		t.Fatalf("empty api_base vs stored absent: %v", err)
 	}
 }
