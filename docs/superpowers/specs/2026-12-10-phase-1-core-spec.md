@@ -378,7 +378,7 @@ func Run(ctx context.Context, spec *ovpv1.ProbeSpec, allow Allowlist) Result
 - `http`：GET，跟随最多 5 次重定向，读取响应体最多 1MiB；`expect` 非空时要求响应体包含该关键字。
 - `tcp`：`target` 为 `host:port`，连接成功即通过。
 - `process`：按进程名精确匹配（不含路径），存在即通过；不受白名单限制。
-- 白名单在**解析 DNS 之后**对实际 IP 判断，并且连接时固定使用已判断的 IP，防止 DNS 重绑定。`local` 模式允许：回环、RFC 1918、RFC 4193、链路本地。
+- 白名单在**解析 DNS 之后**对实际 IP 判断，并且连接时固定使用已判断的 IP，防止 DNS 重绑定。`local` 模式允许：回环、RFC 1918、RFC 4193（`fd00:ec2::/64` 除外）、IPv6 链路本地 `fe80::/10`。**不含** IPv4 链路本地 `169.254.0.0/16` 与 `fd00:ec2::/64`：各家云的元数据与凭据服务都在这些范围（AWS 169.254.169.254、169.254.170.x、fd00:ec2::254，腾讯云 169.254.0.23 等），否则被攻破的服务端可借带关键字的 HTTP 探测逐步猜出云主机凭据。确需探测时由运维在列表中显式写出地址或网段。
 - 被白名单拒绝时 `OK=false`，`Detail="blocked by agent allowlist"`。
 - 每个探测独立定时，同时运行的探测数上限 16。
 
