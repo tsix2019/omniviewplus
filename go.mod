@@ -6,7 +6,10 @@ toolchain go1.26.12
 
 require google.golang.org/protobuf v1.36.12
 
-require gopkg.in/yaml.v3 v3.0.1
+require (
+	golang.org/x/sys v0.51.0
+	gopkg.in/yaml.v3 v3.0.1
+)
 
 require (
 	github.com/ebitengine/purego v0.11.2 // indirect
@@ -17,5 +20,4 @@ require (
 	github.com/tklauser/go-sysconf v0.4.0 // indirect
 	github.com/tklauser/numcpus v0.12.0 // indirect
 	github.com/yusufpapurcu/wmi v1.2.4 // indirect
-	golang.org/x/sys v0.48.0 // indirect
 )
