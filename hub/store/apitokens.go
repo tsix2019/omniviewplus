@@ -64,11 +64,15 @@ func (s *Store) ListAPITokens(ctx context.Context, userID int64) ([]APIToken, er
 	return out, rows.Err()
 }
 
+// APITokenByHash is for authentication only. It may return an expired token;
+// the caller must check ExpiresAt.
 func (s *Store) APITokenByHash(ctx context.Context, tokenHash string) (*APIToken, error) {
 	return scanAPIToken(s.Reader().QueryRowContext(ctx,
 		`SELECT `+apiTokenCols+` FROM api_tokens WHERE token_hash = ?`, tokenHash))
 }
 
+// TouchAPIToken records last use. It deliberately ignores zero affected rows:
+// the token may have been deleted concurrently.
 func (s *Store) TouchAPIToken(ctx context.Context, id int64, nowMS int64) error {
 	return s.Write(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `UPDATE api_tokens SET last_used_at = ? WHERE id = ?`, nowMS, id)

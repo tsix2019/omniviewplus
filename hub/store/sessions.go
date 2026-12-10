@@ -25,6 +25,7 @@ func (s *Store) CreateSession(ctx context.Context, se Session) error {
 	})
 }
 
+// SessionByHash may return an expired row; the caller must check ExpiresAt.
 func (s *Store) SessionByHash(ctx context.Context, idHash string) (*Session, error) {
 	var se Session
 	err := s.Reader().QueryRowContext(ctx,

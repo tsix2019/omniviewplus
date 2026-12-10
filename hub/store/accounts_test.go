@@ -125,14 +125,18 @@ func TestSessionsLifecycle(t *testing.T) {
 	if err := st.DeleteExpiredSessions(ctx, 100); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.SessionByHash(ctx, "b"); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("expired session still present: %v", err)
+	for _, h := range []string{"b", "c"} {
+		if _, err := st.SessionByHash(ctx, h); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("expired session %q still present: %v", h, err)
+		}
 	}
 	if se, _ = st.SessionByHash(ctx, "a"); se == nil || se.ExpiresAt != 500 {
 		t.Fatalf("extended session = %+v", se)
 	}
 
-	st.CreateSession(ctx, Session{IDHash: "d", UserID: uid, CreatedAt: 10, ExpiresAt: 900})
+	if err := st.CreateSession(ctx, Session{IDHash: "d", UserID: uid, CreatedAt: 10, ExpiresAt: 900}); err != nil {
+		t.Fatal(err)
+	}
 	if err := st.DeleteUserSessions(ctx, uid, "a"); err != nil {
 		t.Fatal(err)
 	}
@@ -150,8 +154,15 @@ func TestSessionsLifecycle(t *testing.T) {
 	}
 
 	// Sessions disappear with their user.
-	st.CreateSession(ctx, Session{IDHash: "z", UserID: uid, CreatedAt: 10, ExpiresAt: 900})
-	st.DeleteUser(ctx, uid)
+	if _, err := st.CreateUser(ctx, "admin2", "h", "admin", false, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreateSession(ctx, Session{IDHash: "z", UserID: uid, CreatedAt: 10, ExpiresAt: 900}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DeleteUser(ctx, uid); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := st.SessionByHash(ctx, "z"); !errors.Is(err, ErrNotFound) {
 		t.Fatal("session survived user deletion")
 	}
@@ -171,7 +182,14 @@ func TestAPITokensLifecycle(t *testing.T) {
 	if _, err := st.CreateAPIToken(ctx, uid, "dup", "hash-1", "read", nil, 100); !errors.Is(err, ErrConflict) {
 		t.Fatalf("duplicate hash err = %v; want ErrConflict", err)
 	}
-	id2, _ := st.CreateAPIToken(ctx, uid, "bot", "hash-2", "write", nil, 200)
+	id2, err := st.CreateAPIToken(ctx, uid, "bot", "hash-2", "write", nil, 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Lookups return expired tokens; the caller checks ExpiresAt.
+	if tok, err := st.APITokenByHash(ctx, "hash-1"); err != nil || tok.ExpiresAt == nil || *tok.ExpiresAt >= 1_000_000 {
+		t.Fatalf("expired lookup contract: %+v, %v", tok, err)
+	}
 
 	tok, err := st.APITokenByHash(ctx, "hash-1")
 	if err != nil || tok.ID != id1 || tok.Scope != "read" || tok.ExpiresAt == nil || *tok.ExpiresAt != 5000 || tok.LastUsedAt != nil {
@@ -193,6 +211,17 @@ func TestAPITokensLifecycle(t *testing.T) {
 	if _, err := st.APITokenByHash(ctx, "hash-2"); !errors.Is(err, ErrNotFound) {
 		t.Fatal("token still present after delete")
 	}
+
+	// Tokens go with their owner.
+	if _, err := st.CreateUser(ctx, "admin2", "h", "admin", false, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DeleteUser(ctx, uid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.APITokenByHash(ctx, "hash-1"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("token survived user deletion: %v", err)
+	}
 }
 
 func TestDeleteSetting(t *testing.T) {
@@ -209,5 +238,72 @@ func TestDeleteSetting(t *testing.T) {
 	}
 	if err := st.DeleteSetting(ctx, "k"); err != nil {
 		t.Fatalf("deleting a missing key must not fail: %v", err)
+	}
+}
+
+func TestSessionLookupReturnsExpiredRows(t *testing.T) {
+	st, _ := openP4Store(t)
+	ctx := context.Background()
+	uid, err := st.CreateFirstAdmin(ctx, "root", "h", "", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreateSession(ctx, Session{IDHash: "old", UserID: uid, CreatedAt: 1, ExpiresAt: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if se, err := st.SessionByHash(ctx, "old"); err != nil || se.ExpiresAt != 2 {
+		t.Fatalf("expired session must still be returned: %+v, %v", se, err)
+	}
+}
+
+func TestLastAdminGuard(t *testing.T) {
+	st, _ := openP4Store(t)
+	ctx := context.Background()
+	a1, err := st.CreateFirstAdmin(ctx, "a1", "h", "", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	role, yes := "viewer", true
+	if err := st.UpdateUserAdmin(ctx, a1, &role, nil); !errors.Is(err, ErrLastAdmin) {
+		t.Fatalf("demote only admin err = %v; want ErrLastAdmin", err)
+	}
+	if err := st.UpdateUserAdmin(ctx, a1, nil, &yes); !errors.Is(err, ErrLastAdmin) {
+		t.Fatalf("disable only admin err = %v; want ErrLastAdmin", err)
+	}
+	if err := st.DeleteUser(ctx, a1); !errors.Is(err, ErrLastAdmin) {
+		t.Fatalf("delete only admin err = %v; want ErrLastAdmin", err)
+	}
+	if u, _ := st.UserByID(ctx, a1); u == nil || u.Role != "admin" || u.Disabled {
+		t.Fatalf("nothing may be written on ErrLastAdmin: %+v", u)
+	}
+
+	a2, err := st.CreateUser(ctx, "a2", "h", "admin", false, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := st.CountActiveAdmins(ctx); n != 2 {
+		t.Fatalf("CountActiveAdmins = %d; want 2", n)
+	}
+	if err := st.UpdateUserAdmin(ctx, a1, &role, nil); err != nil {
+		t.Fatalf("demoting one of two admins: %v", err)
+	}
+	if err := st.UpdateUserAdmin(ctx, a2, &role, nil); !errors.Is(err, ErrLastAdmin) {
+		t.Fatalf("demoting the remaining admin err = %v; want ErrLastAdmin", err)
+	}
+
+	// A disabled admin is not counted.
+	a3, err := st.CreateUser(ctx, "a3", "h", "admin", false, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpdateUserAdmin(ctx, a3, nil, &yes); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := st.CountActiveAdmins(ctx); n != 1 {
+		t.Fatalf("CountActiveAdmins = %d; want 1 (disabled admin excluded)", n)
+	}
+	// Deleting a disabled admin is fine; a2 stays the last enabled one.
+	if err := st.DeleteUser(ctx, a3); err != nil {
+		t.Fatal(err)
 	}
 }

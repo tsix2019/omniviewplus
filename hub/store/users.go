@@ -10,13 +10,16 @@ import (
 // ErrConflict is returned when a UNIQUE constraint rejects a write.
 var ErrConflict = errors.New("store: conflict")
 
+// ErrLastAdmin is returned when a change would leave no enabled administrator.
+var ErrLastAdmin = errors.New("store: last enabled admin")
+
 // User is one row of the users table.
 type User struct {
 	ID                 int64
 	Username           string
-	PasswordHash       string
+	PasswordHash       string `json:"-"`
 	Role               string // admin | operator | viewer
-	TOTPSecretEnc      []byte // nil when two-step verification is off
+	TOTPSecretEnc      []byte `json:"-"` // nil when two-step verification is off
 	MustChangePassword bool
 	Disabled           bool
 	Locale             string
@@ -69,7 +72,8 @@ func (s *Store) CountUsers(ctx context.Context) (int, error) {
 	return n, err
 }
 
-// CountActiveAdmins counts admins that are not disabled.
+// CountActiveAdmins counts admins that are not disabled (read-only display;
+// last-admin enforcement happens inside UpdateUserAdmin and DeleteUser).
 func (s *Store) CountActiveAdmins(ctx context.Context) (int, error) {
 	var n int
 	err := s.Reader().QueryRowContext(ctx,
@@ -166,18 +170,69 @@ func (s *Store) SetUserLocale(ctx context.Context, id int64, locale string) erro
 	})
 }
 
+// guardLastAdmin returns ErrLastAdmin when id is the only enabled admin. It
+// must run inside the same write transaction as the change it protects.
+func guardLastAdmin(ctx context.Context, tx *sql.Tx, id int64, role string, disabled bool) error {
+	if role != "admin" || disabled {
+		return nil
+	}
+	var others int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM users WHERE role = 'admin' AND disabled = 0 AND id <> ?`, id).Scan(&others); err != nil {
+		return err
+	}
+	if others == 0 {
+		return ErrLastAdmin
+	}
+	return nil
+}
+
 // UpdateUserAdmin changes role and/or disabled; nil leaves a field untouched.
+// Demoting or disabling the only enabled admin returns ErrLastAdmin.
 func (s *Store) UpdateUserAdmin(ctx context.Context, id int64, role *string, disabled *bool) error {
 	return s.Write(ctx, func(tx *sql.Tx) error {
+		var curRole string
+		var curDisabled bool
+		err := tx.QueryRowContext(ctx, `SELECT role, disabled FROM users WHERE id = ?`, id).Scan(&curRole, &curDisabled)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		newRole, newDisabled := curRole, curDisabled
+		if role != nil {
+			newRole = *role
+		}
+		if disabled != nil {
+			newDisabled = *disabled
+		}
+		if newRole != "admin" || newDisabled {
+			if err := guardLastAdmin(ctx, tx, id, curRole, curDisabled); err != nil {
+				return err
+			}
+		}
 		return affectedOrNotFound(tx.ExecContext(ctx,
-			`UPDATE users SET role = COALESCE(?, role), disabled = COALESCE(?, disabled) WHERE id = ?`,
-			role, disabled, id))
+			`UPDATE users SET role = ?, disabled = ? WHERE id = ?`, newRole, newDisabled, id))
 	})
 }
 
-// DeleteUser removes the user; sessions and API tokens go with it (ON DELETE CASCADE).
+// DeleteUser removes the user; sessions and API tokens go with it (ON DELETE
+// CASCADE). Deleting the only enabled admin returns ErrLastAdmin.
 func (s *Store) DeleteUser(ctx context.Context, id int64) error {
 	return s.Write(ctx, func(tx *sql.Tx) error {
+		var role string
+		var disabled bool
+		err := tx.QueryRowContext(ctx, `SELECT role, disabled FROM users WHERE id = ?`, id).Scan(&role, &disabled)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if err := guardLastAdmin(ctx, tx, id, role, disabled); err != nil {
+			return err
+		}
 		return affectedOrNotFound(tx.ExecContext(ctx, `DELETE FROM users WHERE id = ?`, id))
 	})
 }
