@@ -306,6 +306,11 @@ func (f *Fleet) Stats() Stats {
 func (f *Fleet) Report(ctx context.Context, collectedAt time.Time) error {
 	ms := collectedAt.UnixMilli()
 	for _, a := range f.agents {
+		// The websocket write may still succeed on a cancelled context when
+		// it wins the race for the write lock, so check explicitly.
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		samples := a.nextSamples(f.o)
 		err := a.send(ctx, &ovpv1.AgentMessage{Body: &ovpv1.AgentMessage_Report{Report: &ovpv1.Report{
 			CollectedAtMs: ms, Samples: samples,
