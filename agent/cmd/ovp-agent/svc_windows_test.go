@@ -1,0 +1,377 @@
+//go:build windows
+
+package main
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/svc"
+
+	"github.com/tsix2019/omniviewplus/agent/config"
+)
+
+type execResult struct {
+	specific bool
+	code     uint32
+}
+
+func startHandler(t *testing.T, fn func(ctx context.Context) int) (chan<- svc.ChangeRequest, <-chan svc.Status, <-chan execResult) {
+	t.Helper()
+	requests := make(chan svc.ChangeRequest)
+	statuses := make(chan svc.Status, 16)
+	done := make(chan execResult, 1)
+	go func() {
+		specific, code := (&serviceHandler{run: fn}).Execute(nil, requests, statuses)
+		done <- execResult{specific, code}
+	}()
+	return requests, statuses, done
+}
+
+func next[T any](t *testing.T, ch <-chan T, what string) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(5 * time.Second):
+		t.Fatalf("timed out waiting for %s", what)
+	}
+	var zero T
+	return zero
+}
+
+func TestServiceHandlerStopsOnRequest(t *testing.T) {
+	stopped := make(chan struct{})
+	requests, statuses, done := startHandler(t, func(ctx context.Context) int {
+		<-ctx.Done()
+		close(stopped)
+		return 0
+	})
+	if s := next(t, statuses, "StartPending"); s.State != svc.StartPending {
+		t.Errorf("first status = %v", s.State)
+	}
+	running := next(t, statuses, "Running")
+	if running.State != svc.Running || running.Accepts&svc.AcceptStop == 0 || running.Accepts&svc.AcceptShutdown == 0 {
+		t.Errorf("second status = %+v, want Running accepting stop and shutdown", running)
+	}
+
+	requests <- svc.ChangeRequest{Cmd: svc.Interrogate, CurrentStatus: running}
+	if s := next(t, statuses, "the interrogate reply"); s.State != svc.Running {
+		t.Errorf("interrogate reply = %v", s.State)
+	}
+
+	requests <- svc.ChangeRequest{Cmd: svc.Stop}
+	if s := next(t, statuses, "StopPending"); s.State != svc.StopPending {
+		t.Errorf("status after stop = %v", s.State)
+	}
+	next(t, stopped, "the agent to stop")
+	if r := next(t, done, "Execute to return"); r.specific || r.code != 0 {
+		t.Errorf("Execute returned %+v, want a clean stop", r)
+	}
+}
+
+func TestServiceHandlerReportsFailure(t *testing.T) {
+	_, statuses, done := startHandler(t, func(context.Context) int { return 2 })
+	next(t, statuses, "StartPending")
+	next(t, statuses, "Running")
+	if r := next(t, done, "Execute to return"); !r.specific || r.code != 2 {
+		t.Errorf("Execute returned %+v, want service-specific exit code 2", r)
+	}
+}
+
+func TestWindowsBinaryPath(t *testing.T) {
+	if got := windowsBinaryPath(`D:\Program Files`); got != `D:\Program Files\OmniViewPlus\agent\ovp-agent.exe` {
+		t.Errorf("windowsBinaryPath = %q", got)
+	}
+	if got := windowsBinaryPath(""); got != `C:\Program Files\OmniViewPlus\agent\ovp-agent.exe` {
+		t.Errorf("fallback = %q", got)
+	}
+}
+
+func TestPlaceBinary(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "download.exe")
+	dst := filepath.Join(dir, "OmniViewPlus", "agent", "ovp-agent.exe")
+	if err := os.WriteFile(src, []byte("agent binary"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := placeBinary(src, dst); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(dst); err != nil || string(b) != "agent binary" {
+		t.Errorf("installed binary = %q, %v", b, err)
+	}
+	// Installing from the installed location (any letter case) is a no-op.
+	if err := placeBinary(strings.ToUpper(dst), dst); err != nil {
+		t.Errorf("placing a file onto itself: %v", err)
+	}
+	if b, _ := os.ReadFile(dst); string(b) != "agent binary" {
+		t.Errorf("binary after the no-op = %q", b)
+	}
+}
+
+func TestRunAsServiceIsNotHandledInteractively(t *testing.T) {
+	handled, _ := runAsService(func(context.Context) int {
+		t.Error("the function must not run outside a service session")
+		return 0
+	})
+	if handled {
+		t.Error("a test process is not a Windows service")
+	}
+}
+
+// ---------- installation helpers ----------
+
+// The service account may modify the program directory, so an administrator
+// running the binary from there is warned, like root on Unix.
+func TestWindowsPreflight(t *testing.T) {
+	binDir := `C:\Program Files\OmniViewPlus\agent`
+	if _, err := windowsPreflight(`C:\Temp\ovp-agent.exe`, binDir, false); err == nil || !strings.Contains(err.Error(), "elevated") {
+		t.Errorf("not elevated: err = %v, want a hint to use an elevated prompt", err)
+	}
+	if w, err := windowsPreflight(`C:\Temp\ovp-agent.exe`, binDir, true); w != "" || err != nil {
+		t.Errorf("fresh download: %q, %v; want no warning", w, err)
+	}
+	w, err := windowsPreflight(`c:\program files\omniviewplus\AGENT\ovp-agent.exe`, binDir, true)
+	if err != nil || !strings.Contains(w, "LocalService") {
+		t.Errorf("installed binary: %q, %v; want a warning", w, err)
+	}
+}
+
+func TestCheckWindowsPaths(t *testing.T) {
+	const binDir = `C:\Program Files\OmniViewPlus\agent`
+	ok := []struct{ cfg, state string }{
+		{`C:\ProgramData\OmniViewPlus\agent\config.yaml`, `C:\ProgramData\OmniViewPlus\agent`},
+		{`D:\ovp\config.yaml`, `D:\ovp\state`},
+	}
+	for _, c := range ok {
+		if err := checkWindowsPaths(c.cfg, c.state, binDir, `C:\Windows`); err != nil {
+			t.Errorf("%s, %s: %v", c.cfg, c.state, err)
+		}
+	}
+	bad := []struct{ cfg, state, want string }{
+		{`config.yaml`, `C:\ProgramData\OmniViewPlus\agent`, "absolute"},
+		{`C:\ovp\config.yaml`, `C:\ovp\..\state`, "absolute"},
+		{`C:\ovp\config.yaml`, `C:\`, "own"},
+		{`C:\ovp\config.yaml`, `C:\Windows\System32`, "own"},
+		{`C:\ovp\config.yaml`, `c:\windows`, "own"},
+		{`C:\ovp\config.yaml`, binDir, "separate"},
+		{`C:\ovp\config.yaml`, `C:\Program Files\OmniViewPlus`, "separate"},
+		{binDir + `\config.yaml`, `C:\ovp`, "separate"},
+	}
+	for _, c := range bad {
+		err := checkWindowsPaths(c.cfg, c.state, binDir, `C:\Windows`)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s, %s: err = %v, want one mentioning %q", c.cfg, c.state, err, c.want)
+		}
+	}
+}
+
+// Install makes the state directory private to the service; a directory that
+// holds anything but the agent's own files is someone else's.
+func TestCheckDedicated(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.yaml")
+	if err := checkDedicated(filepath.Join(dir, "missing"), cfgPath); err != nil {
+		t.Errorf("missing directory: %v", err)
+	}
+	for _, name := range []string{"state.json", "machine-id", "state.json.123.tmp", "config.yaml"} {
+		if err := os.WriteFile(filepath.Join(dir, name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := checkDedicated(dir, cfgPath); err != nil {
+		t.Errorf("agent files only: %v", err)
+	}
+	if err := checkDedicated(dir, filepath.Join(t.TempDir(), "config.yaml")); err == nil {
+		t.Error("a config.yaml that is not the configuration file was accepted")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "notes.txt"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkDedicated(dir, cfgPath); err == nil || !strings.Contains(err.Error(), "notes.txt") {
+		t.Errorf("foreign file: err = %v", err)
+	}
+}
+
+func TestTrustedOwner(t *testing.T) {
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{"S-1-5-18", "S-1-5-32-544", "S-1-5-19", "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"} {
+		if !trustedOwner(mustSID(t, s)) {
+			t.Errorf("%s is not trusted", s)
+		}
+	}
+	if !trustedOwner(user.User.Sid) {
+		t.Error("the user running install is not trusted")
+	}
+	for _, s := range []string{"S-1-5-32-545", "S-1-1-0", "S-1-5-11", "S-1-5-21-1-2-3-1001"} {
+		if trustedOwner(mustSID(t, s)) {
+			t.Errorf("%s is trusted", s)
+		}
+	}
+}
+
+// A directory that an ordinary user created first (anyone may create folders
+// in %ProgramData%) is refused, wherever it is on the path.
+func TestCheckOwners(t *testing.T) {
+	users := mustSID(t, "S-1-5-32-545")
+	system := mustSID(t, "S-1-5-18")
+	var asked []string
+	owner := func(p string) (*windows.SID, error) {
+		asked = append(asked, p)
+		switch p {
+		case `C:\ProgramData\OmniViewPlus\agent`:
+			return nil, windows.ERROR_FILE_NOT_FOUND
+		case `C:\ProgramData\OmniViewPlus`:
+			return users, nil
+		}
+		return system, nil
+	}
+	err := checkOwners(`C:\ProgramData\OmniViewPlus\agent`, owner)
+	if err == nil || !strings.Contains(err.Error(), `C:\ProgramData\OmniViewPlus`) {
+		t.Errorf("err = %v, want the squatted directory named", err)
+	}
+	asked = nil
+	if err := checkOwners(`C:\ProgramData\Other\agent`, owner); err != nil {
+		t.Errorf("trusted owners: %v", err)
+	}
+	if want := []string{`C:\ProgramData\Other\agent`, `C:\ProgramData\Other`, `C:\ProgramData`}; strings.Join(asked, "|") != strings.Join(want, "|") {
+		t.Errorf("checked %q, want %q (the volume root is not checked)", asked, want)
+	}
+	if err := checkOwners(t.TempDir(), ownerOf); err != nil {
+		t.Errorf("the test's own temporary directory: %v", err)
+	}
+}
+
+func TestSecureStateDir(t *testing.T) {
+	base := t.TempDir()
+	for _, dir := range []string{filepath.Join(base, "new", "agent"), base} { // created, and existing
+		if err := secureStateDir(dir); err != nil {
+			t.Fatalf("%s: %v", dir, err)
+		}
+		aces, protected := dacl(t, dir)
+		if !protected {
+			t.Errorf("%s: DACL is not protected", dir)
+		}
+		want := map[string]uint32{"S-1-5-18": fileAllAccess, "S-1-5-32-544": fileAllAccess,
+			"S-1-5-19": fileAllAccess, "S-1-3-4": fileAllAccess}
+		if !sameACEs(aces, want) {
+			t.Errorf("%s: ACEs = %v, want %v", dir, aces, want)
+		}
+	}
+	file := filepath.Join(base, "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := secureStateDir(file); err == nil {
+		t.Error("a regular file was accepted as the state directory")
+	}
+}
+
+// The configuration holds tokens: only SYSTEM, Administrators and the
+// installing administrator may read it, the service account only reads it.
+// An existing file is replaced, not rewritten in place: a planted hard link
+// keeps its old content.
+func TestWriteConfig(t *testing.T) {
+	base := t.TempDir()
+	stateDir := filepath.Join(base, "state")
+	if err := secureStateDir(stateDir); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{filepath.Join(base, "conf"), stateDir} {
+		path := filepath.Join(dir, "config.yaml")
+		planted := filepath.Join(base, filepath.Base(dir)+"-planted")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(planted, []byte("old"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Link(planted, path); err != nil {
+			t.Fatal(err)
+		}
+		cfg := &config.Config{Path: path, Hub: "https://mon.example.com", EnrollToken: "ovp_enr_secret"}
+		if err := writeConfig(cfg); err != nil {
+			t.Fatalf("%s: %v", dir, err)
+		}
+		if b, err := os.ReadFile(path); err != nil || !strings.Contains(string(b), "ovp_enr_secret") {
+			t.Errorf("%s: config file = %q, %v", dir, b, err)
+		}
+		if b, err := os.ReadFile(planted); err != nil || string(b) != "old" {
+			t.Errorf("%s: the hard-linked file now holds %q, %v", dir, b, err)
+		}
+		aces, protected := dacl(t, path)
+		if !protected {
+			t.Errorf("%s: config DACL is not protected", dir)
+		}
+		want := map[string]uint32{"S-1-5-18": fileAllAccess, "S-1-5-32-544": fileAllAccess,
+			"S-1-5-19": windows.FILE_GENERIC_READ, "S-1-3-4": fileAllAccess}
+		if !sameACEs(aces, want) {
+			t.Errorf("%s: config ACEs = %v, want %v", dir, aces, want)
+		}
+	}
+}
+
+func mustSID(t *testing.T, s string) *windows.SID {
+	t.Helper()
+	sid, err := windows.StringToSid(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sid
+}
+
+// fileAllAccess is FILE_ALL_ACCESS, the mask of the SDDL right FA.
+const fileAllAccess = windows.STANDARD_RIGHTS_REQUIRED | windows.SYNCHRONIZE | 0x1ff
+
+// dacl returns the access mask of every allow ACE in the DACL of path by
+// trustee SID, and whether the DACL is protected from inheritance.
+func dacl(t *testing.T, path string) (map[string]uint32, bool) {
+	t.Helper()
+	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctrl, _, err := sd.Control()
+	if err != nil {
+		t.Fatal(err)
+	}
+	acl, _, err := sd.DACL()
+	if err != nil || acl == nil {
+		t.Fatalf("DACL: %v, %v", acl, err)
+	}
+	aces := map[string]uint32{}
+	for i := uint32(0); i < uint32(acl.AceCount); i++ {
+		var ace *windows.ACCESS_ALLOWED_ACE
+		if err := windows.GetAce(acl, i, &ace); err != nil {
+			t.Fatal(err)
+		}
+		if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE {
+			t.Fatalf("%s: ACE %d has type %d", path, i, ace.Header.AceType)
+		}
+		sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
+		aces[sid.String()] |= uint32(ace.Mask)
+	}
+	return aces, ctrl&windows.SE_DACL_PROTECTED != 0
+}
+
+func sameACEs(got, want map[string]uint32) bool {
+	if len(got) != len(want) {
+		return false
+	}
+	for k, v := range want {
+		if got[k] != v {
+			return false
+		}
+	}
+	return true
+}

@@ -48,6 +48,12 @@ func runAgent(args []string) int {
 		fmt.Fprintln(stderr, "ovp-agent:", err)
 		return 2
 	}
+	// Started by the Windows service control manager: let it drive the lifetime.
+	if handled, code := runAsService(func(ctx context.Context) int {
+		return serve(ctx, cfg, clock.Real(), os.Exit)
+	}); handled {
+		return code
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go func() {

@@ -1,0 +1,436 @@
+//go:build windows
+
+package main
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/svc"
+	"golang.org/x/sys/windows/svc/mgr"
+
+	"github.com/tsix2019/omniviewplus/agent/config"
+	"github.com/tsix2019/omniviewplus/internal/clock"
+	"github.com/tsix2019/omniviewplus/proto/meta"
+)
+
+const (
+	binaryName     = "ovp-agent.exe"
+	serviceAccount = `NT AUTHORITY\LocalService`
+	restartDelay   = 5 * time.Second
+	failureReset   = 24 * 60 * 60 // seconds without a failure before the failure count resets
+	stopTimeout    = 30 * time.Second
+	stopPoll       = 300 * time.Millisecond
+
+	// Well-known SID, used so that icacls works on every display language.
+	sidLocalService = "*S-1-5-19"
+
+	// stateDirSDDL is the protected DACL agent/state gives the state
+	// directory: full control for SYSTEM, Administrators, LocalService and the
+	// owner, inherited by everything created inside. LocalService needs full
+	// control because the agent reapplies this DACL whenever it saves state.
+	stateDirSDDL = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;LS)(A;OICI;FA;;;OW)"
+	// configSDDL protects the configuration file, which holds tokens: full
+	// control for SYSTEM, Administrators and the owner (the administrator who
+	// ran install), read-only for the service account, nothing for anyone else.
+	configSDDL = "D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FR;;;LS)(A;;FA;;;OW)"
+
+	// trustedInstallerSID is NT SERVICE\TrustedInstaller, owner of system folders.
+	trustedInstallerSID = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"
+)
+
+func init() {
+	installService = installWindowsService
+	uninstallService = uninstallWindowsService
+	checkPrivileges = func(exe string) (string, error) {
+		return windowsPreflight(exe, filepath.Dir(windowsBinaryPath(os.Getenv("ProgramFiles"))),
+			windows.GetCurrentProcessToken().IsElevated())
+	}
+}
+
+// windowsBinaryPath is the install location of spec section 7.7:
+// %ProgramFiles%\OmniViewPlus\agent\ovp-agent.exe.
+func windowsBinaryPath(programFiles string) string {
+	if programFiles == "" {
+		programFiles = `C:\Program Files`
+	}
+	return filepath.Join(programFiles, meta.Name, "agent", binaryName)
+}
+
+// windowsPreflight runs before install and uninstall. Both need an elevated
+// prompt. The service account may modify the program directory (for the
+// self-upgrade), so an administrator running the binary from there is warned
+// that a compromised service could have replaced it, as root is on Unix.
+func windowsPreflight(exe, binDir string, elevated bool) (warning string, err error) {
+	if !elevated {
+		return "", errors.New("managing the service needs administrator rights; run the command again from an elevated prompt")
+	}
+	if within(filepath.Clean(exe), binDir) {
+		return fmt.Sprintf("warning: running %s as administrator although the LocalService account may modify %s; "+
+			"prefer a freshly downloaded copy, e.g. through install.ps1", exe, binDir), nil
+	}
+	return "", nil
+}
+
+// within reports whether p is dir or lies below it, ignoring letter case.
+func within(p, dir string) bool {
+	return strings.EqualFold(p, dir) || len(p) > len(dir) && strings.EqualFold(p[:len(dir)+1], dir+`\`)
+}
+
+// checkWindowsPaths refuses configuration and state paths that install must
+// not secure: install makes the state directory private to the service, so
+// it may not be a volume root or a system directory, and neither path may
+// lie in the program directory, which the service account may modify.
+func checkWindowsPaths(cfgPath, stateDir, binDir, systemRoot string) error {
+	for _, p := range []struct{ what, path string }{{"configuration file", cfgPath}, {"state directory", stateDir}} {
+		if !filepath.IsAbs(p.path) || filepath.Clean(p.path) != p.path {
+			return fmt.Errorf("the %s path %q must be absolute and clean", p.what, p.path)
+		}
+	}
+	if filepath.Dir(stateDir) == stateDir || systemRoot != "" && within(stateDir, systemRoot) {
+		return fmt.Errorf("the state directory %s is a system directory; use a directory of its own such as %s", stateDir, config.DefaultStateDir())
+	}
+	if within(stateDir, binDir) || within(binDir, stateDir) || within(cfgPath, binDir) {
+		return fmt.Errorf("the configuration file %s and the state directory %s must be separate from %s", cfgPath, stateDir, binDir)
+	}
+	return nil
+}
+
+// checkDedicated refuses an existing state directory that holds anything but
+// the agent's own files: install makes the directory private to the service.
+func checkDedicated(stateDir, cfgPath string) error {
+	entries, err := os.ReadDir(stateDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		name := e.Name()
+		own := name == "state.json" || name == "machine-id" ||
+			(strings.HasPrefix(name, "state.json.") || strings.HasPrefix(name, "machine-id.")) && strings.HasSuffix(name, ".tmp") ||
+			strings.EqualFold(filepath.Join(stateDir, name), cfgPath)
+		if !own {
+			return fmt.Errorf("the state directory %s contains %s, which is not the agent's; use a directory of its own such as %s",
+				stateDir, name, config.DefaultStateDir())
+		}
+	}
+	return nil
+}
+
+// ownerOf returns the owner of a file or directory.
+func ownerOf(path string) (*windows.SID, error) {
+	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+	if err != nil {
+		return nil, err
+	}
+	owner, _, err := sd.Owner()
+	return owner, err
+}
+
+// trustedOwner reports whether sid is SYSTEM, Administrators,
+// TrustedInstaller, LocalService or the user running this process.
+func trustedOwner(sid *windows.SID) bool {
+	switch sid.String() {
+	case "S-1-5-18", "S-1-5-32-544", "S-1-5-19", trustedInstallerSID:
+		return true
+	}
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	return err == nil && sid.Equals(user.User.Sid)
+}
+
+// checkOwners refuses path when it, or a directory above it, belongs to any
+// other account: its owner can change its DACL, and through it read or swap
+// what install writes there. Any user may create folders in %ProgramData%,
+// for instance, so OmniViewPlus\agent could exist before install runs.
+// Missing components and the volume root are skipped.
+func checkOwners(path string, owner func(string) (*windows.SID, error)) error {
+	root := filepath.VolumeName(path) + `\`
+	for p := path; p != root && p != filepath.Dir(p); p = filepath.Dir(p) {
+		sid, err := owner(p)
+		if errors.Is(err, windows.ERROR_FILE_NOT_FOUND) || errors.Is(err, windows.ERROR_PATH_NOT_FOUND) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("read the owner of %s: %w", p, err)
+		}
+		if !trustedOwner(sid) {
+			return fmt.Errorf("%s belongs to %s, not to an administrator; remove it and run install again", p, accountName(sid))
+		}
+	}
+	return nil
+}
+
+func accountName(sid *windows.SID) string {
+	account, domain, _, err := sid.LookupAccount("")
+	if err != nil {
+		return sid.String()
+	}
+	return domain + `\` + account
+}
+
+func securityAttributes(sddl string) (*windows.SecurityAttributes, error) {
+	sd, err := windows.SecurityDescriptorFromString(sddl)
+	if err != nil {
+		return nil, err
+	}
+	return &windows.SecurityAttributes{Length: uint32(unsafe.Sizeof(windows.SecurityAttributes{})), SecurityDescriptor: sd}, nil
+}
+
+// secureStateDir gives the state directory the protected DACL of agent/state
+// (see stateDirSDDL), so that the service can write it and ordinary users
+// cannot read it. A missing directory is created with that DACL in place; the
+// owners are checked before an existing directory gets it.
+func secureStateDir(dir string) error {
+	sa, err := securityAttributes(stateDirSDDL)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
+		return err
+	}
+	p, err := windows.UTF16PtrFromString(dir)
+	if err != nil {
+		return err
+	}
+	if err := windows.CreateDirectory(p, sa); err != nil && !errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
+		return err
+	}
+	if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() {
+		return fmt.Errorf("the state directory %s is not a directory", dir)
+	}
+	if err := checkOwners(dir, ownerOf); err != nil {
+		return err
+	}
+	acl, _, err := sa.SecurityDescriptor.DACL()
+	if err != nil {
+		return err
+	}
+	return windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT,
+		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil)
+}
+
+// writeConfig saves the configuration with the DACL of configSDDL. An
+// existing file is deleted and the new one is created with that DACL in
+// place, so no other account can hold it open when the tokens are written.
+func writeConfig(cfg *config.Config) error {
+	dir := filepath.Dir(cfg.Path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	if err := checkOwners(dir, ownerOf); err != nil {
+		return err
+	}
+	if err := os.Remove(cfg.Path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("replace the configuration file: %w", err)
+	}
+	sa, err := securityAttributes(configSDDL)
+	if err != nil {
+		return err
+	}
+	p, err := windows.UTF16PtrFromString(cfg.Path)
+	if err != nil {
+		return err
+	}
+	h, err := windows.CreateFile(p, windows.GENERIC_WRITE, 0, sa, windows.CREATE_NEW, windows.FILE_ATTRIBUTE_NORMAL, 0)
+	if err != nil {
+		return fmt.Errorf("create the configuration file %s: %w", cfg.Path, err)
+	}
+	windows.CloseHandle(h)
+	return cfg.Save(cfg.Path)
+}
+
+// placeBinary copies the running executable to dst unless it already is dst.
+// The service must be stopped: Windows does not replace a running program.
+// The temporary file gets a fresh name and is created exclusively, because
+// the service account may modify the directory.
+func placeBinary(exe, dst string) error {
+	if strings.EqualFold(filepath.Clean(exe), filepath.Clean(dst)) {
+		return nil
+	}
+	if a, err := os.Stat(exe); err == nil {
+		if b, err := os.Stat(dst); err == nil && os.SameFile(a, b) {
+			return nil
+		}
+	}
+	data, err := os.ReadFile(exe)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(dst), filepath.Base(dst)+".*.new")
+	if err != nil {
+		return err
+	}
+	_, werr := tmp.Write(data)
+	if err := errors.Join(werr, tmp.Sync(), tmp.Close()); err != nil {
+		os.Remove(tmp.Name())
+		return err
+	}
+	if err := os.Rename(tmp.Name(), dst); err != nil {
+		os.Remove(tmp.Name())
+		return err
+	}
+	return nil
+}
+
+func installWindowsService(cfg *config.Config, exe string) (string, error) {
+	bin := windowsBinaryPath(os.Getenv("ProgramFiles"))
+	if err := checkWindowsPaths(cfg.Path, cfg.StateDir, filepath.Dir(bin), os.Getenv("SystemRoot")); err != nil {
+		return "", err
+	}
+	if err := checkDedicated(cfg.StateDir, cfg.Path); err != nil {
+		return "", err
+	}
+
+	m, err := mgr.Connect()
+	if err != nil {
+		return "", fmt.Errorf("connect to the service manager (run from an elevated prompt): %w", err)
+	}
+	defer m.Disconnect()
+
+	// An existing service is stopped first so that its binary can be replaced.
+	s, openErr := m.OpenService(serviceName)
+	if openErr == nil {
+		defer s.Close()
+		if err := stopService(s, clock.Real()); err != nil {
+			return "", err
+		}
+	}
+
+	// Binary: a directory the service account may modify, so that the
+	// self-upgrade can rename files next to the executable.
+	if err := placeBinary(exe, bin); err != nil {
+		return "", fmt.Errorf("install the binary to %s: %w", bin, err)
+	}
+	if err := icacls(filepath.Dir(bin), "/grant:r", sidLocalService+":(OI)(CI)M"); err != nil {
+		return "", err
+	}
+
+	// The service account must write the state directory and read the
+	// configuration; nobody else may read either (they hold tokens).
+	if err := secureStateDir(cfg.StateDir); err != nil {
+		return "", err
+	}
+	if err := writeConfig(cfg); err != nil {
+		return "", err
+	}
+
+	args := []string{"run", "--config", cfg.Path}
+	display := meta.Name + " Agent"
+	description := "Collects host metrics and reports them to the " + meta.Name + " hub."
+
+	if openErr == nil {
+		// Reinstall: point the service at the installed binary and the
+		// current configuration.
+		c, err := s.Config()
+		if err != nil {
+			return "", err
+		}
+		c.BinaryPathName = windows.ComposeCommandLine(append([]string{bin}, args...))
+		c.StartType = mgr.StartAutomatic
+		c.ServiceStartName = serviceAccount
+		c.DisplayName, c.Description = display, description
+		if err := s.UpdateConfig(c); err != nil {
+			return "", fmt.Errorf("update the service: %w", err)
+		}
+	} else {
+		s, err = m.CreateService(serviceName, bin, mgr.Config{
+			StartType:        mgr.StartAutomatic,
+			ServiceStartName: serviceAccount,
+			DisplayName:      display,
+			Description:      description,
+		}, args...)
+		if err != nil {
+			return "", fmt.Errorf("create the service: %w", err)
+		}
+		defer s.Close()
+	}
+
+	// Restart after every failure. The self-upgrade exits with code 10 and a
+	// rollback with code 11; both rely on this.
+	restart := mgr.RecoveryAction{Type: mgr.ServiceRestart, Delay: restartDelay}
+	if err := s.SetRecoveryActions([]mgr.RecoveryAction{restart, restart, restart}, failureReset); err != nil {
+		return "", fmt.Errorf("set the recovery actions: %w", err)
+	}
+	if err := s.SetRecoveryActionsOnNonCrashFailures(true); err != nil {
+		return "", fmt.Errorf("set the recovery actions: %w", err)
+	}
+	if err := s.Start(); err != nil {
+		return "", fmt.Errorf("start the service: %w", err)
+	}
+	return fmt.Sprintf("ovp-agent is installed and started as the %s service; configuration: %s", serviceName, cfg.Path), nil
+}
+
+func uninstallWindowsService() (string, error) {
+	m, err := mgr.Connect()
+	if err != nil {
+		return "", fmt.Errorf("connect to the service manager (run from an elevated prompt): %w", err)
+	}
+	defer m.Disconnect()
+	s, err := m.OpenService(serviceName)
+	if err != nil {
+		return "", fmt.Errorf("the %s service is not installed: %w", serviceName, err)
+	}
+	defer s.Close()
+	if err := stopService(s, clock.Real()); err != nil {
+		return "", err
+	}
+	if err := s.Delete(); err != nil {
+		return "", fmt.Errorf("delete the service: %w", err)
+	}
+
+	// Remove the installed binary and upgrade leftovers. When uninstall is
+	// run from that very file Windows refuses to delete it; say so.
+	bin := windowsBinaryPath(os.Getenv("ProgramFiles"))
+	os.Remove(bin + ".bak")
+	os.Remove(bin + ".failed")
+	note := "the " + serviceName + " service was removed; the configuration file and the state directory were kept"
+	if err := os.Remove(bin); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return note + "; delete " + bin + " by hand (it is in use)", nil
+	}
+	// Both directories go only when empty.
+	os.Remove(filepath.Dir(bin))
+	os.Remove(filepath.Dir(filepath.Dir(bin)))
+	return note, nil
+}
+
+// stopService asks a running service to stop and waits until it has.
+func stopService(s *mgr.Service, clk clock.Clock) error {
+	st, err := s.Control(svc.Stop)
+	if err != nil {
+		// Control fails when the service is not running; Query tells.
+		if st, err = s.Query(); err != nil {
+			return fmt.Errorf("query the service: %w", err)
+		}
+	}
+	deadline := clk.Now().Add(stopTimeout)
+	for st.State != svc.Stopped {
+		if clk.Now().After(deadline) {
+			return errors.New("the running service did not stop within 30 seconds")
+		}
+		<-clk.After(stopPoll)
+		if st, err = s.Query(); err != nil {
+			return fmt.Errorf("query the service: %w", err)
+		}
+	}
+	return nil
+}
+
+func icacls(path string, args ...string) error {
+	out, err := exec.Command("icacls", append([]string{path}, args...)...).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("icacls %s: %w: %s", path, err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
