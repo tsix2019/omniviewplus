@@ -384,7 +384,7 @@ func Run(ctx context.Context, spec *ovpv1.ProbeSpec, allow Allowlist) Result
 
 ### 7.5 状态文件
 
-`<state_dir>/state.json`，权限 0600：`{"device_id": 12, "token": "ovp_dev_…", "hub": "https://…"}`。只在首次登记和令牌变更时写入。记录的 `hub` 与当前配置不同时忽略状态文件中的令牌。
+`<state_dir>/state.json`，权限 0600（原子写入并刷盘；Windows 上状态目录设为受保护的访问控制列表，只允许 SYSTEM、Administrators、LocalService 与所有者访问；状态目录须为采集端专用目录）：`{"device_id": 12, "token": "ovp_dev_…", "hub": "https://…"}`。只在首次登记和令牌变更时写入。记录的 `hub` 与当前配置不同时忽略状态文件中的令牌。
 
 ### 7.6 机器指纹
 
