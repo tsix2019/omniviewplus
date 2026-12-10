@@ -1,0 +1,267 @@
+// Package upgrade carries out hub-pushed upgrades of the agent binary and
+// confirms or rolls them back after the restart (spec section 7.8).
+package upgrade
+
+import (
+	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/tsix2019/omniviewplus/internal/clock"
+	"github.com/tsix2019/omniviewplus/internal/selfupdate"
+	"github.com/tsix2019/omniviewplus/internal/semver"
+	ovpv1 "github.com/tsix2019/omniviewplus/proto/ovp/v1"
+	"github.com/tsix2019/omniviewplus/proto/validate"
+)
+
+// ConfirmWindow is how long a freshly upgraded agent may take to be welcomed
+// by the hub before it rolls back.
+const ConfirmWindow = 60 * time.Second
+
+const (
+	installBinary   = "binary"
+	errManaged      = "managed install" // exact text required by the spec
+	maxBinaryBytes  = 64 << 20
+	downloadTimeout = 10 * time.Minute
+	maxErrorLen     = 256
+)
+
+// Options configures an Upgrader.
+type Options struct {
+	HubURL         string
+	HTTPClient     *http.Client
+	InstallType    string
+	UpdateCheck    bool
+	CurrentVersion string
+	Clock          clock.Clock
+	Log            *slog.Logger
+	Exit           func(code int)
+}
+
+// Upgrader handles Upgrade messages and the post-restart confirmation.
+type Upgrader struct {
+	o    Options
+	hub  *url.URL
+	busy atomic.Bool
+
+	// Seams for tests; New points them at internal/selfupdate.
+	executable func() (string, error)
+	replace    func(newPath, wantVersion string) error
+	pending    func() bool
+	confirm    func() error
+	rollback   func() error
+}
+
+// New returns an Upgrader for the given hub.
+func New(o Options) (*Upgrader, error) {
+	hub, err := url.Parse(o.HubURL)
+	if err != nil || hub.Host == "" || (hub.Scheme != "http" && hub.Scheme != "https") {
+		return nil, fmt.Errorf("upgrade: bad hub URL %q", o.HubURL)
+	}
+	client := http.DefaultClient
+	if o.HTTPClient != nil {
+		client = o.HTTPClient
+	}
+	// Copy the client so redirects can be pinned to the hub without mutating the caller's.
+	pinned := *client
+	pinned.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if req.URL.Scheme != hub.Scheme || !strings.EqualFold(req.URL.Host, hub.Host) {
+			return errors.New("download redirected away from the hub")
+		}
+		if len(via) >= 5 {
+			return errors.New("too many redirects")
+		}
+		return nil
+	}
+	o.HTTPClient = &pinned
+	if o.Clock == nil {
+		o.Clock = clock.Real()
+	}
+	if o.Log == nil {
+		o.Log = slog.Default()
+	}
+	if o.Exit == nil {
+		o.Exit = os.Exit
+	}
+	return &Upgrader{
+		o:          o,
+		hub:        hub,
+		executable: selfupdate.Executable,
+		replace:    selfupdate.Replace,
+		pending:    selfupdate.Pending,
+		confirm:    selfupdate.Confirm,
+		rollback:   selfupdate.Rollback,
+	}, nil
+}
+
+// Handle carries out an Upgrade message. It returns the UpgradeResult to
+// send back, or nil when the binary was replaced and Exit was called.
+func (g *Upgrader) Handle(ctx context.Context, u *ovpv1.Upgrade) *ovpv1.UpgradeResult {
+	res := &ovpv1.UpgradeResult{Version: u.GetVersion()}
+	if !g.busy.CompareAndSwap(false, true) {
+		res.Error = "another upgrade is in progress"
+		return res
+	}
+	defer g.busy.Store(false)
+
+	replaced, err := g.apply(ctx, u)
+	if err != nil {
+		g.o.Log.Warn("upgrade refused or failed", "version", u.GetVersion(), "err", err)
+		res.Error = validate.CleanString(err.Error(), maxErrorLen)
+		return res
+	}
+	if !replaced {
+		res.Ok = true
+		return res
+	}
+	g.o.Log.Info("upgraded; exiting so the service manager restarts the new binary", "version", u.GetVersion())
+	g.o.Exit(selfupdate.ExitRestart)
+	return nil
+}
+
+// apply reports whether the binary was replaced (false with a nil error
+// means the agent already runs the requested version).
+func (g *Upgrader) apply(ctx context.Context, u *ovpv1.Upgrade) (bool, error) {
+	if g.o.InstallType != installBinary || !g.o.UpdateCheck {
+		return false, errors.New(errManaged)
+	}
+	want := u.GetVersion()
+	if !semver.Valid(want) {
+		return false, fmt.Errorf("invalid target version %q", want)
+	}
+	switch semver.Compare(want, g.o.CurrentVersion) {
+	case 0:
+		return false, nil
+	case -1:
+		return false, fmt.Errorf("refusing to downgrade from %s to %s", g.o.CurrentVersion, want)
+	}
+	sum, err := hex.DecodeString(u.GetSha256())
+	if err != nil || len(sum) != sha256.Size {
+		return false, errors.New("invalid sha256 in the upgrade request")
+	}
+	size := u.GetSize()
+	if size == 0 || size > maxBinaryBytes {
+		return false, fmt.Errorf("invalid size %d in the upgrade request", size)
+	}
+	src, err := g.resolve(u.GetUrl())
+	if err != nil {
+		return false, err
+	}
+	exe, err := g.executable()
+	if err != nil {
+		return false, fmt.Errorf("locate executable: %w", err)
+	}
+
+	tmp, err := g.download(ctx, src, exe, int64(size), sum)
+	if err != nil {
+		return false, err
+	}
+	if err := g.replace(tmp, want); err != nil {
+		os.Remove(tmp)
+		return false, err
+	}
+	return true, nil
+}
+
+// resolve turns Upgrade.url into an absolute address and insists that it
+// points below /dl/ on the hub this agent is configured for.
+func (g *Upgrader) resolve(raw string) (string, error) {
+	ref, err := url.Parse(raw)
+	if err != nil || raw == "" {
+		return "", errors.New("invalid download URL")
+	}
+	u := g.hub.ResolveReference(ref)
+	if u.Scheme != g.hub.Scheme || !strings.EqualFold(u.Host, g.hub.Host) {
+		return "", errors.New("download URL is not on the hub")
+	}
+	if !strings.Contains(u.Path, "/dl/") {
+		return "", errors.New("download URL is not under /dl/")
+	}
+	return u.String(), nil
+}
+
+// download fetches src into a temporary file next to exe (so the later
+// rename stays on one filesystem) and verifies its size and SHA-256.
+func (g *Upgrader) download(ctx context.Context, src, exe string, size int64, sum []byte) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, downloadTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, src, nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := g.o.HTTPClient.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("download: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("download: the hub answered %d", resp.StatusCode)
+	}
+
+	// Keep the extension: Windows only runs files named *.exe.
+	f, err := os.CreateTemp(filepath.Dir(exe), ".ovp-agent-upgrade-*"+filepath.Ext(exe))
+	if err != nil {
+		return "", fmt.Errorf("cannot write next to the binary: %w", err)
+	}
+	tmp := f.Name()
+	ok := false
+	defer func() {
+		if !ok {
+			os.Remove(tmp)
+		}
+	}()
+
+	h := sha256.New()
+	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(resp.Body, size+1))
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return "", fmt.Errorf("download: %w", err)
+	}
+	if n != size {
+		return "", fmt.Errorf("size mismatch: expected %d bytes, got %d", size, n)
+	}
+	if subtle.ConstantTimeCompare(h.Sum(nil), sum) != 1 {
+		return "", errors.New("sha256 mismatch")
+	}
+	ok = true
+	return tmp, nil
+}
+
+// Guard completes a pending upgrade; see the package documentation of
+// ConfirmWindow. It blocks for at most ConfirmWindow.
+func (g *Upgrader) Guard(ctx context.Context, welcomed <-chan struct{}) bool {
+	if !g.pending() {
+		return false
+	}
+	g.o.Log.Info("running a freshly upgraded binary; waiting for the hub to accept it", "window", ConfirmWindow)
+	select {
+	case <-welcomed:
+		if err := g.confirm(); err != nil {
+			g.o.Log.Warn("could not remove the backup of the previous binary", "err", err)
+		}
+		return true
+	case <-g.o.Clock.After(ConfirmWindow):
+		g.o.Log.Error("the hub did not accept the new binary in time; rolling back")
+		if err := g.rollback(); err != nil {
+			g.o.Log.Error("rollback failed", "err", err)
+		}
+		g.o.Exit(selfupdate.ExitRolledBack)
+		return false
+	case <-ctx.Done():
+		return false // keep the backup; the next start waits again
+	}
+}

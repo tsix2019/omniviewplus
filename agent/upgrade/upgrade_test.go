@@ -1,0 +1,342 @@
+package upgrade
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/tsix2019/omniviewplus/internal/clock"
+	ovpv1 "github.com/tsix2019/omniviewplus/proto/ovp/v1"
+)
+
+type fixture struct {
+	t       *testing.T
+	srv     *httptest.Server
+	payload []byte
+	hits    atomic.Int32
+	dir     string
+	clk     *clock.Fake
+	g       *Upgrader
+	exits   chan int
+
+	replacedData    string // content of the file handed to Replace
+	replacedVersion string
+	replaceErr      error
+	pending         bool
+	confirmed       atomic.Int32
+	rolledBack      atomic.Int32
+}
+
+func newFixture(t *testing.T, mod func(o *Options)) *fixture {
+	f := &fixture{
+		t:       t,
+		payload: []byte("pretend this is the new ovp-agent binary"),
+		dir:     t.TempDir(),
+		clk:     clock.NewFake(time.Unix(1_800_000_000, 0)),
+		exits:   make(chan int, 4),
+	}
+	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.hits.Add(1)
+		if !strings.HasPrefix(r.URL.Path, "/dl/ovp-agent_") {
+			http.NotFound(w, r)
+			return
+		}
+		w.Write(f.payload)
+	}))
+	t.Cleanup(f.srv.Close)
+
+	o := Options{
+		HubURL:         f.srv.URL,
+		InstallType:    "binary",
+		UpdateCheck:    true,
+		CurrentVersion: "0.1.0",
+		Clock:          f.clk,
+		Log:            slog.New(slog.DiscardHandler),
+		Exit:           func(code int) { f.exits <- code },
+	}
+	if mod != nil {
+		mod(&o)
+	}
+	g, err := New(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exe := filepath.Join(f.dir, "ovp-agent")
+	g.executable = func() (string, error) { return exe, nil }
+	g.replace = func(newPath, wantVersion string) error {
+		if filepath.Dir(newPath) != f.dir {
+			t.Errorf("the download was written to %s, want the executable's directory %s", newPath, f.dir)
+		}
+		b, err := os.ReadFile(newPath)
+		if err != nil {
+			t.Errorf("Replace got an unreadable file: %v", err)
+		}
+		f.replacedData, f.replacedVersion = string(b), wantVersion
+		if f.replaceErr != nil {
+			return f.replaceErr
+		}
+		return os.Remove(newPath) // the real Replace renames the file away
+	}
+	g.pending = func() bool { return f.pending }
+	g.confirm = func() error { f.confirmed.Add(1); return nil }
+	g.rollback = func() error { f.rolledBack.Add(1); return nil }
+	f.g = g
+	return f
+}
+
+// msg builds a correct Upgrade message for the fixture's payload.
+func (f *fixture) msg(version string) *ovpv1.Upgrade {
+	sum := sha256.Sum256(f.payload)
+	return &ovpv1.Upgrade{
+		Version: version,
+		Url:     f.srv.URL + "/dl/ovp-agent_" + version + "_linux_amd64",
+		Sha256:  hex.EncodeToString(sum[:]),
+		Size:    uint64(len(f.payload)),
+	}
+}
+
+// leftovers lists what remains in the executable's directory.
+func (f *fixture) leftovers() []string {
+	f.t.Helper()
+	entries, err := os.ReadDir(f.dir)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	return names
+}
+
+func (f *fixture) wantNoExit() {
+	f.t.Helper()
+	select {
+	case code := <-f.exits:
+		f.t.Errorf("unexpected Exit(%d)", code)
+	default:
+	}
+}
+
+func (f *fixture) wantFailure(u *ovpv1.Upgrade, fragment string) {
+	f.t.Helper()
+	res := f.g.Handle(context.Background(), u)
+	if res == nil || res.Ok || !strings.Contains(res.Error, fragment) || res.Version != u.Version {
+		f.t.Errorf("Handle = %v, want a failure for version %s mentioning %q", res, u.Version, fragment)
+	}
+	f.wantNoExit()
+	if left := f.leftovers(); len(left) != 0 {
+		f.t.Errorf("temporary files left behind: %v", left)
+	}
+}
+
+func TestHandleDownloadsVerifiesAndRestarts(t *testing.T) {
+	f := newFixture(t, nil)
+	if res := f.g.Handle(context.Background(), f.msg("0.2.0")); res != nil {
+		t.Fatalf("Handle = %v, want nil (the restarted process reports the result)", res)
+	}
+	if f.replacedData != string(f.payload) || f.replacedVersion != "0.2.0" {
+		t.Errorf("Replace got %q for version %q", f.replacedData, f.replacedVersion)
+	}
+	select {
+	case code := <-f.exits:
+		if code != 10 {
+			t.Errorf("Exit(%d), want 10", code)
+		}
+	default:
+		t.Error("Exit was not called")
+	}
+}
+
+func TestHandleAcceptsHubRelativeURL(t *testing.T) {
+	f := newFixture(t, nil)
+	u := f.msg("0.2.0")
+	u.Url = "/dl/ovp-agent_0.2.0_linux_amd64"
+	if res := f.g.Handle(context.Background(), u); res != nil {
+		t.Fatalf("Handle = %v, want success", res)
+	}
+	if f.replacedData != string(f.payload) {
+		t.Error("the relative URL was not resolved against the hub address")
+	}
+}
+
+func TestHandleRefusesManagedInstalls(t *testing.T) {
+	for name, mod := range map[string]func(o *Options){
+		"docker":           func(o *Options) { o.InstallType = "docker" },
+		"package":          func(o *Options) { o.InstallType = "package" },
+		"update_check off": func(o *Options) { o.UpdateCheck = false },
+	} {
+		f := newFixture(t, mod)
+		res := f.g.Handle(context.Background(), f.msg("0.2.0"))
+		if res == nil || res.Ok || res.Error != "managed install" || res.Version != "0.2.0" {
+			t.Errorf("%s: Handle = %v, want error \"managed install\"", name, res)
+		}
+		if f.hits.Load() != 0 {
+			t.Errorf("%s: nothing may be downloaded", name)
+		}
+		f.wantNoExit()
+	}
+}
+
+func TestHandleSameVersionIsANoOp(t *testing.T) {
+	f := newFixture(t, nil)
+	res := f.g.Handle(context.Background(), f.msg("v0.1.0"))
+	if res == nil || !res.Ok || res.Error != "" {
+		t.Errorf("Handle = %v, want ok", res)
+	}
+	if f.hits.Load() != 0 {
+		t.Error("nothing may be downloaded when already on the target version")
+	}
+	f.wantNoExit()
+}
+
+func TestHandleRejectsBadRequests(t *testing.T) {
+	f := newFixture(t, nil)
+
+	older := f.msg("0.0.9")
+	f.wantFailure(older, "downgrade")
+
+	invalid := f.msg("latest")
+	f.wantFailure(invalid, "version")
+
+	foreign := f.msg("0.2.0")
+	foreign.Url = "https://evil.example.com/dl/ovp-agent_0.2.0_linux_amd64"
+	f.wantFailure(foreign, "not on the hub")
+
+	elsewhere := f.msg("0.2.0")
+	elsewhere.Url = f.srv.URL + "/api/v1/devices"
+	f.wantFailure(elsewhere, "/dl/")
+
+	badSum := f.msg("0.2.0")
+	badSum.Sha256 = "abc"
+	f.wantFailure(badSum, "sha256")
+
+	empty := f.msg("0.2.0")
+	empty.Size = 0
+	f.wantFailure(empty, "size")
+
+	huge := f.msg("0.2.0")
+	huge.Size = 65 << 20
+	f.wantFailure(huge, "size")
+
+	if f.hits.Load() != 0 {
+		t.Errorf("%d requests were made for requests that must be rejected up front", f.hits.Load())
+	}
+}
+
+func TestHandleVerifiesTheDownload(t *testing.T) {
+	f := newFixture(t, nil)
+
+	wrongSum := f.msg("0.2.0")
+	wrongSum.Sha256 = strings.Repeat("00", 32)
+	f.wantFailure(wrongSum, "sha256 mismatch")
+
+	short := f.msg("0.2.0")
+	short.Size = uint64(len(f.payload)) + 5
+	f.wantFailure(short, "size mismatch")
+
+	long := f.msg("0.2.0")
+	long.Size = uint64(len(f.payload)) - 5
+	f.wantFailure(long, "size mismatch")
+
+	missing := f.msg("0.2.0")
+	missing.Url = f.srv.URL + "/dl/nothing-here"
+	f.wantFailure(missing, "404")
+
+	if f.replacedVersion != "" {
+		t.Error("Replace must not be called for a download that failed verification")
+	}
+}
+
+func TestHandleReportsReplaceFailure(t *testing.T) {
+	f := newFixture(t, nil)
+	f.replaceErr = errors.New("the new binary does not run")
+	f.wantFailure(f.msg("0.2.0"), "does not run")
+}
+
+func TestGuardWithoutPendingUpgrade(t *testing.T) {
+	f := newFixture(t, nil)
+	if f.g.Guard(context.Background(), make(chan struct{})) {
+		t.Error("Guard must return false when no upgrade is pending")
+	}
+	if f.confirmed.Load() != 0 || f.rolledBack.Load() != 0 {
+		t.Error("Guard must not touch anything when no upgrade is pending")
+	}
+}
+
+func TestGuardConfirmsAfterWelcome(t *testing.T) {
+	f := newFixture(t, nil)
+	f.pending = true
+	welcomed := make(chan struct{})
+	close(welcomed)
+	if !f.g.Guard(context.Background(), welcomed) {
+		t.Fatal("Guard must return true once the hub has welcomed the new binary")
+	}
+	if f.confirmed.Load() != 1 || f.rolledBack.Load() != 0 {
+		t.Errorf("confirmed=%d rolledBack=%d, want 1 and 0", f.confirmed.Load(), f.rolledBack.Load())
+	}
+	f.wantNoExit()
+}
+
+func TestGuardRollsBackAfterSixtySeconds(t *testing.T) {
+	f := newFixture(t, nil)
+	f.pending = true
+	result := make(chan bool, 1)
+	go func() { result <- f.g.Guard(context.Background(), make(chan struct{})) }()
+
+	f.clk.BlockUntil(1) // Guard is waiting on its timer
+	f.clk.Advance(59 * time.Second)
+	select {
+	case <-result:
+		t.Fatal("Guard gave up before the 60s window ended")
+	default:
+	}
+	f.clk.Advance(time.Second)
+
+	select {
+	case ok := <-result:
+		if ok {
+			t.Error("Guard must return false after a rollback")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Guard did not return")
+	}
+	if f.rolledBack.Load() != 1 || f.confirmed.Load() != 0 {
+		t.Errorf("rolledBack=%d confirmed=%d, want 1 and 0", f.rolledBack.Load(), f.confirmed.Load())
+	}
+	if code := <-f.exits; code != 11 {
+		t.Errorf("Exit(%d), want 11", code)
+	}
+}
+
+func TestGuardLeavesBackupWhenStopped(t *testing.T) {
+	f := newFixture(t, nil)
+	f.pending = true
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if f.g.Guard(ctx, make(chan struct{})) {
+		t.Error("Guard must return false when the process is stopping")
+	}
+	if f.confirmed.Load() != 0 || f.rolledBack.Load() != 0 {
+		t.Error("a shutdown during the window must leave the backup for the next start")
+	}
+	f.wantNoExit()
+}
+
+func TestNewRejectsBadHubURL(t *testing.T) {
+	for _, hub := range []string{"", "mon.example.com", "ftp://mon.example.com"} {
+		if _, err := New(Options{HubURL: hub}); err == nil {
+			t.Errorf("New with hub %q should fail", hub)
+		}
+	}
+}
