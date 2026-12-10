@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -304,6 +305,14 @@ func TestInvalidCredentialsClose4003(t *testing.T) {
 		"bad fingerprint":        enrollHeader(enr, "not-a-fingerprint"),
 		"missing fingerprint":    {"X-Ovp-Enroll": {enr}},
 		"device token as enroll": enrollHeader(devTok, fp),
+		"enroll token as bearer": bearer(enr),
+		// Authorization takes precedence: a bad bearer token does not fall
+		// through to a valid enroll token in the same request.
+		"bad bearer beside valid enroll": func() http.Header {
+			h := enrollHeader(enr, fp)
+			h.Set("Authorization", "Bearer "+unknownDev)
+			return h
+		}(),
 	}
 	for name, hdr := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -572,4 +581,155 @@ func TestHeartbeatPings(t *testing.T) {
 	if !e.hub.Online(id) {
 		t.Fatal("a device answering pings must stay online")
 	}
+}
+
+func TestNewerProtocolClose4001BeforeValidation(t *testing.T) {
+	e := newEnv(t)
+	_, tok := e.addDevice(t, "web-1")
+	c := e.dial(t, bearer(tok))
+	h := helloMsg()
+	h.GetHello().Protocol = 2
+	h.GetHello().InstallType = "flatpak" // not valid in protocol 1
+	send(t, c, h)
+	wantClose(t, c, ovpv1.CloseProtocol)
+}
+
+func TestTokenRevokedMidHandshake(t *testing.T) {
+	e := newEnv(t)
+	id, tok := e.addDevice(t, "web-1")
+	c := e.dial(t, bearer(tok)) // the token is checked during the upgrade
+	_, rotated := NewToken(PrefixDevice)
+	e.exec(t, `UPDATE devices SET token_hash = ? WHERE id = ?`, rotated, id)
+	send(t, c, helloMsg())
+	wantClose(t, c, ovpv1.CloseBadToken)
+	d, err := e.st.GetDevice(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Hostname != "" || d.LastIP != "" || d.LastSeen != 0 {
+		t.Fatalf("a revoked connection must not record its hello: %+v", d)
+	}
+	// The session was registered before the re-check, so it went online
+	// briefly; wait for it to be removed.
+	for s := e.waitStatus(t); s.online; s = e.waitStatus(t) {
+	}
+	if e.hub.Online(id) {
+		t.Fatal("Online = true for a revoked connection")
+	}
+}
+
+func TestAuthorizationWinsOverEnroll(t *testing.T) {
+	e := newEnv(t)
+	id, tok := e.addDevice(t, "web-1")
+	enr := e.addEnrollToken(t, "", 0, nil)
+	hdr := enrollHeader(enr, fingerprint("machine-1"))
+	hdr.Set("Authorization", "Bearer "+tok)
+	_, w, _ := e.connect(t, hdr, helloMsg())
+	if w.GetDeviceId() != id || w.GetIssuedToken() != "" {
+		t.Fatalf("welcome = %+v, want device-token auth", w)
+	}
+	if n := e.count(t, `SELECT COUNT(*) FROM devices`); n != 1 {
+		t.Fatalf("devices = %d, want 1", n)
+	}
+	if n := e.count(t, `SELECT uses FROM enroll_tokens`); n != 0 {
+		t.Fatalf("uses = %d, want 0", n)
+	}
+}
+
+func TestSimultaneousConnectionsOneSurvives(t *testing.T) {
+	e := newEnv(t)
+	id, tok := e.addDevice(t, "web-1")
+	conns := []*websocket.Conn{e.dial(t, bearer(tok)), e.dial(t, bearer(tok))}
+	type ended struct {
+		i   int
+		err error
+	}
+	done := make(chan ended, 2)
+	msgs := []chan *ovpv1.HubMessage{make(chan *ovpv1.HubMessage, 16), make(chan *ovpv1.HubMessage, 16)}
+	for i, c := range conns {
+		go func() {
+			for {
+				_, data, err := c.Read(context.Background())
+				if err != nil {
+					done <- ended{i, err}
+					return
+				}
+				var m ovpv1.HubMessage
+				if proto.Unmarshal(data, &m) == nil {
+					msgs[i] <- &m
+				}
+			}
+		}()
+	}
+	// Both Hellos are in flight before either handshake completes.
+	send(t, conns[0], helloMsg())
+	send(t, conns[1], helloMsg())
+
+	var loser ended
+	select {
+	case loser = <-done:
+	case <-time.After(ioTimeout):
+		t.Fatal("neither connection was replaced")
+	}
+	if got := websocket.CloseStatus(loser.err); got != ovpv1.CloseReplaced {
+		t.Fatalf("connection %d ended with %v, want 4008", loser.i, loser.err)
+	}
+	winner := 1 - loser.i
+	e.hub.Boost(id)
+	for {
+		select {
+		case m := <-msgs[winner]:
+			if m.GetSetRate() == nil {
+				continue // Welcome and Config
+			}
+		case d := <-done:
+			t.Fatalf("connection %d ended too: %v", d.i, d.err)
+		case <-time.After(ioTimeout):
+			t.Fatal("the surviving connection did not get the Boost")
+		}
+		break
+	}
+	if s := e.waitStatus(t); s != (statusEvent{id, true}) {
+		t.Fatalf("status = %+v", s)
+	}
+	select {
+	case s := <-e.status:
+		t.Fatalf("one device, one online event; got another: %+v", s)
+	case d := <-done:
+		t.Fatalf("connection %d ended too: %v", d.i, d.err)
+	default:
+	}
+}
+
+func TestHubCloseWaitsForHandlers(t *testing.T) {
+	e := newEnv(t)
+	id, tok := e.addDevice(t, "web-1")
+	c, _, _ := e.connect(t, bearer(tok), helloMsg())
+	e.waitStatus(t)
+	go func() { // answer the close handshake
+		for {
+			if _, _, err := c.Read(context.Background()); err != nil {
+				return
+			}
+		}
+	}()
+	e.hub.Close()
+	select {
+	case s := <-e.status:
+		if s != (statusEvent{id, false}) {
+			t.Fatalf("status = %+v", s)
+		}
+	default:
+		t.Fatal("Close returned before the session's offline status was reported")
+	}
+}
+
+func TestPushConfigFailureCloses1011(t *testing.T) {
+	e := newEnv(t)
+	e.hub.log = slog.New(slog.DiscardHandler)
+	id, tok := e.addDevice(t, "web-1")
+	c, _, _ := e.connect(t, bearer(tok), helloMsg())
+	e.st.Close() // probes can no longer be loaded
+	e.hub.PushConfig(id)
+	wantClose(t, c, int(websocket.StatusInternalError))
 }

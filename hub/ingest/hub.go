@@ -48,8 +48,10 @@ type Hub struct {
 	statusMu  sync.Mutex // held across a registry change and its OnStatus call
 	mu        sync.Mutex
 	sessions  map[int64]*session
+	conns     map[*websocket.Conn]struct{} // every upgraded connection, registered or not
 	closed    bool
 	onUpgrade func(deviceID int64, r *ovpv1.UpgradeResult)
+	handlers  sync.WaitGroup // ServeHTTP calls admitted before Close
 
 	frameDone func() // test hook: called after each agent frame was handled
 }
@@ -61,7 +63,23 @@ func New(o Options) *Hub {
 	if o.ReportInterval <= 0 {
 		o.ReportInterval = 30 * time.Second
 	}
-	return &Hub{o: o, log: slog.Default(), lim: defaultLimits(), sessions: make(map[int64]*session)}
+	return &Hub{
+		o: o, log: slog.Default(), lim: defaultLimits(),
+		sessions: make(map[int64]*session), conns: make(map[*websocket.Conn]struct{}),
+	}
+}
+
+// errNewerProtocol means the agent speaks a protocol version newer than this hub.
+var errNewerProtocol = errors.New("ingest: unsupported protocol version")
+
+// logFailure logs an internal error unless ctx is done: then the client or
+// the hub went away and the error is only a consequence of that.
+func (h *Hub) logFailure(ctx context.Context, msg string, args ...any) {
+	if ctx.Err() != nil {
+		h.log.Debug(msg, args...)
+		return
+	}
+	h.log.Error(msg, args...)
 }
 
 // credential is what the handshake headers proved.
@@ -117,8 +135,17 @@ func remoteIP(r *http.Request) string {
 
 // ServeHTTP handles GET /ws/agent.
 func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if !h.admit() {
+		h.refuse(w, r)
+		return
+	}
+	defer h.handlers.Done() // runs last, after unregister and its OnStatus
+
 	cred, err := h.authenticate(r)
 	if err != nil {
+		if r.Context().Err() != nil {
+			return // the client is gone; nobody to answer
+		}
 		h.log.Error("ingest: credential lookup failed", "err", err)
 		http.Error(w, "temporarily unavailable", http.StatusServiceUnavailable)
 		return
@@ -131,6 +158,11 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer conn.CloseNow()
 	conn.SetReadLimit(validate.MaxFrameBytes)
+	if !h.track(conn) {
+		conn.Close(websocket.StatusGoingAway, "hub shutting down")
+		return
+	}
+	defer h.untrack(conn)
 	if conn.Subprotocol() != ovpv1.Subprotocol {
 		conn.Close(websocket.StatusPolicyViolation, "subprotocol ovp.v1 required")
 		return
@@ -143,27 +175,18 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	hello, err := readHello(ctx, conn)
+	if errors.Is(err, errNewerProtocol) {
+		conn.Close(ovpv1.CloseProtocol, "unsupported protocol version")
+		return
+	}
 	if err != nil {
 		conn.Close(websocket.StatusPolicyViolation, "valid hello expected")
 		return
 	}
-	if hello.GetProtocol() > ovpv1.ProtocolVersion {
-		conn.Close(ovpv1.CloseProtocol, "unsupported protocol version")
-		return
-	}
 
 	deviceID, issued, tokenHash, err := h.resolveDevice(ctx, cred, hello)
-	if err == nil {
-		err = h.o.Store.UpdateDeviceHello(ctx, deviceID, hello, remoteIP(r))
-	}
-	switch {
-	case err == nil:
-	case errors.Is(err, store.ErrNotFound), errors.Is(err, store.ErrEnrollExpired), errors.Is(err, store.ErrEnrollExhausted):
-		conn.Close(ovpv1.CloseBadToken, "invalid token")
-		return
-	default:
-		h.log.Error("ingest: handshake failed", "err", err)
-		conn.Close(websocket.StatusInternalError, "internal error")
+	if err != nil {
+		h.closeHandshake(ctx, conn, "ingest: enrollment failed", err)
 		return
 	}
 
@@ -177,14 +200,14 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// The token was checked before the session became visible. If it was
 	// rotated or the device deleted in between, the Disconnect issued for
 	// that change found no session to close, so check once more now that
-	// any later Disconnect will find this one.
-	if err := h.recheckToken(ctx, deviceID, tokenHash); err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			conn.Close(ovpv1.CloseBadToken, "invalid token")
-		} else {
-			h.log.Error("ingest: credential lookup failed", "device", deviceID, "err", err)
-			conn.Close(websocket.StatusInternalError, "internal error")
-		}
+	// any later Disconnect will find this one. Only then is the Hello
+	// recorded, so a revoked connection leaves no trace on the device.
+	err = h.recheckToken(ctx, deviceID, tokenHash)
+	if err == nil {
+		err = h.o.Store.UpdateDeviceHello(ctx, deviceID, hello, remoteIP(r))
+	}
+	if err != nil {
+		h.closeHandshake(ctx, conn, "ingest: handshake failed", err, "device", deviceID)
 		return
 	}
 
@@ -193,6 +216,7 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !h.sendConfig(s) {
+		conn.Close(websocket.StatusInternalError, "internal error")
 		return
 	}
 	pingDone := make(chan struct{})
@@ -203,6 +227,57 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.readLoop()
 	cancel()
 	<-pingDone
+}
+
+// closeHandshake ends a handshake that failed with err: credential problems
+// close with 4003, anything else is an internal error (1011).
+func (h *Hub) closeHandshake(ctx context.Context, conn *websocket.Conn, msg string, err error, args ...any) {
+	if errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrEnrollExpired) || errors.Is(err, store.ErrEnrollExhausted) {
+		conn.Close(ovpv1.CloseBadToken, "invalid token")
+		return
+	}
+	h.logFailure(ctx, msg, append(args, "err", err)...)
+	conn.Close(websocket.StatusInternalError, "internal error")
+}
+
+// admit counts a request as in flight unless the hub is closed.
+func (h *Hub) admit() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closed {
+		return false
+	}
+	h.handlers.Add(1)
+	return true
+}
+
+// refuse answers a request that arrived after Close: the agent gets 1001
+// (going away) and reconnects later.
+func (h *Hub) refuse(w http.ResponseWriter, r *http.Request) {
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{ovpv1.Subprotocol}})
+	if err != nil {
+		return
+	}
+	defer conn.CloseNow()
+	conn.Close(websocket.StatusGoingAway, "hub shutting down")
+}
+
+// track records an upgraded connection so that Close can shut it down. It
+// returns false once the hub is closed.
+func (h *Hub) track(c *websocket.Conn) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closed {
+		return false
+	}
+	h.conns[c] = struct{}{}
+	return true
+}
+
+func (h *Hub) untrack(c *websocket.Conn) {
+	h.mu.Lock()
+	delete(h.conns, c)
+	h.mu.Unlock()
 }
 
 // recheckToken returns store.ErrNotFound unless tokenHash still belongs to
@@ -236,6 +311,11 @@ func readHello(ctx context.Context, conn *websocket.Conn) (*ovpv1.Hello, error) 
 	hello := m.GetHello()
 	if hello == nil {
 		return nil, errors.New("first frame must be hello")
+	}
+	// Checked before validation: a newer agent's Hello need not pass the v1
+	// rules, and it must get 4001 (stop reconnecting) rather than 1008.
+	if hello.GetProtocol() > ovpv1.ProtocolVersion {
+		return nil, errNewerProtocol
 	}
 	if err := validate.Hello(hello); err != nil {
 		return nil, err
@@ -320,7 +400,7 @@ func (h *Hub) sendConfig(s *session) bool {
 	defer s.cfgMu.Unlock()
 	probes, err := h.o.Store.ListProbes(s.ctx, s.deviceID)
 	if err != nil {
-		h.log.Error("ingest: cannot load probes", "device", s.deviceID, "err", err)
+		h.logFailure(s.ctx, "ingest: cannot load probes", "device", s.deviceID, "err", err)
 		return false
 	}
 	cfg := &ovpv1.Config{IntervalSec: uint32(h.o.ReportInterval / time.Second)}
@@ -343,10 +423,12 @@ func (h *Hub) sendConfig(s *session) bool {
 // Online reports whether the device has a live connection.
 func (h *Hub) Online(deviceID int64) bool { return h.get(deviceID) != nil }
 
-// PushConfig re-sends Config; call it after the device's probes changed.
+// PushConfig re-sends Config; call it after the device's probes changed. If
+// the Config cannot be sent the connection is closed with 1011, so the agent
+// reconnects and receives a fresh one instead of keeping a stale probe list.
 func (h *Hub) PushConfig(deviceID int64) {
-	if s := h.get(deviceID); s != nil {
-		h.sendConfig(s)
+	if s := h.get(deviceID); s != nil && !h.sendConfig(s) && s.ctx.Err() == nil {
+		s.close(int(websocket.StatusInternalError), "internal error")
 	}
 }
 
@@ -384,23 +466,27 @@ func (h *Hub) OnUpgradeResult(fn func(deviceID int64, r *ovpv1.UpgradeResult)) {
 	h.mu.Unlock()
 }
 
-// Close shuts the hub down: every session is closed with 1001 (going away)
-// and new connections are refused. It may be called more than once.
+// Close shuts the hub down: every connection, registered or still in its
+// handshake, is closed with 1001 (going away) and new connections are
+// refused. Close returns after the handlers it admitted have finished, so
+// their final OnStatus calls have been made. It may be called more than
+// once, but not from an Options callback.
 func (h *Hub) Close() {
 	h.mu.Lock()
 	h.closed = true
-	list := make([]*session, 0, len(h.sessions))
-	for _, s := range h.sessions {
-		list = append(list, s)
+	list := make([]*websocket.Conn, 0, len(h.conns))
+	for c := range h.conns {
+		list = append(list, c)
 	}
 	h.mu.Unlock()
 	var wg sync.WaitGroup
-	for _, s := range list {
+	for _, c := range list {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			s.conn.Close(websocket.StatusGoingAway, "hub shutting down")
+			c.Close(websocket.StatusGoingAway, "hub shutting down")
 		}()
 	}
 	wg.Wait()
+	h.handlers.Wait()
 }
