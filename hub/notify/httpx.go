@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 	"time"
 )
@@ -89,12 +90,12 @@ func postBytes(ctx context.Context, rawURL string, header http.Header, body []by
 				return 0, nil, errors.New("request failed: invalid redirect response")
 			}
 		}
-		return 0, nil, fmt.Errorf("request failed: %w", err)
+		return 0, nil, scrubError(rawURL, "request failed: "+err.Error(), err)
 	}
 	defer resp.Body.Close()
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	if err != nil {
-		return 0, nil, errors.New("read response failed")
+		return 0, nil, scrubError(rawURL, "read response failed", nil)
 	}
 	return resp.StatusCode, respBody, nil
 }
@@ -121,4 +122,56 @@ func checkErrcode(name string, status int, body []byte) error {
 func cleanErrMsg(s string) string {
 	s = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ").Replace(s)
 	return truncateBytes(s, 200)
+}
+
+// scrubbedError carries text with URL parts removed. It wraps nothing except the
+// context sentinels, so no un-scrubbed error survives for errors.Is/As to reach.
+type scrubbedError struct {
+	msg  string
+	wrap error
+}
+
+func (e *scrubbedError) Error() string { return e.msg }
+func (e *scrubbedError) Unwrap() error { return e.wrap }
+
+// scrubError is a defence-in-depth pass: whatever wording net/http or a transport
+// uses, parts of the request URL (which embed secrets) are replaced with "***".
+func scrubError(rawURL, text string, orig error) error {
+	olds := []string{rawURL}
+	if u, err := url.Parse(rawURL); err == nil {
+		if u.RawQuery != "" {
+			olds = append(olds, u.RawQuery)
+		}
+		for _, p := range []string{u.EscapedPath(), u.Path} {
+			if len(p) > 1 {
+				olds = append(olds, p)
+			}
+		}
+		for _, vs := range u.Query() {
+			for _, v := range vs {
+				if v != "" {
+					olds = append(olds, v)
+				}
+			}
+		}
+		if u.User != nil {
+			if s := u.User.String(); s != "" {
+				olds = append(olds, s)
+			}
+		}
+	}
+	// Longest first so a full URL is replaced before the pieces inside it.
+	sort.SliceStable(olds, func(i, j int) bool { return len(olds[i]) > len(olds[j]) })
+	pairs := make([]string, 0, 2*len(olds))
+	for _, o := range olds {
+		pairs = append(pairs, o, "***")
+	}
+	e := &scrubbedError{msg: strings.NewReplacer(pairs...).Replace(text)}
+	switch {
+	case errors.Is(orig, context.DeadlineExceeded):
+		e.wrap = context.DeadlineExceeded
+	case errors.Is(orig, context.Canceled):
+		e.wrap = context.Canceled
+	}
+	return e
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -317,5 +318,43 @@ func TestResponseReadErrorIsRedacted(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "READSECRET") || strings.Contains(err.Error(), "READKEY") || strings.Contains(err.Error(), srv.URL) {
 		t.Fatalf("error leaks URL: %v", err)
+	}
+}
+
+type errTransport struct{ err func(*http.Request) error }
+
+func (f errTransport) RoundTrip(r *http.Request) (*http.Response, error) { return nil, f.err(r) }
+
+// A transport that echoes URL parts in its own wording must still be scrubbed.
+func TestPostBytesScrubsEveryError(t *testing.T) {
+	old := httpClient.Transport
+	t.Cleanup(func() { httpClient.Transport = old })
+
+	const raw = "https://user:pw@hooks.example.com/bot123456:TGTOKEN/send?key=QVALUE&x=2"
+	httpClient.Transport = errTransport{func(r *http.Request) error {
+		return fmt.Errorf("weird failure for %s path %s query %s val QVALUE user user:pw: %w",
+			r.URL.String(), r.URL.Path, r.URL.RawQuery, context.DeadlineExceeded)
+	}}
+	_, _, err := postBytes(context.Background(), raw, nil, []byte(`{}`))
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	for _, s := range []string{"TGTOKEN", "QVALUE", "123456", "user:pw", "hooks.example.com/bot", "key="} {
+		if strings.Contains(err.Error(), s) {
+			t.Errorf("error leaks %q: %v", s, err)
+		}
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("deadline no longer detectable: %v", err)
+	}
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		t.Error("error still wraps a *url.Error")
+	}
+
+	httpClient.Transport = errTransport{func(*http.Request) error { return errors.New("boom QVALUE") }}
+	_, _, err = postBytes(context.Background(), raw, nil, []byte(`{}`))
+	if err == nil || strings.Contains(err.Error(), "QVALUE") || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("plain error mishandled: %v", err)
 	}
 }
