@@ -1,0 +1,115 @@
+package auth
+
+import (
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha1"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base32"
+	"encoding/binary"
+	"encoding/hex"
+	"fmt"
+	"net/url"
+	"strings"
+	"time"
+)
+
+const (
+	totpDigits = 6
+	totpPeriod = 30 // seconds
+	totpSkew   = 1  // accepted time steps before and after the current one
+
+	// RecoveryCodeCount is the number of one-time recovery codes issued when TOTP is enabled.
+	RecoveryCodeCount = 8
+)
+
+var b32 = base32.StdEncoding.WithPadding(base32.NoPadding)
+
+// hotp implements RFC 4226 with HMAC-SHA-1.
+func hotp(key []byte, counter uint64, digits int) string {
+	var msg [8]byte
+	binary.BigEndian.PutUint64(msg[:], counter)
+	mac := hmac.New(sha1.New, key)
+	mac.Write(msg[:])
+	sum := mac.Sum(nil)
+	off := sum[len(sum)-1] & 0x0f
+	code := binary.BigEndian.Uint32(sum[off:off+4]) & 0x7fffffff
+	mod := uint32(1)
+	for i := 0; i < digits; i++ {
+		mod *= 10
+	}
+	return fmt.Sprintf("%0*d", digits, code%mod)
+}
+
+func decodeTOTPSecret(secret string) ([]byte, error) {
+	return b32.DecodeString(strings.ToUpper(strings.TrimRight(strings.TrimSpace(secret), "=")))
+}
+
+// NewTOTPSecret returns a random 160-bit secret in unpadded base32.
+func NewTOTPSecret() (string, error) {
+	raw := make([]byte, 20)
+	if _, err := rand.Read(raw); err != nil {
+		return "", err
+	}
+	return b32.EncodeToString(raw), nil
+}
+
+// TOTPCode returns the RFC 6238 code (SHA-1, 6 digits, 30 s) for time t.
+func TOTPCode(secret string, t time.Time) (string, error) {
+	key, err := decodeTOTPSecret(secret)
+	if err != nil {
+		return "", err
+	}
+	return hotp(key, uint64(t.Unix())/totpPeriod, totpDigits), nil
+}
+
+// VerifyTOTP accepts the code of the current time step and of one step either side.
+func VerifyTOTP(secret, code string, now time.Time) bool {
+	key, err := decodeTOTPSecret(secret)
+	if err != nil || len(code) != totpDigits {
+		return false
+	}
+	step := now.Unix() / totpPeriod
+	ok := 0
+	for d := int64(-totpSkew); d <= totpSkew; d++ {
+		if step+d < 0 {
+			continue
+		}
+		ok |= subtle.ConstantTimeCompare([]byte(hotp(key, uint64(step+d), totpDigits)), []byte(code))
+	}
+	return ok == 1
+}
+
+// TOTPURI builds the otpauth:// URI that authenticator apps read from a QR code.
+func TOTPURI(secret, issuer, username string) string {
+	q := url.Values{}
+	q.Set("secret", secret)
+	q.Set("issuer", issuer)
+	q.Set("algorithm", "SHA1")
+	q.Set("digits", "6")
+	q.Set("period", "30")
+	return "otpauth://totp/" + url.PathEscape(issuer+":"+username) + "?" + q.Encode()
+}
+
+// NewRecoveryCodes returns RecoveryCodeCount codes shaped "xxxxx-xxxxx"
+// (lower-case base32, 50 bits each) and their hashes for storage.
+func NewRecoveryCodes() (plain []string, hashes []string, err error) {
+	for i := 0; i < RecoveryCodeCount; i++ {
+		raw := make([]byte, 10)
+		if _, err := rand.Read(raw); err != nil {
+			return nil, nil, err
+		}
+		s := strings.ToLower(b32.EncodeToString(raw))[:10]
+		code := s[:5] + "-" + s[5:]
+		plain = append(plain, code)
+		hashes = append(hashes, HashRecoveryCode(code))
+	}
+	return plain, hashes, nil
+}
+
+// HashRecoveryCode normalises (trim, lower-case) and returns the SHA-256 in hex.
+func HashRecoveryCode(code string) string {
+	sum := sha256.Sum256([]byte(strings.ToLower(strings.TrimSpace(code))))
+	return hex.EncodeToString(sum[:])
+}
