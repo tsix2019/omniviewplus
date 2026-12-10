@@ -43,6 +43,7 @@ type fakeHub struct {
 	reject          atomic.Int32 // non-zero: answer the handshake with this HTTP status
 	closeAfterHello atomic.Int32 // non-zero: close with this code right after Hello
 	noPong          atomic.Bool  // true: do not answer pings
+	handshakes      atomic.Int32 // number of requests that reached /ws/agent
 }
 
 type hubConn struct {
@@ -70,6 +71,7 @@ func (h *fakeHub) serve(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	h.handshakes.Add(1)
 	if code := h.reject.Load(); code != 0 {
 		http.Error(w, "rejected", int(code))
 		return

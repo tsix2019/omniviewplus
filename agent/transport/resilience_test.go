@@ -99,6 +99,29 @@ func TestProtocolMismatchStopsReconnecting(t *testing.T) {
 	if !errors.Is(h.err, ErrProtocolMismatch) {
 		t.Errorf("Run returned %v, want ErrProtocolMismatch", h.err)
 	}
+	// Run has returned, so its state may be read. One dial started, one
+	// disconnect followed; a second dial would have bumped gen again.
+	if h.c.gen != 2 {
+		t.Errorf("gen = %d, want 2: the client dialled again after close code 4001", h.c.gen)
+	}
+	if n := h.hub.handshakes.Load(); n != 1 {
+		t.Errorf("%d handshake requests reached the hub, want 1", n)
+	}
+}
+
+func TestBadTokenWithoutEnrollTokenKeepsDeviceToken(t *testing.T) {
+	h := newHarness(t, func(h *harness, _ *Options) { h.hub.closeAfterHello.Store(4003) })
+	h.hub.accept()
+	recv(t, h.disc, "disconnect")
+	h.hub.closeAfterHello.Store(0)
+	h.advance(5 * time.Minute)
+	second := h.hub.accept()
+	if got := second.hdr.Get("Authorization"); got != "Bearer ovp_dev_test" {
+		t.Errorf("retry Authorization = %q, want the original device token", got)
+	}
+	if second.hdr.Get("X-OVP-Enroll") != "" {
+		t.Errorf("retry sent enrollment headers: %v", second.hdr)
+	}
 }
 
 func TestReplacedAndRateLimitedWaitAMinute(t *testing.T) {

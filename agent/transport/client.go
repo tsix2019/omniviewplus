@@ -697,6 +697,15 @@ func (c *Client) afterFailure(now time.Time, code websocket.StatusCode, err erro
 	c.welcomeDue, c.nextPing, c.pongDue = time.Time{}, time.Time{}, time.Time{}
 
 	wait := c.retryDelay(code)
+	if c.fatal != nil {
+		// Reconnecting is pointless; Run returns c.fatal without dialling again.
+		c.nextDial = time.Time{}
+		c.log.Error("hub connection closed for good", "close_code", int(code), "err", c.fatal)
+		if c.hookDisconnect != nil {
+			c.hookDisconnect(code)
+		}
+		return
+	}
 	c.nextDial = now.Add(wait)
 	c.log.Warn("hub connection failed", "close_code", int(code), "err", err, "retry_in", wait)
 	if c.hookDisconnect != nil {
