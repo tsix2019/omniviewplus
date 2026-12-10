@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"net/http"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -41,6 +42,25 @@ const (
 
 	statusNone websocket.StatusCode = -1
 )
+
+// Close codes of spec section 6.2, typed for use with coder/websocket.
+const (
+	CloseProtocol    websocket.StatusCode = ovpv1.CloseProtocol    // 4001: protocol not supported by the hub
+	CloseBadToken    websocket.StatusCode = ovpv1.CloseBadToken    // 4003: token invalid
+	CloseReplaced    websocket.StatusCode = ovpv1.CloseReplaced    // 4008: a newer connection took over
+	CloseRateLimited websocket.StatusCode = ovpv1.CloseRateLimited // 4029: rate limited
+)
+
+const (
+	pingInterval   = ovpv1.PingInterval
+	pongTimeout    = ovpv1.PingTimeout
+	welcomeTimeout = 15 * time.Second
+	badTokenRetry  = 5 * time.Minute
+)
+
+// ErrProtocolMismatch is returned by Run after the hub closed the connection
+// with code 4001. The client does not reconnect.
+var ErrProtocolMismatch = errors.New("transport: hub does not support this agent's protocol version")
 
 // Options configures a Client. Collect and Hello are required, and so is
 // either Token or EnrollToken plus Fingerprint.
@@ -136,7 +156,12 @@ type Client struct {
 	nextPing    time.Time // set in task 14
 	pongDue     time.Time // set in task 14
 
+	pingEvery time.Duration
+	pingSeq   uint64        // sequence number of the last ping sent (owned by Run)
+	pongSeq   atomic.Uint64 // sequence number of the last ping that was answered
+
 	hookDisconnect func(code websocket.StatusCode) // test hook
+	hookPong       func()                          // test hook
 }
 
 // New validates the options and returns a Client.
@@ -167,17 +192,18 @@ func New(o Options) (*Client, error) {
 	hello.Protocol = protocolVersion
 
 	c := &Client{
-		o:      o,
-		hello:  hello,
-		wsURL:  ws,
-		clk:    o.Clock,
-		log:    o.Log,
-		events: make(chan event, 64),
-		syncC:  make(chan chan snapshot),
-		done:   make(chan struct{}),
-		token:  o.Token,
-		base:   defaultInterval,
-		bo:     backoff{rnd: o.Rand},
+		o:         o,
+		hello:     hello,
+		wsURL:     ws,
+		clk:       o.Clock,
+		log:       o.Log,
+		events:    make(chan event, 64),
+		syncC:     make(chan chan snapshot),
+		done:      make(chan struct{}),
+		token:     o.Token,
+		base:      defaultInterval,
+		bo:        backoff{rnd: o.Rand},
+		pingEvery: pingInterval,
 	}
 	c.q.setLimit(queueCap(defaultInterval))
 	return c, nil
@@ -299,6 +325,26 @@ func (c *Client) handleDue(ctx context.Context, now time.Time) {
 		c.nextDial = time.Time{}
 		c.startDial(ctx)
 	}
+	if due(c.welcomeDue, now) {
+		c.welcomeDue = time.Time{}
+		if c.conn != nil && !c.ready {
+			c.disconnect(now, statusNone, errors.New("no Welcome within 15s of Hello"))
+		}
+	}
+	if due(c.pongDue, now) {
+		c.pongDue = time.Time{}
+		if c.conn != nil && c.pongSeq.Load() != c.pingSeq {
+			c.disconnect(now, statusNone, errors.New("no pong within 10s"))
+		}
+	}
+	if due(c.nextPing, now) {
+		c.nextPing = time.Time{}
+		if c.conn != nil {
+			c.startPing(ctx)
+			c.pongDue = now.Add(pongTimeout)
+			c.nextPing = now.Add(c.pingEvery)
+		}
+	}
 	if due(c.nextCollect, now) {
 		c.collect(ctx, now)
 		c.nextCollect = now.Add(c.interval(now))
@@ -308,6 +354,22 @@ func (c *Client) handleDue(ctx context.Context, now time.Time) {
 		c.sendAsync(ctx, c.buildNetInfo)
 	}
 	c.flush(ctx, now)
+}
+
+// startPing sends a ping in the background. The loop checks at pongDue
+// whether this ping has been answered.
+func (c *Client) startPing(ctx context.Context) {
+	c.pingSeq++
+	seq, conn := c.pingSeq, c.conn
+	go func() {
+		if conn.Ping(ctx) != nil {
+			return
+		}
+		c.pongSeq.Store(seq)
+		if c.hookPong != nil {
+			c.hookPong()
+		}
+	}()
 }
 
 // ---------- collecting and sending reports ----------
@@ -473,13 +535,24 @@ func (c *Client) dial(ctx context.Context, token string) (*websocket.Conn, webso
 		h.Set(ovpv1.HeaderEnroll, c.o.EnrollToken)
 		h.Set(ovpv1.HeaderFingerprint, c.o.Fingerprint)
 	}
-	conn, _, err := websocket.Dial(dctx, c.wsURL, &websocket.DialOptions{
+	conn, resp, err := websocket.Dial(dctx, c.wsURL, &websocket.DialOptions{
 		HTTPClient:   c.o.HTTPClient,
 		HTTPHeader:   h,
 		Subprotocols: []string{Subprotocol},
 	})
 	if err != nil {
-		return nil, statusNone, err
+		// A hub (or a proxy in front of it) may refuse the handshake with a
+		// plain HTTP status instead of accepting and closing with a code.
+		code := statusNone
+		if resp != nil {
+			switch resp.StatusCode {
+			case http.StatusUnauthorized, http.StatusForbidden:
+				code = CloseBadToken
+			case http.StatusTooManyRequests:
+				code = CloseRateLimited
+			}
+		}
+		return nil, code, err
 	}
 	if conn.Subprotocol() != Subprotocol {
 		conn.CloseNow()
@@ -524,6 +597,8 @@ func (c *Client) handleEvent(ctx context.Context, now time.Time, ev event) {
 			c.disconnect(now, statusNone, err)
 			return
 		}
+		c.welcomeDue = now.Add(welcomeTimeout)
+		c.nextPing = now.Add(c.pingEvery)
 		go c.readLoop(ctx, ev.conn, ev.gen)
 
 	case evMessage:
@@ -629,8 +704,23 @@ func (c *Client) afterFailure(now time.Time, code websocket.StatusCode, err erro
 	}
 }
 
-// retryDelay decides how long to wait before the next dial. Task 14 adds the
-// close-code specific rules.
-func (c *Client) retryDelay(_ websocket.StatusCode) time.Duration {
-	return c.bo.next()
+// retryDelay decides how long to wait before the next dial.
+func (c *Client) retryDelay(code websocket.StatusCode) time.Duration {
+	switch code {
+	case CloseProtocol:
+		c.fatal = ErrProtocolMismatch
+		return 0
+	case CloseBadToken:
+		// The device may have been deleted on the hub. With an enrollment
+		// token at hand, register again instead of retrying a dead token.
+		if c.token != "" && c.o.EnrollToken != "" && c.o.Fingerprint != "" {
+			c.log.Warn("device token rejected; falling back to the enrollment token")
+			c.token = ""
+		}
+		return badTokenRetry
+	case CloseReplaced, CloseRateLimited:
+		return backoffMax
+	default:
+		return c.bo.next()
+	}
 }

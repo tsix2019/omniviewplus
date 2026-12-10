@@ -177,6 +177,8 @@ type harness struct {
 	upgrades  chan *ovpv1.Upgrade
 	probeSets chan []*ovpv1.ProbeSpec
 	collects  atomic.Int64
+	pongs     chan struct{}
+	pingEvery time.Duration // defaults to 24h so pings do not interfere; ping tests lower it
 }
 
 // newHarness starts a client against a fake hub. mod may adjust the hub and
@@ -191,6 +193,8 @@ func newHarness(t *testing.T, mod func(h *harness, o *Options)) *harness {
 		welcomes:  make(chan *ovpv1.Welcome, 16),
 		upgrades:  make(chan *ovpv1.Upgrade, 16),
 		probeSets: make(chan []*ovpv1.ProbeSpec, 16),
+		pongs:     make(chan struct{}, 64),
+		pingEvery: 24 * time.Hour,
 	}
 	o := Options{
 		HubURL: h.hub.srv.URL,
@@ -217,6 +221,8 @@ func newHarness(t *testing.T, mod func(h *harness, o *Options)) *harness {
 		t.Fatal(err)
 	}
 	c.hookDisconnect = func(code websocket.StatusCode) { h.disc <- code }
+	c.hookPong = func() { h.pongs <- struct{}{} }
+	c.pingEvery = h.pingEvery
 	h.c = c
 
 	ctx, cancel := context.WithCancel(context.Background())
