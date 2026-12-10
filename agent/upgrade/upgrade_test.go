@@ -340,3 +340,76 @@ func TestNewRejectsBadHubURL(t *testing.T) {
 		}
 	}
 }
+
+func TestHandleRefusesRedirectAwayFromHub(t *testing.T) {
+	var otherHits atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		otherHits.Add(1)
+		w.Write([]byte("evil"))
+	}))
+	t.Cleanup(other.Close)
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL+"/dl/ovp-agent_0.2.0", http.StatusFound)
+	}))
+	t.Cleanup(hub.Close)
+
+	f := newFixture(t, func(o *Options) { o.HubURL = hub.URL })
+	u := f.msg("0.2.0")
+	u.Url = hub.URL + "/dl/ovp-agent_0.2.0"
+	f.wantFailure(u, "redirected away from the hub")
+	if otherHits.Load() != 0 {
+		t.Error("the redirect target must not be contacted")
+	}
+	if f.replacedVersion != "" {
+		t.Error("Replace must not be called")
+	}
+}
+
+func TestHandleRejectsConcurrentUpgrade(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var once atomic.Bool
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if once.CompareAndSwap(false, true) {
+			close(started)
+		}
+		<-release
+		w.Write([]byte("pretend this is the new ovp-agent binary"))
+	}))
+	t.Cleanup(hub.Close)
+
+	f := newFixture(t, func(o *Options) { o.HubURL = hub.URL })
+	u := f.msg("0.2.0")
+	u.Url = hub.URL + "/dl/ovp-agent_0.2.0"
+
+	first := make(chan *ovpv1.UpgradeResult, 1)
+	go func() { first <- f.g.Handle(context.Background(), u) }()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the first download never started")
+	}
+
+	res := f.g.Handle(context.Background(), u)
+	if res == nil || res.Ok || !strings.Contains(res.Error, "another upgrade is in progress") {
+		t.Errorf("second Handle = %v, want an in-progress refusal", res)
+	}
+	close(release)
+	select {
+	case res := <-first:
+		if res != nil {
+			t.Errorf("first Handle = %v, want nil", res)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the first Handle did not finish")
+	}
+}
+
+func TestHandleRefusesWhilePendingConfirmation(t *testing.T) {
+	f := newFixture(t, nil)
+	f.pending = true
+	f.wantFailure(f.msg("0.2.0"), "awaiting confirmation")
+	if f.hits.Load() != 0 {
+		t.Error("nothing may be downloaded while an upgrade awaits confirmation")
+	}
+}

@@ -137,6 +137,9 @@ func (g *Upgrader) apply(ctx context.Context, u *ovpv1.Upgrade) (bool, error) {
 	if g.o.InstallType != installBinary || !g.o.UpdateCheck {
 		return false, errors.New(errManaged)
 	}
+	if g.pending() {
+		return false, errors.New("a previous upgrade is still awaiting confirmation")
+	}
 	want := u.GetVersion()
 	if !semver.Valid(want) {
 		return false, fmt.Errorf("invalid target version %q", want)
