@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -44,11 +45,11 @@ func TestServesFilesAndFallsBackToIndex(t *testing.T) {
 		{"/settings/users", 200, testIndex, "text/html", "no-cache"},
 		{"/login?next=%2Fboard", 200, testIndex, "text/html", "no-cache"},
 		// Real files.
-		{"/assets/app-3f9a1c.js", 200, `console.log("app")`, "javascript", "public, max-age=31536000, immutable"},
+		{"/assets/app-3f9a1c.js", 200, `console.log("app")`, "text/javascript", "public, max-age=31536000, immutable"},
 		{"/assets/_plugin.css", 200, "body{}", "text/css", "public, max-age=31536000, immutable"},
 		{"/favicon.svg", 200, "<svg", "image/svg+xml", "no-cache"},
-		{"/sw.js", 200, "addEventListener", "javascript", "no-cache"},
-		{"/manifest.webmanifest", 200, "OmniViewPlus", "", "no-cache"},
+		{"/sw.js", 200, "addEventListener", "text/javascript", "no-cache"},
+		{"/manifest.webmanifest", 200, "OmniViewPlus", "application/manifest+json", "no-cache"},
 		// Missing files with an extension are 404s, not HTML.
 		{"/assets/app-old.js", 404, "", "", ""},
 		{"/robots.txt", 404, "", "", ""},
@@ -60,6 +61,13 @@ func TestServesFilesAndFallsBackToIndex(t *testing.T) {
 		{"/api", 404, "", "", ""},
 		{"/ws/agent", 404, "", "", ""},
 		{"/dl/ovp-agent_0.1.0_linux_amd64", 404, "", "", ""},
+		{"/API/x", 404, "", "", ""},
+		{"//api/x", 404, "", "", ""},
+		{"/api/", 404, "", "", ""},
+		{"/Ws/x", 404, "", "", ""},
+		{"/dl", 404, "", "", ""},
+		// Traversal is cleaned and stays inside the root.
+		{"/assets/../index.html", 200, testIndex, "text/html", "no-cache"},
 	}
 	for _, c := range cases {
 		rec := get(h, "GET", c.target)
@@ -135,7 +143,10 @@ func TestPlaceholderObeysCSP(t *testing.T) {
 		t.Fatal(err)
 	}
 	page := strings.ToLower(string(raw))
-	for _, banned := range []string{"<script", "http://", "https://", "onclick", "onload"} {
+	if regexp.MustCompile(`(?i)\son[a-z]+\s*=`).MatchString(page) {
+		t.Error("placeholder/index.html contains an inline event handler")
+	}
+	for _, banned := range []string{"<script", "javascript:", "<link", "<img", "<iframe", "@import", "url(", "http://", "https://", `="//`} {
 		if strings.Contains(page, banned) {
 			t.Errorf("placeholder/index.html contains %q", banned)
 		}
