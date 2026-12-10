@@ -7,12 +7,27 @@ import (
 )
 
 // SaveInventory stores the latest hardware or netinfo document of a device.
+// It returns ErrNotFound if the device does not exist (for example because
+// it was deleted while the document was on its way).
 func (s *Store) SaveInventory(ctx context.Context, deviceID int64, kind string, doc []byte) error {
 	return s.Write(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `INSERT INTO device_inventory(device_id, kind, json, updated_at) VALUES(?, ?, ?, ?)
+		// The WHERE EXISTS guard turns a missing device into zero rows
+		// instead of a foreign key error, as in resolveSeries.
+		res, err := tx.ExecContext(ctx, `INSERT INTO device_inventory(device_id, kind, json, updated_at)
+			SELECT ?1, ?2, ?3, ?4 WHERE EXISTS (SELECT 1 FROM devices WHERE id = ?1)
 			ON CONFLICT(device_id, kind) DO UPDATE SET json = excluded.json, updated_at = excluded.updated_at`,
 			deviceID, kind, string(doc), s.nowMS())
-		return err
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return ErrNotFound
+		}
+		return nil
 	})
 }
 

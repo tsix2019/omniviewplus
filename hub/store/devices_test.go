@@ -195,8 +195,21 @@ func TestSaveInventory(t *testing.T) {
 	if err := st.SaveInventory(ctx, id, "bogus", []byte(`{}`)); err == nil {
 		t.Error("unknown kind must fail")
 	}
-	if err := st.SaveInventory(ctx, 999, "netinfo", []byte(`{}`)); err == nil {
-		t.Error("unknown device must fail")
+	if err := st.SaveInventory(ctx, 999, "netinfo", []byte(`{}`)); !errors.Is(err, ErrNotFound) {
+		t.Errorf("unknown device: err = %v, want ErrNotFound", err)
+	}
+}
+
+func TestSaveInventoryForDeletedDevice(t *testing.T) {
+	st, _ := openTest(t)
+	ctx := context.Background()
+	id, _ := st.CreateDevice(ctx, "a", "", "h", "")
+	mustExec(t, st, `DELETE FROM devices WHERE id = ?`, id)
+	if err := st.SaveInventory(ctx, id, "hardware", []byte(`{}`)); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("err = %v, want ErrNotFound", err)
+	}
+	if n := queryInt(t, st, `SELECT COUNT(*) FROM device_inventory`); n != 0 {
+		t.Fatalf("device_inventory = %d rows", n)
 	}
 }
 
