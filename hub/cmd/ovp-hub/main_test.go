@@ -180,9 +180,10 @@ func TestServe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	body, _ = io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if resp.StatusCode != 404 {
-		t.Fatalf("an unregistered route returned %d, want 404", resp.StatusCode)
+	if resp.StatusCode != 404 || !strings.Contains(string(body), `"not_found"`) {
+		t.Fatalf("an unregistered route returned %d %q, want the API's JSON 404", resp.StatusCode, body)
 	}
 
 	// /ws/agent is wired to ingest: an unknown device token is closed with 4003.

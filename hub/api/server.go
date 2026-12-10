@@ -157,6 +157,11 @@ func (s *Server) SetFallback(h http.Handler) {
 // harmless.
 func (s *Server) WarmAuth() { s.auth.Warm() }
 
+// CloseStreams ends every open event stream (GET /api/v1/stream), which the
+// HTTP server's graceful shutdown would otherwise wait for. serve calls it
+// when shutdown begins.
+func (s *Server) CloseStreams() { s.sse.Shutdown() }
+
 // OnSecurity registers the receiver of security events: a login lockout and
 // an administrator's password being reset. serve wires it to the
 // notification dispatcher, which sends a "security" message to every

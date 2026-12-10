@@ -153,6 +153,48 @@ func TestSSEPerUserLimitAndRelease(t *testing.T) {
 	}
 }
 
+// readsToEOF reads until the server ends the response; only comment lines
+// (": ok", ": keep-alive") may arrive before that, never an event.
+func (c *sseConn) readsToEOF(t *testing.T) {
+	t.Helper()
+	for {
+		line, err := c.rd.ReadString('\n')
+		if err != nil {
+			return
+		}
+		if line != "\n" && !strings.HasPrefix(line, ":") {
+			t.Fatalf("unexpected line %q while waiting for the stream to end", line)
+		}
+	}
+}
+
+func TestSSEShutdownEndsStreams(t *testing.T) {
+	e := newSSEEnv(t)
+	c := e.open(t, "topics=overview")
+	if got := c.frame(t); got != ": ok" {
+		t.Fatalf("first frame = %q", got)
+	}
+
+	e.sse.Shutdown()
+	c.readsToEOF(t) // Serve returned, so the response ended
+	eventually(t, "the slot to be released", func() bool { return e.sse.Active(1) == 0 })
+	eventually(t, "the bus subscription to be dropped", func() bool { return !e.bus.HasSubscribers("overview") })
+
+	// A stream opened after Shutdown is a valid stream that ends at once, so
+	// an EventSource reconnects instead of giving up.
+	late := e.open(t, "topics=overview")
+	if late.resp.StatusCode != 200 {
+		t.Fatalf("stream after Shutdown: status %d", late.resp.StatusCode)
+	}
+	if got := late.frame(t); got != ": ok" {
+		t.Fatalf("stream after Shutdown: first frame %q", got)
+	}
+	late.readsToEOF(t)
+	eventually(t, "the late slot to be released", func() bool { return e.sse.Active(1) == 0 })
+
+	e.sse.Shutdown() // a second call is harmless
+}
+
 func TestSSESubscribingBoostsDevice(t *testing.T) {
 	e := newSSEEnv(t)
 	br := NewBridge(e.bus, e.clk)

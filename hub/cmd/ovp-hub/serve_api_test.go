@@ -97,6 +97,48 @@ func TestServeMountsAPIStreamAndPanel(t *testing.T) {
 	}
 }
 
+// An event stream left open does not hold up a graceful shutdown: the hub
+// ends it when shutdown begins instead of waiting out shutdownGrace.
+func TestServeShutdownEndsEventStreams(t *testing.T) {
+	s := startServe(t, filepath.Join(t.TempDir(), "data"))
+	base := "http://" + s.addr
+	jar, _ := cookiejar.New(nil)
+	c := &http.Client{Jar: jar}
+	resp, err := c.Post(base+"/api/v1/setup", "application/json",
+		strings.NewReader(`{"username":"root","password":"correct horse battery"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 201 {
+		t.Fatalf("POST /api/v1/setup = %d", resp.StatusCode)
+	}
+
+	sctx, stopStream := context.WithTimeout(context.Background(), waitTimeout)
+	defer stopStream()
+	req, _ := http.NewRequestWithContext(sctx, "GET", base+"/api/v1/stream?topics=overview", nil)
+	stream, err := c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Body.Close()
+	rd := bufio.NewReader(stream.Body)
+	if line, err := rd.ReadString('\n'); err != nil || line != ": ok\n" {
+		t.Fatalf("first stream line = %q, %v", line, err)
+	}
+
+	// The stream stays open (neither cancelled nor closed) while the hub stops.
+	if code := s.stop(t); code != 0 {
+		t.Fatalf("serve exited with code %d:\n%s", code, s.logs.String())
+	}
+	if logs := s.logs.String(); strings.Contains(logs, "did not finish in time") {
+		t.Fatalf("shutdown waited for the event stream:\n%s", logs)
+	}
+	if _, err := io.ReadAll(rd); err != nil {
+		t.Fatalf("the stream did not end cleanly: %v", err)
+	}
+}
+
 // The root middleware rewrites RemoteAddr and, in the same step, records
 // whether a trusted proxy forwarded an HTTPS request.
 func TestRealIPRecordsForwardedHTTPS(t *testing.T) {

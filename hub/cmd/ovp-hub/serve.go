@@ -64,6 +64,11 @@ type app struct {
 	statusSinks []func(deviceID int64, online bool)
 
 	tasks []func(ctx context.Context)
+
+	// onShutdown runs when the HTTP server's graceful shutdown begins, before
+	// it waits for in-flight requests: end long-lived responses here. Later
+	// plans may append to it; append only before listenAndServe starts.
+	onShutdown []func()
 }
 
 // background registers a goroutine that runs while the hub serves. Its
@@ -154,7 +159,8 @@ func (a *app) serve(ctx context.Context) (err error) {
 	a.mux.Handle("GET /ws/agent", a.ing)
 
 	// wire:api - plan 4 creates the REST server here (api.New) and mounts
-	// it: a.mux.Handle("/api/v1/", ...); the web panel goes on "/".
+	// a.api.Handler() once on "/": it serves /api/v1/ and, through its
+	// fallback, the web panel. Later plans register routes with a.api.Handle.
 	//
 	// Shutdown order: ing.Close runs before the background tasks stop, so
 	// agent handlers may still call the bridge's sinks while bridge.Run is
@@ -171,6 +177,8 @@ func (a *app) serve(ctx context.Context) (err error) {
 	// web panel; "GET /healthz" and "GET /ws/agent" above are more specific
 	// patterns and keep winning.
 	a.mux.Handle("/", a.api.Handler())
+	// Open event streams would hold srv.Shutdown for the whole grace period.
+	a.onShutdown = append(a.onShutdown, a.api.CloseStreams)
 
 	// wire:alert - plan 5 creates notify.NewDispatcher and alert.NewEngine
 	// here, calls RegisterRoutes and a.background(engine.Run).
@@ -232,6 +240,9 @@ func (a *app) listenAndServe(ctx context.Context) error {
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       idleTimeout,
 		ErrorLog:          slog.NewLogLogger(a.log.Handler(), slog.LevelWarn),
+	}
+	for _, fn := range a.onShutdown {
+		srv.RegisterOnShutdown(fn)
 	}
 	if a.cfg.TLSCert != "" {
 		// Load the key pair up front so a bad certificate fails the start

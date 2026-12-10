@@ -88,7 +88,9 @@ func TestUserResetPassword(t *testing.T) {
 
 	// Two runs never print the same password.
 	var out2 bytes.Buffer
-	runUser(ctx, []string{"reset-password", "root"}, e.st, e.clk, &out2)
+	if err := runUser(ctx, []string{"reset-password", "root"}, e.st, e.clk, &out2); err != nil {
+		t.Fatal(err)
+	}
 	if out.String() == out2.String() {
 		t.Fatal("two resets printed the same password")
 	}
@@ -154,7 +156,8 @@ func TestUserDisableTOTP(t *testing.T) {
 	if _, err := e.svc.Login(ctx, "root", "the-old-password", "", "ip", "ua"); err != nil {
 		t.Fatalf("login without a code: %v", err)
 	}
-	if entries, _ := e.st.ListAudit(ctx, 0, 1); len(entries) != 1 || entries[0].Action != "user.disable_totp" || entries[0].Username != "cli" {
+	if entries, _ := e.st.ListAudit(ctx, 0, 1); len(entries) != 1 || entries[0].Action != "user.disable_totp" ||
+		entries[0].Username != "cli" || entries[0].UserID != nil || entries[0].Target != "user:1" {
 		t.Fatalf("audit = %+v", entries)
 	}
 }

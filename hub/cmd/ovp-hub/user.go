@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"strconv"
 	"strings"
@@ -31,8 +32,12 @@ func cmdUser(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if !ok {
 		return code
 	}
-	if _, err := os.Stat(cfg.DBPath()); err != nil {
+	// store.Open would create a missing database; the command must not.
+	if _, err := os.Stat(cfg.DBPath()); errors.Is(err, fs.ErrNotExist) {
 		fmt.Fprintf(stderr, "ovp-hub user: no database at %s\n", cfg.DBPath())
+		return 1
+	} else if err != nil {
+		fmt.Fprintf(stderr, "ovp-hub user: %v\n", err)
 		return 1
 	}
 	clk := clock.Real()

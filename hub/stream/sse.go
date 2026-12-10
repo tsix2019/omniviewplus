@@ -33,11 +33,21 @@ type SSE struct {
 
 	mu    sync.Mutex
 	conns map[int64]int
+
+	done     chan struct{} // closed by Shutdown
+	shutOnce sync.Once
 }
 
 func NewSSE(bus *Bus, clk clock.Clock) *SSE {
-	return &SSE{bus: bus, clk: clk, conns: map[int64]int{}}
+	return &SSE{bus: bus, clk: clk, conns: map[int64]int{}, done: make(chan struct{})}
 }
+
+// Shutdown ends every open stream: each Serve returns nil and releases its
+// slot and subscription. A Serve called afterwards still opens a valid
+// stream (": ok") and ends it at once, so an EventSource client sees a normal
+// end of stream and reconnects later instead of failing permanently. Calling
+// Shutdown more than once is harmless.
+func (s *SSE) Shutdown() { s.shutOnce.Do(func() { close(s.done) }) }
 
 func (s *SSE) acquire(userID int64) bool {
 	s.mu.Lock()
@@ -84,7 +94,8 @@ func writeEvent(w io.Writer, ev Event) (int, error) {
 	return io.WriteString(w, b.String())
 }
 
-// Serve streams the events of topics to w until the client disconnects.
+// Serve streams the events of topics to w until the client disconnects or
+// Shutdown is called.
 // topics must already be validated with ParseTopics. It returns
 // ErrTooManyStreams before writing anything when the user is at the limit;
 // once the stream has started it always returns nil.
@@ -126,6 +137,8 @@ func (s *SSE) Serve(w http.ResponseWriter, r *http.Request, userID int64, topics
 	for {
 		select {
 		case <-r.Context().Done():
+			return nil
+		case <-s.done:
 			return nil
 		case ev, ok := <-events:
 			if !ok {
