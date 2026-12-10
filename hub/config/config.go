@@ -106,6 +106,14 @@ func setProxies(c *Config, v string) error {
 			continue
 		}
 		if p, err := netip.ParsePrefix(part); err == nil {
+			if p.Addr().Is4In6() {
+				// IPv4-mapped prefixes are stored as plain IPv4 so they match
+				// the unmapped peer addresses ClientIP compares against.
+				if p.Bits() < 96 {
+					return fmt.Errorf("IPv4-mapped prefix %q must be at least /96", part)
+				}
+				p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
+			}
 			c.TrustedProxies = append(c.TrustedProxies, p.Masked())
 			continue
 		}
@@ -113,6 +121,7 @@ func setProxies(c *Config, v string) error {
 		if err != nil {
 			return fmt.Errorf("invalid CIDR or IP %q", part)
 		}
+		a = a.Unmap()
 		c.TrustedProxies = append(c.TrustedProxies, netip.PrefixFrom(a, a.BitLen()))
 	}
 	return nil
@@ -304,12 +313,12 @@ func (c *Config) validate() error {
 	if c.Backup.Dir == "" {
 		c.Backup.Dir = filepath.Join(c.DataDir, "backups")
 	}
-	c.PublicURL = strings.TrimRight(c.PublicURL, "/")
 	if c.PublicURL != "" {
-		u, err := url.Parse(c.PublicURL)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			return fmt.Errorf("public_url %q must be an http(s) URL", c.PublicURL)
+		pu, err := normalizePublicURL(c.PublicURL)
+		if err != nil {
+			return err
 		}
+		c.PublicURL = pu
 	}
 	if (c.TLSCert == "") != (c.TLSKey == "") {
 		return errors.New("tls_cert and tls_key must be set together")
@@ -375,4 +384,21 @@ func FlagUsage() string {
 		fmt.Fprintf(&b, "  --%-18s %s [%s]\n", k.flag, k.usage, k.env)
 	}
 	return b.String()
+}
+
+// normalizePublicURL validates an http(s) base URL and returns it rebuilt from
+// its parsed parts: lowercase scheme and host, no trailing slash. A path is
+// allowed for reverse proxies that serve the hub under a sub-path.
+func normalizePublicURL(raw string) (string, error) {
+	bad := fmt.Errorf("public_url %q must be an http(s) URL with a host and no credentials, query or fragment", raw)
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || u.User != nil || u.ForceQuery || u.RawQuery != "" ||
+		u.Fragment != "" || strings.Contains(raw, "#") {
+		return "", bad
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return "", bad
+	}
+	return scheme + "://" + strings.ToLower(u.Host) + strings.TrimRight(u.EscapedPath(), "/"), nil
 }

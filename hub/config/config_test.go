@@ -206,3 +206,63 @@ func TestClientIP(t *testing.T) {
 		}
 	}
 }
+
+func TestPublicURLNormalised(t *testing.T) {
+	dir := t.TempDir()
+	good := map[string]string{
+		"HTTPS://Mon.Example.com/ovp/": "https://mon.example.com/ovp",
+		"https://h/":                   "https://h",
+		"http://h:8080/a/b":            "http://h:8080/a/b",
+		"https://h":                    "https://h",
+	}
+	for in, want := range good {
+		c, _, err := Load(nil, env(map[string]string{"OVP_DATA_DIR": dir, "OVP_PUBLIC_URL": in}))
+		if err != nil || c.PublicURL != want {
+			t.Errorf("%q -> %q, %v; want %q", in, c.PublicURL, err, want)
+		}
+	}
+	for _, in := range []string{"HTTPS://X", "https://u@h", "https://h/?q", "https://h/?", "https://h/#f", "https://h#", "ftp://h", "https://"} {
+		_, _, err := Load(nil, env(map[string]string{"OVP_DATA_DIR": dir, "OVP_PUBLIC_URL": in}))
+		if in == "HTTPS://X" {
+			if err != nil {
+				t.Errorf("%q must be accepted: %v", in, err)
+			}
+			continue
+		}
+		if err == nil {
+			t.Errorf("want error for public_url %q", in)
+		}
+	}
+}
+
+func TestTrustedProxiesUnmapped(t *testing.T) {
+	dir := t.TempDir()
+	c, _, err := Load(nil, env(map[string]string{"OVP_DATA_DIR": dir, "OVP_TRUSTED_PROXIES": "::ffff:10.0.0.0/104, ::ffff:192.168.1.1"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("192.168.1.1/32")}
+	if len(c.TrustedProxies) != 2 || c.TrustedProxies[0] != want[0] || c.TrustedProxies[1] != want[1] {
+		t.Fatalf("TrustedProxies = %v", c.TrustedProxies)
+	}
+	r, _ := http.NewRequest("GET", "http://hub/", nil)
+	r.RemoteAddr = "10.0.0.2:1"
+	r.Header.Set("X-Forwarded-For", "1.2.3.4")
+	if got := ClientIP(r, c.TrustedProxies); got != "1.2.3.4" {
+		t.Fatalf("ClientIP = %s", got)
+	}
+	_, _, err = Load(nil, env(map[string]string{"OVP_DATA_DIR": dir, "OVP_TRUSTED_PROXIES": "::ffff:0.0.0.0/64"}))
+	if err == nil {
+		t.Fatal("want error for mapped prefix shorter than /96")
+	}
+}
+
+func TestTLSPairRequired(t *testing.T) {
+	dir := t.TempDir()
+	for _, m := range []map[string]string{{"OVP_TLS_KEY": "k.pem"}, {"OVP_TLS_CERT": "c.pem"}} {
+		m["OVP_DATA_DIR"] = dir
+		if _, _, err := Load(nil, env(m)); err == nil {
+			t.Errorf("want error for %v", m)
+		}
+	}
+}
