@@ -1,0 +1,26 @@
+# Build output
+/bin/
+/dist/
+*.exe
+*.test
+*.out
+
+# Web panel and site: build artifacts are never committed
+node_modules/
+/web/dist/
+/hub/webui/dist/
+/site/.vitepress/dist/
+/site/.vitepress/cache/
+
+# Local data
+*.db
+*.db-shm
+*.db-wal
+master.key
+/data/
+
+# Editors and OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
