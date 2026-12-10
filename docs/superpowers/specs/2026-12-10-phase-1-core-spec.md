@@ -456,7 +456,7 @@ ovp-hub doctor           检查数据目录、数据库完整性、磁盘空间
 | `OVP_RETENTION_1H` | `retention.h1` | `8760h` | |
 | `OVP_RETENTION_ALERTS` | `retention.alerts` | `2160h` | 已恢复告警 |
 | `OVP_RETENTION_AUDIT` | `retention.audit` | `4320h` | 审计日志 |
-| `OVP_MIN_FREE_MB` | `min_free_mb` | `200` | 低于此值暂停写样本 |
+| `OVP_MIN_FREE_MB` | `min_free_mb` | `200` | 低于此值暂停写样本；回到「该值 + max(10%, 50MB)」以上才恢复 |
 | `OVP_BACKUP_DIR` | `backup.dir` | `<data_dir>/backups` | |
 | `OVP_BACKUP_INTERVAL` | `backup.interval` | `24h` | `0` 关闭 |
 | `OVP_BACKUP_KEEP` | `backup.keep` | `7` | 保留份数 |
