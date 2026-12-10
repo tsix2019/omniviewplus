@@ -60,9 +60,12 @@ func Hello(h *ovpv1.Hello) error {
 	h.NameHint = CleanString(h.NameHint, maxNameHint)
 
 	kept := h.UnsupportedMetrics[:0]
-	seen := make(map[string]struct{}, len(h.UnsupportedMetrics))
+	seen := make(map[string]struct{}, min(len(h.UnsupportedMetrics), maxUnsupported))
 	for _, m := range h.UnsupportedMetrics {
-		if !MetricName(m) || len(kept) >= maxUnsupported {
+		if len(kept) >= maxUnsupported {
+			break
+		}
+		if !MetricName(m) {
 			continue
 		}
 		if _, dup := seen[m]; dup {
@@ -71,6 +74,7 @@ func Hello(h *ovpv1.Hello) error {
 		seen[m] = struct{}{}
 		kept = append(kept, m)
 	}
+	clear(h.UnsupportedMetrics[len(kept):])
 	h.UnsupportedMetrics = kept
 	return nil
 }

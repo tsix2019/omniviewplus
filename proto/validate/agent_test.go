@@ -97,6 +97,37 @@ func TestHelloFiltersUnsupportedMetrics(t *testing.T) {
 	}
 }
 
+func TestHelloBoundsUnsupportedMetricsWork(t *testing.T) {
+	h := goodHello()
+	h.UnsupportedMetrics = make([]string, 0, 100000)
+	for i := 0; i < 100000; i++ {
+		switch {
+		case i%1000 == 0:
+			h.UnsupportedMetrics = append(h.UnsupportedMetrics, fmt.Sprintf("m%d", i%300)) // valid, often duplicated
+		case i%3 == 0:
+			h.UnsupportedMetrics = append(h.UnsupportedMetrics, fmt.Sprintf("m%d", i)) // valid, unique
+		default:
+			h.UnsupportedMetrics = append(h.UnsupportedMetrics, "Bad Name") // invalid
+		}
+	}
+	if err := Hello(h); err != nil {
+		t.Fatalf("Hello() error = %v", err)
+	}
+	if len(h.UnsupportedMetrics) != 256 {
+		t.Errorf("len(UnsupportedMetrics) = %d, want 256", len(h.UnsupportedMetrics))
+	}
+	seen := make(map[string]bool)
+	for _, m := range h.UnsupportedMetrics {
+		if !MetricName(m) {
+			t.Errorf("kept invalid metric %q", m)
+		}
+		if seen[m] {
+			t.Errorf("kept duplicate metric %q", m)
+		}
+		seen[m] = true
+	}
+}
+
 func TestHelloRejects(t *testing.T) {
 	tests := []struct {
 		name   string
