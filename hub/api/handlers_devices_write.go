@@ -50,22 +50,24 @@ type installJSON struct {
 	Ps1 string `json:"ps1"`
 }
 
-var safeHostRe = regexp.MustCompile(`^[A-Za-z0-9.\-:\[\]]+$`)
-
 // baseURL is the address agents should use: public_url when configured,
 // otherwise the scheme and host of the current request.
+var safeBaseRe = regexp.MustCompile(`^https?://[A-Za-z0-9.\-:\[\]]+(/[A-Za-z0-9._~\-/%]*)?$`)
+
 func (s *Server) baseURL(r *http.Request) (string, error) {
-	if p := strings.TrimRight(s.publicURL(), "/"); p != "" {
-		return p, nil
+	base := strings.TrimRight(s.publicURL(), "/")
+	if base == "" {
+		scheme := "http://"
+		if IsHTTPS(r) {
+			scheme = "https://"
+		}
+		base = scheme + r.Host
 	}
-	host := r.Host
-	if !safeHostRe.MatchString(host) { // the host ends up inside a shell command
-		return "", badRequest("cannot derive the hub address from this request; set public_url")
+	// The base ends up inside a shell command, whatever its source.
+	if !safeBaseRe.MatchString(base) {
+		return "", badRequest("cannot derive a safe hub address; set public_url")
 	}
-	if IsHTTPS(r) {
-		return "https://" + host, nil
-	}
-	return "http://" + host, nil
+	return base, nil
 }
 
 // installCommands renders the one-line installers. flag is "token" or "enroll-token".
@@ -122,6 +124,7 @@ func (s *Server) handleCreateDevice(w http.ResponseWriter, r *http.Request) erro
 		return err
 	}
 	s.Audit(r, "device.create", deviceTarget(id), map[string]any{"name": name, "group": group})
+	w.Header().Set("Cache-Control", "no-store")
 	WriteJSON(w, http.StatusCreated, map[string]any{
 		"device":  s.toDeviceJSON(d),
 		"token":   plain,
@@ -205,6 +208,7 @@ func (s *Server) handleRotateDeviceToken(w http.ResponseWriter, r *http.Request)
 	s.d.Store.ForgetDevice(id)
 	s.ing.Disconnect(id, ovpv1.CloseBadToken)
 	s.Audit(r, "device.rotate_token", deviceTarget(id), nil)
+	w.Header().Set("Cache-Control", "no-store")
 	WriteJSON(w, http.StatusOK, map[string]any{"token": plain, "install": installCommands(base, "token", plain)})
 	return nil
 }
@@ -283,6 +287,7 @@ func (s *Server) handleCreateEnrollToken(w http.ResponseWriter, r *http.Request)
 		return err
 	}
 	s.Audit(r, "enroll_token.create", "enroll_token:"+strconv.FormatInt(id, 10), map[string]any{"name": name, "group": group, "max_uses": req.MaxUses})
+	w.Header().Set("Cache-Control", "no-store")
 	WriteJSON(w, http.StatusCreated, map[string]any{
 		"enroll_token": enrollTokenJSON{ID: id, Name: name, Group: group, ExpiresAt: req.ExpiresAt, MaxUses: req.MaxUses, CreatedAt: now},
 		"token":        plain,

@@ -32,6 +32,9 @@ func TestCreateDevice(t *testing.T) {
 
 	rec := e.do(t, op, "POST", "/api/v1/devices", map[string]string{"name": "  web-1 ", "group": "prod", "note": "rack 3"})
 	wantStatus(t, rec, 201)
+	if rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal("create device response is cacheable")
+	}
 	got := decode[deviceCreatedJSON](t, rec)
 	if got.Device.Name != "web-1" || got.Device.Group != "prod" || got.Device.Note != "rack 3" || got.Device.Status != "never" || got.Device.Online {
 		t.Fatalf("device = %+v", got.Device)
@@ -132,6 +135,9 @@ func TestRotateDeviceToken(t *testing.T) {
 
 	rec := e.do(t, op, "POST", fmt.Sprintf("/api/v1/devices/%d/rotate-token", id), nil)
 	wantStatus(t, rec, 200)
+	if rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal("rotate response is cacheable")
+	}
 	got := decode[deviceTokenJSON](t, rec)
 	if got.Token == created.Token || !strings.HasPrefix(got.Token, "ovp_dev_") || !strings.HasSuffix(got.Install.Sh, "--token "+got.Token) {
 		t.Fatalf("rotated = %+v", got)
@@ -191,6 +197,9 @@ func TestEnrollTokens(t *testing.T) {
 	exp := e.clk.Now().Add(24 * time.Hour).UnixMilli()
 	rec = e.do(t, op, "POST", "/api/v1/enroll-tokens", map[string]any{"name": "lab rollout", "group": "lab", "expires_at": exp, "max_uses": 20})
 	wantStatus(t, rec, 201)
+	if rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal("enroll create response is cacheable")
+	}
 	got := decode[enrollCreatedJSON](t, rec)
 	want := enrollTokenJSON{ID: got.EnrollToken.ID, Name: "lab rollout", Group: "lab", ExpiresAt: &exp, MaxUses: 20, Uses: 0, CreatedAt: e.clk.Now().UnixMilli()}
 	if !reflect.DeepEqual(got.EnrollToken, want) {
@@ -207,7 +216,9 @@ func TestEnrollTokens(t *testing.T) {
 	e.wantAudit(t, "enroll_token.create", fmt.Sprintf("enroll_token:%d", got.EnrollToken.ID), op.name)
 	// The stored hash is the hash of the plain token (what the ingest side looks up).
 	var hash string
-	e.st.Reader().QueryRow(`SELECT token_hash FROM enroll_tokens WHERE id = ?`, got.EnrollToken.ID).Scan(&hash)
+	if err := e.st.Reader().QueryRow(`SELECT token_hash FROM enroll_tokens WHERE id = ?`, got.EnrollToken.ID).Scan(&hash); err != nil {
+		t.Fatal(err)
+	}
 	if hash != ingest.HashToken(got.Token) {
 		t.Fatal("stored hash does not match the issued token")
 	}
@@ -236,4 +247,36 @@ func TestEnrollTokens(t *testing.T) {
 	wantStatus(t, e.do(t, op, "DELETE", path, nil), 204)
 	e.wantAudit(t, "enroll_token.delete", fmt.Sprintf("enroll_token:%d", got.EnrollToken.ID), op.name)
 	wantError(t, e.do(t, op, "DELETE", path, nil), 404, "not_found")
+}
+
+func TestInstallBaseURLValidation(t *testing.T) {
+	for _, bad := range []string{"https://x/$(id)", "https://x/a;id", "https://x/'a", "https://x/a b"} {
+		e := newEnv(t, func(c *config.Config) { c.PublicURL = bad })
+		op := e.actor(t, auth.RoleOperator)
+		wantError(t, e.do(t, op, "POST", "/api/v1/devices", map[string]string{"name": "a"}), 400, "bad_request")
+		var n int
+		if err := e.st.Reader().QueryRow(`SELECT COUNT(*) FROM devices`).Scan(&n); err != nil || n != 0 {
+			t.Fatalf("%q: devices = %d, %v", bad, n, err)
+		}
+	}
+	e := newEnv(t, func(c *config.Config) { c.PublicURL = "https://mon.example.com" })
+	req := e.newReq(t, e.tokenActor(t, auth.RoleOperator, "write"), "POST", "/api/v1/devices", map[string]string{"name": "a"})
+	req.Host = "evil;id"
+	rec := e.send(t, req)
+	wantStatus(t, rec, 201)
+	if got := decode[deviceCreatedJSON](t, rec); !strings.Contains(got.Install.Sh, "--hub https://mon.example.com ") {
+		t.Fatalf("sh = %q", got.Install.Sh)
+	}
+}
+
+func TestCreateDeviceDuplicateNamesAndRoles(t *testing.T) {
+	e := newEnv(t)
+	op := e.actor(t, auth.RoleOperator)
+	wantStatus(t, e.do(t, op, "POST", "/api/v1/devices", map[string]string{"name": "dup"}), 201)
+	wantStatus(t, e.do(t, op, "POST", "/api/v1/devices", map[string]string{"name": "dup"}), 201)
+	if rec := e.do(t, e.actor(t, auth.RoleViewer), "POST", "/api/v1/devices", map[string]string{"name": "x"}); rec.Code != 403 {
+		t.Fatalf("viewer status = %d", rec.Code)
+	}
+	read := e.tokenActor(t, auth.RoleOperator, "read")
+	wantError(t, e.do(t, read, "POST", "/api/v1/devices", map[string]string{"name": "x"}), 403, "read_only_token")
 }
