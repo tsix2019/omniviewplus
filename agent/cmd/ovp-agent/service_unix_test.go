@@ -538,3 +538,41 @@ func TestLchownByName(t *testing.T) {
 		t.Error("an unknown user must be an error")
 	}
 }
+
+// State files left by an earlier run as root go to the service user; a
+// symlink planted in the service-owned directory is left alone.
+func TestInstallHandsOverStateFiles(t *testing.T) {
+	s, rec := fakeSystem(t, "linux", []string{"useradd"}, "run/systemd/system")
+	rec.userExists = true
+	stateDir := s.path("/var/lib/ovp-agent")
+	if err := os.MkdirAll(stateDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stateDir, "state.json"), []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	victim := filepath.Join(t.TempDir(), "victim")
+	if err := os.WriteFile(victim, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(victim, filepath.Join(stateDir, "machine-id")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.install(testConfig(), testExe); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(rec.cmds, "lchown ovp-agent:ovp-agent "+filepath.Join(stateDir, "state.json")) {
+		t.Errorf("state.json was not handed over: %v", rec.cmds)
+	}
+	if info, err := os.Stat(filepath.Join(stateDir, "state.json")); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("state.json mode = %v, %v; want 0600", info.Mode().Perm(), err)
+	}
+	for _, c := range rec.cmds {
+		if strings.Contains(c, "machine-id") {
+			t.Errorf("the planted symlink was touched: %q", c)
+		}
+	}
+	if info, err := os.Stat(victim); err != nil || info.Mode().Perm() != 0o644 {
+		t.Errorf("symlink target mode = %v, %v; want it untouched", info.Mode().Perm(), err)
+	}
+}

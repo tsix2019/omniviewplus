@@ -242,6 +242,9 @@ func (s *system) install(cfg *config.Config, exe string) (string, error) {
 		if err := s.chown(stateDir, serviceUser, serviceUser); err != nil {
 			return "", err
 		}
+		if err := s.handOverStateFiles(stateDir); err != nil {
+			return "", err
+		}
 	}
 
 	switch mgr {
@@ -285,6 +288,41 @@ func (s *system) install(cfg *config.Config, exe string) (string, error) {
 		}
 	}
 	return fmt.Sprintf("ovp-agent is installed and started as a %s service; configuration: %s", mgr, cfg.Path), nil
+}
+
+// stateFiles are the files agent/state keeps in the state directory.
+var stateFiles = []string{"state.json", "machine-id"}
+
+// handOverStateFiles gives the service user the state files that a run as
+// root may have left behind, so that the service can read its token. Only
+// regular files are touched: the service user owns the directory and could
+// have put a symlink or a FIFO there.
+func (s *system) handOverStateFiles(stateDir string) error {
+	for _, name := range stateFiles {
+		p := filepath.Join(stateDir, name)
+		fi, err := os.Lstat(p)
+		if err != nil || !fi.Mode().IsRegular() {
+			continue
+		}
+		if err := s.chown(p, serviceUser, serviceUser); err != nil {
+			return err
+		}
+		// Chmod through a descriptor opened without following a symlink, in
+		// case the file was swapped since Lstat.
+		f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+		if err != nil {
+			continue
+		}
+		fi, err = f.Stat()
+		if err == nil && fi.Mode().IsRegular() {
+			err = f.Chmod(0o600)
+		}
+		f.Close()
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // binaryPath is where the service binary lives under the given manager.
