@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fmt"
 	"net"
 	"net/http"
 	"net/url"
@@ -93,9 +94,9 @@ func (in *probeInput) toProbe() (store.Probe, error) {
 
 	switch {
 	case p.IntervalSec < validate.MinProbeIntervalSec || p.IntervalSec > validate.MaxProbeIntervalSec:
-		return p, badRequest("interval_sec must be between 10 and 3600")
+		return p, badRequest(fmt.Sprintf("interval_sec must be between %d and %d", validate.MinProbeIntervalSec, validate.MaxProbeIntervalSec))
 	case p.TimeoutSec < validate.MinProbeTimeoutSec || p.TimeoutSec > validate.MaxProbeTimeoutSec:
-		return p, badRequest("timeout_sec must be between 1 and 30")
+		return p, badRequest(fmt.Sprintf("timeout_sec must be between %d and %d", validate.MinProbeTimeoutSec, validate.MaxProbeTimeoutSec))
 	case p.Severity != "info" && p.Severity != "warning" && p.Severity != "critical":
 		return p, badRequest(`severity must be "info", "warning" or "critical"`)
 	case p.ExpectStatus != 0 && (p.ExpectStatus < 100 || p.ExpectStatus > 599):
@@ -106,6 +107,9 @@ func (in *probeInput) toProbe() (store.Probe, error) {
 		u, err := url.Parse(p.Target)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			return p, badRequest("target must be an http:// or https:// URL")
+		}
+		if u.User != nil {
+			return p, badRequest("target must not contain credentials")
 		}
 	case "tcp":
 		host, port, err := net.SplitHostPort(p.Target)

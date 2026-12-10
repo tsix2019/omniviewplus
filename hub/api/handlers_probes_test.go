@@ -165,3 +165,48 @@ func TestProbeHistory(t *testing.T) {
 	wantError(t, e.do(t, viewer, "GET", path+"?from=10&to=5", nil), 400, "bad_request")
 	wantError(t, e.do(t, viewer, "GET", "/api/v1/probes/999/history", nil), 404, "not_found")
 }
+
+func TestProbeRejectsURLCredentials(t *testing.T) {
+	e := newEnv(t)
+	op := e.actor(t, auth.RoleOperator)
+	dev := e.addDevice(t, "web-1", "")
+	path := fmt.Sprintf("/api/v1/devices/%d/probes", dev)
+	ok := decode[probeJSON](t, e.do(t, op, "POST", path, map[string]any{"name": "p", "kind": "http", "target": "https://example.com"}))
+	for _, target := range []string{"https://u:p@h/", "http://u@h/", "https://u:@h/"} {
+		body := map[string]any{"name": "x", "kind": "http", "target": target}
+		wantError(t, e.do(t, op, "POST", path, body), 400, "bad_request")
+		wantError(t, e.do(t, op, "PUT", fmt.Sprintf("/api/v1/probes/%d", ok.ID), body), 400, "bad_request")
+	}
+}
+
+func TestProbeDuplicateNamesAllowed(t *testing.T) {
+	e := newEnv(t)
+	op := e.actor(t, auth.RoleOperator)
+	dev := e.addDevice(t, "web-1", "")
+	path := fmt.Sprintf("/api/v1/devices/%d/probes", dev)
+	for i := 0; i < 2; i++ {
+		wantStatus(t, e.do(t, op, "POST", path, map[string]any{"name": "same", "kind": "tcp", "target": "h:1"}), 201)
+	}
+}
+
+func TestProbePermissionsAndScopedPush(t *testing.T) {
+	e := newEnv(t)
+	op, viewer := e.actor(t, auth.RoleOperator), e.actor(t, auth.RoleViewer)
+	d1, d2 := e.addDevice(t, "a", ""), e.addDevice(t, "b", "")
+	body := map[string]any{"name": "p", "kind": "tcp", "target": "h:1"}
+	wantError(t, e.do(t, viewer, "POST", fmt.Sprintf("/api/v1/devices/%d/probes", d1), body), 403, "forbidden")
+
+	p1 := decode[probeJSON](t, e.do(t, op, "POST", fmt.Sprintf("/api/v1/devices/%d/probes", d1), body))
+	p2 := decode[probeJSON](t, e.do(t, op, "POST", fmt.Sprintf("/api/v1/devices/%d/probes", d2), body))
+	e.ing.pushed = nil
+	wantStatus(t, e.do(t, op, "PUT", fmt.Sprintf("/api/v1/probes/%d", p2.ID), body), 200)
+	if !reflect.DeepEqual(e.ing.pushed, []int64{d2}) {
+		t.Fatalf("pushes after update = %v; want [%d]", e.ing.pushed, d2)
+	}
+	wantError(t, e.do(t, op, "PUT", fmt.Sprintf("/api/v1/probes/%d", p2.ID), map[string]any{"name": "p", "kind": "tcp", "target": "h:1", "device_id": d1}), 400, "bad_request")
+	e.ing.pushed = nil
+	wantStatus(t, e.do(t, op, "DELETE", fmt.Sprintf("/api/v1/probes/%d", p1.ID), nil), 204)
+	if !reflect.DeepEqual(e.ing.pushed, []int64{d1}) {
+		t.Fatalf("pushes after delete = %v; want [%d]", e.ing.pushed, d1)
+	}
+}
