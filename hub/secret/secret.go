@@ -11,7 +11,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/tsix2019/omniviewplus/internal/fsperm"
 )
+
+// DirSDDL is the protected Windows DACL applied to the data directory that
+// holds master.key: full control for SYSTEM, Administrators and the owner only.
+const DirSDDL = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;OW)"
 
 const (
 	keyFile = "master.key"
@@ -68,10 +74,13 @@ func readKeyFile(path string) ([]byte, error) {
 	}
 	k, err := decodeKey(string(data))
 	if err != nil {
-		return nil, fmt.Errorf("secret: %s: %w", path, err)
+		return nil, fmt.Errorf("secret: key file %s is corrupt or truncated (%w); fix or remove it deliberately, it will not be regenerated", path, err)
 	}
 	return k, nil
 }
+
+// link is a seam for tests; it creates path as a hard link to tmp.
+var link = os.Link
 
 func loadOrCreate(path string) ([]byte, error) {
 	k, err := readKeyFile(path)
@@ -89,6 +98,10 @@ func loadOrCreate(path string) ([]byte, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("secret: %w", err)
 	}
+	if err := fsperm.RestrictDir(dir, DirSDDL); err != nil {
+		return nil, fmt.Errorf("secret: protect data dir: %w", err)
+	}
+	line := []byte(base64.StdEncoding.EncodeToString(key) + "\n")
 	// Write a private temp file, then hard-link it into place: the key file
 	// appears complete or not at all, and an existing one is never replaced.
 	tmp, err := os.CreateTemp(dir, keyFile+".tmp-*") // created 0600
@@ -96,21 +109,46 @@ func loadOrCreate(path string) ([]byte, error) {
 		return nil, fmt.Errorf("secret: %w", err)
 	}
 	defer os.Remove(tmp.Name())
-	_, werr := tmp.WriteString(base64.StdEncoding.EncodeToString(key) + "\n")
+	_, werr := tmp.Write(line)
 	serr := tmp.Sync()
 	cerr := tmp.Close()
 	if err := errors.Join(werr, serr, cerr); err != nil {
 		return nil, fmt.Errorf("secret: %w", err)
 	}
-	if err := os.Link(tmp.Name(), path); err != nil {
-		if errors.Is(err, fs.ErrExist) {
-			// Another process created it first; use that key.
-			k, rerr := readKeyFile(path)
-			return k, wrap(rerr)
+	lerr := link(tmp.Name(), path)
+	if lerr != nil && !errors.Is(lerr, fs.ErrExist) {
+		// No hard links on this filesystem: create the file exclusively.
+		if err := createExclusive(path, line); err != nil {
+			if errors.Is(err, fs.ErrExist) {
+				lerr = err
+			} else {
+				return nil, fmt.Errorf("secret: %w", err)
+			}
+		} else {
+			lerr = nil
 		}
-		return nil, fmt.Errorf("secret: %w", err)
 	}
+	if lerr != nil { // ErrExist: another process created it first.
+		k, rerr := readKeyFile(path)
+		return k, wrap(rerr)
+	}
+	syncDir(dir)
 	return key, nil
+}
+
+func createExclusive(path string, line []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	_, werr := f.Write(line)
+	serr := f.Sync()
+	cerr := f.Close()
+	if err := errors.Join(werr, serr, cerr); err != nil {
+		_ = os.Remove(path)
+		return err
+	}
+	return nil
 }
 
 func wrap(err error) error {

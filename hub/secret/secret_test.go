@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -89,5 +91,51 @@ func TestRejectsBadInput(t *testing.T) {
 	sealed[len(sealed)-1] ^= 0xff
 	if _, err := b.Unseal(sealed); err == nil {
 		t.Error("want error for tampered ciphertext")
+	}
+}
+
+func TestLinkFailureFallsBackToExclusiveCreate(t *testing.T) {
+	old := link
+	link = func(string, string) error { return &os.LinkError{Op: "link", Err: syscall.EPERM} }
+	defer func() { link = old }()
+	dir := t.TempDir()
+	b1, err := Open(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, _ := b1.Seal([]byte("hi"))
+	b2, err := Open(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := b2.Unseal(sealed); err != nil || string(got) != "hi" {
+		t.Fatalf("key not persisted by fallback: %q, %v", got, err)
+	}
+	if runtime.GOOS != "windows" {
+		fi, _ := os.Stat(filepath.Join(dir, "master.key"))
+		if fi.Mode().Perm() != 0o600 {
+			t.Fatalf("mode = %v", fi.Mode().Perm())
+		}
+	}
+	left, _ := filepath.Glob(filepath.Join(dir, "master.key.tmp-*"))
+	if len(left) != 0 {
+		t.Fatalf("temp files left behind: %v", left)
+	}
+}
+
+func TestTruncatedKeyFileIsAnErrorNotRegenerated(t *testing.T) {
+	for _, content := range []string{"", "QUJD\n"} {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "master.key")
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := Open(dir, "")
+		if err == nil || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), "corrupt or truncated") {
+			t.Fatalf("content %q: err = %v", content, err)
+		}
+		if got, _ := os.ReadFile(path); string(got) != content {
+			t.Fatal("existing key file was modified")
+		}
 	}
 }
