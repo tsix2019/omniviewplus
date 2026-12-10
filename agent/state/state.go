@@ -50,14 +50,23 @@ func writeAtomic(dir, name string, data []byte) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
+	// Windows: protected DACL on the directory; the temp file inherits it and
+	// keeps it across the rename. No-op elsewhere.
+	if err := restrictDir(dir); err != nil {
+		return err
+	}
 	tmp, err := os.CreateTemp(dir, name+".*.tmp")
 	if err != nil {
 		return err
 	}
 	tmpName := tmp.Name()
 	_, werr := tmp.Write(data)
+	var serr error
+	if werr == nil {
+		serr = tmp.Sync()
+	}
 	cerr := tmp.Close()
-	if err := errors.Join(werr, cerr, os.Chmod(tmpName, 0o600)); err != nil {
+	if err := errors.Join(werr, serr, cerr, os.Chmod(tmpName, 0o600)); err != nil {
 		os.Remove(tmpName)
 		return err
 	}
@@ -65,6 +74,7 @@ func writeAtomic(dir, name string, data []byte) error {
 		os.Remove(tmpName)
 		return err
 	}
+	syncDir(dir)
 	return nil
 }
 
