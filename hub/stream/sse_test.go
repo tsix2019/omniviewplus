@@ -91,6 +91,9 @@ func TestSSEStreamsEvents(t *testing.T) {
 	if cc := c.resp.Header.Get("Cache-Control"); cc != "no-cache" {
 		t.Fatalf("Cache-Control = %q", cc)
 	}
+	if xa := c.resp.Header.Get("X-Accel-Buffering"); xa != "no" {
+		t.Fatalf("X-Accel-Buffering = %q", xa)
+	}
 	if got := c.frame(t); got != ": ok" {
 		t.Fatalf("first frame = %q; want \": ok\"", got)
 	}
@@ -184,5 +187,86 @@ func TestWriteEventFraming(t *testing.T) {
 				t.Fatalf("got %q; want %q", sb.String(), c.want)
 			}
 		})
+	}
+}
+
+// failWriter is a ResponseWriter whose Write and Flush fail from the given
+// call number on (0 = never). It also records write deadlines.
+type failWriter struct {
+	hdr                http.Header
+	writes, flushes    int
+	failWrite, failFlu int
+	deadlines          []time.Time
+}
+
+func (f *failWriter) Header() http.Header { return f.hdr }
+func (f *failWriter) WriteHeader(int)     {}
+func (f *failWriter) Write(p []byte) (int, error) {
+	f.writes++
+	if f.failWrite > 0 && f.writes >= f.failWrite {
+		return 0, errors.New("write failed")
+	}
+	return len(p), nil
+}
+func (f *failWriter) FlushError() error {
+	f.flushes++
+	if f.failFlu > 0 && f.flushes >= f.failFlu {
+		return errors.New("flush failed")
+	}
+	return nil
+}
+func (f *failWriter) SetWriteDeadline(t time.Time) error {
+	f.deadlines = append(f.deadlines, t)
+	return nil
+}
+
+// serveUntilReturn runs Serve on w, publishes one event once subscribed and
+// asserts Serve returns and cleans up.
+func serveUntilReturn(t *testing.T, w *failWriter) {
+	t.Helper()
+	bus := NewBus()
+	s := NewSSE(bus, clock.NewFake(time.UnixMilli(1_790_000_000_000)))
+	req := httptest.NewRequest("GET", "/", nil)
+	done := make(chan error, 1)
+	go func() { done <- s.Serve(w, req, 1, []string{"overview"}) }()
+	eventually(t, "the subscription", func() bool { return bus.HasSubscribers("overview") || len(done) > 0 })
+	bus.Publish("overview", "x", map[string]int{"a": 1})
+	eventually(t, "Serve to return", func() bool { return len(done) > 0 })
+	if err := <-done; err != nil {
+		t.Fatalf("Serve = %v; want nil", err)
+	}
+	if bus.HasSubscribers("overview") {
+		t.Fatal("subscription leaked")
+	}
+	if n := s.Active(1); n != 0 {
+		t.Fatalf("Active = %d; want 0", n)
+	}
+}
+
+func TestSSEExitOnWriteError(t *testing.T) {
+	for _, n := range []int{1, 2} { // ": ok" write, then the event write
+		w := &failWriter{hdr: http.Header{}, failWrite: n}
+		serveUntilReturn(t, w)
+	}
+}
+
+func TestSSEExitOnFlushError(t *testing.T) {
+	for _, n := range []int{1, 2} { // after ": ok", then after the event
+		w := &failWriter{hdr: http.Header{}, failFlu: n}
+		serveUntilReturn(t, w)
+	}
+}
+
+func TestSSEArmsWriteDeadline(t *testing.T) {
+	w := &failWriter{hdr: http.Header{}, failWrite: 2}
+	before := time.Now()
+	serveUntilReturn(t, w)
+	if len(w.deadlines) == 0 {
+		t.Fatal("no write deadline set")
+	}
+	for _, d := range w.deadlines {
+		if d.Before(before.Add(sseWriteTimeout)) || d.After(time.Now().Add(sseWriteTimeout)) {
+			t.Fatalf("deadline %v is not now+%v", d, sseWriteTimeout)
+		}
 	}
 }

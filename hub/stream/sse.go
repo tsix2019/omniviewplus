@@ -19,6 +19,10 @@ const (
 	KeepAliveInterval = 20 * time.Second
 )
 
+// sseWriteTimeout bounds each frame write so a half-open peer cannot hold a
+// stream slot until the OS TCP timeout.
+const sseWriteTimeout = 30 * time.Second
+
 // ErrTooManyStreams is returned by Serve when the user is at MaxStreamsPerUser.
 var ErrTooManyStreams = errors.New("stream: too many concurrent streams")
 
@@ -95,7 +99,11 @@ func (s *SSE) Serve(w http.ResponseWriter, r *http.Request, userID int64, topics
 	defer s.release(userID)
 
 	rc := http.NewResponseController(w)
-	_ = rc.SetWriteDeadline(time.Time{}) // the server's WriteTimeout must not cut the stream
+	// The per-write deadline replaces the server-wide WriteTimeout, which must
+	// not cut a long-lived stream. It bounds a socket write, so it uses the
+	// real time.Now, not the injected clock (a fake clock never moves it).
+	// Errors (http.ErrNotSupported on recorders) are ignored.
+	arm := func() { _ = rc.SetWriteDeadline(time.Now().Add(sseWriteTimeout)) }
 
 	h := w.Header()
 	h.Set("Content-Type", "text/event-stream")
@@ -108,6 +116,7 @@ func (s *SSE) Serve(w http.ResponseWriter, r *http.Request, userID int64, topics
 	events, cancel := s.bus.Subscribe(topics)
 	defer cancel()
 
+	arm()
 	if _, err := fmt.Fprint(w, ": ok\n\n"); err != nil {
 		return nil
 	}
@@ -122,14 +131,17 @@ func (s *SSE) Serve(w http.ResponseWriter, r *http.Request, userID int64, topics
 			if !ok {
 				return nil
 			}
+			arm()
 			if _, err := writeEvent(w, ev); err != nil {
 				return nil
 			}
 		case <-ticker.C():
+			arm()
 			if _, err := fmt.Fprint(w, ": keep-alive\n\n"); err != nil {
 				return nil
 			}
 		}
+		arm()
 		if err := rc.Flush(); err != nil {
 			return nil
 		}
