@@ -5923,7 +5923,7 @@ func Settle(u SelfUpdate, startErr error, log *slog.Logger) int
   - `agent/cmd/ovp-agent`：`func runUpdate(args []string) int`，在 `func table() []command` 里登记为 `{"update", "...", runUpdate}`。
   - 命令行：`ovp-hub update [--check] [配置参数…]`、`ovp-agent update [--check] [--github-mirror URL]`。
 
-另外消费规格 19.2 的 `config.Load(args []string, getenv func(string) string) (*Config, []string, error)`、字段 `Config.DataDir`、`PublicURL`、`Listen`、`Update.Check`、`Update.GithubMirror`，装配成员 `a.cfg`、`a.clk`、`a.log`、`a.st`、`a.ing`、`a.mux`、`a.background(fn func(ctx))`，以及 `selfupdate.Executable() (string, error)`。
+另外消费规格 19.2 的 `config.Load(args []string, getenv func(string) string) (*Config, []string, error)`、字段 `Config.DataDir`、`PublicURL`、`Listen`、`Update.Check`、`Update.GitHubMirror`，装配成员 `a.cfg`、`a.clk`、`a.log`、`a.st`、`a.ing`、`a.mux`、`a.background(fn func(ctx))`，以及 `selfupdate.Executable() (string, error)`。
 
 `ovp-hub update` 用 `config.Load` 读取与 `serve` 完全相同的配置（配置文件、`OVP_` 环境变量、命令行参数，例如 `--config`、`--update-github-mirror`），所以配置文件里关掉检查更新时它同样拒绝执行。`ovp-agent update` 只读环境变量和自己的两个参数（`OVP_UPDATE_CHECK`、`OVP_GITHUB_MIRROR`、`OVP_INSTALL_TYPE`）：采集端配置加载函数的签名不在第 19 节里。见文末「规格澄清」。
 
@@ -6151,7 +6151,7 @@ func runUpdate(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		CheckOnly:   check,
 		Enabled:     cfg.Update.Check,
 		InstallType: installtype.Detect(),
-		GitHub:      &ghrelease.Client{Repo: meta.Repo, Mirror: cfg.Update.GithubMirror, HTTP: &http.Client{Timeout: 15 * time.Minute}},
+		GitHub:      &ghrelease.Client{Repo: meta.Repo, Mirror: cfg.Update.GitHubMirror, HTTP: &http.Client{Timeout: 15 * time.Minute}},
 		ExePath:     exe,
 		GOOS:        runtime.GOOS,
 		GOARCH:      runtime.GOARCH,
@@ -6259,7 +6259,7 @@ Expected: 仓库尚无发布时输出 `Could not check for updates: ghrelease: n
 		Devices:   a.st,
 		Agents:    a.ing,
 		Clock:     a.clk,
-		GitHub:    &ghrelease.Client{Repo: meta.Repo, Mirror: a.cfg.Update.GithubMirror, HTTP: &http.Client{Timeout: 15 * time.Minute}},
+		GitHub:    &ghrelease.Client{Repo: meta.Repo, Mirror: a.cfg.Update.GitHubMirror, HTTP: &http.Client{Timeout: 15 * time.Minute}},
 		Repo:      agentRepo,
 		Enabled:   a.cfg.Update.Check,
 		Version:   meta.Version,

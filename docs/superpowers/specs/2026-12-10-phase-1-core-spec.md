@@ -449,7 +449,7 @@ ovp-hub doctor           检查数据目录、数据库完整性、磁盘空间
 | `OVP_DATA_DIR` | `data_dir` | Linux `/var/lib/ovp-hub`；Docker `/data` | 数据目录 |
 | `OVP_PUBLIC_URL` | `public_url` | 空 | 对外地址，用于安装命令和通知中的链接 |
 | `OVP_TLS_CERT` / `OVP_TLS_KEY` | `tls_cert` / `tls_key` | 空 | 直接启用 TLS |
-| `OVP_TRUSTED_PROXIES` | `trusted_proxies` | 空 | 逗号分隔 CIDR，只信任这些来源的 `X-Forwarded-*` |
+| `OVP_TRUSTED_PROXIES` | `trusted_proxies` | 空 | 逗号分隔 CIDR 或单个 IP（视为 /32、/128），只信任这些来源的 `X-Forwarded-*` |
 | `OVP_REPORT_INTERVAL` | `report_interval` | `30s` | 下发给采集端的基础间隔（5s–300s） |
 | `OVP_RETENTION_RAW` | `retention.raw` | `24h` | |
 | `OVP_RETENTION_1M` | `retention.m1` | `168h` | |
@@ -1340,7 +1340,7 @@ func Load(args []string, getenv func(string) string) (*Config, []string, error) 
 func (c *Config) DBPath() string                    // <data_dir>/ovp.db
 // 字段：Listen、DataDir、PublicURL、TLSCert、TLSKey、TrustedProxies、ReportInterval、
 //       Retention{Raw,M1,H1,Alerts,Audit}、MinFreeMB、Backup{Dir,Interval,Keep}、
-//       Update{Check,GithubMirror}、LogLevel
+//       Update{Check,GitHubMirror}、LogLevel
 // 命令行参数名由配置键机械推导（--data-dir、--retention-raw…），另有 --config
 
 // ---------- hub/store 追加 ----------
