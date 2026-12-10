@@ -14,7 +14,8 @@ import (
 	"sync"
 	"time"
 
-	_ "modernc.org/sqlite"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 
 	"github.com/tsix2019/omniviewplus/internal/clock"
 	"github.com/tsix2019/omniviewplus/internal/fsperm"
@@ -26,7 +27,7 @@ const (
 	readerConns   = 4
 
 	basePragmas = "_pragma=busy_timeout(5000)&_pragma=foreign_keys(ON)"
-	writerDSN   = basePragmas + "&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_txlock=immediate"
+	writerDSN   = basePragmas + "&_pragma=synchronous(NORMAL)&_txlock=immediate" // WAL: see enableWAL
 	readerDSN   = basePragmas + "&_pragma=query_only(1)"
 )
 
@@ -74,6 +75,10 @@ func Open(ctx context.Context, path string, clk clock.Clock) (*Store, error) {
 		return nil, fmt.Errorf("store: %w", err)
 	}
 	w.SetMaxOpenConns(1)
+	if err := enableWAL(ctx, w); err != nil {
+		_ = w.Close()
+		return nil, err
+	}
 	if err := migrate(ctx, w); err != nil {
 		_ = w.Close()
 		return nil, err
@@ -105,14 +110,56 @@ func Open(ctx context.Context, path string, clk clock.Clock) (*Store, error) {
 	return s, nil
 }
 
-// protect creates the directory holding path (0700) and restricts it on
-// Windows, then makes sure the database file exists with mode 0600 before
-// SQLite opens it: SQLite creates the -wal and -shm files with the mode of
-// the database file, so none of them is readable by other users.
+// walAttempts bounds how often enableWAL retries; each retry first waits
+// (through the busy handler, up to busy_timeout) for the competing locks.
+const walAttempts = 10
+
+// enableWAL switches the database to WAL mode, which is persistent, so later
+// connections (including the reader pool) use it without asking. The switch
+// takes an exclusive lock without consulting the busy handler, so another
+// connection that is reading or migrating a fresh database at the same time
+// makes it fail with SQLITE_BUSY at once. On that error enableWAL waits with
+// BEGIN EXCLUSIVE, which does use the busy handler, and tries again.
+func enableWAL(ctx context.Context, db *sql.DB) error {
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("store: %w", err)
+	}
+	defer conn.Close()
+	for attempt := 1; ; attempt++ {
+		var mode string
+		err := conn.QueryRowContext(ctx, `PRAGMA journal_mode = WAL`).Scan(&mode)
+		if err == nil {
+			if mode != "wal" {
+				return fmt.Errorf("store: journal_mode is %q, want wal", mode)
+			}
+			return nil
+		}
+		var se *sqlite.Error
+		if !errors.As(err, &se) || se.Code()&0xff != sqlite3.SQLITE_BUSY || attempt == walAttempts {
+			return fmt.Errorf("store: enable WAL: %w", err)
+		}
+		if _, err := conn.ExecContext(ctx, `BEGIN EXCLUSIVE`); err != nil {
+			return fmt.Errorf("store: enable WAL: %w", err)
+		}
+		if _, err := conn.ExecContext(ctx, `COMMIT`); err != nil {
+			return fmt.Errorf("store: enable WAL: %w", err)
+		}
+	}
+}
+
+// protect creates the directory holding path, sets it to 0700 on Unix (if
+// we own it) or gives it the protected DACL on Windows, then makes sure the
+// database file exists with mode 0600 before SQLite opens it: SQLite creates
+// the -wal and -shm files with the mode of the database file, so none of
+// them is readable by other users.
 func protect(path string) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("store: %w", err)
+	}
+	if err := tightenDir(dir); err != nil {
+		return fmt.Errorf("store: protect data dir: %w", err)
 	}
 	if err := fsperm.RestrictDir(dir, fsperm.PrivateDirSDDL); err != nil {
 		return fmt.Errorf("store: protect data dir: %w", err)
