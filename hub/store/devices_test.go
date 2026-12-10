@@ -61,7 +61,10 @@ func TestDeviceCRUD(t *testing.T) {
 	if err := st.UpdateDeviceHello(ctx, id, hello, "203.0.113.5"); err != nil {
 		t.Fatal(err)
 	}
-	d, _ = st.GetDevice(ctx, id)
+	d, err = st.GetDevice(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if d.Hostname != "web-1.local" || d.OS != "linux" || d.Arch != "amd64" || d.Platform != "ubuntu 24.04" ||
 		d.Kernel != "6.8.0" || d.AgentVersion != "0.1.0" || d.InstallType != "binary" || d.LastIP != "203.0.113.5" {
 		t.Fatalf("hello not applied: %+v", d)
@@ -103,7 +106,10 @@ func TestEnrollDevice(t *testing.T) {
 	if err != nil || !r1.Created {
 		t.Fatalf("first enroll = %+v, %v", r1, err)
 	}
-	d, _ := st.GetDevice(ctx, r1.DeviceID)
+	d, err := st.GetDevice(ctx, r1.DeviceID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if d.Name != "a" || d.Group != "lab" || d.Fingerprint != "fp-a" {
 		t.Fatalf("enrolled device = %+v", d)
 	}
@@ -191,5 +197,32 @@ func TestSaveInventory(t *testing.T) {
 	}
 	if err := st.SaveInventory(ctx, 999, "netinfo", []byte(`{}`)); err == nil {
 		t.Error("unknown device must fail")
+	}
+}
+
+func TestEnrollEmptyFingerprintAndUnlimited(t *testing.T) {
+	st, _ := openTest(t)
+	ctx := context.Background()
+	mustExec(t, st, `INSERT INTO enroll_tokens(name, token_hash, created_at) VALUES('open', 'enr-open', ?)`, t0)
+	id, err := st.CreateDevice(ctx, "admin", "", "admin-tok", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fp := range []string{"", "  "} {
+		if _, err := st.EnrollDevice(ctx, EnrollParams{EnrollHash: "enr-open", Fingerprint: fp, Name: "x", NewTokenHash: "evil"}); err == nil {
+			t.Fatalf("fingerprint %q must be rejected", fp)
+		}
+	}
+	d, err := st.GetDevice(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DeviceByTokenHash(ctx, "admin-tok"); err != nil || d.ID != id {
+		t.Fatalf("existing device token changed: %v", err)
+	}
+	for _, fp := range []string{"u1", "u2", "u3"} {
+		if r, err := st.EnrollDevice(ctx, EnrollParams{EnrollHash: "enr-open", Fingerprint: fp, Name: fp, NewTokenHash: "t-" + fp}); err != nil || !r.Created {
+			t.Fatalf("unlimited enroll %s = %+v, %v", fp, r, err)
+		}
 	}
 }

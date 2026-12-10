@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
 
 	ovpv1 "github.com/tsix2019/omniviewplus/proto/ovp/v1"
 )
@@ -67,7 +68,7 @@ func (s *Store) DeviceByFingerprint(ctx context.Context, fp string) (*Device, er
 		return nil, ErrNotFound
 	}
 	return scanDevice(s.r.QueryRowContext(ctx,
-		`SELECT `+deviceCols+` FROM devices WHERE fingerprint = ? ORDER BY id LIMIT 1`, fp))
+		`SELECT `+deviceCols+` FROM devices WHERE fingerprint = ? AND fingerprint <> '' ORDER BY id LIMIT 1`, fp))
 }
 
 func (s *Store) GetDevice(ctx context.Context, id int64) (*Device, error) {
@@ -111,7 +112,9 @@ func (s *Store) UpdateDeviceHello(ctx context.Context, id int64, h *ovpv1.Hello,
 		if err != nil {
 			return err
 		}
-		if n, _ := res.RowsAffected(); n == 0 {
+		if n, err := res.RowsAffected(); err != nil {
+			return err
+		} else if n == 0 {
 			return ErrNotFound
 		}
 		return nil
@@ -155,6 +158,9 @@ func (s *Store) EnrollTokenUsable(ctx context.Context, enrollHash string) error 
 // token. A known fingerprint keeps its device and only gets a new token; an
 // unknown one creates a device and consumes one use of the enroll token.
 func (s *Store) EnrollDevice(ctx context.Context, p EnrollParams) (EnrollResult, error) {
+	if strings.TrimSpace(p.Fingerprint) == "" {
+		return EnrollResult{}, errors.New("store: empty fingerprint")
+	}
 	var out EnrollResult
 	err := s.Write(ctx, func(tx *sql.Tx) error {
 		out = EnrollResult{}
@@ -177,7 +183,7 @@ func (s *Store) EnrollDevice(ctx context.Context, p EnrollParams) (EnrollResult,
 
 		var devID int64
 		err = tx.QueryRowContext(ctx,
-			`SELECT id FROM devices WHERE fingerprint = ? ORDER BY id LIMIT 1`, p.Fingerprint).Scan(&devID)
+			`SELECT id FROM devices WHERE fingerprint = ? AND fingerprint <> '' ORDER BY id LIMIT 1`, p.Fingerprint).Scan(&devID)
 		switch {
 		case err == nil:
 			if _, err := tx.ExecContext(ctx, `UPDATE devices SET token_hash = ? WHERE id = ?`, p.NewTokenHash, devID); err != nil {
