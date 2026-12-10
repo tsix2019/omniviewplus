@@ -1,0 +1,157 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"strings"
+)
+
+// Channel is one row of the channels table. ConfigEnc is the sealed JSON config.
+type Channel struct {
+	ID          int64
+	Name        string
+	Type        string
+	ConfigEnc   []byte
+	Enabled     bool
+	MinSeverity string
+	CreatedAt   int64
+}
+
+// ErrChannelNameTaken is returned when a channel name violates the UNIQUE constraint.
+var ErrChannelNameTaken = errors.New("store: channel name taken")
+
+func channelNameConflict(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed: channels.name")
+}
+
+func (s *Store) CreateChannel(ctx context.Context, c *Channel) (int64, error) {
+	var id int64
+	err := s.Write(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx,
+			`INSERT INTO channels(name,type,config_enc,enabled,min_severity,created_at) VALUES(?,?,?,?,?,?)`,
+			c.Name, c.Type, c.ConfigEnc, c.Enabled, c.MinSeverity, c.CreatedAt)
+		if err != nil {
+			return err
+		}
+		id, err = res.LastInsertId()
+		return err
+	})
+	if channelNameConflict(err) {
+		return 0, ErrChannelNameTaken
+	}
+	return id, err
+}
+
+// UpdateChannel updates name, config, enabled and min_severity. The type is immutable.
+func (s *Store) UpdateChannel(ctx context.Context, c *Channel) error {
+	err := s.Write(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx,
+			`UPDATE channels SET name=?, config_enc=?, enabled=?, min_severity=? WHERE id=?`,
+			c.Name, c.ConfigEnc, c.Enabled, c.MinSeverity, c.ID)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return ErrNotFound
+		}
+		return nil
+	})
+	if channelNameConflict(err) {
+		return ErrChannelNameTaken
+	}
+	return err
+}
+
+// DeleteChannel removes the channel and strips its id from every rule's channel_ids,
+// so that no rule keeps pointing at a channel that no longer exists.
+func (s *Store) DeleteChannel(ctx context.Context, id int64) error {
+	return s.Write(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `DELETE FROM channels WHERE id=?`, id)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return ErrNotFound
+		}
+		rows, err := tx.QueryContext(ctx, `SELECT id, channel_ids FROM alert_rules WHERE channel_ids <> '[]'`)
+		if err != nil {
+			return err
+		}
+		type update struct {
+			ruleID int64
+			ids    string
+		}
+		var updates []update
+		for rows.Next() {
+			var ruleID int64
+			var raw string
+			if err := rows.Scan(&ruleID, &raw); err != nil {
+				rows.Close()
+				return err
+			}
+			var ids []int64
+			if err := json.Unmarshal([]byte(raw), &ids); err != nil {
+				continue
+			}
+			kept := make([]int64, 0, len(ids))
+			for _, v := range ids {
+				if v != id {
+					kept = append(kept, v)
+				}
+			}
+			if len(kept) != len(ids) {
+				b, _ := json.Marshal(kept)
+				updates = append(updates, update{ruleID, string(b)})
+			}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+		for _, u := range updates {
+			if _, err := tx.ExecContext(ctx, `UPDATE alert_rules SET channel_ids=? WHERE id=?`, u.ids, u.ruleID); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+const channelCols = `id,name,type,config_enc,enabled,min_severity,created_at`
+
+func scanChannel(sc interface{ Scan(dest ...any) error }) (Channel, error) {
+	var c Channel
+	err := sc.Scan(&c.ID, &c.Name, &c.Type, &c.ConfigEnc, &c.Enabled, &c.MinSeverity, &c.CreatedAt)
+	return c, err
+}
+
+func (s *Store) GetChannel(ctx context.Context, id int64) (*Channel, error) {
+	c, err := scanChannel(s.Reader().QueryRowContext(ctx, `SELECT `+channelCols+` FROM channels WHERE id=?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &c, nil
+}
+
+func (s *Store) ListChannels(ctx context.Context) ([]Channel, error) {
+	rows, err := s.Reader().QueryContext(ctx, `SELECT `+channelCols+` FROM channels ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Channel
+	for rows.Next() {
+		c, err := scanChannel(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
