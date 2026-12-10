@@ -1067,6 +1067,28 @@ type Fake struct{ /* … */ }                         // 测试用
 func NewFake(start time.Time) *Fake
 func (f *Fake) Advance(d time.Duration)
 
+// ---------- internal/selfupdate（计划 2 建立；计划 7 的 update 命令复用）----------
+package selfupdate
+
+const (
+    ExitRestart    = 10   // 升级后请服务管理器重启
+    ExitRolledBack = 11
+)
+// Replace 试运行 newPath 的 version 子命令（输出须含 wantVersion），
+// 把当前可执行文件改名为 .bak，再把 newPath 原子改名到位
+func Replace(newPath, wantVersion string) error
+func Pending() bool        // 当前可执行文件旁是否存在 .bak
+func Confirm() error       // 删除 .bak
+func Rollback() error      // 用 .bak 恢复
+
+// ---------- hub/maintenance（计划 3 建立；计划 4 的备份路由与命令复用）----------
+package maintenance
+
+type BackupInfo struct{ Name string; Size int64; CreatedAt int64 }
+func Backup(ctx context.Context, st *store.Store, dir string, keep int, clk clock.Clock) (BackupInfo, error)
+func ListBackups(dir string) ([]BackupInfo, error)
+func BackupTo(ctx context.Context, st *store.Store, file string) error   // ovp-hub backup <file>
+
 // ---------- hub/store（计划 3 建立；计划 4、5、7 追加各自的表访问方法）----------
 package store
 
@@ -1246,3 +1268,5 @@ func (e *Engine) RegisterRoutes(s *api.Server)                     // rules、ch
 | 6 | 网页面板 | 4（接口描述）、5 |
 | 7 | 检查更新、安装与发布 | 2、4 |
 | 8 | 官网与开源配套 | 1（可与 2–7 并行） |
+
+`proto/openapi.yaml` 由计划 4 建立（含公共部分和它实现的路由）；计划 5、7 各自追加自己实现的路由。计划 3 建立全部数据表的迁移（8.3 的完整结构），后续计划只追加访问方法，不改表结构。
