@@ -14,11 +14,14 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tsix2019/omniviewplus/hub/api"
 	"github.com/tsix2019/omniviewplus/hub/config"
 	"github.com/tsix2019/omniviewplus/hub/ingest"
 	"github.com/tsix2019/omniviewplus/hub/maintenance"
 	"github.com/tsix2019/omniviewplus/hub/secret"
 	"github.com/tsix2019/omniviewplus/hub/store"
+	"github.com/tsix2019/omniviewplus/hub/stream"
+	"github.com/tsix2019/omniviewplus/hub/webui"
 	"github.com/tsix2019/omniviewplus/internal/clock"
 	"github.com/tsix2019/omniviewplus/proto/meta"
 	ovpv1 "github.com/tsix2019/omniviewplus/proto/ovp/v1"
@@ -44,6 +47,8 @@ type app struct {
 	st  *store.Store
 	ing *ingest.Hub
 	mux *http.ServeMux
+	bus *stream.Bus
+	api *api.Server
 	// app:fields - later plans add their components here
 	// (plan 4: bus *stream.Bus, api *api.Server; plan 5: alerts *alert.Engine).
 
@@ -130,6 +135,11 @@ func (a *app) serve(ctx context.Context) (err error) {
 
 	// wire:bus - plan 4 creates the event bus here (stream.NewBus) and
 	// appends its publishers to a.reportSinks, a.probeSinks, a.statusSinks.
+	a.bus = stream.NewBus()
+	bridge := stream.NewBridge(a.bus, a.clk)
+	a.reportSinks = append(a.reportSinks, bridge.OnReport)
+	a.probeSinks = append(a.probeSinks, bridge.OnProbe)
+	a.statusSinks = append(a.statusSinks, bridge.OnStatus)
 
 	a.ing = ingest.New(ingest.Options{
 		Store:          st,
@@ -145,6 +155,22 @@ func (a *app) serve(ctx context.Context) (err error) {
 
 	// wire:api - plan 4 creates the REST server here (api.New) and mounts
 	// it: a.mux.Handle("/api/v1/", ...); the web panel goes on "/".
+	//
+	// Shutdown order: ing.Close runs before the background tasks stop, so
+	// agent handlers may still call the bridge's sinks while bridge.Run is
+	// alive. The sinks only publish to the bus, which never blocks and needs
+	// no closing; a late Tick's Boost after ing.Close finds no agent.
+	bridge.SetBooster(a.ing.Boost)
+	a.background(bridge.Run)
+	a.api = api.New(api.Deps{Store: st, Ingest: a.ing, Bus: a.bus, Secret: box, Clock: a.clk, Config: cfg})
+	// Precompute the unknown-user login hash without delaying startup; the
+	// task returns as soon as it is done.
+	a.background(func(context.Context) { a.api.WarmAuth() })
+	a.api.SetFallback(webui.Handler())
+	// One mount serves /api/v1/, a JSON 404 for other /api/ paths and the
+	// web panel; "GET /healthz" and "GET /ws/agent" above are more specific
+	// patterns and keep winning.
+	a.mux.Handle("/", a.api.Handler())
 
 	// wire:alert - plan 5 creates notify.NewDispatcher and alert.NewEngine
 	// here, calls RegisterRoutes and a.background(engine.Run).
@@ -188,6 +214,7 @@ func realIP(next http.Handler, trusted []netip.Prefix) http.Handler {
 		if err != nil {
 			port = "0"
 		}
+		r = api.NoteForwardedProto(r, trusted) // must see the direct peer: before the rewrite
 		r.RemoteAddr = net.JoinHostPort(config.ClientIP(r, trusted), port)
 		next.ServeHTTP(w, r)
 	})

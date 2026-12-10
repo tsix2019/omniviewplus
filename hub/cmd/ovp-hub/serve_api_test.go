@@ -1,0 +1,134 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"io"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"net/netip"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/tsix2019/omniviewplus/hub/api"
+)
+
+func httpGet(t *testing.T, c *http.Client, url string) (int, http.Header, string) {
+	t.Helper()
+	resp, err := c.Get(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, resp.Header, string(body)
+}
+
+// TestServeMountsAPIStreamAndPanel checks the wiring added at "wire:bus" and
+// "wire:api": the REST API, the event stream and the web panel are reachable
+// through the hub's root mux, next to /healthz and /ws/agent.
+func TestServeMountsAPIStreamAndPanel(t *testing.T) {
+	s := startServe(t, filepath.Join(t.TempDir(), "data"))
+	base := "http://" + s.addr
+	jar, _ := cookiejar.New(nil)
+	c := &http.Client{Jar: jar}
+
+	if code, _, body := httpGet(t, c, base+"/healthz"); code != 200 || strings.TrimSpace(body) != `{"status":"ok"}` {
+		t.Fatalf("/healthz = %d %q", code, body)
+	}
+	if code, _, body := httpGet(t, c, base+"/api/v1/setup"); code != 200 || !strings.Contains(body, `"required":true`) {
+		t.Fatalf("GET /api/v1/setup = %d %q", code, body)
+	}
+	if code, _, body := httpGet(t, c, base+"/api/v1/overview"); code != 409 || !strings.Contains(body, "setup_required") {
+		t.Fatalf("GET /api/v1/overview before setup = %d %q; want 409 setup_required", code, body)
+	}
+	if code, _, body := httpGet(t, c, base+"/api/v1/nope"); code != 404 || !strings.Contains(body, `"not_found"`) {
+		t.Fatalf("unknown API path = %d %q; want a JSON 404", code, body)
+	}
+
+	// Panel routes are answered with HTML and the security headers.
+	for _, path := range []string{"/", "/devices/12"} {
+		code, hdr, _ := httpGet(t, c, base+path)
+		if code != 200 || !strings.Contains(hdr.Get("Content-Type"), "text/html") {
+			t.Fatalf("GET %s = %d %q; want the panel", path, code, hdr.Get("Content-Type"))
+		}
+		if hdr.Get("X-Frame-Options") != "DENY" || hdr.Get("Content-Security-Policy") == "" {
+			t.Fatalf("GET %s: security headers missing", path)
+		}
+	}
+
+	// Create the administrator; the response sets the session cookie.
+	resp, err := c.Post(base+"/api/v1/setup", "application/json",
+		strings.NewReader(`{"username":"root","password":"correct horse battery"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 201 {
+		t.Fatalf("POST /api/v1/setup = %d", resp.StatusCode)
+	}
+	if code, _, body := httpGet(t, c, base+"/api/v1/overview"); code != 200 || !strings.Contains(body, `"devices"`) {
+		t.Fatalf("GET /api/v1/overview after setup = %d %q", code, body)
+	}
+
+	// The event stream is connected to the bus created at "wire:bus".
+	sctx, stopStream := context.WithTimeout(context.Background(), waitTimeout)
+	defer stopStream()
+	req, _ := http.NewRequestWithContext(sctx, "GET", base+"/api/v1/stream?topics=overview", nil)
+	stream, err := c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stream.StatusCode != 200 || !strings.HasPrefix(stream.Header.Get("Content-Type"), "text/event-stream") {
+		t.Fatalf("GET /api/v1/stream = %d %q", stream.StatusCode, stream.Header.Get("Content-Type"))
+	}
+	line, err := bufio.NewReader(stream.Body).ReadString('\n')
+	if err != nil || line != ": ok\n" {
+		t.Fatalf("first stream line = %q, %v", line, err)
+	}
+	// Close the stream before the hub stops, so shutdown need not wait for it.
+	stopStream()
+	stream.Body.Close()
+
+	if code := s.stop(t); code != 0 {
+		t.Fatalf("serve exited with code %d:\n%s", code, s.logs.String())
+	}
+}
+
+// The root middleware rewrites RemoteAddr and, in the same step, records
+// whether a trusted proxy forwarded an HTTPS request.
+func TestRealIPRecordsForwardedHTTPS(t *testing.T) {
+	trusted := []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}
+	var gotAddr string
+	var gotHTTPS bool
+	h := realIP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAddr, gotHTTPS = r.RemoteAddr, api.IsHTTPS(r)
+	}), trusted)
+
+	cases := []struct {
+		name, peer, xff, proto string
+		wantAddr               string
+		wantHTTPS              bool
+	}{
+		{"trusted proxy, https", "10.0.0.2:5555", "203.0.113.9", "https", "203.0.113.9:5555", true},
+		{"trusted proxy, http", "10.0.0.2:5555", "203.0.113.9", "http", "203.0.113.9:5555", false},
+		{"untrusted peer forging the headers", "198.51.100.7:5555", "203.0.113.9", "https", "198.51.100.7:5555", false},
+		{"trusted proxy, no headers", "10.0.0.2:5555", "", "", "10.0.0.2:5555", false},
+	}
+	for _, c := range cases {
+		req := httptest.NewRequest("GET", "http://hub.test/", nil)
+		req.RemoteAddr = c.peer
+		if c.xff != "" {
+			req.Header.Set("X-Forwarded-For", c.xff)
+		}
+		if c.proto != "" {
+			req.Header.Set("X-Forwarded-Proto", c.proto)
+		}
+		h.ServeHTTP(httptest.NewRecorder(), req)
+		if gotAddr != c.wantAddr || gotHTTPS != c.wantHTTPS {
+			t.Errorf("%s: RemoteAddr %q, IsHTTPS %v; want %q, %v", c.name, gotAddr, gotHTTPS, c.wantAddr, c.wantHTTPS)
+		}
+	}
+}

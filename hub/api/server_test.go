@@ -112,6 +112,16 @@ func TestFallbackServesNonAPIPaths(t *testing.T) {
 	wantError(t, e.do(t, nil, "GET", "/api/v1/nope", nil), 404, "not_found")
 }
 
+// WarmAuth may be called more than once, and logins keep working after it.
+func TestWarmAuth(t *testing.T) {
+	e := newEnv(t)
+	e.srv.WarmAuth()
+	e.srv.WarmAuth()
+	if _, err := e.srv.auth.Login(context.Background(), "ghost", "some-password", "", "192.0.2.1", "ua"); !errors.Is(err, auth.ErrInvalidCredentials) {
+		t.Fatalf("unknown-user login after WarmAuth: err = %v; want ErrInvalidCredentials", err)
+	}
+}
+
 func TestSetupGate(t *testing.T) {
 	e := newBareEnv(t)
 	registerTestRoutes(e)

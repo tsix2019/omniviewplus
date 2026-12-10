@@ -151,6 +151,12 @@ func (s *Server) SetFallback(h http.Handler) {
 	s.mu.Unlock()
 }
 
+// WarmAuth precomputes the password hash that unknown-user logins are
+// checked against, so the first such login is not slower than later ones.
+// serve calls it once at startup, in the background; calling it again is
+// harmless.
+func (s *Server) WarmAuth() { s.auth.Warm() }
+
 // OnSecurity registers the receiver of security events: a login lockout and
 // an administrator's password being reset. serve wires it to the
 // notification dispatcher, which sends a "security" message to every
