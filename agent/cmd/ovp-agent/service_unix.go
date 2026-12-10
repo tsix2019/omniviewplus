@@ -66,6 +66,8 @@ type system struct {
 	has  func(name string) bool // is the command on PATH?
 	// chown sets owner and group of path without following a symlink there.
 	chown func(path, owner, group string) error
+	// fchown sets owner and group of an open file.
+	fchown func(f *os.File, owner, group string) error
 	// owner returns the uid that owns path.
 	owner func(path string) (uint32, error)
 }
@@ -86,6 +88,13 @@ func hostSystem() *system {
 			return err == nil
 		},
 		chown: lchown,
+		fchown: func(f *os.File, owner, group string) error {
+			uid, gid, err := lookupIDs(owner, group)
+			if err != nil {
+				return err
+			}
+			return f.Chown(uid, gid)
+		},
 		owner: func(path string) (uint32, error) {
 			fi, err := os.Stat(path)
 			if err != nil {
@@ -103,23 +112,29 @@ func hostSystem() *system {
 // lchown changes ownership by user and group name. It never follows a symlink:
 // the service user can put one wherever it may write.
 func lchown(path, owner, group string) error {
-	u, err := user.Lookup(owner)
-	if err != nil {
-		return err
-	}
-	g, err := user.LookupGroup(group)
-	if err != nil {
-		return err
-	}
-	uid, err := strconv.Atoi(u.Uid)
-	if err != nil {
-		return err
-	}
-	gid, err := strconv.Atoi(g.Gid)
+	uid, gid, err := lookupIDs(owner, group)
 	if err != nil {
 		return err
 	}
 	return os.Lchown(path, uid, gid)
+}
+
+func lookupIDs(owner, group string) (uid, gid int, err error) {
+	u, err := user.Lookup(owner)
+	if err != nil {
+		return 0, 0, err
+	}
+	g, err := user.LookupGroup(group)
+	if err != nil {
+		return 0, 0, err
+	}
+	if uid, err = strconv.Atoi(u.Uid); err != nil {
+		return 0, 0, err
+	}
+	if gid, err = strconv.Atoi(g.Gid); err != nil {
+		return 0, 0, err
+	}
+	return uid, gid, nil
 }
 
 // preflight runs before install and uninstall do anything else. Besides
@@ -189,6 +204,10 @@ func (s *system) install(cfg *config.Config, exe string) (string, error) {
 	if err := checkPaths(mgr, cfg.Path, cfg.StateDir); err != nil {
 		return "", err
 	}
+	// Saving through a symlink would write the token wherever it points.
+	if fi, err := os.Lstat(s.path(cfg.Path)); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+		return "", fmt.Errorf("the configuration file %s is a symlink; replace it with a regular file or pass the target with --config", cfg.Path)
+	}
 	if dedicatedUser {
 		if err := s.ensureUser(); err != nil {
 			return "", fmt.Errorf("create the %s user: %w", serviceUser, err)
@@ -197,15 +216,17 @@ func (s *system) install(cfg *config.Config, exe string) (string, error) {
 
 	// Binary: copy ourselves to the location the service runs from.
 	bin := binaryPath(mgr)
-	if err := s.placeBinary(exe, bin); err != nil {
+	binOwner := ""
+	if dedicatedUser {
+		binOwner = serviceUser
+	}
+	if err := s.placeBinary(exe, bin, binOwner); err != nil {
 		return "", fmt.Errorf("install the binary to %s: %w", bin, err)
 	}
 	if dedicatedUser {
 		// Only what install made is handed over; the service creates the rest.
-		for _, p := range []string{ownedBinDir, ownedBinPath} {
-			if err := s.chown(s.path(p), serviceUser, serviceUser); err != nil {
-				return "", err
-			}
+		if err := s.chown(s.path(ownedBinDir), serviceUser, serviceUser); err != nil {
+			return "", err
 		}
 		if err := s.link(ownedBinPath, localBinPath); err != nil {
 			return "", err
@@ -294,35 +315,39 @@ func (s *system) install(cfg *config.Config, exe string) (string, error) {
 var stateFiles = []string{"state.json", "machine-id"}
 
 // handOverStateFiles gives the service user the state files that a run as
-// root may have left behind, so that the service can read its token. Only
-// regular files are touched: the service user owns the directory and could
-// have put a symlink or a FIFO there.
+// root may have left behind, so that the service can read its token. The
+// service user owns the directory and could have put a symlink, a FIFO or a
+// hard link to a foreign file there, so each file is opened without
+// following symlinks or blocking, checked on the descriptor to be a regular
+// file with a single link, and changed only through that descriptor.
 func (s *system) handOverStateFiles(stateDir string) error {
 	for _, name := range stateFiles {
-		p := filepath.Join(stateDir, name)
-		fi, err := os.Lstat(p)
-		if err != nil || !fi.Mode().IsRegular() {
-			continue
-		}
-		if err := s.chown(p, serviceUser, serviceUser); err != nil {
-			return err
-		}
-		// Chmod through a descriptor opened without following a symlink, in
-		// case the file was swapped since Lstat.
-		f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+		f, err := os.OpenFile(filepath.Join(stateDir, name), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 		if err != nil {
 			continue
 		}
-		fi, err = f.Stat()
-		if err == nil && fi.Mode().IsRegular() {
-			err = f.Chmod(0o600)
-		}
+		err = s.handOver(f)
 		f.Close()
 		if err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func (s *system) handOver(f *os.File) error {
+	fi, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !fi.Mode().IsRegular() || !ok || uint64(st.Nlink) != 1 {
+		return nil
+	}
+	if err := s.fchown(f, serviceUser, serviceUser); err != nil {
+		return err
+	}
+	return f.Chmod(0o600)
 }
 
 // binaryPath is where the service binary lives under the given manager.
@@ -340,8 +365,9 @@ func binaryPath(mgr string) string {
 // It writes a temporary file and renames it, because a binary that is being
 // executed cannot be written to. The temporary file gets a fresh name and is
 // created exclusively: the service user owns /opt/ovp-agent and could have
-// planted a symlink under any fixed name.
-func (s *system) placeBinary(exe, dst string) error {
+// planted a symlink under any fixed name. A non-empty owner gets the file
+// through its descriptor before the rename.
+func (s *system) placeBinary(exe, dst, owner string) error {
 	if filepath.Clean(exe) == dst {
 		return nil
 	}
@@ -358,7 +384,11 @@ func (s *system) placeBinary(exe, dst string) error {
 		return err
 	}
 	_, werr := tmp.Write(data)
-	if err := errors.Join(werr, tmp.Chmod(0o755), tmp.Sync(), tmp.Close()); err != nil {
+	var oerr error
+	if owner != "" {
+		oerr = s.fchown(tmp, owner, owner)
+	}
+	if err := errors.Join(werr, oerr, tmp.Chmod(0o755), tmp.Sync(), tmp.Close()); err != nil {
 		os.Remove(tmp.Name())
 		return err
 	}

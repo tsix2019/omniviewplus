@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -59,9 +60,16 @@ func fakeSystem(t *testing.T, goos string, tools []string, markers ...string) (*
 			rec.cmds = append(rec.cmds, "lchown "+owner+":"+group+" "+path)
 			return nil
 		},
+		fchown: func(f *os.File, owner, group string) error {
+			name := tempSuffix.ReplaceAllString(f.Name(), ".*.new") // os.CreateTemp's random part
+			rec.cmds = append(rec.cmds, "fchown "+owner+":"+group+" "+name)
+			return nil
+		},
 		owner: func(path string) (uint32, error) { return rec.owners[path], nil },
 	}, rec
 }
+
+var tempSuffix = regexp.MustCompile(`\.[0-9]+\.new$`)
 
 func testConfig() *config.Config {
 	return &config.Config{
@@ -121,8 +129,8 @@ func TestInstallSystemd(t *testing.T) {
 	wantCmds(t, rec,
 		"id -u ovp-agent",
 		"useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin ovp-agent",
+		"fchown ovp-agent:ovp-agent "+s.path("/opt/ovp-agent/ovp-agent.*.new"),
 		"lchown ovp-agent:ovp-agent "+s.path("/opt/ovp-agent"),
-		"lchown ovp-agent:ovp-agent "+s.path("/opt/ovp-agent/ovp-agent"),
 		"lchown root:ovp-agent "+s.path("/etc/ovp-agent/config.yaml"),
 		"lchown ovp-agent:ovp-agent "+s.path("/var/lib/ovp-agent"),
 		"systemctl daemon-reload",
@@ -219,8 +227,8 @@ func TestInstallOpenRC(t *testing.T) {
 		"id -u ovp-agent",
 		"addgroup -S ovp-agent",
 		"adduser -S -D -H -h /nonexistent -s /sbin/nologin -G ovp-agent ovp-agent",
+		"fchown ovp-agent:ovp-agent "+s.path("/opt/ovp-agent/ovp-agent.*.new"),
 		"lchown ovp-agent:ovp-agent "+s.path("/opt/ovp-agent"),
-		"lchown ovp-agent:ovp-agent "+s.path("/opt/ovp-agent/ovp-agent"),
 		"lchown root:ovp-agent "+s.path("/etc/ovp-agent/config.yaml"),
 		"lchown ovp-agent:ovp-agent "+s.path("/var/lib/ovp-agent"),
 		"rc-update add ovp-agent default",
@@ -561,7 +569,7 @@ func TestInstallHandsOverStateFiles(t *testing.T) {
 	if _, err := s.install(testConfig(), testExe); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(rec.cmds, "lchown ovp-agent:ovp-agent "+filepath.Join(stateDir, "state.json")) {
+	if !slices.Contains(rec.cmds, "fchown ovp-agent:ovp-agent "+filepath.Join(stateDir, "state.json")) {
 		t.Errorf("state.json was not handed over: %v", rec.cmds)
 	}
 	if info, err := os.Stat(filepath.Join(stateDir, "state.json")); err != nil || info.Mode().Perm() != 0o600 {
@@ -574,5 +582,60 @@ func TestInstallHandsOverStateFiles(t *testing.T) {
 	}
 	if info, err := os.Stat(victim); err != nil || info.Mode().Perm() != 0o644 {
 		t.Errorf("symlink target mode = %v, %v; want it untouched", info.Mode().Perm(), err)
+	}
+}
+
+// A hard link to a foreign file planted as state.json must not hand that
+// file to the service user.
+func TestInstallSkipsHardLinkedStateFile(t *testing.T) {
+	s, rec := fakeSystem(t, "linux", []string{"useradd"}, "run/systemd/system")
+	rec.userExists = true
+	stateDir := s.path("/var/lib/ovp-agent")
+	if err := os.MkdirAll(stateDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	victim := s.path("/etc/shadow")
+	if err := os.MkdirAll(filepath.Dir(victim), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(victim, []byte("secret"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(victim, filepath.Join(stateDir, "state.json")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.install(testConfig(), testExe); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range rec.cmds {
+		if strings.Contains(c, "state.json") || strings.Contains(c, "shadow") {
+			t.Errorf("the hard link was touched: %q", c)
+		}
+	}
+	if info, err := os.Stat(victim); err != nil || info.Mode().Perm() != 0o640 {
+		t.Errorf("hard link target mode = %v, %v; want it untouched", info.Mode().Perm(), err)
+	}
+}
+
+func TestInstallRefusesSymlinkedConfig(t *testing.T) {
+	s, rec := fakeSystem(t, "linux", []string{"useradd"}, "run/systemd/system")
+	if err := os.MkdirAll(s.path("/etc/ovp-agent"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	target := s.path("/etc/target.yaml")
+	if err := os.WriteFile(target, []byte("untouched"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, s.path("/etc/ovp-agent/config.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.install(testConfig(), testExe); err == nil || !strings.Contains(err.Error(), "symlink") {
+		t.Errorf("err = %v, want a message about the symlink", err)
+	}
+	if len(rec.cmds) != 0 {
+		t.Errorf("ran %v before refusing", rec.cmds)
+	}
+	if b, err := os.ReadFile(target); err != nil || string(b) != "untouched" {
+		t.Errorf("symlink target = %q, %v; want it untouched", b, err)
 	}
 }
