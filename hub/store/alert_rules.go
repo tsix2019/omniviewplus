@@ -1,0 +1,136 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+)
+
+// AlertRule is one row of the alert_rules table.
+type AlertRule struct {
+	ID               int64
+	Name             string
+	ScopeType        string // global | group | device
+	ScopeValue       string // "" | group name | device id as decimal string
+	Kind             string // offline | metric | probe
+	Metric           string // empty unless Kind == "metric"
+	Label            string // "*" = every label separately
+	Op               string // ">" | "<"
+	Threshold        float64
+	RecoverThreshold *float64 // nil = same as Threshold
+	DurationSec      int
+	Severity         string  // info | warning | critical
+	RepeatSec        int     // 0 = never repeat
+	ChannelIDs       []int64 // empty = all enabled channels; never nil when read back
+	Enabled          bool
+	CreatedAt        int64
+}
+
+const alertRuleCols = `id,name,scope_type,scope_value,kind,metric,label,op,threshold,recover_threshold,` +
+	`duration_sec,severity,repeat_sec,channel_ids,enabled,created_at`
+
+func channelIDsJSON(ids []int64) string {
+	if len(ids) == 0 {
+		return "[]"
+	}
+	b, _ := json.Marshal(ids)
+	return string(b)
+}
+
+func scanAlertRule(sc interface{ Scan(dest ...any) error }) (AlertRule, error) {
+	var r AlertRule
+	var ids string
+	err := sc.Scan(&r.ID, &r.Name, &r.ScopeType, &r.ScopeValue, &r.Kind, &r.Metric, &r.Label, &r.Op, &r.Threshold,
+		&r.RecoverThreshold, &r.DurationSec, &r.Severity, &r.RepeatSec, &ids, &r.Enabled, &r.CreatedAt)
+	if err != nil {
+		return r, err
+	}
+	// A corrupt channel list must not read back as empty: empty means "all channels".
+	if err := json.Unmarshal([]byte(ids), &r.ChannelIDs); err != nil {
+		return r, fmt.Errorf("alert rule %d: decode channel_ids: %w", r.ID, err)
+	}
+	if r.ChannelIDs == nil {
+		r.ChannelIDs = []int64{}
+	}
+	return r, nil
+}
+
+func (s *Store) CreateAlertRule(ctx context.Context, r *AlertRule) (int64, error) {
+	var id int64
+	err := s.Write(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx,
+			`INSERT INTO alert_rules(name,scope_type,scope_value,kind,metric,label,op,threshold,recover_threshold,
+				duration_sec,severity,repeat_sec,channel_ids,enabled,created_at)
+			 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			r.Name, r.ScopeType, r.ScopeValue, r.Kind, r.Metric, r.Label, r.Op, r.Threshold, r.RecoverThreshold,
+			r.DurationSec, r.Severity, r.RepeatSec, channelIDsJSON(r.ChannelIDs), r.Enabled, r.CreatedAt)
+		if err != nil {
+			return err
+		}
+		id, err = res.LastInsertId()
+		return err
+	})
+	return id, err
+}
+
+// UpdateAlertRule overwrites every column except id and created_at.
+func (s *Store) UpdateAlertRule(ctx context.Context, r *AlertRule) error {
+	return s.Write(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx,
+			`UPDATE alert_rules SET name=?,scope_type=?,scope_value=?,kind=?,metric=?,label=?,op=?,threshold=?,
+				recover_threshold=?,duration_sec=?,severity=?,repeat_sec=?,channel_ids=?,enabled=? WHERE id=?`,
+			r.Name, r.ScopeType, r.ScopeValue, r.Kind, r.Metric, r.Label, r.Op, r.Threshold, r.RecoverThreshold,
+			r.DurationSec, r.Severity, r.RepeatSec, channelIDsJSON(r.ChannelIDs), r.Enabled, r.ID)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return ErrNotFound
+		}
+		return nil
+	})
+}
+
+func (s *Store) DeleteAlertRule(ctx context.Context, id int64) error {
+	return s.Write(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `DELETE FROM alert_rules WHERE id=?`, id)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return ErrNotFound
+		}
+		return nil
+	})
+}
+
+func (s *Store) GetAlertRule(ctx context.Context, id int64) (*AlertRule, error) {
+	r, err := scanAlertRule(s.Reader().QueryRowContext(ctx, `SELECT `+alertRuleCols+` FROM alert_rules WHERE id=?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &r, nil
+}
+
+// ListAlertRules returns every rule, enabled or not, ordered by id. The result is never nil.
+func (s *Store) ListAlertRules(ctx context.Context) ([]AlertRule, error) {
+	rows, err := s.Reader().QueryContext(ctx, `SELECT `+alertRuleCols+` FROM alert_rules ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []AlertRule{}
+	for rows.Next() {
+		r, err := scanAlertRule(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
