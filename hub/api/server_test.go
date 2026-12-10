@@ -42,6 +42,14 @@ func registerTestRoutes(e *env) {
 			return store.ErrConflict
 		case "api":
 			return Error(http.StatusTeapot, "teapot", "short and stout")
+		case "locked":
+			return fmt.Errorf("login: %w", &auth.LockedError{Until: e.clk.Now().Add(90*time.Second + time.Millisecond)})
+		case "locked-exact":
+			return &auth.LockedError{Until: e.clk.Now().Add(15 * time.Minute)}
+		case "locked-past":
+			return &auth.LockedError{Until: e.clk.Now().Add(-time.Second)}
+		case "lastadmin":
+			return fmt.Errorf("demote user: %w", store.ErrLastAdmin)
 		}
 		return errors.New("database exploded: secret detail")
 	})
@@ -183,6 +191,12 @@ func TestCSRFRule(t *testing.T) {
 			r.Header.Set("Referer", "http://evil.test/hub.test")
 		}, false},
 		{"origin matches public_url", func(r *http.Request) { r.Header.Set("Origin", "https://mon.example.com") }, true},
+		{"foreign origin wins over a matching referer", func(r *http.Request) {
+			r.Header.Set("Origin", "http://evil.test")
+			r.Header.Set("Referer", "http://hub.test/settings/devices")
+		}, false},
+		{"origin port differs from host", func(r *http.Request) { r.Header.Set("Origin", "http://hub.test:8080") }, false},
+		{"origin port differs from public_url", func(r *http.Request) { r.Header.Set("Origin", "https://mon.example.com:8443") }, false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -207,8 +221,13 @@ func TestMustChangePasswordGate(t *testing.T) {
 	e := newEnv(t)
 	registerTestRoutes(e)
 	a := e.actor(t, auth.RoleOperator)
-	u, _ := e.st.UserByID(context.Background(), a.id)
-	e.st.SetUserPassword(context.Background(), a.id, u.PasswordHash, true)
+	u, err := e.st.UserByID(context.Background(), a.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.SetUserPassword(context.Background(), a.id, u.PasswordHash, true); err != nil {
+		t.Fatal(err)
+	}
 
 	wantError(t, e.do(t, a, "GET", "/api/v1/test/whoami", nil), 403, "password_change_required")
 	wantError(t, e.do(t, a, "POST", "/api/v1/test/op", nil), 403, "password_change_required")
@@ -439,6 +458,69 @@ func TestErrorRendering(t *testing.T) {
 	if strings.Contains(rec.Body.String(), "secret detail") {
 		t.Fatal("internal error details leaked to the client")
 	}
+	if got := rec.Header().Get("Retry-After"); got != "" {
+		t.Errorf("Retry-After = %q on a 500", got)
+	}
+
+	// A lockout surfacing from any handler is 429 "locked" with Retry-After
+	// in whole seconds from the server clock, rounded up, at least 1.
+	for kind, want := range map[string]string{"locked": "91", "locked-exact": "900", "locked-past": "1"} {
+		rec := e.do(t, a, "POST", "/api/v1/test/fail?kind="+kind, nil)
+		wantError(t, rec, 429, "locked")
+		if got := rec.Header().Get("Retry-After"); got != want {
+			t.Errorf("%s: Retry-After = %q; want %q", kind, got, want)
+		}
+	}
+	rec = e.do(t, a, "POST", "/api/v1/test/fail?kind=lastadmin", nil)
+	wantError(t, rec, 409, "last_admin")
+	if strings.Contains(rec.Body.String(), "demote user") {
+		t.Fatal("wrapped error text leaked to the client")
+	}
+}
+
+func TestRetryAfterSeconds(t *testing.T) {
+	now := time.UnixMilli(1_790_000_000_000)
+	for d, want := range map[time.Duration]int64{
+		-time.Hour: 1, 0: 1, time.Nanosecond: 1, time.Second: 1,
+		time.Second + time.Nanosecond: 2, 15 * time.Minute: 900,
+	} {
+		if got := retryAfterSeconds(now.Add(d), now); got != want {
+			t.Errorf("retryAfterSeconds(now%+v) = %d; want %d", d, got, want)
+		}
+	}
+	if got := retryAfterSeconds(time.Time{}, now); got != 1 {
+		t.Errorf("zero Until = %d; want 1", got)
+	}
+}
+
+// A client that disconnects as its change completes must not be able to
+// suppress the audit entry: the write ignores the request's cancellation.
+func TestAuditSurvivesClientDisconnect(t *testing.T) {
+	e := newEnv(t)
+	op := e.actor(t, auth.RoleOperator)
+	var cancel context.CancelFunc
+	e.srv.Handle("POST /api/v1/test/drop", auth.RoleOperator, func(w http.ResponseWriter, r *http.Request) error {
+		cancel() // what net/http does when the client goes away
+		if r.URL.Query().Get("explicit") != "" {
+			e.srv.Audit(r, "thing.delete", "thing:7", nil)
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return nil
+	})
+	send := func(path string) {
+		t.Helper()
+		var ctx context.Context
+		ctx, cancel = context.WithCancel(context.Background())
+		defer cancel()
+		req := e.newReq(t, op, "POST", path, nil).WithContext(ctx)
+		wantStatus(t, e.send(t, req), 204)
+	}
+
+	send("/api/v1/test/drop")
+	e.wantAudit(t, "http.post", "/api/v1/test/drop", op.name)
+
+	send("/api/v1/test/drop?explicit=1")
+	e.wantAudit(t, "thing.delete", "thing:7", op.name)
 }
 
 func TestDecodeJSON(t *testing.T) {

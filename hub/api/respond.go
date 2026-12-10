@@ -8,7 +8,9 @@ import (
 	"mime"
 	"net/http"
 	"strconv"
+	"time"
 
+	"github.com/tsix2019/omniviewplus/hub/auth"
 	"github.com/tsix2019/omniviewplus/hub/store"
 )
 
@@ -54,22 +56,43 @@ func WriteJSON(w http.ResponseWriter, status int, v any) {
 	}
 }
 
-// writeError renders any error. store.ErrNotFound and store.ErrConflict map
-// to 404 and 409; everything that is not an apiError becomes a 500 whose
-// details go to the log only.
+// writeError renders any error. *auth.LockedError maps to 429 "locked" with
+// a Retry-After header; store.ErrNotFound, store.ErrConflict and
+// store.ErrLastAdmin map to 404, 409 and 409 "last_admin"; everything that
+// is not an apiError becomes a 500 whose details go to the log only.
 func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	var ae *apiError
+	var locked *auth.LockedError
 	switch {
 	case errors.As(err, &ae):
+	case errors.As(err, &locked):
+		w.Header().Set("Retry-After", strconv.FormatInt(retryAfterSeconds(locked.Until, requestNow(r)), 10))
+		ae = &apiError{http.StatusTooManyRequests, "locked", "too many failed sign-in attempts; try again later"}
 	case errors.Is(err, store.ErrNotFound):
 		ae = &apiError{http.StatusNotFound, "not_found", "not found"}
 	case errors.Is(err, store.ErrConflict):
 		ae = &apiError{http.StatusConflict, "conflict", "already exists"}
+	case errors.Is(err, store.ErrLastAdmin):
+		ae = &apiError{http.StatusConflict, "last_admin", "at least one enabled administrator must remain"}
 	default:
 		slog.Error("api: internal error", "method", r.Method, "path", r.URL.Path, "err", err)
 		ae = &apiError{http.StatusInternalServerError, "internal", "internal error"}
 	}
 	WriteJSON(w, ae.Status, errorBody{errorDetail{ae.Code, ae.Message}})
+}
+
+// retryAfterSeconds is the Retry-After value for a lockout ending at until:
+// whole seconds, rounded up, at least 1.
+func retryAfterSeconds(until, now time.Time) int64 {
+	d := until.Sub(now)
+	if d <= 0 {
+		return 1
+	}
+	secs := int64(d / time.Second)
+	if d%time.Second != 0 {
+		secs++
+	}
+	return max(secs, 1)
 }
 
 func isJSONContent(r *http.Request) bool {

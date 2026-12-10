@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/tsix2019/omniviewplus/hub/auth"
 	"github.com/tsix2019/omniviewplus/hub/config"
@@ -186,6 +187,7 @@ func (s *Server) record(r Route) {
 type reqState struct {
 	who     *auth.Authenticated // nil on public routes
 	audited bool
+	clk     clock.Clock // the server's clock, for writeError
 }
 
 type reqStateKey struct{}
@@ -193,6 +195,15 @@ type reqStateKey struct{}
 func stateOf(r *http.Request) *reqState {
 	st, _ := r.Context().Value(reqStateKey{}).(*reqState)
 	return st
+}
+
+// requestNow is the server clock's current time for a request that went
+// through wrap, and the wall clock otherwise.
+func requestNow(r *http.Request) time.Time {
+	if st := stateOf(r); st != nil && st.clk != nil {
+		return st.clk.Now()
+	}
+	return clock.Real().Now()
 }
 
 // principal returns the authenticated caller; it panics on public routes.
@@ -238,7 +249,7 @@ func allowedBeforePasswordChange(r *http.Request) bool {
 
 func (s *Server) wrap(min auth.Role, public bool, h HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		st := &reqState{}
+		st := &reqState{clk: s.d.Clock}
 		r = r.WithContext(context.WithValue(r.Context(), reqStateKey{}, st))
 		if err := s.serve(w, r, min, public, h, st); err != nil {
 			writeError(w, r, err)
@@ -367,7 +378,9 @@ func (s *Server) auditAs(r *http.Request, userID *int64, username, action, targe
 			raw = b
 		}
 	}
-	err := s.d.Store.AppendAudit(r.Context(), store.AuditEntry{
+	// The change being recorded has already happened: a client that
+	// disconnects now (cancelling r's context) must not drop the entry.
+	err := s.d.Store.AppendAudit(context.WithoutCancel(r.Context()), store.AuditEntry{
 		At:       s.d.Clock.Now().UnixMilli(),
 		UserID:   userID,
 		Username: username,
