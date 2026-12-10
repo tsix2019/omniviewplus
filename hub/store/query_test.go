@@ -248,3 +248,45 @@ func TestRebucket(t *testing.T) {
 		}
 	}
 }
+
+func TestCountSeriesMatchesQueryRange(t *testing.T) {
+	st, _ := openTest(t)
+	ctx := context.Background()
+	d1, d2 := mustDevice(t, st, "a"), mustDevice(t, st, "b")
+	seedSeries(t, st, 1, d1, "cpu.usage", "")
+	seedSeries(t, st, 2, d1, "disk.usage", "/data")
+	seedSeries(t, st, 3, d1, "disk.usage", "/")
+	seedSeries(t, st, 4, d2, "cpu.usage", "")
+	root, empty := "/", ""
+
+	cases := []struct {
+		name    string
+		devices []int64
+		metrics []string
+		label   *string
+	}{
+		{"one device one metric", []int64{d1}, []string{"disk.usage"}, nil},
+		{"both devices", []int64{d1, d2}, []string{"cpu.usage"}, nil},
+		{"label filter", []int64{d1}, []string{"disk.usage"}, &root},
+		{"empty label", []int64{d1, d2}, []string{"cpu.usage", "disk.usage"}, &empty},
+		{"no match", []int64{d1}, []string{"mem.usage"}, nil},
+		{"no devices", nil, []string{"cpu.usage"}, nil},
+		{"no metrics", []int64{d1}, nil, nil},
+	}
+	for _, c := range cases {
+		n, err := st.CountSeries(ctx, c.devices, c.metrics, c.label)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		got, err := st.QueryRange(ctx, c.devices, c.metrics, c.label, t0, t0+hourMS)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if n != len(got) {
+			t.Errorf("%s: CountSeries = %d; QueryRange returned %d series", c.name, n, len(got))
+		}
+	}
+	if n, _ := st.CountSeries(ctx, []int64{d1, d2}, []string{"cpu.usage", "disk.usage"}, nil); n != 4 {
+		t.Errorf("all series = %d; want 4", n)
+	}
+}

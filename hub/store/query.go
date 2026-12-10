@@ -30,6 +30,40 @@ func placeholders(n int) string {
 	return strings.TrimSuffix(strings.Repeat("?,", n), ",")
 }
 
+// seriesWhere builds the WHERE clause (with its leading space) and arguments
+// selecting series by devices, metrics and optional label. QueryRange and
+// CountSeries share it so they always agree on what a query matches.
+func seriesWhere(deviceIDs []int64, metrics []string, label *string) (string, []any) {
+	args := make([]any, 0, len(deviceIDs)+len(metrics)+1)
+	for _, id := range deviceIDs {
+		args = append(args, id)
+	}
+	for _, m := range metrics {
+		args = append(args, m)
+	}
+	w := ` WHERE device_id IN (` + placeholders(len(deviceIDs)) +
+		`) AND metric IN (` + placeholders(len(metrics)) + `)`
+	if label != nil {
+		w += ` AND label = ?`
+		args = append(args, *label)
+	}
+	return w, args
+}
+
+// CountSeries returns how many series QueryRange would return for the same
+// arguments. Callers use it to cap a request before reading any samples.
+func (s *Store) CountSeries(ctx context.Context, deviceIDs []int64, metrics []string, label *string) (int, error) {
+	if len(deviceIDs) == 0 || len(metrics) == 0 {
+		return 0, nil
+	}
+	where, args := seriesWhere(deviceIDs, metrics, label)
+	var n int
+	if err := s.r.QueryRowContext(ctx, `SELECT COUNT(*) FROM series`+where, args...).Scan(&n); err != nil {
+		return 0, err
+	}
+	return n, nil
+}
+
 // QueryRange returns the history of every series matching the devices,
 // metrics and (optional) label, reading the table that fits the range.
 func (s *Store) QueryRange(ctx context.Context, deviceIDs []int64, metrics []string, label *string, fromMS, toMS int64) ([]SeriesData, error) {
@@ -40,20 +74,8 @@ func (s *Store) QueryRange(ctx context.Context, deviceIDs []int64, metrics []str
 	if fromMS < 0 {
 		fromMS = 0
 	}
-	args := make([]any, 0, len(deviceIDs)+len(metrics)+1)
-	for _, id := range deviceIDs {
-		args = append(args, id)
-	}
-	for _, m := range metrics {
-		args = append(args, m)
-	}
-	q := `SELECT id, device_id, metric, label FROM series WHERE device_id IN (` + placeholders(len(deviceIDs)) +
-		`) AND metric IN (` + placeholders(len(metrics)) + `)`
-	if label != nil {
-		q += ` AND label = ?`
-		args = append(args, *label)
-	}
-	q += ` ORDER BY device_id, metric, label`
+	where, args := seriesWhere(deviceIDs, metrics, label)
+	q := `SELECT id, device_id, metric, label FROM series` + where + ` ORDER BY device_id, metric, label`
 
 	rows, err := s.r.QueryContext(ctx, q, args...)
 	if err != nil {
