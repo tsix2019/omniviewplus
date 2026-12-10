@@ -312,7 +312,9 @@ func (f *Fleet) Report(ctx context.Context, collectedAt time.Time) error {
 		}}})
 		if err != nil {
 			err = fmt.Errorf("sim: agent %d (device %d): %w", a.idx, a.deviceID, err)
-			f.fail(err)
+			if ctx.Err() == nil { // a caller that gave up is not a connection failure
+				f.fail(err)
+			}
 			return err
 		}
 		f.reports.Add(1)

@@ -172,6 +172,25 @@ func TestRunReportsOnEveryTick(t *testing.T) {
 	}
 }
 
+// A Report cut short because the caller's context ended (as at the end of an
+// ovp-sim run) is not a connection failure and must not show up in Err.
+func TestReportCancelledByCallerIsNotAFleetError(t *testing.T) {
+	r := newRig(t)
+	fleet, err := sim.Dial(context.Background(), sim.Options{URL: r.url, Agents: 2, EnrollToken: r.enroll, Seed: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fleet.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := fleet.Report(ctx, r.clk.Now()); err == nil {
+		t.Fatal("Report with a cancelled context succeeded")
+	}
+	if err := fleet.Err(); err != nil {
+		t.Fatalf("Err = %v, want nil", err)
+	}
+}
+
 func TestSameSeedReconnectsToTheSameDevices(t *testing.T) {
 	r := newRig(t)
 	o := sim.Options{URL: r.url, Agents: 4, EnrollToken: r.enroll, Seed: 3}
