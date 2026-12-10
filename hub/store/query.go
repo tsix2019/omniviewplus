@@ -33,8 +33,12 @@ func placeholders(n int) string {
 // QueryRange returns the history of every series matching the devices,
 // metrics and (optional) label, reading the table that fits the range.
 func (s *Store) QueryRange(ctx context.Context, deviceIDs []int64, metrics []string, label *string, fromMS, toMS int64) ([]SeriesData, error) {
-	if len(deviceIDs) == 0 || len(metrics) == 0 || toMS < fromMS {
+	if len(deviceIDs) == 0 || len(metrics) == 0 || toMS < fromMS || toMS < 0 {
 		return nil, nil
+	}
+	// Timestamps are never negative; clamping keeps toMS-fromMS from wrapping.
+	if fromMS < 0 {
+		fromMS = 0
 	}
 	args := make([]any, 0, len(deviceIDs)+len(metrics)+1)
 	for _, id := range deviceIDs {
@@ -152,9 +156,13 @@ func rebucket(rows []aggRow, stepMS int64, maxPoints int) []Point {
 		}
 		return out
 	}
-	first := rows[0].ts
-	steps := (rows[len(rows)-1].ts-first)/stepMS + 1
+	first, last := rows[0].ts, rows[len(rows)-1].ts
+	// Buckets sit on an epoch-aligned grid so they do not shift as the window
+	// slides. Pick the smallest k whose grid touches at most maxPoints buckets.
+	steps := (last-first)/stepMS + 1
 	k := (steps + int64(maxPoints) - 1) / int64(maxPoints)
+	for ; (last/(k*stepMS) - first/(k*stepMS) + 1) > int64(maxPoints); k++ {
+	}
 	width := k * stepMS
 
 	cur := int64(-1)
@@ -162,11 +170,11 @@ func rebucket(rows []aggRow, stepMS int64, maxPoints int) []Point {
 	var n int64
 	emit := func() {
 		if n > 0 {
-			out = append(out, Point{TS: first + cur*width, Avg: sum / float64(n), Max: mx})
+			out = append(out, Point{TS: cur * width, Avg: sum / float64(n), Max: mx})
 		}
 	}
 	for _, r := range rows {
-		idx := (r.ts - first) / width
+		idx := r.ts / width
 		if idx != cur {
 			emit()
 			cur, sum, n, mx = idx, 0, 0, r.max
