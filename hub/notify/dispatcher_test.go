@@ -143,6 +143,29 @@ func (e *dispEnv) addChannel(name string, enabled bool, minSeverity string) int6
 	return id
 }
 
+// editChannel rewrites a channel's config name and enabled flag, as an admin edit would.
+func (e *dispEnv) editChannel(id int64, cfgName string, enabled bool) {
+	e.t.Helper()
+	c, err := e.st.GetChannel(context.Background(), id)
+	if err != nil {
+		e.t.Fatalf("get channel: %v", err)
+	}
+	if c.ConfigEnc, err = e.d.SealConfig(json.RawMessage(`{"name":"` + cfgName + `"}`)); err != nil {
+		e.t.Fatalf("seal: %v", err)
+	}
+	c.Enabled = enabled
+	if err := e.st.UpdateChannel(context.Background(), c); err != nil {
+		e.t.Fatalf("update channel: %v", err)
+	}
+}
+
+// setFail scripts the fake channel's failures for name while workers may be running.
+func (e *dispEnv) setFail(name string, n int) {
+	e.fake.mu.Lock()
+	e.fake.fail[name] = n
+	e.fake.mu.Unlock()
+}
+
 func (e *dispEnv) auditCount(action string) int {
 	e.t.Helper()
 	var n int
@@ -440,4 +463,155 @@ func TestConcurrentSendAndClose(t *testing.T) {
 	close(start)
 	e.closeWithin()
 	wg.Wait()
+}
+
+func TestPartialFailureIsNotAFailure(t *testing.T) {
+	e := newDispEnv(t)
+	a := e.addChannel("a", true, "info")
+	b := e.addChannel("b", true, "info")
+	c := e.addChannel("c", true, "info") // eligible fallback; must stay unused
+	e.fake.fail["a"] = -1
+
+	e.d.Send([]int64{a, b}, Message{Event: EventFired, Severity: "warning", Title: "disk"})
+	first := map[string]int{}
+	for i := 0; i < 2; i++ {
+		first[recv(t, e.fake.calls).Name]++
+	}
+	if first["a"] != 1 || first["b"] != 1 {
+		t.Fatalf("first attempts: %v", first)
+	}
+	for _, wait := range []time.Duration{2 * time.Second, 8 * time.Second, 30 * time.Second} {
+		if d := recv(t, e.clk.afters); d != wait {
+			t.Fatalf("backoff = %v, want %v", d, wait)
+		}
+		e.clk.Advance(wait)
+		if call := recv(t, e.fake.calls); call.Name != "a" {
+			t.Fatalf("retry went to %q", call.Name)
+		}
+	}
+
+	// a has given up. Each worker handles its jobs in order, so once a second
+	// message has passed through both, the first delivery has been settled.
+	e.setFail("a", 0)
+	e.d.Send([]int64{a, b}, Message{Event: EventFired, Severity: "warning", Title: "sync"})
+	for i := 0; i < 2; i++ {
+		if call := recv(t, e.fake.calls); call.Msg.Title != "sync" {
+			t.Fatalf("unexpected call: %+v", call)
+		}
+	}
+	if n := e.auditCount("notify.failed"); n != 0 {
+		t.Fatalf("notify.failed audited %d times although b delivered", n)
+	}
+	if e.hasWorker(c) {
+		t.Fatal("fallback channel was used although b delivered")
+	}
+}
+
+func TestAllTargetsFailAuditsAndFallsBackOnce(t *testing.T) {
+	e := newDispEnv(t)
+	a := e.addChannel("a", true, "info")
+	b := e.addChannel("b", true, "info")
+	e.addChannel("c", true, "info")
+	e.addChannel("d", true, "warning")
+	off := e.addChannel("off", false, "info")          // disabled: never a fallback
+	strict := e.addChannel("strict", true, "critical") // filtered by severity: never a fallback
+	e.fake.fail["a"] = -1
+	e.fake.fail["b"] = -1
+
+	e.d.Send([]int64{a, b}, Message{Event: EventFired, Severity: "warning", Title: "disk"})
+	recvTargets := func() {
+		t.Helper()
+		got := map[string]int{}
+		for i := 0; i < 2; i++ {
+			got[recv(t, e.fake.calls).Name]++
+		}
+		if got["a"] != 1 || got["b"] != 1 {
+			t.Fatalf("attempts: %v", got)
+		}
+	}
+	recvTargets()
+	for _, wait := range []time.Duration{2 * time.Second, 8 * time.Second, 30 * time.Second} {
+		for i := 0; i < 2; i++ {
+			if d := recv(t, e.clk.afters); d != wait {
+				t.Fatalf("backoff = %v, want %v", d, wait)
+			}
+		}
+		e.clk.Advance(wait)
+		recvTargets()
+	}
+
+	fallback := map[string]int{}
+	for i := 0; i < 2; i++ {
+		call := recv(t, e.fake.calls)
+		if call.Msg.Title != "disk" {
+			t.Fatalf("fallback call: %+v", call)
+		}
+		fallback[call.Name]++
+	}
+	if fallback["c"] != 1 || fallback["d"] != 1 {
+		t.Fatalf("fallback calls: %v", fallback)
+	}
+	e.d.Close()
+	if len(e.fake.calls) != 0 || len(e.clk.afters) != 0 {
+		t.Fatalf("extra activity: calls=%d afters=%d", len(e.fake.calls), len(e.clk.afters))
+	}
+	if n := e.auditCount("notify.failed"); n != 1 {
+		t.Fatalf("notify.failed audited %d times, want 1", n)
+	}
+	if e.hasWorker(off) || e.hasWorker(strict) {
+		t.Fatal("an ineligible channel was used as a fallback")
+	}
+}
+
+func TestPermanentErrorStopsRetries(t *testing.T) {
+	e := newDispEnv(t)
+	a := e.addChannel("a", true, "info")
+	e.addChannel("b", true, "info")
+	e.fake.fail["a"] = 1
+
+	e.d.Send([]int64{a}, Message{Event: EventFired, Severity: "warning", Title: "disk"})
+	recv(t, e.fake.calls) // attempt 1 fails
+	if d := recv(t, e.clk.afters); d != 2*time.Second {
+		t.Fatalf("backoff = %v", d)
+	}
+	e.editChannel(a, "a", false) // disabled while waiting: a permanent error
+	e.clk.Advance(2 * time.Second)
+
+	// The disabled channel is not called again; the delivery fails over to b at once.
+	if call := recv(t, e.fake.calls); call.Name != "b" || call.Msg.Title != "disk" {
+		t.Fatalf("unexpected call: %+v", call)
+	}
+	if len(e.fake.calls) != 0 || len(e.clk.afters) != 0 {
+		t.Fatalf("retried after a permanent error: calls=%d afters=%d", len(e.fake.calls), len(e.clk.afters))
+	}
+	e.d.Close()
+	if len(e.fake.calls) != 0 || len(e.clk.afters) != 0 {
+		t.Fatalf("retried after a permanent error: calls=%d afters=%d", len(e.fake.calls), len(e.clk.afters))
+	}
+	if n := e.auditCount("notify.failed"); n != 1 {
+		t.Fatalf("notify.failed audited %d times, want 1", n)
+	}
+}
+
+func TestConfigEditBetweenRetries(t *testing.T) {
+	e := newDispEnv(t)
+	a := e.addChannel("a", true, "info")
+	e.fake.fail["a"] = 1
+
+	e.d.Send([]int64{a}, Message{Event: EventFired, Severity: "warning", Title: "disk"})
+	if call := recv(t, e.fake.calls); call.Name != "a" {
+		t.Fatalf("attempt 1 used config %q", call.Name)
+	}
+	if d := recv(t, e.clk.afters); d != 2*time.Second {
+		t.Fatalf("backoff = %v", d)
+	}
+	e.editChannel(a, "a2", true)
+	e.clk.Advance(2 * time.Second)
+	if call := recv(t, e.fake.calls); call.Name != "a2" || call.Msg.Title != "disk" {
+		t.Fatalf("attempt 2 did not use the edited config: %+v", call)
+	}
+	e.d.Close()
+	if n := e.auditCount("notify.failed"); n != 0 {
+		t.Fatalf("notify.failed audited %d times for a delivered message", n)
+	}
 }
