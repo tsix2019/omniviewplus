@@ -1349,7 +1349,7 @@ func (s *Store) EnrollDevice(ctx context.Context, p EnrollParams) (EnrollResult,
 func (s *Store) ForgetDevice(id int64)              // 删除设备后清理内存缓存
 func (s *Store) SetSampleWritesPaused(bool)
 func (s *Store) VacuumInto(ctx context.Context, file string) error
-func (s *Store) IntegrityCheck(ctx context.Context) error
+func (s *Store) IntegrityCheck(ctx context.Context) ([]string, error) // 返回 integrity_check 的问题行，空切片表示完好
 func (s *Store) SchemaVersion(ctx context.Context) (int, error)
 
 // ---------- hub/ingest 追加 ----------
