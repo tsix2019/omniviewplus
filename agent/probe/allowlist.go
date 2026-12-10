@@ -107,7 +107,7 @@ func (l *list) Allowed(kind, target string) bool {
 	}
 	if a, err := netip.ParseAddr(target); err == nil {
 		a = a.Unmap().WithZone("")
-		if l.local && !metadataAddr(a) && (a.IsLoopback() || a.IsPrivate() || a.IsLinkLocalUnicast()) {
+		if l.local && !cloudMetadataRange(a) && (a.IsLoopback() || a.IsPrivate() || a.IsLinkLocalUnicast()) {
 			return true
 		}
 		for _, p := range l.prefixes {
@@ -120,11 +120,12 @@ func (l *list) Allowed(kind, target string) bool {
 	return l.hosts[strings.TrimSuffix(strings.ToLower(target), ".")]
 }
 
-// Cloud instance metadata endpoints. They hold credentials, so "local" never
-// covers them; only an explicit entry or "any" does.
+// Ranges that carry cloud credential endpoints (169.254.169.254, 169.254.170.2,
+// 169.254.0.23, fd00:ec2::254, fd00:ec2::23, ...). "local" never covers them;
+// only an explicit entry or "any" does.
 var (
-	metadataV4 = netip.MustParseAddr("169.254.169.254")
-	metadataV6 = netip.MustParseAddr("fd00:ec2::254")
+	linkLocalV4 = netip.MustParsePrefix("169.254.0.0/16")
+	awsV6Range  = netip.MustParsePrefix("fd00:ec2::/64")
 )
 
-func metadataAddr(a netip.Addr) bool { return a == metadataV4 || a == metadataV6 }
+func cloudMetadataRange(a netip.Addr) bool { return linkLocalV4.Contains(a) || awsV6Range.Contains(a) }
