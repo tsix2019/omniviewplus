@@ -1,6 +1,10 @@
 package auth
 
 import (
+	"crypto/pbkdf2"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"strings"
 	"testing"
 )
@@ -42,16 +46,36 @@ func TestHashPasswordUsesRandomSalt(t *testing.T) {
 	}
 }
 
-func TestVerifyPasswordKnownVector(t *testing.T) {
+func TestPBKDF2KnownVector(t *testing.T) {
 	// PBKDF2-HMAC-SHA256, password "password", salt "salt", 4096 iterations, 32 bytes.
-	// Expected key c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a
-	// (the widely published RFC 6070-style SHA-256 vector), encoded as unpadded base64.
-	const encoded = "pbkdf2-sha256$4096$c2FsdA$xeR41ZKIyEGqUw22hFxMjZYok6ABzk4RpJY4c6qYE0o"
-	if !VerifyPassword(encoded, "password") {
-		t.Fatal("known vector does not verify")
+	// The stdlib primitive must reproduce the widely published vector. The 4-byte
+	// salt is not a valid stored salt (VerifyPassword requires 16 bytes), so this
+	// checks the primitive and the encoding rather than going through VerifyPassword.
+	const wantHex = "c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a"
+	key, err := pbkdf2.Key(sha256.New, "password", []byte("salt"), 4096, 32)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if VerifyPassword(encoded, "Password") {
-		t.Fatal("known vector verifies with the wrong password")
+	if hex.EncodeToString(key) != wantHex {
+		t.Fatalf("key = %x; want %s", key, wantHex)
+	}
+	if got := base64.RawStdEncoding.EncodeToString(key); got != "xeR41ZKIyEGqUw22hFxMjZYok6ABzk4RpJY4c6qYE0o" {
+		t.Fatalf("encoded key = %s", got)
+	}
+}
+
+func TestVerifyPasswordWithKnownKey(t *testing.T) {
+	// A hand-assembled hash with a 16-byte salt: key computed by the stdlib, so
+	// this exercises the parse and compare path with a fixed salt.
+	salt := []byte("0123456789abcdef")
+	key, _ := pbkdf2.Key(sha256.New, "password", salt, 4096, 32)
+	enc := base64.RawStdEncoding
+	h := "pbkdf2-sha256$4096$" + enc.EncodeToString(salt) + "$" + enc.EncodeToString(key)
+	if !VerifyPassword(h, "password") {
+		t.Fatal("assembled hash does not verify")
+	}
+	if VerifyPassword(h, "Password") {
+		t.Fatal("assembled hash verifies with the wrong password")
 	}
 }
 
@@ -66,6 +90,11 @@ func TestVerifyPasswordRejectsMalformed(t *testing.T) {
 		"pbkdf2-sha256$99999999999$c2FsdA$xeR41ZKIyEGqUw22hFxMjZYok6ABzk4RpJY4c6qYE0o",
 		"pbkdf2-sha256$1000$!!!$xeR41ZKIyEGqUw22hFxMjZYok6ABzk4RpJY4c6qYE0o",
 		"pbkdf2-sha256$1000$c2FsdA$",
+		// Wrong key length (1 byte, 64 bytes) and wrong salt length (4 bytes, 32 bytes).
+		"pbkdf2-sha256$1000$AAECAwQFBgcICQoLDA0ODw$AA",
+		"pbkdf2-sha256$1000$AAECAwQFBgcICQoLDA0ODw$" + strings.Repeat("A", 86),
+		"pbkdf2-sha256$4096$c2FsdA$xeR41ZKIyEGqUw22hFxMjZYok6ABzk4RpJY4c6qYE0o",
+		"pbkdf2-sha256$4096$" + strings.Repeat("A", 43) + "$xeR41ZKIyEGqUw22hFxMjZYok6ABzk4RpJY4c6qYE0o",
 	} {
 		if VerifyPassword(bad, "password") {
 			t.Errorf("VerifyPassword(%q) = true; want false", bad)
@@ -87,6 +116,17 @@ func TestValidatePassword(t *testing.T) {
 	for _, c := range cases {
 		if got := ValidatePassword(c.pw); got != c.want {
 			t.Errorf("ValidatePassword(%d chars) = %v; want %v", len([]rune(c.pw)), got, c.want)
+		}
+	}
+}
+
+func TestHashPasswordCostRejectsOutOfRange(t *testing.T) {
+	for _, n := range []int{0, -1, 10_000_001} {
+		h, err := HashPasswordCost("secret-password", n)
+		if err == nil || h != "" {
+			t.Errorf("iterations=%d: got %q, %v; want error and no hash", n, h, err)
+		} else if strings.Contains(err.Error(), "secret-password") {
+			t.Errorf("error leaks the password: %v", err)
 		}
 	}
 }

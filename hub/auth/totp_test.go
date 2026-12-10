@@ -3,6 +3,7 @@ package auth
 import (
 	"net/url"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 )
@@ -135,5 +136,31 @@ func TestRecoveryCodes(t *testing.T) {
 	}
 	if HashRecoveryCode("  ABCDE-FGHIJ ") != HashRecoveryCode("abcde-fghij") {
 		t.Error("HashRecoveryCode does not normalise case and spaces")
+	}
+}
+
+func TestTOTPRejectsShortSecrets(t *testing.T) {
+	now := time.Unix(1111111109, 0)
+	for _, s := range []string{"", "AA", "AAAAAAAAAAAAAAA="} { // 0, 1 and 9 bytes
+		if _, err := TOTPCode(s, now); err == nil {
+			t.Errorf("TOTPCode(%q) succeeded", s)
+		}
+		// Compute what the code would be if the secret were accepted.
+		raw, _ := b32.DecodeString(strings.TrimRight(s, "="))
+		if VerifyTOTP(s, hotp(raw, uint64(now.Unix())/30, 6), now) {
+			t.Errorf("VerifyTOTP accepted short secret %q", s)
+		}
+	}
+}
+
+func TestTOTPToleratesPaddedSecret(t *testing.T) {
+	now := time.Unix(1111111109, 0)
+	want, _ := TOTPCode(rfcSecretB32, now)
+	got, err := TOTPCode(rfcSecretB32+"====", now)
+	if err != nil || got != want {
+		t.Fatalf("padded secret: %s, %v; want %s", got, err, want)
+	}
+	if !VerifyTOTP(" "+rfcSecretB32+"==== ", want, now) {
+		t.Error("padded secret rejected")
 	}
 }

@@ -22,6 +22,10 @@ const (
 	saltLen = 16
 	keyLen  = 32
 	scheme  = "pbkdf2-sha256"
+
+	// minIterations and maxIterations bound the counts VerifyPassword accepts.
+	minIterations = 1
+	maxIterations = 10_000_000
 )
 
 var (
@@ -50,6 +54,9 @@ func HashPassword(pw string) (string, error) {
 // other packages use a small count to stay fast; production code must call
 // HashPassword.
 func HashPasswordCost(pw string, iterations int) (string, error) {
+	if iterations < minIterations || iterations > maxIterations {
+		return "", errors.New("auth: iteration count out of range")
+	}
 	salt := make([]byte, saltLen)
 	if _, err := rand.Read(salt); err != nil {
 		return "", err
@@ -69,19 +76,19 @@ func VerifyPassword(encoded, pw string) bool {
 		return false
 	}
 	iterations, err := strconv.Atoi(parts[1])
-	if err != nil || iterations < 1 || iterations > 10_000_000 {
+	if err != nil || iterations < minIterations || iterations > maxIterations {
 		return false
 	}
 	enc := base64.RawStdEncoding
 	salt, err := enc.DecodeString(parts[2])
-	if err != nil || len(salt) == 0 {
+	if err != nil || len(salt) != saltLen {
 		return false
 	}
 	want, err := enc.DecodeString(parts[3])
-	if err != nil || len(want) == 0 {
+	if err != nil || len(want) != keyLen {
 		return false
 	}
-	got, err := pbkdf2.Key(sha256.New, pw, salt, iterations, len(want))
+	got, err := pbkdf2.Key(sha256.New, pw, salt, iterations, keyLen)
 	if err != nil {
 		return false
 	}

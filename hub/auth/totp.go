@@ -9,6 +9,7 @@ import (
 	"encoding/base32"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
@@ -22,6 +23,9 @@ const (
 
 	// RecoveryCodeCount is the number of one-time recovery codes issued when TOTP is enabled.
 	RecoveryCodeCount = 8
+
+	// minTOTPSecretLen is the shortest accepted decoded secret (80 bits).
+	minTOTPSecretLen = 10
 )
 
 var b32 = base32.StdEncoding.WithPadding(base32.NoPadding)
@@ -42,8 +46,17 @@ func hotp(key []byte, counter uint64, digits int) string {
 	return fmt.Sprintf("%0*d", digits, code%mod)
 }
 
+var errWeakTOTPSecret = errors.New("auth: TOTP secret is too short")
+
 func decodeTOTPSecret(secret string) ([]byte, error) {
-	return b32.DecodeString(strings.ToUpper(strings.TrimRight(strings.TrimSpace(secret), "=")))
+	key, err := b32.DecodeString(strings.ToUpper(strings.TrimRight(strings.TrimSpace(secret), "=")))
+	if err != nil {
+		return nil, err
+	}
+	if len(key) < minTOTPSecretLen {
+		return nil, errWeakTOTPSecret
+	}
+	return key, nil
 }
 
 // NewTOTPSecret returns a random 160-bit secret in unpadded base32.
