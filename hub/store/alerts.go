@@ -1,0 +1,179 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+)
+
+// Alert is one row of the alerts table plus the joined device name.
+type Alert struct {
+	ID             int64
+	RuleID         *int64 // nil for probe alerts
+	DeviceID       int64
+	DeviceName     string // read-only, joined from devices
+	Key            string
+	Kind           string
+	Severity       string
+	Title          string
+	Detail         string
+	Value          *float64
+	FiredAt        int64
+	ResolvedAt     *int64 // nil while firing
+	LastNotifiedAt int64  // 0 = no notification was sent yet
+	AckedBy        string
+	AckedAt        *int64
+}
+
+// AlertFilter selects alerts for ListAlerts.
+type AlertFilter struct {
+	State    string // "firing" | "resolved" | anything else = all
+	DeviceID int64  // 0 = all devices
+	Limit    int    // must be > 0
+	BeforeID int64  // 0 = from the newest
+}
+
+const alertSelect = `SELECT a.id,a.rule_id,a.device_id,COALESCE(d.name,''),a."key",a.kind,a.severity,a.title,a.detail,
+	a.value,a.fired_at,a.resolved_at,a.last_notified_at,a.acked_by,a.acked_at
+	FROM alerts a LEFT JOIN devices d ON d.id = a.device_id`
+
+func scanAlert(sc interface{ Scan(dest ...any) error }) (Alert, error) {
+	var a Alert
+	err := sc.Scan(&a.ID, &a.RuleID, &a.DeviceID, &a.DeviceName, &a.Key, &a.Kind, &a.Severity, &a.Title, &a.Detail,
+		&a.Value, &a.FiredAt, &a.ResolvedAt, &a.LastNotifiedAt, &a.AckedBy, &a.AckedAt)
+	return a, err
+}
+
+func (s *Store) queryAlerts(ctx context.Context, query string, args ...any) ([]Alert, error) {
+	rows, err := s.Reader().QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Alert{}
+	for rows.Next() {
+		a, err := scanAlert(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// InsertAlert stores a new alert row. It returns ErrConflict when a firing
+// alert with the same key already exists (unique index alerts_firing).
+func (s *Store) InsertAlert(ctx context.Context, a *Alert) (int64, error) {
+	var id int64
+	err := s.Write(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx,
+			`INSERT INTO alerts(rule_id,device_id,"key",kind,severity,title,detail,value,fired_at,resolved_at,
+				last_notified_at,acked_by,acked_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			a.RuleID, a.DeviceID, a.Key, a.Kind, a.Severity, a.Title, a.Detail, a.Value, a.FiredAt, a.ResolvedAt,
+			a.LastNotifiedAt, a.AckedBy, a.AckedAt)
+		if err != nil {
+			return conflictErr(err)
+		}
+		id, err = res.LastInsertId()
+		return err
+	})
+	return id, err
+}
+
+// ResolveAlert marks a firing alert as resolved. It is a no-op when the row is
+// already resolved or no longer exists (the device was deleted and the row cascaded).
+func (s *Store) ResolveAlert(ctx context.Context, id, resolvedAtMS int64) error {
+	return s.Write(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE alerts SET resolved_at=? WHERE id=? AND resolved_at IS NULL`, resolvedAtMS, id)
+		return err
+	})
+}
+
+func (s *Store) SetAlertNotified(ctx context.Context, id, atMS int64) error {
+	return s.Write(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE alerts SET last_notified_at=? WHERE id=?`, atMS, id)
+		return err
+	})
+}
+
+func (s *Store) AckAlert(ctx context.Context, id int64, by string, atMS int64) error {
+	return s.Write(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `UPDATE alerts SET acked_by=?, acked_at=? WHERE id=?`, by, atMS, id)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return ErrNotFound
+		}
+		return nil
+	})
+}
+
+func (s *Store) GetAlert(ctx context.Context, id int64) (*Alert, error) {
+	a, err := scanAlert(s.Reader().QueryRowContext(ctx, alertSelect+` WHERE a.id=?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &a, nil
+}
+
+func (s *Store) ListFiringAlerts(ctx context.Context) ([]Alert, error) {
+	return s.queryAlerts(ctx, alertSelect+` WHERE a.resolved_at IS NULL ORDER BY a.id`)
+}
+
+// ListAlerts returns up to f.Limit alerts, newest first. nextBeforeID is the
+// BeforeID to pass for the next page, or 0 when there is none. f.Limit must be
+// positive (SQLite would treat a negative LIMIT as unbounded).
+func (s *Store) ListAlerts(ctx context.Context, f AlertFilter) (items []Alert, nextBeforeID int64, err error) {
+	if f.Limit <= 0 {
+		return nil, 0, errors.New("store: alert filter limit must be > 0")
+	}
+	query := alertSelect + ` WHERE 1=1`
+	var args []any
+	switch f.State {
+	case "firing":
+		query += ` AND a.resolved_at IS NULL`
+	case "resolved":
+		query += ` AND a.resolved_at IS NOT NULL`
+	}
+	if f.DeviceID > 0 {
+		query += ` AND a.device_id=?`
+		args = append(args, f.DeviceID)
+	}
+	if f.BeforeID > 0 {
+		query += ` AND a.id<?`
+		args = append(args, f.BeforeID)
+	}
+	query += ` ORDER BY a.id DESC LIMIT ?`
+	args = append(args, f.Limit+1)
+	items, err = s.queryAlerts(ctx, query, args...)
+	if err != nil {
+		return nil, 0, err
+	}
+	if len(items) > f.Limit {
+		items = items[:f.Limit]
+		nextBeforeID = items[f.Limit-1].ID
+	}
+	return items, nextBeforeID, nil
+}
+
+// RecentProbeOK returns the ok flags of the latest n results of a probe, newest first.
+func (s *Store) RecentProbeOK(ctx context.Context, probeID int64, n int) ([]bool, error) {
+	rows, err := s.Reader().QueryContext(ctx, `SELECT ok FROM probe_results_raw WHERE probe_id=? ORDER BY ts DESC LIMIT ?`, probeID, n)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []bool{}
+	for rows.Next() {
+		var ok bool
+		if err := rows.Scan(&ok); err != nil {
+			return nil, err
+		}
+		out = append(out, ok)
+	}
+	return out, rows.Err()
+}
