@@ -41,6 +41,11 @@ type Engine struct {
 	insertAlert  func(ctx context.Context, a *store.Alert) (int64, error)
 	resolveAlert func(ctx context.Context, id, atMS int64) error
 	setNotified  func(ctx context.Context, id, atMS int64) error
+	// Indirections so tests can make the reads of a cycle fail.
+	listDevices   func(ctx context.Context) ([]store.Device, error)
+	listSilences  func(ctx context.Context) ([]store.Silence, error)
+	listProbes    func(ctx context.Context, deviceID int64) ([]store.Probe, error)
+	recentProbeOK func(ctx context.Context, probeID int64, n int) ([]bool, error)
 
 	mu     sync.Mutex
 	loaded bool
@@ -61,6 +66,10 @@ func NewEngine(st *store.Store, ing *ingest.Hub, n *notify.Dispatcher, bus *stre
 		insertAlert:    st.InsertAlert,
 		resolveAlert:   st.ResolveAlert,
 		setNotified:    st.SetAlertNotified,
+		listDevices:    st.ListDevices,
+		listSilences:   st.ListSilences,
+		listProbes:     st.ListProbes,
+		recentProbeOK:  st.RecentProbeOK,
 		states:         map[string]*state{},
 	}
 }

@@ -7,15 +7,27 @@ import (
 	"math"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/tsix2019/omniviewplus/hub/store"
 )
 
+// startupGrace is how long after start offline rules are not judged, so that
+// agents get a chance to reconnect after a hub restart.
+const startupGrace = 120 * time.Second
+
+// maxProbeWindow caps how many recent probe results one probe rule reads. The
+// threshold is user input; a larger one behaves like this cap.
+const maxProbeWindow = 100
+
 // evalOnce runs one evaluation cycle over every device and its effective rules.
+// Any read the cycle depends on that fails ends it before the orphan sweep:
+// a partial set of live keys would silently resolve real alerts.
 func (e *Engine) evalOnce(ctx context.Context) error {
-	nowMS := e.clk.Now().UnixMilli()
-	devices, err := e.st.ListDevices(ctx)
+	now := e.clk.Now()
+	nowMS := now.UnixMilli()
+	devices, err := e.listDevices(ctx)
 	if err != nil {
 		return err
 	}
@@ -23,23 +35,50 @@ func (e *Engine) evalOnce(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	silences, err := e.st.ListSilences(ctx)
+	silences, err := e.listSilences(ctx)
 	if err != nil {
 		return err
 	}
+	probes, err := e.listProbes(ctx, 0)
+	if err != nil {
+		return err
+	}
+	probesByDev := map[int64][]store.Probe{}
+	for _, p := range probes {
+		probesByDev[p.DeviceID] = append(probesByDev[p.DeviceID], p)
+	}
+	inGrace := now.Sub(e.startedAt) < startupGrace
 
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	live := map[string]bool{} // keys that still have an owner in this cycle
 	for i := range devices {
 		dev := &devices[i]
 		sil := silenced(silences, dev, nowMS)
 		eff := effectiveRules(rules, dev)
+		// Metric rules are evaluated one by one. Offline and probe alerts have
+		// dedup keys without a rule id (one alert per device or per probe), so
+		// of several such rules at the same level the strictest one decides.
+		var offline, probe *store.AlertRule
 		for j := range eff {
-			if eff[j].Kind == "metric" {
-				e.evalMetric(ctx, nowMS, dev, &eff[j], sil)
+			r := &eff[j]
+			switch r.Kind {
+			case "metric":
+				e.evalMetric(ctx, nowMS, dev, r, sil, live)
+			case "offline":
+				offline = stricter(offline, r)
+			case "probe":
+				probe = stricter(probe, r)
 			}
 		}
+		if offline != nil {
+			e.evalOffline(ctx, nowMS, dev, offline, sil, inGrace, live)
+		}
+		if probe != nil {
+			e.evalProbes(ctx, nowMS, dev, probe, probesByDev[dev.ID], sil, live)
+		}
 	}
+	e.sweep(ctx, nowMS, live)
 	return nil
 }
 
@@ -66,27 +105,130 @@ func (e *Engine) rules(ctx context.Context) ([]store.AlertRule, error) {
 	return e.lastRules, nil
 }
 
+// stricter picks the rule with the lower threshold (fewer seconds without a
+// report, fewer consecutive failures). On a tie the rule seen first wins, which
+// is the one with the lower id because effectiveRules sorts by id.
+func stricter(cur, r *store.AlertRule) *store.AlertRule {
+	if cur == nil || r.Threshold < cur.Threshold {
+		return r
+	}
+	return cur
+}
+
 // evalMetric evaluates one metric rule on one device, once per label.
-func (e *Engine) evalMetric(ctx context.Context, nowMS int64, dev *store.Device, r *store.AlertRule, sil bool) {
+func (e *Engine) evalMetric(ctx context.Context, nowMS int64, dev *store.Device, r *store.AlertRule, sil bool, live map[string]bool) {
+	prefix := fmt.Sprintf("rule:%d:dev:%d:", r.ID, dev.ID)
 	var series []store.Latest
 	if r.Label == "*" {
 		series = e.st.LatestLabels(dev.ID, r.Metric)
 		sort.Slice(series, func(a, b int) bool { return series[a].Label < series[b].Label })
-	} else if l, ok := e.st.LatestValue(dev.ID, r.Metric, r.Label); ok {
-		series = []store.Latest{l}
+		// A state whose series is missing from the cache still belongs to this rule.
+		for key := range e.states {
+			if strings.HasPrefix(key, prefix) {
+				live[key] = true
+			}
+		}
+	} else {
+		live[prefix+r.Label] = true
+		if l, ok := e.st.LatestValue(dev.ID, r.Metric, r.Label); ok {
+			series = []store.Latest{l}
+		}
 	}
 	staleMS := (3 * e.reportInterval).Milliseconds()
 	for _, l := range series {
+		key := prefix + l.Label
+		live[key] = true
 		if nowMS-l.TS > staleMS {
 			continue // no data: neither fire nor resolve
 		}
 		v := l.Value
 		e.step(ctx, nowMS, input{
-			key: fmt.Sprintf("rule:%d:dev:%d:%s", r.ID, dev.ID, l.Label),
-			dev: dev, rule: r, kind: "metric", severity: r.Severity,
+			key: key, dev: dev, rule: r, kind: "metric", severity: r.Severity,
 			title: metricTitle(r, dev, l.Label), detail: metricDetail(r, l.Label, v), value: &v,
 			breach: breached(r, v), recovered: recoveredValue(r, v), silenced: sil,
 		})
+	}
+}
+
+// evalOffline fires when the device has not reported for more than the rule's
+// threshold in seconds. Devices that never connected are ignored.
+func (e *Engine) evalOffline(ctx context.Context, nowMS int64, dev *store.Device, r *store.AlertRule, sil, inGrace bool, live map[string]bool) {
+	key := fmt.Sprintf("offline:dev:%d", dev.ID)
+	live[key] = true
+	if inGrace || dev.LastSeen == 0 {
+		return
+	}
+	gapMS := nowMS - dev.LastSeen
+	offline := float64(gapMS) > r.Threshold*1000
+	e.step(ctx, nowMS, input{
+		key: key, dev: dev, rule: r, kind: "offline", severity: r.Severity,
+		title:  r.Name + ": " + dev.Name,
+		detail: fmt.Sprintf("No report for %ds (threshold %ss)", gapMS/1000, fmtNum(r.Threshold)),
+		breach: offline, recovered: !offline, silenced: sil,
+	})
+}
+
+// probeWindow turns a probe rule's threshold into the number of recent results
+// to read, clamped to [1, maxProbeWindow].
+func probeWindow(threshold float64) int {
+	switch {
+	case !(threshold >= 1): // also catches NaN
+		return 1
+	case threshold > maxProbeWindow:
+		return maxProbeWindow
+	}
+	return int(threshold)
+}
+
+// evalProbes fires for each enabled probe whose latest N results all failed,
+// N being the rule's threshold, and resolves on the first success.
+func (e *Engine) evalProbes(ctx context.Context, nowMS int64, dev *store.Device, r *store.AlertRule, probes []store.Probe, sil bool, live map[string]bool) {
+	need := probeWindow(r.Threshold)
+	for i := range probes {
+		p := &probes[i]
+		if !p.Enabled {
+			continue
+		}
+		key := fmt.Sprintf("probe:%d", p.ID)
+		// Marked live before the read: a probe whose results cannot be read
+		// keeps its alert as it is rather than being swept.
+		live[key] = true
+		recent, err := e.recentProbeOK(ctx, p.ID, need)
+		if err != nil {
+			slog.Error("alert: reading probe results failed", "probe", p.ID, "err", err)
+			continue
+		}
+		if len(recent) == 0 {
+			continue
+		}
+		allFailed := len(recent) == need
+		for _, ok := range recent {
+			if ok {
+				allFailed = false
+			}
+		}
+		e.step(ctx, nowMS, input{
+			key: key, dev: dev, rule: r, kind: "probe", severity: p.Severity,
+			title:  r.Name + ": " + p.Name + " @ " + dev.Name,
+			detail: fmt.Sprintf("%s probe %s failed %d times in a row", p.Kind, p.Target, need),
+			breach: allFailed, recovered: recent[0], silenced: sil,
+		})
+	}
+}
+
+// sweep ends every state whose owner (device, probe or effective rule) is gone:
+// pending states are dropped, firing alerts are resolved without a notification.
+// Call it only after a complete cycle, so that live lists every owned key.
+func (e *Engine) sweep(ctx context.Context, nowMS int64, live map[string]bool) {
+	for key, s := range e.states {
+		if live[key] {
+			continue
+		}
+		if s.phase == phasePending {
+			delete(e.states, key)
+			continue
+		}
+		e.resolve(ctx, nowMS, key, s, nil, false)
 	}
 }
 
