@@ -31,6 +31,18 @@ func TestBarkSend(t *testing.T) {
 		t.Fatalf("body:\n got %s\nwant %s", req.Body, want)
 	}
 
+	// A critical escalation is as urgent as the first firing.
+	for _, ev := range []string{EventRepeat, EventEscalated} {
+		m := sampleMsg
+		m.Event = ev
+		if err := ch.Send(context.Background(), cfg, m); err != nil {
+			t.Fatal(err)
+		}
+		if b := recv(t, got).Body; !strings.Contains(b, `"level":"timeSensitive"`) {
+			t.Fatalf("%s body has no timeSensitive level: %s", ev, b)
+		}
+	}
+
 	resolved := sampleMsg
 	resolved.Event, resolved.URL = EventResolved, ""
 	if err := ch.Send(context.Background(), cfg, resolved); err != nil {

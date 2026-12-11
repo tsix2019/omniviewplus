@@ -59,7 +59,7 @@ func (bark) Send(ctx context.Context, raw json.RawMessage, msg Message) error {
 		return err
 	}
 	level := "active"
-	if msg.Severity == "critical" && (msg.Event == EventFired || msg.Event == EventRepeat) {
+	if msg.Severity == "critical" && (msg.Event == EventFired || msg.Event == EventRepeat || msg.Event == EventEscalated) {
 		level = "timeSensitive"
 	}
 	body := barkBody{DeviceKey: c.Key, Title: msg.Subject(), Body: truncateBytes(msg.Details(), 3000), Level: level, Group: "OmniViewPlus", URL: msg.URL}
