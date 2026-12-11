@@ -1,0 +1,57 @@
+{
+  "json_format_version": [1, 0],
+  "smartctl": {
+    "version": [7, 4],
+    "pre_release": false,
+    "svn_revision": "5530",
+    "platform_info": "x86_64-linux-6.8.0-45-generic",
+    "build_info": "(local build)",
+    "argv": ["smartctl", "-a", "--json", "/dev/nvme0"],
+    "messages": [
+      {"string": "Read Error Information Log failed: NVMe admin command:0x02/page:0x01 is not supported", "severity": "error"}
+    ],
+    "exit_status": 4
+  },
+  "local_time": {"time_t": 1790000000, "asctime": "Tue Sep 22 03:33:20 2026 UTC"},
+  "device": {"name": "/dev/nvme0", "info_name": "/dev/nvme0", "type": "nvme", "protocol": "NVMe"},
+  "model_name": "Samsung SSD 970 EVO Plus 1TB",
+  "serial_number": "S4EWNX0M123456A",
+  "firmware_version": "2B2QEXM7",
+  "nvme_pci_vendor": {"id": 5197, "subsystem_id": 5197},
+  "nvme_ieee_oui_identifier": 9528,
+  "nvme_total_capacity": 1000204886016,
+  "nvme_unallocated_capacity": 0,
+  "nvme_controller_id": 4,
+  "nvme_version": {"string": "1.3", "value": 66304},
+  "nvme_number_of_namespaces": 1,
+  "nvme_namespaces": [
+    {"id": 1, "size": {"blocks": 1953525168, "bytes": 1000204886016}, "capacity": {"blocks": 1953525168, "bytes": 1000204886016}, "utilization": {"blocks": 612389040, "bytes": 313543188480}, "formatted_lba_size": 512}
+  ],
+  "user_capacity": {"blocks": 1953525168, "bytes": 1000204886016},
+  "logical_block_size": 512,
+  "smart_support": {"available": true, "enabled": true},
+  "smart_status": {"passed": true, "nvme": {"value": 0}},
+  "nvme_smart_health_information_log": {
+    "critical_warning": 0,
+    "temperature": 38,
+    "available_spare": 100,
+    "available_spare_threshold": 10,
+    "percentage_used": 3,
+    "data_units_read": 18542117,
+    "data_units_written": 24108863,
+    "host_reads": 211457603,
+    "host_writes": 402115790,
+    "controller_busy_time": 1422,
+    "power_cycles": 212,
+    "power_on_hours": 4342,
+    "unsafe_shutdowns": 37,
+    "media_errors": 0,
+    "num_err_log_entries": 512,
+    "warning_temp_time": 0,
+    "critical_comp_time": 0,
+    "temperature_sensors": [38, 47]
+  },
+  "temperature": {"current": 38},
+  "power_cycle_count": 212,
+  "power_on_time": {"hours": 4342}
+}

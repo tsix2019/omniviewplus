@@ -1,0 +1,229 @@
+package collector
+
+import (
+	"context"
+	"encoding/json"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tsix2019/omniviewplus/agent/execx/execxtest"
+	"github.com/tsix2019/omniviewplus/internal/clock"
+	"github.com/tsix2019/omniviewplus/proto/metrics"
+)
+
+func TestParseSmartSATA(t *testing.T) {
+	d, ss, err := parseSmart("/dev/sda", []byte(fixture(t, "smart-sata.json")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Name != "sda" || d.Model != "WDC WD40EFRX-68N32N0" || d.Capacity != 4000787030016 ||
+		d.Interface != "sata" || d.RPM != 5400 || !d.Supported || !d.Passed {
+		t.Fatalf("disk = %+v", d)
+	}
+	if len(d.Attributes) != 9 {
+		t.Fatalf("attributes = %d, want 9", len(d.Attributes))
+	}
+	want5 := smartAttr{ID: 5, Name: "Reallocated_Sector_Ct", Value: 200, Worst: 200, Thresh: 140, Raw: "8"}
+	if d.Attributes[3] != want5 {
+		t.Fatalf("attribute 5 = %+v", d.Attributes[3])
+	}
+	want := map[string]float64{
+		metrics.SmartHealth: 1, metrics.SmartTemp: 34, metrics.SmartPowerOnHours: 26280,
+		metrics.SmartReallocated: 8, metrics.SmartPending: 2,
+	}
+	for m, w := range want {
+		if got := sampleValue(t, ss, m, "sda"); got != w {
+			t.Errorf("%s = %v, want %v", m, got, w)
+		}
+	}
+	if hasSample(ss, metrics.SmartWearPct, "sda") || hasSample(ss, metrics.SmartMediaErrors, "sda") {
+		t.Error("a hard disk must not report wear or media errors")
+	}
+}
+
+func TestParseSmartNVMe(t *testing.T) {
+	d, ss, err := parseSmart("/dev/nvme0", []byte(fixture(t, "smart-nvme.json")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Name != "nvme0" || d.Interface != "nvme" || d.RPM != 0 || d.Capacity != 1000204886016 || !d.Supported || !d.Passed {
+		t.Fatalf("disk = %+v", d)
+	}
+	if len(d.Attributes) != 11 {
+		t.Fatalf("attributes = %d, want 11", len(d.Attributes))
+	}
+	if a := d.Attributes[3]; a.Name != "percentage_used" || a.Raw != "3" || a.ID != 0 {
+		t.Fatalf("attribute[3] = %+v", a)
+	}
+	want := map[string]float64{
+		metrics.SmartHealth: 1, metrics.SmartTemp: 38, metrics.SmartPowerOnHours: 4342,
+		metrics.SmartWearPct: 3, metrics.SmartMediaErrors: 0,
+	}
+	for m, w := range want {
+		if got := sampleValue(t, ss, m, "nvme0"); got != w {
+			t.Errorf("%s = %v, want %v", m, got, w)
+		}
+	}
+	if hasSample(ss, metrics.SmartReallocated, "nvme0") || hasSample(ss, metrics.SmartPending, "nvme0") {
+		t.Error("NVMe must not report ATA-only metrics")
+	}
+}
+
+func TestParseSmartUnsupported(t *testing.T) {
+	d, ss, err := parseSmart("/dev/sdc", []byte(fixture(t, "smart-unsupported.json")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Name != "sdc" || d.Supported || d.Passed || len(ss) != 0 {
+		t.Fatalf("disk = %+v samples = %v", d, ss)
+	}
+	if d.Attributes == nil {
+		t.Fatal("attributes must be an empty slice, not nil (JSON [] instead of null)")
+	}
+}
+
+func TestParseSmartFailing(t *testing.T) {
+	_, ss, err := parseSmart("/dev/sdb", []byte(`{"device":{"protocol":"ATA"},"smart_status":{"passed":false}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := sampleValue(t, ss, metrics.SmartHealth, "sdb"); got != 0 {
+		t.Fatalf("health = %v, want 0", got)
+	}
+}
+
+func TestAtaWear(t *testing.T) {
+	if _, ok := ataWear([]ataAttr{{ID: 5, Value: 100}}); ok {
+		t.Error("no wear attribute must yield ok=false")
+	}
+	if w, ok := ataWear([]ataAttr{{ID: 177, Value: 94}}); !ok || w != 6 {
+		t.Errorf("177 → %v %v, want 6", w, ok)
+	}
+	if w, ok := ataWear([]ataAttr{{ID: 177, Value: 94}, {ID: 231, Value: 97}}); !ok || w != 3 {
+		t.Errorf("231 must win over 177: %v %v", w, ok)
+	}
+	if w, _ := ataWear([]ataAttr{{ID: 233, Value: 253}}); w != 0 {
+		t.Errorf("out-of-range value must clamp to 0, got %v", w)
+	}
+}
+
+func newTestSmart(r *execxtest.Fake, clk clock.Clock) *smartCollector {
+	c := newSmart()
+	c.preset = &DeepOptions{Runner: r, Clock: clk, Inline: true}
+	return c
+}
+
+func smartFake(t *testing.T) *execxtest.Fake {
+	r := execxtest.New()
+	r.Set("smartctl --scan --json", fixture(t, "smart-scan.json"), 0)
+	r.Set("smartctl -a --json /dev/sda", fixture(t, "smart-sata.json"), 0)
+	r.Set("smartctl -a --json /dev/sdc", fixture(t, "smart-unsupported.json"), 1)
+	r.Set("smartctl -a --json /dev/nvme0", fixture(t, "smart-nvme.json"), 4)
+	return r
+}
+
+func TestSmartCollector(t *testing.T) {
+	r, clk := smartFake(t), testClock()
+	c := newTestSmart(r, clk)
+	if u := c.Unsupported(); len(u) != 0 {
+		t.Fatalf("Unsupported = %v", u)
+	}
+	if !c.SnapshotSupported() || c.SnapshotKind() != "smart" {
+		t.Fatal("snapshot must be supported with kind smart")
+	}
+	out, err := c.Collect(context.Background(), 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out) != 10 {
+		t.Fatalf("samples = %d, want 10 (5 SATA + 5 NVMe): %v", len(out), out)
+	}
+	if got := sampleValue(t, out, metrics.SmartReallocated, "sda"); got != 8 {
+		t.Errorf("reallocated = %v", got)
+	}
+
+	snap := c.Snapshot()
+	var v smartSnapshot
+	if err := json.Unmarshal(snap, &v); err != nil {
+		t.Fatal(err)
+	}
+	names := []string{}
+	for _, d := range v.Disks {
+		names = append(names, d.Name)
+	}
+	if !reflect.DeepEqual(names, []string{"nvme0", "sda", "sdc"}) {
+		t.Fatalf("disks = %v, want sorted by name", names)
+	}
+	for _, secret := range []string{"WD-WCC7K0AB1234", "S4EWNX0M123456A", "serial", "wwn"} {
+		if strings.Contains(string(snap), secret) {
+			t.Errorf("snapshot leaks %q", secret)
+		}
+	}
+
+	// Within 30 minutes Collect replays the cache without running smartctl.
+	clk.Advance(29 * time.Minute)
+	out, _ = c.Collect(context.Background(), time.Second, nil)
+	if len(out) != 10 || r.Count("smartctl -a") != 3 {
+		t.Fatalf("cache not replayed: samples=%d smartctl runs=%d", len(out), r.Count("smartctl -a"))
+	}
+	clk.Advance(time.Minute)
+	c.Collect(context.Background(), time.Second, nil)
+	if r.Count("smartctl -a") != 6 {
+		t.Fatalf("no refresh after 30 minutes: smartctl runs=%d", r.Count("smartctl -a"))
+	}
+}
+
+func TestSmartCollectorMissingCommand(t *testing.T) {
+	c := newTestSmart(execxtest.New(), testClock())
+	if u := c.Unsupported(); !reflect.DeepEqual(u, smartMetrics) {
+		t.Fatalf("Unsupported = %v, want all", u)
+	}
+	if c.SnapshotSupported() {
+		t.Fatal("snapshot must be unsupported without smartctl")
+	}
+	out, err := c.Collect(context.Background(), 0, nil)
+	if err != nil || len(out) != 0 || c.Snapshot() != nil {
+		t.Fatalf("Collect = %v, %v", out, err)
+	}
+}
+
+func TestSmartCollectorCommandDisappears(t *testing.T) {
+	r, clk := smartFake(t), testClock()
+	c := newTestSmart(r, clk)
+	c.Collect(context.Background(), 0, nil)
+	r.SetMissing("smartctl")
+	clk.Advance(30 * time.Minute)
+	out, _ := c.Collect(context.Background(), 0, nil)
+	if len(out) != 0 || c.Snapshot() != nil {
+		t.Fatalf("data survived the command disappearing: %v", out)
+	}
+	if u := c.Unsupported(); !reflect.DeepEqual(u, smartMetrics) {
+		t.Fatalf("Unsupported = %v, want all", u)
+	}
+}
+
+func TestSmartCollectorPermissionDenied(t *testing.T) {
+	r, clk := execxtest.New(), testClock()
+	r.Set("smartctl --scan --json", fixture(t, "smart-scan.json"), 0)
+	for _, d := range []string{"/dev/sda", "/dev/sdc", "/dev/nvme0"} {
+		r.Set("smartctl -a --json "+d, fixture(t, "smart-denied.json"), 2)
+	}
+	c := newTestSmart(r, clk)
+	if out, err := c.Collect(context.Background(), 0, nil); err != nil || len(out) != 0 {
+		t.Fatalf("Collect = %v, %v", out, err)
+	}
+	if u := c.Unsupported(); !reflect.DeepEqual(u, smartMetrics) {
+		t.Fatalf("Unsupported = %v, want all once every disk was denied", u)
+	}
+	if c.SnapshotSupported() || c.Snapshot() != nil {
+		t.Fatal("snapshot must be unsupported after permission denial")
+	}
+	runs := r.Count("smartctl")
+	clk.Advance(2 * time.Hour)
+	c.Collect(context.Background(), 0, nil)
+	if r.Count("smartctl") != runs {
+		t.Fatal("smartctl was retried after permission was denied")
+	}
+}
