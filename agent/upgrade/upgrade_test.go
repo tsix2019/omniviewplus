@@ -76,6 +76,7 @@ func newFixture(t *testing.T, mod func(o *Options)) *fixture {
 	}
 	exe := filepath.Join(f.dir, "ovp-agent")
 	g.executable = func() (string, error) { return exe, nil }
+	g.goos, g.goarch = "linux", "amd64"
 	g.replace = func(newPath, wantVersion string) error {
 		if filepath.Dir(newPath) != f.dir {
 			t.Errorf("the download was written to %s, want the executable's directory %s", newPath, f.dir)
@@ -267,6 +268,21 @@ func TestHandleRejectsBadRequests(t *testing.T) {
 	notAgent.Url = f.srv.URL + "/dl/install.sh"
 	f.wantFailure(notAgent, "file name")
 
+	otherArch := f.msg("0.2.0")
+	otherArch.Url = f.srv.URL + "/dl/ovp-agent_0.2.0_linux_arm64"
+	f.wantFailure(otherArch, "file name")
+
+	otherOS := f.msg("0.2.0")
+	otherOS.Url = f.srv.URL + "/dl/ovp-agent_0.2.0_windows_amd64.exe"
+	f.wantFailure(otherOS, "file name")
+
+	// Same version, other build metadata: not the file that was announced.
+	f.wantFailure(func() *ovpv1.Upgrade {
+		m := f.msg("0.2.0+a")
+		m.Url = f.srv.URL + "/dl/ovp-agent_0.2.0+b_linux_amd64"
+		return m
+	}(), "file name")
+
 	otherVersion := f.msg("0.2.0")
 	otherVersion.Url = f.srv.URL + "/dl/ovp-agent_0.3.0_linux_amd64"
 	f.wantFailure(otherVersion, "file name")
@@ -310,8 +326,7 @@ func TestHandleVerifiesTheDownload(t *testing.T) {
 	f.wantFailure(long, "size mismatch")
 
 	missing := f.msg("0.2.0")
-	missing.Url = f.srv.URL + "/dl/ovp-agent_0.2.0_linux_arm64"
-	f.notFound = "/dl/ovp-agent_0.2.0_linux_arm64"
+	f.notFound = "/dl/ovp-agent_0.2.0_linux_amd64"
 	f.wantFailure(missing, "404")
 
 	if f.replacedVersion != "" {

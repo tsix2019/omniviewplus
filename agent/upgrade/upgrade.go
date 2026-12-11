@@ -16,6 +16,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -64,6 +65,9 @@ type Upgrader struct {
 	pending    func() bool
 	confirm    func() error
 	rollback   func() error
+
+	// The platform the file name must be for; New sets the running one.
+	goos, goarch string
 }
 
 // New returns an Upgrader for the given hub.
@@ -105,6 +109,8 @@ func New(o Options) (*Upgrader, error) {
 		pending:    selfupdate.Pending,
 		confirm:    selfupdate.Confirm,
 		rollback:   selfupdate.Rollback,
+		goos:       runtime.GOOS,
+		goarch:     runtime.GOARCH,
 	}, nil
 }
 
@@ -195,9 +201,11 @@ func (g *Upgrader) resolve(raw, version string) (string, error) {
 	if name == "" || (dir != "/dl/" && !strings.HasSuffix(dir, "/dl/")) {
 		return "", errors.New("download URL is not under /dl/")
 	}
-	v, _, _, ok := ghrelease.ParseAgentFileName(name)
-	if !ok || semver.Compare(v, version) != 0 {
-		return "", fmt.Errorf("download URL has no agent file name for %s", version)
+	// The version must match exactly: semver.Compare ignores build metadata, so
+	// 0.2.0+a and 0.2.0+b would pass it. The file must also be for this platform.
+	v, goos, arch, ok := ghrelease.ParseAgentFileName(name)
+	if !ok || v != version || goos != g.goos || arch != g.goarch {
+		return "", fmt.Errorf("download URL has no agent file name for %s on %s/%s", version, g.goos, g.goarch)
 	}
 	u := *g.hub
 	u.Path = strings.TrimRight(u.Path, "/") + "/dl/" + name
