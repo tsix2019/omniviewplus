@@ -17,6 +17,10 @@ type SelfUpdate struct {
 // with nil when the HTTP listener is up, or with the error that stopped the
 // hub from starting. It returns the exit code the process must exit with,
 // or 0 when the process should carry on.
+//
+// Any error before the listener is up counts as a failed start, including
+// one caused by a shutdown signal (SIGTERM, Ctrl-C) arriving during startup:
+// a pending update is then rolled back, which errs on the safe side.
 func Settle(u SelfUpdate, startErr error, log *slog.Logger) int {
 	if !u.Pending() {
 		return 0

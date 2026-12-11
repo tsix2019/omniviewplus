@@ -80,6 +80,11 @@ type app struct {
 	// onListen, if set, runs once the listener is bound and the HTTP server
 	// has been started.
 	onListen func()
+
+	// afterSettle, if set, runs on the serve goroutine once the listener is up
+	// and a pending self-update has been confirmed (or none was pending).
+	// While it runs, shutdown waits for it.
+	afterSettle func()
 }
 
 // background registers a goroutine that runs while the hub serves. Its
@@ -121,7 +126,9 @@ func cmdServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	settled := false
 	a.onListen = func() {
 		settled = true
-		update.Settle(hubSelfUpdate, nil, log)
+		if update.Settle(hubSelfUpdate, nil, log) == 0 && a.afterSettle != nil {
+			a.afterSettle()
+		}
 	}
 	if err := a.serve(ctx); err != nil {
 		log.Error("ovp-hub: stopped with an error", "err", err)
@@ -134,6 +141,17 @@ func cmdServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		return 1
 	}
 	return 0
+}
+
+// bundledAgentsDir returns the agents/ directory that releases and Docker
+// images ship next to ovp-hub. selfupdate.Executable resolves symbolic links,
+// so this is the directory "ovp-hub update" fills. Tests replace it.
+var bundledAgentsDir = func() (string, error) {
+	exe, err := selfupdate.Executable()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(filepath.Dir(exe), "agents"), nil
 }
 
 // hubSelfUpdate is the self-update state cmdServe settles; tests replace it.
@@ -227,14 +245,18 @@ func (a *app) serve(ctx context.Context) (err error) {
 	if err != nil {
 		return fmt.Errorf("open agent repository: %w", err)
 	}
-	// Releases and Docker images ship an agents/ directory next to ovp-hub.
-	// selfupdate.Executable resolves symbolic links, so this is the directory
-	// "ovp-hub update" fills. Agents newer than this hub are left out: they
-	// remain there when an updated hub failed to start and was rolled back.
-	if exe, err := selfupdate.Executable(); err != nil {
-		a.log.Warn("could not locate the executable; bundled agent binaries are not imported", "error", err)
-	} else {
-		n, err := agentRepo.ImportUpTo(filepath.Join(filepath.Dir(exe), "agents"), meta.Version)
+	// The bundled agents are imported only once a pending self-update is
+	// confirmed: an updated hub that fails to start must not leave its newer
+	// agents in the repository for the rolled-back hub to serve. Until the
+	// import is done, /dl/ just does not list them. Agents newer than this
+	// hub are skipped too, as they remain next to a rolled-back binary.
+	a.afterSettle = func() {
+		dir, err := bundledAgentsDir()
+		if err != nil {
+			a.log.Warn("could not locate the executable; bundled agent binaries are not imported", "error", err)
+			return
+		}
+		n, err := agentRepo.ImportUpTo(dir, meta.Version)
 		if err != nil {
 			a.log.Warn("could not import bundled agent binaries", "error", err)
 		} else if n > 0 {

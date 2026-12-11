@@ -3,6 +3,7 @@ package main
 import (
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -29,6 +30,31 @@ func pendingSelfUpdate(t *testing.T) *fakeSelfUpdate {
 	}
 	t.Cleanup(func() { hubSelfUpdate = old })
 	return f
+}
+
+const bundledAgent = "ovp-agent_0.0.1_linux_amd64"
+
+// withBundledAgents points the hub at an agents/ directory holding one agent
+// binary, as shipped next to ovp-hub in a release.
+func withBundledAgents(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, bundledAgent), []byte("agent"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := bundledAgentsDir
+	bundledAgentsDir = func() (string, error) { return dir, nil }
+	t.Cleanup(func() { bundledAgentsDir = old })
+}
+
+// storedAgents lists the agent files in the data directory's repository.
+func storedAgents(t *testing.T, dataDir string) []update.AgentFile {
+	t.Helper()
+	r, err := update.OpenRepo(filepath.Join(dataDir, "agents"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r.List("")
 }
 
 // TestServeMountsUpdateAndInstaller checks the wiring added at "wire:update":
@@ -76,18 +102,25 @@ func TestServeConfirmsPendingUpdateOnceListening(t *testing.T) {
 	}
 }
 
+// An updated hub that fails to start must not leave its bundled (newer)
+// agents in the data directory for the rolled-back hub to serve.
 func TestServeRollsBackPendingUpdateWhenStartFails(t *testing.T) {
 	f := pendingSelfUpdate(t)
+	withBundledAgents(t)
+	dataDir := t.TempDir()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer ln.Close()
-	code, _, errOut := runCmd(t, "serve", "--data-dir", t.TempDir(), "--listen", ln.Addr().String(), "--backup-interval", "0")
+	code, _, errOut := runCmd(t, "serve", "--data-dir", dataDir, "--listen", ln.Addr().String(), "--backup-interval", "0")
 	if code != selfupdate.ExitRolledBack {
 		t.Fatalf("exit code %d, want %d; stderr:\n%s", code, selfupdate.ExitRolledBack, errOut)
 	}
 	if c, r := f.confirmed.Load(), f.rolledBack.Load(); c != 0 || r != 1 {
 		t.Fatalf("confirmed %d, rolled back %d; want 0, 1", c, r)
+	}
+	if got := storedAgents(t, dataDir); len(got) != 0 {
+		t.Fatalf("a failed start imported bundled agents: %+v", got)
 	}
 }
