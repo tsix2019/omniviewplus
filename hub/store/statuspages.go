@@ -1,8 +1,10 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 )
 
@@ -174,6 +176,70 @@ func (s *Store) ListStatusDomains(ctx context.Context) ([]StatusDomain, error) {
 		out = append(out, d)
 	}
 	return out, rows.Err()
+}
+
+// statusItemRef is the part of a status page item that names a device or
+// probe; hub/statuspage defines the full item.
+type statusItemRef struct {
+	Type string `json:"type"`
+	ID   int64  `json:"id"`
+}
+
+// pruneStatusPageItems removes from every status page the items for which
+// gone reports true, keeping the other items byte for byte and in order.
+// Only pages that change are written, with updated_at = nowMS. Device and
+// probe ids are reused after a delete, so DeleteDevice and DeleteProbe call
+// this in their transaction: a kept item would publish whatever object gets
+// the id next (decision D19). Items text that does not parse is left alone;
+// hub/statuspage stores only items it has validated.
+func pruneStatusPageItems(ctx context.Context, tx *sql.Tx, nowMS int64, gone func(statusItemRef) bool) error {
+	type page struct {
+		id    int64
+		items string
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT id, items FROM status_pages ORDER BY id`)
+	if err != nil {
+		return err
+	}
+	var pages []page
+	for rows.Next() {
+		var p page
+		if err := rows.Scan(&p.id, &p.items); err != nil {
+			rows.Close()
+			return err
+		}
+		pages = append(pages, p)
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, p := range pages {
+		var items []json.RawMessage
+		if err := json.Unmarshal([]byte(p.items), &items); err != nil {
+			continue
+		}
+		kept := make([][]byte, 0, len(items))
+		for _, it := range items {
+			var ref statusItemRef
+			if json.Unmarshal(it, &ref) == nil && gone(ref) {
+				continue
+			}
+			kept = append(kept, it)
+		}
+		if len(kept) == len(items) {
+			continue
+		}
+		// Joined by hand: json.Marshal would re-escape the kept items.
+		text := "[" + string(bytes.Join(kept, []byte(","))) + "]"
+		if _, err := tx.ExecContext(ctx, `UPDATE status_pages SET items = ?, updated_at = ? WHERE id = ?`,
+			text, nowMS, p.id); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 const statusIncidentSelect = `SELECT id, page_id, title, status, body, created_at, updated_at FROM status_incidents`

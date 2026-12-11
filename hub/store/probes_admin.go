@@ -29,12 +29,18 @@ func (s *Store) CreateProbe(ctx context.Context, p Probe, nowMS int64) (int64, e
 	return id, err
 }
 
-// DeleteProbe removes the probe, its stored results and the silences scoped
-// to it. SQLite reuses the id of the newest probe once it is deleted, and a
-// recurring silence never ends, so a left-over silence would mute the next
-// probe.
+// DeleteProbe removes the probe, its stored results, the silences scoped to
+// it and its status page items. SQLite reuses the id of the newest probe once
+// it is deleted, and a recurring silence never ends, so a left-over silence
+// would mute the next probe and a left-over item would publish it.
 func (s *Store) DeleteProbe(ctx context.Context, id int64) error {
 	return s.Write(ctx, func(tx *sql.Tx) error {
+		err := pruneStatusPageItems(ctx, tx, s.nowMS(), func(it statusItemRef) bool {
+			return it.Type == "probe" && it.ID == id
+		})
+		if err != nil {
+			return err
+		}
 		for _, q := range []string{
 			`DELETE FROM probe_results_raw WHERE probe_id = ?`,
 			`DELETE FROM probe_results_1h WHERE probe_id = ?`,
