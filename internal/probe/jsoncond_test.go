@@ -79,7 +79,7 @@ func TestEvalJSONErrors(t *testing.T) {
 	// details reach the hub and every viewer, and the body of a local
 	// service is not theirs to read (D7).
 	err := EvalJSON([]byte(jsonDoc), "count", "> 5")
-	if err == nil || err.Error() != "json condition failed: count > 5" {
+	if err == nil || err.Error() != "json condition failed: count > 5 (got a number)" {
 		t.Errorf("failed condition: error = %v", err)
 	}
 	err = EvalJSON([]byte(jsonDoc), "data.token", "== secret")
@@ -113,6 +113,16 @@ func TestValidateJSONCond(t *testing.T) {
 		{"a", "==", false},
 		{"a", "contains", false},
 		{"a", "is 3", false},
+		{"a", "> NaN", false},
+		{"a", "> Inf", false},
+		{"a", "> 0x10", false},
+		{"a", "> +1", false},
+		{"a", "> 1e999", false},
+		{"a", "> -1.5e3", true},
+		{"a[+1]", "", false},
+		{"a[ 1]", "", false},
+		{"a[1_0]", "", false},
+		{"a[99999999999999999999]", "", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.path+"|"+tt.expect, func(t *testing.T) {
@@ -145,5 +155,37 @@ func TestExtractJSON(t *testing.T) {
 	}
 	if _, err := ExtractJSON([]byte("nope"), "a"); err == nil {
 		t.Error("ExtractJSON on a non-JSON body must fail")
+	}
+}
+
+// D14: a failed condition names the JSON type it found, never the value.
+func TestEvalJSONNamesTheFoundType(t *testing.T) {
+	tests := []struct{ path, expect, want string }{
+		{"status", "== down", "json condition failed: status == down (got a string)"},
+		{"count", "> 5", "json condition failed: count > 5 (got a number)"},
+		{"none", "!= null", "json condition failed: none != null (got null)"},
+		{"tags", "contains z", "json condition failed: tags contains z (got an array)"},
+		{"data", "== 1", "json condition failed: data == 1 (got an object)"},
+		{"up", "== false", "json condition failed: up == false (got a boolean)"},
+	}
+	for _, tt := range tests {
+		if err := EvalJSON([]byte(jsonDoc), tt.path, tt.expect); err == nil || err.Error() != tt.want {
+			t.Errorf("EvalJSON(%q, %q) = %v, want %q", tt.path, tt.expect, err, tt.want)
+		}
+	}
+}
+
+// Numeric comparisons accept strings only when they hold a JSON number.
+func TestEvalJSONNumericStringsUseJSONSyntax(t *testing.T) {
+	doc := []byte(`{"ok":"42","neg":"-1.5e2","nan":"NaN","inf":"Infinity","hex":"0x10","space":" 42","plus":"+1","under":"1_000"}`)
+	for path, want := range map[string]bool{
+		"ok": true, "neg": false, "nan": false, "inf": false, "hex": false, "space": false, "plus": false, "under": false,
+	} {
+		if err := EvalJSON(doc, path, "> 0"); (err == nil) != want {
+			t.Errorf("EvalJSON(%s > 0) error = %v, want pass = %v", path, err, want)
+		}
+	}
+	if err := EvalJSON(doc, "neg", "< 0"); err != nil {
+		t.Errorf("-1.5e2 < 0: %v", err)
 	}
 }

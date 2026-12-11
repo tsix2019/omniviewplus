@@ -104,7 +104,7 @@ func TestMultistepFailures(t *testing.T) {
 		steps  []*ovpv1.HttpStep
 		detail string
 	}{
-		{"condition in second step", failing, "step 2: json condition failed: status == down (status 200, 25 bytes)"},
+		{"condition in second step", failing, "step 2: json condition failed: status == down (got a string) (status 200, 25 bytes)"},
 		{"undefined variable", undefined, "step 2: undefined variable {{nope}}"},
 		{"unexpected status", []*ovpv1.HttpStep{{Url: srv.URL + "/teapot"}}, "step 1: status 418 (2 bytes)"},
 		{"status mismatch", []*ovpv1.HttpStep{{Url: srv.URL + "/health", ExpectStatus: 204}}, "step 1: status 200, want 204 (25 bytes)"},
@@ -161,7 +161,7 @@ func TestHTTPJSONCondition(t *testing.T) {
 		t.Fatalf("count > 2: %+v, want OK", res)
 	}
 	res := newTestRunner(loopbackOnly).Run(context.Background(), spec("count", "> 5"))
-	if res.OK || res.Detail != "http: json condition failed: count > 5 (status 200, 25 bytes)" {
+	if res.OK || res.Detail != "http: json condition failed: count > 5 (got a number) (status 200, 25 bytes)" {
 		t.Fatalf("count > 5: %+v, want a failed condition", res)
 	}
 	withKeyword := spec("status", "== ok")
@@ -419,5 +419,42 @@ func TestStepTriesEveryAllowedAddress(t *testing.T) {
 	res := r.Run(context.Background(), multistep([]*ovpv1.HttpStep{{Url: "http://svc.test:" + port + "/health"}}))
 	if !res.OK {
 		t.Fatalf("Run() = %+v, want OK through the second allowed address", res)
+	}
+}
+
+// Headers that change how the request is framed, routed or which method it
+// really is are refused, at run time as in validation.
+func TestStepRefusesHopAndOverrideHeaders(t *testing.T) {
+	srv, reads, _ := countingServer(t)
+	for _, h := range []string{"Host", "transfer-encoding", "Proxy-Connection", "X-Method-Override"} {
+		res := writeRunner(loopbackOnly).Run(context.Background(), multistep([]*ovpv1.HttpStep{
+			{Url: srv.URL + "/a", Headers: map[string]string{h: "x"}},
+		}))
+		if res.OK || res.Detail != "step 1: header "+h+" not allowed" {
+			t.Errorf("header %s: Run() = %+v", h, res)
+		}
+	}
+	if reads.Load() != 0 {
+		t.Fatalf("server saw %d requests, want none", reads.Load())
+	}
+}
+
+// Without a keyword, JSON condition or extract the body is not read: a bad
+// status fails the step at once, as in the phase-1 http probe.
+func TestStatusIsCheckedBeforeTheBody(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		w.(http.Flusher).Flush()
+		<-release // the body never ends while the test runs
+	}))
+	t.Cleanup(srv.Close)
+	t.Cleanup(func() { close(release) })
+
+	spec := multistep([]*ovpv1.HttpStep{{Url: srv.URL + "/"}})
+	spec.TimeoutSec = 10
+	res := newTestRunner(loopbackOnly).Run(context.Background(), spec)
+	if res.OK || res.Detail != "step 1: status 500" {
+		t.Fatalf("Run() = %+v, want an immediate status failure", res)
 	}
 }

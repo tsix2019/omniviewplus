@@ -114,6 +114,11 @@ func (r *Runner) checkStep(st *ovpv1.HttpStep) error {
 	if _, err := validate.StepURL(st.GetUrl()); err != nil {
 		return err
 	}
+	for k := range st.GetHeaders() {
+		if !validate.StepHeaderAllowed(k) {
+			return fmt.Errorf("header %s not allowed", k)
+		}
+	}
 	if r.AllowWrite {
 		return nil
 	}
@@ -215,17 +220,27 @@ func (r *Runner) doStep(ctx context.Context, c *http.Client, st *ovpv1.HttpStep,
 		return requestError(err)
 	}
 	defer resp.Body.Close()
+
+	// The status comes first; the body is read only when something needs
+	// it, so a bad status fails at once as in the phase-1 http probe.
+	size := ""
+	if resp.ContentLength >= 0 {
+		size = fmt.Sprintf(" (%d bytes)", resp.ContentLength)
+	}
+	if want := int(st.GetExpectStatus()); want != 0 {
+		if resp.StatusCode != want {
+			return fmt.Errorf("status %d, want %d%s", resp.StatusCode, want, size)
+		}
+	} else if resp.StatusCode < 200 || resp.StatusCode > 399 {
+		return fmt.Errorf("status %d%s", resp.StatusCode, size)
+	}
+	if st.GetExpect() == "" && st.GetJsonPath() == "" && len(st.GetExtract()) == 0 {
+		return nil
+	}
+
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
 	if err != nil {
 		return fmt.Errorf("read body: %w", requestError(err))
-	}
-
-	if want := int(st.GetExpectStatus()); want != 0 {
-		if resp.StatusCode != want {
-			return fmt.Errorf("status %d, want %d (%d bytes)", resp.StatusCode, want, len(data))
-		}
-	} else if resp.StatusCode < 200 || resp.StatusCode > 399 {
-		return fmt.Errorf("status %d (%d bytes)", resp.StatusCode, len(data))
 	}
 	mismatch := func(what string) error {
 		return fmt.Errorf("%s (status %d, %d bytes)", what, resp.StatusCode, len(data))
@@ -233,13 +248,21 @@ func (r *Runner) doStep(ctx context.Context, c *http.Client, st *ovpv1.HttpStep,
 	if kw := st.GetExpect(); kw != "" && !bytes.Contains(data, []byte(kw)) {
 		return mismatch("keyword not found")
 	}
+	if st.GetJsonPath() == "" && len(st.GetExtract()) == 0 {
+		return nil
+	}
+	// One decode serves the condition and every extract rule.
+	doc, err := decodeJSON(data)
+	if err != nil {
+		return mismatch(err.Error())
+	}
 	if p := st.GetJsonPath(); p != "" {
-		if err := EvalJSON(data, p, st.GetJsonExpect()); err != nil {
-			return mismatch(err.Error()) // EvalJSON never quotes the body
+		if err := evalDoc(doc, p, st.GetJsonExpect()); err != nil {
+			return mismatch(err.Error()) // never quotes the body
 		}
 	}
 	for name, p := range st.GetExtract() {
-		v, err := ExtractJSON(data, p)
+		v, err := extractDoc(doc, p)
 		if err != nil {
 			return fmt.Errorf("extract %s: %w", name, err)
 		}

@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"reflect"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -15,6 +17,31 @@ type pathSeg struct {
 	key   string
 	index int
 	isIdx bool
+}
+
+// jsonNumberRe is the JSON number syntax (RFC 8259 section 6).
+var jsonNumberRe = regexp.MustCompile(`^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$`)
+
+// parseJSONNumber parses s when it is a finite number in JSON syntax: no
+// NaN, Inf, hex, leading "+", underscores or surrounding spaces.
+func parseJSONNumber(s string) (float64, bool) {
+	if !jsonNumberRe.MatchString(s) {
+		return 0, false
+	}
+	f, err := strconv.ParseFloat(s, 64)
+	return f, err == nil && !math.IsInf(f, 0)
+}
+
+func isDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // parsePath parses the dotted-path subset "a.b[0].c".
@@ -36,8 +63,12 @@ func parsePath(path string) ([]pathSeg, error) {
 			if end < 0 {
 				return bad()
 			}
-			n, err := strconv.Atoi(path[i+1 : i+end])
-			if err != nil || n < 0 {
+			digits := path[i+1 : i+end]
+			if !isDigits(digits) {
+				return bad()
+			}
+			n, err := strconv.Atoi(digits)
+			if err != nil {
 				return bad()
 			}
 			segs = append(segs, pathSeg{index: n, isIdx: true})
@@ -116,7 +147,7 @@ func parseExpect(s string) (expectCond, error) {
 			return expectCond{}, fmt.Errorf("invalid json_expect %q: missing value", s)
 		}
 		if op != "==" && op != "!=" {
-			if _, err := strconv.ParseFloat(arg, 64); err != nil {
+			if _, ok := parseJSONNumber(arg); !ok {
 				return expectCond{}, fmt.Errorf("invalid json_expect %q: %s needs a number", s, op)
 			}
 		}
@@ -145,7 +176,7 @@ func (c expectCond) eval(val any, found bool) bool {
 	case "contains":
 		return jsonContains(val, c.arg)
 	}
-	want, _ := strconv.ParseFloat(c.arg, 64)
+	want, _ := parseJSONNumber(c.arg)
 	got, ok := jsonNumber(val)
 	if !ok {
 		return false
@@ -162,17 +193,36 @@ func (c expectCond) eval(val any, found bool) bool {
 	}
 }
 
-// jsonNumber accepts JSON numbers and strings that hold a number.
+// jsonNumber accepts JSON numbers and strings that hold a number in JSON
+// syntax.
 func jsonNumber(v any) (float64, bool) {
 	switch t := v.(type) {
 	case json.Number:
-		f, err := t.Float64()
-		return f, err == nil
+		return parseJSONNumber(t.String())
 	case string:
-		f, err := strconv.ParseFloat(strings.TrimSpace(t), 64)
-		return f, err == nil
+		return parseJSONNumber(t)
 	}
 	return 0, false
+}
+
+// jsonType names the JSON type of a decoded value for failure details,
+// which never carry the value itself (D14).
+func jsonType(v any) string {
+	switch v.(type) {
+	case string:
+		return "a string"
+	case json.Number:
+		return "a number"
+	case bool:
+		return "a boolean"
+	case nil:
+		return "null"
+	case []any:
+		return "an array"
+	case map[string]any:
+		return "an object"
+	}
+	return "a value"
 }
 
 // jsonString renders a decoded JSON value as text: strings as they are,
@@ -251,17 +301,29 @@ func ValidateJSONCond(path, expect string) error {
 
 // EvalJSON evaluates the condition against a JSON response body. It returns
 // nil when the condition holds and an error describing why it does not. The
-// error names the path and the condition but never quotes the response.
+// error names the path, the condition and the JSON type found, but never
+// quotes the response.
 func EvalJSON(body []byte, path, expect string) error {
+	if _, err := parsePath(path); err != nil {
+		return err
+	}
+	if _, err := parseExpect(expect); err != nil {
+		return err
+	}
+	doc, err := decodeJSON(body)
+	if err != nil {
+		return err
+	}
+	return evalDoc(doc, path, expect)
+}
+
+// evalDoc is EvalJSON on a decoded document.
+func evalDoc(doc any, path, expect string) error {
 	segs, err := parsePath(path)
 	if err != nil {
 		return err
 	}
 	cond, err := parseExpect(expect)
-	if err != nil {
-		return err
-	}
-	doc, err := decodeJSON(body)
 	if err != nil {
 		return err
 	}
@@ -274,18 +336,27 @@ func EvalJSON(body []byte, path, expect string) error {
 	}
 	// The value is deliberately not quoted: a probe detail travels to the
 	// hub and is shown to every viewer, and the response belongs to the
-	// probed service.
-	return fmt.Errorf("json condition failed: %s %s", path, cond)
+	// probed service. Its type is enough to tell a wrong path from a
+	// wrong value.
+	return fmt.Errorf("json condition failed: %s %s (got %s)", path, cond, jsonType(val))
 }
 
 // ExtractJSON returns the value at path as text, for use as a variable in
 // later steps of a multistep probe.
 func ExtractJSON(body []byte, path string) (string, error) {
-	segs, err := parsePath(path)
-	if err != nil {
+	if _, err := parsePath(path); err != nil {
 		return "", err
 	}
 	doc, err := decodeJSON(body)
+	if err != nil {
+		return "", err
+	}
+	return extractDoc(doc, path)
+}
+
+// extractDoc is ExtractJSON on a decoded document.
+func extractDoc(doc any, path string) (string, error) {
+	segs, err := parsePath(path)
 	if err != nil {
 		return "", err
 	}

@@ -233,6 +233,22 @@ func StepURL(s string) (*url.URL, error) {
 	return u, nil
 }
 
+// deniedStepHeaders are request headers a step may not set: they frame or
+// route the request, or change the method the server acts on. Proxy-* is
+// refused as a prefix.
+var deniedStepHeaders = map[string]bool{
+	"host": true, "connection": true, "upgrade": true, "transfer-encoding": true,
+	"content-length": true, "keep-alive": true, "te": true, "trailer": true,
+	"x-http-method-override": true, "x-http-method": true, "x-method-override": true,
+}
+
+// StepHeaderAllowed reports whether a multistep step may set the request
+// header name (case-insensitive).
+func StepHeaderAllowed(name string) bool {
+	n := strings.ToLower(name)
+	return !deniedStepHeaders[n] && !strings.HasPrefix(n, "proxy-")
+}
+
 func probeStep(n int, st *ovpv1.HttpStep) error {
 	if st == nil {
 		return invalid("probe: step %d is empty", n)
@@ -264,7 +280,8 @@ func probeStep(n int, st *ovpv1.HttpStep) error {
 		return invalid("probe: step %d: more than %d headers", n, maxStepHeaders)
 	}
 	for k, v := range st.Headers {
-		if k == "" || k != CleanString(k, maxHeaderName) || strings.ContainsAny(k, " :") || v != CleanString(v, maxHeaderValue) {
+		if k == "" || k != CleanString(k, maxHeaderName) || strings.ContainsAny(k, " :") || v != CleanString(v, maxHeaderValue) ||
+			!StepHeaderAllowed(k) {
 			return invalid("probe: step %d: invalid header %q", n, k)
 		}
 	}

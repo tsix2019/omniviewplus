@@ -78,6 +78,11 @@ func TestProbeSpecNewKinds(t *testing.T) {
 		{"multistep bad status", p2Spec("multistep", "", p2Steps(&ovpv1.HttpStep{Url: "http://h/", ExpectStatus: 99})), false},
 		{"multistep bad variable name", p2Spec("multistep", "", p2Steps(&ovpv1.HttpStep{Url: "http://h/", Extract: map[string]string{"1x": "a"}})), false},
 		{"multistep empty extract path", p2Spec("multistep", "", p2Steps(&ovpv1.HttpStep{Url: "http://h/", Extract: map[string]string{"x": ""}})), false},
+		{"multistep header authorization", p2Spec("multistep", "", p2Steps(&ovpv1.HttpStep{Url: "http://h/", Headers: map[string]string{"Authorization": "Bearer x"}})), true},
+		{"multistep header host", p2Spec("multistep", "", p2Steps(&ovpv1.HttpStep{Url: "http://h/", Headers: map[string]string{"host": "other"}})), false},
+		{"multistep header content-length", p2Spec("multistep", "", p2Steps(&ovpv1.HttpStep{Url: "http://h/", Headers: map[string]string{"Content-Length": "5"}})), false},
+		{"multistep header proxy", p2Spec("multistep", "", p2Steps(&ovpv1.HttpStep{Url: "http://h/", Headers: map[string]string{"Proxy-Authorization": "x"}})), false},
+		{"multistep header method override", p2Spec("multistep", "", p2Steps(&ovpv1.HttpStep{Url: "http://h/", Headers: map[string]string{"X-HTTP-Method-Override": "DELETE"}})), false},
 		{"multistep header with newline", p2Spec("multistep", "", p2Steps(&ovpv1.HttpStep{Url: "http://h/", Headers: map[string]string{"X-A": "a\r\nX-B: b"}})), false},
 		{"multistep body too large", p2Spec("multistep", "", p2Steps(&ovpv1.HttpStep{Url: "http://h/", Body: strings.Repeat("b", MaxProbeStepBody+1)})), false},
 		{"multistep steps too large together", p2Spec("multistep", "", p2Steps(

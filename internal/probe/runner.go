@@ -134,12 +134,23 @@ func (r *Runner) Run(ctx context.Context, spec *ovpv1.ProbeSpec) Result {
 	defer cancel()
 
 	start := time.Now()
-	res := fn(r, ctx, spec)
+	res := r.exec(ctx, fn, spec)
 	if res.LatencyMS == 0 && spec.GetKind() != "icmp" {
 		res.LatencyMS = uint32(time.Since(start) / time.Millisecond)
 	}
 	res.Detail = strings.ToValidUTF8(validate.CleanString(res.Detail, maxDetailLen), "")
 	return res
+}
+
+// exec calls an executor and turns a panic into a failed result, so one bad
+// probe cannot take the agent or the hub down.
+func (r *Runner) exec(ctx context.Context, fn execFunc, spec *ovpv1.ProbeSpec) (res Result) {
+	defer func() {
+		if recover() != nil {
+			res = Result{Detail: validate.CleanString(spec.GetKind(), 32) + ": internal error"}
+		}
+	}()
+	return fn(r, ctx, spec)
 }
 
 // pin resolves host and returns one address the allowlist accepts. Callers

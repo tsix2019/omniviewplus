@@ -230,3 +230,12 @@ func TestSupportsAndCapabilitiesFollowExecutors(t *testing.T) {
 		t.Error("icmp must be supported with a Pinger")
 	}
 }
+
+func TestRunnerRecoversExecutorPanic(t *testing.T) {
+	executors["p2panic"] = func(*Runner, context.Context, *ovpv1.ProbeSpec) Result { panic("boom") }
+	defer delete(executors, "p2panic")
+	res := newTestRunner(loopbackOnly).Run(context.Background(), &ovpv1.ProbeSpec{Kind: "p2panic", TimeoutSec: 1})
+	if res.OK || res.Detail != "p2panic: internal error" {
+		t.Fatalf("Run() = %+v, want a failed result", res)
+	}
+}
