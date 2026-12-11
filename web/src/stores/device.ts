@@ -176,9 +176,12 @@ export const useDeviceStore = defineStore('device', () => {
     close()
     id.value = deviceId
     cancel = openStream([`device:${deviceId}`, 'overview'], onEvent, {
-      onPoll: () => {
+      onPoll: (reason) => {
         void loadDetail().catch(() => {})
         void loadProbes().catch(() => {})
+        // Live points would be joined straight across the gap, so after one
+        // the history comes again (its token guard drops older answers).
+        if (reason === 'resync') void loadHistory().catch(() => {})
       },
     })
     await Promise.all([loadDetail(), loadProbes(), loadAlerts(), loadInventory(), loadHistory()])

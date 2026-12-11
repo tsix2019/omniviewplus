@@ -87,6 +87,28 @@ describe('device store', () => {
     expect(store.history!.series[0]!.points).toEqual([])
   })
 
+  it('reloads history once after a stream gap, but not on every poll while down', async () => {
+    const store = useDeviceStore()
+    await store.open(4)
+    const onPoll = stream.mock.calls[0]![2]!.onPoll!
+    const historyCalls = () => api.mock.calls.filter((c) => c[1].includes('/metrics?')).length
+    api.mockClear()
+    onPoll('poll')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(historyCalls()).toBe(0)
+    expect(api.mock.calls.map((c) => c[1])).toEqual(['/api/v1/devices/4', '/api/v1/devices/4/probes'])
+
+    // Back after a pause or an outage: live points would otherwise be joined
+    // across the gap, so the history is fetched again.
+    api.mockClear()
+    vi.setSystemTime(NOW + 600_000)
+    onPoll('resync')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(historyCalls()).toBe(HISTORY_GROUPS.length)
+    const from = new URL(api.mock.calls.find((c) => c[1].includes('/metrics?'))![1], 'http://x').searchParams.get('from')
+    expect(Number(from)).toBe(NOW + 600_000 - 3_600_000)
+  })
+
   it('closes the stream', async () => {
     const store = useDeviceStore()
     await store.open(4)

@@ -2,11 +2,15 @@ import { reactive } from 'vue'
 
 export type StreamHandler = (event: string, data: unknown) => void
 
+// PollReason tells onPoll why it runs: 'poll' every POLL_MS while the
+// connection is down, 'resync' once when events may have been missed (the
+// connection came back, the tab was shown again after a pause, or the topics
+// changed). A resync is the place to reload what live events extend, such as
+// a chart, since the points of the gap are missing.
+export type PollReason = 'poll' | 'resync'
+
 export interface StreamOptions {
-  // onPoll is called every POLL_MS while the connection is down, and once
-  // after it comes back (or after the tab was hidden and the stream paused),
-  // so the caller can reload what it shows.
-  onPoll?: () => void
+  onPoll?: (reason: PollReason) => void
   // events lists extra event names to listen for (EventSource only delivers
   // named events that have a listener).
   events?: string[]
@@ -37,7 +41,7 @@ export const streamStatus = reactive({ disconnected: false })
 interface Member {
   topics: string[]
   onEvent: StreamHandler
-  onPoll?: () => void
+  onPoll?: (reason: PollReason) => void
   events: string[]
   // connected is set once a connection that carries this member has opened;
   // only such members can have missed events.
@@ -130,8 +134,8 @@ function listen(conn: Conn): void {
   }
 }
 
-function poll(conn: Conn, which: 'connected' | 'all'): void {
-  for (const m of [...conn.members]) if (which === 'all' || m.connected) m.onPoll?.()
+function poll(conn: Conn, which: 'connected' | 'all', reason: PollReason): void {
+  for (const m of [...conn.members]) if (which === 'all' || m.connected) m.onPoll?.(reason)
 }
 
 function stopTimers(conn: Conn): void {
@@ -160,7 +164,7 @@ function connect(conn: Conn): void {
       conn.poll = null
       refreshStatus()
     }
-    if (which !== 'none') poll(conn, which)
+    if (which !== 'none') poll(conn, which, 'resync')
     for (const m of conn.members) m.connected = true
   }
   es.onerror = () => {
@@ -170,7 +174,7 @@ function connect(conn: Conn): void {
     conn.open = false
     if (!conn.down) {
       conn.down = true
-      conn.poll = setInterval(() => poll(conn, 'all'), POLL_MS)
+      conn.poll = setInterval(() => poll(conn, 'all', 'poll'), POLL_MS)
       refreshStatus()
     }
     if (!conn.retry) conn.retry = setTimeout(() => connect(conn), RETRY_MS)

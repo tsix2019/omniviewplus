@@ -126,7 +126,7 @@ describe('openStream', () => {
     openStream(['overview'], () => {}, { onPoll: fresh })
     await tick()
     FakeEventSource.all[1]!.onopen?.()
-    expect(old).toHaveBeenCalledTimes(1)
+    expect(old.mock.calls).toEqual([['resync']])
     // The new subscriber loads its own data when it starts.
     expect(fresh).not.toHaveBeenCalled()
   })
@@ -142,12 +142,13 @@ describe('openStream', () => {
     expect(FakeEventSource.all).toHaveLength(2)
     FakeEventSource.all[1]!.onerror?.()
     vi.advanceTimersByTime(POLL_MS - RETRY_MS)
-    expect(poll).toHaveBeenCalledTimes(1)
+    expect(poll.mock.calls).toEqual([['poll']])
     vi.advanceTimersByTime(RETRY_MS)
     const latest = FakeEventSource.all.at(-1)!
     latest.onopen?.()
     expect(streamStatus.disconnected).toBe(false)
-    expect(poll).toHaveBeenCalledTimes(2)
+    // The reload after the gap says so: callers reload more than on a poll.
+    expect(poll.mock.calls).toEqual([['poll'], ['resync']])
     vi.advanceTimersByTime(POLL_MS * 3)
     expect(poll).toHaveBeenCalledTimes(2)
   })
@@ -210,7 +211,7 @@ describe('openStream in a hidden tab', () => {
     await tick()
     expect(FakeEventSource.open().map((s) => s.topics)).toEqual(['alerts,device:3,overview'])
     FakeEventSource.open()[0]!.onopen?.()
-    expect(poll).toHaveBeenCalledTimes(2)
+    expect(poll.mock.calls).toEqual([['resync'], ['resync']])
   })
 
   it('keeps the stream through a quick tab switch', async () => {
