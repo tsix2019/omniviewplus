@@ -61,15 +61,15 @@ func currentDeepOptions() (DeepOptions, uint64) {
 	return deepOpts.withDefaults(), deepGen
 }
 
-// refreshContext is the parent of every refresh: the shutdown context from
-// the latest SetDeepOptions call.
-func refreshContext() context.Context {
+// refreshState returns the parent of every refresh, the shutdown context
+// from the latest SetDeepOptions call, together with that call's generation.
+func refreshState() (context.Context, uint64) {
 	deepMu.RLock()
 	defer deepMu.RUnlock()
 	if deepOpts.Context != nil {
-		return deepOpts.Context
+		return deepOpts.Context, deepGen
 	}
-	return context.Background()
+	return context.Background(), deepGen
 }
 
 func envOr(key, def string) string {
@@ -144,18 +144,24 @@ type refresher struct {
 	last    time.Time
 	ran     bool
 	running bool
+	gen     uint64 // the SetDeepOptions generation last and ran belong to
 }
 
 // kick runs fn when the interval has elapsed since the previous run started
 // and no run is in flight. With inline=false fn runs in a new goroutine.
 // Nothing starts once the shutdown context (DeepOptions.Context) has ended.
+// A SetDeepOptions call starts the interval over: the previous run may have
+// been timed on another clock (tests, diagnose).
 func (r *refresher) kick(clk clock.Clock, inline bool, fn func(ctx context.Context)) {
-	parent := refreshContext()
+	parent, gen := refreshState()
 	if parent.Err() != nil {
 		return
 	}
 	now := clk.Now()
 	r.mu.Lock()
+	if r.gen != gen {
+		r.gen, r.ran = gen, false
+	}
 	if r.running || (r.ran && now.Sub(r.last) < r.interval) {
 		r.mu.Unlock()
 		return

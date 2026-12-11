@@ -61,11 +61,11 @@ func TestHelpListsCommands(t *testing.T) {
 func TestDiagnosePrintsSamplesAndInventory(t *testing.T) {
 	resetDeep(t)
 	out, _ := capture(t)
-	// diagnose hands its fake clock to the process-wide v0.2 collectors. The
-	// refreshers remember when they last ran, so the clock starts well in the
-	// past: tests that run later on the real clock see every interval (6 h at
-	// most) as elapsed.
-	clk := clock.NewFake(time.Now().Add(-7 * time.Hour))
+	// diagnose hands this fake clock to the process-wide v0.2 collectors.
+	// resetDeep restores the options afterwards, and every SetDeepOptions
+	// call starts the collectors' refresh intervals over, so the fake time
+	// cannot hold back refreshes in tests that run before or after this one.
+	clk := clock.NewFake(time.Unix(1_800_000_000, 0))
 	done := make(chan int, 1)
 	go func() { done <- diagnose(context.Background(), out, &config.Config{Collectors: "all,-nosuch"}, clk) }()
 
