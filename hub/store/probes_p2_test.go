@@ -282,3 +282,22 @@ func TestGetProbeReadsHubProbes(t *testing.T) {
 		t.Errorf("GetProbe after delete: %v, want ErrNotFound", err)
 	}
 }
+
+func TestAddProbeTokenHashOnlyForHubPush(t *testing.T) {
+	st, _ := openTest(t)
+	ctx := context.Background()
+	dev := mustDevice(t, st, "web-1")
+	for _, p := range []Probe{
+		{Name: "cert", Kind: "tls", Target: "example.com:443"},
+		{DeviceID: dev, Name: "beat", Kind: "push"},
+	} {
+		p.IntervalSec, p.TimeoutSec, p.Severity = 60, 10, "warning"
+		if _, err := st.AddProbe(ctx, &p, "hash-1"); err == nil {
+			t.Errorf("%s probe on device %d accepted a push token hash", p.Kind, p.DeviceID)
+		}
+	}
+	var n int
+	if err := st.Reader().QueryRow(`SELECT COUNT(*) FROM probes`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("probes stored: %d, %v", n, err)
+	}
+}

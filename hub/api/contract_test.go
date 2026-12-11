@@ -243,8 +243,9 @@ var auditCases = map[string]auditCase{
 	"POST /api/v1/devices/{id}/probes": fixed(map[string]any{"name": "ssh", "kind": "tcp", "target": "127.0.0.1:22"}),
 	"PUT /api/v1/probes/{id}": func(t *testing.T, e *env, a *actor) (string, any) {
 		id := idAt(t, e.do(t, a, "POST", "/api/v1/devices/1/probes", map[string]any{"name": "ssh", "kind": "tcp", "target": "127.0.0.1:22"}), "")
-		return fmt.Sprintf("/api/v1/probes/%d", id), map[string]any{"name": "nginx", "kind": "process", "target": "nginx"}
+		return fmt.Sprintf("/api/v1/probes/%d", id), map[string]any{"name": "sshd", "kind": "tcp", "target": "127.0.0.1:2222"}
 	},
+	"POST /api/v1/probes": fixed(map[string]any{"name": "cert", "kind": "tls", "target": "example.com:443"}),
 	"DELETE /api/v1/probes/{id}": func(t *testing.T, e *env, a *actor) (string, any) {
 		id := idAt(t, e.do(t, a, "POST", "/api/v1/devices/1/probes", map[string]any{"name": "ssh", "kind": "tcp", "target": "127.0.0.1:22"}), "")
 		return fmt.Sprintf("/api/v1/probes/%d", id), nil

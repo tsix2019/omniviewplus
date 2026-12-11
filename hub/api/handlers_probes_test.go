@@ -24,8 +24,8 @@ func TestProbeCRUDPushesConfig(t *testing.T) {
 	rec = e.do(t, op, "POST", listPath, map[string]any{"name": "ssh", "kind": "tcp", "target": "127.0.0.1:22"})
 	wantStatus(t, rec, 201)
 	tcp := decode[probeJSON](t, rec)
-	want := probeJSON{ID: tcp.ID, DeviceID: dev, Name: "ssh", Kind: "tcp", Target: "127.0.0.1:22",
-		IntervalSec: 60, TimeoutSec: 10, Severity: "warning", Enabled: true}
+	want := probeJSON{ID: tcp.ID, DeviceID: &dev, Runner: "agent", Name: "ssh", Kind: "tcp", Target: "127.0.0.1:22",
+		IntervalSec: 60, TimeoutSec: 10, Severity: "warning", Enabled: true, AgentSupported: true, CreatedAt: e.clk.Now().UnixMilli()}
 	if !reflect.DeepEqual(tcp, want) {
 		t.Fatalf("created = %+v\nwant      %+v", tcp, want)
 	}
@@ -50,12 +50,14 @@ func TestProbeCRUDPushesConfig(t *testing.T) {
 	}
 
 	// PUT replaces the whole definition (omitted fields fall back to defaults).
+	// The kind cannot change.
 	putPath := fmt.Sprintf("/api/v1/probes/%d", site.ID)
-	rec = e.do(t, op, "PUT", putPath, map[string]any{"name": "nginx", "kind": "process", "target": "nginx"})
+	wantError(t, e.do(t, op, "PUT", putPath, map[string]any{"name": "nginx", "kind": "process", "target": "nginx"}), 400, "bad_request")
+	rec = e.do(t, op, "PUT", putPath, map[string]any{"name": "nginx", "kind": "http", "target": "http://127.0.0.1/"})
 	wantStatus(t, rec, 200)
 	upd := decode[probeJSON](t, rec)
-	want = probeJSON{ID: site.ID, DeviceID: dev, Name: "nginx", Kind: "process", Target: "nginx",
-		IntervalSec: 60, TimeoutSec: 10, Severity: "warning", Enabled: true}
+	want = probeJSON{ID: site.ID, DeviceID: &dev, Runner: "agent", Name: "nginx", Kind: "http", Target: "http://127.0.0.1/",
+		IntervalSec: 60, TimeoutSec: 10, Severity: "warning", Enabled: true, AgentSupported: true, CreatedAt: site.CreatedAt}
 	if !reflect.DeepEqual(upd, want) {
 		t.Fatalf("updated = %+v\nwant      %+v", upd, want)
 	}
@@ -88,7 +90,7 @@ func TestProbeValidation(t *testing.T) {
 	}
 	bad := map[string]map[string]any{
 		"empty name":            base(map[string]any{"name": " "}),
-		"unknown kind":          base(map[string]any{"kind": "icmp"}),
+		"unknown kind":          base(map[string]any{"kind": "ftp"}),
 		"http without scheme":   base(map[string]any{"target": "example.com"}),
 		"http with ftp scheme":  base(map[string]any{"target": "ftp://example.com"}),
 		"tcp without port":      base(map[string]any{"kind": "tcp", "target": "example.com"}),
@@ -208,5 +210,19 @@ func TestProbePermissionsAndScopedPush(t *testing.T) {
 	wantStatus(t, e.do(t, op, "DELETE", fmt.Sprintf("/api/v1/probes/%d", p1.ID), nil), 204)
 	if !reflect.DeepEqual(e.ing.pushed, []int64{d1}) {
 		t.Fatalf("pushes after delete = %v; want [%d]", e.ing.pushed, d1)
+	}
+}
+
+func TestHubProbeChangesPushNoConfig(t *testing.T) {
+	e := newEnv(t)
+	op := e.actor(t, auth.RoleOperator)
+	rec := e.do(t, op, "POST", "/api/v1/probes", map[string]any{"name": "ssh", "kind": "tcp", "target": "127.0.0.1:22"})
+	wantStatus(t, rec, 201)
+	p := decode[probeJSON](t, rec)
+	path := fmt.Sprintf("/api/v1/probes/%d", p.ID)
+	wantStatus(t, e.do(t, op, "PUT", path, map[string]any{"name": "ssh", "target": "127.0.0.1:2222"}), 200)
+	wantStatus(t, e.do(t, op, "DELETE", path, nil), 204)
+	if len(e.ing.pushed) != 0 {
+		t.Fatalf("config pushes for a hub probe = %v; want none", e.ing.pushed)
 	}
 }

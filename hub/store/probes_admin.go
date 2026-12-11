@@ -29,17 +29,6 @@ func (s *Store) CreateProbe(ctx context.Context, p Probe, nowMS int64) (int64, e
 	return id, err
 }
 
-// UpdateProbe overwrites the editable columns of probe p.ID. The last result
-// is reset because it belonged to the previous definition.
-func (s *Store) UpdateProbe(ctx context.Context, p Probe) error {
-	return s.Write(ctx, func(tx *sql.Tx) error {
-		return affectedOrNotFound(tx.ExecContext(ctx,
-			`UPDATE probes SET name = ?, kind = ?, target = ?, interval_sec = ?, timeout_sec = ?, expect = ?,
-			        expect_status = ?, severity = ?, enabled = ?, last_ok = NULL, last_checked_at = 0 WHERE id = ?`,
-			p.Name, p.Kind, p.Target, p.IntervalSec, p.TimeoutSec, p.Expect, p.ExpectStatus, p.Severity, p.Enabled, p.ID))
-	})
-}
-
 // DeleteProbe removes the probe and its stored results.
 func (s *Store) DeleteProbe(ctx context.Context, id int64) error {
 	return s.Write(ctx, func(tx *sql.Tx) error {

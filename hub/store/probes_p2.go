@@ -135,8 +135,12 @@ func (s *Store) ProbeByPushTokenHash(ctx context.Context, hash string) (*Probe, 
 }
 
 // AddProbe inserts p and returns its id. DeviceID 0 makes it a hub probe.
-// pushTokenHash is stored for push probes and must be "" otherwise.
+// pushTokenHash is stored for push probes, which are hub probes; for every
+// other probe it must be "" (an error otherwise).
 func (s *Store) AddProbe(ctx context.Context, p *Probe, pushTokenHash string) (int64, error) {
+	if pushTokenHash != "" && (p.Kind != "push" || p.DeviceID != 0) {
+		return 0, errors.New("store: a push token hash belongs to a hub push probe only")
+	}
 	params, err := json.Marshal(p.Params)
 	if err != nil {
 		return 0, err
@@ -171,8 +175,8 @@ func (s *Store) AddProbe(ctx context.Context, p *Probe, pushTokenHash string) (i
 
 // ReplaceProbe updates the editable columns of probe p.ID. Kind, device and
 // runner never change. The last result (last_ok, last_checked_at,
-// last_value) is reset because it belonged to the previous definition, as
-// the phase-1 UpdateProbe does.
+// last_value) is reset because it belonged to the previous definition. It
+// replaced the phase-1 UpdateProbe, which could rewrite the kind.
 func (s *Store) ReplaceProbe(ctx context.Context, p *Probe) error {
 	params, err := json.Marshal(p.Params)
 	if err != nil {

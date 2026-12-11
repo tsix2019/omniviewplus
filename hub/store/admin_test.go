@@ -195,16 +195,16 @@ func TestProbesAdmin(t *testing.T) {
 		t.Fatalf("missing probe err = %v; want ErrNotFound", err)
 	}
 
-	execP4(t, st, `UPDATE probes SET last_ok = 1, last_checked_at = 50 WHERE id = ?`, id)
-	p.Name, p.Kind, p.Target, p.Enabled = "db", "tcp", "10.0.0.5:5432", false
-	if err := st.UpdateProbe(ctx, *p); err != nil {
+	execP4(t, st, `UPDATE probes SET last_ok = 1, last_checked_at = 50, last_value = 3 WHERE id = ?`, id)
+	p.Name, p.Kind, p.Target, p.Enabled = "db", "tcp", "https://example.org", false
+	if err := st.ReplaceProbe(ctx, p); err != nil {
 		t.Fatal(err)
 	}
 	p, _ = st.GetProbe(ctx, id)
-	if p.Name != "db" || p.Kind != "tcp" || p.Target != "10.0.0.5:5432" || p.Enabled || p.LastOK != nil || p.LastCheckedAt != 0 {
-		t.Fatalf("after update = %+v", p)
+	if p.Name != "db" || p.Kind != "http" || p.Target != "https://example.org" || p.Enabled || p.LastOK != nil || p.LastCheckedAt != 0 || p.LastValue != nil {
+		t.Fatalf("after update = %+v; want the kind kept and the last result reset", p)
 	}
-	if err := st.UpdateProbe(ctx, Probe{ID: 999, Name: "x", Kind: "tcp", Target: "h:1", IntervalSec: 60, TimeoutSec: 10, Severity: "info"}); !errors.Is(err, ErrNotFound) {
+	if err := st.ReplaceProbe(ctx, &Probe{ID: 999, Name: "x", Kind: "tcp", Target: "h:1", IntervalSec: 60, TimeoutSec: 10, Severity: "info"}); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("update of missing probe err = %v; want ErrNotFound", err)
 	}
 

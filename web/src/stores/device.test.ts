@@ -28,7 +28,7 @@ function metricsReply(path: string): MetricsResponse {
 
 function route(method: string, path: string): unknown {
   if (path === '/api/v1/devices/4') return detail
-  if (path === '/api/v1/devices/4/probes') return { items: [{ id: 9, device_id: 4, name: 'p', kind: 'tcp', target: 'a:1', interval_sec: 60, timeout_sec: 10, expect: '', expect_status: 0, severity: 'warning', enabled: true, last_ok: null, last_checked_at: 0 }], next_cursor: null }
+  if (path === '/api/v1/devices/4/probes') return { items: [{ id: 9, device_id: 4, name: 'p', kind: 'tcp', target: 'a:1', interval_sec: 60, timeout_sec: 10, expect: '', expect_status: 0, severity: 'warning', enabled: true, last_ok: null, last_checked_at: 0, runner: 'agent', params: {}, last_value: null, agent_supported: true, created_at: 0 }], next_cursor: null }
   if (path.startsWith('/api/v1/alerts?')) return { items: [], next_cursor: null }
   if (path === '/api/v1/devices/4/inventory') return { hardware: null, hardware_updated_at: null, netinfo: null, netinfo_updated_at: null }
   if (path.startsWith('/api/v1/devices/4/metrics?')) return metricsReply(path)
@@ -246,7 +246,7 @@ describe('device store', () => {
     api.mockReturnValueOnce(pending.promise as never)
     const save = store.saveProbe({ name: 'x', kind: 'tcp', target: 'a:1', interval_sec: 60, timeout_sec: 10, expect: '', expect_status: 0, severity: 'warning', enabled: true })
     store.close()
-    pending.resolve({ id: 20, device_id: 4, name: 'x', kind: 'tcp', target: 'a:1', interval_sec: 60, timeout_sec: 10, expect: '', expect_status: 0, severity: 'warning', enabled: true, last_ok: null, last_checked_at: 0 })
+    pending.resolve({ id: 20, device_id: 4, name: 'x', kind: 'tcp', target: 'a:1', interval_sec: 60, timeout_sec: 10, expect: '', expect_status: 0, severity: 'warning', enabled: true, last_ok: null, last_checked_at: 0, runner: 'agent', params: {}, last_value: null, agent_supported: true, created_at: 0 })
     await save
     expect(store.probes).toEqual([])
 

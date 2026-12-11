@@ -517,19 +517,20 @@ paths:
     get:
       tags: [probes]
       operationId: listDeviceProbes
-      summary: Probes of a device
+      summary: List the probes of one device
+      description: Multistep header values and bodies read "********" for viewers and read-scope tokens.
       x-min-role: viewer
       responses:
         "200":
-          description: Probes (never paged; next_cursor is always null).
+          description: The probes of the device, by id. Not paginated; next_cursor is always null.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ProbeList" }
         default: { $ref: "#/components/responses/Error" }
     post:
       tags: [probes]
-      operationId: createProbe
-      summary: Create a probe and push it to the agent
+      operationId: createDeviceProbe
+      summary: Create a probe that the agent of this device runs
       x-min-role: operator
       requestBody:
         required: true
@@ -538,7 +539,7 @@ paths:
             schema: { $ref: "#/components/schemas/ProbeInput" }
       responses:
         "201":
-          description: Probe created.
+          description: The new probe.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Probe" }
@@ -550,7 +551,10 @@ paths:
     put:
       tags: [probes]
       operationId: updateProbe
-      summary: Replace a probe definition and push it to the agent
+      summary: Replace the definition of a probe (kind, device and runner cannot change)
+      description: >-
+        The whole definition is replaced; omitted fields take their defaults. A multistep header value or body
+        sent back as "********" keeps the stored value, as long as the step still sends to the same scheme, host and port.
       x-min-role: operator
       requestBody:
         required: true
@@ -559,7 +563,7 @@ paths:
             schema: { $ref: "#/components/schemas/ProbeInput" }
       responses:
         "200":
-          description: Updated probe.
+          description: The updated probe.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Probe" }
@@ -1369,6 +1373,43 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
         default: { $ref: "#/components/responses/Error" }
 
+  /api/v1/probes:
+    get:
+      tags: [probes]
+      operationId: listProbes
+      summary: List probes across devices; by default the probes the hub runs itself
+      description: Multistep header values and bodies read "********" for viewers and read-scope tokens.
+      x-min-role: viewer
+      parameters:
+        - name: runner
+          in: query
+          required: false
+          schema: { type: string, enum: [hub, agent, all], default: hub }
+      responses:
+        "200":
+          description: Every matching probe, by id. Not paginated; next_cursor is always null.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProbeList" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      tags: [probes]
+      operationId: createHubProbe
+      summary: Create a probe that the hub runs itself
+      x-min-role: operator
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProbeInput" }
+      responses:
+        "201":
+          description: The new probe. For kind push the heartbeat token and URL are included; they are never shown again.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProbeCreated" }
+        default: { $ref: "#/components/responses/Error" }
+
 components:
   securitySchemes:
     cookieAuth:
@@ -1836,26 +1877,31 @@ components:
 
     ProbeKind:
       type: string
-      enum: [http, tcp, process]
+      enum: [http, tcp, process, icmp, dns, tls, container, multistep, domain, push]
 
     Probe:
       type: object
-      required: [id, device_id, name, kind, target, interval_sec, timeout_sec, expect, expect_status, severity,
-                 enabled, last_ok, last_checked_at]
+      required: [id, device_id, runner, name, kind, target, interval_sec, timeout_sec, expect, expect_status, severity,
+                 enabled, params, last_ok, last_checked_at, last_value, agent_supported, created_at]
       properties:
         id: { type: integer, format: int64 }
-        device_id: { type: integer, format: int64 }
+        device_id: { type: integer, format: int64, nullable: true, description: Null for a probe the hub runs itself. }
+        runner: { type: string, enum: [agent, hub] }
         name: { type: string }
         kind: { $ref: "#/components/schemas/ProbeKind" }
-        target: { type: string, description: "http: URL; tcp: host:port; process: process name." }
+        target: { type: string, description: "URL (http), host:port (tcp, tls), process name, host (icmp), domain (dns, domain), container name; empty for multistep and push." }
         interval_sec: { type: integer }
         timeout_sec: { type: integer }
-        expect: { type: string, description: "http only: keyword the body must contain; may be empty." }
-        expect_status: { type: integer, description: "http only: expected status; 0 accepts 200-399." }
+        expect: { type: string, description: "http: text the body must contain; dns: text one of the answers must contain; empty otherwise." }
+        expect_status: { type: integer, description: "http only: required status code; 0 accepts any 2xx/3xx." }
         severity: { $ref: "#/components/schemas/Severity" }
         enabled: { type: boolean }
+        params: { $ref: "#/components/schemas/ProbeParams" }
         last_ok: { type: boolean, nullable: true, description: Null until the first result arrives. }
-        last_checked_at: { type: integer, format: int64, description: 0 until the first result arrives. }
+        last_checked_at: { type: integer, format: int64, description: "Unix milliseconds; 0 until the first result arrives." }
+        last_value: { type: number, nullable: true, description: "tls, domain: days left; icmp: packet loss in percent; null otherwise." }
+        agent_supported: { type: boolean, description: "False when the agent of the device lacks the capability for this probe kind (it must be upgraded); such a probe is not run. Always true for hub probes." }
+        created_at: { type: integer, format: int64 }
 
     ProbeList:
       type: object
@@ -1868,17 +1914,22 @@ components:
 
     ProbeInput:
       type: object
-      required: [name, kind, target]
+      description: >-
+        kind is required when creating; on update it may be omitted and must not differ from the stored kind.
+        Fields that do not apply to the kind are refused (expect, expect_status) or ignored (params keys).
+      required: [name]
+      additionalProperties: false
       properties:
         name: { type: string, minLength: 1, maxLength: 64 }
         kind: { $ref: "#/components/schemas/ProbeKind" }
-        target: { type: string, minLength: 1, maxLength: 512 }
-        interval_sec: { type: integer, minimum: 10, maximum: 3600, default: 60 }
+        target: { type: string, maxLength: 512, default: "" }
+        interval_sec: { type: integer, default: 60, description: "10-3600; push: 10-2678400; domain: ignored, the hub checks every 12 hours." }
         timeout_sec: { type: integer, minimum: 1, maximum: 30, default: 10 }
-        expect: { type: string, maxLength: 256, default: "" }
-        expect_status: { type: integer, minimum: 0, maximum: 599, default: 0 }
+        expect: { type: string, maxLength: 256, default: "", description: http and dns only. }
+        expect_status: { type: integer, minimum: 0, maximum: 599, default: 0, description: http only. }
         severity: { type: string, enum: [info, warning, critical], default: warning }
         enabled: { type: boolean, default: true }
+        params: { $ref: "#/components/schemas/ProbeParams" }
 
     ProbeHistoryPoint:
       type: object
@@ -2504,3 +2555,50 @@ components:
       additionalProperties: false
       properties:
         ok: { type: boolean, description: Always true. }
+
+    ProbeStep:
+      type: object
+      required: [url]
+      additionalProperties: false
+      properties:
+        method: { type: string, enum: [GET, POST, PUT, DELETE, HEAD], default: GET, description: "Methods other than GET and HEAD, and bodies, run only where probe_write is enabled." }
+        url: { type: string, description: "http:// or https:// URL without credentials; {{name}} variables may appear in the path and query only." }
+        headers:
+          type: object
+          description: 'Values read "********" for viewers and read-scope tokens; sending "********" back on update keeps the stored value.'
+          additionalProperties: { type: string }
+        body: { type: string, description: 'At most 64KiB. Reads "********" for viewers and read-scope tokens; sending "********" back on update keeps the stored value.' }
+        expect_status: { type: integer, description: "0 or omitted accepts any 2xx/3xx status; otherwise 100-599." }
+        expect: { type: string, description: Text the response body must contain. }
+        json_path: { type: string, description: "Dotted path into the JSON response, e.g. data.items[0].id." }
+        json_expect: { type: string, description: 'Condition on the value at json_path: "== v", "!= v", "> n", ">= n", "< n", "<= n", "contains text" or "exists". Empty means exists.' }
+        extract:
+          type: object
+          description: "Variable name -> json_path. Later steps reference the value as {{name}} in the url path and query, headers and body."
+          additionalProperties: { type: string }
+
+    ProbeParams:
+      type: object
+      additionalProperties: false
+      description: Kind-specific settings. Keys that do not apply to the probe kind are ignored on input and absent on output.
+      properties:
+        json_path: { type: string, description: "http: dotted path into the JSON response." }
+        json_expect: { type: string, description: "http: condition on the value at json_path (see ProbeStep.json_expect)." }
+        steps:
+          type: array
+          description: "multistep: 1-8 steps, run in order within timeout_sec."
+          maxItems: 8
+          items: { $ref: "#/components/schemas/ProbeStep" }
+        min_days: { type: integer, minimum: 0, maximum: 3650, description: "tls, domain: fail when fewer days are left." }
+        count: { type: integer, minimum: 0, maximum: 10, description: "icmp: echo requests per run; 0 means 4." }
+        dns_type: { type: string, enum: [A, AAAA, CNAME, MX, TXT, NS], description: "dns: record type; empty means A." }
+        dns_server: { type: string, description: "dns: resolver as host or host:port; empty uses the system resolver." }
+        grace_sec: { type: integer, minimum: 0, maximum: 604800, description: "push: extra seconds after interval_sec before the heartbeat counts as missed." }
+
+    ProbeCreated:
+      allOf:
+        - $ref: "#/components/schemas/Probe"
+        - type: object
+          properties:
+            push_token: { type: string, description: "Only for kind push: the heartbeat token, ovp_hb_ plus 43 characters. Returned once." }
+            push_url: { type: string, description: "Only for kind push: the absolute URL to request, <hub address>/api/v1/push/<token>. Returned once." }

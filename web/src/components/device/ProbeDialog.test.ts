@@ -22,7 +22,7 @@ describe('ProbeDialog', () => {
     await w.find('input[name="name"]').setValue('ssh')
     await w.find('select[name="kind"]').setValue('tcp')
     await w.find('input[name="target"]').setValue('10.0.0.2:22')
-    api.mockResolvedValueOnce({ id: 1, device_id: 4, name: 'ssh', kind: 'tcp', target: '10.0.0.2:22', interval_sec: 60, timeout_sec: 10, expect: '', expect_status: 0, severity: 'warning', enabled: true, last_ok: null, last_checked_at: 0 })
+    api.mockResolvedValueOnce({ id: 1, device_id: 4, name: 'ssh', kind: 'tcp', target: '10.0.0.2:22', interval_sec: 60, timeout_sec: 10, expect: '', expect_status: 0, severity: 'warning', enabled: true, last_ok: null, last_checked_at: 0, runner: 'agent', params: {}, last_value: null, agent_supported: true, created_at: 0 })
     await w.find('form').trigger('submit')
     await flushPromises()
     expect(api).toHaveBeenCalledWith('POST', '/api/v1/devices/4/probes', {

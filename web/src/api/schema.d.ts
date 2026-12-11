@@ -432,11 +432,14 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** Probes of a device */
+        /**
+         * List the probes of one device
+         * @description Multistep header values and bodies read "********" for viewers and read-scope tokens.
+         */
         get: operations["listDeviceProbes"];
         put?: never;
-        /** Create a probe and push it to the agent */
-        post: operations["createProbe"];
+        /** Create a probe that the agent of this device runs */
+        post: operations["createDeviceProbe"];
         delete?: never;
         options?: never;
         head?: never;
@@ -453,7 +456,10 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Replace a probe definition and push it to the agent */
+        /**
+         * Replace the definition of a probe (kind, device and runner cannot change)
+         * @description The whole definition is replaced; omitted fields take their defaults. A multistep header value or body sent back as "********" keeps the stored value, as long as the step still sends to the same scheme, host and port.
+         */
         put: operations["updateProbe"];
         post?: never;
         /** Delete a probe and its history */
@@ -937,6 +943,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/probes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List probes across devices; by default the probes the hub runs itself
+         * @description Multistep header values and bodies read "********" for viewers and read-scope tokens.
+         */
+        get: operations["listProbes"];
+        put?: never;
+        /** Create a probe that the hub runs itself */
+        post: operations["createHubProbe"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1255,47 +1282,70 @@ export interface components {
             install: components["schemas"]["InstallCommands"];
         };
         /** @enum {string} */
-        ProbeKind: "http" | "tcp" | "process";
+        ProbeKind: "http" | "tcp" | "process" | "icmp" | "dns" | "tls" | "container" | "multistep" | "domain" | "push";
         Probe: {
             /** Format: int64 */
             id: number;
-            /** Format: int64 */
-            device_id: number;
+            /**
+             * Format: int64
+             * @description Null for a probe the hub runs itself.
+             */
+            device_id: number | null;
+            /** @enum {string} */
+            runner: "agent" | "hub";
             name: string;
             kind: components["schemas"]["ProbeKind"];
-            /** @description http: URL; tcp: host:port; process: process name. */
+            /** @description URL (http), host:port (tcp, tls), process name, host (icmp), domain (dns, domain), container name; empty for multistep and push. */
             target: string;
             interval_sec: number;
             timeout_sec: number;
-            /** @description http only: keyword the body must contain; may be empty. */
+            /** @description http: text the body must contain; dns: text one of the answers must contain; empty otherwise. */
             expect: string;
-            /** @description http only: expected status; 0 accepts 200-399. */
+            /** @description http only: required status code; 0 accepts any 2xx/3xx. */
             expect_status: number;
             severity: components["schemas"]["Severity"];
             enabled: boolean;
+            params: components["schemas"]["ProbeParams"];
             /** @description Null until the first result arrives. */
             last_ok: boolean | null;
             /**
              * Format: int64
-             * @description 0 until the first result arrives.
+             * @description Unix milliseconds; 0 until the first result arrives.
              */
             last_checked_at: number;
+            /** @description tls, domain: days left; icmp: packet loss in percent; null otherwise. */
+            last_value: number | null;
+            /** @description False when the agent of the device lacks the capability for this probe kind (it must be upgraded); such a probe is not run. Always true for hub probes. */
+            agent_supported: boolean;
+            /** Format: int64 */
+            created_at: number;
         };
         ProbeList: {
             items: components["schemas"]["Probe"][];
             next_cursor: string | null;
         };
+        /** @description kind is required when creating; on update it may be omitted and must not differ from the stored kind. Fields that do not apply to the kind are refused (expect, expect_status) or ignored (params keys). */
         ProbeInput: {
             name: string;
-            kind: components["schemas"]["ProbeKind"];
+            kind?: components["schemas"]["ProbeKind"];
+            /** @default  */
             target: string;
-            /** @default 60 */
+            /**
+             * @description 10-3600; push: 10-2678400; domain: ignored, the hub checks every 12 hours.
+             * @default 60
+             */
             interval_sec: number;
             /** @default 10 */
             timeout_sec: number;
-            /** @default  */
+            /**
+             * @description http and dns only.
+             * @default
+             */
             expect: string;
-            /** @default 0 */
+            /**
+             * @description http only.
+             * @default 0
+             */
             expect_status: number;
             /**
              * @default warning
@@ -1304,6 +1354,7 @@ export interface components {
             severity: "info" | "warning" | "critical";
             /** @default true */
             enabled: boolean;
+            params?: components["schemas"]["ProbeParams"];
         };
         ProbeHistoryPoint: {
             /**
@@ -1905,6 +1956,62 @@ export interface components {
         PushAck: {
             /** @description Always true. */
             ok: boolean;
+        };
+        ProbeStep: {
+            /**
+             * @description Methods other than GET and HEAD, and bodies, run only where probe_write is enabled.
+             * @default GET
+             * @enum {string}
+             */
+            method: "GET" | "POST" | "PUT" | "DELETE" | "HEAD";
+            /** @description http:// or https:// URL without credentials; {{name}} variables may appear in the path and query only. */
+            url: string;
+            /** @description Values read "********" for viewers and read-scope tokens; sending "********" back on update keeps the stored value. */
+            headers?: {
+                [key: string]: string;
+            };
+            /** @description At most 64KiB. Reads "********" for viewers and read-scope tokens; sending "********" back on update keeps the stored value. */
+            body?: string;
+            /** @description 0 or omitted accepts any 2xx/3xx status; otherwise 100-599. */
+            expect_status?: number;
+            /** @description Text the response body must contain. */
+            expect?: string;
+            /** @description Dotted path into the JSON response, e.g. data.items[0].id. */
+            json_path?: string;
+            /** @description Condition on the value at json_path: "== v", "!= v", "> n", ">= n", "< n", "<= n", "contains text" or "exists". Empty means exists. */
+            json_expect?: string;
+            /** @description Variable name -> json_path. Later steps reference the value as {{name}} in the url path and query, headers and body. */
+            extract?: {
+                [key: string]: string;
+            };
+        };
+        /** @description Kind-specific settings. Keys that do not apply to the probe kind are ignored on input and absent on output. */
+        ProbeParams: {
+            /** @description http: dotted path into the JSON response. */
+            json_path?: string;
+            /** @description http: condition on the value at json_path (see ProbeStep.json_expect). */
+            json_expect?: string;
+            /** @description multistep: 1-8 steps, run in order within timeout_sec. */
+            steps?: components["schemas"]["ProbeStep"][];
+            /** @description tls, domain: fail when fewer days are left. */
+            min_days?: number;
+            /** @description icmp: echo requests per run; 0 means 4. */
+            count?: number;
+            /**
+             * @description dns: record type; empty means A.
+             * @enum {string}
+             */
+            dns_type?: "A" | "AAAA" | "CNAME" | "MX" | "TXT" | "NS";
+            /** @description dns: resolver as host or host:port; empty uses the system resolver. */
+            dns_server?: string;
+            /** @description push: extra seconds after interval_sec before the heartbeat counts as missed. */
+            grace_sec?: number;
+        };
+        ProbeCreated: components["schemas"]["Probe"] & {
+            /** @description Only for kind push: the heartbeat token, ovp_hb_ plus 43 characters. Returned once. */
+            push_token?: string;
+            /** @description Only for kind push: the absolute URL to request, <hub address>/api/v1/push/<token>. Returned once. */
+            push_url?: string;
         };
     };
     responses: {
@@ -2606,7 +2713,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Probes (never paged; next_cursor is always null). */
+            /** @description The probes of the device, by id. Not paginated; next_cursor is always null. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2618,7 +2725,7 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
-    createProbe: {
+    createDeviceProbe: {
         parameters: {
             query?: never;
             header?: never;
@@ -2633,7 +2740,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Probe created. */
+            /** @description The new probe. */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -2660,7 +2767,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Updated probe. */
+            /** @description The updated probe. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -3775,6 +3882,54 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Error"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listProbes: {
+        parameters: {
+            query?: {
+                runner?: "hub" | "agent" | "all";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every matching probe, by id. Not paginated; next_cursor is always null. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProbeList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createHubProbe: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProbeInput"];
+            };
+        };
+        responses: {
+            /** @description The new probe. For kind push the heartbeat token and URL are included; they are never shown again. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProbeCreated"];
                 };
             };
             default: components["responses"]["Error"];

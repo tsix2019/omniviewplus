@@ -5,6 +5,7 @@ import { availability, emptyProbeForm, formToProbeInput, probeSeries, probeState
 const probe: Probe = {
   id: 3, device_id: 1, name: 'site', kind: 'http', target: 'https://example.com', interval_sec: 60, timeout_sec: 10, expect: 'ok',
   expect_status: 200, severity: 'critical', enabled: true, last_ok: false, last_checked_at: 5,
+  runner: 'agent', params: {}, last_value: null, agent_supported: true, created_at: 1,
 }
 
 describe('probe form', () => {
