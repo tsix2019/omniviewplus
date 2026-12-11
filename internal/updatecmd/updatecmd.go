@@ -93,18 +93,26 @@ func Run(ctx context.Context, o Options) int {
 		return 0
 	}
 
-	if err := install(ctx, o, rel); err != nil {
+	agentsErr, err := install(ctx, o, rel)
+	if err != nil {
 		fmt.Fprintf(o.Out, "Update failed: %v\n", err)
 		return 1
 	}
 	fmt.Fprintf(o.Out, "Updated %s %s -> %s.\n", o.Binary, o.Current, rel.Version)
+	if agentsErr != nil {
+		fmt.Fprintf(o.Out, "Warning: %s was updated, but its bundled agent binaries could not be installed (%v). The new hub fetches agent binaries from GitHub on demand.\n", o.Binary, agentsErr)
+	}
 	fmt.Fprintln(o.Out, "Restart the service to run the new version. The previous binary is kept as a .bak file and is restored automatically if the new one fails to start.")
 	return 0
 }
 
 // install downloads and verifies the release archive for this platform,
-// unpacks it, installs the hub's bundled agents and hands the new executable
-// to Replace.
+// unpacks it, hands the new executable to Replace and, only once Replace has
+// succeeded, installs the hub's bundled agents. err reports a failed update;
+// agentsErr reports bundled agents that could not be installed after the
+// binary was replaced, which does not fail the update. If Replace fails, no
+// agent file is written, so the old hub never imports or serves new-version
+// agents.
 //
 // All work happens in one private directory created next to the executable
 // and removed on every return. It has to be there: selfupdate.Replace renames
@@ -112,19 +120,21 @@ func Run(ctx context.Context, o Options) int {
 // directory, so the new binary is finally moved (renamed, on the same
 // filesystem) from the private directory to a temporary name beside the
 // executable.
-func install(ctx context.Context, o Options, rel *ghrelease.Release) error {
+func install(ctx context.Context, o Options, rel *ghrelease.Release) (agentsErr, err error) {
 	// Run already stops for development builds and releases that are not
 	// newer; never replace the binary with an older or equal version.
 	if !semver.Valid(o.Current) || semver.Compare(rel.Version, o.Current) <= 0 {
-		return fmt.Errorf("refusing to replace version %s with %s", o.Current, rel.Version)
+		return nil, fmt.Errorf("refusing to replace version %s with %s", o.Current, rel.Version)
 	}
 	if !filepath.IsAbs(o.ExePath) {
-		return fmt.Errorf("executable path %q is not absolute", o.ExePath)
+		return nil, fmt.Errorf("executable path %q is not absolute", o.ExePath)
 	}
 	exeDir := filepath.Dir(o.ExePath)
+	removeStale(exeDir)
+	removeStale(filepath.Join(exeDir, agentsDir))
 	tmp, err := os.MkdirTemp(exeDir, tmpPrefix+"*")
 	if err != nil {
-		return fmt.Errorf("cannot write to %s (run as a user that may modify the installation): %w", exeDir, err)
+		return nil, fmt.Errorf("cannot write to %s (run as a user that may modify the installation): %w", exeDir, err)
 	}
 	defer os.RemoveAll(tmp)
 
@@ -133,34 +143,65 @@ func install(ctx context.Context, o Options, rel *ghrelease.Release) error {
 	asset := ghrelease.ArchiveName(o.Binary, rel.Version, o.GOOS, ghrelease.ArchName(o.GOARCH))
 	archive := filepath.Join(tmp, asset)
 	if err := o.GitHub.Download(ctx, rel, asset, archive); err != nil {
-		return err
+		return nil, err
 	}
 	unpacked := filepath.Join(tmp, "x")
 	names, err := ghrelease.Extract(archive, unpacked)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	// The executable must be exactly BinaryName at the archive root.
 	binName := ghrelease.BinaryName(o.Binary, o.GOOS)
 	newBin := filepath.Join(unpacked, binName)
 	if fi, err := os.Lstat(newBin); !slices.Contains(names, binName) || err != nil || !fi.Mode().IsRegular() {
-		return fmt.Errorf("%s does not contain %s", asset, binName)
-	}
-
-	// The hub archive bundles agent binaries; keep them next to the executable
-	// so the new hub imports them on its next start.
-	if o.Binary == hubBinary {
-		if err := installAgents(unpacked, exeDir, rel.Version, names); err != nil {
-			return err
-		}
+		return nil, fmt.Errorf("%s does not contain %s", asset, binName)
 	}
 
 	staged, err := stage(newBin, exeDir, o.GOOS)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer os.Remove(staged) // gone already if Replace moved it into place
-	return o.Replace(staged, rel.Version)
+	if err := o.Replace(staged, rel.Version); err != nil {
+		return nil, err
+	}
+
+	// The hub archive bundles agent binaries; keep them next to the executable
+	// so the new hub imports them on its next start. They stay in the private
+	// directory until here, so a failed Replace never installs them.
+	if o.Binary == hubBinary {
+		return installAgents(unpacked, exeDir, rel.Version, names), nil
+	}
+	return nil, nil
+}
+
+// removeStale deletes leftovers of an interrupted earlier update in dir:
+// regular files and directories whose names start with tmpPrefix. Symbolic
+// links and other entries are left alone and never followed, and dir itself
+// must be a real directory; os.RemoveAll removes links inside a directory
+// rather than following them. Errors are ignored: leftovers are only untidy.
+func removeStale(dir string) {
+	if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() {
+		return
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if !strings.HasPrefix(e.Name(), tmpPrefix) {
+			continue
+		}
+		p := filepath.Join(dir, e.Name())
+		fi, err := os.Lstat(p)
+		switch {
+		case err != nil:
+		case fi.Mode().IsRegular():
+			os.Remove(p)
+		case fi.IsDir():
+			os.RemoveAll(p)
+		}
+	}
 }
 
 // stage moves the new executable from the private directory to a fresh
@@ -222,9 +263,11 @@ func installAgents(unpacked, exeDir, version string, names []string) error {
 	if err := root.Mkdir(agentsDir, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
 		return fmt.Errorf("install bundled agents: %w", err)
 	}
-	if fi, err := root.Lstat(agentsDir); err != nil {
+	fi, err := root.Lstat(agentsDir)
+	if err != nil {
 		return fmt.Errorf("install bundled agents: %w", err)
-	} else if !fi.IsDir() {
+	}
+	if !fi.IsDir() {
 		return fmt.Errorf("install bundled agents: %s is not a directory", where)
 	}
 	syncDir(root) // make a newly created agents/ durable
@@ -233,6 +276,11 @@ func installAgents(unpacked, exeDir, version string, names []string) error {
 		return fmt.Errorf("install bundled agents: %w", err)
 	}
 	defer dst.Close()
+	// agents/ must still be the directory checked above, not something
+	// swapped in between the check and the open.
+	if opened, err := dst.Stat("."); err != nil || !os.SameFile(fi, opened) {
+		return fmt.Errorf("install bundled agents: %s changed while it was opened", where)
+	}
 
 	for _, name := range bundled {
 		if err := writeFile(dst, name, filepath.Join(unpacked, agentsDir, name)); err != nil {

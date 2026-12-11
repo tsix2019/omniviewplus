@@ -460,9 +460,40 @@ func TestParseAgentFileName(t *testing.T) {
 		t.Errorf("parse = %q %q %q %v", v, goos, arch, ok)
 	}
 	for _, bad := range []string{
-		"", "ovp-agent", "agents/ovp-agent_0.2.0_linux_amd64", "ovp-agent_0.2.0_linux_amd64.exe",
-		"ovp-agent_0.2.0_windows_amd64", "ovp-agent_v0.2.0_linux_amd64", "ovp-agent_0.2..0_linux_amd64",
-		"ovp-agent_0.2.0_windows_386.exe", "ovp-agent_0.2.0_linux_amd64 ", "ovp-hub_0.2.0_linux_amd64",
+		"",
+		"SHA256SUMS",
+		"ovp-agent",
+		"ovp-agent_0.2.0_linux_amd64.exe", // .exe only on windows
+		"ovp-agent_0.2.0_windows_amd64",   // windows needs .exe
+		"ovp-agent_0.2.0_windows_arm64",
+		"ovp-agent_0.2.0_plan9_amd64",
+		"ovp-agent_0.2.0_linux_sparc",
+		"ovp-agent_0.2.0_linux_arm",        // the release arch name is armv7
+		"ovp-agent_0.2.0_windows_mips.exe", // never built
+		"ovp-agent_0.2.0_windows_386.exe",
+		"ovp-agent_0.2.0_darwin_riscv64",
+		"ovp-agent_notaversion_linux_amd64",
+		"ovp-agent_v0.2.0_linux_amd64", // versions are stored without the "v"
+		"ovp-agent_V0.2.0_linux_amd64",
+		"ovp-agent_0.2..0_linux_amd64",
+		"ovp-agent_0.2_linux_amd64",
+		"ovp-agent__linux_amd64",
+		"ovp-agent_0.2.0_linux_amd64 ",
+		" ovp-agent_0.2.0_linux_amd64",
+		"ovp-agent_0.2.0_linux_amd64\n",
+		"OVP-AGENT_0.2.0_linux_amd64",
+		"ovp-agent_0.2.0_Linux_amd64",
+		"ovp-agent_0.2.0_linux_amd64.tar.gz",
+		"ovp-agent_0.2.0_windows_amd64.zip",
+		"ovp-agent_0.2.0_windows_amd64.EXE",
+		"../ovp-agent_0.2.0_linux_amd64",
+		"agents/ovp-agent_0.2.0_linux_amd64",
+		"agents\\ovp-agent_0.2.0_linux_amd64",
+		"ovp-agent_0.2.0_linux_amd64/../../etc/passwd",
+		".ovp-agent_0.2.0_linux_amd64",
+		".tmp-123",
+		".ovp-update-123",
+		"ovp-hub_0.2.0_linux_amd64",
 	} {
 		if _, _, _, ok := ghrelease.ParseAgentFileName(bad); ok {
 			t.Errorf("ParseAgentFileName(%q) accepted a bad name", bad)

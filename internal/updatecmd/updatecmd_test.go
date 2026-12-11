@@ -209,6 +209,9 @@ func TestReplaceFailureIsReported(t *testing.T) {
 		t.Errorf("exit %d, want 1", code)
 	}
 	e.wantOutput(t, "Update failed", "did not report version")
+	if _, err := os.Lstat(filepath.Join(e.exeDir, "agents")); !os.IsNotExist(err) {
+		t.Error("bundled agents must not be installed when Replace fails")
+	}
 }
 
 func TestEnabledFromEnv(t *testing.T) {
@@ -220,13 +223,15 @@ func TestEnabledFromEnv(t *testing.T) {
 }
 
 // noLeftovers fails if a temporary file or directory of the update is still
-// next to the executable.
+// next to the executable or in the agents directory.
 func (e *env) noLeftovers(t *testing.T) {
 	t.Helper()
-	entries, _ := os.ReadDir(e.exeDir)
-	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), ".ovp-update-") {
-			t.Errorf("temporary %s left behind", entry.Name())
+	for _, dir := range []string{e.exeDir, filepath.Join(e.exeDir, "agents")} {
+		entries, _ := os.ReadDir(dir)
+		for _, entry := range entries {
+			if strings.HasPrefix(entry.Name(), ".ovp-update-") {
+				t.Errorf("temporary %s left behind in %s", entry.Name(), dir)
+			}
 		}
 	}
 }
@@ -356,6 +361,60 @@ func TestFailuresLeaveNoTemporaryFiles(t *testing.T) {
 		t.Errorf("replace failure: exit %d, want 1", code)
 	}
 	e.noLeftovers(t)
+	if _, err := os.Lstat(filepath.Join(e.exeDir, "agents")); !os.IsNotExist(err) {
+		t.Error("bundled agents must not be installed when Replace fails")
+	}
+}
+
+func TestAgentsFailureAfterReplaceOnlyWarns(t *testing.T) {
+	e := newEnv(t, "0.1.0")
+	os.WriteFile(filepath.Join(e.exeDir, "agents"), []byte("not a directory"), 0o644)
+	if code := e.run(); code != 0 {
+		t.Errorf("exit %d, want 0", code)
+	}
+	if len(e.replaced) != 1 || e.replaced[0] != "0.2.0:new-hub" {
+		t.Errorf("Replace calls = %v", e.replaced)
+	}
+	e.wantOutput(t, "Updated ovp-hub 0.1.0 -> 0.2.0", "Warning", "bundled agent binaries could not be installed", "on demand", "Restart")
+	e.noLeftovers(t)
+}
+
+func TestStaleLeftoversAreRemoved(t *testing.T) {
+	e := newEnv(t, "0.1.0")
+	agents := filepath.Join(e.exeDir, "agents")
+	os.MkdirAll(filepath.Join(e.exeDir, ".ovp-update-123", "x"), 0o755)
+	os.WriteFile(filepath.Join(e.exeDir, ".ovp-update-123", "x", "ovp-hub"), []byte("stale"), 0o755)
+	os.WriteFile(filepath.Join(e.exeDir, ".ovp-update-456"), []byte("stale staged binary"), 0o755)
+	os.Mkdir(agents, 0o755)
+	os.WriteFile(filepath.Join(agents, ".ovp-update-789"), []byte("stale agent"), 0o755)
+	os.WriteFile(filepath.Join(agents, "keep"), []byte("not ours"), 0o644)
+	os.WriteFile(filepath.Join(e.exeDir, "ovp-update-no-dot"), []byte("not ours"), 0o644)
+
+	outside := t.TempDir()
+	os.WriteFile(filepath.Join(outside, "victim"), []byte("victim"), 0o644)
+	link := filepath.Join(e.exeDir, ".ovp-update-link")
+	linked := os.Symlink(outside, link) == nil
+
+	e.opts.Replace = func(string, string) error { return errors.New("stop after cleanup") }
+	e.run()
+	for _, gone := range []string{".ovp-update-123", ".ovp-update-456", filepath.Join("agents", ".ovp-update-789")} {
+		if _, err := os.Lstat(filepath.Join(e.exeDir, gone)); !os.IsNotExist(err) {
+			t.Errorf("stale %s was not removed", gone)
+		}
+	}
+	for _, kept := range []string{filepath.Join("agents", "keep"), "ovp-update-no-dot"} {
+		if _, err := os.Lstat(filepath.Join(e.exeDir, kept)); err != nil {
+			t.Errorf("%s was removed: %v", kept, err)
+		}
+	}
+	if linked {
+		if _, err := os.Lstat(link); err != nil {
+			t.Errorf("a symlink with the temporary prefix was removed: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(outside, "victim")); err != nil {
+			t.Errorf("cleanup followed a symlink: %v", err)
+		}
+	}
 }
 
 func TestDestinationSymlinksAreNotFollowed(t *testing.T) {
@@ -383,7 +442,7 @@ func TestDestinationSymlinksAreNotFollowed(t *testing.T) {
 	}
 }
 
-func TestSymlinkedAgentsDirIsRefused(t *testing.T) {
+func TestSymlinkedAgentsDirIsNotWrittenThrough(t *testing.T) {
 	for _, inside := range []bool{false, true} {
 		e := newEnv(t, "0.1.0")
 		target := t.TempDir()
@@ -395,15 +454,14 @@ func TestSymlinkedAgentsDirIsRefused(t *testing.T) {
 		if err := os.Symlink(link, filepath.Join(e.exeDir, "agents")); err != nil {
 			t.Skipf("symlinks unavailable: %v", err)
 		}
-		if code := e.run(); code != 1 {
-			t.Errorf("inside=%v: exit %d, want 1", inside, code)
+		// The binary is already replaced when the agents are installed, so a
+		// refused agents/ only warns.
+		if code := e.run(); code != 0 {
+			t.Errorf("inside=%v: exit %d, want 0", inside, code)
 		}
-		e.wantOutput(t, "Update failed")
+		e.wantOutput(t, "Warning", "bundled agent binaries could not be installed")
 		if entries, _ := os.ReadDir(target); len(entries) != 0 {
 			t.Errorf("inside=%v: files were written through the symlink: %v", inside, entries)
-		}
-		if len(e.replaced) != 0 {
-			t.Errorf("inside=%v: nothing should be replaced", inside)
 		}
 		e.noLeftovers(t)
 	}
@@ -416,13 +474,16 @@ func TestMirrorCredentialsAreNotPrinted(t *testing.T) {
 	if code := e.run(); code != 0 {
 		t.Fatalf("exit %d\n%s", code, e.out.String())
 	}
+	success := e.out.String()
 	e = newEnv(t, "0.1.0")
 	e.opts.GitHub.Mirror = mirror
 	e.gh.Replace("ovp-hub_0.2.0_linux_armv7.tar.gz", []byte("tampered"))
 	if code := e.run(); code != 1 {
 		t.Errorf("exit %d, want 1", code)
 	}
-	if strings.Contains(e.out.String(), "secret") {
-		t.Errorf("output leaks mirror credentials:\n%s", e.out.String())
+	for name, out := range map[string]string{"success": success, "failure": e.out.String()} {
+		if strings.Contains(out, "secret") {
+			t.Errorf("%s output leaks mirror credentials:\n%s", name, out)
+		}
 	}
 }
