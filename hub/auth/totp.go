@@ -116,9 +116,18 @@ func TOTPURI(secret, issuer, username string) string {
 	return "otpauth://totp/" + url.PathEscape(issuer+":"+username) + "?" + q.Encode()
 }
 
+// recoveryHMACPrefix marks a recovery-code hash computed with
+// hmacRecoveryCode. Hashes without it are the bare SHA-256 that pre-release
+// hubs stored (HashRecoveryCode).
+const recoveryHMACPrefix = "hmac-sha256:"
+
 // NewRecoveryCodes returns RecoveryCodeCount codes shaped "xxxxx-xxxxx"
-// (lower-case base32, 50 bits each) and their hashes for storage.
-func NewRecoveryCodes() (plain []string, hashes []string, err error) {
+// (lower-case base32, 50 bits each) and their hashes for storage, keyed
+// with key (see hmacRecoveryCode).
+func NewRecoveryCodes(key []byte) (plain []string, hashes []string, err error) {
+	if len(key) == 0 {
+		return nil, nil, errors.New("auth: no recovery-code key")
+	}
 	for i := 0; i < RecoveryCodeCount; i++ {
 		raw := make([]byte, 10)
 		if _, err := rand.Read(raw); err != nil {
@@ -127,13 +136,37 @@ func NewRecoveryCodes() (plain []string, hashes []string, err error) {
 		s := strings.ToLower(b32.EncodeToString(raw))[:10]
 		code := s[:5] + "-" + s[5:]
 		plain = append(plain, code)
-		hashes = append(hashes, HashRecoveryCode(code))
+		hashes = append(hashes, hmacRecoveryCode(key, code))
 	}
 	return plain, hashes, nil
 }
 
-// HashRecoveryCode normalises (trim, lower-case) and returns the SHA-256 in hex.
+// normRecoveryCode trims spaces and lower-cases a recovery code.
+func normRecoveryCode(code string) string { return strings.ToLower(strings.TrimSpace(code)) }
+
+// hmacRecoveryCode returns the stored form of a recovery code:
+// recoveryHMACPrefix + hex(HMAC-SHA256(key, normalised code)). The key is
+// derived from the master key, so a copy of the database alone (backups
+// leave master.key out) gives nothing to brute-force offline.
+func hmacRecoveryCode(key []byte, code string) string {
+	m := hmac.New(sha256.New, key)
+	m.Write([]byte(normRecoveryCode(code)))
+	return recoveryHMACPrefix + hex.EncodeToString(m.Sum(nil))
+}
+
+// HashRecoveryCode normalises (trim, lower-case) and returns the SHA-256 in
+// hex. This is the legacy, unkeyed format of pre-release hubs; it is only
+// checked against stored hashes without recoveryHMACPrefix.
 func HashRecoveryCode(code string) string {
-	sum := sha256.Sum256([]byte(strings.ToLower(strings.TrimSpace(code))))
+	sum := sha256.Sum256([]byte(normRecoveryCode(code)))
 	return hex.EncodeToString(sum[:])
+}
+
+// recoveryCodeMatches reports whether stored is the hash of code: an
+// HMAC'd hash under key, or, without the prefix, a legacy bare SHA-256.
+func recoveryCodeMatches(key []byte, stored, code string) bool {
+	if strings.HasPrefix(stored, recoveryHMACPrefix) {
+		return hmac.Equal([]byte(stored), []byte(hmacRecoveryCode(key, code)))
+	}
+	return hmac.Equal([]byte(stored), []byte(HashRecoveryCode(code)))
 }

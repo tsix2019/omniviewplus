@@ -3,7 +3,9 @@ package secret
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hkdf"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -26,7 +28,10 @@ const (
 )
 
 // Box seals and unseals small secrets with AES-256-GCM.
-type Box struct{ aead cipher.AEAD }
+type Box struct {
+	aead cipher.AEAD
+	key  []byte // the master key, for DeriveKey
+}
 
 // Open returns a Box keyed by envKey (the value of OVP_MASTER_KEY) or, when
 // envKey is empty, by <dataDir>/master.key, which is generated on first use.
@@ -53,7 +58,19 @@ func Open(dataDir string, envKey string) (*Box, error) {
 	if err != nil {
 		return nil, fmt.Errorf("secret: %w", err)
 	}
-	return &Box{aead: aead}, nil
+	return &Box{aead: aead, key: key}, nil
+}
+
+// DeriveKey returns a 32-byte key for one purpose, derived from the master
+// key with HKDF-SHA256 (purpose is the HKDF info). Different purposes get
+// independent keys, and none reveals the master key. Like sealed values,
+// anything keyed with it stops verifying when the master key changes.
+func (b *Box) DeriveKey(purpose string) []byte {
+	k, err := hkdf.Key(sha256.New, b.key, nil, purpose, keySize)
+	if err != nil {
+		panic("secret: hkdf: " + err.Error()) // only for lengths over 255*32 bytes
+	}
+	return k
 }
 
 // decodeKey errors never include the key text.

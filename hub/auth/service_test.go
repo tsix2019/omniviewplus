@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -823,5 +824,56 @@ func TestTOTPCodeIsNotReplayable(t *testing.T) {
 	}
 	if _, err := e.svc.Login(ctx, "root", testPassword, next, "10.9.0.8", ""); !errors.Is(err, ErrInvalidTOTP) {
 		t.Fatalf("code used by CheckLogin, then at login err = %v, want ErrInvalidTOTP", err)
+	}
+}
+
+// Recovery codes are stored as HMAC-SHA256 under a key derived from the
+// master key, so a database copy alone (backups exclude master.key) cannot
+// be brute-forced offline. Bare SHA-256 hashes stored by pre-release hubs
+// still work, once each.
+func TestRecoveryCodesAreKeyedHashes(t *testing.T) {
+	e := newSvcEnv(t)
+	ctx := context.Background()
+	_, recovery := enableTOTP(t, e)
+	raw, ok, err := e.st.GetSetting(ctx, "totp_recovery:1")
+	if err != nil || !ok {
+		t.Fatalf("recovery setting: %v, %v", ok, err)
+	}
+	for _, c := range recovery {
+		if strings.Contains(raw, HashRecoveryCode(c)) {
+			t.Fatalf("recovery code %q is stored as a bare SHA-256", c)
+		}
+	}
+	if !strings.Contains(raw, recoveryHMACPrefix) {
+		t.Fatalf("stored hashes %s lack the %q prefix", raw, recoveryHMACPrefix)
+	}
+	if _, err := e.svc.Login(ctx, "root", testPassword, recovery[0], "10.8.0.1", ""); err != nil {
+		t.Fatalf("login with an HMAC'd recovery code: %v", err)
+	}
+
+	// The legacy format: a pre-release hub stored bare SHA-256 hex.
+	legacy := "abcde-fghij"
+	mixed, _ := json.Marshal([]string{HashRecoveryCode(legacy), hmacRecoveryCode(e.svc.recoveryKey(), recovery[1])})
+	if err := e.st.SetSetting(ctx, "totp_recovery:1", string(mixed)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.Login(ctx, "root", testPassword, strings.ToUpper(legacy), "10.8.0.2", ""); err != nil {
+		t.Fatalf("login with a legacy SHA-256 recovery code: %v", err)
+	}
+	if _, err := e.svc.Login(ctx, "root", testPassword, legacy, "10.8.0.3", ""); !errors.Is(err, ErrInvalidTOTP) {
+		t.Fatalf("reused legacy recovery code err = %v", err)
+	}
+	if _, err := e.svc.Login(ctx, "root", testPassword, recovery[1], "10.8.0.4", ""); err != nil {
+		t.Fatalf("login with the remaining HMAC'd code: %v", err)
+	}
+
+	// An HMAC'd hash is never accepted as a legacy one: the attacker who
+	// can write the settings row cannot plant "hmac-sha256:<sha256>".
+	planted, _ := json.Marshal([]string{recoveryHMACPrefix + HashRecoveryCode("zzzzz-zzzzz")})
+	if err := e.st.SetSetting(ctx, "totp_recovery:1", string(planted)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.Login(ctx, "root", testPassword, "zzzzz-zzzzz", "10.8.0.5", ""); !errors.Is(err, ErrInvalidTOTP) {
+		t.Fatalf("prefixed bare SHA-256 accepted: err = %v", err)
 	}
 }

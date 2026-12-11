@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"bytes"
 	"net/url"
 	"regexp"
 	"strings"
@@ -110,7 +111,8 @@ func TestTOTPURI(t *testing.T) {
 }
 
 func TestRecoveryCodes(t *testing.T) {
-	plain, hashes, err := NewRecoveryCodes()
+	key := bytes.Repeat([]byte{7}, 32)
+	plain, hashes, err := NewRecoveryCodes(key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,15 +129,24 @@ func TestRecoveryCodes(t *testing.T) {
 			t.Errorf("duplicate code %q", c)
 		}
 		seen[c] = true
-		if HashRecoveryCode(c) != hashes[i] {
+		if hmacRecoveryCode(key, c) != hashes[i] {
 			t.Errorf("hash %d does not match its code", i)
 		}
-		if len(hashes[i]) != 64 {
-			t.Errorf("hash %q is not SHA-256 hex", hashes[i])
+		if !strings.HasPrefix(hashes[i], recoveryHMACPrefix) || len(hashes[i]) != len(recoveryHMACPrefix)+64 {
+			t.Errorf("hash %q is not HMAC-SHA256 hex with its prefix", hashes[i])
+		}
+		if strings.Contains(hashes[i], HashRecoveryCode(c)) {
+			t.Errorf("hash %d is the bare SHA-256 of its code", i)
+		}
+		if hmacRecoveryCode(bytes.Repeat([]byte{8}, 32), c) == hashes[i] {
+			t.Errorf("hash %d does not depend on the key", i)
 		}
 	}
 	if HashRecoveryCode("  ABCDE-FGHIJ ") != HashRecoveryCode("abcde-fghij") {
 		t.Error("HashRecoveryCode does not normalise case and spaces")
+	}
+	if hmacRecoveryCode(key, "  ABCDE-FGHIJ ") != hmacRecoveryCode(key, "abcde-fghij") {
+		t.Error("hmacRecoveryCode does not normalise case and spaces")
 	}
 }
 

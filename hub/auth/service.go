@@ -31,9 +31,12 @@ const (
 	// APITokenPrefix starts every personal API token.
 	APITokenPrefix = ingest.PrefixAPI
 
-	totpPendingTTL    = 10 * time.Minute
-	tokenTouchEvery   = time.Minute
-	recoveryKeyPrefix = "totp_recovery:"
+	totpPendingTTL = 10 * time.Minute
+	// recoveryKeyPurpose names the key derived from the master key that
+	// recovery-code hashes are keyed with.
+	recoveryKeyPurpose = "ovp/totp-recovery-codes/v1"
+	tokenTouchEvery    = time.Minute
+	recoveryKeyPrefix  = "totp_recovery:"
 
 	// maxLoginNameLen bounds the user name part of the limiter key; longer
 	// names are treated as unknown users.
@@ -487,10 +490,26 @@ func (s *Service) checkSecondFactor(ctx context.Context, u *store.User, code str
 	return s.consumeRecoveryCode(ctx, u.ID, code)
 }
 
+// recoveryKey is the HMAC key of recovery-code hashes, derived from the
+// master key (s.box must be set).
+//
+// If the master key changes, HMAC'd recovery codes can no longer be
+// verified. That matches the rest of the hub's secrets under the same key:
+// the sealed TOTP secret itself (checkSecondFactor then fails before any
+// recovery code is tried) and the sealed notification channel configs. The
+// rescue is the same as for a lost authenticator: "ovp-hub user
+// disable-totp <name>", which needs no master key.
+func (s *Service) recoveryKey() []byte { return s.box.DeriveKey(recoveryKeyPurpose) }
+
 // consumeRecoveryCode removes the matching hash from settings in one write
-// transaction, so a recovery code works exactly once.
+// transaction, so a recovery code works exactly once. Hashes are HMAC'd
+// (hmacRecoveryCode); bare SHA-256 hashes written by pre-release hubs are
+// still accepted (recoveryCodeMatches).
 func (s *Service) consumeRecoveryCode(ctx context.Context, userID int64, code string) (bool, error) {
-	want := HashRecoveryCode(code)
+	if s.box == nil {
+		return false, errNoSecretBox
+	}
+	hkey := s.recoveryKey()
 	key := recoveryKeyPrefix + strconv.FormatInt(userID, 10)
 	used := false
 	err := s.st.Write(ctx, func(tx *sql.Tx) error {
@@ -508,7 +527,7 @@ func (s *Service) consumeRecoveryCode(ctx context.Context, userID int64, code st
 		}
 		rest := hashes[:0]
 		for _, h := range hashes {
-			if !used && h == want {
+			if !used && recoveryCodeMatches(hkey, h, code) {
 				used = true
 				continue
 			}
@@ -654,7 +673,7 @@ func (s *Service) ConfirmTOTP(ctx context.Context, userID int64, code string) ([
 	if err != nil {
 		return nil, err
 	}
-	plain, hashes, err := NewRecoveryCodes()
+	plain, hashes, err := NewRecoveryCodes(s.recoveryKey())
 	if err != nil {
 		return nil, err
 	}

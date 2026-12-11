@@ -139,3 +139,30 @@ func TestTruncatedKeyFileIsAnErrorNotRegenerated(t *testing.T) {
 		}
 	}
 }
+
+func TestDeriveKey(t *testing.T) {
+	k1 := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{1}, 32))
+	k2 := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{2}, 32))
+	a, err := Open(t.TempDir(), k1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a2, _ := Open(t.TempDir(), k1)
+	b, _ := Open(t.TempDir(), k2)
+	x := a.DeriveKey("purpose one")
+	if len(x) != 32 {
+		t.Fatalf("derived key has %d bytes, want 32", len(x))
+	}
+	if !bytes.Equal(x, a2.DeriveKey("purpose one")) {
+		t.Fatal("the same master key and purpose derive different keys")
+	}
+	if bytes.Equal(x, a.DeriveKey("purpose two")) {
+		t.Fatal("different purposes derive the same key")
+	}
+	if bytes.Equal(x, b.DeriveKey("purpose one")) {
+		t.Fatal("different master keys derive the same key")
+	}
+	if bytes.Equal(x, bytes.Repeat([]byte{1}, 32)) {
+		t.Fatal("the derived key is the master key")
+	}
+}
