@@ -33,6 +33,10 @@ type DeepOptions struct {
 	DockerHost string // default: unix:///var/run/docker.sock
 	Smartctl   string // default: smartctl (looked up in PATH)
 	Inline     bool   // run refreshes synchronously (diagnose, tests)
+	// Context is the agent's shutdown context: background refreshes derive
+	// from it, so ending it cancels the external commands in flight and no
+	// new refresh starts. Default: never ends.
+	Context context.Context
 }
 
 var (
@@ -55,6 +59,17 @@ func currentDeepOptions() (DeepOptions, uint64) {
 	deepMu.RLock()
 	defer deepMu.RUnlock()
 	return deepOpts.withDefaults(), deepGen
+}
+
+// refreshContext is the parent of every refresh: the shutdown context from
+// the latest SetDeepOptions call.
+func refreshContext() context.Context {
+	deepMu.RLock()
+	defer deepMu.RUnlock()
+	if deepOpts.Context != nil {
+		return deepOpts.Context
+	}
+	return context.Background()
 }
 
 func envOr(key, def string) string {
@@ -133,7 +148,12 @@ type refresher struct {
 
 // kick runs fn when the interval has elapsed since the previous run started
 // and no run is in flight. With inline=false fn runs in a new goroutine.
+// Nothing starts once the shutdown context (DeepOptions.Context) has ended.
 func (r *refresher) kick(clk clock.Clock, inline bool, fn func(ctx context.Context)) {
+	parent := refreshContext()
+	if parent.Err() != nil {
+		return
+	}
 	now := clk.Now()
 	r.mu.Lock()
 	if r.running || (r.ran && now.Sub(r.last) < r.interval) {
@@ -150,7 +170,7 @@ func (r *refresher) kick(clk clock.Clock, inline bool, fn func(ctx context.Conte
 			r.running = false
 			r.mu.Unlock()
 		}()
-		ctx, cancel := context.WithTimeout(context.Background(), refreshBudget)
+		ctx, cancel := context.WithTimeout(parent, refreshBudget)
 		defer cancel()
 		fn(ctx)
 	}
