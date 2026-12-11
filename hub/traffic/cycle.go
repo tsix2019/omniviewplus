@@ -46,17 +46,33 @@ func cycleSpanMS(p *store.TrafficPlan) int64 {
 	return int64(p.CycleDays) * dayMS
 }
 
+// monthlyCycle returns the nominal year and month in which the monthly
+// cycle containing tMS starts. The month is carried instead of re-derived
+// from the start time: when a DST change skips local midnight on the cycle
+// day, time.Date resolves the boundary to the evening before, which lies in
+// the previous month locally (America/Asuncion, 2023-10-01). month may be 0;
+// time.Date normalizes it.
+func monthlyCycle(p *store.TrafficPlan, tMS int64) (year int, month time.Month, loc *time.Location) {
+	loc = location(p.TZ)
+	t := time.UnixMilli(tMS).In(loc)
+	year, month = t.Year(), t.Month()
+	switch {
+	case t.Before(monthBoundary(year, month, p.CycleDay, loc)):
+		month--
+	case !t.Before(monthBoundary(year, month+1, p.CycleDay, loc)):
+		// t is locally still in the previous month but already past the
+		// next boundary, which a skipped midnight moved before the change.
+		month++
+	}
+	return year, month, loc
+}
+
 // CycleStartMS returns the start (Unix ms) of the billing cycle that contains tMS.
 func CycleStartMS(p *store.TrafficPlan, tMS int64) int64 {
 	switch p.CycleKind {
 	case "monthly":
-		loc := location(p.TZ)
-		t := time.UnixMilli(tMS).In(loc)
-		start := monthBoundary(t.Year(), t.Month(), p.CycleDay, loc)
-		if t.Before(start) {
-			start = monthBoundary(t.Year(), t.Month()-1, p.CycleDay, loc)
-		}
-		return start.UnixMilli()
+		year, month, loc := monthlyCycle(p, tMS)
+		return monthBoundary(year, month, p.CycleDay, loc).UnixMilli()
 	case "days":
 		if tMS <= p.AnchorAt {
 			return p.AnchorAt
@@ -73,9 +89,8 @@ func CycleStartMS(p *store.TrafficPlan, tMS int64) int64 {
 func CycleEndMS(p *store.TrafficPlan, tMS int64) (endMS int64, ok bool) {
 	switch p.CycleKind {
 	case "monthly":
-		loc := location(p.TZ)
-		start := time.UnixMilli(CycleStartMS(p, tMS)).In(loc)
-		return monthBoundary(start.Year(), start.Month()+1, p.CycleDay, loc).UnixMilli(), true
+		year, month, loc := monthlyCycle(p, tMS)
+		return monthBoundary(year, month+1, p.CycleDay, loc).UnixMilli(), true
 	case "days":
 		return CycleStartMS(p, tMS) + cycleSpanMS(p), true
 	default:
