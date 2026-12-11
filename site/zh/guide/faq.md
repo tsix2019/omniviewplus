@@ -41,7 +41,7 @@ sudo -u ovp-hub /opt/ovp-hub/ovp-hub user reset-password <name>   # 输出一次
 sudo -u ovp-hub /opt/ovp-hub/ovp-hub user disable-totp <name>     # 关闭该用户的两步验证
 ```
 
-服务用户拥有 `/opt/ovp-hub`，以便服务端自我升级，因此它有可能替换过二进制。所以以 root 运行时，`ovp-hub update`、`user`、`backup` 和 `doctor` 会拒绝运行这个二进制，除非加上 `--force`。请写出完整路径 `/opt/ovp-hub/ovp-hub`：在 RHEL 等系统上，`sudo` 只在它的 `secure_path` 中查找命令，而其中不包含 `/usr/local/bin`。没有 `sudo` 时，改用 `doas -u ovp-hub <命令>` 或 `su -s /bin/sh ovp-hub -c '<命令>'`。
+服务用户拥有 `/opt/ovp-hub`，以便服务端自我升级，因此它有可能替换过二进制。所以以 root 运行时，`ovp-hub update`、`user`、`backup` 和 `doctor` 会拒绝运行这个二进制，除非加上 `--force`。请写出完整路径 `/opt/ovp-hub/ovp-hub`：在 RHEL 等系统上，`sudo` 只在它的 `secure_path` 中查找命令，而其中不包含 `/usr/local/bin`。没有 `sudo` 时，改用 `su -s /bin/sh ovp-hub -c '<命令>'`；如果 `doas` 配置为允许 root 使用，也可以用 `doas -u ovp-hub <命令>`。
 
 `reset-password` 只显示一次临时密码，结束该用户的所有会话，解除该用户名的登录锁定，并要求下次登录时设置新密码。`disable-totp` 同样会解除锁定。两者都立即生效，服务端正在运行时也一样。这两个命令直接打开数据目录，所以要使用与服务端相同的设置（例如 `--data-dir`）。通过 `sudo -u` 运行时，它们不会读取 `/etc/ovp-hub/ovp-hub.env`，systemd 只把这个文件传给服务。如果你在其中设置了 `OVP_DATA_DIR` 或 `OVP_MASTER_KEY`，也要传给命令，例如先读入这个文件（服务用户可以读取它）：`sudo -u ovp-hub sh -c 'set -a; . /etc/ovp-hub/ovp-hub.env; exec /opt/ovp-hub/ovp-hub user reset-password <name>'`。使用 Docker 时在容器内执行：
 

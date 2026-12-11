@@ -84,7 +84,8 @@ func TestRootCheck(t *testing.T) {
 
 // The advice names the installed binary by its full path (sudo's
 // secure_path may leave out /usr/local/bin), quotes the arguments for the
-// shell, and falls back to doas, then su, where there is no sudo.
+// shell, and falls back to su, then doas, where there is no sudo: doas
+// usually has no rule that lets root use it, while root may always su.
 func TestRootAdviceCommandLine(t *testing.T) {
 	serviceOwned := map[string]pathInfo{installedHub: {uid: 998, mode: 0o755}}
 	args := []string{"--data-dir", "/srv/ovp hub", "reset-password", "it's"}
@@ -94,6 +95,7 @@ func TestRootAdviceCommandLine(t *testing.T) {
 		want  string
 	}{
 		{[]string{"sudo", "doas"}, `"sudo -u ovp-hub ` + line + `"`},
+		{[]string{"su", "doas"}, `"su -s /bin/sh ovp-hub -c ` + shellquote.Quote(line) + `"`},
 		{[]string{"doas"}, `"doas -u ovp-hub ` + line + `"`},
 		// su runs the line through sh -c, so the line is quoted once more.
 		{nil, `"su -s /bin/sh ovp-hub -c ` + shellquote.Quote(line) + `"`},

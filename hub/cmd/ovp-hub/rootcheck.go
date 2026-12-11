@@ -125,14 +125,16 @@ func (rc *rootCheck) rootAdvice(exe, cmd string, args []string, asService bool) 
 }
 
 // asServiceUser returns a command line that runs the shell command line cmd
-// as the service user: through sudo, else doas, else su, which runs it with
-// sh -c (the service user has no login shell). The same order as the
-// agent's advice.
+// as the service user: through sudo, else su, which runs it with sh -c (the
+// service user has no login shell), else doas. su comes before doas
+// because root may always use su, while doas usually has no rule that
+// permits root. With none of them found the su form is given. The same
+// order as the agent's advice.
 func (rc *rootCheck) asServiceUser(cmd string) string {
 	switch {
 	case rc.has("sudo"):
 		return "sudo -u " + hubServiceUser + " " + cmd
-	case rc.has("doas"):
+	case !rc.has("su") && rc.has("doas"):
 		return "doas -u " + hubServiceUser + " " + cmd
 	}
 	return "su -s /bin/sh " + hubServiceUser + " -c " + shellquote.Quote(cmd)

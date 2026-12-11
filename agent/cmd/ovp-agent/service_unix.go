@@ -231,13 +231,15 @@ func (s *system) advice(cmd, exe string) string {
 }
 
 // asServiceUser returns a command line that runs the shell command line cmd
-// as the service user: through sudo, else doas, else su, which runs it with
-// sh -c (the service user has no login shell).
+// as the service user: through sudo, else su, which runs it with sh -c (the
+// service user has no login shell), else doas. su comes before doas
+// because root may always use su, while doas usually has no rule that
+// permits root. With none of them found the su form is given.
 func (s *system) asServiceUser(cmd string) string {
 	switch {
 	case s.has("sudo"):
 		return "sudo -u " + serviceUser + " " + cmd
-	case s.has("doas"):
+	case !s.has("su") && s.has("doas"):
 		return "doas -u " + serviceUser + " " + cmd
 	}
 	return "su -s /bin/sh " + serviceUser + " -c " + shellquote.Quote(cmd)

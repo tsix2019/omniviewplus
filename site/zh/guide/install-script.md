@@ -95,7 +95,7 @@ export OVP_TOKEN
 - 在命令行升级：以拥有该二进制的服务用户身份执行升级，然后重启服务：`sudo -u ovp-agent /opt/ovp-agent/ovp-agent update`，再执行 `systemctl restart ovp-agent` 或 `rc-service ovp-agent restart`。从面板推送的升级不需要这两步。
 - 诊断：同样以服务用户身份运行 `diagnose`：`sudo -u ovp-agent /opt/ovp-agent/ovp-agent diagnose`。
 
-请写出完整路径 `/opt/ovp-agent/ovp-agent`：在 RHEL 等系统上，`sudo` 只在它的 `secure_path` 中查找命令，而其中不包含 `/usr/local/bin`。系统没有安装 `sudo` 时，改用 `doas -u ovp-agent <命令>` 或 `su -s /bin/sh ovp-agent -c '<命令>'`。服务用户没有登录 shell，所以 `su` 需要加上 `-s /bin/sh`。
+请写出完整路径 `/opt/ovp-agent/ovp-agent`：在 RHEL 等系统上，`sudo` 只在它的 `secure_path` 中查找命令，而其中不包含 `/usr/local/bin`。系统没有安装 `sudo` 时，改用 `su -s /bin/sh ovp-agent -c '<命令>'`。服务用户没有登录 shell，所以 `su` 需要加上 `-s /bin/sh`。如果 `doas` 配置为允许 root 使用（默认通常不允许），也可以用 `doas -u ovp-agent <命令>`。
 
 `--force` 把拒绝改为警告。它用于你自己检查过的二进制，例如你下载、用 `SHA256SUMS` 校验并以自己的用户身份解压的发布版本：这个文件属于你而不属于 root。不要对已安装的二进制使用它。
 

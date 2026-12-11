@@ -731,7 +731,8 @@ func TestInstallRefusesSymlinkedConfig(t *testing.T) {
 	}
 }
 
-// Without sudo the advice names doas, and without either su; the service
+// Without sudo the advice names su, which root may always use, and doas
+// only where there is no su (doas usually has no rule for root); the service
 // user has no login shell, so su is given one.
 func TestPreflightAdviceWithoutSudo(t *testing.T) {
 	const exe = "/opt/ovp-agent/ovp-agent"
@@ -739,6 +740,7 @@ func TestPreflightAdviceWithoutSudo(t *testing.T) {
 		tools []string
 		want  string
 	}{
+		{[]string{"su", "doas"}, "su -s /bin/sh ovp-agent -c '" + exe + " diagnose'"},
 		{[]string{"doas"}, "doas -u ovp-agent " + exe + " diagnose"},
 		{nil, "su -s /bin/sh ovp-agent -c '" + exe + " diagnose'"},
 	} {

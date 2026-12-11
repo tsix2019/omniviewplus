@@ -95,7 +95,7 @@ To help with that, `ovp-agent install`, `ovp-agent uninstall`, `ovp-agent update
 - To upgrade on the command line, run the update as the service user, which owns the binary, then restart the service: `sudo -u ovp-agent /opt/ovp-agent/ovp-agent update`, then `systemctl restart ovp-agent` or `rc-service ovp-agent restart`. Upgrades pushed from the panel need neither.
 - To diagnose, run `diagnose` as the service user too: `sudo -u ovp-agent /opt/ovp-agent/ovp-agent diagnose`.
 
-Give the full path `/opt/ovp-agent/ovp-agent`: on RHEL and similar systems `sudo` looks commands up only in its `secure_path`, which leaves out `/usr/local/bin`. Where `sudo` is not installed, use `doas -u ovp-agent <command>` or `su -s /bin/sh ovp-agent -c '<command>'` instead. The service user has no login shell, so `su` needs `-s /bin/sh`.
+Give the full path `/opt/ovp-agent/ovp-agent`: on RHEL and similar systems `sudo` looks commands up only in its `secure_path`, which leaves out `/usr/local/bin`. Where `sudo` is not installed, use `su -s /bin/sh ovp-agent -c '<command>'` instead. The service user has no login shell, so `su` needs `-s /bin/sh`. `doas -u ovp-agent <command>` works too where `doas` is set up to permit root, which it usually is not by default.
 
 `--force` turns the refusal into a warning. It exists for a binary you have checked yourself, for example a release you downloaded, verified against `SHA256SUMS` and unpacked as your own user, so that the file belongs to you rather than to root. Do not use it with the installed binary.
 
