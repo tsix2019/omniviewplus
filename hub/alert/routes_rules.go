@@ -1,0 +1,249 @@
+package alert
+
+import (
+	"context"
+	"errors"
+	"math"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/tsix2019/omniviewplus/hub/api"
+	"github.com/tsix2019/omniviewplus/hub/notify"
+	"github.com/tsix2019/omniviewplus/hub/store"
+	"github.com/tsix2019/omniviewplus/proto/validate"
+)
+
+type ruleJSON struct {
+	ID               int64    `json:"id"`
+	Name             string   `json:"name"`
+	ScopeType        string   `json:"scope_type"`
+	ScopeValue       string   `json:"scope_value"`
+	Kind             string   `json:"kind"`
+	Metric           string   `json:"metric"`
+	Label            string   `json:"label"`
+	Op               string   `json:"op"`
+	Threshold        float64  `json:"threshold"`
+	RecoverThreshold *float64 `json:"recover_threshold"`
+	DurationSec      int      `json:"duration_sec"`
+	Severity         string   `json:"severity"`
+	RepeatSec        int      `json:"repeat_sec"`
+	ChannelIDs       []int64  `json:"channel_ids"`
+	Enabled          bool     `json:"enabled"`
+	CreatedAt        int64    `json:"created_at"`
+}
+
+// ruleInput is the body of POST and PUT. Pointers mark fields whose default is not the zero value.
+type ruleInput struct {
+	Name             string   `json:"name"`
+	ScopeType        string   `json:"scope_type"`
+	ScopeValue       string   `json:"scope_value"`
+	Kind             string   `json:"kind"`
+	Metric           string   `json:"metric"`
+	Label            string   `json:"label"`
+	Op               string   `json:"op"`
+	Threshold        float64  `json:"threshold"`
+	RecoverThreshold *float64 `json:"recover_threshold"`
+	DurationSec      int      `json:"duration_sec"`
+	Severity         string   `json:"severity"`
+	RepeatSec        *int     `json:"repeat_sec"`
+	ChannelIDs       []int64  `json:"channel_ids"`
+	Enabled          *bool    `json:"enabled"`
+}
+
+func toRuleJSON(r *store.AlertRule) ruleJSON {
+	ids := r.ChannelIDs
+	if ids == nil {
+		ids = []int64{}
+	}
+	return ruleJSON{
+		ID: r.ID, Name: r.Name, ScopeType: r.ScopeType, ScopeValue: r.ScopeValue, Kind: r.Kind, Metric: r.Metric,
+		Label: r.Label, Op: r.Op, Threshold: r.Threshold, RecoverThreshold: r.RecoverThreshold, DurationSec: r.DurationSec,
+		Severity: r.Severity, RepeatSec: r.RepeatSec, ChannelIDs: ids, Enabled: r.Enabled, CreatedAt: r.CreatedAt,
+	}
+}
+
+// finite reports whether f is neither NaN nor an infinity. JSON cannot carry
+// those values; the check guards every comparison below anyway.
+func finite(f float64) bool { return !math.IsNaN(f) && !math.IsInf(f, 0) }
+
+// buildRule validates the input and returns the rule to store.
+func (e *Engine) buildRule(ctx context.Context, in *ruleInput) (store.AlertRule, error) {
+	r := store.AlertRule{
+		Name: strings.TrimSpace(in.Name), ScopeType: in.ScopeType, Kind: in.Kind, Metric: in.Metric, Label: in.Label,
+		Op: in.Op, Threshold: in.Threshold, RecoverThreshold: in.RecoverThreshold, DurationSec: in.DurationSec,
+		Severity: in.Severity, RepeatSec: 1800, Enabled: true,
+	}
+	if in.RepeatSec != nil {
+		r.RepeatSec = *in.RepeatSec
+	}
+	if in.Enabled != nil {
+		r.Enabled = *in.Enabled
+	}
+	if r.Op == "" {
+		r.Op = ">"
+	}
+	if r.Severity == "" {
+		r.Severity = "warning"
+	}
+
+	if r.Name == "" || len(r.Name) > 100 {
+		return r, badRequest("name must be 1-100 bytes")
+	}
+	scopeValue, err := e.checkScope(ctx, in.ScopeType, in.ScopeValue)
+	if err != nil {
+		return r, err
+	}
+	r.ScopeValue = scopeValue
+	if !finite(r.Threshold) {
+		return r, badRequest("threshold must be a finite number")
+	}
+
+	switch r.Kind {
+	case "metric":
+		if !validate.MetricName(r.Metric) {
+			return r, badRequest("metric is not a valid metric name")
+		}
+		if len(r.Label) > 128 {
+			return r, badRequest("label must be at most 128 bytes")
+		}
+		if r.Op != ">" && r.Op != "<" {
+			return r, badRequest("op must be > or <")
+		}
+		if rt := r.RecoverThreshold; rt != nil {
+			if !finite(*rt) {
+				return r, badRequest("recover_threshold must be a finite number")
+			}
+			if (r.Op == ">" && *rt > r.Threshold) || (r.Op == "<" && *rt < r.Threshold) {
+				return r, badRequest("recover_threshold must lie on the recovery side of threshold")
+			}
+		}
+	case "offline":
+		if r.Threshold < 1 {
+			return r, badRequest("threshold must be at least 1 second for offline rules")
+		}
+		r.Metric, r.Label, r.Op, r.RecoverThreshold = "", "*", ">", nil
+	case "probe":
+		if r.Threshold < 1 || r.Threshold > 100 || r.Threshold != math.Trunc(r.Threshold) {
+			return r, badRequest("threshold must be an integer between 1 and 100 for probe rules")
+		}
+		r.Metric, r.Label, r.Op, r.RecoverThreshold = "", "*", ">", nil
+	default:
+		return r, badRequest("kind must be offline, metric or probe")
+	}
+	if r.DurationSec < 0 || r.DurationSec > 86400 {
+		return r, badRequest("duration_sec must be between 0 and 86400")
+	}
+	if r.RepeatSec < 0 || r.RepeatSec > 604800 {
+		return r, badRequest("repeat_sec must be between 0 and 604800")
+	}
+	if !notify.ValidSeverity(r.Severity) {
+		return r, badRequest("severity must be info, warning or critical")
+	}
+
+	if len(in.ChannelIDs) > 0 {
+		channels, err := e.st.ListChannels(ctx)
+		if err != nil {
+			return r, err
+		}
+		known := make(map[int64]bool, len(channels))
+		for _, c := range channels {
+			known[c.ID] = true
+		}
+		seen := map[int64]bool{}
+		for _, id := range in.ChannelIDs {
+			if !known[id] {
+				return r, badRequest("channel %d does not exist", id)
+			}
+			if !seen[id] {
+				seen[id] = true
+				r.ChannelIDs = append(r.ChannelIDs, id)
+			}
+		}
+	}
+	return r, nil
+}
+
+func (e *Engine) listRules(w http.ResponseWriter, r *http.Request) error {
+	rules, err := e.st.ListAlertRules(r.Context())
+	if err != nil {
+		return err
+	}
+	out := listJSON[ruleJSON]{Items: make([]ruleJSON, 0, len(rules))}
+	for i := range rules {
+		out.Items = append(out.Items, toRuleJSON(&rules[i]))
+	}
+	api.WriteJSON(w, http.StatusOK, out)
+	return nil
+}
+
+func (e *Engine) createRule(s *api.Server) api.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) error {
+		var in ruleInput
+		if err := api.DecodeJSON(r, &in); err != nil {
+			return err
+		}
+		rule, err := e.buildRule(r.Context(), &in)
+		if err != nil {
+			return err
+		}
+		rule.CreatedAt = e.clk.Now().UnixMilli()
+		id, err := e.st.CreateAlertRule(r.Context(), &rule)
+		if err != nil {
+			return err
+		}
+		rule.ID = id
+		s.Audit(r, "rule.create", strconv.FormatInt(id, 10), map[string]any{"name": rule.Name})
+		api.WriteJSON(w, http.StatusCreated, toRuleJSON(&rule))
+		return nil
+	}
+}
+
+func (e *Engine) updateRule(s *api.Server) api.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) error {
+		id, err := pathID(r)
+		if err != nil {
+			return err
+		}
+		var in ruleInput
+		if err := api.DecodeJSON(r, &in); err != nil {
+			return err
+		}
+		old, err := e.st.GetAlertRule(r.Context(), id)
+		if errors.Is(err, store.ErrNotFound) {
+			return notFound("rule")
+		} else if err != nil {
+			return err
+		}
+		rule, err := e.buildRule(r.Context(), &in)
+		if err != nil {
+			return err
+		}
+		rule.ID, rule.CreatedAt = id, old.CreatedAt
+		if err := e.st.UpdateAlertRule(r.Context(), &rule); errors.Is(err, store.ErrNotFound) {
+			return notFound("rule")
+		} else if err != nil {
+			return err
+		}
+		s.Audit(r, "rule.update", strconv.FormatInt(id, 10), map[string]any{"name": rule.Name})
+		api.WriteJSON(w, http.StatusOK, toRuleJSON(&rule))
+		return nil
+	}
+}
+
+func (e *Engine) deleteRule(s *api.Server) api.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) error {
+		id, err := pathID(r)
+		if err != nil {
+			return err
+		}
+		if err := e.st.DeleteAlertRule(r.Context(), id); errors.Is(err, store.ErrNotFound) {
+			return notFound("rule")
+		} else if err != nil {
+			return err
+		}
+		s.Audit(r, "rule.delete", strconv.FormatInt(id, 10), nil)
+		w.WriteHeader(http.StatusNoContent)
+		return nil
+	}
+}

@@ -767,6 +767,133 @@ paths:
             text/event-stream: {}
         default: { $ref: "#/components/responses/Error" }
 
+  /api/v1/alerts:
+    get:
+      tags: [alerts]
+      operationId: listAlerts
+      summary: List alerts, newest first
+      x-min-role: viewer
+      parameters:
+        - name: state
+          in: query
+          schema: { type: string, enum: [firing, resolved, all], default: all }
+        - name: device
+          in: query
+          description: Only alerts of this device id.
+          schema: { type: integer, format: int64, minimum: 1 }
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: One page of alerts.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AlertList' }
+        default:
+          description: Error.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /api/v1/alerts/{id}/ack:
+    post:
+      tags: [alerts]
+      operationId: ackAlert
+      summary: Acknowledge an alert (stops repeat notifications)
+      description: 'No request body. Cookie-session clients must still send Content-Type: application/json (CSRF rule).'
+      x-min-role: operator
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }
+      responses:
+        '200':
+          description: The acknowledged alert.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Alert' }
+        default:
+          description: Error.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /api/v1/rules:
+    get:
+      tags: [rules]
+      operationId: listRules
+      summary: List all alert rules
+      x-min-role: viewer
+      responses:
+        '200':
+          description: Every rule, enabled or not. Not paginated; next_cursor is always null.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RuleList' }
+        default:
+          description: Error.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+    post:
+      tags: [rules]
+      operationId: createRule
+      summary: Create an alert rule
+      description: Several rules may share a scope, kind and metric (for example a warning and a critical threshold); each is evaluated on its own.
+      x-min-role: operator
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RuleInput' }
+      responses:
+        '201':
+          description: The created rule.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Rule' }
+        default:
+          description: Error (400 bad_request).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /api/v1/rules/{id}:
+    put:
+      tags: [rules]
+      operationId: updateRule
+      summary: Replace an alert rule
+      x-min-role: operator
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RuleInput' }
+      responses:
+        '200':
+          description: The updated rule.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Rule' }
+        default:
+          description: Error.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+    delete:
+      tags: [rules]
+      operationId: deleteRule
+      summary: Delete an alert rule
+      description: 'No request body. Cookie-session clients must still send Content-Type: application/json (CSRF rule).'
+      x-min-role: operator
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }
+      responses:
+        '204':
+          description: Deleted. Alerts of this rule that are still firing are resolved without a notification.
+        default:
+          description: Error.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
 components:
   securitySchemes:
     cookieAuth:
@@ -1420,3 +1547,85 @@ components:
         ok: { type: boolean }
         latency_ms: { type: integer }
         checked_at: { type: integer, format: int64 }
+
+    Alert:
+      type: object
+      description: An alert. Also the payload of the SSE events alert.fired and alert.resolved. Times are Unix milliseconds.
+      required: [id, rule_id, device_id, device_name, key, kind, severity, title, detail, value, fired_at, resolved_at, last_notified_at, acked_by, acked_at]
+      properties:
+        id: { type: integer, format: int64 }
+        rule_id: { type: integer, format: int64, nullable: true, description: Null for probe alerts. }
+        device_id: { type: integer, format: int64 }
+        device_name: { type: string, description: Empty if the device no longer exists. }
+        key: { type: string, description: 'Dedup key: rule:<rule_id>:dev:<device_id>:<label>, offline:dev:<device_id> or probe:<probe_id>.' }
+        kind: { type: string, enum: [offline, metric, probe] }
+        severity: { type: string, enum: [info, warning, critical] }
+        title: { type: string }
+        detail: { type: string }
+        value: { type: number, format: double, nullable: true, description: The metric value that triggered the alert; null for offline and probe alerts. }
+        fired_at: { type: integer, format: int64 }
+        resolved_at: { type: integer, format: int64, nullable: true, description: Null while the alert is firing. }
+        last_notified_at: { type: integer, format: int64, description: 0 if no notification has been sent (for example while silenced). }
+        acked_by: { type: string, description: Username; empty if not acknowledged. }
+        acked_at: { type: integer, format: int64, nullable: true }
+    AlertList:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Alert' }
+        next_cursor: { type: string, nullable: true, description: Pass as cursor to get the next page; null when there is none. }
+    Rule:
+      type: object
+      required: [id, name, scope_type, scope_value, kind, metric, label, op, threshold, recover_threshold, duration_sec, severity, repeat_sec, channel_ids, enabled, created_at]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        scope_type: { type: string, enum: [global, group, device] }
+        scope_value: { type: string, description: 'Empty for global, the group name for group, the device id in decimal for device.' }
+        kind: { type: string, enum: [offline, metric, probe] }
+        metric: { type: string, description: Metric name; empty unless kind is metric. }
+        label: { type: string, description: '"*" evaluates every label separately; an empty string is the unlabelled series.' }
+        op: { type: string, enum: ['>', '<'] }
+        threshold: { type: number, format: double, description: 'metric: the value threshold; offline: seconds without a report; probe: consecutive failures.' }
+        recover_threshold: { type: number, format: double, nullable: true, description: Null means the same as threshold. }
+        duration_sec: { type: integer, description: How long the condition must hold before the alert fires. }
+        severity: { type: string, enum: [info, warning, critical], description: Ignored for probe rules (the probe's own severity is used). }
+        repeat_sec: { type: integer, description: Repeat interval while firing; 0 never repeats. }
+        channel_ids:
+          type: array
+          items: { type: integer, format: int64 }
+          description: Empty means every enabled channel.
+        enabled: { type: boolean }
+        created_at: { type: integer, format: int64 }
+    RuleInput:
+      type: object
+      required: [name, scope_type, kind, threshold]
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100 }
+        scope_type: { type: string, enum: [global, group, device] }
+        scope_value: { type: string, default: '' }
+        kind: { type: string, enum: [offline, metric, probe] }
+        metric: { type: string, default: '' }
+        label: { type: string, default: '', maxLength: 128 }
+        op: { type: string, enum: ['>', '<'], default: '>' }
+        threshold: { type: number, format: double }
+        recover_threshold: { type: number, format: double, nullable: true }
+        duration_sec: { type: integer, minimum: 0, maximum: 86400, default: 0 }
+        severity: { type: string, enum: [info, warning, critical], default: warning }
+        repeat_sec: { type: integer, minimum: 0, maximum: 604800, default: 1800 }
+        channel_ids:
+          type: array
+          items: { type: integer, format: int64 }
+          default: []
+        enabled: { type: boolean, default: true }
+    RuleList:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Rule' }
+        next_cursor: { type: string, nullable: true, description: Always null; the list is not paginated. }
