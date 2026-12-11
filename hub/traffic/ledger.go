@@ -262,6 +262,26 @@ func recordTx(ctx context.Context, tx *sql.Tx, deviceID int64, r pendingReport) 
 		// counters are unrelated to the new interface.
 		return nil
 	}
+	if r.tsMS < p.AnchorAt {
+		// The report predates the plan's current start: it was queued
+		// before a Reset, or before the plan was deleted and created again.
+		// Its growth belongs to no cycle of this plan. It only moves the
+		// baseline of an existing cycle, so that the next report counts
+		// from here, and it starts no cycle of its own.
+		u, err := store.LatestTrafficUsageTx(ctx, tx, deviceID)
+		if err != nil || u == nil {
+			return err
+		}
+		if r.rx != nil {
+			v := *r.rx
+			u.LastRXTotal = &v
+		}
+		if r.tx != nil {
+			v := *r.tx
+			u.LastTXTotal = &v
+		}
+		return store.SaveTrafficUsageTx(ctx, tx, u)
+	}
 	u, err := currentUsageTx(ctx, tx, p, r.tsMS)
 	if err != nil {
 		return err

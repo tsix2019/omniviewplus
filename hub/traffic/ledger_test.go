@@ -595,3 +595,94 @@ func TestApplyCounterSaturates(t *testing.T) {
 		t.Fatalf("acc = %d, last = %v; want %d, %v", acc, *last, int64(maxCycleBytes), big)
 	}
 }
+
+// A report queued before a Reset and recorded after it carries bytes from
+// before the reset. They must not appear in the new cycle, and its counter
+// values become the baseline, so the next report counts only what follows.
+func TestReportQueuedBeforeResetIsNotCountedInTheNewCycle(t *testing.T) {
+	for _, kind := range []string{"manual", "days"} {
+		t.Run(kind, func(t *testing.T) {
+			ctx := context.Background()
+			e := newLedgerEnv(t)
+			e.setPlan(t, store.TrafficPlan{CycleKind: kind, AnchorAt: t0.UnixMilli()})
+			e.observe(t, e.dev, t0.UnixMilli()+1000, counters("", 1000, 1000))
+
+			queuedAt := t0.UnixMilli() + 2000
+			e.l.Observe(e.dev, queuedAt, counters("", 1600, 1300))
+			e.clk.Advance(time.Hour)
+			now := e.clk.Now().UnixMilli()
+			if err := e.l.Reset(ctx, e.dev); err != nil {
+				t.Fatal(err)
+			}
+			if err := e.l.flush(ctx); err != nil {
+				t.Fatal(err)
+			}
+			rows := e.rows(t)
+			if len(rows) != 2 || rows[0].CycleStart != now {
+				t.Fatalf("rows after reset = %+v", rows)
+			}
+			cur := rows[0]
+			if cur.RX != 0 || cur.TX != 0 || cur.LastRXTotal == nil || *cur.LastRXTotal != 1600 ||
+				cur.LastTXTotal == nil || *cur.LastTXTotal != 1300 {
+				t.Fatalf("new cycle after the queued report = %+v (last %v/%v); want 0/0 with baseline 1600/1300",
+					cur, cur.LastRXTotal, cur.LastTXTotal)
+			}
+			if s := e.status(t); s.Used != 0 {
+				t.Fatalf("used after reset = %d, want 0", s.Used)
+			}
+
+			e.observe(t, e.dev, now+1000, counters("", 1800, 1400))
+			if rows = e.rows(t); rows[0].RX != 200 || rows[0].TX != 100 {
+				t.Fatalf("first report after the reset counted %d/%d, want 200/100", rows[0].RX, rows[0].TX)
+			}
+		})
+	}
+}
+
+// A report queued before DeletePlan and recorded after it leaves nothing
+// behind: no usage row, and no baseline for a plan created afterwards.
+func TestReportQueuedBeforeDeletePlanLeavesNothing(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("recorded after the delete", func(t *testing.T) {
+		e := newLedgerEnv(t)
+		e.setPlan(t, store.TrafficPlan{CycleKind: "manual", AnchorAt: t0.UnixMilli()})
+		e.observe(t, e.dev, t0.UnixMilli()+1000, counters("", 1000, 1000))
+		e.l.Observe(e.dev, t0.UnixMilli()+2000, counters("", 1500, 1500))
+		if _, err := e.l.DeletePlan(ctx, e.dev); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.l.flush(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if rows := e.rows(t); len(rows) != 0 {
+			t.Fatalf("rows after delete = %+v, want none", rows)
+		}
+	})
+
+	t.Run("recorded after the plan was created again", func(t *testing.T) {
+		e := newLedgerEnv(t)
+		e.setPlan(t, store.TrafficPlan{CycleKind: "manual", AnchorAt: t0.UnixMilli()})
+		e.observe(t, e.dev, t0.UnixMilli()+1000, counters("", 1000, 1000))
+		e.l.Observe(e.dev, t0.UnixMilli()+2000, counters("", 1500, 1500))
+		if _, err := e.l.DeletePlan(ctx, e.dev); err != nil {
+			t.Fatal(err)
+		}
+		e.clk.Advance(time.Minute)
+		now := e.clk.Now().UnixMilli()
+		e.setPlan(t, store.TrafficPlan{CycleKind: "manual", AnchorAt: now})
+		if err := e.l.flush(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if rows := e.rows(t); len(rows) != 0 {
+			t.Fatalf("rows of the new plan after the stale report = %+v, want none", rows)
+		}
+
+		// The first report of the new plan only sets the baseline.
+		e.observe(t, e.dev, now+1000, counters("", 1700, 1600))
+		rows := e.rows(t)
+		if len(rows) != 1 || rows[0].RX != 0 || rows[0].TX != 0 || *rows[0].LastRXTotal != 1700 {
+			t.Fatalf("rows of the new plan = %+v, want one row with only the baseline 1700", rows)
+		}
+	})
+}
