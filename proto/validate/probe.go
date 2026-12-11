@@ -105,6 +105,11 @@ func ProbeSpec(p *ovpv1.ProbeSpec) error {
 		if p.DnsType != "" && !probeDNSTypes[p.DnsType] {
 			return invalid("probe: unknown dns_type %q", p.DnsType)
 		}
+		if p.DnsServer != "" {
+			if _, _, err := DNSServer(p.DnsServer); err != nil {
+				return err
+			}
+		}
 	case "container":
 		// The pattern of the containers collector and the Docker client, so a
 		// probe is never accepted for a name the agent would refuse.
@@ -177,6 +182,39 @@ func probeHostPort(kind, target string) error {
 		return invalid("probe: %s port must be 1-65535", kind)
 	}
 	return nil
+}
+
+// DNSServer splits a dns probe's dns_server ("host", "host:port", an IPv6
+// address, "[v6]" or "[v6]:port") into a host and a port; the port defaults
+// to 53 and must be 1-65535. The agent uses it again before querying.
+func DNSServer(s string) (host, port string, err error) {
+	host, port, err = net.SplitHostPort(s)
+	if err != nil {
+		host, port = strings.TrimSuffix(strings.TrimPrefix(s, "["), "]"), "53"
+	}
+	if host == "" || strings.ContainsAny(host, " /\\[]") ||
+		(strings.Contains(host, ":") && net.ParseIP(host) == nil) {
+		return "", "", invalid("probe: dns_server must be a host, an IP address or host:port")
+	}
+	if !digitsOnly(port) {
+		return "", "", invalid("probe: dns_server port must be 1-65535")
+	}
+	if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+		return "", "", invalid("probe: dns_server port must be 1-65535")
+	}
+	return host, port, nil
+}
+
+func digitsOnly(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, c := range s {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // probeHasPort reports whether s looks like host:port (and is not a bare IPv6 address).

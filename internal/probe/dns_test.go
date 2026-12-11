@@ -168,19 +168,13 @@ func TestDNSProbeEmptyTarget(t *testing.T) {
 	}
 }
 
-func TestDNSServerAddress(t *testing.T) {
-	tests := []struct{ in, host, port string }{
-		{"192.0.2.1", "192.0.2.1", "53"},
-		{"192.0.2.1:5353", "192.0.2.1", "5353"},
-		{"::1", "::1", "53"},
-		{"[::1]", "::1", "53"},
-		{"[::1]:5353", "::1", "5353"},
-		{"ns.test", "ns.test", "53"},
-		{"ns.test:54", "ns.test", "54"},
-	}
-	for _, tt := range tests {
-		if host, port := dnsServerAddress(tt.in); host != tt.host || port != tt.port {
-			t.Errorf("dnsServerAddress(%q) = %q, %q; want %q, %q", tt.in, host, port, tt.host, tt.port)
+// A dns_server port outside 1-65535 is refused at run time too (agents
+// also get specs from older hubs), and nothing is sent.
+func TestDNSProbeRefusesABadServerPort(t *testing.T) {
+	for _, server := range []string{"127.0.0.1:0", "127.0.0.1:65536", "127.0.0.1:x", ":53"} {
+		res := newTestRunner(loopbackOnly).Run(context.Background(), dnsSpec(server, "A", ""))
+		if res.OK || res.Detail != "dns: invalid dns_server" {
+			t.Errorf("dns_server %q: Run() = %+v", server, res)
 		}
 	}
 }

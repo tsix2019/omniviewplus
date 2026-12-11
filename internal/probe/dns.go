@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	ovpv1 "github.com/tsix2019/omniviewplus/proto/ovp/v1"
+	"github.com/tsix2019/omniviewplus/proto/validate"
 )
 
 func init() {
@@ -20,6 +21,11 @@ func init() {
 // (spec 5.1); with it, the server is the connection target: its address is
 // resolved and checked by the guard, and queries go to a checked address
 // only.
+//
+// Even with dns_server, A and AAAA lookups are answered from the hosts file
+// (/etc/hosts, %SystemRoot%\System32\drivers\etc\hosts) first when it
+// lists the name: the Go resolver reads it before asking any server. The
+// other record types always come from the server.
 func (r *Runner) runDNS(ctx context.Context, spec *ovpv1.ProbeSpec) Result {
 	name := strings.TrimSuffix(strings.TrimSpace(spec.GetTarget()), ".")
 	if name == "" {
@@ -33,7 +39,10 @@ func (r *Runner) runDNS(ctx context.Context, spec *ovpv1.ProbeSpec) Result {
 	resolver := net.DefaultResolver
 	var g *guard
 	if server := strings.TrimSpace(spec.GetDnsServer()); server != "" {
-		host, port := dnsServerAddress(server)
+		host, port, err := validate.DNSServer(server)
+		if err != nil {
+			return Result{Detail: "dns: invalid dns_server"}
+		}
 		// Check the server before the first query, so that a refusal gives
 		// the fixed detail and nothing is sent.
 		if _, err := r.pin(ctx, "dns", host); err != nil {
@@ -72,15 +81,6 @@ func (r *Runner) runDNS(ctx context.Context, spec *ovpv1.ProbeSpec) Result {
 		return Result{Detail: fmt.Sprintf("dns: %q not in answer %s", want, strings.Join(answers, ", "))}
 	}
 	return Result{OK: true}
-}
-
-// dnsServerAddress splits dns_server ("host", "host:port", "v6", "[v6]" or
-// "[v6]:port") into a host and a port; the port defaults to 53.
-func dnsServerAddress(server string) (host, port string) {
-	if h, p, err := net.SplitHostPort(server); err == nil {
-		return h, p
-	}
-	return strings.TrimSuffix(strings.TrimPrefix(server, "["), "]"), "53"
 }
 
 // dnsErrorText describes a failed lookup without the resolver address that
