@@ -65,11 +65,179 @@ jobs:
             exit 1
           fi
 
-  # Extension points for plan 7 (update, install and release). Add these as
-  # new jobs below; do not change the two jobs above.
-  #   cross-compile   build every release target with CGO_ENABLED=0
-  #   qemu-smoke      run "ovp-agent diagnose" for mipsle and armv7 under QEMU user mode
-  #   web             type-check, test and build the web panel
-  #   openapi         validate proto/openapi.yaml
-  #   i18n            check that both locale files have the same keys
-  #   goreleaser      GoReleaser snapshot build
+  cross-compile:
+    name: Cross-compile all targets
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Build every release target
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          set -eu
+          build() {
+            echo "::group::$3 $1/$2"
+            GOOS="$1" GOARCH="$2" GOARM=7 GOMIPS=softfloat \
+              go build -tags nowebui -trimpath -ldflags "-s -w" -o /dev/null "$3"
+            echo "::endgroup::"
+          }
+          for t in linux/amd64 linux/arm64 linux/arm linux/386 linux/riscv64 linux/mipsle linux/mips \
+                   windows/amd64 windows/arm64 darwin/amd64 darwin/arm64; do
+            build "${t%/*}" "${t#*/}" ./agent/cmd/ovp-agent
+          done
+          for t in linux/amd64 linux/arm64 linux/arm windows/amd64 darwin/amd64 darwin/arm64; do
+            build "${t%/*}" "${t#*/}" ./hub/cmd/ovp-hub
+          done
+
+  qemu-smoke:
+    name: QEMU smoke test (mipsle, armv7)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Install QEMU user-mode emulators
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-user-static
+      - name: Build the agent for mipsle (softfloat) and armv7
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          set -eu
+          GOOS=linux GOARCH=mipsle GOMIPS=softfloat go build -trimpath -ldflags "-s -w" -o ovp-agent-mipsle ./agent/cmd/ovp-agent
+          GOOS=linux GOARCH=arm GOARM=7 go build -trimpath -ldflags "-s -w" -o ovp-agent-armv7 ./agent/cmd/ovp-agent
+      - name: Run ovp-agent under QEMU
+        run: |
+          set -eu
+          qemu-mipsel-static ./ovp-agent-mipsle version
+          qemu-mipsel-static ./ovp-agent-mipsle diagnose
+          qemu-arm-static ./ovp-agent-armv7 version
+          qemu-arm-static ./ovp-agent-armv7 diagnose
+      - name: Check the mipsle binary size (acceptance criterion 4, about 8 MB)
+        run: |
+          size=$(stat -c %s ovp-agent-mipsle)
+          echo "ovp-agent linux/mipsle: $size bytes"
+          test "$size" -le 8388608
+
+  # Depends on plan 6 (web/ with package.json scripts typecheck, test, build). Fails until it lands.
+  web:
+    name: Web panel (typecheck, test, build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: pnpm --dir web install --frozen-lockfile
+      - run: pnpm --dir web run typecheck
+      # Includes the check that zh-CN.json and en.json have identical keys.
+      - run: pnpm --dir web run test
+      - run: pnpm --dir web run build
+
+  openapi:
+    name: OpenAPI lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go test -count=1 ./proto/openapilint/
+
+  scripts:
+    name: Install scripts (shellcheck, dash, busybox, PowerShell)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install shells and shellcheck
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends shellcheck dash busybox-static
+      - name: shellcheck
+        run: shellcheck -s sh hub/installer/install.sh deploy/install-hub.sh scripts/embed-web.sh
+      - name: Syntax check with dash and busybox ash
+        run: |
+          set -eu
+          for f in hub/installer/install.sh deploy/install-hub.sh; do
+            dash -n "$f"
+            busybox sh -n "$f"
+          done
+      - name: Dry run under busybox ash
+        run: |
+          set -eu
+          busybox sh hub/installer/install.sh --hub https://mon.example.com --enroll-token dummy --dry-run
+          busybox sh deploy/install-hub.sh --dry-run
+      - name: PowerShell syntax check
+        shell: pwsh
+        run: |
+          $errs = $null
+          [System.Management.Automation.Language.Parser]::ParseFile("$PWD/hub/installer/install.ps1", [ref]$null, [ref]$errs) | Out-Null
+          if ($errs.Count -gt 0) {
+            $errs | ForEach-Object { Write-Output $_.Message }
+            exit 1
+          }
+
+  # Depends on plan 7 Tasks 20-22 (internal/e2e, build tag e2e). Fails until they land.
+  e2e:
+    name: End-to-end tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go test -tags e2e -count=1 -timeout 20m ./internal/e2e/
+
+  # Depends on plan 6 (web/, needed by scripts/embed-web.sh) and Task 17 (.goreleaser.yaml). Fails until web/ lands.
+  # Unsigned snapshot (--skip=sign): needs no secrets; signing belongs to the release workflow.
+  snapshot:
+    name: GoReleaser snapshot
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Build and embed the web panel
+        run: sh scripts/embed-web.sh
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - name: Validate .goreleaser.yaml
+        uses: goreleaser/goreleaser-action@v7
+        with:
+          distribution: goreleaser
+          version: "~> v2"
+          args: check
+      - name: Snapshot build (archives and images, nothing is published)
+        uses: goreleaser/goreleaser-action@v7
+        with:
+          distribution: goreleaser
+          version: "~> v2"
+          args: release --snapshot --clean --skip=sign
+      - name: Check the artifacts
+        run: |
+          set -eu
+          test "$(find dist -maxdepth 1 -name 'ovp-agent_*' \( -name '*.tar.gz' -o -name '*.zip' \) | wc -l)" -eq 11
+          test "$(find dist -maxdepth 1 -name 'ovp-hub_*' \( -name '*.tar.gz' -o -name '*.zip' \) | wc -l)" -eq 6
+          test "$(wc -l < dist/SHA256SUMS)" -eq 17
+          for arch in amd64 arm64 armv7 386 riscv64 mipsle mips; do
+            ls dist/ovp-agent_*_linux_"$arch".tar.gz
+          done
+          test "$(tar -tzf dist/ovp-hub_*_linux_amd64.tar.gz | grep -c '^agents/ovp-agent_')" -eq 11
+          tar -tzf dist/ovp-hub_*_linux_amd64.tar.gz | grep -qx 'deploy/ovp-hub.service'
