@@ -138,7 +138,7 @@
     "languageHint": "The language can be changed later on the account page.",
     "adminTitle": "Create the administrator",
     "code": "Setup code",
-    "codeHint": "A one-time code that proves you have access to the hub's host. Find it in the hub's log (the line that mentions the setup code) or in the file setup-code in the hub's data directory. With Docker: docker logs ovp-hub, or docker exec ovp-hub cat /data/setup-code. A new code is made each time the hub restarts.",
+    "codeHint": "A one-time code that proves you have access to the hub's host. Find it in the hub's log, on the line that contains setup_code= (the log is always in English), or in the file setup-code in the hub's data directory. With Docker: docker logs ovp-hub, or docker exec ovp-hub cat /data/setup-code. With the install script: journalctl -u ovp-hub, or sudo cat /var/lib/ovp-hub/setup-code. A new code is made each time the hub restarts.",
     "codeRequired": "Enter the setup code.",
     "username": "Username",
     "usernameInvalid": "Use 1 to 64 letters, digits, dots, dashes or underscores.",

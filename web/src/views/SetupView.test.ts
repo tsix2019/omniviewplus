@@ -60,8 +60,11 @@ describe('SetupView', () => {
     expect(input.attributes('autocomplete')).toBe('off')
     expect(input.attributes('spellcheck')).toBe('false')
     const hint = w.find(`#${input.attributes('aria-describedby')}`)
+    expect(hint.text()).toContain('setup_code=')
     expect(hint.text()).toContain('docker logs ovp-hub')
     expect(hint.text()).toContain('docker exec ovp-hub cat /data/setup-code')
+    expect(hint.text()).toContain('journalctl -u ovp-hub')
+    expect(hint.text()).toContain('sudo cat /var/lib/ovp-hub/setup-code')
   })
 
   it('explains a wrong setup code', async () => {

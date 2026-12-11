@@ -138,7 +138,7 @@
     "languageHint": "语言之后可以在账户页修改。",
     "adminTitle": "创建管理员",
     "code": "安装码",
-    "codeHint": "一次性安装码，用来证明你能访问服务端所在的主机。可以在服务端日志中（提到安装码的那一行）找到，也可以查看服务端数据目录下的 setup-code 文件。Docker 安装：docker logs ovp-hub，或 docker exec ovp-hub cat /data/setup-code。服务端每次重启都会生成新的安装码。",
+    "codeHint": "一次性安装码，用来证明你能访问服务端所在的主机。可以在服务端日志中包含 setup_code= 的那一行找到（日志始终是英文），也可以查看服务端数据目录下的 setup-code 文件。Docker 安装：docker logs ovp-hub，或 docker exec ovp-hub cat /data/setup-code。脚本安装：journalctl -u ovp-hub，或 sudo cat /var/lib/ovp-hub/setup-code。服务端每次重启都会生成新的安装码。",
     "codeRequired": "请输入安装码。",
     "username": "用户名",
     "usernameInvalid": "请使用 1 到 64 个字母、数字、点、短横线或下划线。",
