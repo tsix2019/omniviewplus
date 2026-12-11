@@ -16,11 +16,14 @@ const (
 	EventRepeat   = "repeat"
 	EventTest     = "test"
 	EventSecurity = "security"
+	// EventEscalated is sent once for an alert that keeps firing
+	// unacknowledged longer than its rule's escalate_after_sec.
+	EventEscalated = "escalated"
 )
 
 // Message is one notification, independent of any channel format.
 type Message struct {
-	Event    string // fired | resolved | repeat | test | security
+	Event    string // fired | resolved | repeat | escalated | test | security
 	Severity string
 	Title    string
 	Body     string // plain text, may span lines

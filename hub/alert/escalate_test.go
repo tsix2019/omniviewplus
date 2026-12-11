@@ -1,0 +1,339 @@
+package alert
+
+import (
+	"context"
+	"fmt"
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/tsix2019/omniviewplus/hub/notify"
+	"github.com/tsix2019/omniviewplus/hub/store"
+	"github.com/tsix2019/omniviewplus/internal/clock"
+)
+
+type sentEscalation struct {
+	channels []int64
+	msg      notify.Message
+}
+
+type escFakeSender struct{ sent []sentEscalation }
+
+func (f *escFakeSender) Send(channelIDs []int64, msg notify.Message) {
+	f.sent = append(f.sent, sentEscalation{channelIDs, msg})
+}
+
+type escEnv struct {
+	t      *testing.T
+	st     *store.Store
+	clk    *clock.Fake
+	sender *escFakeSender
+	x      *escalator
+	dev    int64
+	alerts int
+}
+
+func newEscEnv(t *testing.T) *escEnv {
+	t.Helper()
+	st, clk := newP2Store(t)
+	dev, err := st.CreateDevice(context.Background(), "web-1", "edge", "hash-1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p2ExecSQL(t, st, `DELETE FROM alert_rules`) // start without any seeded default rules
+	sender := &escFakeSender{}
+	return &escEnv{t: t, st: st, clk: clk, sender: sender, dev: dev,
+		x: newEscalator(st, sender, clk, "https://mon.example.com/")}
+}
+
+func (e *escEnv) rule(scopeType, scopeValue, kind string, afterSec int, channels string) int64 {
+	e.t.Helper()
+	return p2ExecSQL(e.t, e.st, `INSERT INTO alert_rules
+		(name, scope_type, scope_value, kind, escalate_after_sec, escalate_channel_ids, created_at)
+		VALUES ('r', ?, ?, ?, ?, ?, 1)`, scopeType, scopeValue, kind, afterSec, channels)
+}
+
+// alert inserts a firing alert that fired "now". ruleID 0 means no rule id.
+func (e *escEnv) alert(ruleID int64, kind string) int64 {
+	e.t.Helper()
+	e.alerts++
+	var rid any
+	if ruleID != 0 {
+		rid = ruleID
+	}
+	return p2ExecSQL(e.t, e.st, `INSERT INTO alerts (rule_id, device_id, key, kind, severity, title, detail, fired_at)
+		VALUES (?, ?, ?, ?, 'critical', 'CPU high', 'cpu.usage = 97 (> 90)', ?)`,
+		rid, e.dev, fmt.Sprintf("key-%d", e.alerts), kind, e.clk.Now().UnixMilli())
+}
+
+func (e *escEnv) tick() {
+	e.t.Helper()
+	if err := e.x.tick(context.Background()); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func (e *escEnv) escalatedAt(alertID int64) (int64, bool) {
+	e.t.Helper()
+	var at *int64
+	if err := e.st.Reader().QueryRow(`SELECT escalated_at FROM alerts WHERE id = ?`, alertID).Scan(&at); err != nil {
+		e.t.Fatal(err)
+	}
+	if at == nil {
+		return 0, false
+	}
+	return *at, true
+}
+
+func TestEscalatesOnceAfterDelay(t *testing.T) {
+	e := newEscEnv(t)
+	r := e.rule("global", "", "metric", 600, "[7,8]")
+	a := e.alert(r, "metric")
+	firedAt := e.clk.Now()
+
+	e.clk.Advance(599 * time.Second)
+	e.tick()
+	if len(e.sender.sent) != 0 {
+		t.Fatalf("escalated after 599s: %+v", e.sender.sent)
+	}
+	if _, ok := e.escalatedAt(a); ok {
+		t.Fatal("escalated_at set before the delay elapsed")
+	}
+
+	e.clk.Advance(time.Second)
+	e.tick()
+	if len(e.sender.sent) != 1 {
+		t.Fatalf("%d messages after 600s, want 1", len(e.sender.sent))
+	}
+	got := e.sender.sent[0]
+	want := notify.Message{
+		Event: notify.EventEscalated, Severity: "critical", Title: "CPU high",
+		Body:   "cpu.usage = 97 (> 90)\nFiring for 10m0s and not acknowledged.",
+		Device: "web-1", URL: "https://mon.example.com/alerts", At: firedAt.Add(600 * time.Second),
+	}
+	if !reflect.DeepEqual(got.channels, []int64{7, 8}) || got.msg != want {
+		t.Fatalf("sent %+v to %v\nwant %+v to [7 8]", got.msg, got.channels, want)
+	}
+	if at, ok := e.escalatedAt(a); !ok || at != e.clk.Now().UnixMilli() {
+		t.Fatalf("escalated_at = (%d, %v), want %d", at, ok, e.clk.Now().UnixMilli())
+	}
+
+	// Never a second time.
+	e.clk.Advance(time.Hour)
+	e.tick()
+	if len(e.sender.sent) != 1 {
+		t.Fatalf("escalated again: %d messages", len(e.sender.sent))
+	}
+}
+
+func TestDoesNotEscalate(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup func(e *escEnv)
+	}{
+		{"rule without escalation", func(e *escEnv) {
+			e.alert(e.rule("global", "", "metric", 0, "[7]"), "metric")
+		}},
+		{"acknowledged alert", func(e *escEnv) {
+			a := e.alert(e.rule("global", "", "metric", 60, "[7]"), "metric")
+			p2ExecSQL(e.t, e.st, `UPDATE alerts SET acked_by = 'op', acked_at = 1 WHERE id = ?`, a)
+		}},
+		{"resolved alert", func(e *escEnv) {
+			a := e.alert(e.rule("global", "", "metric", 60, "[7]"), "metric")
+			p2ExecSQL(e.t, e.st, `UPDATE alerts SET resolved_at = 1 WHERE id = ?`, a)
+		}},
+		{"rule disabled after the alert fired", func(e *escEnv) {
+			r := e.rule("global", "", "metric", 60, "[7]")
+			e.alert(r, "metric")
+			p2ExecSQL(e.t, e.st, `UPDATE alert_rules SET enabled = 0 WHERE id = ?`, r)
+		}},
+		{"rule-less alert with no matching rule kind", func(e *escEnv) {
+			e.rule("global", "", "offline", 60, "[7]")
+			e.alert(0, "probe")
+		}},
+		{"rule-less alert: more specific rule without escalation wins", func(e *escEnv) {
+			e.rule("global", "", "probe", 60, "[7]")
+			e.rule("group", "edge", "probe", 0, "[]")
+			e.alert(0, "probe")
+		}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEscEnv(t)
+			c.setup(e)
+			e.clk.Advance(24 * time.Hour)
+			e.tick()
+			if len(e.sender.sent) != 0 {
+				t.Fatalf("unexpected escalation: %+v", e.sender.sent)
+			}
+		})
+	}
+}
+
+func TestEscalatesRuleLessAlertViaMostSpecificRule(t *testing.T) {
+	e := newEscEnv(t)
+	e.rule("global", "", "probe", 3600, "[1]")
+	e.rule("group", "edge", "probe", 60, "[2]")
+	e.rule("group", "edge", "metric", 60, "[3]") // other kind: ignored
+	a := e.alert(0, "probe")
+
+	e.clk.Advance(60 * time.Second)
+	e.tick()
+	if len(e.sender.sent) != 1 || !reflect.DeepEqual(e.sender.sent[0].channels, []int64{2}) {
+		t.Fatalf("sent = %+v, want one message to channel 2", e.sender.sent)
+	}
+	if _, ok := e.escalatedAt(a); !ok {
+		t.Fatal("escalated_at not set")
+	}
+}
+
+func TestEscalationToAllChannelsWhenListEmpty(t *testing.T) {
+	e := newEscEnv(t)
+	e.alert(e.rule("global", "", "metric", 60, "[]"), "metric")
+	e.clk.Advance(time.Minute)
+	e.tick()
+	if len(e.sender.sent) != 1 || len(e.sender.sent[0].channels) != 0 {
+		t.Fatalf("sent = %+v, want one message with an empty channel list", e.sender.sent)
+	}
+}
+
+func TestEscalationWaitsForSilenceToEnd(t *testing.T) {
+	e := newEscEnv(t)
+	a := e.alert(e.rule("global", "", "metric", 60, "[7]"), "metric")
+	silenced := true
+	e.x.silenced = func(_ context.Context, deviceID, probeID int64) bool {
+		if probeID != 0 {
+			t.Errorf("silence looked up for probe %d on a metric alert, want 0", probeID)
+		}
+		return silenced && deviceID == e.dev
+	}
+
+	e.clk.Advance(time.Hour)
+	e.tick()
+	if len(e.sender.sent) != 0 {
+		t.Fatal("escalated while silenced")
+	}
+	if _, ok := e.escalatedAt(a); ok {
+		t.Fatal("alert marked as escalated while silenced")
+	}
+
+	silenced = false
+	e.tick()
+	if len(e.sender.sent) != 1 {
+		t.Fatalf("%d messages after the silence ended, want 1", len(e.sender.sent))
+	}
+}
+
+// Alerts of probes run by the hub itself have device_id NULL (migration 3).
+// They escalate like any other alert: the message names the "hub", the
+// silence check is asked about device 0 (and about the probe for a probe
+// alert), and for rule-less alerts only global rules can match.
+func TestEscalatesAlertWithoutDevice(t *testing.T) {
+	e := newEscEnv(t)
+	e.rule("device", "0", "probe", 60, "[9]") // must not match "no device"
+	e.rule("group", "", "probe", 60, "[8]")   // must not match "no group"
+	e.rule("global", "", "probe", 60, "[2]")  // the only rule that applies
+	byRule := e.rule("global", "", "metric", 60, "[3]")
+	insert := func(key string, ruleID any, kind string) int64 {
+		return p2ExecSQL(t, e.st, `INSERT INTO alerts (rule_id, device_id, key, kind, severity, title, detail, fired_at)
+			VALUES (?, NULL, ?, ?, 'critical', 'Probe down', 'timeout', ?)`, ruleID, key, kind, e.clk.Now().UnixMilli())
+	}
+	ruleLess := insert("probe:41", nil, "probe") // phase-1 dedup key of probe 41
+	withRule := insert("nodev-2", byRule, "metric")
+
+	// The silence check is asked about device 0, with the probe id for the
+	// probe alert and 0 for the metric alert.
+	globalSilence := true
+	var probeIDs []int64
+	e.x.silenced = func(_ context.Context, deviceID, probeID int64) bool {
+		if deviceID != 0 {
+			t.Errorf("silence looked up for device %d, want 0", deviceID)
+		}
+		probeIDs = append(probeIDs, probeID)
+		return globalSilence
+	}
+
+	e.clk.Advance(time.Minute)
+	e.tick()
+	if len(e.sender.sent) != 0 {
+		t.Fatalf("escalated during a global silence: %+v", e.sender.sent)
+	}
+	if !reflect.DeepEqual(probeIDs, []int64{41, 0}) {
+		t.Fatalf("silence looked up for probes %v, want [41 0]", probeIDs)
+	}
+	globalSilence = false
+	e.tick()
+	if len(e.sender.sent) != 2 {
+		t.Fatalf("%d messages, want 2", len(e.sender.sent))
+	}
+	// Like the engine's own messages, they name the device "hub" and link to
+	// the probes page, as there is no device page.
+	const probesURL = "https://mon.example.com/probes"
+	if got := e.sender.sent[0]; !reflect.DeepEqual(got.channels, []int64{2}) || got.msg.Device != "hub" ||
+		got.msg.Event != notify.EventEscalated || got.msg.URL != probesURL {
+		t.Errorf("rule-less alert: sent %+v to %v, want an escalation for the hub to [2]", got.msg, got.channels)
+	}
+	if got := e.sender.sent[1]; !reflect.DeepEqual(got.channels, []int64{3}) || got.msg.Device != "hub" || got.msg.URL != probesURL {
+		t.Errorf("alert with rule: sent %+v to %v, want an escalation for the hub to [3]", got.msg, got.channels)
+	}
+	for _, id := range []int64{ruleLess, withRule} {
+		if _, ok := e.escalatedAt(id); !ok {
+			t.Errorf("alert %d not marked as escalated", id)
+		}
+	}
+}
+
+func TestEscalationMessageWithoutPublicURL(t *testing.T) {
+	e := newEscEnv(t)
+	e.x = newEscalator(e.st, e.sender, e.clk, "")
+	a := e.alert(e.rule("global", "", "metric", 60, "[7]"), "metric")
+	p2ExecSQL(t, e.st, `UPDATE alerts SET detail = '' WHERE id = ?`, a)
+	e.clk.Advance(90 * time.Second)
+	e.tick()
+	if len(e.sender.sent) != 1 {
+		t.Fatalf("%d messages, want 1", len(e.sender.sent))
+	}
+	m := e.sender.sent[0].msg
+	if m.URL != "" || m.Body != "Firing for 1m30s and not acknowledged." {
+		t.Fatalf("message = %+v", m)
+	}
+}
+
+// A rule-less (probe) alert escalates under the rule the engine fired it
+// with: of several probe rules at the most specific level, the one with the
+// lowest threshold, and of equal thresholds the one with the lowest id.
+func TestRuleLessAlertUsesTheEnginesProbeRule(t *testing.T) {
+	cases := []struct {
+		name  string
+		rules []string // inserted in this order: "threshold escalate_after_sec channels"
+		want  []int64  // channels of the single escalation, nil = none
+	}{
+		{"lowest threshold wins over lower id", []string{"3 0 []", "1 600 [9]"}, []int64{9}},
+		{"lowest threshold without escalation", []string{"1 0 []", "3 600 [9]"}, nil},
+		{"equal thresholds: lowest id", []string{"2 600 [4]", "2 600 [5]"}, []int64{4}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEscEnv(t)
+			for _, r := range c.rules {
+				var threshold, after int
+				var channels string
+				if _, err := fmt.Sscan(r, &threshold, &after, &channels); err != nil {
+					t.Fatal(err)
+				}
+				p2ExecSQL(t, e.st, `INSERT INTO alert_rules
+					(name, scope_type, kind, threshold, escalate_after_sec, escalate_channel_ids, created_at)
+					VALUES ('r', 'global', 'probe', ?, ?, ?, 1)`, threshold, after, channels)
+			}
+			e.alert(0, "probe")
+			e.clk.Advance(time.Hour)
+			e.tick()
+			switch {
+			case c.want == nil && len(e.sender.sent) != 0:
+				t.Fatalf("sent %+v, want no escalation", e.sender.sent)
+			case c.want != nil && (len(e.sender.sent) != 1 || !reflect.DeepEqual(e.sender.sent[0].channels, c.want)):
+				t.Fatalf("sent %+v, want one escalation to %v", e.sender.sent, c.want)
+			}
+		})
+	}
+}

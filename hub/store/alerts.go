@@ -23,6 +23,7 @@ type Alert struct {
 	LastNotifiedAt int64  // 0 = no notification was sent yet
 	AckedBy        string
 	AckedAt        *int64
+	EscalatedAt    *int64 // nil until the alert is escalated
 }
 
 // AlertFilter selects alerts for ListAlerts.
@@ -37,13 +38,13 @@ type AlertFilter struct {
 // for alerts of probes run by the hub (migration 3); they read as DeviceID 0
 // (device IDs start at 1) with an empty DeviceName.
 const alertSelect = `SELECT a.id,a.rule_id,COALESCE(a.device_id,0),COALESCE(d.name,''),a."key",a.kind,a.severity,a.title,a.detail,
-	a.value,a.fired_at,a.resolved_at,a.last_notified_at,a.acked_by,a.acked_at
+	a.value,a.fired_at,a.resolved_at,a.last_notified_at,a.acked_by,a.acked_at,a.escalated_at
 	FROM alerts a LEFT JOIN devices d ON d.id = a.device_id`
 
 func scanAlert(sc interface{ Scan(dest ...any) error }) (Alert, error) {
 	var a Alert
 	err := sc.Scan(&a.ID, &a.RuleID, &a.DeviceID, &a.DeviceName, &a.Key, &a.Kind, &a.Severity, &a.Title, &a.Detail,
-		&a.Value, &a.FiredAt, &a.ResolvedAt, &a.LastNotifiedAt, &a.AckedBy, &a.AckedAt)
+		&a.Value, &a.FiredAt, &a.ResolvedAt, &a.LastNotifiedAt, &a.AckedBy, &a.AckedAt, &a.EscalatedAt)
 	return a, err
 }
 

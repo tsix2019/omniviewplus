@@ -15,7 +15,7 @@ func TestAlertRuleCRUD(t *testing.T) {
 
 	r1 := AlertRule{Name: "High CPU usage", ScopeType: "global", Kind: "metric", Metric: "cpu.usage", Label: "", Op: ">",
 		Threshold: 90, RecoverThreshold: &rec, DurationSec: 300, Severity: "warning", RepeatSec: 1800,
-		ChannelIDs: []int64{3, 5}, Enabled: true, CreatedAt: 1000}
+		ChannelIDs: []int64{3, 5}, Enabled: true, CreatedAt: 1000, EscalateAfterSec: 600, EscalateChannelIDs: []int64{5}}
 	id1, err := st.CreateAlertRule(ctx, &r1)
 	if err != nil {
 		t.Fatalf("create: %v", err)

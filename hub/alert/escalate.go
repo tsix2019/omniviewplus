@@ -1,0 +1,157 @@
+package alert
+
+import (
+	"context"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/tsix2019/omniviewplus/hub/notify"
+	"github.com/tsix2019/omniviewplus/hub/store"
+	"github.com/tsix2019/omniviewplus/internal/clock"
+)
+
+// escalationSender is the part of *notify.Dispatcher the escalator uses.
+type escalationSender interface {
+	Send(channelIDs []int64, msg notify.Message)
+}
+
+// escalator sends one "escalated" notification for alerts that keep firing
+// unacknowledged for longer than their rule's escalate_after_sec. It works
+// purely from the database, independent of the engine's in-memory state, so it
+// behaves the same after a restart. The engine runs one pass per evaluation
+// cycle (tick).
+type escalator struct {
+	st        *store.Store
+	n         escalationSender
+	clk       clock.Clock
+	publicURL string
+
+	// silenced reports whether notifications for the alert's device or probe
+	// are currently silenced. nil means "never silenced". The engine answers
+	// with silenced(silences, dev, probeID, now).
+	// deviceID 0 means "alert without a device": device and group silences
+	// cannot apply. probeID is 0 unless the alert is a probe alert.
+	silenced func(ctx context.Context, deviceID, probeID int64) bool
+}
+
+func newEscalator(st *store.Store, n escalationSender, clk clock.Clock, publicURL string) *escalator {
+	return &escalator{st: st, n: n, clk: clk, publicURL: publicURL}
+}
+
+// tick performs one escalation pass.
+func (x *escalator) tick(ctx context.Context) error {
+	cands, err := x.st.ListEscalationCandidates(ctx)
+	if err != nil || len(cands) == 0 {
+		return err
+	}
+	rules, err := x.st.ListEscalationRules(ctx)
+	if err != nil {
+		return err
+	}
+	now := x.clk.Now()
+	for _, c := range cands {
+		r, ok := escalationRuleFor(c, rules)
+		if !ok || r.AfterSec <= 0 {
+			continue
+		}
+		if now.UnixMilli()-c.FiredAt < r.AfterSec*1000 {
+			continue
+		}
+		// DeviceID is 0 for an alert without a device; then only a global
+		// silence or one for the alert's probe can be in effect.
+		if x.silenced != nil && x.silenced(ctx, c.DeviceID, candidateProbeID(c)) {
+			continue // not marked: escalates once the silence ends, if still firing
+		}
+		// Database first: only a row we actually updated is notified, so an alert
+		// is escalated at most once even across restarts.
+		marked, err := x.st.MarkAlertEscalated(ctx, c.AlertID, now.UnixMilli())
+		if err != nil {
+			return err
+		}
+		if marked {
+			x.n.Send(r.ChannelIDs, x.message(c, now))
+		}
+	}
+	return nil
+}
+
+// escalationRuleFor finds the rule that governs an alert. An alert with a
+// rule id uses that rule (none if it was disabled or deleted). Only probe
+// alerts are fired without a rule id; for them it picks the rule the engine
+// fired them with: among the enabled rules of the same kind (and an empty
+// metric) at the most specific level, the one with the lowest threshold, and
+// of equal thresholds the lowest id (see stricter in eval.go). For an alert
+// without a device (DeviceID 0, empty group) only global rules can match,
+// as in the engine.
+func escalationRuleFor(c store.EscalationCandidate, rules []store.EscalationRule) (store.EscalationRule, bool) {
+	if c.RuleID != 0 {
+		for _, r := range rules {
+			if r.ID == c.RuleID {
+				return r, true
+			}
+		}
+		return store.EscalationRule{}, false
+	}
+	var sameKind []store.EscalationRule
+	for _, r := range rules {
+		if r.Kind == c.Kind && r.Metric == "" {
+			sameKind = append(sameKind, r)
+		}
+	}
+	picked := pickMostSpecific(sameKind, func(r store.EscalationRule) (string, string) {
+		return r.ScopeType, r.ScopeValue
+	}, c.DeviceID, c.DeviceGroup)
+	if len(picked) == 0 {
+		return store.EscalationRule{}, false
+	}
+	best := picked[0] // rules are ordered by id
+	for _, r := range picked[1:] {
+		if r.Threshold < best.Threshold {
+			best = r
+		}
+	}
+	return best, true
+}
+
+// candidateProbeID returns the probe a probe alert belongs to, or 0 for any
+// other alert. Probe alerts carry the dedup key "probe:<probe id>" (phase 1);
+// a suffix after the id, if a later plan adds one, is ignored.
+func candidateProbeID(c store.EscalationCandidate) int64 {
+	rest, ok := strings.CutPrefix(c.Key, "probe:")
+	if c.Kind != "probe" || !ok {
+		return 0
+	}
+	if i := strings.IndexByte(rest, ':'); i >= 0 {
+		rest = rest[:i]
+	}
+	id, err := strconv.ParseInt(rest, 10, 64)
+	if err != nil || id < 0 {
+		return 0
+	}
+	return id
+}
+
+// message builds the escalation notification. An alert without a device (a
+// probe the hub runs itself) names the "hub" and links to the probes page,
+// like the engine's own messages for it.
+func (x *escalator) message(c store.EscalationCandidate, now time.Time) notify.Message {
+	firing := time.Duration(now.UnixMilli()-c.FiredAt) * time.Millisecond
+	body := fmt.Sprintf("Firing for %s and not acknowledged.", firing.Round(time.Second))
+	if c.Detail != "" {
+		body = c.Detail + "\n" + body
+	}
+	device, page := c.DeviceName, "/alerts"
+	if c.DeviceID == 0 {
+		device, page = hubDeviceName, "/probes"
+	}
+	link := ""
+	if x.publicURL != "" {
+		link = strings.TrimRight(x.publicURL, "/") + page
+	}
+	return notify.Message{
+		Event: notify.EventEscalated, Severity: c.Severity, Title: c.Title,
+		Body: body, Device: device, URL: link, At: now,
+	}
+}
