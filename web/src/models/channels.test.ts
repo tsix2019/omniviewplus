@@ -46,4 +46,11 @@ describe('channel forms', () => {
     expect(validateChannelForm('gotify', 'g', { ...form, priority: '11' }).priority).toEqual({ key: 'validation.intRange', params: { min: 0, max: 10 } })
     expect(validateChannelForm('serverchan', 's', emptyChannelForm('serverchan')).sendkey).toEqual({ key: 'validation.required' })
   })
+
+  it('limits the pushplus topic to 64 characters, counted like the server', () => {
+    const form = { token: 't', topic: '群'.repeat(64) }
+    expect(validateChannelForm('pushplus', 'p', form)).toEqual({})
+    expect(validateChannelForm('pushplus', 'p', { ...form, topic: '😀'.repeat(64) })).toEqual({})
+    expect(validateChannelForm('pushplus', 'p', { ...form, topic: 'a'.repeat(65) }).topic).toEqual({ key: 'validation.maxLength', params: { max: 64 } })
+  })
 })

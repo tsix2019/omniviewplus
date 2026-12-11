@@ -32,6 +32,9 @@ export interface FieldSpec<C> {
   // Bounds of a number field; 1-65535 (a port) when omitted.
   min?: number
   max?: number
+  // Most characters (code points, as the hub counts them) of a text or
+  // secret field; 1024 when omitted.
+  maxChars?: number
 }
 
 // Field names and required flags follow the ChannelConfig* schemas of plan 5.
@@ -82,7 +85,7 @@ export const CHANNEL_FIELDS: { [T in ChannelType]: ReadonlyArray<FieldSpec<Confi
   serverchan: [{ key: 'sendkey', kind: 'secret', required: true, placeholder: 'SCT… / sctp…t…' }],
   pushplus: [
     { key: 'token', kind: 'secret', required: true },
-    { key: 'topic', kind: 'text', required: false },
+    { key: 'topic', kind: 'text', required: false, maxChars: 64 },
   ],
 }
 
@@ -146,6 +149,7 @@ function fieldError(f: FieldSpec<Record<string, unknown>>, value: string): Field
     case 'list':
       return listItems(v).every((s) => /^[^@\s]+@[^@\s]+$/.test(s)) ? null : { key: 'validation.email' }
     default:
+      if (f.maxChars !== undefined) return [...v].length > f.maxChars ? { key: 'validation.maxLength', params: { max: f.maxChars } } : null
       return maxLength(v, 1024)
   }
 }
