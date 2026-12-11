@@ -345,7 +345,8 @@ func TestRuleLessAlertUsesTheEnginesProbeRule(t *testing.T) {
 // evaluation: device and group silences cover the device's alerts, a probe
 // silence covers that probe only, and a device-less alert (a probe the hub
 // runs itself) is covered only by a global silence or one for its probe.
-// Once the silence ends, the alert escalates.
+// Recurring silences hold escalation inside their window only. Once a
+// silence ends, the alert escalates.
 func TestEngineEscalationHonoursSilences(t *testing.T) {
 	ctx := context.Background()
 	e := newEngEnv(t)
@@ -410,6 +411,57 @@ func TestEngineEscalationHonoursSilences(t *testing.T) {
 	}
 	if got := titles(); !reflect.DeepEqual(got, []string{"m-quiet", "m-grouped", "probe:7", "probe:41"}) {
 		t.Fatalf("escalated after the silences: %v, want [m-quiet m-grouped probe:7 probe:41]", got)
+	}
+
+	// A global silence covers device alerts and the hub's own probes alike.
+	insert(loud, "m-global", "metric", metric)
+	insert(nil, "probe:43", "probe", nil)
+	at := e.clk.Now().UnixMilli()
+	if _, err := e.st.CreateSilence(ctx, &store.Silence{ScopeType: "global", StartsAt: at, EndsAt: at + 10*60_000,
+		CreatedBy: "op", CreatedAt: at}); err != nil {
+		t.Fatal(err)
+	}
+	e.clk.Advance(2 * time.Minute)
+	if err := e.eng.esc.tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := titles(); len(got) != 0 {
+		t.Fatalf("escalated during a global silence: %v", got)
+	}
+	e.clk.Advance(10 * time.Minute)
+	if err := e.eng.esc.tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := titles(); !reflect.DeepEqual(got, []string{"m-global", "probe:43"}) {
+		t.Fatalf("escalated after the global silence: %v, want [m-global probe:43]", got)
+	}
+
+	// Recurring (daily) silences, for a device and for a hub probe, hold
+	// escalation inside their window only.
+	insert(loud, "m-recur", "metric", metric)
+	insert(nil, "probe:44", "probe", nil)
+	local := e.clk.Now().UTC()
+	at = e.clk.Now().UnixMilli()
+	for _, s := range [][2]string{{"device", fmt.Sprint(loud)}, {"probe", "44"}} {
+		if _, err := e.st.CreateSilence(ctx, &store.Silence{ScopeType: s[0], ScopeValue: s[1], StartsAt: at,
+			CreatedBy: "op", CreatedAt: at, Recur: "daily", StartMinute: local.Hour()*60 + local.Minute(), DurationMin: 30,
+			TZ: "UTC"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.clk.Advance(2 * time.Minute)
+	if err := e.eng.esc.tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := titles(); len(got) != 0 {
+		t.Fatalf("escalated inside a recurring silence window: %v", got)
+	}
+	e.clk.Advance(30 * time.Minute) // past today's window
+	if err := e.eng.esc.tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := titles(); !reflect.DeepEqual(got, []string{"m-recur", "probe:44"}) {
+		t.Fatalf("escalated after the recurring window: %v, want [m-recur probe:44]", got)
 	}
 }
 
