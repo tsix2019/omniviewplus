@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/tsix2019/omniviewplus/hub/auth"
@@ -250,6 +251,41 @@ func TestDashboardLimitPerOwner(t *testing.T) {
 	}
 	// The limit is per owner.
 	create(t, env, other, "mine", false)
+}
+
+// TestDashboardLimitUnderConcurrentCreates fires concurrent creates by one
+// owner: no interleaving may push the owner past MaxPerOwner.
+func TestDashboardLimitUnderConcurrentCreates(t *testing.T) {
+	env := setup(t)
+	for i := 0; i < dashboard.MaxPerOwner-5; i++ {
+		create(t, env, owner, fmt.Sprintf("d%d", i), false)
+	}
+	const tries = 40
+	var wg sync.WaitGroup
+	statuses := make(chan int, tries)
+	for i := range tries {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			statuses <- env.Do(owner, http.MethodPost, "/api/v1/dashboards", input(fmt.Sprintf("c%d", i), false, validLayout)).Status
+		}()
+	}
+	wg.Wait()
+	close(statuses)
+	created := 0
+	for st := range statuses {
+		switch st {
+		case http.StatusCreated:
+			created++
+		case http.StatusConflict:
+		default:
+			t.Errorf("concurrent create = %d, want 201 or 409", st)
+		}
+	}
+	n, err := env.Store.CountDashboardsByOwner(context.Background(), env.UserID(owner))
+	if err != nil || n != dashboard.MaxPerOwner || created != 5 {
+		t.Fatalf("owner has %d dashboards (%v) after %d concurrent creates succeeded; want %d and 5", n, err, created, dashboard.MaxPerOwner)
+	}
 }
 
 // TestDashboardCleansName covers decision D2 for the dashboard name, which

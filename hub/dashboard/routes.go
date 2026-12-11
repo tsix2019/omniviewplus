@@ -194,14 +194,11 @@ func (h *handler) create(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	ctx := r.Context()
-	n, err := h.st.CountDashboardsByOwner(ctx, p.UserID)
-	if err != nil {
-		return err
-	}
-	if n >= MaxPerOwner {
+	id, err := h.st.CreateDashboardWithin(ctx, &store.Dashboard{Name: name, OwnerID: p.UserID, Shared: shared, Layout: layout},
+		MaxPerOwner, h.clk.Now().UnixMilli())
+	if errors.Is(err, store.ErrDashboardLimit) {
 		return api.Error(http.StatusConflict, "limit_reached", fmt.Sprintf("a user can own at most %d dashboards", MaxPerOwner))
 	}
-	id, err := h.st.CreateDashboard(ctx, &store.Dashboard{Name: name, OwnerID: p.UserID, Shared: shared, Layout: layout}, h.clk.Now().UnixMilli())
 	if err != nil {
 		return err
 	}

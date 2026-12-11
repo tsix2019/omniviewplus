@@ -44,9 +44,31 @@ func scanDashboard(r displayRow) (Dashboard, error) {
 	return d, err
 }
 
+// ErrDashboardLimit is returned by CreateDashboardWithin when the owner
+// already has the maximum number of dashboards.
+var ErrDashboardLimit = errors.New("store: dashboard limit reached")
+
+// CreateDashboard inserts d without a per-owner limit.
 func (s *Store) CreateDashboard(ctx context.Context, d *Dashboard, nowMS int64) (int64, error) {
+	return s.CreateDashboardWithin(ctx, d, 0, nowMS)
+}
+
+// CreateDashboardWithin inserts d unless its owner already has maxPerOwner
+// dashboards (ErrDashboardLimit); maxPerOwner <= 0 means no limit. The
+// count and the insert run in one write transaction, so concurrent creates
+// cannot overshoot the limit.
+func (s *Store) CreateDashboardWithin(ctx context.Context, d *Dashboard, maxPerOwner int, nowMS int64) (int64, error) {
 	var id int64
 	err := s.Write(ctx, func(tx *sql.Tx) error {
+		if maxPerOwner > 0 {
+			var n int
+			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM dashboards WHERE owner_id = ?`, d.OwnerID).Scan(&n); err != nil {
+				return err
+			}
+			if n >= maxPerOwner {
+				return ErrDashboardLimit
+			}
+		}
 		res, err := tx.ExecContext(ctx,
 			`INSERT INTO dashboards(name, owner_id, shared, layout, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`,
 			d.Name, d.OwnerID, flag01(d.Shared), d.Layout, nowMS, nowMS)

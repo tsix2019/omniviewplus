@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 )
 
@@ -122,5 +123,46 @@ func TestDashboardDeletedWithOwner(t *testing.T) {
 	displayExec(t, st, `DELETE FROM users WHERE id = 1`)
 	if _, err := st.GetDashboard(ctx, id); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("err = %v, want ErrNotFound", err)
+	}
+}
+
+// TestCreateDashboardWithinLimit checks that the per-owner limit holds under
+// concurrent creates: the count and the insert share one write transaction.
+func TestCreateDashboardWithinLimit(t *testing.T) {
+	st, _ := openDisplayStore(t)
+	ctx := context.Background()
+	seedDashboardUsers(t, st)
+
+	const limit, tries = 5, 20
+	var wg sync.WaitGroup
+	errs := make(chan error, tries)
+	for range tries {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := st.CreateDashboardWithin(ctx, &Dashboard{Name: "d", OwnerID: 1, Layout: emptyLayout}, limit, 1)
+			errs <- err
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	created, refused := 0, 0
+	for err := range errs {
+		switch {
+		case err == nil:
+			created++
+		case errors.Is(err, ErrDashboardLimit):
+			refused++
+		default:
+			t.Fatalf("create: %v", err)
+		}
+	}
+	n, err := st.CountDashboardsByOwner(ctx, 1)
+	if err != nil || n != limit || created != limit || refused != tries-limit {
+		t.Fatalf("count %d (%v), created %d, refused %d; want %d, %d, %d", n, err, created, refused, limit, limit, tries-limit)
+	}
+	// The limit is per owner.
+	if _, err := st.CreateDashboardWithin(ctx, &Dashboard{Name: "d", OwnerID: 2, Layout: emptyLayout}, limit, 1); err != nil {
+		t.Fatalf("other owner: %v", err)
 	}
 }
