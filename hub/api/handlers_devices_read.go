@@ -55,6 +55,7 @@ type deviceJSON struct {
 	CreatedAt    int64    `json:"created_at"`
 	Online       bool     `json:"online"`
 	Status       string   `json:"status"`
+	Capabilities []string `json:"capabilities"` // v0.2; never null
 }
 
 // deviceStatus derives online and status ("online" | "offline" | "never").
@@ -78,7 +79,7 @@ func (s *Server) toDeviceJSON(d *store.Device) deviceJSON {
 		ID: d.ID, Name: d.Name, Group: d.Group, Note: d.Note, Hostname: d.Hostname, OS: d.OS, Arch: d.Arch,
 		Platform: d.Platform, Kernel: d.Kernel, AgentVersion: d.AgentVersion, InstallType: d.InstallType,
 		Unsupported: uns, LastSeen: d.LastSeen, LastIP: d.LastIP, CreatedAt: d.CreatedAt,
-		Online: online, Status: status,
+		Online: online, Status: status, Capabilities: []string{},
 	}
 }
 
@@ -225,6 +226,10 @@ func (s *Server) handleGetDevice(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	dev, err := s.toDeviceJSONWithCaps(r.Context(), d)
+	if err != nil {
+		return err
+	}
 	latest, err := s.d.Store.LatestByDevice(r.Context(), d.ID)
 	if err != nil {
 		return err
@@ -233,7 +238,7 @@ func (s *Server) handleGetDevice(w http.ResponseWriter, r *http.Request) error {
 	for _, l := range latest {
 		items = append(items, latestJSON{Metric: l.Metric, Label: l.Label, TS: l.TS, Value: l.Value})
 	}
-	WriteJSON(w, http.StatusOK, map[string]any{"device": s.toDeviceJSON(d), "latest": items})
+	WriteJSON(w, http.StatusOK, map[string]any{"device": dev, "latest": items})
 	return nil
 }
 

@@ -190,7 +190,11 @@ func (s *Server) handlePatchDevice(w http.ResponseWriter, r *http.Request) error
 		return err
 	}
 	s.Audit(r, "device.update", deviceTarget(id), changed)
-	WriteJSON(w, http.StatusOK, s.toDeviceJSON(d))
+	dev, err := s.toDeviceJSONWithCaps(r.Context(), d)
+	if err != nil {
+		return err
+	}
+	WriteJSON(w, http.StatusOK, dev)
 	return nil
 }
 

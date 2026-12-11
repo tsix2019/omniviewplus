@@ -130,7 +130,8 @@ func TestGetDeviceAndSeries(t *testing.T) {
 	got := decode[deviceDetailJSON](t, rec)
 	want := deviceJSON{ID: id, Name: "web-1", Group: "prod", Note: "rack 3", Hostname: "h", OS: "linux", Arch: "amd64",
 		Platform: "ubuntu 24.04", Kernel: "6.8.0", AgentVersion: "0.1.0", InstallType: "binary",
-		Unsupported: []string{"diskio.busy"}, LastSeen: now, LastIP: "10.0.0.5", CreatedAt: got.Device.CreatedAt, Status: "offline"}
+		Unsupported: []string{"diskio.busy"}, LastSeen: now, LastIP: "10.0.0.5", CreatedAt: got.Device.CreatedAt, Status: "offline",
+		Capabilities: []string{}}
 	if !reflect.DeepEqual(got.Device, want) || got.Device.CreatedAt == 0 {
 		t.Fatalf("device = %+v\nwant     %+v", got.Device, want)
 	}

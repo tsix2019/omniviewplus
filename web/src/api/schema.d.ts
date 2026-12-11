@@ -618,6 +618,7 @@ export interface paths {
          *     | `overview` | `device.summary` | `StreamDeviceSummary` (at most one per device every 5 s) |
          *     | `device:<id>` | `metrics` | `StreamMetrics` (one per report) |
          *     | `device:<id>` | `probe` | `StreamProbe` |
+         *     | `device:<id>` | `snapshot` | `StreamSnapshot` (a new state snapshot was stored; fetch it from `/api/v1/devices/{id}/snapshots/{kind}`) |
          *     | `alerts` | `alert.fired`, `alert.resolved` | the alert object (defined with the alert routes) |
          *
          *     While a `device:<id>` topic has subscribers the hub keeps that agent reporting every second.
@@ -850,6 +851,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/devices/{id}/snapshots/{kind}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Latest state snapshot of one kind reported by the device's agent
+         * @description Minimum role viewer. Show a tab only when the device's `capabilities` contain `snapshot.<kind>`;
+         *     do not probe with this endpoint.
+         */
+        get: operations["getDeviceSnapshot"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/devices/{id}/containers/{name}/logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Live log stream of one container (server-sent events)
+         * @description Minimum role operator; read-scope API tokens are refused (`403 read_only_token`). Every opened
+         *     stream is written to the audit log (action `container.logs`). The response is a
+         *     `text/event-stream` with two event types: `log` (data: `LogEvent`) and `eof` (data: `LogEof`,
+         *     then the connection is closed). A comment line `: ping` is sent every 20 seconds; the caller's
+         *     credentials are checked again at each one, and the stream ends without `eof` once they are no
+         *     longer valid. A stream is closed by the server after 30 minutes. `EventSource` reconnects
+         *     after the connection closes: close it yourself after `eof`.
+         *
+         *     `eof.error` is empty on a normal end (`follow=false` finished, or the container's log ended);
+         *     otherwise one of `time limit reached`, `agent disconnected`, `agent reconnected`,
+         *     `client too slow`, `too many streams`, `container logs are disabled`, `hub shutting down`,
+         *     or the error text of the container runtime (for example, the container does not exist).
+         */
+        get: operations["streamContainerLogs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -996,6 +1049,8 @@ export interface components {
             created_at: number;
             online: boolean;
             status: components["schemas"]["DeviceStatus"];
+            /** @description Capabilities announced by the agent in its last Hello, e.g. snapshot.containers, logs.container. */
+            capabilities: string[];
         };
         LatestValue: {
             metric: string;
@@ -1673,6 +1728,145 @@ export interface components {
              * @example 0.2.0
              */
             version: string;
+        };
+        /** @description Data of the SSE event "snapshot" on topic device:<id>. Only a notice; fetch the snapshot itself. */
+        StreamSnapshot: {
+            /** @enum {string} */
+            kind: "containers" | "smart" | "pools" | "services";
+            /**
+             * Format: int64
+             * @description When the hub stored the snapshot, Unix milliseconds.
+             */
+            updated_at: number;
+        };
+        SnapshotResponse: {
+            /** @enum {string} */
+            kind: "containers" | "smart" | "pools" | "services";
+            /**
+             * Format: int64
+             * @description When the hub stored this snapshot, Unix milliseconds.
+             */
+            updated_at: number;
+            /** @description The document for this kind, as the agent sent it (text values cleaned of control characters). */
+            data: components["schemas"]["ContainersSnapshot"] | components["schemas"]["SmartSnapshot"] | components["schemas"]["PoolsSnapshot"] | components["schemas"]["ServicesSnapshot"];
+        };
+        ContainersSnapshot: {
+            /** @description Number of containers on the device. */
+            total: number;
+            /** @description True when containers holds only the first 200 by name. */
+            truncated: boolean;
+            containers: components["schemas"]["ContainerInfo"][];
+        };
+        ContainerInfo: {
+            /** @description First 12 characters of the container id. */
+            id: string;
+            /** @description Name without the leading slash. Label of the container.* metrics and the {name} of the log endpoint. */
+            name: string;
+            image: string;
+            /** @description created, running, paused, restarting, removing, exited or dead. */
+            state: string;
+            /** @description Empty (no health check), starting, healthy or unhealthy. */
+            health: string;
+            /**
+             * Format: int64
+             * @description Unix milliseconds.
+             */
+            created_at: number;
+            ports: components["schemas"]["ContainerPort"][];
+            restarts: number;
+        };
+        ContainerPort: {
+            /** @description Host address the port is published on; empty when not published. */
+            ip: string;
+            private: number;
+            /** @description Host port; 0 when not published. */
+            public: number;
+            /** @description tcp, udp or sctp. */
+            proto: string;
+        };
+        SmartSnapshot: {
+            disks: components["schemas"]["SmartDisk"][];
+        };
+        SmartDisk: {
+            /** @description Device name without /dev/. Label of the smart.* metrics. */
+            name: string;
+            model: string;
+            /**
+             * Format: int64
+             * @description Bytes.
+             */
+            capacity: number;
+            /** @description sata, nvme, scsi, or empty when unknown. */
+            interface: string;
+            /** @description 0 for solid-state or unknown. */
+            rpm: number;
+            /** @description False when SMART data could not be read; then passed is false and attributes is empty. */
+            supported: boolean;
+            passed: boolean;
+            attributes: components["schemas"]["SmartAttribute"][];
+        };
+        SmartAttribute: {
+            /** @description ATA attribute id; 0 for NVMe health-log entries. */
+            id: number;
+            name: string;
+            value: number;
+            worst: number;
+            thresh: number;
+            raw: string;
+        };
+        PoolsSnapshot: {
+            pools: components["schemas"]["PoolInfo"][];
+        };
+        PoolInfo: {
+            /** @enum {string} */
+            type: "zfs" | "btrfs" | "md";
+            /** @description Pool name, btrfs mount point, or md device name. The pool.* metric label is "<type>:<name>". */
+            name: string;
+            /** @enum {string} */
+            health: "ok" | "degraded" | "failed";
+            /** @description State text as given by the tool (ONLINE, DEGRADED, active, ...). */
+            state: string;
+            /**
+             * Format: int64
+             * @description Bytes; 0 for md.
+             */
+            used: number;
+            /**
+             * Format: int64
+             * @description Bytes.
+             */
+            total: number;
+            members: components["schemas"]["PoolMember"][];
+        };
+        PoolMember: {
+            name: string;
+            state: string;
+        };
+        ServicesSnapshot: {
+            failed_units: components["schemas"]["FailedUnit"][];
+            /** @description apt, dnf, apk, opkg, or empty when none is supported. */
+            pkg_manager: string;
+            /** @description Number of upgradable packages; -1 when unknown. */
+            pkg_updates: number;
+        };
+        FailedUnit: {
+            unit: string;
+            description: string;
+        };
+        /** @description Data of the "log" event of the container log stream. */
+        LogEvent: {
+            /**
+             * Format: int64
+             * @description When the hub received this piece, Unix milliseconds.
+             */
+            ts: number;
+            /** @description Raw log text. May hold several lines or end in the middle of one; concatenate the events, then split at newlines. */
+            text: string;
+        };
+        /** @description Data of the "eof" event of the container log stream. */
+        LogEof: {
+            /** @description Empty on a normal end, otherwise the reason. */
+            error: string;
         };
     };
     responses: {
@@ -3288,6 +3482,142 @@ export interface operations {
             };
             /** @description `download_failed`: fetching or verifying the agent from GitHub failed */
             502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getDeviceSnapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                /** @description One of containers, smart, pools, services. */
+                kind: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The snapshot. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SnapshotResponse"];
+                };
+            };
+            /** @description `bad_request`: kind is not a snapshot kind. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not authenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `not_found`: no such device. `snapshot_not_found`: the device has not reported this kind. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    streamContainerLogs: {
+        parameters: {
+            query?: {
+                /** @description Number of existing lines to send first, 0 to 1000. Default 100. */
+                tail?: string;
+                /** @description true or 1 (default) keeps streaming new output; false or 0 ends after the existing lines. */
+                follow?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+                /** @description Container name, ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$ */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Event stream. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string;
+                };
+            };
+            /** @description `bad_request`: invalid container name, tail or follow. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not authenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `forbidden`: the role is below operator. `read_only_token`: the API token has the read scope. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `not_found`: no such device. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `capability_missing`: the agent does not offer container logs. `agent_offline`: the agent is not connected. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `too_many_streams`: the agent already serves 4 log streams. */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

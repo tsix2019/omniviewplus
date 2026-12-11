@@ -6,7 +6,7 @@ import LiveCards from './LiveCards.vue'
 
 const device: Device = {
   id: 1, name: 'win', group: '', note: '', hostname: 'win', os: 'windows', arch: 'amd64', platform: 'windows', kernel: '10', agent_version: '0.1.0',
-  install_type: 'binary', unsupported: ['load.1', 'load.5', 'load.15'], last_seen: 1, last_ip: '', created_at: 1, online: true, status: 'online',
+  install_type: 'binary', unsupported: ['load.1', 'load.5', 'load.15'], last_seen: 1, last_ip: '', created_at: 1, online: true, status: 'online', capabilities: [],
 }
 
 describe('LiveCards', () => {

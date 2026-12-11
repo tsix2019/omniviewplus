@@ -18,6 +18,7 @@ import (
 	"github.com/tsix2019/omniviewplus/hub/alert"
 	"github.com/tsix2019/omniviewplus/hub/api"
 	"github.com/tsix2019/omniviewplus/hub/config"
+	"github.com/tsix2019/omniviewplus/hub/deep"
 	"github.com/tsix2019/omniviewplus/hub/ingest"
 	"github.com/tsix2019/omniviewplus/hub/installer"
 	"github.com/tsix2019/omniviewplus/hub/maintenance"
@@ -73,6 +74,8 @@ type app struct {
 	reportSinks []func(deviceID int64, tsMS int64, samples []*ovpv1.Sample)
 	probeSinks  []func(deviceID int64, r *ovpv1.ProbeResult)
 	statusSinks []func(deviceID int64, online bool)
+	// snapshotSinks (v0.2) receive every stored state snapshot.
+	snapshotSinks []func(deviceID int64, kind string, updatedAtMS int64)
 
 	tasks []func(ctx context.Context)
 
@@ -114,6 +117,12 @@ func (a *app) onProbe(deviceID int64, r *ovpv1.ProbeResult) {
 func (a *app) onStatus(deviceID int64, online bool) {
 	for _, fn := range a.statusSinks {
 		fn(deviceID, online)
+	}
+}
+
+func (a *app) onSnapshot(deviceID int64, kind string, updatedAtMS int64) {
+	for _, fn := range a.snapshotSinks {
+		fn(deviceID, kind, updatedAtMS)
 	}
 }
 
@@ -214,6 +223,8 @@ func (a *app) serve(ctx context.Context) (err error) {
 	a.reportSinks = append(a.reportSinks, bridge.OnReport)
 	a.probeSinks = append(a.probeSinks, bridge.OnProbe)
 	a.statusSinks = append(a.statusSinks, bridge.OnStatus)
+	// deep (phase-2 plan 1): publish snapshot updates on the event bus.
+	a.snapshotSinks = append(a.snapshotSinks, deep.SnapshotPublisher(a.bus))
 
 	a.ing = ingest.New(ingest.Options{
 		Store:          st,
@@ -223,6 +234,7 @@ func (a *app) serve(ctx context.Context) (err error) {
 		OnReport:       a.onReport,
 		OnProbe:        a.onProbe,
 		OnStatus:       a.onStatus,
+		OnSnapshot:     a.onSnapshot,
 	})
 	a.mux.HandleFunc("GET /healthz", healthz)
 	a.mux.Handle("GET /ws/agent", a.ing)
@@ -259,6 +271,11 @@ func (a *app) serve(ctx context.Context) (err error) {
 	a.mux.Handle("/", a.api.Handler())
 	// Open event streams would hold srv.Shutdown for the whole grace period.
 	a.onShutdown = append(a.onShutdown, a.api.CloseStreams)
+	// deep (phase-2 plan 1): snapshot and container-log routes. Open log
+	// streams are ended when shutdown begins, like the event streams.
+	deepSvc := deep.New(a.st, a.ing, a.clk)
+	deepSvc.RegisterRoutes(a.api)
+	a.onShutdown = append(a.onShutdown, deepSvc.Shutdown)
 
 	// wire:alert - plan 5 creates notify.NewDispatcher and alert.NewEngine
 	// here, calls RegisterRoutes and a.background(engine.Run).

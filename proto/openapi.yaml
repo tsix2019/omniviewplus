@@ -753,6 +753,7 @@ paths:
         | `overview` | `device.summary` | `StreamDeviceSummary` (at most one per device every 5 s) |
         | `device:<id>` | `metrics` | `StreamMetrics` (one per report) |
         | `device:<id>` | `probe` | `StreamProbe` |
+        | `device:<id>` | `snapshot` | `StreamSnapshot` (a new state snapshot was stored; fetch it from `/api/v1/devices/{id}/snapshots/{kind}`) |
         | `alerts` | `alert.fired`, `alert.resolved` | the alert object (defined with the alert routes) |
 
         While a `device:<id>` topic has subscribers the hub keeps that agent reporting every second.
@@ -1165,6 +1166,125 @@ paths:
                 $ref: "#/components/schemas/Error"
         default: { $ref: "#/components/responses/Error" }
 
+  /api/v1/devices/{id}/snapshots/{kind}:
+    get:
+      operationId: getDeviceSnapshot
+      summary: Latest state snapshot of one kind reported by the device's agent
+      description: |
+        Minimum role viewer. Show a tab only when the device's `capabilities` contain `snapshot.<kind>`;
+        do not probe with this endpoint.
+      tags: [devices]
+      x-min-role: viewer
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: kind
+          in: path
+          required: true
+          schema: { type: string }
+          description: One of containers, smart, pools, services.
+      responses:
+        "200":
+          description: The snapshot.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SnapshotResponse" }
+        "400":
+          description: "`bad_request`: kind is not a snapshot kind."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401":
+          description: Not authenticated.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: "`not_found`: no such device. `snapshot_not_found`: the device has not reported this kind."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/v1/devices/{id}/containers/{name}/logs:
+    get:
+      operationId: streamContainerLogs
+      summary: Live log stream of one container (server-sent events)
+      description: |
+        Minimum role operator; read-scope API tokens are refused (`403 read_only_token`). Every opened
+        stream is written to the audit log (action `container.logs`). The response is a
+        `text/event-stream` with two event types: `log` (data: `LogEvent`) and `eof` (data: `LogEof`,
+        then the connection is closed). A comment line `: ping` is sent every 20 seconds; the caller's
+        credentials are checked again at each one, and the stream ends without `eof` once they are no
+        longer valid. A stream is closed by the server after 30 minutes. `EventSource` reconnects
+        after the connection closes: close it yourself after `eof`.
+
+        `eof.error` is empty on a normal end (`follow=false` finished, or the container's log ended);
+        otherwise one of `time limit reached`, `agent disconnected`, `agent reconnected`,
+        `client too slow`, `too many streams`, `container logs are disabled`, `hub shutting down`,
+        or the error text of the container runtime (for example, the container does not exist).
+      tags: [devices]
+      x-min-role: operator
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: name
+          in: path
+          required: true
+          schema: { type: string }
+          description: Container name, ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$
+        - name: tail
+          in: query
+          required: false
+          schema: { type: string }
+          description: Number of existing lines to send first, 0 to 1000. Default 100.
+        - name: follow
+          in: query
+          required: false
+          schema: { type: string }
+          description: true or 1 (default) keeps streaming new output; false or 0 ends after the existing lines.
+      responses:
+        "200":
+          description: Event stream.
+          content:
+            text/event-stream:
+              schema: { type: string }
+        "400":
+          description: "`bad_request`: invalid container name, tail or follow."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401":
+          description: Not authenticated.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "403":
+          description: "`forbidden`: the role is below operator. `read_only_token`: the API token has the read scope."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: "`not_found`: no such device."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: "`capability_missing`: the agent does not offer container logs. `agent_offline`: the agent is not connected."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429":
+          description: "`too_many_streams`: the agent already serves 4 log streams."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
 components:
   securitySchemes:
     cookieAuth:
@@ -1388,7 +1508,7 @@ components:
     Device:
       type: object
       required: [id, name, group, note, hostname, os, arch, platform, kernel, agent_version, install_type,
-                 unsupported, last_seen, last_ip, created_at, online, status]
+                 unsupported, last_seen, last_ip, created_at, online, status, capabilities]
       properties:
         id: { type: integer, format: int64 }
         name: { type: string }
@@ -1410,6 +1530,10 @@ components:
         created_at: { type: integer, format: int64 }
         online: { type: boolean }
         status: { $ref: "#/components/schemas/DeviceStatus" }
+        capabilities:
+          type: array
+          items: { type: string }
+          description: Capabilities announced by the agent in its last Hello, e.g. snapshot.containers, logs.container.
 
     LatestValue:
       type: object
@@ -2085,3 +2209,208 @@ components:
           type: string
           description: Version the agent was told to install.
           example: "0.2.0"
+    StreamSnapshot:
+      type: object
+      description: Data of the SSE event "snapshot" on topic device:<id>. Only a notice; fetch the snapshot itself.
+      required: [kind, updated_at]
+      properties:
+        kind:
+          type: string
+          enum: [containers, smart, pools, services]
+        updated_at:
+          type: integer
+          format: int64
+          description: When the hub stored the snapshot, Unix milliseconds.
+    SnapshotResponse:
+      type: object
+      required: [kind, updated_at, data]
+      properties:
+        kind:
+          type: string
+          enum: [containers, smart, pools, services]
+        updated_at:
+          type: integer
+          format: int64
+          description: When the hub stored this snapshot, Unix milliseconds.
+        data:
+          description: The document for this kind, as the agent sent it (text values cleaned of control characters).
+          oneOf:
+            - $ref: "#/components/schemas/ContainersSnapshot"
+            - $ref: "#/components/schemas/SmartSnapshot"
+            - $ref: "#/components/schemas/PoolsSnapshot"
+            - $ref: "#/components/schemas/ServicesSnapshot"
+    ContainersSnapshot:
+      type: object
+      required: [total, truncated, containers]
+      properties:
+        total:
+          type: integer
+          description: Number of containers on the device.
+        truncated:
+          type: boolean
+          description: True when containers holds only the first 200 by name.
+        containers:
+          type: array
+          items: { $ref: "#/components/schemas/ContainerInfo" }
+    ContainerInfo:
+      type: object
+      required: [id, name, image, state, health, created_at, ports, restarts]
+      properties:
+        id:
+          type: string
+          description: First 12 characters of the container id.
+        name:
+          type: string
+          description: Name without the leading slash. Label of the container.* metrics and the {name} of the log endpoint.
+        image: { type: string }
+        state:
+          type: string
+          description: created, running, paused, restarting, removing, exited or dead.
+        health:
+          type: string
+          description: Empty (no health check), starting, healthy or unhealthy.
+        created_at:
+          type: integer
+          format: int64
+          description: Unix milliseconds.
+        ports:
+          type: array
+          items: { $ref: "#/components/schemas/ContainerPort" }
+        restarts: { type: integer }
+    ContainerPort:
+      type: object
+      required: [ip, private, public, proto]
+      properties:
+        ip:
+          type: string
+          description: Host address the port is published on; empty when not published.
+        private: { type: integer }
+        public:
+          type: integer
+          description: Host port; 0 when not published.
+        proto:
+          type: string
+          description: tcp, udp or sctp.
+    SmartSnapshot:
+      type: object
+      required: [disks]
+      properties:
+        disks:
+          type: array
+          items: { $ref: "#/components/schemas/SmartDisk" }
+    SmartDisk:
+      type: object
+      required: [name, model, capacity, interface, rpm, supported, passed, attributes]
+      properties:
+        name:
+          type: string
+          description: Device name without /dev/. Label of the smart.* metrics.
+        model: { type: string }
+        capacity:
+          type: integer
+          format: int64
+          description: Bytes.
+        interface:
+          type: string
+          description: sata, nvme, scsi, or empty when unknown.
+        rpm:
+          type: integer
+          description: 0 for solid-state or unknown.
+        supported:
+          type: boolean
+          description: False when SMART data could not be read; then passed is false and attributes is empty.
+        passed: { type: boolean }
+        attributes:
+          type: array
+          items: { $ref: "#/components/schemas/SmartAttribute" }
+    SmartAttribute:
+      type: object
+      required: [id, name, value, worst, thresh, raw]
+      properties:
+        id:
+          type: integer
+          description: ATA attribute id; 0 for NVMe health-log entries.
+        name: { type: string }
+        value: { type: integer }
+        worst: { type: integer }
+        thresh: { type: integer }
+        raw: { type: string }
+    PoolsSnapshot:
+      type: object
+      required: [pools]
+      properties:
+        pools:
+          type: array
+          items: { $ref: "#/components/schemas/PoolInfo" }
+    PoolInfo:
+      type: object
+      required: [type, name, health, state, used, total, members]
+      properties:
+        type:
+          type: string
+          enum: [zfs, btrfs, md]
+        name:
+          type: string
+          description: Pool name, btrfs mount point, or md device name. The pool.* metric label is "<type>:<name>".
+        health:
+          type: string
+          enum: [ok, degraded, failed]
+        state:
+          type: string
+          description: State text as given by the tool (ONLINE, DEGRADED, active, ...).
+        used:
+          type: integer
+          format: int64
+          description: Bytes; 0 for md.
+        total:
+          type: integer
+          format: int64
+          description: Bytes.
+        members:
+          type: array
+          items: { $ref: "#/components/schemas/PoolMember" }
+    PoolMember:
+      type: object
+      required: [name, state]
+      properties:
+        name: { type: string }
+        state: { type: string }
+    ServicesSnapshot:
+      type: object
+      required: [failed_units, pkg_manager, pkg_updates]
+      properties:
+        failed_units:
+          type: array
+          items: { $ref: "#/components/schemas/FailedUnit" }
+        pkg_manager:
+          type: string
+          description: apt, dnf, apk, opkg, or empty when none is supported.
+        pkg_updates:
+          type: integer
+          description: Number of upgradable packages; -1 when unknown.
+    FailedUnit:
+      type: object
+      required: [unit, description]
+      properties:
+        unit: { type: string }
+        description: { type: string }
+    LogEvent:
+      type: object
+      description: Data of the "log" event of the container log stream.
+      required: [ts, text]
+      properties:
+        ts:
+          type: integer
+          format: int64
+          description: When the hub received this piece, Unix milliseconds.
+        text:
+          type: string
+          description: Raw log text. May hold several lines or end in the middle of one; concatenate the events, then split at newlines.
+    LogEof:
+      type: object
+      description: Data of the "eof" event of the container log stream.
+      required: [error]
+      properties:
+        error:
+          type: string
+          description: Empty on a normal end, otherwise the reason.

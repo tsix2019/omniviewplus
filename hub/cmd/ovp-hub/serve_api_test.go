@@ -162,6 +162,33 @@ func TestServeMountsAPIStreamAndPanel(t *testing.T) {
 	}
 }
 
+// The v0.2 snapshot and container-log routes of hub/deep are registered on
+// the API server: they answer with their own validation errors, not with the
+// JSON 404 of an unknown API path.
+func TestServeMountsDeepRoutes(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "data")
+	s := startServe(t, dir)
+	base := "http://" + s.addr
+	jar, _ := cookiejar.New(nil)
+	c := &http.Client{Jar: jar}
+	resp, err := c.Post(base+"/api/v1/setup", "application/json", strings.NewReader(setupJSON(t, dir)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 201 {
+		t.Fatalf("POST /api/v1/setup = %d", resp.StatusCode)
+	}
+	for _, path := range []string{"/api/v1/devices/1/snapshots/bogus", "/api/v1/devices/1/containers/-bad/logs"} {
+		if code, _, body := httpGet(t, c, base+path); code != 400 || !strings.Contains(body, `"bad_request"`) {
+			t.Errorf("GET %s = %d %q; want 400 bad_request", path, code, body)
+		}
+	}
+	if code := s.stop(t); code != 0 {
+		t.Fatalf("serve exited with code %d:\n%s", code, s.logs.String())
+	}
+}
+
 // An event stream left open does not hold up a graceful shutdown: the hub
 // ends it when shutdown begins instead of waiting out shutdownGrace.
 func TestServeShutdownEndsEventStreams(t *testing.T) {

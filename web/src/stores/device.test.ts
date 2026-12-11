@@ -15,7 +15,7 @@ const NOW = 1_790_000_000_000
 const detail: DeviceDetail = {
   device: {
     id: 4, name: 'nas', group: '', note: '', hostname: 'nas', os: 'linux', arch: 'amd64', platform: 'debian', kernel: '6.1', agent_version: '0.1.0',
-    install_type: 'binary', unsupported: [], last_seen: NOW - 1000, last_ip: '10.0.0.2', created_at: 1, online: true, status: 'online',
+    install_type: 'binary', unsupported: [], last_seen: NOW - 1000, last_ip: '10.0.0.2', created_at: 1, online: true, status: 'online', capabilities: [],
   },
   latest: [{ metric: 'cpu.usage', label: '', ts: NOW - 1000, value: 3 }],
 }
