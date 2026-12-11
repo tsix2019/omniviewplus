@@ -45,4 +45,17 @@ describe('App shell', () => {
     expect(toasts.map((t) => `${t.kind}: ${t.message}`)).toEqual(['error: The hub cannot be reached. Check your connection.'])
     w.unmount()
   })
+
+  it('moves focus to the main region from the skip link without a router navigation', async () => {
+    const { w, router } = await render()
+    const before = router.currentRoute.value.fullPath
+    const link = w.get('a.skip')
+    const ev = new MouseEvent('click', { bubbles: true, cancelable: true })
+    link.element.dispatchEvent(ev)
+    await flushPromises()
+    expect(ev.defaultPrevented).toBe(true)
+    expect(document.activeElement).toBe(w.get('#main').element)
+    expect(router.currentRoute.value.fullPath).toBe(before)
+    w.unmount()
+  })
 })

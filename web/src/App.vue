@@ -39,6 +39,13 @@ watch(
   { immediate: true },
 )
 
+// The skip link focuses the main region itself: following "#main" would be a
+// router navigation that scrolls to the top and puts "#main" into fullPath
+// (and from there into ?redirect=) and the history.
+function skipToMain(): void {
+  document.getElementById('main')?.focus()
+}
+
 watch(
   () => auth.user?.locale,
   (locale) => {
@@ -49,7 +56,7 @@ watch(
 </script>
 
 <template>
-  <a class="skip" href="#main">{{ t('a11y.skip') }}</a>
+  <a class="skip" href="#main" @click.prevent="skipToMain">{{ t('a11y.skip') }}</a>
   <RouterView v-if="bare" />
   <div v-else class="shell">
     <TopBar class="shell__top" />
