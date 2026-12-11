@@ -37,10 +37,11 @@ type seriesEntry struct {
 }
 
 type probeRow struct {
-	deviceID, probeID, ts int64
+	deviceID, probeID, ts int64 // deviceID 0: reported by the hub itself
 	ok                    bool
 	latencyMS             uint32
 	detail                string
+	value                 sql.NullFloat64
 }
 
 // batch buffers samples, probe results and last-seen updates between commits
@@ -467,24 +468,26 @@ func commitProbes(tx *sql.Tx, rows []probeRow) error {
 	if len(rows) == 0 {
 		return nil
 	}
-	// Both statements check that the probe belongs to the reporting device.
-	ins, err := tx.Prepare(`INSERT OR REPLACE INTO probe_results_raw(probe_id, ts, ok, latency_ms, detail)
-		SELECT ?1, ?2, ?3, ?4, ?5 WHERE EXISTS (SELECT 1 FROM probes WHERE id = ?1 AND device_id = ?6)`)
+	// Both statements check that the probe belongs to the reporter: a device,
+	// or the hub (device_id NULL, reporter 0).
+	ins, err := tx.Prepare(`INSERT OR REPLACE INTO probe_results_raw(probe_id, ts, ok, latency_ms, detail, value)
+		SELECT ?1, ?2, ?3, ?4, ?5, ?7
+		WHERE EXISTS (SELECT 1 FROM probes WHERE id = ?1 AND COALESCE(device_id, 0) = ?6)`)
 	if err != nil {
 		return err
 	}
 	defer ins.Close()
-	upd, err := tx.Prepare(`UPDATE probes SET last_ok = ?1, last_checked_at = ?2
-		WHERE id = ?3 AND device_id = ?4 AND last_checked_at <= ?2`)
+	upd, err := tx.Prepare(`UPDATE probes SET last_ok = ?1, last_checked_at = ?2, last_value = ?5
+		WHERE id = ?3 AND COALESCE(device_id, 0) = ?4 AND last_checked_at <= ?2`)
 	if err != nil {
 		return err
 	}
 	defer upd.Close()
 	for _, r := range rows {
-		if _, err := ins.Exec(r.probeID, r.ts, r.ok, int64(r.latencyMS), r.detail, r.deviceID); err != nil {
+		if _, err := ins.Exec(r.probeID, r.ts, r.ok, int64(r.latencyMS), r.detail, r.deviceID, r.value); err != nil {
 			return err
 		}
-		if _, err := upd.Exec(r.ok, r.ts, r.probeID, r.deviceID); err != nil {
+		if _, err := upd.Exec(r.ok, r.ts, r.probeID, r.deviceID, r.value); err != nil {
 			return err
 		}
 	}

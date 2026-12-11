@@ -70,14 +70,15 @@ func (s *Store) Rollup1mTo1h(ctx context.Context, fromMS, toMS int64) error {
 }
 
 // RollupProbesTo1h aggregates probe_results_raw into probe_results_1h.
+// avg_value averages the results that carry a value and is NULL when none does.
 func (s *Store) RollupProbesTo1h(ctx context.Context, fromMS, toMS int64) error {
 	from, to, ok := alignWindow(fromMS, toMS, hourMS)
 	if !ok {
 		return nil
 	}
 	return s.Write(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO probe_results_1h(probe_id, ts, ok_count, total, avg_latency_ms)
-			SELECT r.probe_id, r.ts - r.ts % 3600000, SUM(r.ok), COUNT(*), AVG(r.latency_ms)
+		_, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO probe_results_1h(probe_id, ts, ok_count, total, avg_latency_ms, avg_value)
+			SELECT r.probe_id, r.ts - r.ts % 3600000, SUM(r.ok), COUNT(*), AVG(r.latency_ms), AVG(r.value)
 			FROM probes AS p CROSS JOIN probe_results_raw AS r
 			WHERE r.probe_id = p.id AND r.ts >= ?1 AND r.ts < ?2
 			GROUP BY r.probe_id, r.ts - r.ts % 3600000`, from, to)

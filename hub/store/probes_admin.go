@@ -3,28 +3,12 @@ package store
 import (
 	"context"
 	"database/sql"
-	"errors"
 )
 
+// GetProbe returns one probe, or ErrNotFound. It is ProbeByID, kept for the
+// phase-1 callers; it reads hub probes (DeviceID 0) too.
 func (s *Store) GetProbe(ctx context.Context, id int64) (*Probe, error) {
-	var p Probe
-	var lastOK sql.NullBool
-	err := s.Reader().QueryRowContext(ctx,
-		`SELECT id, device_id, name, kind, target, interval_sec, timeout_sec, expect, expect_status,
-		        severity, enabled, last_ok, last_checked_at FROM probes WHERE id = ?`, id).
-		Scan(&p.ID, &p.DeviceID, &p.Name, &p.Kind, &p.Target, &p.IntervalSec, &p.TimeoutSec, &p.Expect,
-			&p.ExpectStatus, &p.Severity, &p.Enabled, &lastOK, &p.LastCheckedAt)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrNotFound
-	}
-	if err != nil {
-		return nil, err
-	}
-	if lastOK.Valid {
-		v := lastOK.Bool
-		p.LastOK = &v
-	}
-	return &p, nil
+	return s.ProbeByID(ctx, id)
 }
 
 // CreateProbe inserts p (ID, LastOK and LastCheckedAt are ignored) and returns the new id.

@@ -2,12 +2,13 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"math"
 
 	ovpv1 "github.com/tsix2019/omniviewplus/proto/ovp/v1"
 )
 
+// Probe is one row of the probes table. DeviceID is 0 for a probe that the
+// hub runs itself (device_id NULL, runner "hub").
 type Probe struct {
 	ID, DeviceID            int64
 	Name, Kind, Target      string
@@ -18,38 +19,19 @@ type Probe struct {
 	Enabled                 bool
 	LastOK                  *bool
 	LastCheckedAt           int64
+	Runner                  string // "agent" | "hub"; derived from DeviceID when writing
+	Params                  ProbeParams
+	LastValue               *float64
+	CreatedAt               int64
 }
 
-// ListProbes returns the probes of one device, or of all devices when deviceID is 0.
+// ListProbes returns the probes of one device, or every probe (hub probes
+// included, with DeviceID 0) when deviceID is 0. The order is by id.
 func (s *Store) ListProbes(ctx context.Context, deviceID int64) ([]Probe, error) {
-	q := `SELECT id, device_id, name, kind, target, interval_sec, timeout_sec, expect, expect_status,
-		severity, enabled, last_ok, last_checked_at FROM probes`
-	var args []any
 	if deviceID != 0 {
-		q += ` WHERE device_id = ?`
-		args = append(args, deviceID)
+		return s.queryProbes(ctx, ` WHERE device_id = ? ORDER BY id`, deviceID)
 	}
-	q += ` ORDER BY id`
-	rows, err := s.r.QueryContext(ctx, q, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []Probe
-	for rows.Next() {
-		var p Probe
-		var lastOK sql.NullBool
-		if err := rows.Scan(&p.ID, &p.DeviceID, &p.Name, &p.Kind, &p.Target, &p.IntervalSec, &p.TimeoutSec,
-			&p.Expect, &p.ExpectStatus, &p.Severity, &p.Enabled, &lastOK, &p.LastCheckedAt); err != nil {
-			return nil, err
-		}
-		if lastOK.Valid {
-			v := lastOK.Bool
-			p.LastOK = &v
-		}
-		out = append(out, p)
-	}
-	return out, rows.Err()
+	return s.queryProbes(ctx, ` ORDER BY id`)
 }
 
 // maxProbeSpreadMS bounds how far apart two results of one report may be placed.
@@ -97,7 +79,7 @@ func (s *Store) AppendProbeResults(deviceID int64, rs []*ovpv1.ProbeResult, recv
 	for i, r := range rs {
 		rows[i] = probeRow{
 			deviceID: deviceID, probeID: r.GetProbeId(), ts: ts[i],
-			ok: r.GetOk(), latencyMS: r.GetLatencyMs(), detail: r.GetDetail(),
+			ok: r.GetOk(), latencyMS: r.GetLatencyMs(), detail: r.GetDetail(), value: probeValue(r),
 		}
 	}
 	b := &s.b

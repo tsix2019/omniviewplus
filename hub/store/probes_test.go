@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"reflect"
 	"testing"
 
 	ovpv1 "github.com/tsix2019/omniviewplus/proto/ovp/v1"
@@ -32,8 +33,9 @@ func TestListProbes(t *testing.T) {
 		t.Fatalf("ListProbes(a) = %d probes, %v", len(mine), err)
 	}
 	want := Probe{ID: p1, DeviceID: a, Name: "p1", Kind: "http", Target: "http://localhost/",
-		IntervalSec: 30, TimeoutSec: 5, Expect: "ok", ExpectStatus: 204, Severity: "critical", Enabled: true}
-	if mine[0] != want {
+		IntervalSec: 30, TimeoutSec: 5, Expect: "ok", ExpectStatus: 204, Severity: "critical", Enabled: true,
+		Runner: "agent", CreatedAt: t0}
+	if !reflect.DeepEqual(mine[0], want) {
 		t.Fatalf("probe = %+v, want %+v", mine[0], want)
 	}
 	if mine[1].Enabled {
