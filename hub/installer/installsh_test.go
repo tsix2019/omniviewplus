@@ -295,6 +295,51 @@ func TestInstallShRevokesPrivileges(t *testing.T) {
 	}
 }
 
+// --probe-write (decision D7) reaches "ovp-agent install", which keeps it in
+// the configuration file; --probe-write=false turns it off again, and
+// without the option the stored choice stays.
+func TestInstallShPassesProbeWrite(t *testing.T) {
+	hub, _ := agentHub(t)
+	for _, c := range []struct {
+		args []string
+		want []string
+	}{
+		{[]string{"--probe-write"}, []string{"--probe-write"}},
+		{[]string{"--probe-write=true"}, []string{"--probe-write"}},
+		{[]string{"--probe-write=false"}, []string{"--probe-write=false"}},
+		{[]string{"--probe-write=0"}, []string{"--probe-write=false"}},
+		// The last word wins.
+		{[]string{"--probe-write", "--probe-write=false"}, []string{"--probe-write=false"}},
+		{[]string{"--probe-write", "--enable-docker"}, []string{"--enable-docker", "--probe-write"}},
+	} {
+		r := runInstallSh(t, hub.URL, append([]string{"--token", "tok"}, c.args...)...)
+		if r.code != 0 {
+			t.Fatalf("%q: exit %d\n%s", c.args, r.code, r.out)
+		}
+		if want := argv(append([]string{"install", "--hub", hub.URL}, c.want...)...); !strings.Contains(r.log, want) {
+			t.Errorf("%q: want line:\n%s\ngot:\n%s", c.args, want, r.log)
+		}
+	}
+	r := runInstallSh(t, hub.URL, "--token", "tok")
+	if r.code != 0 || strings.Contains(r.log, "--probe-write") {
+		t.Errorf("exit %d; --probe-write was passed without being asked for:\n%s", r.code, r.log)
+	}
+	r = runInstallSh(t, hub.URL, "--token", "tok", "--probe-write=maybe")
+	if r.code == 0 || !strings.Contains(r.out, "--probe-write takes true or false") || r.log != "" {
+		t.Errorf("a bad value must stop the script before the agent runs: exit %d\n%s\nagent log: %s", r.code, r.out, r.log)
+	}
+	r = runInstallSh(t, hub.URL, "--help")
+	for _, want := range []string{"--probe-write ", "--probe-write=false"} {
+		if r.code != 0 || !strings.Contains(r.out, want) {
+			t.Errorf("--help does not document %s:\n%s", want, r.out)
+		}
+	}
+	r = runInstallSh(t, "", "--hub", "https://mon.example.com", "--token", "tok", "--probe-write", "--dry-run")
+	if r.code != 0 || !strings.Contains(r.out, "[dry-run] let multistep probes send write requests (--probe-write)") {
+		t.Errorf("dry-run does not mention --probe-write: exit %d\n%s", r.code, r.out)
+	}
+}
+
 // The panel's command can hand the token over in the environment:
 // curl … | sudo OVP_TOKEN=… sh -s -- --hub …; --token still wins.
 func TestInstallShTokenFromEnvironment(t *testing.T) {

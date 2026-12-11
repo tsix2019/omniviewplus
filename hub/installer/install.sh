@@ -60,6 +60,8 @@ NO_SERVICE=0
 # '' = not given (the agent keeps the stored choice), 1 = grant, 0 = revoke.
 ENABLE_DOCKER=''
 ENABLE_SMART=''
+# Same three states for the probe_write setting.
+PROBE_WRITE=''
 UNINSTALL=0
 DRY_RUN=0
 INSECURE=0
@@ -101,6 +103,11 @@ Usage: install.sh [options]
                         later run without them keeps it.
   --disable-docker      take the grant back (same as --enable-docker=false)
   --disable-smart       take the grant back (same as --enable-smart=false)
+  --probe-write         let multistep probes send POST, PUT and DELETE
+                        requests, request bodies and extracted values to the
+                        targets the probe allowlist permits (off by default:
+                        GET and HEAD only). Kept in the configuration file;
+                        --probe-write=false turns it off again
   --uninstall           remove the service and the binary; the installed
                         binary is not run, and the configuration file, the
                         state directory and the service user are kept
@@ -124,7 +131,8 @@ In a root shell, export it and run "sh -s -- --hub <hub>" without sudo.
 EOF
 }
 
-# grant_value OPTION VALUE: sets GRANT to 1 or 0 for --enable-x=VALUE.
+# grant_value OPTION VALUE: sets GRANT to 1 or 0 for --enable-x=VALUE and
+# --probe-write=VALUE.
 GRANT=''
 grant_value() {
   case "$2" in
@@ -157,6 +165,8 @@ while [ $# -gt 0 ]; do
     --enable-smart) ENABLE_SMART=1; shift ;;
     --enable-smart=*) grant_value --enable-smart "${1#*=}"; ENABLE_SMART=$GRANT; shift ;;
     --disable-smart) ENABLE_SMART=0; shift ;;
+    --probe-write) PROBE_WRITE=1; shift ;;
+    --probe-write=*) grant_value --probe-write "${1#*=}"; PROBE_WRITE=$GRANT; shift ;;
     --uninstall) UNINSTALL=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     --insecure-download) INSECURE=1; shift ;;
@@ -737,6 +747,10 @@ if [ "$DRY_RUN" -eq 1 ]; then
     if [ "$ENABLE_DOCKER" = 0 ] || [ "$ENABLE_SMART" = 0 ]; then
       log "[dry-run] take back the privileges named by --disable-docker/--disable-smart"
     fi
+    case "$PROBE_WRITE" in
+      1) log "[dry-run] let multistep probes send write requests (--probe-write)" ;;
+      0) log "[dry-run] limit multistep probes to GET and HEAD (--probe-write=false)" ;;
+    esac
   fi
   exit 0
 fi
@@ -789,6 +803,10 @@ esac
 case "$ENABLE_SMART" in
   1) set -- "$@" --enable-smart ;;
   0) set -- "$@" --enable-smart=false ;;
+esac
+case "$PROBE_WRITE" in
+  1) set -- "$@" --probe-write ;;
+  0) set -- "$@" --probe-write=false ;;
 esac
 OVP_TOKEN="$TOKEN" OVP_ENROLL_TOKEN="$ENROLL" "$TMP/ovp-agent" "$@" ||
   die "ovp-agent install failed"
