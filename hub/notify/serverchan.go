@@ -25,8 +25,10 @@ import (
 //
 // Both are sent form-encoded, the format both documents support. The public
 // docs state no title length limit; older Turbo docs said 32 characters, so
-// the title is cut to 32 and repeated in full in desp. The title and desp are
-// rendered as Markdown, so alert text is backslash-escaped (D17).
+// the title is cut to 32 and repeated in full in desp. Only desp renders
+// Markdown, so the alert text in desp (its title line included) is
+// backslash-escaped (D17); the title parameter is plain text and is only
+// D2-cleaned.
 type serverchanChannel struct{}
 
 type serverchanConfig struct {
@@ -86,7 +88,7 @@ func (serverchanChannel) Send(ctx context.Context, raw json.RawMessage, msg Mess
 		return fmt.Errorf("serverchan: %w", err)
 	}
 	fullTitle := vendorTitle(msg)
-	title := vendorTrunc(vendorMarkdown(strings.Join(strings.Fields(fullTitle), " ")), serverchanTitleMax)
+	title := vendorTrunc(strings.Join(strings.Fields(fullTitle), " "), serverchanTitleMax)
 	// Markdown needs a blank line between paragraphs. The panel URL is the
 	// operator's public_url, not alert text, and stays a plain link.
 	paragraphs := []string{"**" + vendorMarkdown(fullTitle) + "**"}

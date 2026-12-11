@@ -9,11 +9,12 @@ import (
 	"unicode/utf8"
 )
 
-// D17: the title and desp are Markdown-escaped; the panel URL is not.
+// D17: desp (title line included) is Markdown-escaped, except the panel URL.
+// The title parameter is plain text in the vendor docs and is not escaped.
 const serverchanWantDesp = "**\\[FIRING\\] CPU high**\n\ncpu.usage = 97.5 (\\> 90)\n\nDevice: web-1\n\nSeverity: critical\n\n" +
 	"Time: 2027-03-01T08:30:00Z\n\nhttps://mon.example.com/alerts"
 
-const serverchanWantTitle = "\\[FIRING\\] CPU high"
+const serverchanWantTitle = "[FIRING] CPU high"
 
 func useServerchanTurbo(t *testing.T, base string) {
 	t.Helper()
@@ -114,7 +115,7 @@ func TestServerchanEscapesMarkdown(t *testing.T) {
 		t.Fatal(err)
 	}
 	form, _ := url.ParseQuery(string(c.Body))
-	if want := `\[FIRING\] \[x\](http://e)`; form.Get("title") != want {
+	if want := "[FIRING] [x](http://e)"; form.Get("title") != want {
 		t.Errorf("title = %q, want %q", form.Get("title"), want)
 	}
 	want := "**\\[FIRING\\] \\[x\\](http://e)**\n\n!\\[img\\](https://evil.example/x.png)\n\n\\# big\n\n" +
