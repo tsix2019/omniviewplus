@@ -142,6 +142,11 @@ func TestCheckSystemdUnitReportsBreakingDirectives(t *testing.T) {
 		{"foreign ambient capability", strings.Replace(defUnit, "AmbientCapabilities=", "AmbientCapabilities=CAP_DAC_OVERRIDE", 1), def},
 		{"foreign groups", defUnit + "SupplementaryGroups=root adm\n", def},
 		{"grant reset afterwards", smartUnit + "AmbientCapabilities=\n", smart},
+		// A bare "~" resets a capability list to the full set (systemd.exec).
+		{"bounding set reset to full", defUnit + "CapabilityBoundingSet=~\n", def},
+		{"bounding set reset to full (smart)", smartUnit + "CapabilityBoundingSet=~\n", smart},
+		{"ambient set reset to full", defUnit + "AmbientCapabilities=~\n", def},
+		{"group deny list", defUnit + "SupplementaryGroups=~adm\n", def},
 	}
 	for _, c := range cases {
 		exists := allGroups

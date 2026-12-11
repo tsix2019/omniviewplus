@@ -68,14 +68,19 @@ type itemSet struct {
 // effective folds every assignment of a list directive the way systemd does:
 // the first non-empty assignment sets the value (a list prefixed with "~"
 // means "everything except"), later plain lists add to it, later "~" lists
-// remove from it, and an empty assignment resets to the empty set. unset is
-// the value when the directive never appears.
+// remove from it, an empty assignment resets to the empty set and a bare
+// "~" resets to the full set. unset is the value when the directive never
+// appears.
 func effective(assignments []string, unset itemSet, upper bool) itemSet {
 	s, isSet := unset, false
 	for _, v := range assignments {
 		v = strings.TrimSpace(v)
 		if v == "" {
 			s, isSet = itemSet{items: map[string]bool{}}, true
+			continue
+		}
+		if v == "~" {
+			s, isSet = itemSet{all: true, items: map[string]bool{}}, true
 			continue
 		}
 		deny := strings.HasPrefix(v, "~")
@@ -190,13 +195,17 @@ func CheckSystemdUnit(unit string, p Privileges, groupExists func(name string) b
 	if p.Smart && groupExists("disk") {
 		allowed["disk"] = true
 	}
+	groups := effective(values["SupplementaryGroups"], itemSet{}, false)
 	var extra []string
-	for g := range effective(values["SupplementaryGroups"], itemSet{}, false).items {
+	for g := range groups.items {
 		if !allowed[g] {
 			extra = append(extra, g)
 		}
 	}
-	if len(extra) > 0 {
+	if groups.all {
+		// Not a value systemd accepts for groups; never treat it as harmless.
+		problems = append(problems, "SupplementaryGroups is a deny list, which systemd does not support for groups")
+	} else if len(extra) > 0 {
 		sort.Strings(extra)
 		problems = append(problems, "SupplementaryGroups grants groups that were not opted in or do not exist: "+strings.Join(extra, " "))
 	}
