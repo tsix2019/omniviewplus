@@ -2,6 +2,7 @@ package deep
 
 import (
 	"os/user"
+	"sort"
 	"strings"
 )
 
@@ -56,11 +57,94 @@ func truthy(v string) bool {
 	return false
 }
 
+// itemSet is the effective value of a list directive such as
+// CapabilityBoundingSet=: with all set it means "everything except items",
+// otherwise "exactly items".
+type itemSet struct {
+	all   bool
+	items map[string]bool
+}
+
+// effective folds every assignment of a list directive the way systemd does:
+// the first non-empty assignment sets the value (a list prefixed with "~"
+// means "everything except"), later plain lists add to it, later "~" lists
+// remove from it, and an empty assignment resets to the empty set. unset is
+// the value when the directive never appears.
+func effective(assignments []string, unset itemSet, upper bool) itemSet {
+	s, isSet := unset, false
+	for _, v := range assignments {
+		v = strings.TrimSpace(v)
+		if v == "" {
+			s, isSet = itemSet{items: map[string]bool{}}, true
+			continue
+		}
+		deny := strings.HasPrefix(v, "~")
+		if !isSet {
+			s, isSet = itemSet{all: deny, items: map[string]bool{}}, true
+		}
+		for _, f := range strings.Fields(strings.TrimPrefix(v, "~")) {
+			if upper {
+				f = strings.ToUpper(f)
+			}
+			// With all set, items are the exclusions; otherwise the inclusions.
+			if deny == s.all {
+				s.items[f] = true
+			} else {
+				delete(s.items, f)
+			}
+		}
+	}
+	return s
+}
+
+func (s itemSet) has(item string) bool { return s.all != s.items[item] }
+
+// equals reports whether s is exactly the finite set want.
+func (s itemSet) equals(want []string) bool {
+	if s.all || len(s.items) != len(want) {
+		return false
+	}
+	for _, w := range want {
+		if !s.items[w] {
+			return false
+		}
+	}
+	return true
+}
+
+func (s itemSet) String() string {
+	var names []string
+	for k := range s.items {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	list := strings.Join(names, " ")
+	if s.all {
+		return "all except [" + list + "]"
+	}
+	return "[" + list + "]"
+}
+
 // CheckSystemdUnit inspects a rendered unit file against the chosen
-// privileges. It reports hardening directives that would silently break an
-// opted-in collector, and grants that were not opted in. An empty result
-// means the unit matches.
-func CheckSystemdUnit(unit string, p Privileges) []string {
+// privileges, evaluating list directives the way systemd does (empty
+// assignment resets, plain values add, "~" denies). It reports:
+//   - a missing CapabilityBoundingSet= line (systemd then keeps the full set);
+//   - an effective CapabilityBoundingSet or AmbientCapabilities that is not
+//     exactly the expected set: empty, or CAP_SYS_RAWIO and CAP_SYS_ADMIN
+//     with --enable-smart;
+//   - SupplementaryGroups outside the opted-in groups that exist (docker
+//     with --enable-docker, disk with --enable-smart);
+//   - with --enable-smart: PrivateDevices, and a closed or strict
+//     DevicePolicy without a block-device DeviceAllow;
+//   - with --enable-docker: RestrictAddressFamilies that excludes AF_UNIX;
+//   - with either option: PrivateUsers.
+//
+// An empty result means the unit matches. groupExists is passed in so
+// callers stay hermetic; nil means GroupExists.
+func CheckSystemdUnit(unit string, p Privileges, groupExists func(name string) bool) []string {
+	if groupExists == nil {
+		groupExists = GroupExists
+	}
 	values := map[string][]string{}
 	for _, line := range strings.Split(unit, "\n") {
 		line = strings.TrimSpace(line)
@@ -68,19 +152,9 @@ func CheckSystemdUnit(unit string, p Privileges) []string {
 			continue
 		}
 		if k, v, ok := strings.Cut(line, "="); ok {
-			values[strings.TrimSpace(k)] = append(values[strings.TrimSpace(k)], strings.TrimSpace(v))
+			k = strings.TrimSpace(k)
+			values[k] = append(values[k], strings.TrimSpace(v))
 		}
-	}
-	// has reports whether any assignment of key lists word (as a whole word).
-	has := func(key, word string) bool {
-		for _, v := range values[key] {
-			for _, f := range strings.Fields(strings.TrimPrefix(v, "~")) {
-				if f == word {
-					return true
-				}
-			}
-		}
-		return false
 	}
 	anyOf := func(key string, pred func(string) bool) bool {
 		for _, v := range values[key] {
@@ -90,33 +164,44 @@ func CheckSystemdUnit(unit string, p Privileges) []string {
 		}
 		return false
 	}
-	denyList := func(v string) bool { return strings.HasPrefix(v, "~") }
-	// allows reports whether an allow/deny-list directive leaves word usable.
-	// An absent directive allows everything.
-	allows := func(key, word string) bool {
-		if len(values[key]) == 0 {
-			return true
-		}
-		if anyOf(key, denyList) {
-			return !has(key, word)
-		}
-		return has(key, word)
-	}
 
 	var problems []string
+	wantCaps := []string{}
 	if p.Smart {
-		missing := false
-		for _, c := range smartCaps {
-			if !has("AmbientCapabilities", c) {
-				missing = true
-			}
+		wantCaps = smartCaps
+	}
+	want := "empty"
+	if p.Smart {
+		want = strings.Join(smartCaps, " ") + " (--enable-smart)"
+	}
+	if len(values["CapabilityBoundingSet"]) == 0 {
+		problems = append(problems, "CapabilityBoundingSet is missing, which keeps every capability; it must be "+want)
+	} else if b := effective(values["CapabilityBoundingSet"], itemSet{all: true}, true); !b.equals(wantCaps) {
+		problems = append(problems, "CapabilityBoundingSet is "+b.String()+"; it must be "+want)
+	}
+	if a := effective(values["AmbientCapabilities"], itemSet{}, true); !a.equals(wantCaps) {
+		problems = append(problems, "AmbientCapabilities is "+a.String()+"; it must be "+want)
+	}
+
+	allowed := map[string]bool{}
+	if p.Docker && groupExists("docker") {
+		allowed["docker"] = true
+	}
+	if p.Smart && groupExists("disk") {
+		allowed["disk"] = true
+	}
+	var extra []string
+	for g := range effective(values["SupplementaryGroups"], itemSet{}, false).items {
+		if !allowed[g] {
+			extra = append(extra, g)
 		}
-		if missing {
-			problems = append(problems, "AmbientCapabilities must include CAP_SYS_RAWIO and CAP_SYS_ADMIN (--enable-smart)")
-		}
-		if !allows("CapabilityBoundingSet", smartCaps[0]) || !allows("CapabilityBoundingSet", smartCaps[1]) {
-			problems = append(problems, "CapabilityBoundingSet must include CAP_SYS_RAWIO and CAP_SYS_ADMIN (--enable-smart)")
-		}
+	}
+	if len(extra) > 0 {
+		sort.Strings(extra)
+		problems = append(problems, "SupplementaryGroups grants groups that were not opted in or do not exist: "+strings.Join(extra, " "))
+	}
+
+	if p.Smart {
 		if anyOf("PrivateDevices", truthy) {
 			problems = append(problems, "PrivateDevices hides the disks smartctl has to open")
 		}
@@ -124,22 +209,12 @@ func CheckSystemdUnit(unit string, p Privileges) []string {
 		if strict && !anyOf("DeviceAllow", func(v string) bool { return strings.HasPrefix(v, "block-") }) {
 			problems = append(problems, "DevicePolicy closes block devices; add DeviceAllow for the disks or drop it")
 		}
-	} else {
-		if has("AmbientCapabilities", smartCaps[0]) || has("AmbientCapabilities", smartCaps[1]) ||
-			(!anyOf("CapabilityBoundingSet", denyList) &&
-				(has("CapabilityBoundingSet", smartCaps[0]) || has("CapabilityBoundingSet", smartCaps[1]))) {
-			problems = append(problems, "the unit grants SMART capabilities without --enable-smart")
-		}
-		if has("SupplementaryGroups", "disk") {
-			problems = append(problems, "the unit grants the disk group without --enable-smart")
-		}
 	}
 	if p.Docker {
-		if !allows("RestrictAddressFamilies", "AF_UNIX") {
+		families := effective(values["RestrictAddressFamilies"], itemSet{all: true}, true)
+		if !families.has("AF_UNIX") {
 			problems = append(problems, "RestrictAddressFamilies must include AF_UNIX (container runtime socket)")
 		}
-	} else if has("SupplementaryGroups", "docker") {
-		problems = append(problems, "the unit grants the docker group without --enable-docker")
 	}
 	if (p.Smart || p.Docker) && anyOf("PrivateUsers", truthy) {
 		problems = append(problems, "PrivateUsers removes the capabilities and groups the agent was granted")
