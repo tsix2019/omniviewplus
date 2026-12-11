@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/tsix2019/omniviewplus/hub/api"
 	"github.com/tsix2019/omniviewplus/hub/auth"
@@ -55,7 +56,8 @@ func username(r *http.Request) string {
 }
 
 // checkScope validates the scope of a rule or silence and returns the
-// canonical scope value.
+// canonical scope value: a group name without surrounding spaces, a device id
+// in plain decimal.
 func (e *Engine) checkScope(ctx context.Context, scopeType, scopeValue string) (string, error) {
 	switch scopeType {
 	case "global":
@@ -64,6 +66,7 @@ func (e *Engine) checkScope(ctx context.Context, scopeType, scopeValue string) (
 		}
 		return "", nil
 	case "group":
+		scopeValue = strings.TrimSpace(scopeValue)
 		if scopeValue == "" || len(scopeValue) > 64 {
 			return "", badRequest("scope_value must be a group name of 1-64 bytes")
 		}

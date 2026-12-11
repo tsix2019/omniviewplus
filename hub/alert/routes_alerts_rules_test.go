@@ -3,6 +3,7 @@ package alert
 import (
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -119,6 +120,9 @@ func TestRuleValidation(t *testing.T) {
 		"probe threshold not an integer": base(map[string]any{"kind": "probe", "metric": nil, "threshold": 2.5}),
 		"probe threshold too large":      base(map[string]any{"kind": "probe", "metric": nil, "threshold": 101}),
 		"unknown field":                  base(map[string]any{"colour": "red"}),
+		"metric threshold missing":       base(map[string]any{"threshold": nil}),
+		"offline threshold missing":      base(map[string]any{"kind": "offline", "metric": nil, "threshold": nil}),
+		"probe threshold missing":        base(map[string]any{"kind": "probe", "metric": nil, "threshold": nil}),
 		"not JSON":                       "{",
 	}
 	for name, body := range cases {
@@ -201,6 +205,102 @@ func TestAlertsAPI(t *testing.T) {
 	e.tick()
 	if got := eventsOf(e.out.take()); len(got) != 1 || got[0] != "resolved" {
 		t.Fatalf("sent %v, want [resolved]", got)
+	}
+}
+
+func TestRuleInputNormalisation(t *testing.T) {
+	e := newAPIEnv(t)
+	dev := e.device("web-1", "edge")
+	ch, err := e.st.CreateChannel(t.Context(), &store.Channel{Name: "ops", Type: "webhook", ConfigEnc: []byte("sealed"), Enabled: true, MinSeverity: "info"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	group := into[ruleJSON](t, e.call(auth.RoleOperator, "POST", "/api/v1/rules", map[string]any{
+		"name": "Edge offline", "scope_type": "group", "scope_value": " edge ", "kind": "offline", "threshold": 120}), 201)
+	if group.ScopeValue != "edge" {
+		t.Errorf("group scope_value %q, want %q", group.ScopeValue, "edge")
+	}
+	device := into[ruleJSON](t, e.call(auth.RoleOperator, "POST", "/api/v1/rules", map[string]any{
+		"name": "Web offline", "scope_type": "device", "scope_value": fmt.Sprintf("0%d", dev), "kind": "offline", "threshold": 120}), 201)
+	if device.ScopeValue != fmt.Sprint(dev) {
+		t.Errorf("device scope_value %q, want %q", device.ScopeValue, fmt.Sprint(dev))
+	}
+	withChannels := into[ruleJSON](t, e.call(auth.RoleOperator, "POST", "/api/v1/rules", map[string]any{
+		"name": "CPU", "scope_type": "global", "kind": "metric", "metric": "cpu.usage", "threshold": 90,
+		"channel_ids": []int64{ch, ch}}), 201)
+	if len(withChannels.ChannelIDs) != 1 || withChannels.ChannelIDs[0] != ch {
+		t.Errorf("channel_ids %v, want [%d]", withChannels.ChannelIDs, ch)
+	}
+	stored, err := e.st.GetAlertRule(t.Context(), withChannels.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stored.ChannelIDs) != 1 || stored.ChannelIDs[0] != ch {
+		t.Errorf("stored channel_ids %v, want [%d]", stored.ChannelIDs, ch)
+	}
+
+	// A rejected replacement leaves the rule as it was.
+	path := fmt.Sprintf("/api/v1/rules/%d", withChannels.ID)
+	for name, body := range map[string]any{
+		"invalid op":        map[string]any{"name": "CPU", "scope_type": "global", "kind": "metric", "metric": "cpu.usage", "threshold": 50, "op": ">="},
+		"missing threshold": map[string]any{"name": "CPU", "scope_type": "global", "kind": "metric", "metric": "cpu.usage"},
+		"not JSON":          "{",
+	} {
+		into[errorBody](t, e.call(auth.RoleOperator, "PUT", path, body), 400)
+		after, err := e.st.GetAlertRule(t.Context(), withChannels.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if after.Threshold != 90 || after.Op != ">" || len(after.ChannelIDs) != 1 {
+			t.Errorf("%s: rule changed by a rejected PUT: %+v", name, after)
+		}
+	}
+	if n := e.auditCount("rule.update"); n != 0 {
+		t.Errorf("%d rule.update audit entries for rejected PUTs", n)
+	}
+
+	// The deleted rule's name is kept in the audit log.
+	if rec := e.call(auth.RoleOperator, "DELETE", path, nil); rec.Status != 204 {
+		t.Fatalf("delete: %d %s", rec.Status, rec.Body)
+	}
+	var detail string
+	if err := e.st.Reader().QueryRow(`SELECT detail FROM audit_log WHERE action='rule.delete'`).Scan(&detail); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(detail, `"name":"CPU"`) {
+		t.Errorf("rule.delete detail %q does not name the rule", detail)
+	}
+}
+
+func TestAlertsAPILimitAndReack(t *testing.T) {
+	e := newAPIEnv(t)
+	dev := e.device("web-1", "")
+	// 205 resolved alerts in one statement.
+	e.exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < 205)
+		INSERT INTO alerts(device_id,"key",kind,severity,title,detail,fired_at,resolved_at)
+		SELECT ?, 'offline:dev:' || i, 'offline', 'warning', 't', 'd', 1, 2 FROM n`, dev)
+
+	page := into[listJSON[alertJSON]](t, e.call(auth.RoleViewer, "GET", "/api/v1/alerts?limit=500", nil), 200)
+	if len(page.Items) != 200 || page.NextCursor == nil {
+		t.Fatalf("limit=500 returned %d items, next_cursor %v; want 200 and a next page", len(page.Items), page.NextCursor)
+	}
+	def := into[listJSON[alertJSON]](t, e.call(auth.RoleViewer, "GET", "/api/v1/alerts", nil), 200)
+	if len(def.Items) != 50 {
+		t.Fatalf("default page has %d items, want 50", len(def.Items))
+	}
+
+	// A second acknowledgement overwrites the first.
+	id := page.Items[0].ID
+	first := into[alertJSON](t, e.call(auth.RoleOperator, "POST", fmt.Sprintf("/api/v1/alerts/%d/ack", id), nil), 200)
+	e.clk.Advance(time.Minute)
+	second := into[alertJSON](t, e.call(auth.RoleAdmin, "POST", fmt.Sprintf("/api/v1/alerts/%d/ack", id), nil), 200)
+	if first.AckedBy != "operator" || second.AckedBy != "admin" || second.AckedAt == nil ||
+		*second.AckedAt != e.clk.Now().UnixMilli() || *second.AckedAt == *first.AckedAt {
+		t.Fatalf("re-ack did not overwrite: first %+v, second %+v", first, second)
+	}
+	if n := e.auditCount("alert.ack"); n != 2 {
+		t.Errorf("%d alert.ack audit entries, want 2", n)
 	}
 }
 

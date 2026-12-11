@@ -70,6 +70,8 @@ func (e *Engine) ackAlert(s *api.Server) api.HandlerFunc {
 		} else if err != nil {
 			return err
 		}
+		// Audit before anything else can fail: the acknowledgement is stored.
+		s.Audit(r, "alert.ack", strconv.FormatInt(id, 10), nil)
 		e.mu.Lock()
 		for _, st := range e.states {
 			if st.alert != nil && st.alert.ID == id {
@@ -81,7 +83,6 @@ func (e *Engine) ackAlert(s *api.Server) api.HandlerFunc {
 		if err != nil {
 			return err
 		}
-		s.Audit(r, "alert.ack", strconv.FormatInt(id, 10), map[string]any{"title": a.Title})
 		api.WriteJSON(w, http.StatusOK, toAlertJSON(a))
 		return nil
 	}

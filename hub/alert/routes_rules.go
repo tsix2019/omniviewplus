@@ -33,7 +33,8 @@ type ruleJSON struct {
 	CreatedAt        int64    `json:"created_at"`
 }
 
-// ruleInput is the body of POST and PUT. Pointers mark fields whose default is not the zero value.
+// ruleInput is the body of POST and PUT. Pointers mark fields whose default is
+// not the zero value, and threshold, which is required.
 type ruleInput struct {
 	Name             string   `json:"name"`
 	ScopeType        string   `json:"scope_type"`
@@ -42,7 +43,7 @@ type ruleInput struct {
 	Metric           string   `json:"metric"`
 	Label            string   `json:"label"`
 	Op               string   `json:"op"`
-	Threshold        float64  `json:"threshold"`
+	Threshold        *float64 `json:"threshold"`
 	RecoverThreshold *float64 `json:"recover_threshold"`
 	DurationSec      int      `json:"duration_sec"`
 	Severity         string   `json:"severity"`
@@ -71,7 +72,7 @@ func finite(f float64) bool { return !math.IsNaN(f) && !math.IsInf(f, 0) }
 func (e *Engine) buildRule(ctx context.Context, in *ruleInput) (store.AlertRule, error) {
 	r := store.AlertRule{
 		Name: strings.TrimSpace(in.Name), ScopeType: in.ScopeType, Kind: in.Kind, Metric: in.Metric, Label: in.Label,
-		Op: in.Op, Threshold: in.Threshold, RecoverThreshold: in.RecoverThreshold, DurationSec: in.DurationSec,
+		Op: in.Op, RecoverThreshold: in.RecoverThreshold, DurationSec: in.DurationSec,
 		Severity: in.Severity, RepeatSec: 1800, Enabled: true,
 	}
 	if in.RepeatSec != nil {
@@ -87,6 +88,10 @@ func (e *Engine) buildRule(ctx context.Context, in *ruleInput) (store.AlertRule,
 		r.Severity = "warning"
 	}
 
+	if in.Threshold == nil {
+		return r, badRequest("threshold is required")
+	}
+	r.Threshold = *in.Threshold
 	if r.Name == "" || len(r.Name) > 100 {
 		return r, badRequest("name must be 1-100 bytes")
 	}
@@ -237,12 +242,18 @@ func (e *Engine) deleteRule(s *api.Server) api.HandlerFunc {
 		if err != nil {
 			return err
 		}
+		old, err := e.st.GetAlertRule(r.Context(), id)
+		if errors.Is(err, store.ErrNotFound) {
+			return notFound("rule")
+		} else if err != nil {
+			return err
+		}
 		if err := e.st.DeleteAlertRule(r.Context(), id); errors.Is(err, store.ErrNotFound) {
 			return notFound("rule")
 		} else if err != nil {
 			return err
 		}
-		s.Audit(r, "rule.delete", strconv.FormatInt(id, 10), nil)
+		s.Audit(r, "rule.delete", strconv.FormatInt(id, 10), map[string]any{"name": old.Name})
 		w.WriteHeader(http.StatusNoContent)
 		return nil
 	}
