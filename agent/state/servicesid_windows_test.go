@@ -21,6 +21,25 @@ func TestServiceSIDMatchesWindows(t *testing.T) {
 	}
 }
 
+// The agent keeps the account it runs as in the DACL it reapplies on every
+// save: a service installed by an earlier version still runs as LocalService
+// until it is reinstalled, and must not lock itself out after an upgrade.
+// The virtual account and SYSTEM are named already.
+func TestOwnDirSDDL(t *testing.T) {
+	for _, self := range []string{"", "S-1-5-18", ServiceSID(WindowsServiceName)} {
+		if got := ownDirSDDL(self); got != DirSDDL {
+			t.Errorf("ownDirSDDL(%q) = %s, want DirSDDL", self, got)
+		}
+	}
+	got := ownDirSDDL("S-1-5-19")
+	if !strings.HasPrefix(got, DirSDDL) || !strings.HasSuffix(got, "(A;OICI;FA;;;S-1-5-19)") {
+		t.Errorf("ownDirSDDL(LocalService) = %s", got)
+	}
+	if _, err := windows.SecurityDescriptorFromString(got); err != nil {
+		t.Errorf("ownDirSDDL(LocalService) does not parse: %v", err)
+	}
+}
+
 // The state directory's DACL names the agent's virtual service account,
 // not the shared LocalService account.
 func TestDirSDDLNamesTheServiceAccount(t *testing.T) {

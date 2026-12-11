@@ -60,6 +60,10 @@ func TestSaveRestrictsACL(t *testing.T) {
 		ServiceSID(WindowsServiceName): true, // NT SERVICE\OmniViewPlusAgent
 		"S-1-3-4":                      true, // OWNER RIGHTS
 	}
+	// Save also names the account running it (see ownDirSDDL).
+	if user, err := windows.GetCurrentProcessToken().GetTokenUser(); err == nil {
+		allowed[user.User.Sid.String()] = true
+	}
 	forbidden := map[string]string{"S-1-1-0": "Everyone", "S-1-5-11": "Authenticated Users", "S-1-5-32-545": "Users"}
 	check := func(what string, sids []string) {
 		for _, s := range sids {
