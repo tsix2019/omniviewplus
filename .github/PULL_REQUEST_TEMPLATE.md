@@ -16,7 +16,9 @@
 ## Checklist
 
 - [ ] The pull request title follows Conventional Commits (`feat:`, `fix:`, `docs:` ...).
-- [ ] Tests cover the change, and `go vet ./...` and `go test ./...` pass.
+- [ ] Tests cover the change, and `sh scripts/test.sh` passes (go vet and go test with `-tags nowebui`).
+- [ ] If `web/` changed: `pnpm --dir web run typecheck`, `test` and `build` pass.
+- [ ] If `site/` changed: `pnpm --dir site run test`, `check` and `build` pass.
 - [ ] No new dependency was added, or the reason for it is explained above.
 - [ ] `proto/openapi.yaml` is updated if a REST route or its payload changed.
 - [ ] User-visible strings were added to both language files of the web panel.

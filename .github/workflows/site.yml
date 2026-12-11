@@ -84,10 +84,6 @@ jobs:
             README.md README.zh-CN.md CONTRIBUTING.md SECURITY.md
           fail: true
 
-      - name: Configure Pages
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-        uses: actions/configure-pages@v6
-
       - name: Upload Pages artifact
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: actions/upload-pages-artifact@v5
@@ -109,6 +105,10 @@ jobs:
       group: pages
       cancel-in-progress: false
     steps:
+      # Needs the Pages permission, which only this job has.
+      - name: Configure Pages
+        uses: actions/configure-pages@v6
+
       - name: Deploy
         id: deployment
         uses: actions/deploy-pages@v5
