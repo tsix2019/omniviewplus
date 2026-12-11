@@ -23,7 +23,8 @@ import (
 // startTLS serves a self-signed certificate valid for 127.0.0.1 and
 // "localhost" between notBefore and notAfter. It returns the listener port,
 // a pool that trusts the certificate and a counter of accepted connections.
-func startTLS(t *testing.T, notBefore, notAfter time.Time) (port string, roots *x509.CertPool, accepted *atomic.Int64) {
+// onHello, if given, sees every ClientHello.
+func startTLS(t *testing.T, notBefore, notAfter time.Time, onHello ...func(*tls.ClientHelloInfo)) (port string, roots *x509.CertPool, accepted *atomic.Int64) {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -54,6 +55,12 @@ func startTLS(t *testing.T, notBefore, notAfter time.Time) (port string, roots *
 
 	ln, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{
 		Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}},
+		GetConfigForClient: func(h *tls.ClientHelloInfo) (*tls.Config, error) {
+			for _, f := range onHello {
+				f(h)
+			}
+			return nil, nil
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -172,5 +179,34 @@ func TestTLSProbeDialsThroughTheGuard(t *testing.T) {
 	hub.BlockedDetail = "blocked by hub allowlist"
 	if res := hub.Run(ctx, tlsSpec("127.0.0.1:"+port, 0)); res.Detail != "blocked by hub allowlist" {
 		t.Fatalf("hub runner: %+v, want the hub's blocked detail", res)
+	}
+}
+
+// The server name sent in the ClientHello is the target's host name, not
+// the address dialled; an IP literal target sends none (RFC 6066 3).
+func TestTLSProbeSendsTheHostNameAsSNI(t *testing.T) {
+	r := newTestRunner(loopbackOnly)
+	now := r.Clock.Now()
+	sni := make(chan string, 4)
+	port, roots, _ := startTLS(t, now.Add(-time.Hour), now.Add(100*24*time.Hour),
+		func(h *tls.ClientHelloInfo) { sni <- h.ServerName })
+	r.RootCAs = roots
+	r.Resolver = staticResolver{"127.0.0.1"}
+	ctx := context.Background()
+
+	for _, tc := range []struct{ target, want string }{
+		{"localhost:" + port, "localhost"},
+		{"other.test:" + port, "other.test"},
+		{"127.0.0.1:" + port, ""},
+	} {
+		r.Run(ctx, tlsSpec(tc.target, 0))
+		select {
+		case got := <-sni:
+			if got != tc.want {
+				t.Errorf("%s: SNI = %q, want %q", tc.target, got, tc.want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s: no ClientHello arrived", tc.target)
+		}
 	}
 }
