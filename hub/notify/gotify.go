@@ -130,7 +130,7 @@ func (gotifyChannel) Send(ctx context.Context, raw json.RawMessage, msg Message)
 		if r.ErrorDescription != "" {
 			text = strings.TrimPrefix(text+": "+r.ErrorDescription, ": ")
 		}
-		return fmt.Errorf("gotify: http %d: %s", status, vendorErrMsg(text, endpoint, c.Token))
+		return fmt.Errorf("gotify: http %d: %s", status, vendorErrMsg(text, c.Server, c.Token))
 	}
 	return errVendorStatus("gotify", status)
 }

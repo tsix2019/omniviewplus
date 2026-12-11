@@ -112,7 +112,7 @@ func (discordChannel) Send(ctx context.Context, raw json.RawMessage, msg Message
 		Message string `json:"message"`
 	}
 	if json.Unmarshal(resp, &r) == nil && r.Message != "" {
-		return fmt.Errorf("discord: http %d: %s", status, vendorErrMsg(r.Message, c.Webhook))
+		return fmt.Errorf("discord: http %d: %s", status, vendorErrMsg(r.Message, c.Webhook, vendorWebhookToken(c.Webhook)))
 	}
 	return errVendorStatus("discord", status)
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -139,24 +140,46 @@ var vendorMarkdownEscaper = strings.NewReplacer(
 func vendorMarkdown(s string) string { return vendorMarkdownEscaper.Replace(s) }
 
 // vendorErrMsg makes a vendor-supplied error message safe to return: one
-// cleaned line, at most 200 bytes, with the endpoint's secret parts (the
-// whole URL, its path, last path segment, query and userinfo) and the given
-// secrets replaced by "***". It is only used for a field parsed out of a
-// response, never for a raw response body (A11-4).
+// cleaned line, at most 200 bytes, with the secret parts of endpoint (the
+// whole URL, its path, query, query values, fragment and userinfo) and the
+// given secrets replaced by "***". Callers pass a webhook token (the last path
+// segment) explicitly, so a fixed segment such as Gotify's "message" stays
+// readable. It is only used for a field parsed out of a response, never for a
+// raw response body (A11-4).
 func vendorErrMsg(s, endpoint string, secrets ...string) string {
+	// Clean first, so a secret split by a control character is reassembled
+	// before the scrub.
 	s = vendorClean(strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ").Replace(s))
+	olds := append([]string(nil), secrets...)
 	if endpoint != "" {
+		olds = append(olds, endpoint)
 		if u, err := url.Parse(endpoint); err == nil {
-			if i := strings.LastIndexByte(u.Path, '/'); i >= 0 {
-				secrets = append(secrets, u.Path[i+1:])
+			olds = append(olds, u.RawQuery, u.Fragment)
+			for _, p := range []string{u.EscapedPath(), u.Path} {
+				if len(p) > 1 {
+					olds = append(olds, p)
+				}
+			}
+			for _, vs := range u.Query() {
+				olds = append(olds, vs...)
+			}
+			if u.User != nil {
+				olds = append(olds, u.User.String())
 			}
 		}
-		s = scrubError(endpoint, s, nil).Error()
 	}
-	for _, sec := range secrets {
-		if sec != "" {
-			s = strings.ReplaceAll(s, sec, "***")
+	// One replacer, longest first: at any position the longest secret wins,
+	// so a shorter part that is a prefix of a secret cannot leave the rest of
+	// it behind.
+	sort.SliceStable(olds, func(i, j int) bool { return len(olds[i]) > len(olds[j]) })
+	var pairs []string
+	for _, o := range olds {
+		if o != "" {
+			pairs = append(pairs, o, "***")
 		}
+	}
+	if len(pairs) > 0 {
+		s = strings.NewReplacer(pairs...).Replace(s)
 	}
 	return truncateBytes(s, 200)
 }
@@ -165,4 +188,14 @@ func vendorErrMsg(s, endpoint string, secrets ...string) string {
 // no usable message.
 func errVendorStatus(name string, status int) error {
 	return fmt.Errorf("%s: http %d", name, status)
+}
+
+// vendorWebhookToken is the last path segment of a webhook URL: the token of a
+// Discord or Slack webhook, which error text must never repeat.
+func vendorWebhookToken(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	return u.Path[strings.LastIndexByte(u.Path, '/')+1:]
 }

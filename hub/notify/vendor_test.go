@@ -145,7 +145,8 @@ func TestVendorMarkdownEscape(t *testing.T) {
 
 func TestVendorErrMsg(t *testing.T) {
 	endpoint := "https://h.example/api/webhooks/42/tok-secret?x=qsecret"
-	got := vendorErrMsg("bad\nwebhook /api/webhooks/42/tok-secret \u202eand tok-secret, qsecret, key-1", endpoint, "key-1", "")
+	got := vendorErrMsg("bad\nwebhook /api/webhooks/42/tok-secret \u202eand tok-secret, qsecret, key-1",
+		endpoint, vendorWebhookToken(endpoint), "key-1", "")
 	for _, leak := range []string{"tok-secret", "qsecret", "key-1", "\n", "\u202e"} {
 		if strings.Contains(got, leak) {
 			t.Errorf("vendorErrMsg = %q contains %q", got, leak)
@@ -158,6 +159,19 @@ func TestVendorErrMsg(t *testing.T) {
 	// and then scrubbed.
 	if got := vendorErrMsg("k\x00ey-1", "", "key-1"); strings.Contains(got, "key-1") {
 		t.Errorf("split secret survived: %q", got)
+	}
+	// Longest first: an endpoint part that is a prefix of a secret must not
+	// leave the rest of the secret behind.
+	if got := vendorErrMsg("bad token abcXYZ", "https://h.example/hook?k=abc", "abcXYZ"); got != "bad token ***" {
+		t.Errorf("prefix overlap = %q, want %q", got, "bad token ***")
+	}
+	// Only the parts named secret are scrubbed: a path word in an endpoint
+	// built from a public base is not.
+	if got := vendorErrMsg("field message is required", "https://g.example.com", "tok"); got != "field message is required" {
+		t.Errorf("non-secret text scrubbed: %q", got)
+	}
+	if got := vendorWebhookToken("https://discord.com/api/webhooks/1/tok?wait=true"); got != "tok" {
+		t.Errorf("vendorWebhookToken = %q", got)
 	}
 	if got := vendorErrMsg(strings.Repeat("x", 500), ""); len(got) > 200 {
 		t.Errorf("message has %d bytes, want at most 200", len(got))

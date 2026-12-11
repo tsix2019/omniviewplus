@@ -99,6 +99,13 @@ func TestGotifyErrors(t *testing.T) {
 		t.Fatalf("error leaks the token: %v", err)
 	}
 
+	// The endpoint's fixed "message" segment is not a secret and stays readable.
+	srv, _ = vendorServer(t, 400, `{"error": "Bad Request", "errorCode": 400, "errorDescription": "Field 'message' is required"}`)
+	err = (gotifyChannel{}).Send(context.Background(), cfg(t, map[string]any{"server": srv.URL, "token": "x"}), vendorMsg)
+	if err == nil || !strings.Contains(err.Error(), "Field 'message' is required") {
+		t.Fatalf("err = %v, want the vendor description intact", err)
+	}
+
 	// A11-4: other bodies are never echoed; a message repeating the token is scrubbed.
 	for _, resp := range []string{"internal page app-token-secret 10.0.0.5", `{"error": "Bad", "errorDescription": "token app-token-secret"}`} {
 		srv, _ := vendorServer(t, 500, resp)
