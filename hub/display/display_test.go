@@ -27,3 +27,25 @@ func TestClean(t *testing.T) {
 		t.Errorf("Clean = %q, want truncation to 3 characters", got)
 	}
 }
+
+func TestCleanMultiline(t *testing.T) {
+	cases := []struct {
+		in   string
+		max  int
+		want string
+	}{
+		{"line1\nline2", 100, "line1\nline2"},
+		{"a\r\nb\rc", 100, "a\nb\nc"},             // CRLF and lone CR become LF
+		{"x\u202Ey\u2066z", 100, "xyz"},           // bidi controls removed
+		{"t\tab\x00\x07\x1b[31m", 100, "tab[31m"}, // other control characters removed
+		{"bad\xffutf8", 100, "badutf8"},           // invalid UTF-8 removed
+		{"\u0085next line", 100, "next line"},     // C1 controls removed
+		{"abc\ndef", 5, "abc\nd"},                 // a kept newline counts as a character
+		{"anything", 0, ""},
+	}
+	for _, c := range cases {
+		if got := CleanMultiline(c.in, c.max); got != c.want {
+			t.Errorf("CleanMultiline(%q, %d) = %q, want %q", c.in, c.max, got, c.want)
+		}
+	}
+}
