@@ -73,8 +73,47 @@ export function installGuards(router: Router): void {
   })
 }
 
+// A lazy view that fails to load with one of these messages (Chromium,
+// Firefox, Safari, Vite's CSS preload) is most likely a chunk of the build
+// before a hub upgrade: the new build has new hashed names.
+const STALE_CHUNK = /dynamically imported module|Importing a module script failed|Unable to preload CSS/i
+const CHUNK_RELOAD_KEY = 'ovp.chunkReload'
+const CHUNK_RELOAD_WINDOW_MS = 10_000
+
+function lastChunkReload(): { path?: unknown; at?: unknown } | null {
+  try {
+    return JSON.parse(sessionStorage.getItem(CHUNK_RELOAD_KEY) ?? 'null') as { path?: unknown; at?: unknown } | null
+  } catch {
+    return null
+  }
+}
+
+// installChunkReload loads the target page as a new document when its view
+// chunk is gone, so a long-lived tab picks up the new build instead of
+// silently not navigating. If the same page fails again within a few seconds
+// of such a reload, the cause is something else, so it stops and says so.
+export function installChunkReload(router: Router): void {
+  router.onError((err: unknown, to) => {
+    const text = err instanceof Error ? err.message : String(err)
+    if (!STALE_CHUNK.test(text)) return
+    const now = Date.now()
+    const last = lastChunkReload()
+    if (last && last.path === to.fullPath && typeof last.at === 'number' && now - last.at < CHUNK_RELOAD_WINDOW_MS) {
+      pushToast({ kind: 'error', message: translate('errors.page_load') })
+      return
+    }
+    try {
+      sessionStorage.setItem(CHUNK_RELOAD_KEY, JSON.stringify({ path: to.fullPath, at: now }))
+    } catch {
+      // storage disabled: reload anyway, the window check is a safety net
+    }
+    hardNavigate(to.fullPath)
+  })
+}
+
 export function createAppRouter(history: RouterHistory = createWebHistory()): Router {
   const router = createRouter({ history, routes, scrollBehavior: () => ({ top: 0 }) })
   installGuards(router)
+  installChunkReload(router)
   return router
 }

@@ -1,10 +1,11 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { createMemoryHistory } from 'vue-router'
+import { createMemoryHistory, createRouter } from 'vue-router'
 import { ApiError, apiFetch } from '@/api/client'
 import type { Role } from '@/api/types'
+import { dismissToast, toasts } from '@/components/toast'
 import { handleApiError } from './apiErrorRouting'
-import { createAppRouter } from './router'
+import { createAppRouter, installChunkReload } from './router'
 import { useAuthStore } from './stores/auth'
 import { hardNavigate } from './utils/navigation'
 
@@ -176,5 +177,57 @@ describe('global error routing', () => {
     handleApiError({ status: 403, code: 'password_change_required' }, router, auth)
     await vi.waitFor(() => expect(router.currentRoute.value.fullPath).toBe('/account?force=1'))
     expect(auth.user?.must_change_password).toBe(true)
+  })
+})
+
+describe('stale chunks after a hub upgrade', () => {
+  const stale = () => Promise.reject(new TypeError('Failed to fetch dynamically imported module: /assets/BoardView-old.js'))
+  function makeRouter() {
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/', name: 'overview', component: { render: () => null } },
+        { path: '/board', name: 'board', component: stale },
+        { path: '/broken', name: 'broken', component: () => Promise.reject(new Error('boom')) },
+      ],
+    })
+    installChunkReload(router)
+    return router
+  }
+
+  beforeEach(() => {
+    sessionStorage.clear()
+    for (const t of [...toasts]) dismissToast(t.id)
+  })
+
+  it('loads the page again as a new document, once, and says so if that did not help', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(1_790_000_000_000)
+    try {
+      const router = makeRouter()
+      await router.push('/').catch(() => {})
+      await router.push('/board?x=1').catch(() => {})
+      expect(leave).toHaveBeenCalledWith('/board?x=1')
+
+      // After the reload the same page fails again right away: no reload loop.
+      leave.mockClear()
+      await makeRouter().push('/board?x=1').catch(() => {})
+      expect(leave).not.toHaveBeenCalled()
+      expect(toasts.map((t) => t.message)).toEqual(['This page could not be loaded. Check your connection and reload the panel.'])
+
+      // Much later it is a new upgrade again.
+      vi.setSystemTime(1_790_000_000_000 + 60_000)
+      await makeRouter().push('/board?x=1').catch(() => {})
+      expect(leave).toHaveBeenCalledWith('/board?x=1')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('leaves other navigation errors alone', async () => {
+    const router = makeRouter()
+    await router.push('/broken').catch(() => {})
+    expect(leave).not.toHaveBeenCalled()
+    expect(toasts).toHaveLength(0)
   })
 })
