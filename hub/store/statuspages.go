@@ -56,7 +56,7 @@ func scanStatusPage(r displayRow) (StatusPage, error) {
 }
 
 // statusPageConflict reports a slug or domain already used by a page
-// other than selfID. It runs inside the single writer, so the check and
+// other than selfID, ignoring ASCII case like the schema does. It runs inside the single writer, so the check and
 // the following write cannot interleave with another write.
 func statusPageConflict(ctx context.Context, tx *sql.Tx, slug, domain string, selfID int64) error {
 	var n int
@@ -130,6 +130,8 @@ func (s *Store) GetStatusPage(ctx context.Context, id int64) (*StatusPage, error
 	return s.statusPageWhere(ctx, `id = ?`, id)
 }
 
+// StatusPageBySlug finds a page by slug, ignoring ASCII case (the column
+// is COLLATE NOCASE).
 func (s *Store) StatusPageBySlug(ctx context.Context, slug string) (*StatusPage, error) {
 	return s.statusPageWhere(ctx, `slug = ?`, slug)
 }

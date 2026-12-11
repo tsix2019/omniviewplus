@@ -20,16 +20,18 @@ CREATE TABLE dashboards (
 
 CREATE TABLE status_pages (
   id INTEGER PRIMARY KEY,
-  slug TEXT NOT NULL UNIQUE,
+  slug TEXT NOT NULL UNIQUE COLLATE NOCASE,
   title TEXT NOT NULL,
   description TEXT NOT NULL DEFAULT '',
-  domain TEXT NOT NULL DEFAULT '',
+  domain TEXT NOT NULL DEFAULT '' COLLATE NOCASE,
   published INTEGER NOT NULL DEFAULT 0,
   items TEXT NOT NULL DEFAULT '[]',
   theme TEXT NOT NULL DEFAULT 'auto',
   created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
 );
-CREATE UNIQUE INDEX status_pages_domain ON status_pages(domain) WHERE domain <> '';
+-- Slugs and domains are unique regardless of ASCII case (host names are
+-- case-insensitive); lookups by slug or domain fold case as well.
+CREATE UNIQUE INDEX status_pages_domain ON status_pages(domain COLLATE NOCASE) WHERE domain <> '';
 
 CREATE TABLE status_incidents (
   id INTEGER PRIMARY KEY,

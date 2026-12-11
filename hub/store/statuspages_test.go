@@ -2,7 +2,9 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -164,5 +166,36 @@ func TestStatusIncidents(t *testing.T) {
 	}
 	if _, err := st.GetStatusIncident(ctx, ids[0]); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("incident survived page delete: %v", err)
+	}
+}
+
+// Slugs and domains are unique regardless of ASCII case, in the conflict
+// check and in the schema itself (the validator is not the only guard).
+func TestStatusPageSlugAndDomainIgnoreCase(t *testing.T) {
+	st, _ := openDisplayStore(t)
+	ctx := context.Background()
+	if _, err := st.CreateStatusPage(ctx, &StatusPage{Slug: "foo", Title: "A", Domain: "status.example.test", Items: "[]", Theme: "auto"}, 1); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if _, err := st.CreateStatusPage(ctx, &StatusPage{Slug: "Foo", Title: "B", Items: "[]", Theme: "auto"}, 1); !errors.Is(err, ErrStatusSlugTaken) {
+		t.Fatalf("slug Foo after foo: err = %v, want ErrStatusSlugTaken", err)
+	}
+	if _, err := st.CreateStatusPage(ctx, &StatusPage{Slug: "bar", Title: "B", Domain: "Status.Example.TEST", Items: "[]", Theme: "auto"}, 1); !errors.Is(err, ErrStatusDomainTaken) {
+		t.Fatalf("domain in other case: err = %v, want ErrStatusDomainTaken", err)
+	}
+	for _, q := range []string{
+		`INSERT INTO status_pages(slug, title, created_at, updated_at) VALUES ('FOO', 'raw', 1, 1)`,
+		`INSERT INTO status_pages(slug, title, domain, created_at, updated_at) VALUES ('raw', 'raw', 'STATUS.example.test', 1, 1)`,
+	} {
+		err := st.Write(ctx, func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, q)
+			return err
+		})
+		if err == nil || !strings.Contains(err.Error(), "UNIQUE constraint failed") {
+			t.Errorf("%s: err = %v, want a UNIQUE constraint failure", q, err)
+		}
+	}
+	if n, err := st.CountStatusPages(ctx); err != nil || n != 1 {
+		t.Fatalf("count = %d, %v; want 1", n, err)
 	}
 }
