@@ -48,7 +48,7 @@ These properties are intentional. A way around any of them is a vulnerability we
 - **Secrets are encrypted at rest.** Notification channel secrets and TOTP secrets are encrypted with a master key that is kept outside the database and outside database backups.
 - **Verified self-updates.** `ovp-hub update` and `ovp-agent update` verify the Ed25519 signature of `SHA256SUMS` with a public key compiled into the binaries, then check the file against it. A build without an embedded key refuses to install anything downloaded from GitHub. The install scripts and `deploy/install-hub.sh` check `SHA256SUMS` only, not its signature.
 - **Least privilege.** On systemd and OpenRC systems the agent runs as a dedicated unprivileged user, and the hub Docker image runs as a non-root user.
-- **Login protection.** Repeated failed logins lock the account or address for a time, and two-step verification (TOTP) is available.
+- **Login protection.** Five failed logins within 15 minutes lock that user name, and separately that address, for 15 minutes, and a security notification is sent to the notification channels. Two-step verification (TOTP) is available, and each code works only once.
 
 ## Known limitations
 

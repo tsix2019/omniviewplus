@@ -49,6 +49,18 @@ docker exec -it ovp-hub /opt/ovp-hub/ovp-hub user reset-password <name>
 
 If you can still sign in, you can turn two-step verification off in the panel with your password and a current code or recovery code.
 
+## Why is my sign-in locked?
+
+Five failed sign-ins within 15 minutes lock that user name for 15 minutes, and the same limit applies to each IP address. While a user name is locked, even the correct password is refused until the time is up. A lock sends a security notification to all enabled notification channels (see [Alerts and notifications](/guide/alerts)). An administrator on the hub machine can also clear a forgotten password or two-step verification with the commands in the previous question.
+
+## Why is my verification code rejected?
+
+A two-step verification code can be used only once. After you sign in with a code, the same code is refused until the authenticator shows the next one (up to 30 seconds). Wait for the new code and try again. Recovery codes are one-time as well.
+
+## Which user names cannot be used?
+
+`agent` and `system` are reserved names. The setup wizard and **Settings → Users** refuse them. Users that already exist are not affected.
+
 ## How long is data kept?
 
 By default raw samples are kept for 24 hours, 1-minute averages for 7 days and 1-hour averages for 1 year. Resolved alerts are kept for 90 days and the audit log for 180 days. All of it is configurable; see [Hub configuration](/reference/hub-config).

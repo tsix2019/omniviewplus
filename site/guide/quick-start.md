@@ -27,7 +27,7 @@ All data lives in the `/data` volume. For a Compose file and the available setti
 
 ## 2. Create the admin account
 
-Open `http://<hub address>:4399` in a browser. On a fresh installation the panel shows a setup wizard that creates the first administrator. Passwords need at least 10 characters.
+Open `http://<hub address>:4399` in a browser. On a fresh installation the panel shows a setup wizard that creates the first administrator. Passwords need at least 10 characters. The user names `agent` and `system` are reserved and cannot be used.
 
 The wizard is available only while no user exists. After that, more users are created by an administrator under **Settings → Users**.
 
