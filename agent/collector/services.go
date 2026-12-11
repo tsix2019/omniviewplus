@@ -182,13 +182,7 @@ func (c *servicesCollector) Name() string { return "services" }
 func (c *servicesCollector) sources() (units bool, pm *pkgManager) {
 	c.detect.Do(func() {
 		o := c.opts()
-		contained := c.containerized
-		if contained == nil {
-			contained = func() bool {
-				return installtype.FromEnv(os.Getenv("OVP_INSTALL_TYPE")) == installtype.Docker || os.Getenv("HOST_ROOT") != ""
-			}
-		}
-		if contained() {
+		if c.isContainerized() {
 			return
 		}
 		booted := c.booted
@@ -211,6 +205,21 @@ func (c *servicesCollector) sources() (units bool, pm *pkgManager) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.units, c.pm
+}
+
+// isContainerized reports whether the agent sees a container instead of the
+// host: c.containerized when set (tests), else agentContainerized.
+func (c *servicesCollector) isContainerized() bool {
+	if c.containerized != nil {
+		return c.containerized()
+	}
+	return agentContainerized()
+}
+
+// agentContainerized reports whether the agent runs in a container that is
+// not the host: the Docker install, or any install with HOST_ROOT set.
+func agentContainerized() bool {
+	return installtype.FromEnv(os.Getenv("OVP_INSTALL_TYPE")) == installtype.Docker || os.Getenv("HOST_ROOT") != ""
 }
 
 func (c *servicesCollector) Unsupported() []string {

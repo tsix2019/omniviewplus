@@ -2,12 +2,10 @@ package collector
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 
-	"github.com/tsix2019/omniviewplus/internal/installtype"
 	"github.com/tsix2019/omniviewplus/proto/metrics"
 )
 
@@ -109,13 +107,7 @@ func (c *servicesCollector) UnsupportedReason() string {
 	if units && pm != nil {
 		return ""
 	}
-	contained := c.containerized
-	if contained == nil {
-		contained = func() bool {
-			return installtype.FromEnv(os.Getenv("OVP_INSTALL_TYPE")) == installtype.Docker || os.Getenv("HOST_ROOT") != ""
-		}
-	}
-	if contained() {
+	if c.isContainerized() {
 		return "the agent runs in a container and cannot see the host's services and packages"
 	}
 	var why []string
