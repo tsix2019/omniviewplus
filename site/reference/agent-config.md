@@ -30,7 +30,7 @@ Use the flag `--config <path>` to load a different file. A file named this way m
 | `OVP_STATE_DIR` | `--state-dir` | `state_dir` | `/var/lib/ovp-agent` on Linux, `/usr/local/var/ovp-agent` on macOS, `%ProgramData%\OmniViewPlus\agent` on Windows | Directory for the agent's state file. On OpenWrt, `ovp-agent install` uses `/etc/ovp-agent` instead, because `/var` is in RAM there |
 | `OVP_COLLECTORS` | `--collectors` | `collectors` | `all` | Comma-separated list of collectors. Prefix a name with `-` to disable it, for example `all,-diskio`. Unknown names are reported as a warning |
 | `OVP_PROBE_ALLOW` | `--probe-allow` | `probe_allow` | `local` | Which targets this agent may probe. See [Probe allowlist](#probe-allowlist) |
-| `OVP_CA_FILE` | `--ca-file` | `ca_file` | empty | PEM file with an additional CA certificate to trust, for a hub that uses a private or self-signed certificate. It is added to the system's trusted certificates |
+| `OVP_CA_FILE` | `--ca-file` | `ca_file` | empty | PEM file with an additional CA certificate to trust, for a hub that uses a private or self-signed certificate. It is added to the system's trusted certificates, and HTTPS probes trust it too |
 | `OVP_PUBLIC_IP_URL` | `--public-ip-url` | `public_ip_url` | empty | Address that answers with this machine's public IP. Empty means the public IP is not looked up |
 | `OVP_UPDATE_CHECK` | `--update-check` | `update_check` | `true` | Allow upgrades pushed by the hub and local update checks. Write the flag as `--update-check=false` |
 | `OVP_GITHUB_MIRROR` | `--github-mirror` | `github_mirror` | empty | Mirror prefix for downloads from GitHub |

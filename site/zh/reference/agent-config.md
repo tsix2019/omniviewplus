@@ -30,7 +30,7 @@
 | `OVP_STATE_DIR` | `--state-dir` | `state_dir` | Linux 为 `/var/lib/ovp-agent`，macOS 为 `/usr/local/var/ovp-agent`，Windows 为 `%ProgramData%\OmniViewPlus\agent` | 采集端状态文件所在的目录。在 OpenWrt 上，`ovp-agent install` 改用 `/etc/ovp-agent`，因为那里的 `/var` 在内存中 |
 | `OVP_COLLECTORS` | `--collectors` | `collectors` | `all` | 逗号分隔的采集器列表。名称前加 `-` 表示禁用，例如 `all,-diskio`。未知的名称会以警告提示 |
 | `OVP_PROBE_ALLOW` | `--probe-allow` | `probe_allow` | `local` | 本采集端允许探测哪些目标，见[探测白名单](#探测白名单) |
-| `OVP_CA_FILE` | `--ca-file` | `ca_file` | 空 | 包含额外 CA 证书的 PEM 文件，用于服务端使用私有或自签证书的情况。它会被加入系统信任的证书中 |
+| `OVP_CA_FILE` | `--ca-file` | `ca_file` | 空 | 包含额外 CA 证书的 PEM 文件，用于服务端使用私有或自签证书的情况。它会被加入系统信任的证书中，HTTPS 探测也会信任它 |
 | `OVP_PUBLIC_IP_URL` | `--public-ip-url` | `public_ip_url` | 空 | 返回本机公网 IP 的地址。为空表示不查询公网 IP |
 | `OVP_UPDATE_CHECK` | `--update-check` | `update_check` | `true` | 是否允许服务端推送升级以及本机检查更新。参数要写成 `--update-check=false` |
 | `OVP_GITHUB_MIRROR` | `--github-mirror` | `github_mirror` | 空 | 从 GitHub 下载时使用的镜像前缀 |
