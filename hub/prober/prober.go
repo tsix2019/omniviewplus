@@ -119,7 +119,10 @@ func NewRunner(allowSpec string, allowWrite bool, clk clock.Clock, log *slog.Log
 		AllowWrite:    allowWrite,
 		Log:           log,
 	}
-	// Unprivileged ICMP only (decision D9): without it icmp probes fail with
+	// No privilege is asked for (decision D9). NewPinger uses the
+	// unprivileged ICMP socket where ping_group_range allows it, falls back
+	// to a raw socket only when the process already has the privilege (root
+	// or CAP_NET_RAW), and returns nil otherwise; icmp probes then fail with
 	// "icmp: not available on this host".
 	if p := probe.NewPinger(); p != nil {
 		r.Pinger = p
