@@ -12,6 +12,11 @@ fi
 
 pnpm --dir web install --frozen-lockfile
 pnpm --dir web run build
+# Only replace the embedded copy once the build has produced a new one.
+if [ ! -f web/dist/index.html ]; then
+  echo "embed-web: the build did not produce web/dist/index.html; hub/webui/dist left unchanged" >&2
+  exit 1
+fi
 rm -rf hub/webui/dist
 cp -R web/dist hub/webui/dist
 echo "embed-web: copied web/dist to hub/webui/dist"

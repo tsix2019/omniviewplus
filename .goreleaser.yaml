@@ -126,11 +126,15 @@ archives:
     files:
       - LICENSE*
       - NOTICE*
-      - deploy/ovp-hub.service
+      - src: deploy/ovp-hub.service
+        info:
+          mode: 0644
       # Every agent binary, served by the hub under /dl/.
       - src: build/agents/*
         dst: agents
         strip_parent: true
+        info:
+          mode: 0755
 
 checksum:
   name_template: SHA256SUMS
@@ -178,7 +182,8 @@ dockers_v2:
       - ghcr.io/tsix2019/omniviewplus-hub
     tags:
       - "{{ .Version }}"
-      - latest
+      # Pre-releases never move "latest" (an empty tag is skipped).
+      - "{{ if not .Prerelease }}latest{{ end }}"
     platforms:
       - linux/amd64
       - linux/arm64
@@ -202,7 +207,8 @@ dockers_v2:
       - ghcr.io/tsix2019/omniviewplus-agent
     tags:
       - "{{ .Version }}"
-      - latest
+      # Pre-releases never move "latest" (an empty tag is skipped).
+      - "{{ if not .Prerelease }}latest{{ end }}"
     platforms:
       - linux/amd64
       - linux/arm64

@@ -44,6 +44,14 @@ func ArchiveName(binary, version, goos, arch string) string {
 	return binary + "_" + version + "_" + goos + "_" + arch + ext
 }
 
+// AgentFileName returns the uncompressed agent file name for a version
+// (without a "v" prefix), OS and release arch name (see ArchName), e.g.
+// ovp-agent_0.2.0_linux_armv7 or ovp-agent_0.2.0_windows_amd64.exe. It is
+// the inverse of ParseAgentFileName for released targets.
+func AgentFileName(version, goos, arch string) string {
+	return BinaryName("ovp-agent_"+version+"_"+goos+"_"+arch, goos)
+}
+
 var agentFileRe = regexp.MustCompile(`^ovp-agent_([0-9A-Za-z.+-]+)_(linux|windows|darwin)_(amd64|arm64|armv7|386|riscv64|mipsle|mips)(\.exe)?$`)
 
 // agentTargets are the os/arch pairs the release builds the agent for.

@@ -20,12 +20,15 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/tsix2019/omniviewplus/hub/update"
+	"github.com/tsix2019/omniviewplus/internal/ghrelease"
 )
 
 // tmpPrefix starts the names of files being written. Such names never pass
-// update.ParseAgentFileName, and clean removes leftovers of an interrupted add.
+// ghrelease.ParseAgentFileName, and clean removes leftovers of an interrupted add.
 const tmpPrefix = ".tmp-"
+
+// copyContents copies the binary; a variable only so tests can make it fail.
+var copyContents = io.Copy
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stderr))
@@ -94,8 +97,8 @@ func run(args []string, stderr io.Writer) int {
 		if err != nil {
 			return fail(err)
 		}
-		name := update.AgentFileName(*version, goos, arch)
-		if _, _, _, ok := update.ParseAgentFileName(name); !ok {
+		name := ghrelease.AgentFileName(*version, goos, arch)
+		if _, _, _, ok := ghrelease.ParseAgentFileName(name); !ok {
 			return fail(fmt.Errorf("%q is not a file name the hub would serve (target %s, version %s)", name, *target, *version))
 		}
 		if err := add(*out, name, *path); err != nil {
@@ -144,7 +147,7 @@ func clean(dir string) error {
 	var remove, foreign []string
 	for _, e := range entries {
 		name := e.Name()
-		_, _, _, isAgent := update.ParseAgentFileName(name)
+		_, _, _, isAgent := ghrelease.ParseAgentFileName(name)
 		if !e.IsDir() && (isAgent || strings.HasPrefix(name, tmpPrefix)) {
 			remove = append(remove, name)
 		} else {
@@ -164,7 +167,7 @@ func clean(dir string) error {
 	return nil
 }
 
-// add durably copies the regular file src into dir under name: a fresh
+// add durably copies the regular file src into dir under name, mode 0755: a fresh
 // temporary file is created exclusively, filled, synced and renamed over
 // name, which replaces any existing file or symlink without following it.
 func add(dir, name, src string) (err error) {
@@ -193,7 +196,12 @@ func add(dir, name, src string) (err error) {
 			root.Remove(tmp)
 		}
 	}()
-	_, err = io.Copy(out, in)
+	_, err = copyContents(out, in)
+	if err == nil {
+		// Set the mode explicitly so it does not depend on the umask. This is
+		// done on the open file, which becomes the final file by rename.
+		err = out.Chmod(0o755)
+	}
 	if err == nil {
 		err = out.Sync()
 	}

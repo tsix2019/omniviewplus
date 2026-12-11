@@ -40,7 +40,7 @@ const (
 
 // AgentFileName returns the /dl/ file name of an agent binary.
 func AgentFileName(version, goos, arch string) string {
-	return ghrelease.BinaryName("ovp-agent_"+version+"_"+goos+"_"+arch, goos)
+	return ghrelease.AgentFileName(version, goos, arch)
 }
 
 // ParseAgentFileName is the whitelist for agent file names: anything it

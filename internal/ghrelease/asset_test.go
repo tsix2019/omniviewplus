@@ -503,3 +503,19 @@ func TestParseAgentFileName(t *testing.T) {
 		t.Error("IsAgentTarget disagrees with the released targets")
 	}
 }
+
+func TestAgentFileName(t *testing.T) {
+	for _, c := range []struct{ version, goos, arch, want string }{
+		{"0.2.0", "linux", "armv7", "ovp-agent_0.2.0_linux_armv7"},
+		{"0.2.0", "windows", "amd64", "ovp-agent_0.2.0_windows_amd64.exe"},
+		{"1.0.0-rc.1", "darwin", "arm64", "ovp-agent_1.0.0-rc.1_darwin_arm64"},
+	} {
+		got := ghrelease.AgentFileName(c.version, c.goos, c.arch)
+		if got != c.want {
+			t.Errorf("AgentFileName(%q, %q, %q) = %q; want %q", c.version, c.goos, c.arch, got, c.want)
+		}
+		if v, goos, arch, ok := ghrelease.ParseAgentFileName(got); !ok || v != c.version || goos != c.goos || arch != c.arch {
+			t.Errorf("ParseAgentFileName(%q) = %q %q %q %v; want the inputs back", got, v, goos, arch, ok)
+		}
+	}
+}
