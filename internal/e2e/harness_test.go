@@ -1,0 +1,573 @@
+//go:build e2e
+
+package e2e
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/cookiejar"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	_ "modernc.org/sqlite"
+
+	"github.com/tsix2019/omniviewplus/hub/update"
+	"github.com/tsix2019/omniviewplus/internal/ghrelease"
+	"github.com/tsix2019/omniviewplus/internal/selfupdate"
+)
+
+// Request bodies defined by proto/openapi.yaml (written by the API plan).
+const (
+	setupBody       = `{"username":"admin","password":"e2e-correct-horse-battery"}`
+	loginBody       = `{"username":"admin","password":"e2e-correct-horse-battery"}`
+	enrollTokenBody = `{"name":"e2e"}`
+)
+
+const (
+	metaVersionVar = "github.com/tsix2019/omniviewplus/proto/meta.Version"
+	reportInterval = 5 * time.Second // the smallest OVP_REPORT_INTERVAL the hub accepts
+)
+
+// Binaries built once for the whole package.
+var bins struct{ hub, agentV1, agentV2, agentV3 string }
+
+func TestMain(m *testing.M) {
+	os.Exit(buildAndRun(m))
+}
+
+func buildAndRun(m *testing.M) int {
+	dir, err := os.MkdirTemp("", "ovp-e2e-bin-")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "e2e:", err)
+		return 1
+	}
+	defer os.RemoveAll(dir)
+	root, err := repoRoot()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "e2e:", err)
+		return 1
+	}
+	for _, b := range []struct {
+		out            *string
+		name, pkg, ver string
+	}{
+		{&bins.hub, "ovp-hub", "./hub/cmd/ovp-hub", "0.0.1"},
+		{&bins.agentV1, "ovp-agent-0.0.1", "./agent/cmd/ovp-agent", "0.0.1"},
+		{&bins.agentV2, "ovp-agent-0.0.2", "./agent/cmd/ovp-agent", "0.0.2"},
+		{&bins.agentV3, "ovp-agent-0.0.3", "./agent/cmd/ovp-agent", "0.0.3"},
+	} {
+		*b.out = filepath.Join(dir, exeName(b.name))
+		cmd := exec.Command("go", "build", "-tags", "nowebui", "-ldflags", "-X "+metaVersionVar+"="+b.ver, "-o", *b.out, b.pkg)
+		cmd.Dir = root
+		cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			fmt.Fprintf(os.Stderr, "e2e: build %s: %v\n%s", b.name, err, out)
+			return 1
+		}
+	}
+	return m.Run()
+}
+
+func repoRoot() (string, error) {
+	dir, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			return dir, nil
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return "", fmt.Errorf("go.mod not found above the test directory")
+		}
+		dir = parent
+	}
+}
+
+func exeName(name string) string {
+	if runtime.GOOS == "windows" {
+		return name + ".exe"
+	}
+	return name
+}
+
+// waitFor polls cond until it holds or the deadline passes.
+func waitFor(t *testing.T, timeout time.Duration, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for {
+		if cond() {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out after %s waiting for %s", timeout, what)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
+// logBuffer collects process output from several goroutines.
+type logBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *logBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *logBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
+// cleanEnv is the test's environment without any OVP_* variable, plus extra.
+func cleanEnv(extra ...string) []string {
+	var env []string
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "OVP_") {
+			env = append(env, kv)
+		}
+	}
+	return append(env, extra...)
+}
+
+func copyFile(t *testing.T, src, dst string) {
+	t.Helper()
+	data, err := os.ReadFile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dst, data, 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func freeAddr(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	return ln.Addr().String()
+}
+
+// ---------------------------------------------------------------- hub ----
+
+type Hub struct {
+	t       *testing.T
+	Dir     string // holds the ovp-hub binary and its agents/ directory
+	DataDir string
+	Addr    string
+	URL     string
+
+	client *http.Client // keeps the admin session cookie
+	cmd    *exec.Cmd
+	log    *logBuffer
+	dbOnce sync.Once
+	dbConn *sql.DB
+}
+
+func NewHub(t *testing.T) *Hub {
+	t.Helper()
+	dir := t.TempDir()
+	h := &Hub{t: t, Dir: dir, DataDir: filepath.Join(dir, "data"), Addr: freeAddr(t), log: &logBuffer{}}
+	h.URL = "http://" + h.Addr
+	copyFile(t, bins.hub, h.exe())
+	jar, _ := cookiejar.New(nil)
+	h.client = &http.Client{Jar: jar, Timeout: 15 * time.Second}
+	t.Cleanup(func() {
+		h.Kill()
+		if h.dbConn != nil {
+			h.dbConn.Close()
+		}
+		if t.Failed() {
+			t.Logf("---- hub log ----\n%s", h.log.String())
+		}
+	})
+	return h
+}
+
+func (h *Hub) exe() string { return filepath.Join(h.Dir, exeName("ovp-hub")) }
+
+// BundleAgent places an agent binary where the hub imports bundled agents
+// from at start-up. Call it before Start.
+func (h *Hub) BundleAgent(version, src string) {
+	h.t.Helper()
+	name := update.AgentFileName(version, runtime.GOOS, ghrelease.ArchName(runtime.GOARCH))
+	copyFile(h.t, src, filepath.Join(h.Dir, "agents", name))
+}
+
+func (h *Hub) Start() {
+	h.t.Helper()
+	cmd := exec.Command(h.exe(), "serve")
+	cmd.Env = cleanEnv(
+		"OVP_LISTEN="+h.Addr,
+		"OVP_DATA_DIR="+h.DataDir,
+		"OVP_PUBLIC_URL="+h.URL,
+		"OVP_REPORT_INTERVAL=5s",
+		"OVP_UPDATE_CHECK=false", // e2e tests never contact GitHub
+		"OVP_BACKUP_INTERVAL=0",
+		"OVP_LOG_LEVEL=debug",
+	)
+	cmd.Stdout, cmd.Stderr = h.log, h.log
+	if err := cmd.Start(); err != nil {
+		h.t.Fatalf("start hub: %v", err)
+	}
+	h.cmd = cmd
+	probe := &http.Client{Timeout: 2 * time.Second}
+	waitFor(h.t, 30*time.Second, "the hub to answer /healthz", func() bool {
+		resp, err := probe.Get(h.URL + "/healthz")
+		if err != nil {
+			return false
+		}
+		resp.Body.Close()
+		return resp.StatusCode == http.StatusOK
+	})
+}
+
+// Kill stops the hub abruptly, like a crash or power loss.
+func (h *Hub) Kill() {
+	if h.cmd == nil {
+		return
+	}
+	h.cmd.Process.Kill()
+	h.cmd.Wait()
+	h.cmd = nil
+}
+
+// post sends a JSON POST the way the web panel does.
+func (h *Hub) post(path, body string) (int, []byte) {
+	h.t.Helper()
+	req, err := http.NewRequest(http.MethodPost, h.URL+path, strings.NewReader(body))
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", h.URL)
+	resp, err := h.client.Do(req)
+	if err != nil {
+		h.t.Fatalf("POST %s: %v", path, err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, b
+}
+
+// Setup creates the administrator and signs in.
+func (h *Hub) Setup() {
+	h.t.Helper()
+	if code, body := h.post("/api/v1/setup", setupBody); code/100 != 2 {
+		h.t.Fatalf("setup: %d %s", code, body)
+	}
+	if code, body := h.post("/api/v1/auth/login", loginBody); code/100 != 2 {
+		h.t.Fatalf("login: %d %s", code, body)
+	}
+}
+
+// Same value as ingest.PrefixEnroll; repeated here so the black-box tests do
+// not link the hub's ingest package.
+const ingestPrefixEnroll = "ovp_enr_"
+
+// EnrollToken creates an enrollment token and returns its plaintext.
+func (h *Hub) EnrollToken() string {
+	h.t.Helper()
+	code, body := h.post("/api/v1/enroll-tokens", enrollTokenBody)
+	if code/100 != 2 {
+		h.t.Fatalf("create enroll token: %d %s", code, body)
+	}
+	// EnrollTokenCreated: {enroll_token, token, install}; the plaintext is in "token".
+	var created struct {
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(body, &created); err != nil || !strings.HasPrefix(created.Token, ingestPrefixEnroll) {
+		h.t.Fatalf("no enrollment token in the response: %v: %s", err, body)
+	}
+	return created.Token
+}
+
+// Upgrade asks the hub to push an agent upgrade and expects it to be accepted.
+func (h *Hub) Upgrade(deviceID int64, version string) {
+	h.t.Helper()
+	code, body := h.post(fmt.Sprintf("/api/v1/devices/%d/upgrade", deviceID), `{"version":"`+version+`"}`)
+	if code != http.StatusAccepted {
+		h.t.Fatalf("upgrade to %s: %d %s", version, code, body)
+	}
+}
+
+// OpenStream subscribes to the SSE stream as the admin and keeps reading
+// until ctx is cancelled. The returned channel is closed when it ends.
+func (h *Hub) OpenStream(ctx context.Context, topics string) <-chan struct{} {
+	h.t.Helper()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, h.URL+"/api/v1/stream?topics="+topics, nil)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	req.Header.Set("Accept", "text/event-stream")
+	streaming := &http.Client{Jar: h.client.Jar} // no timeout: the response never ends
+	resp, err := streaming.Do(req)
+	if err != nil {
+		h.t.Fatalf("open stream: %v", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		resp.Body.Close()
+		h.t.Fatalf("open stream: status %d", resp.StatusCode)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer resp.Body.Close()
+		io.Copy(io.Discard, resp.Body)
+	}()
+	return done
+}
+
+// db opens the hub's SQLite file read-only. The schema is fixed by the spec.
+func (h *Hub) db() *sql.DB {
+	h.t.Helper()
+	h.dbOnce.Do(func() {
+		path := filepath.Join(h.DataDir, "ovp.db") // spec 19.2: config.DBPath()
+		if _, err := os.Stat(path); err != nil {
+			h.t.Fatalf("hub database: %v", err)
+		}
+		conn, err := sql.Open("sqlite", "file:"+filepath.ToSlash(path)+"?mode=ro&_pragma=busy_timeout(5000)")
+		if err != nil {
+			h.t.Fatal(err)
+		}
+		h.dbConn = conn
+	})
+	return h.dbConn
+}
+
+type deviceRow struct {
+	ID           int64
+	AgentVersion string
+	LastSeen     int64
+}
+
+// devices returns all device rows; nil if the query fails (callers poll).
+func (h *Hub) devices() []deviceRow {
+	rows, err := h.db().Query(`SELECT id, agent_version, last_seen FROM devices ORDER BY id`)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var out []deviceRow
+	for rows.Next() {
+		var d deviceRow
+		if err := rows.Scan(&d.ID, &d.AgentVersion, &d.LastSeen); err != nil {
+			return nil
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
+// sampleTimes returns the stored timestamps (Unix ms, ascending) of one
+// unlabelled metric of a device.
+func (h *Hub) sampleTimes(deviceID int64, metric string) []int64 {
+	rows, err := h.db().Query(`
+		SELECT r.ts FROM samples_raw r
+		JOIN series s ON s.id = r.series_id
+		WHERE s.device_id = ? AND s.metric = ? AND s.label = ''
+		ORDER BY r.ts`, deviceID, metric)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var out []int64
+	for rows.Next() {
+		var ts int64
+		if err := rows.Scan(&ts); err != nil {
+			return nil
+		}
+		out = append(out, ts)
+	}
+	return out
+}
+
+// -------------------------------------------------------------- agent ----
+
+type Agent struct {
+	t        *testing.T
+	Dir      string
+	StateDir string
+	Exits    chan int // exit code of every run that ended by itself
+
+	env []string
+	log *logBuffer
+
+	mu            sync.Mutex
+	cmd           *exec.Cmd
+	stopped       bool
+	done          chan struct{}
+	beforeRestart func(code int)
+}
+
+func NewAgent(t *testing.T, hub *Hub, src, enrollToken string) *Agent {
+	t.Helper()
+	dir := t.TempDir()
+	a := &Agent{t: t, Dir: dir, StateDir: filepath.Join(dir, "state"), Exits: make(chan int, 16), log: &logBuffer{}}
+	copyFile(t, src, a.exe())
+	a.env = cleanEnv(
+		"OVP_HUB="+hub.URL,
+		"OVP_ENROLL_TOKEN="+enrollToken,
+		"OVP_STATE_DIR="+a.StateDir,
+		"OVP_NAME=e2e-device",
+		"OVP_LOG_LEVEL=debug",
+	)
+	t.Cleanup(func() {
+		a.Stop()
+		if t.Failed() {
+			t.Logf("---- agent log ----\n%s", a.log.String())
+		}
+	})
+	return a
+}
+
+func (a *Agent) exe() string { return filepath.Join(a.Dir, exeName("ovp-agent")) }
+
+// SetBeforeRestart installs a hook that runs after the agent exited with a
+// restart code (10 or 11) and before the supervisor starts it again.
+func (a *Agent) SetBeforeRestart(fn func(code int)) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.beforeRestart = fn
+}
+
+// Start runs "ovp-agent run" under a minimal service manager: exit codes 10
+// (restart after upgrade) and 11 (rolled back) lead to an immediate restart.
+func (a *Agent) Start() {
+	a.t.Helper()
+	a.mu.Lock()
+	a.stopped = false
+	a.done = make(chan struct{})
+	done := a.done
+	a.mu.Unlock()
+	started := make(chan error, 1)
+	go a.supervise(done, started)
+	if err := <-started; err != nil {
+		a.t.Fatalf("start agent: %v", err)
+	}
+}
+
+func (a *Agent) supervise(done chan struct{}, started chan<- error) {
+	defer close(done)
+	first := true
+	for {
+		cmd := exec.Command(a.exe(), "run")
+		cmd.Env = a.env
+		cmd.Stdout, cmd.Stderr = a.log, a.log
+
+		a.mu.Lock()
+		if a.stopped {
+			a.mu.Unlock()
+			if first {
+				started <- nil
+			}
+			return
+		}
+		err := cmd.Start()
+		if err == nil {
+			a.cmd = cmd
+		}
+		a.mu.Unlock()
+		if first {
+			started <- err
+			first = false
+		}
+		if err != nil {
+			fmt.Fprintf(a.log, "supervisor: could not start the agent: %v\n", err)
+			return
+		}
+
+		cmd.Wait()
+		code := cmd.ProcessState.ExitCode()
+		a.mu.Lock()
+		a.cmd = nil
+		stopped, hook := a.stopped, a.beforeRestart
+		a.mu.Unlock()
+		if stopped {
+			return
+		}
+		fmt.Fprintf(a.log, "supervisor: agent exited with code %d\n", code)
+		select {
+		case a.Exits <- code:
+		default:
+		}
+		if code != selfupdate.ExitRestart && code != selfupdate.ExitRolledBack {
+			return
+		}
+		if hook != nil {
+			hook(code)
+		}
+	}
+}
+
+func (a *Agent) Stop() {
+	a.mu.Lock()
+	a.stopped = true
+	cmd, done := a.cmd, a.done
+	a.mu.Unlock()
+	if cmd != nil {
+		cmd.Process.Kill()
+	}
+	if done != nil {
+		<-done
+	}
+}
+
+// Version returns the output of "<agent binary> version".
+func (a *Agent) Version() string {
+	a.t.Helper()
+	out, err := exec.Command(a.exe(), "version").CombinedOutput()
+	if err != nil {
+		a.t.Fatalf("agent version: %v\n%s", err, out)
+	}
+	return string(out)
+}
+
+// startPair starts a hub and an agent 0.0.1 enrolled with a fresh token, and
+// waits until the device has its first stored sample.
+func startPair(t *testing.T) (*Hub, *Agent, deviceRow) {
+	t.Helper()
+	hub := NewHub(t)
+	hub.Start()
+	hub.Setup()
+	agent := NewAgent(t, hub, bins.agentV1, hub.EnrollToken())
+	agent.Start()
+
+	var dev deviceRow
+	waitFor(t, 60*time.Second, "the agent to enroll", func() bool {
+		ds := hub.devices()
+		if len(ds) != 1 || ds[0].LastSeen == 0 {
+			return false
+		}
+		dev = ds[0]
+		return true
+	})
+	waitFor(t, 60*time.Second, "the first stored sample", func() bool {
+		return len(hub.sampleTimes(dev.ID, "mem.usage")) >= 1
+	})
+	return hub, agent, dev
+}
