@@ -75,12 +75,62 @@ func TestLoadUpdateCheck(t *testing.T) {
 	}
 }
 
+func TestLoadDeepSettings(t *testing.T) {
+	empty := writeFile(t, "")
+	c, err := Load([]string{"--config", empty}, env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.DockerHost != "unix:///var/run/docker.sock" || c.Smartctl != "" || !c.ContainerLogs || c.EnableDocker || c.EnableSmart {
+		t.Errorf("defaults: %+v", c)
+	}
+	cases := []struct {
+		name string
+		file string
+		args []string
+		env  map[string]string
+		ok   func(c *Config) bool
+	}{
+		{"podman socket from env", "", nil, map[string]string{"OVP_DOCKER_HOST": "unix:///run/podman/podman.sock"},
+			func(c *Config) bool { return c.DockerHost == "unix:///run/podman/podman.sock" }},
+		{"env beats file", "docker_host: tcp://127.0.0.1:2375\n", nil, map[string]string{"OVP_DOCKER_HOST": "unix:///a.sock"},
+			func(c *Config) bool { return c.DockerHost == "unix:///a.sock" }},
+		{"file", "docker_host: tcp://127.0.0.1:2375\n", nil, nil,
+			func(c *Config) bool { return c.DockerHost == "tcp://127.0.0.1:2375" }},
+		{"flag beats env", "", []string{"--docker-host", "unix:///b.sock"}, map[string]string{"OVP_DOCKER_HOST": "unix:///a.sock"},
+			func(c *Config) bool { return c.DockerHost == "unix:///b.sock" }},
+		{"smartctl from env", "", nil, map[string]string{"OVP_SMARTCTL": "/usr/local/sbin/smartctl"},
+			func(c *Config) bool { return c.Smartctl == "/usr/local/sbin/smartctl" }},
+		{"smartctl from flag", "smartctl: /a\n", []string{"--smartctl", "/b"}, nil,
+			func(c *Config) bool { return c.Smartctl == "/b" }},
+		{"container logs off by env", "", nil, map[string]string{"OVP_CONTAINER_LOGS": "false"},
+			func(c *Config) bool { return !c.ContainerLogs }},
+		{"container logs off by file", "container_logs: false\n", nil, nil,
+			func(c *Config) bool { return !c.ContainerLogs }},
+		{"container logs flag beats env", "", []string{"--container-logs=true"}, map[string]string{"OVP_CONTAINER_LOGS": "false"},
+			func(c *Config) bool { return c.ContainerLogs }},
+		{"privileges from file", "enable_docker: true\nenable_smart: true\n", nil, nil,
+			func(c *Config) bool { return c.EnableDocker && c.EnableSmart }},
+	}
+	for _, tc := range cases {
+		c, err := Load(append([]string{"--config", writeFile(t, tc.file)}, tc.args...), env(tc.env))
+		if err != nil {
+			t.Errorf("%s: %v", tc.name, err)
+			continue
+		}
+		if !tc.ok(c) {
+			t.Errorf("%s: got %+v", tc.name, c)
+		}
+	}
+}
+
 func TestLoadAllEnvKeys(t *testing.T) {
 	e := map[string]string{
 		"OVP_HUB": "https://h", "OVP_TOKEN": "t", "OVP_TOKEN_FILE": "tf", "OVP_ENROLL_TOKEN": "e",
 		"OVP_NAME": "n", "OVP_STATE_DIR": "sd", "OVP_COLLECTORS": "host", "OVP_PROBE_ALLOW": "any",
 		"OVP_CA_FILE": "ca", "OVP_PUBLIC_IP_URL": "https://ip", "OVP_GITHUB_MIRROR": "https://m",
-		"OVP_LOG_LEVEL": "debug",
+		"OVP_LOG_LEVEL": "debug", "OVP_DOCKER_HOST": "unix:///d.sock", "OVP_SMARTCTL": "/sbin/smartctl",
+		"OVP_CONTAINER_LOGS": "false",
 	}
 	c, err := Load([]string{"--config", writeFile(t, "")}, env(e))
 	if err != nil {
@@ -90,6 +140,7 @@ func TestLoadAllEnvKeys(t *testing.T) {
 		Hub: "https://h", Token: "t", TokenFile: "tf", EnrollToken: "e", Name: "n", StateDir: "sd",
 		Collectors: "host", ProbeAllow: "any", CAFile: "ca", PublicIPURL: "https://ip",
 		UpdateCheck: true, GitHubMirror: "https://m", LogLevel: "debug", Path: c.Path,
+		DockerHost: "unix:///d.sock", Smartctl: "/sbin/smartctl", ContainerLogs: false,
 	}
 	if *c != want {
 		t.Errorf("got %+v\nwant %+v", *c, want)
@@ -105,6 +156,9 @@ func TestLoadErrors(t *testing.T) {
 		"explicit file missing": {args: []string{"--config", missing}},
 		"unknown file key":      {args: []string{"--config", writeFile(t, "hubb: x\n")}},
 		"bad bool env":          {args: []string{"--config", writeFile(t, "")}, env: map[string]string{"OVP_UPDATE_CHECK": "maybe"}},
+		"bad container logs":    {args: []string{"--config", writeFile(t, "")}, env: map[string]string{"OVP_CONTAINER_LOGS": "maybe"}},
+		"bad enable_docker":     {args: []string{"--config", writeFile(t, "enable_docker: maybe\n")}},
+		"no enable-docker flag": {args: []string{"--config", writeFile(t, ""), "--enable-docker"}},
 		"stray argument":        {args: []string{"--config", writeFile(t, ""), "extra"}},
 		"unknown flag":          {args: []string{"--nope"}},
 	}
@@ -160,7 +214,8 @@ func TestStaticToken(t *testing.T) {
 
 func TestSaveRoundTrip(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sub", "config.yaml")
-	in := Config{Hub: "https://h", Token: "ovp_dev_x", StateDir: "/s", Collectors: "all", ProbeAllow: "local", LogLevel: "warn"}
+	in := Config{Hub: "https://h", Token: "ovp_dev_x", StateDir: "/s", Collectors: "all", ProbeAllow: "local", LogLevel: "warn",
+		DockerHost: "unix:///d.sock", EnableDocker: true, EnableSmart: true}
 	if err := in.Save(path); err != nil {
 		t.Fatal(err)
 	}
@@ -267,14 +322,14 @@ func TestBoolFlags(t *testing.T) {
 	}
 	path := writeFile(t, "")
 	seen := 0
-	newFlags((&Config{}).options()).set.VisitAll(func(f *flag.Flag) {
+	newFlags(&Config{}).set.VisitAll(func(f *flag.Flag) {
 		seen++
 		_, err := Load([]string{"--config", path, "--" + f.Name}, env(nil))
 		if (err == nil) != bools[f.Name] {
 			t.Errorf("--%s without a value: err = %v, but BoolFlags lists it: %v", f.Name, err, bools[f.Name])
 		}
 	})
-	if seen == 0 || !bools["update-check"] {
+	if seen == 0 || !bools["update-check"] || !bools["container-logs"] {
 		t.Errorf("visited %d flags, BoolFlags() = %q", seen, BoolFlags())
 	}
 }

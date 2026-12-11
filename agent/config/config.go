@@ -37,6 +37,18 @@ type Config struct {
 	GitHubMirror string `yaml:"github_mirror,omitempty"`
 	LogLevel     string `yaml:"log_level"`
 
+	// v0.2 collectors.
+	DockerHost    string `yaml:"docker_host"`
+	Smartctl      string `yaml:"smartctl,omitempty"`
+	ContainerLogs bool   `yaml:"container_logs"`
+
+	// Opt-in service privileges, chosen with ovp-agent install --enable-docker
+	// and --enable-smart and kept here so that a re-install keeps them. Both
+	// make the service user root-equivalent. Only install reads them; they
+	// have no flag or environment variable of their own.
+	EnableDocker bool `yaml:"enable_docker,omitempty"`
+	EnableSmart  bool `yaml:"enable_smart,omitempty"`
+
 	// Path is the config file path in effect. It is never written to the file.
 	Path string `yaml:"-"`
 }
@@ -60,8 +72,27 @@ func (c *Config) options() []option {
 		{"OVP_PUBLIC_IP_URL", "public-ip-url", "URL returning this host's public IP (off when empty)", &c.PublicIPURL},
 		{"OVP_GITHUB_MIRROR", "github-mirror", "GitHub download mirror prefix", &c.GitHubMirror},
 		{"OVP_LOG_LEVEL", "log-level", "debug, info, warn or error", &c.LogLevel},
+		{"OVP_DOCKER_HOST", "docker-host", "container runtime socket, e.g. unix:///run/podman/podman.sock", &c.DockerHost},
+		{"OVP_SMARTCTL", "smartctl", "path of the smartctl executable (default: looked up in PATH)", &c.Smartctl},
 	}
 }
+
+// boolOption is a setting that takes true or false.
+type boolOption struct {
+	env, flag, usage string
+	def              bool // the default shown by Usage; Load sets the real default
+	dst              *bool
+}
+
+func (c *Config) boolOptions() []boolOption {
+	return []boolOption{
+		{"OVP_UPDATE_CHECK", "update-check", "allow hub-pushed upgrades and local update checks", true, &c.UpdateCheck},
+		{"OVP_CONTAINER_LOGS", "container-logs", "allow the hub to stream container logs on request", true, &c.ContainerLogs},
+	}
+}
+
+// DefaultDockerHost is the container runtime socket used when none is set.
+const DefaultDockerHost = "unix:///var/run/docker.sock"
 
 func winBase(programData string) string {
 	if programData == "" {
@@ -99,20 +130,22 @@ func DefaultPath() string { return defaultPath(runtime.GOOS, os.Getenv("ProgramD
 func DefaultStateDir() string { return defaultStateDir(runtime.GOOS, os.Getenv("ProgramData")) }
 
 type flags struct {
-	set         *flag.FlagSet
-	values      []*string
-	configPath  *string
-	updateCheck *bool
+	set        *flag.FlagSet
+	values     []*string
+	bools      []*bool
+	configPath *string
 }
 
-func newFlags(opts []option) *flags {
+func newFlags(c *Config) *flags {
 	f := &flags{set: flag.NewFlagSet("ovp-agent", flag.ContinueOnError)}
 	f.set.SetOutput(io.Discard)
-	for _, o := range opts {
+	for _, o := range c.options() {
 		f.values = append(f.values, f.set.String(o.flag, "", o.usage+" ["+o.env+"]"))
 	}
+	for _, o := range c.boolOptions() {
+		f.bools = append(f.bools, f.set.Bool(o.flag, o.def, o.usage+" ["+o.env+"]"))
+	}
 	f.configPath = f.set.String("config", "", "config file path (default "+DefaultPath()+")")
-	f.updateCheck = f.set.Bool("update-check", true, "allow hub-pushed upgrades and local update checks [OVP_UPDATE_CHECK]")
 	return f
 }
 
@@ -120,7 +153,7 @@ func newFlags(opts []option) *flags {
 // callers that look through the arguments before Load does.
 func BoolFlags() []string {
 	var names []string
-	newFlags((&Config{}).options()).set.VisitAll(func(f *flag.Flag) {
+	newFlags(&Config{}).set.VisitAll(func(f *flag.Flag) {
 		if b, ok := f.Value.(interface{ IsBoolFlag() bool }); ok && b.IsBoolFlag() {
 			names = append(names, f.Name)
 		}
@@ -130,7 +163,7 @@ func BoolFlags() []string {
 
 // Usage prints every flag with its environment variable.
 func Usage(w io.Writer) {
-	f := newFlags((&Config{}).options())
+	f := newFlags(&Config{})
 	f.set.SetOutput(w)
 	f.set.PrintDefaults()
 }
@@ -138,14 +171,16 @@ func Usage(w io.Writer) {
 // Load applies defaults, then the YAML file, then environment, then flags.
 func Load(args []string, getenv func(string) string) (*Config, error) {
 	c := &Config{
-		StateDir:    DefaultStateDir(),
-		Collectors:  "all",
-		ProbeAllow:  "local",
-		UpdateCheck: true,
-		LogLevel:    "info",
+		StateDir:      DefaultStateDir(),
+		Collectors:    "all",
+		ProbeAllow:    "local",
+		UpdateCheck:   true,
+		LogLevel:      "info",
+		DockerHost:    DefaultDockerHost,
+		ContainerLogs: true,
 	}
-	opts := c.options()
-	f := newFlags(opts)
+	opts, bopts := c.options(), c.boolOptions()
+	f := newFlags(c)
 	if err := f.set.Parse(args); err != nil {
 		return nil, err
 	}
@@ -175,12 +210,14 @@ func Load(args []string, getenv func(string) string) (*Config, error) {
 			*o.dst = v
 		}
 	}
-	if v := getenv("OVP_UPDATE_CHECK"); v != "" {
-		b, err := strconv.ParseBool(v)
-		if err != nil {
-			return nil, fmt.Errorf("OVP_UPDATE_CHECK: invalid boolean %q", v)
+	for _, o := range bopts {
+		if v := getenv(o.env); v != "" {
+			b, err := strconv.ParseBool(v)
+			if err != nil {
+				return nil, fmt.Errorf("%s: invalid boolean %q", o.env, v)
+			}
+			*o.dst = b
 		}
-		c.UpdateCheck = b
 	}
 
 	set := map[string]bool{}
@@ -190,8 +227,10 @@ func Load(args []string, getenv func(string) string) (*Config, error) {
 			*o.dst = *f.values[i]
 		}
 	}
-	if set["update-check"] {
-		c.UpdateCheck = *f.updateCheck
+	for i, o := range bopts {
+		if set[o.flag] {
+			*o.dst = *f.bools[i]
+		}
 	}
 
 	c.Hub = strings.TrimRight(c.Hub, "/")
