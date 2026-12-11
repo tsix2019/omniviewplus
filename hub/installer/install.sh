@@ -530,7 +530,7 @@ remove_owned_dir() {
 # by_hand_hint DIR: how to remove a directory of the ovp-agent user by hand
 # without the race that remove_owned_dir avoids.
 by_hand_hint() {
-  printf '%s' "Remove it by hand, either as the ovp-agent user, or as root only after stopping every process of that user (pkill -u ovp-agent), not with a plain rm -rf as root while they may run: they could swap a directory in $1 for a symlink, and rm would then delete files outside it."
+  printf '%s' "Remove it by hand, but not with a plain rm -rf as root while processes of the ovp-agent user may run: they could swap a directory in $1 for a symlink, and rm would then delete files outside it. Either kill every process of that user (pkill -KILL -u ovp-agent, then check that pgrep -u ovp-agent prints nothing) and delete $1 as root, or empty it as the ovp-agent user, who can only empty it, and then rmdir $1 as root."
 }
 
 # uninstall_agent: the --uninstall steps. Test hooks (see the top of the

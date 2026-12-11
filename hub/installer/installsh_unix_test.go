@@ -184,9 +184,15 @@ func TestInstallShUninstallDeletesAsTheServiceUser(t *testing.T) {
 			t.Errorf("err = %v, want a report of the leftover\n%s", err, out)
 		}
 		// A plain rm -rf as root would bring the race back: the advice is to
-		// stop the service user's processes first, or to delete as that user.
-		if !strings.Contains(out, "pkill -u ovp-agent") || !strings.Contains(out, "as the ovp-agent user") ||
-			!strings.Contains(out, "not with a plain rm -rf as root") {
+		// kill the service user's processes first and check that none is
+		// left, or to empty the directory as that user and rmdir it as root.
+		for _, want := range []string{"pkill -KILL -u ovp-agent", "pgrep -u ovp-agent", "empty it as the ovp-agent user",
+			"rmdir", "not with a plain rm -rf as root"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("the refusal lacks %q", want)
+			}
+		}
+		if t.Failed() {
 			t.Errorf("the refusal lacks the safe ways to remove the directory\n%s", out)
 		}
 		if _, err := os.Stat(filepath.Join(owned, "pinned", "keep")); err != nil {
