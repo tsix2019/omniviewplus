@@ -88,7 +88,10 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       # Builds every archive and image, writes SHA256SUMS, signs it with
-      # relsign (see "signs" in .goreleaser.yaml), then publishes.
+      # relsign (see "signs" in .goreleaser.yaml), uploads everything to the
+      # draft release that release-please created and only then publishes it
+      # (see "release" in .goreleaser.yaml). If any step fails, the release
+      # stays a draft, which update checks never see.
       - name: Build, sign and publish
         uses: goreleaser/goreleaser-action@v7
         with:

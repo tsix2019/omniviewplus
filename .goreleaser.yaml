@@ -169,7 +169,15 @@ release:
   github:
     owner: tsix2019
     name: omniviewplus
-  # The release already exists (created by release-please); keep its notes.
+  # release-please creates the release as a draft (with its tag, see
+  # release-please-config.json), so it is not public before its assets exist.
+  # GoReleaser finds that draft by name, uploads everything into it, and only
+  # then publishes it. The name must stay equal to the name release-please
+  # gives the release, "v<version>"; otherwise a second release is created.
+  name_template: "{{ .Tag }}"
+  use_existing_draft: true
+  draft: false
+  # Keep the notes release-please wrote.
   mode: keep-existing
   replace_existing_artifacts: true
 
