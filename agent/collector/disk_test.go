@@ -5,6 +5,7 @@ package collector
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -87,21 +88,29 @@ func TestDiskIsRegistered(t *testing.T) {
 }
 
 // recordingDisk returns a collector whose statfs records the paths it was
-// called with and fails for the paths in fail.
-func recordingDisk(root string, parts []disk.PartitionStat, fail map[string]bool) (*diskCollector, *[]string) {
+// called with and fails for the paths in fail. statfs calls run
+// concurrently, so the paths are recorded in no particular order.
+func recordingDisk(root string, parts []disk.PartitionStat, fail map[string]bool) (*diskCollector, func() []string) {
+	var mu sync.Mutex
 	var paths []string
 	return &diskCollector{
-		goos:       "linux",
-		root:       root,
-		partitions: func(context.Context) ([]disk.PartitionStat, error) { return parts, nil },
-		usage: func(_ context.Context, path string) (*disk.UsageStat, error) {
-			paths = append(paths, path)
-			if fail[path] {
-				return nil, errors.New("permission denied")
-			}
-			return &disk.UsageStat{Total: 1000, Used: 400, UsedPercent: 40}, nil
-		},
-	}, &paths
+			goos:       "linux",
+			root:       root,
+			partitions: func(context.Context) ([]disk.PartitionStat, error) { return parts, nil },
+			usage: func(_ context.Context, path string) (*disk.UsageStat, error) {
+				mu.Lock()
+				paths = append(paths, path)
+				mu.Unlock()
+				if fail[path] {
+					return nil, errors.New("permission denied")
+				}
+				return &disk.UsageStat{Total: 1000, Used: 400, UsedPercent: 40}, nil
+			},
+		}, func() []string {
+			mu.Lock()
+			defer mu.Unlock()
+			return slices.Sorted(slices.Values(paths))
+		}
 }
 
 func TestDiskHostRoot(t *testing.T) {
@@ -122,8 +131,8 @@ func TestDiskHostRoot(t *testing.T) {
 		if err != nil {
 			t.Fatalf("root %q: %v", tc.root, err)
 		}
-		if strings.Join(*paths, " ") != strings.Join(tc.want, " ") {
-			t.Errorf("root %q: statfs paths = %v, want %v", tc.root, *paths, tc.want)
+		if got := paths(); strings.Join(got, " ") != strings.Join(tc.want, " ") {
+			t.Errorf("root %q: statfs paths = %v, want %v", tc.root, got, tc.want)
 		}
 		for _, label := range []string{"/", "/boot", "/data"} {
 			if _, ok := find(out, nameDiskTotal, label); !ok {
@@ -258,24 +267,131 @@ func TestDiskHungMountTimesOutAndIsSkippedWhileInFlight(t *testing.T) {
 func TestDiskTimeoutIsSharedByOneCollection(t *testing.T) {
 	release := make(chan struct{})
 	defer close(release)
+	var mu sync.Mutex
+	calls := map[string]int{}
 	var parts []disk.PartitionStat
 	for _, m := range []string{"/mnt/a", "/mnt/b", "/mnt/c", "/mnt/d"} {
 		parts = append(parts, disk.PartitionStat{Device: "srv:" + m, Mountpoint: m, Fstype: "nfs"})
 	}
+	// A healthy disk sorted after the hung ones.
+	parts = append(parts, disk.PartitionStat{Device: "/dev/sdz1", Mountpoint: "/srv/zzzzzzzz", Fstype: "ext4"})
 	d := &diskCollector{
 		goos:       "linux",
 		timeout:    100 * time.Millisecond,
 		partitions: func(context.Context) ([]disk.PartitionStat, error) { return parts, nil },
-		usage: func(context.Context, string) (*disk.UsageStat, error) {
-			<-release // one NFS server with several exports went away
-			return &disk.UsageStat{Total: 1}, nil
+		usage: func(_ context.Context, path string) (*disk.UsageStat, error) {
+			mu.Lock()
+			calls[path]++
+			mu.Unlock()
+			if strings.HasPrefix(path, "/mnt/") {
+				<-release // one NFS server with several exports went away
+			}
+			return &disk.UsageStat{Total: 1000, Used: 400, UsedPercent: 40}, nil
 		},
 	}
 	start := time.Now()
-	if _, err := d.Collect(context.Background(), 0, nil); err == nil {
-		t.Error("want an error for the hung mounts")
-	}
+	out, err := d.Collect(context.Background(), 0, nil)
 	if el := time.Since(start); el > 300*time.Millisecond {
 		t.Errorf("Collect took %v, want about one timeout (100ms) for all hung mounts together", el)
+	}
+	for _, m := range []string{"/mnt/a", "/mnt/b", "/mnt/c", "/mnt/d"} {
+		if err == nil || !strings.Contains(err.Error(), m+": statfs did not return within 100ms") {
+			t.Errorf("err = %v, want a timeout for %s", err, m)
+		}
+		mu.Lock()
+		n := calls[m]
+		mu.Unlock()
+		if n != 1 {
+			t.Errorf("statfs on %s ran %d times, want 1: every mount is started at once", m, n)
+		}
+	}
+	if _, ok := find(out, nameDiskTotal, "/srv/zzzzzzzz"); !ok {
+		t.Errorf("the healthy mount after the hung ones must be reported: %v", out)
+	}
+}
+
+// A statfs that is slow but does return (after the budget, before the next
+// collection) must not use up the budget of the mounts sorted after it, in
+// this collection or any later one.
+func TestDiskSlowMountDoesNotStarveLaterMounts(t *testing.T) {
+	d := &diskCollector{
+		goos:    "linux",
+		timeout: 50 * time.Millisecond,
+		partitions: func(context.Context) ([]disk.PartitionStat, error) {
+			return []disk.PartitionStat{
+				{Device: "srv:/", Mountpoint: "/", Fstype: "nfs4"}, // sorted first
+				{Device: "/dev/sdb1", Mountpoint: "/data", Fstype: "ext4"},
+				{Device: "/dev/sdc1", Mountpoint: "/srv/backup", Fstype: "xfs"},
+			}, nil
+		},
+		usage: func(_ context.Context, path string) (*disk.UsageStat, error) {
+			if path == "/" {
+				time.Sleep(150 * time.Millisecond)
+			}
+			return &disk.UsageStat{Total: 1000, Used: 400, UsedPercent: 40}, nil
+		},
+	}
+	for cycle := range 3 {
+		out, err := d.Collect(context.Background(), 0, nil)
+		if err == nil || !strings.Contains(err.Error(), "/: statfs did not return within 50ms") {
+			t.Errorf("cycle %d: err = %v, want a timeout for /", cycle, err)
+		}
+		for _, m := range []string{"/data", "/srv/backup"} {
+			if _, ok := find(out, nameDiskTotal, m); !ok {
+				t.Errorf("cycle %d: %s is not reported: %v", cycle, m, out)
+			}
+		}
+		// Next cycle once the slow call has returned.
+		deadline := time.Now().Add(5 * time.Second)
+		for d.inFlight("/") {
+			if time.Now().After(deadline) {
+				t.Fatal("the slow statfs never returned")
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}
+}
+
+func TestDiskCancelledCollectionSaysSo(t *testing.T) {
+	release := make(chan struct{})
+	defer close(release)
+	d := &diskCollector{
+		goos:    "linux",
+		timeout: 5 * time.Second,
+		partitions: func(context.Context) ([]disk.PartitionStat, error) {
+			return []disk.PartitionStat{{Device: "srv:/x", Mountpoint: "/mnt/x", Fstype: "nfs"}}, nil
+		},
+		usage: func(context.Context, string) (*disk.UsageStat, error) {
+			<-release
+			return &disk.UsageStat{Total: 1}, nil
+		},
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(20*time.Millisecond, cancel)
+	start := time.Now()
+	_, err := d.Collect(ctx, 0, nil)
+	if el := time.Since(start); el > 2*time.Second {
+		t.Errorf("Collect took %v after its context was cancelled", el)
+	}
+	if err == nil || !strings.Contains(err.Error(), "/mnt/x: collection cancelled") || strings.Contains(err.Error(), "budget") || strings.Contains(err.Error(), "within") {
+		t.Errorf("err = %v, want a cancellation message for /mnt/x", err)
+	}
+
+	// A collection that starts cancelled starts no statfs at all.
+	var called bool
+	d2 := &diskCollector{
+		goos:       "linux",
+		timeout:    5 * time.Second,
+		partitions: d.partitions,
+		usage: func(context.Context, string) (*disk.UsageStat, error) {
+			called = true
+			return &disk.UsageStat{Total: 1}, nil
+		},
+	}
+	if _, err := d2.Collect(ctx, 0, nil); err == nil || !strings.Contains(err.Error(), "collection cancelled") {
+		t.Errorf("err = %v, want a cancellation message", err)
+	}
+	if called {
+		t.Error("statfs started for a collection whose context was already cancelled")
 	}
 }

@@ -102,45 +102,75 @@ func (d *diskCollector) inFlight(path string) bool {
 	return d.inflight[path]
 }
 
-// statfs runs d.usage(path) in a goroutine and waits for it until ctx is
-// done. A call that does not return in time keeps running, because statfs
-// cannot be interrupted; until it returns, path is in flight and later
-// collections skip it instead of starting another call. So a hung mount
-// costs one goroutine, not one per collection.
-func (d *diskCollector) statfs(ctx context.Context, path string) (*disk.UsageStat, error) {
-	d.mu.Lock()
-	if d.inflight[path] {
-		d.mu.Unlock()
-		return nil, errors.New("statfs from an earlier collection has not returned yet")
+// statfsCall is one statfs started by a collection.
+type statfsCall struct {
+	done chan statfsResult // buffered; nil when the call was not started
+	err  error             // why it was not started
+}
+
+type statfsResult struct {
+	u   *disk.UsageStat
+	err error
+}
+
+// startStatfs runs d.usage(path) in a goroutine. A call cannot be
+// interrupted, so one that does not return in time keeps running; until it
+// returns, path is in flight and later collections skip it instead of
+// starting another call. So a hung mount costs one goroutine, not one per
+// collection.
+func (d *diskCollector) startStatfs(ctx context.Context, path string) statfsCall {
+	if ctx.Err() != nil {
+		return statfsCall{err: errCancelled}
 	}
-	if err := ctx.Err(); err != nil {
-		d.mu.Unlock()
-		return nil, fmt.Errorf("not checked, earlier mounts used the %s statfs budget", d.timeout)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.inflight[path] {
+		return statfsCall{err: errors.New("statfs from an earlier collection has not returned yet")}
 	}
 	if d.inflight == nil {
 		d.inflight = map[string]bool{}
 	}
 	d.inflight[path] = true
-	d.mu.Unlock()
-
-	type result struct {
-		u   *disk.UsageStat
-		err error
-	}
-	done := make(chan result, 1)
+	done := make(chan statfsResult, 1)
 	go func() {
 		u, err := d.usage(ctx, path)
 		d.mu.Lock()
 		delete(d.inflight, path)
 		d.mu.Unlock()
-		done <- result{u, err}
+		done <- statfsResult{u, err}
 	}()
-	select {
-	case r := <-done:
-		return r.u, r.err
-	case <-ctx.Done():
-		return nil, fmt.Errorf("statfs did not return within %s", d.timeout)
+	return statfsCall{done: done}
+}
+
+func started(calls map[string]statfsCall, path string) bool {
+	_, ok := calls[path]
+	return ok
+}
+
+var errCancelled = errors.New("collection cancelled before statfs returned")
+
+// wait returns the call's result, or an error once sctx is done. parent tells
+// a cancelled collection from one whose statfs budget ran out. A result that
+// is already there always wins, so the outcome does not depend on the order
+// in which calls are waited for.
+func (d *diskCollector) wait(parent, sctx context.Context, c statfsCall) (*disk.UsageStat, error) {
+	if c.done == nil {
+		return nil, c.err
 	}
+	select {
+	case r := <-c.done:
+		return r.u, r.err
+	case <-sctx.Done():
+	}
+	select {
+	case r := <-c.done:
+		return r.u, r.err
+	default:
+	}
+	if parent.Err() != nil {
+		return nil, errCancelled
+	}
+	return nil, fmt.Errorf("statfs did not return within %s", d.timeout)
 }
 
 func (d *diskCollector) Name() string          { return "disk" }
@@ -161,40 +191,57 @@ func (d *diskCollector) Collect(ctx context.Context, _ time.Duration, out []Samp
 		return a < b
 	})
 
+	// Start statfs on every candidate mount at once and wait for all of them
+	// against one deadline, so a slow or hung mount delays the collection by
+	// at most one timeout and never uses up the time of the mounts after it.
 	sctx := ctx
 	if d.timeout > 0 {
 		var cancel context.CancelFunc
 		sctx, cancel = context.WithTimeout(ctx, d.timeout)
 		defer cancel()
 	}
-
-	var errs []error
-	seen := map[string]bool{}
+	var cands []disk.PartitionStat
+	calls := map[string]statfsCall{} // by statfs path: a path listed twice is called once
 	for _, p := range parts {
 		if !realFS(p.Fstype) || skipMount(d.goos, p.Mountpoint) {
 			continue
 		}
+		cands = append(cands, p)
+		if path := d.statfsPath(p.Mountpoint); !started(calls, path) {
+			calls[path] = d.startStatfs(sctx, path)
+		}
+	}
+	results := make(map[string]statfsResult, len(calls))
+	for path, c := range calls {
+		u, err := d.wait(ctx, sctx, c)
+		results[path] = statfsResult{u, err}
+	}
+
+	// Results are used in mountpoint order: the shortest mount that could be
+	// read stands for its device, so a failed one does not hide the device's
+	// other mounts.
+	var errs []error
+	seen := map[string]bool{}
+	for _, p := range cands {
 		if p.Device != "" && seen[p.Device] {
 			continue
 		}
-		u, err := d.statfs(sctx, d.statfsPath(p.Mountpoint))
-		if err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", p.Mountpoint, err))
+		r := results[d.statfsPath(p.Mountpoint)]
+		if r.err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", p.Mountpoint, r.err))
 			continue
 		}
-		// Only a mount that could be read stands for its device, so a
-		// failed one does not hide the device's other mounts.
 		if p.Device != "" {
 			seen[p.Device] = true
 		}
-		if u.Total == 0 {
+		if r.u.Total == 0 {
 			continue
 		}
 		label := validate.CleanString(p.Mountpoint, maxLabelLen)
 		out = append(out,
-			Sample{nameDiskUsed, label, float64(u.Used)},
-			Sample{nameDiskTotal, label, float64(u.Total)},
-			Sample{nameDiskUsage, label, clampPct(u.UsedPercent)})
+			Sample{nameDiskUsed, label, float64(r.u.Used)},
+			Sample{nameDiskTotal, label, float64(r.u.Total)},
+			Sample{nameDiskUsage, label, clampPct(r.u.UsedPercent)})
 	}
 	return out, errors.Join(errs...)
 }
