@@ -1,0 +1,51 @@
+import type { components } from './schema'
+
+// Schemas is the single entry point to the generated API types.
+export type Schemas = components['schemas']
+
+export type Role = Schemas['Role']
+export type Severity = Schemas['Severity']
+export type User = Schemas['User']
+export type Me = Schemas['Me']
+export type ApiToken = Schemas['ApiToken']
+export type Device = Schemas['Device']
+export type DeviceStatus = Schemas['DeviceStatus']
+export type DeviceSummary = Schemas['DeviceSummary']
+export type DeviceDetail = Schemas['DeviceDetail']
+export type LatestValue = Schemas['LatestValue']
+export type Overview = Schemas['Overview']
+export type OverviewSummary = Schemas['OverviewSummary']
+export type MetricsResponse = Schemas['MetricsResponse']
+export type MetricSeries = Schemas['MetricSeries']
+export type MetricPoint = Schemas['MetricPoint']
+export type Inventory = Schemas['Inventory']
+export type InstallCommands = Schemas['InstallCommands']
+export type EnrollToken = Schemas['EnrollToken']
+export type Probe = Schemas['Probe']
+export type ProbeInput = Schemas['ProbeInput']
+export type ProbeHistory = Schemas['ProbeHistory']
+export type Alert = Schemas['Alert']
+export type AlertList = Schemas['AlertList']
+export type Rule = Schemas['Rule']
+export type RuleInput = Schemas['RuleInput']
+export type Channel = Schemas['Channel']
+export type ChannelInput = Schemas['ChannelInput']
+export type ChannelType = Schemas['Channel']['type']
+export type Silence = Schemas['Silence']
+export type SilenceInput = Schemas['SilenceInput']
+export type AuditEntry = Schemas['AuditEntry']
+export type About = Schemas['About']
+export type UpdateInfo = Schemas['UpdateInfo']
+export type UpdateStatus = Schemas['UpdateStatus']
+export type Backup = Schemas['Backup']
+export type StreamDeviceStatus = Schemas['StreamDeviceStatus']
+export type StreamDeviceSummary = Schemas['StreamDeviceSummary']
+export type StreamMetrics = Schemas['StreamMetrics']
+export type StreamProbe = Schemas['StreamProbe']
+export type TotpDisableRequest = Schemas['TotpDisableRequest']
+
+// A list response as every list endpoint returns it.
+export interface Page<T> {
+  items: T[]
+  next_cursor?: string | null
+}
