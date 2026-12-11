@@ -404,12 +404,16 @@ func TestInstallValidatesBeforeTouchingTheService(t *testing.T) {
 func recordOwners(t *testing.T) *[]string {
 	t.Helper()
 	var calls []string
-	orig := handOver
+	orig, origDir := handOver, takeDirOwner
 	handOver = func(path string, owner *windows.SID) error {
 		calls = append(calls, path+" "+owner.String())
 		return nil
 	}
-	t.Cleanup(func() { handOver = orig })
+	takeDirOwner = func(path string, owner *windows.SID) error {
+		calls = append(calls, path+" "+owner.String())
+		return nil
+	}
+	t.Cleanup(func() { handOver, takeDirOwner = orig, origDir })
 	return &calls
 }
 
@@ -598,8 +602,10 @@ func TestSecureStateDirGivesTheStateToAdministrators(t *testing.T) {
 // Administrators own the children and the inherited entries reach them all.
 func TestSecureStateDirOrder(t *testing.T) {
 	var events []string
-	origRestrict, origPriv, origOwner := restrictStateDir, enableOwnerPrivileges, handOver
-	t.Cleanup(func() { restrictStateDir, enableOwnerPrivileges, handOver = origRestrict, origPriv, origOwner })
+	origRestrict, origPriv, origOwner, origDir := restrictStateDir, enableOwnerPrivileges, handOver, takeDirOwner
+	t.Cleanup(func() {
+		restrictStateDir, enableOwnerPrivileges, handOver, takeDirOwner = origRestrict, origPriv, origOwner, origDir
+	})
 	restrictStateDir = func(dir string) error {
 		events = append(events, "dacl "+filepath.Base(dir))
 		return origRestrict(dir)
@@ -612,6 +618,13 @@ func TestSecureStateDirOrder(t *testing.T) {
 		events = append(events, "owner "+filepath.Base(p))
 		return nil
 	}
+	// The directory itself keeps the DACL restrictStateDir just set: only
+	// its owner changes (an empty, unprotected DACL there would let it
+	// inherit from ProgramData, which grants Users read and create access).
+	takeDirOwner = func(p string, _ *windows.SID) error {
+		events = append(events, "owner-only "+filepath.Base(p))
+		return nil
+	}
 	dir := filepath.Join(t.TempDir(), "state")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
@@ -622,7 +635,7 @@ func TestSecureStateDirOrder(t *testing.T) {
 	if err := secureStateDir(dir); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"dacl state", "privileges on", "owner state", "owner state.json", "privileges off", "dacl state"}
+	want := []string{"dacl state", "privileges on", "owner-only state", "owner state.json", "privileges off", "dacl state"}
 	if !slices.Equal(events, want) {
 		t.Errorf("events = %q, want %q", events, want)
 	}
@@ -789,5 +802,45 @@ func TestPSQuote(t *testing.T) {
 		if got := psQuote(in); got != want {
 			t.Errorf("psQuote(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// The state directory's owner changes without touching its DACL: the call
+// carries only OWNER_SECURITY_INFORMATION, on a handle on the directory
+// itself (no reparse point followed).
+func TestTakeDirOwnerCall(t *testing.T) {
+	dir := t.TempDir()
+	origCreate, origSet := createEntryHandle, setEntrySecurity
+	t.Cleanup(func() { createEntryHandle, setEntrySecurity = origCreate, origSet })
+	var access, flags uint32
+	createEntryHandle = func(name *uint16, acc, mode uint32, sa *windows.SecurityAttributes, disp, attrs uint32, tmpl windows.Handle) (windows.Handle, error) {
+		access, flags = acc, attrs
+		return origCreate(name, acc, mode, sa, disp, attrs, tmpl)
+	}
+	var info windows.SECURITY_INFORMATION
+	var gotOwner *windows.SID
+	var gotDACL *windows.ACL
+	setEntrySecurity = func(h windows.Handle, ot windows.SE_OBJECT_TYPE, si windows.SECURITY_INFORMATION, owner, group *windows.SID, dacl, sacl *windows.ACL) error {
+		info, gotOwner, gotDACL = si, owner, dacl
+		return nil
+	}
+	admins, err := windows.StringToSid(administratorsSID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := takeDirOwnerNoFollow(dir, admins); err != nil {
+		t.Fatal(err)
+	}
+	if access != windows.WRITE_OWNER {
+		t.Errorf("access %#x, want WRITE_OWNER only", access)
+	}
+	if want := uint32(windows.FILE_FLAG_BACKUP_SEMANTICS | windows.FILE_FLAG_OPEN_REPARSE_POINT); flags != want {
+		t.Errorf("flags %#x, want %#x", flags, want)
+	}
+	if info != windows.OWNER_SECURITY_INFORMATION || gotDACL != nil {
+		t.Errorf("security information %#x, DACL %v; want the owner only and no DACL", info, gotDACL)
+	}
+	if gotOwner == nil || !gotOwner.Equals(admins) {
+		t.Errorf("owner %v, want Administrators", gotOwner)
 	}
 }

@@ -83,6 +83,7 @@ var (
 	connectSCM            = mgr.Connect
 	fileOwner             = ownerOf
 	handOver              = handOverNoFollow
+	takeDirOwner          = takeDirOwnerNoFollow
 	restrictStateDir      = state.RestrictDir
 	enableOwnerPrivileges = enablePrivileges
 	createEntryHandle     = windows.CreateFile
@@ -310,9 +311,10 @@ func secureStateDir(dir string) error {
 //
 // Nothing deeper is walked: the agent writes no subdirectories, and one
 // that LocalService owned could be rearranged (a directory swapped for a
-// junction) between a check and the descent. Each entry is changed through
+// junction) between a check and the descent. Each child is changed through
 // a handle on the entry itself (handOverNoFollow), so a link is handed over,
-// never what it points to. An entry deleted or moved away meanwhile (its
+// never what it points to. The directory itself only changes owner
+// (takeDirOwnerNoFollow) and keeps the protected DACL set just before. An entry deleted or moved away meanwhile (its
 // owner may still do that) is skipped. The take-ownership, backup and
 // restore privileges are enabled for the change, so that a child whose DACL
 // denies Administrators can still be opened and taken.
@@ -335,7 +337,16 @@ func giveToAdministrators(dir string) error {
 		paths = append(paths, filepath.Join(dir, e.Name()))
 	}
 	for i, p := range paths {
-		err := handOver(p, admins)
+		// The directory keeps the protected DACL restrictStateDir has just
+		// set; only its owner changes. Emptying its DACL as for the children
+		// would let it inherit from its parent (ProgramData grants Users read
+		// and create access), opening the token to every local user and the
+		// directory to new entries until the DACL is applied again.
+		hand := handOver
+		if i == 0 {
+			hand = takeDirOwner
+		}
+		err := hand(p, admins)
 		if i > 0 && (errors.Is(err, windows.ERROR_FILE_NOT_FOUND) || errors.Is(err, windows.ERROR_PATH_NOT_FOUND)) {
 			continue
 		}
@@ -423,6 +434,25 @@ func handOverNoFollow(path string, owner *windows.SID) error {
 	return setEntrySecurity(h, windows.SE_FILE_OBJECT,
 		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION|windows.UNPROTECTED_DACL_SECURITY_INFORMATION,
 		owner, nil, dacl, nil)
+}
+
+// takeDirOwnerNoFollow makes owner the owner of the directory path without
+// touching its DACL, on a handle on path itself (a link there is changed, not
+// followed). With SeTakeOwnershipPrivilege or SeRestorePrivilege enabled
+// (enablePrivileges), WRITE_OWNER is granted whatever the DACL says.
+func takeDirOwnerNoFollow(path string, owner *windows.SID) error {
+	p, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return err
+	}
+	h, err := createEntryHandle(p, windows.WRITE_OWNER,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING,
+		windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if err != nil {
+		return err
+	}
+	defer windows.CloseHandle(h)
+	return setEntrySecurity(h, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION, owner, nil, nil, nil)
 }
 
 // writeConfig saves the configuration with the DACL of configSDDL. An
