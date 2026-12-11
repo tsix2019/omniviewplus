@@ -1290,6 +1290,85 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
         default: { $ref: "#/components/responses/Error" }
 
+  /api/v1/push/{token}:
+    parameters:
+      - name: token
+        in: path
+        required: true
+        description: "Heartbeat token of a push probe: ovp_hb_ followed by 43 characters. Shown once when the probe is created."
+        schema: { type: string }
+      - name: status
+        in: query
+        required: false
+        description: 'Omit or "up" for a normal heartbeat; "down" reports a failure.'
+        schema: { type: string, enum: [up, down], default: up }
+      - name: msg
+        in: query
+        required: false
+        description: Optional text stored with a "down" report, at most 200 characters.
+        schema: { type: string }
+    get:
+      tags: [probes]
+      operationId: pushHeartbeatGet
+      summary: Record a heartbeat for a push probe (public)
+      description: "The token in the path is the only credential. An unknown token and a disabled probe get the same 404."
+      security: []
+      responses:
+        "200":
+          description: The heartbeat was recorded.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PushAck" }
+        "400":
+          description: "`bad_request`: status is neither up nor down."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: "`not_found`: unknown token or disabled probe."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429":
+          description: "`rate_limited`: more than 60 heartbeats in one minute for this token."
+          headers:
+            Retry-After:
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      tags: [probes]
+      operationId: pushHeartbeatPost
+      summary: Same as GET; a request body is ignored
+      security: []
+      responses:
+        "200":
+          description: The heartbeat was recorded.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PushAck" }
+        "400":
+          description: "`bad_request`: status is neither up nor down."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: "`not_found`: unknown token or disabled probe."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429":
+          description: "`rate_limited`: more than 60 heartbeats in one minute for this token."
+          headers:
+            Retry-After:
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
 components:
   securitySchemes:
     cookieAuth:
@@ -2419,3 +2498,9 @@ components:
         error:
           type: string
           description: Empty on a normal end, otherwise the reason.
+    PushAck:
+      type: object
+      required: [ok]
+      additionalProperties: false
+      properties:
+        ok: { type: boolean, description: Always true. }

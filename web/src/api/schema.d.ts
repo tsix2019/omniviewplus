@@ -908,6 +908,35 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/push/{token}": {
+        parameters: {
+            query?: {
+                /** @description Omit or "up" for a normal heartbeat; "down" reports a failure. */
+                status?: "up" | "down";
+                /** @description Optional text stored with a "down" report, at most 200 characters. */
+                msg?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Heartbeat token of a push probe: ovp_hb_ followed by 43 characters. Shown once when the probe is created. */
+                token: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Record a heartbeat for a push probe (public)
+         * @description The token in the path is the only credential. An unknown token and a disabled probe get the same 404.
+         */
+        get: operations["pushHeartbeatGet"];
+        put?: never;
+        /** Same as GET; a request body is ignored */
+        post: operations["pushHeartbeatPost"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1872,6 +1901,10 @@ export interface components {
         LogEof: {
             /** @description Empty on a normal end, otherwise the reason. */
             error: string;
+        };
+        PushAck: {
+            /** @description Always true. */
+            ok: boolean;
         };
     };
     responses: {
@@ -3624,6 +3657,120 @@ export interface operations {
             /** @description `too_many_streams`: the agent already serves 4 log streams. */
             429: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    pushHeartbeatGet: {
+        parameters: {
+            query?: {
+                /** @description Omit or "up" for a normal heartbeat; "down" reports a failure. */
+                status?: "up" | "down";
+                /** @description Optional text stored with a "down" report, at most 200 characters. */
+                msg?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Heartbeat token of a push probe: ovp_hb_ followed by 43 characters. Shown once when the probe is created. */
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The heartbeat was recorded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PushAck"];
+                };
+            };
+            /** @description `bad_request`: status is neither up nor down. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `not_found`: unknown token or disabled probe. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `rate_limited`: more than 60 heartbeats in one minute for this token. */
+            429: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    pushHeartbeatPost: {
+        parameters: {
+            query?: {
+                /** @description Omit or "up" for a normal heartbeat; "down" reports a failure. */
+                status?: "up" | "down";
+                /** @description Optional text stored with a "down" report, at most 200 characters. */
+                msg?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Heartbeat token of a push probe: ovp_hb_ followed by 43 characters. Shown once when the probe is created. */
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The heartbeat was recorded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PushAck"];
+                };
+            };
+            /** @description `bad_request`: status is neither up nor down. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `not_found`: unknown token or disabled probe. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `rate_limited`: more than 60 heartbeats in one minute for this token. */
+            429: {
+                headers: {
+                    "Retry-After"?: string;
                     [name: string]: unknown;
                 };
                 content: {

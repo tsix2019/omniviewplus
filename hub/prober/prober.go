@@ -204,7 +204,9 @@ func (p *Prober) launch(ctx context.Context) {
 		switch {
 		case e == nil:
 			e = &entry{fp: fp, next: now}
-			if pr.LastCheckedAt > 0 {
+			// After a restart a probe keeps its cadence; push probes are
+			// judged on every round (Task 16), so they start at once.
+			if pr.LastCheckedAt > 0 && pr.Kind != "push" {
 				e.next = time.UnixMilli(pr.LastCheckedAt).Add(time.Duration(pr.IntervalSec) * time.Second)
 			}
 			p.entries[pr.ID] = e
@@ -230,6 +232,12 @@ func (p *Prober) launch(ctx context.Context) {
 		// be started twice if it comes back before the run ends.
 		if !seen[id] && !e.running {
 			delete(p.entries, id)
+			delete(p.state, id)
+		}
+	}
+	for id := range p.state {
+		// State that Beat created for a probe this round never saw.
+		if !seen[id] && p.entries[id] == nil {
 			delete(p.state, id)
 		}
 	}

@@ -8,6 +8,7 @@ import (
 	"mime"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/tsix2019/omniviewplus/hub/auth"
@@ -75,10 +76,20 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, store.ErrLastAdmin):
 		ae = &apiError{http.StatusConflict, "last_admin", "at least one enabled administrator must remain"}
 	default:
-		slog.Error("api: internal error", "method", r.Method, "path", r.URL.Path, "err", err)
+		slog.Error("api: internal error", "method", r.Method, "path", logPath(r.URL.Path), "err", err)
 		ae = &apiError{http.StatusInternalServerError, "internal", "internal error"}
 	}
 	WriteJSON(w, ae.Status, errorBody{errorDetail{ae.Code, ae.Message}})
+}
+
+// logPath hides the heartbeat token of /api/v1/push/{token} in log output:
+// the token is the only credential of a push probe.
+func logPath(p string) string {
+	const prefix = "/api/v1/push/"
+	if strings.HasPrefix(p, prefix) {
+		return prefix + "***"
+	}
+	return p
 }
 
 // retryAfterSeconds is the Retry-After value for a lockout ending at until:
