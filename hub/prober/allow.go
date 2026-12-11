@@ -22,7 +22,8 @@ func cloudMetadata(a netip.Addr) bool {
 
 // hubAllowlist is the OVP_HUB_PROBE_ALLOW list. It differs from the agent's
 // in one way: "any" accepts every address except the cloud-metadata ranges,
-// which only an explicit entry (a CIDR, an address or a host name) opens.
+// which only an explicit CIDR or address entry opens. Host names are always
+// checked by the addresses they resolve to.
 type hubAllowlist struct {
 	list     probe.Allowlist // the whole spec
 	any      bool            // the spec contains "any"
@@ -68,8 +69,9 @@ func (h *hubAllowlist) Allowed(kind, target string) bool {
 		}
 		return true
 	}
-	// A host name passes by name only when it is listed. Otherwise the
-	// caller checks every address it resolves to, so "any" cannot reach a
-	// metadata address through a name that points there.
-	return h.explicit != nil && h.explicit.Allowed(kind, target)
+	// Never by name, even when the name is listed (decision D15): the
+	// caller then checks every address it resolves to, so a metadata
+	// address opens only through an explicit IP or CIDR entry, not through
+	// a name that points there.
+	return false
 }

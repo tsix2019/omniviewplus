@@ -228,7 +228,8 @@ func TestHubAllowAnyLeavesOutCloudMetadata(t *testing.T) {
 		{"any,fd00:ec2::/64", "fd00:ec2::254", true},
 		{"any,fd00:ec2::/64", "169.254.169.254", false},
 		{"any,local", "169.254.169.254", false},
-		{"any,metadata.google.internal", "metadata.google.internal", true},
+		{"any,metadata.google.internal", "metadata.google.internal", false}, // D15: by address only
+		{"any,metadata.google.internal", "169.254.169.254", false},
 		{"local", "169.254.169.254", false},
 		{"local", "8.8.8.8", false},
 		{"169.254.169.254", "169.254.169.254", true},
@@ -270,6 +271,16 @@ func TestHubAnyBlocksCloudMetadataTargets(t *testing.T) {
 		if d := e.lastDetail(id); d != "blocked by hub allowlist" {
 			t.Errorf("probe %d: detail %q, want blocked by hub allowlist", id, d)
 		}
+	}
+
+	// D15: a listed name that resolves into a metadata range is refused as
+	// well; only an IP or CIDR entry opens the range.
+	e = newEnv(t, "any,metadata.test")
+	e.p.o.Runner.Resolver = fakeResolver{"metadata.test": {"169.254.169.254"}}
+	listedName := e.add(store.Probe{Name: "imds-name", Kind: "tls", Target: "metadata.test:443", TimeoutSec: 1, Enabled: true})
+	e.p.Tick(context.Background())
+	if d := e.lastDetail(listedName); d != "blocked by hub allowlist" {
+		t.Errorf("listed name resolving to 169.254.169.254: detail %q, want blocked by hub allowlist", d)
 	}
 
 	// Listed explicitly, the address is tried (whatever the network says).

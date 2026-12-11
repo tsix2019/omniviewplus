@@ -48,7 +48,7 @@
 
 | 环境变量 | 文件键 | 参数 | 默认值 | 说明 |
 |---|---|---|---|---|
-| `OVP_HUB_PROBE_ALLOW` | `hub_probe_allow` | `--hub-probe-allow` | `any` | 服务端自己可以探测的目标：`any`、`local`、`none`，或逗号分隔的 CIDR、IP 地址和主机名，写法与采集端的 `OVP_PROBE_ALLOW` 相同。在服务端上，`any` 不包含云元数据网段 `169.254.0.0/16` 和 `fd00:ec2::/64`，要探测它们必须明确列出 |
+| `OVP_HUB_PROBE_ALLOW` | `hub_probe_allow` | `--hub-probe-allow` | `any` | 服务端自己可以探测的目标：`any`、`local`、`none`，或逗号分隔的 CIDR、IP 地址和主机名，写法与采集端的 `OVP_PROBE_ALLOW` 相同。在服务端上，`any` 不包含云元数据网段 `169.254.0.0/16` 和 `fd00:ec2::/64`，要探测它们必须以 CIDR 或 IP 地址明确列出。列出主机名不能打开它们：在 `any` 下，每个主机名都按它解析出的地址检查 |
 | `OVP_HUB_PROBE_WRITE` | `probe_write` | `--probe-write` | `false` | 允许服务端执行的多步骤探测发送 `POST`、`PUT`、`DELETE`、请求体以及从前面步骤提取的值。关闭时只发送不带请求体的 `GET` 和 `HEAD` |
 
 服务端的 ICMP 探测使用非特权 ICMP 套接字，不需要额外权限，但在 Linux 上服务端进程所在的组必须落在 `net.ipv4.ping_group_range` 范围内。Docker 镜像以 UID/GID `10001` 运行；使用桥接网络的容器由 Docker 给出完整范围，使用 `network_mode: host` 时沿用宿主机的设置。
