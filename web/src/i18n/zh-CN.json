@@ -107,7 +107,8 @@
     "device_offline": "设备离线。",
     "managed_install": "该采集端由 Docker 或软件包安装，请用对应方式升级。",
     "already_up_to_date": "采集端已是最新版本。",
-    "download_failed": "下载或校验采集端失败。"
+    "download_failed": "下载或校验采集端失败。",
+    "too_many_series": "要显示的序列过多，请缩小选择范围。"
   },
   "live": {
     "disconnected": "实时连接已断开，正在重连；期间数据每 15 秒刷新一次。"

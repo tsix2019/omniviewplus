@@ -107,7 +107,8 @@
     "device_offline": "The device is offline.",
     "managed_install": "This agent was installed by Docker or a package manager; upgrade it there.",
     "already_up_to_date": "The agent is already up to date.",
-    "download_failed": "Downloading or verifying the agent failed."
+    "download_failed": "Downloading or verifying the agent failed.",
+    "too_many_series": "Too many series to show at once. Narrow the selection."
   },
   "live": {
     "disconnected": "Live connection lost. Reconnecting; data refreshes every 15 seconds meanwhile."
