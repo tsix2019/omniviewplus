@@ -68,7 +68,7 @@ func vendorEventTag(event string) string {
 		return "RESOLVED"
 	case EventRepeat:
 		return "STILL FIRING"
-	case "escalated":
+	case EventEscalated:
 		return "ESCALATED"
 	case EventTest:
 		return "TEST"
