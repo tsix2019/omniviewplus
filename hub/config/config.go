@@ -22,6 +22,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/tsix2019/omniviewplus/internal/installtype"
+	"github.com/tsix2019/omniviewplus/internal/probe"
 )
 
 type Retention struct{ Raw, M1, H1, Alerts, Audit time.Duration }
@@ -50,6 +51,8 @@ type Config struct {
 	Backup         Backup
 	MasterKey      string
 	Update         Update
+	HubProbeAllow  string // allowlist for probes the hub runs itself; same syntax as the agent's probe allowlist
+	ProbeWrite     bool   // hub-run multistep probes may use write methods, bodies and extract (decision D12)
 	LogLevel       string
 	ConfigFile     string
 }
@@ -129,6 +132,14 @@ func setProxies(c *Config, v string) error {
 	return nil
 }
 
+func setProbeAllow(c *Config, v string) error {
+	if _, err := probe.ParseAllowlist(v); err != nil {
+		return err
+	}
+	c.HubProbeAllow = v
+	return nil
+}
+
 var keys = []key{
 	{"listen", "OVP_LISTEN", "listen", "listen address (default :4399)", setString(func(c *Config) *string { return &c.Listen })},
 	{"data_dir", "OVP_DATA_DIR", "data-dir", "data directory", setString(func(c *Config) *string { return &c.DataDir })},
@@ -149,6 +160,8 @@ var keys = []key{
 	{"", "OVP_MASTER_KEY", "", "", setString(func(c *Config) *string { return &c.MasterKey })},
 	{"update.check", "OVP_UPDATE_CHECK", "update-check", "check GitHub for new releases (default true)", setBool(func(c *Config) *bool { return &c.Update.Check })},
 	{"update.github_mirror", "OVP_GITHUB_MIRROR", "github-mirror", "GitHub download mirror prefix", setString(func(c *Config) *string { return &c.Update.GitHubMirror })},
+	{"hub_probe_allow", "OVP_HUB_PROBE_ALLOW", "hub-probe-allow", "targets the hub may probe itself: any, local, none or a list of CIDRs and host names (default any; any never covers 169.254.0.0/16 and fd00:ec2::/64)", setProbeAllow},
+	{"probe_write", "OVP_HUB_PROBE_WRITE", "probe-write", "let hub-run multistep probes send POST, PUT and DELETE, request bodies and extracted values (default false)", setBool(func(c *Config) *bool { return &c.ProbeWrite })},
 	{"log_level", "OVP_LOG_LEVEL", "log-level", "debug, info, warn or error (default info)", setString(func(c *Config) *string { return &c.LogLevel })},
 }
 
@@ -179,10 +192,11 @@ func defaults(getenv func(string) string) *Config {
 			Raw: 24 * time.Hour, M1: 168 * time.Hour, H1: 8760 * time.Hour,
 			Alerts: 2160 * time.Hour, Audit: 4320 * time.Hour,
 		},
-		MinFreeMB: 200,
-		Backup:    Backup{Interval: 24 * time.Hour, Keep: 7},
-		Update:    Update{Check: true},
-		LogLevel:  "info",
+		MinFreeMB:     200,
+		Backup:        Backup{Interval: 24 * time.Hour, Keep: 7},
+		Update:        Update{Check: true},
+		HubProbeAllow: "any",
+		LogLevel:      "info",
 	}
 }
 

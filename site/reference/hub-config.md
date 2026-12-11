@@ -44,6 +44,15 @@ The minimums exist because charts for the last 2 hours read raw samples and char
 |---|---|---|---|---|
 | `OVP_REPORT_INTERVAL` | `report_interval` | `--report-interval` | `30s` | Base report interval sent to every agent. Allowed range: `5s` to `300s` |
 
+### Probes run by the hub
+
+| Environment variable | File key | Flag | Default | Description |
+|---|---|---|---|---|
+| `OVP_HUB_PROBE_ALLOW` | `hub_probe_allow` | `--hub-probe-allow` | `any` | Targets the hub may probe itself: `any`, `local`, `none` or a comma-separated list of CIDRs, addresses and host names, with the syntax of the agent's `OVP_PROBE_ALLOW`. On the hub, `any` never covers the cloud-metadata ranges `169.254.0.0/16` and `fd00:ec2::/64`; list them explicitly to probe them |
+| `OVP_HUB_PROBE_WRITE` | `probe_write` | `--probe-write` | `false` | Lets multistep probes run by the hub send `POST`, `PUT` and `DELETE`, request bodies and values extracted from earlier steps. When off they send only `GET` and `HEAD` without a body |
+
+ICMP probes from the hub use an unprivileged ICMP socket and need no extra privilege, but on Linux the hub's group must be inside `net.ipv4.ping_group_range`. The Docker image runs as UID/GID `10001`; Docker gives containers on a bridge network the full range, while with `network_mode: host` the host's setting applies.
+
 ### Backups
 
 | Environment variable | File key | Flag | Default | Description |

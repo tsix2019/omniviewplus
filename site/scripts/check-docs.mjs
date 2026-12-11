@@ -45,6 +45,9 @@ const HUB_CODE_EXTRA = [
   '--tls-key', '--trusted-proxies', '--report-interval', '--retention-raw', '--retention-1m',
   '--retention-1h', '--retention-alerts', '--retention-audit', '--min-free-mb', '--backup-dir',
   '--backup-interval', '--backup-keep', '--update-check', '--github-mirror', '--log-level',
+  // v0.3 (phase 2, plan 2): probes the hub runs itself.
+  'OVP_HUB_PROBE_ALLOW', 'hub_probe_allow', '--hub-probe-allow',
+  'OVP_HUB_PROBE_WRITE', 'probe_write', '--probe-write',
 ]
 
 // Phase 1 spec, section 7.2.
