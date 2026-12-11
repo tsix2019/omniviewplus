@@ -139,8 +139,16 @@ func TestRunnerUsesRegisteredExecutor(t *testing.T) {
 		t.Errorf("Run() = %+v, want the executor's result with a cleaned detail", res)
 	}
 
+	// Replace the real http_json executor for this test only.
+	saved, had := executors["http_json"]
 	executors["http_json"] = func(*Runner, context.Context, *ovpv1.ProbeSpec) Result { return Result{OK: true, Detail: "json"} }
-	defer delete(executors, "http_json")
+	defer func() {
+		if had {
+			executors["http_json"] = saved
+		} else {
+			delete(executors, "http_json")
+		}
+	}()
 	res = newTestRunner(loopbackOnly).Run(context.Background(), &ovpv1.ProbeSpec{Kind: KindHTTP, Target: "http://127.0.0.1:1/", JsonPath: "a", TimeoutSec: 1})
 	if res.Detail != "json" {
 		t.Errorf("http with json_path must use the http_json executor, got %+v", res)
