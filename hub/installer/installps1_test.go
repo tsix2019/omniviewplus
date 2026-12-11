@@ -1,11 +1,15 @@
 package installer
 
 import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/tsix2019/omniviewplus/internal/ghrelease/ghtest"
@@ -50,12 +54,175 @@ func TestInstallPs1Parses(t *testing.T) {
 		`if ($errs.Count -gt 0) { $errs | ForEach-Object { Write-Output $_.Message }; exit 1 }`)
 }
 
+// codeRunners defines $isRunner, which matches the AST nodes that run a
+// string as code or start a program other than through the call operator.
+const codeRunners = `$isRunner = { param($n)
+	if ($n -is [System.Management.Automation.Language.CommandAst]) {
+		return @('iex', 'Invoke-Expression', 'Start-Process', 'start', 'saps', 'icm', 'Invoke-Command') -contains $n.GetCommandName()
+	}
+	if ($n -is [System.Management.Automation.Language.InvokeMemberExpressionAst]) {
+		$m = $n.Member.Extent.Text
+		if (@('InvokeScript', 'AddScript', 'NewScriptBlock') -contains $m) { return $true }
+		return $m -eq 'Create' -and $n.Expression -is [System.Management.Automation.Language.TypeExpressionAst] -and
+			@('scriptblock', 'System.Management.Automation.ScriptBlock') -contains $n.Expression.TypeName.FullName
+	}
+	return $false
+}
+`
+
 // Nothing downloaded or given by the user is ever evaluated as code.
 func TestInstallPs1NeverInvokesExpressions(t *testing.T) {
-	runPowerShellCheck(t, `$ast = [System.Management.Automation.Language.Parser]::ParseFile($args[0], [ref]$null, [ref]$null); `+
-		`$found = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and `+
-		`@('iex', 'Invoke-Expression', 'Start-Process') -contains $n.GetCommandName() }, $true); `+
-		`if (@($found).Count -gt 0) { $found | ForEach-Object { Write-Output $_.Extent.Text }; exit 1 }`)
+	// The matcher itself finds every kind of runner, and not the call operator.
+	sample := `iex 'x'; icm { 1 }; start notepad; saps notepad; [scriptblock]::Create('x'); ` +
+		`[System.Management.Automation.ScriptBlock]::Create('x'); $ExecutionContext.InvokeCommand.InvokeScript('x'); & 'C:\x.exe' a`
+	runPowerShellCheck(t, codeRunners+`$sample = @'
+`+sample+`
+'@
+$n = @([System.Management.Automation.Language.Parser]::ParseInput($sample, [ref]$null, [ref]$null).FindAll($isRunner, $true)).Count
+if ($n -ne 7) { Write-Output "matcher found $n of 7"; exit 1 }
+`)
+
+	runPowerShellCheck(t, codeRunners+`$ast = [System.Management.Automation.Language.Parser]::ParseFile($args[0], [ref]$null, [ref]$null)
+$found = @($ast.FindAll($isRunner, $true))
+if ($found.Count -gt 0) { $found | ForEach-Object { Write-Output $_.Extent.Text }; exit 1 }
+`)
+}
+
+// runPs1Functions defines every function of the rendered script in a
+// PowerShell session and runs body there, with a scratch directory in $dir.
+// It returns the output lines.
+func runPs1Functions(t *testing.T, body string) []string {
+	t.Helper()
+	load := `$script = $args[0]; $dir = $args[1]; ` +
+		`$ast = [System.Management.Automation.Language.Parser]::ParseFile($script, [ref]$null, [ref]$null); ` +
+		`foreach ($f in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) { ` +
+		`. ([scriptblock]::Create($f.Extent.Text)) }; `
+	ps := findPowerShell(t)
+	out, err := exec.Command(ps, "-NoProfile", "-NonInteractive", "-Command",
+		"& { "+load+body+" } '"+writePs1(t, "")+"' '"+t.TempDir()+"'").CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	return strings.Split(strings.ReplaceAll(strings.TrimSpace(string(out)), "\r\n", "\n"), "\n")
+}
+
+// psChain is a PowerShell [Uri[]] expression for the addresses of a
+// redirect chain; an address starting with "/" is a relative one.
+func psChain(addrs ...string) string {
+	var parts []string
+	for _, a := range addrs {
+		if strings.HasPrefix(a, "/") {
+			parts = append(parts, "(New-Object Uri('"+a+"', [UriKind]::Relative))")
+		} else {
+			parts = append(parts, "([Uri]'"+a+"')")
+		}
+	}
+	return "([Uri[]]@(" + strings.Join(parts, ", ") + "))"
+}
+
+// Every hop of a redirect chain is checked: once https, always https.
+func TestInstallPs1RedirectChain(t *testing.T) {
+	hops := func(n int) []string {
+		var c []string
+		for i := 0; i <= n; i++ {
+			c = append(c, fmt.Sprintf("https://h%d.example/", i))
+		}
+		return c
+	}
+	cases := []struct {
+		chain []string
+		want  string // "ok", or the type of the exception
+	}{
+		{[]string{"https://a.example/x", "http://b.example/y", "https://c.example/z"}, "SecurityException"},
+		{[]string{"https://a.example/x", "http://a.example/x"}, "SecurityException"},
+		{[]string{"HTTPS://a.example/x", "HTTP://b.example/y"}, "SecurityException"},
+		{[]string{"http://a.example/x", "https://b.example/y", "http://c.example/z"}, "SecurityException"},
+		{[]string{"https://a.example/x", "file:///C:/Windows/win.ini"}, "SecurityException"},
+		{[]string{"http://a.example/x", "ftp://b.example/y"}, "SecurityException"},
+		{[]string{"https://a.example/x", "/y"}, "SecurityException"},
+		{[]string{"https://a.example/x", "https://b.example/y", "https://c.example/z"}, "ok"},
+		{[]string{"http://a.example/x", "http://b.example/y", "https://c.example/z"}, "ok"},
+		{[]string{"http://a.example/x"}, "ok"},
+		{hops(10), "ok"},
+		{hops(11), "RuntimeException"},
+	}
+	var body strings.Builder
+	for i, c := range cases {
+		fmt.Fprintf(&body, "try { Assert-RedirectChain %s; 'case%d ok' } catch { 'case%d ' + $_.Exception.GetType().Name }; ", psChain(c.chain...), i, i)
+	}
+	lines := runPs1Functions(t, body.String())
+	for i, c := range cases {
+		if want := fmt.Sprintf("case%d %s", i, c.want); i >= len(lines) || lines[i] != want {
+			t.Errorf("%v: want %q, got lines %q", c.chain, want, lines)
+		}
+	}
+}
+
+// Copy-Limited fails once the size limit is passed.
+func TestInstallPs1CopyLimited(t *testing.T) {
+	lines := runPs1Functions(t, `$data = [byte[]](1..10); `+
+		`Copy-Limited (New-Object IO.MemoryStream(,$data)) (Join-Path $dir 'a') 10; 'a ' + (Get-Item (Join-Path $dir 'a')).Length; `+
+		`try { Copy-Limited (New-Object IO.MemoryStream(,$data)) (Join-Path $dir 'b') 9; 'b ok' } catch { 'b ' + $_.Exception.GetType().Name }`)
+	if got, want := strings.Join(lines, "|"), "a 10|b SecurityException"; got != want {
+		t.Errorf("want %q, got %q", want, got)
+	}
+}
+
+// redirector answers the paths in routes with a redirect to the address
+// given, and anything else with 404.
+func redirector(t *testing.T, routes map[string]string, hits *atomic.Int32) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hits != nil {
+			hits.Add(1)
+		}
+		loc, ok := routes[r.URL.Path]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Location", loc)
+		w.WriteHeader(http.StatusFound)
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// A chain of plain-http redirects, relative ones included, is followed.
+func TestInstallPs1FollowsHTTPRedirects(t *testing.T) {
+	exe := fakeAgentExe(t)
+	name := "ovp-agent_9.9.9_windows_" + windowsArch() + ".exe"
+	target := fakeHub(t, map[string][]byte{"SHA256SUMS": []byte(hexSum(exe) + "  " + name + "\n"), name: exe})
+	hub := redirector(t, map[string]string{
+		"/dl/SHA256SUMS": target.URL + "/dl/SHA256SUMS",
+		"/dl/" + name:    "../hop/" + name,
+		"/hop/" + name:   target.URL + "/dl/" + name,
+	}, nil)
+
+	r := runInstallPs1(t, hub.URL, "-NoService")
+	if r.code != 0 {
+		t.Fatalf("exit %d\n%s", r.code, r.out)
+	}
+	if b, _ := os.ReadFile(filepath.Join(r.installDir, "ovp-agent.exe")); string(b) != string(exe) {
+		t.Fatalf("the binary behind the redirects was not installed:\n%s", r.out)
+	}
+}
+
+// A redirect loop stops after 10 redirects, and the reason is shown before
+// GitHub is tried.
+func TestInstallPs1RedirectLimit(t *testing.T) {
+	skipUnlessWindows(t)
+	var hits atomic.Int32
+	hub := redirector(t, map[string]string{"/dl/SHA256SUMS": "/dl/SHA256SUMS"}, &hits)
+	gh := fakeHub(t, nil)
+
+	r := runInstallPs1(t, hub.URL, "-NoService", "-GithubMirror", gh.URL)
+	if r.code == 0 || !strings.Contains(r.out, "more than 10 redirects") || !strings.Contains(r.out, "trying GitHub") {
+		t.Fatalf("exit %d\n%s", r.code, r.out)
+	}
+	if n := hits.Load(); n != 11 {
+		t.Errorf("the hub was asked %d times, want 11", n)
+	}
 }
 
 type psRun struct {
@@ -77,9 +244,21 @@ func runInstallPs1(t *testing.T, hubURL string, args ...string) psRun {
 	return runInstallPs1With(t, "", nil, hubURL, args...)
 }
 
+// cleanEnv returns this process's environment without any OVP_ variable,
+// which would change what the script does.
+func cleanEnv() []string {
+	var env []string
+	for _, e := range os.Environ() {
+		if !strings.HasPrefix(strings.ToUpper(e), "OVP_") {
+			env = append(env, e)
+		}
+	}
+	return env
+}
+
 // runInstallPs1With runs the rendered script with -File, OVP_INSTALL_DIR set
 // to installDir (a fresh "agent" path when empty) and env added to the
-// environment.
+// environment, from which inherited OVP_ variables are removed.
 func runInstallPs1With(t *testing.T, installDir string, env []string, hubURL string, args ...string) psRun {
 	t.Helper()
 	skipUnlessWindows(t)
@@ -93,7 +272,7 @@ func runInstallPs1With(t *testing.T, installDir string, env []string, hubURL str
 	logPath := filepath.Join(dir, "agent.log")
 	full := append([]string{"-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script}, args...)
 	cmd := exec.Command(ps, full...)
-	cmd.Env = append(os.Environ(), "OVP_INSTALL_DIR="+r.installDir, "OVP_FAKE_LOG="+logPath)
+	cmd.Env = append(cleanEnv(), "OVP_INSTALL_DIR="+r.installDir, "OVP_FAKE_LOG="+logPath)
 	cmd.Env = append(cmd.Env, env...)
 	out, err := cmd.CombinedOutput()
 	r.out = string(out)
@@ -164,7 +343,7 @@ func TestInstallPs1FromHub(t *testing.T) {
 	}
 	// "version" runs without the tokens; "install" gets them through
 	// OVP_TOKEN, never as an argument.
-	want := "version\ninstall --hub " + hub.URL + " --name win 1\nenv OVP_TOKEN=tok-123 OVP_ENROLL_TOKEN=\n"
+	want := argv("version") + argv("install", "--hub", hub.URL, "--name", "win 1") + "env OVP_TOKEN=tok-123 OVP_ENROLL_TOKEN=\n"
 	if r.log != want {
 		t.Errorf("agent was not asked to register the service.\nwant:\n%s\ngot:\n%s", want, r.log)
 	}
@@ -192,7 +371,7 @@ func TestInstallPs1TokenFromEnvironment(t *testing.T) {
 		if r.code != 0 {
 			t.Fatalf("%v: exit %d\n%s", c.env, r.code, r.out)
 		}
-		if want := "version\ninstall --hub " + hub + "\n" + c.want; r.log != want {
+		if want := argv("version") + argv("install", "--hub", hub) + c.want; r.log != want {
 			t.Errorf("%v %v:\nwant:\n%s\ngot:\n%s", c.env, c.args, want, r.log)
 		}
 		if strings.Contains(r.out, "-env") || strings.Contains(r.out, "-flag") {
@@ -202,35 +381,43 @@ func TestInstallPs1TokenFromEnvironment(t *testing.T) {
 }
 
 // Run the documented ways, in the user's own session: through
-// Invoke-Expression and through a script block. Neither leaves the script's
-// preferences or the token variables behind in the session.
+// Invoke-Expression and as a script block. Neither leaves the script's
+// preferences or TLS setting behind. The token variables are removed once
+// the agent is installed and kept otherwise; the script-block form keeps
+// the caller's variables that share a parameter's name.
 func TestInstallPs1InSession(t *testing.T) {
 	hub := hubWithAgent(t, fakeAgentExe(t))
 	ps := findPowerShell(t)
-	for name, invoke := range map[string]string{
-		"iex":         `iex $text`,
-		"scriptblock": `& ([scriptblock]::Create($text)) -EnrollToken enr-param`,
+	for _, c := range []struct {
+		name, invoke string
+		wantLog      string // the agent's log
+		wantAfter    string // state of the session afterwards
+	}{
+		{"iex", `iex $text`,
+			argv("version") + argv("install", "--hub", hub) + "env OVP_TOKEN= OVP_ENROLL_TOKEN=enr-env\n", "tokens=[] tls=192 "},
+		{"scriptblock", `$Hub = 'keep'; & ([scriptblock]::Create($text)) -EnrollToken enr-param`,
+			argv("version") + argv("install", "--hub", hub) + "env OVP_TOKEN= OVP_ENROLL_TOKEN=enr-param\n", "tokens=[] tls=192 hub=keep"},
+		{"no service", `$Hub = 'keep'; & ([scriptblock]::Create($text)) -NoService`,
+			argv("version"), "tokens=[enr-env] tls=192 hub=keep"},
 	} {
 		dir := t.TempDir()
 		logPath := filepath.Join(dir, "agent.log")
-		command := `$text = [IO.File]::ReadAllText($args[0]); $env:OVP_ENROLL_TOKEN = 'enr-env'; ` + invoke + `; ` +
-			`Write-Output ("after: " + $ErrorActionPreference + " [" + $env:OVP_TOKEN + $env:OVP_ENROLL_TOKEN + "]")`
+		command := `$text = [IO.File]::ReadAllText($args[0]); $env:OVP_ENROLL_TOKEN = 'enr-env'; ` +
+			`[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls; ` + c.invoke + `; ` +
+			`Write-Output ("after: EAP=" + $ErrorActionPreference + " tokens=[" + $env:OVP_TOKEN + $env:OVP_ENROLL_TOKEN + "] tls=" + ` +
+			`[int][Net.ServicePointManager]::SecurityProtocol + " hub=" + $Hub)`
 		cmd := exec.Command(ps, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command",
 			"& { "+command+" } '"+writePs1(t, hub)+"'")
-		cmd.Env = append(os.Environ(), "OVP_INSTALL_DIR="+filepath.Join(dir, "agent"), "OVP_FAKE_LOG="+logPath)
+		cmd.Env = append(cleanEnv(), "OVP_INSTALL_DIR="+filepath.Join(dir, "agent"), "OVP_FAKE_LOG="+logPath)
 		out, err := cmd.CombinedOutput()
 		if err != nil {
-			t.Fatalf("%s: %v\n%s", name, err, out)
+			t.Fatalf("%s: %v\n%s", c.name, err, out)
 		}
-		if !strings.Contains(string(out), "after: Continue []") {
-			t.Errorf("%s: the session was changed:\n%s", name, out)
+		if !strings.Contains(string(out), "after: EAP=Continue "+c.wantAfter) {
+			t.Errorf("%s: want %q in:\n%s", c.name, c.wantAfter, out)
 		}
-		want := "enr-env"
-		if name == "scriptblock" {
-			want = "enr-param"
-		}
-		if b, _ := os.ReadFile(logPath); !strings.Contains(string(b), "install --hub "+hub+"\nenv OVP_TOKEN= OVP_ENROLL_TOKEN="+want+"\n") {
-			t.Errorf("%s: agent log:\n%s", name, b)
+		if b, _ := os.ReadFile(logPath); string(b) != c.wantLog {
+			t.Errorf("%s: agent log:\n%s\nwant:\n%s", c.name, b, c.wantLog)
 		}
 	}
 }
@@ -262,7 +449,7 @@ func TestInstallPs1NoServiceThenUninstall(t *testing.T) {
 	if u.code != 0 {
 		t.Fatalf("uninstall: exit %d\n%s", u.code, u.out)
 	}
-	if u.log != "uninstall\n" {
+	if u.log != argv("uninstall") {
 		t.Errorf("ovp-agent uninstall was not called (or got a token): %q", u.log)
 	}
 	for _, f := range []string{"ovp-agent.exe", "ovp-agent.exe.bak", "ovp-agent.exe.failed", "ovp-agent.exe.123.new"} {
@@ -302,7 +489,7 @@ func TestInstallPs1RejectsTamperedDownload(t *testing.T) {
 	if r.code == 0 || !strings.Contains(r.out, "SHA-256 mismatch") {
 		t.Fatalf("exit %d\n%s", r.code, r.out)
 	}
-	if strings.Contains(r.out, "GitHub") {
+	if strings.Contains(r.out, "trying GitHub") {
 		t.Errorf("a mismatch must not fall back to GitHub:\n%s", r.out)
 	}
 	if r.log != "" {

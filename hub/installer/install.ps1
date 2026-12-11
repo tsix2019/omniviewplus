@@ -19,8 +19,9 @@
       against a dishonest -GithubMirror, which serves both files. The agent
       checks the signature for its own upgrades.
     A download that does not match is never used, and no other source is
-    tried after a mismatch. Certificates are always validated, and a
-    redirect from https to http is refused.
+    tried after a mismatch. Certificates are always validated. Redirects are
+    followed one at a time (at most 10): once a download has reached an
+    https address, a redirect to anything but https is refused.
 
     Tokens: -Token and -EnrollToken typed at the prompt end up in the
     PowerShell history file (PSReadLine) and, where script block logging is
@@ -31,9 +32,16 @@
     OVP_ENROLL_TOKEN environment variable, not on its command line: command
     lines are recorded by process-creation auditing (event 4688), Sysmon and
     similar tools, and can be read with less access to a process than its
-    environment. Once it has run the agent, the script removes both
-    variables from the session. "ovp-agent install" saves the token in the
-    agent's configuration file.
+    environment. Once the agent is installed, the script removes both
+    variables from the session; when the install fails, and with -NoService
+    or -Uninstall, they are left as they were. "ovp-agent install" saves the
+    token in the agent's configuration file.
+
+    Run it as a script block (the examples below), which keeps its parameters
+    and settings in a scope of its own. Run through Invoke-Expression (iex),
+    the param() block sets $Hub, $Token, $EnrollToken, $Name, $GithubMirror,
+    $NoService, $Uninstall and $DryRun in the calling session, replacing any
+    variables of the same names.
 .PARAMETER Hub
     Hub address, e.g. https://mon.example.com. Defaults to the hub that
     served this script.
@@ -54,7 +62,8 @@
 .PARAMETER DryRun
     Print what would be done without changing anything.
 .EXAMPLE
-    $env:OVP_TOKEN = Read-Host -Prompt 'device token'; iex (irm https://mon.example.com/install.ps1)
+    $env:OVP_TOKEN = Read-Host -Prompt 'device token'
+    & ([scriptblock]::Create((Invoke-WebRequest -UseBasicParsing https://mon.example.com/install.ps1).Content))
 .EXAMPLE
     & ([scriptblock]::Create((Invoke-WebRequest -UseBasicParsing https://mon.example.com/install.ps1).Content)) -Hub https://mon.example.com -Token <token>
 .LINK
@@ -81,15 +90,6 @@ param(
     $ErrorActionPreference = 'Stop'
     $ProgressPreference = 'SilentlyContinue'
 
-    # Windows PowerShell 5.1 (.NET Framework) may offer only TLS 1.0 and 1.1;
-    # add TLS 1.2. SystemDefault (0) leaves the choice to Windows, which offers
-    # TLS 1.2 and later, and is kept as it is: adding a flag to it would pin
-    # TLS 1.2. PowerShell 7 does not use this setting. Certificate validation
-    # is never turned off.
-    if ([int][Net.ServicePointManager]::SecurityProtocol -ne 0) {
-        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-    }
-
     # Filled in by the hub when it serves this script (the hub only fills in an
     # address made of URL-safe ASCII characters); empty when run from a plain copy.
     $HubDefault = '@@HUB_URL@@'
@@ -97,8 +97,9 @@ param(
 
     $Repo = 'tsix2019/omniviewplus'
     $ServiceName = 'OmniViewPlusAgent'
-    # Bound for SHA256SUMS files, as in the agent's own downloads.
+    # Download bounds, as in the agent's own downloads.
     $MaxSumsBytes = 1MB
+    $MaxAgentBytes = 512MB
 
     # Taken from the environment unless -Token or -EnrollToken is given.
     if (-not $Token -and $env:OVP_TOKEN) { $Token = $env:OVP_TOKEN }
@@ -121,6 +122,16 @@ param(
 
     function Write-Log([string]$Message) {
         Write-Host "ovp-install: $Message"
+    }
+
+    # Format-Url returns Url without any user name or password in it, for
+    # messages.
+    function Format-Url([string]$Url) {
+        $uri = $null
+        if ([Uri]::TryCreate($Url, [UriKind]::Absolute, [ref]$uri) -and $uri.UserInfo) {
+            return $uri.Scheme + '://' + $uri.Authority + $uri.PathAndQuery
+        }
+        return $Url
     }
 
     function Get-Arch {
@@ -149,9 +160,9 @@ param(
         }
     }
 
-    # Write-InstallDirWarning runs before -NoService and -Uninstall touch InstallDir.
-    # An administrator would put, and run, a binary there that anyone who can
-    # write to OVP_INSTALL_DIR could replace.
+    # Write-InstallDirWarning runs before -NoService and -Uninstall touch
+    # InstallDir. An administrator would put, and run, a binary there that
+    # anyone who can write to OVP_INSTALL_DIR could replace.
     function Write-InstallDirWarning {
         if ($env:OVP_INSTALL_DIR -and (Test-Admin)) {
             Write-Log "warning: OVP_INSTALL_DIR is set; its ACL must not let non-administrators write to $InstallDir, or they can replace ovp-agent.exe"
@@ -167,31 +178,91 @@ param(
         }
     }
 
-    # Get-FinalUri returns the address a download ended up at after redirects,
-    # or $null when the response does not tell.
-    function Get-FinalUri($Response) {
-        if ($null -eq $Response) { return $null }
-        $base = $Response.BaseResponse
-        if ($base -is [Net.WebResponse]) { return $base.ResponseUri } # Windows PowerShell 5.1
-        if ($null -ne $base) {
-            $request = $base.PSObject.Properties['RequestMessage'] # PowerShell 7
-            if ($null -ne $request -and $null -ne $request.Value) { return $request.Value.RequestUri }
+    # Assert-RedirectChain checks the addresses a download has gone through,
+    # starting with the one requested. Each must be an absolute http or https
+    # address; once one is https, every later one must be too, so that no hop
+    # of the chain can leave TLS. More than MaxRedirects redirects are refused.
+    # A downgrade is a SecurityException, which the callers do not treat as a
+    # missing file.
+    function Assert-RedirectChain([Uri[]]$Chain, [int]$MaxRedirects = 10) {
+        $secure = $false
+        foreach ($uri in $Chain) {
+            if (-not $uri.IsAbsoluteUri -or ($uri.Scheme -ne 'http' -and $uri.Scheme -ne 'https')) {
+                throw (New-Object Security.SecurityException('refusing a redirect to an address that is not http or https'))
+            }
+            if ($secure -and $uri.Scheme -ne 'https') {
+                throw (New-Object Security.SecurityException('refusing a redirect from https to http'))
+            }
+            if ($uri.Scheme -eq 'https') { $secure = $true }
         }
-        return $null
+        if ($Chain.Count -gt $MaxRedirects + 1) { throw "more than $MaxRedirects redirects" }
     }
 
-    # Get-File downloads Url to Dest. A redirect from https to http is
-    # refused: PowerShell 7 does not follow one, and on Windows PowerShell 5.1
-    # the final address is checked and the file thrown away. That error is a
-    # SecurityException, which the callers do not treat as a missing file.
-    function Get-File([string]$Url, [string]$Dest) {
-        $response = Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $Dest -PassThru
-        if ($Url.StartsWith('https://', [StringComparison]::OrdinalIgnoreCase)) {
-            $final = Get-FinalUri $response
-            if (($null -eq $final -and $PSVersionTable.PSEdition -eq 'Desktop') -or ($null -ne $final -and $final.Scheme -ne 'https')) {
-                Remove-Item -LiteralPath $Dest -Force -ErrorAction SilentlyContinue
-                throw (New-Object Security.SecurityException("refusing the download of ${Url}: it was redirected to $final, which is not https"))
+    # Copy-Limited copies the stream In to the new file Dest and throws once
+    # more than MaxBytes have come.
+    function Copy-Limited($In, [string]$Dest, [long]$MaxBytes) {
+        $out = New-Object IO.FileStream($Dest, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write)
+        try {
+            $buffer = New-Object byte[] 65536
+            [long]$total = 0
+            while (($n = $In.Read($buffer, 0, $buffer.Length)) -gt 0) {
+                $total += $n
+                if ($total -gt $MaxBytes) {
+                    throw (New-Object Security.SecurityException("the download is larger than $MaxBytes bytes"))
+                }
+                $out.Write($buffer, 0, $n)
             }
+        } finally {
+            $out.Dispose()
+        }
+    }
+
+    # Get-File downloads Url to the new file Dest, at most MaxBytes. Redirects
+    # are not left to .NET (Windows PowerShell 5.1 follows https to http, and
+    # only the final address could be checked afterwards): each one is
+    # resolved against the current address and the whole chain is checked by
+    # Assert-RedirectChain before the next request. On any failure Dest is
+    # removed. Error messages hold no addresses.
+    function Get-File([string]$Url, [string]$Dest, [long]$MaxBytes) {
+        $chain = New-Object 'Collections.Generic.List[Uri]'
+        $chain.Add((New-Object Uri($Url)))
+        try {
+            while ($true) {
+                Assert-RedirectChain $chain.ToArray()
+                $uri = $chain[$chain.Count - 1]
+                $request = [Net.WebRequest]::Create($uri)
+                $request.AllowAutoRedirect = $false
+                $request.UserAgent = 'OmniViewPlus'
+                try {
+                    $response = $request.GetResponse()
+                } catch [Net.WebException] {
+                    # Error statuses, and on some versions redirects, come as
+                    # exceptions that still carry the response.
+                    $response = $_.Exception.Response
+                    if ($null -eq $response) { throw }
+                }
+                try {
+                    $status = [int]$response.StatusCode
+                    if ($status -ge 300 -and $status -lt 400) {
+                        $location = $response.Headers['Location']
+                        if (-not $location) { throw "HTTP $status without a Location header" }
+                        $chain.Add((New-Object Uri($uri, [string]$location)))
+                        continue
+                    }
+                    if ($status -lt 200 -or $status -ge 300) { throw "HTTP $status" }
+                    if ($response.ContentLength -gt $MaxBytes) {
+                        throw (New-Object Security.SecurityException("the download is larger than $MaxBytes bytes"))
+                    }
+                    $body = $response.GetResponseStream()
+                    try { Copy-Limited $body $Dest $MaxBytes } finally { $body.Dispose() }
+                    return
+                } finally {
+                    $response.Dispose()
+                }
+            }
+        } catch {
+            Remove-Item -LiteralPath $Dest -Force -ErrorAction SilentlyContinue
+            throw
         }
     }
 
@@ -203,7 +274,6 @@ param(
     # newest is the last such line (the hub lists versions in ascending order).
     # A name listed more than once is treated as not listed.
     function Select-SumEntry([string]$SumsPath, [string]$Suffix) {
-        if ((Get-Item -LiteralPath $SumsPath).Length -gt $MaxSumsBytes) { return $null }
         $lines = [IO.File]::ReadAllText($SumsPath).Split([char]"`n")
         $pattern = '\A[0-9a-f]{64}  (ovp-agent_[A-Za-z0-9.+-]+' + [regex]::Escape($Suffix) + ')\z'
         $file = $null
@@ -239,22 +309,26 @@ param(
         }
     }
 
-    function Clear-AgentToken {
-        [Environment]::SetEnvironmentVariable('OVP_TOKEN', $null)
-        [Environment]::SetEnvironmentVariable('OVP_ENROLL_TOKEN', $null)
+    # Set-AgentToken sets OVP_TOKEN and OVP_ENROLL_TOKEN in this process; an
+    # empty value removes the variable.
+    function Set-AgentToken([string]$DeviceToken, [string]$EnrollmentToken) {
+        if ($DeviceToken) { $value = $DeviceToken } else { $value = $null }
+        [Environment]::SetEnvironmentVariable('OVP_TOKEN', $value)
+        if ($EnrollmentToken) { $value = $EnrollmentToken } else { $value = $null }
+        [Environment]::SetEnvironmentVariable('OVP_ENROLL_TOKEN', $value)
     }
 
     # Invoke-Agent runs Exe with Arguments, each passed as a separate argument,
     # and returns its exit code. The tokens go through OVP_TOKEN and
-    # OVP_ENROLL_TOKEN, set for this one command only (unset when empty);
-    # afterwards both are removed from the session.
+    # OVP_ENROLL_TOKEN, set for this one command only (unset when empty); the
+    # values they had before are put back afterwards.
     function Invoke-Agent([string]$Exe, [string[]]$Arguments, [string]$DeviceToken = '', [string]$EnrollmentToken = '', [switch]$Quiet) {
         # Output the agent writes to stderr is not an error of this script.
         $ErrorActionPreference = 'Continue'
+        $savedToken = $env:OVP_TOKEN
+        $savedEnroll = $env:OVP_ENROLL_TOKEN
         try {
-            Clear-AgentToken
-            if ($DeviceToken) { [Environment]::SetEnvironmentVariable('OVP_TOKEN', $DeviceToken) }
-            if ($EnrollmentToken) { [Environment]::SetEnvironmentVariable('OVP_ENROLL_TOKEN', $EnrollmentToken) }
+            Set-AgentToken $DeviceToken $EnrollmentToken
             if ($Quiet) {
                 & $Exe @Arguments 2>$null | Out-Null
             } else {
@@ -262,39 +336,50 @@ param(
             }
             return $LASTEXITCODE
         } finally {
-            Clear-AgentToken
+            Set-AgentToken $savedToken $savedEnroll
         }
     }
 
     # Get-FromHub fetches the newest agent for Arch from the hub into
     # Tmp\ovp-agent.exe. It returns $false when the hub cannot provide one and
-    # throws when a download does not verify.
+    # throws when a download does not verify or is refused.
     #
     # The hub's /dl/SHA256SUMS is generated by the hub and not signed: it
     # guards against broken transfers, and the hub itself is trusted (use an
     # https address).
     function Get-FromHub([string]$Tmp, [string]$Arch) {
         $sums = Join-Path $Tmp 'hub.sums'
-        try { Get-File "$Hub/dl/SHA256SUMS" $sums } catch [Security.SecurityException] { throw } catch { return $false }
-        $entry = Select-SumEntry $sums ('_windows_' + $Arch + '.exe')
-        if ($null -eq $entry) { return $false }
-        $dest = Join-Path $Tmp 'ovp-agent.exe'
         try {
-            Get-File "$Hub/dl/$($entry.File)" $dest
+            Get-File "$Hub/dl/SHA256SUMS" $sums $MaxSumsBytes
         } catch [Security.SecurityException] {
             throw
         } catch {
-            Remove-Item -LiteralPath $dest -Force -ErrorAction SilentlyContinue
+            Write-Log "could not download SHA256SUMS from the hub: $($_.Exception.Message)"
+            return $false
+        }
+        $entry = Select-SumEntry $sums ('_windows_' + $Arch + '.exe')
+        if ($null -eq $entry) {
+            Write-Log "the hub lists no ovp-agent for windows_$Arch"
+            return $false
+        }
+        $dest = Join-Path $Tmp 'ovp-agent.exe'
+        try {
+            Get-File "$Hub/dl/$($entry.File)" $dest $MaxAgentBytes
+        } catch [Security.SecurityException] {
+            throw
+        } catch {
+            Write-Log "could not download $($entry.File) from the hub: $($_.Exception.Message)"
             return $false
         }
         Assert-Hash $dest $entry.Hash
-        Write-Log "downloaded $($entry.File) from $Hub"
+        Write-Log "downloaded $($entry.File) from $(Format-Url $Hub)"
         return $true
     }
 
     # Get-FromGitHub fetches the newest release archive for Arch, verifies it
     # and unpacks ovp-agent.exe into Tmp. It returns $false when the release
-    # has no such archive and throws when the archive does not verify.
+    # has no such archive and throws when the archive does not verify or a
+    # download is refused.
     #
     # The archive is checked against the release's SHA256SUMS. SHA256SUMS.sig
     # cannot be checked from PowerShell, so this guards against broken
@@ -302,11 +387,28 @@ param(
     # files; the agent's own upgrades check the signature.
     function Get-FromGitHub([string]$Tmp, [string]$Arch, [string]$Base) {
         $sums = Join-Path $Tmp 'gh.sums'
-        try { Get-File "$Base/SHA256SUMS" $sums } catch [Security.SecurityException] { throw } catch { return $false }
+        try {
+            Get-File "$Base/SHA256SUMS" $sums $MaxSumsBytes
+        } catch [Security.SecurityException] {
+            throw
+        } catch {
+            Write-Log "could not download SHA256SUMS from GitHub: $($_.Exception.Message)"
+            return $false
+        }
         $entry = Select-SumEntry $sums ('_windows_' + $Arch + '.zip')
-        if ($null -eq $entry) { return $false }
+        if ($null -eq $entry) {
+            Write-Log "the release lists no ovp-agent for windows_$Arch"
+            return $false
+        }
         $zip = Join-Path $Tmp $entry.File
-        try { Get-File "$Base/$($entry.File)" $zip } catch [Security.SecurityException] { throw } catch { return $false }
+        try {
+            Get-File "$Base/$($entry.File)" $zip $MaxAgentBytes
+        } catch [Security.SecurityException] {
+            throw
+        } catch {
+            Write-Log "could not download $($entry.File) from GitHub: $($_.Exception.Message)"
+            return $false
+        }
         Assert-Hash $zip $entry.Hash
         Expand-Agent $zip (Join-Path $Tmp 'ovp-agent.exe')
         Write-Log "downloaded $($entry.File) from GitHub Releases"
@@ -314,7 +416,8 @@ param(
     }
 
     # Expand-Agent writes the archive member named exactly ovp-agent.exe to
-    # Dest, which must not exist yet. Nothing else is unpacked.
+    # Dest, which must not exist yet. Nothing else is unpacked, and the member
+    # may not be larger than MaxAgentBytes.
     function Expand-Agent([string]$Zip, [string]$Dest) {
         Add-Type -AssemblyName System.IO.Compression
         $stream = [IO.File]::OpenRead($Zip)
@@ -323,11 +426,9 @@ param(
             try {
                 $members = @($archive.Entries | Where-Object { $_.FullName -ceq 'ovp-agent.exe' })
                 if ($members.Count -ne 1) { throw "$(Split-Path -Leaf $Zip) does not contain ovp-agent.exe" }
+                if ($members[0].Length -gt $MaxAgentBytes) { throw "ovp-agent.exe in $(Split-Path -Leaf $Zip) is larger than $MaxAgentBytes bytes" }
                 $in = $members[0].Open()
-                try {
-                    $out = New-Object IO.FileStream($Dest, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write)
-                    try { $in.CopyTo($out) } finally { $out.Dispose() }
-                } finally { $in.Dispose() }
+                try { Copy-Limited $in $Dest $MaxAgentBytes } finally { $in.Dispose() }
             } finally { $archive.Dispose() }
         } finally { $stream.Dispose() }
     }
@@ -346,102 +447,130 @@ param(
         }
     }
 
-    $Arch = Get-Arch
-    if (-not $Hub) { $Hub = $HubDefault }
-    $Hub = $Hub.TrimEnd('/')
-    $GithubMirror = $GithubMirror.TrimEnd('/')
-    Write-Log "system: windows/$Arch"
+    # Windows PowerShell 5.1 (.NET Framework) may offer only TLS 1.0 and 1.1:
+    # unless the setting is SystemDefault (0), which leaves the choice to
+    # Windows, TLS 1.2, and TLS 1.3 where .NET knows it, are required for the
+    # downloads. The setting belongs to the whole process, so it is put back
+    # when the script ends. PowerShell 7 leaves it at SystemDefault.
+    # Certificate validation is never turned off.
+    $SavedProtocol = [Net.ServicePointManager]::SecurityProtocol
+    try {
+        if ([int]$SavedProtocol -ne 0) {
+            $protocol = [Net.SecurityProtocolType]::Tls12
+            if ([enum]::IsDefined([Net.SecurityProtocolType], 'Tls13')) {
+                $protocol = $protocol -bor [Net.SecurityProtocolType]'Tls13'
+            }
+            [Net.ServicePointManager]::SecurityProtocol = $protocol
+        }
 
-    if ($Uninstall) {
-        if ($DryRun) {
-            Write-Log "[dry-run] $Bin uninstall"
-            Write-Log "[dry-run] remove $Bin and its leftovers"
+        $Arch = Get-Arch
+        if (-not $Hub) { $Hub = $HubDefault }
+        $Hub = $Hub.TrimEnd('/')
+        $GithubMirror = $GithubMirror.TrimEnd('/')
+        Write-Log "system: windows/$Arch"
+
+        if ($Uninstall) {
+            if ($DryRun) {
+                Write-Log "[dry-run] $Bin uninstall"
+                Write-Log "[dry-run] remove $Bin and its leftovers"
+                return
+            }
+            Assert-Admin
+            Write-InstallDirWarning
+            if (Test-Path -LiteralPath $Bin -PathType Leaf) {
+                $code = Invoke-Agent $Bin @('uninstall')
+                if ($code -ne 0) { Write-Log 'removing the service reported an error; continuing' }
+            }
+            # Only the agent's own files are removed: the binary, the backup
+            # and failed copy of an upgrade and its temporary
+            # ovp-agent.exe.*.new files.
+            $leftovers = @($Bin, "$Bin.bak", "$Bin.failed")
+            if (Test-Path -LiteralPath $InstallDir -PathType Container) {
+                $leftovers += @(Get-ChildItem -LiteralPath $InstallDir -Force |
+                        Where-Object { $_.Name -clike 'ovp-agent.exe.*.new' } |
+                        ForEach-Object { $_.FullName })
+            }
+            foreach ($f in $leftovers) {
+                if ((Test-Present $f) -and ([int](New-Object IO.FileInfo($f)).Attributes -band [int][IO.FileAttributes]::Directory) -eq 0) {
+                    [IO.File]::Delete($f)
+                }
+            }
+            Write-Log 'ovp-agent removed'
             return
         }
+
+        if (-not $Hub) { throw '-Hub is required' }
+        if ($Hub -notmatch '^https?://') { throw '-Hub must start with http:// or https://' }
+        Assert-SafeArgument '-Hub' $Hub
+        if ($GithubMirror -and $GithubMirror -notmatch '^https?://') { throw '-GithubMirror must start with http:// or https://' }
+        Assert-SafeArgument '-GithubMirror' $GithubMirror
+        Assert-SafeArgument '-Name' $Name
+        if (-not $NoService -and -not $Token -and -not $EnrollToken) {
+            throw 'one of -Token or -EnrollToken is required (or set OVP_TOKEN or OVP_ENROLL_TOKEN)'
+        }
+        if ($Hub -match '^http://') {
+            Write-Log 'warning: -Hub uses plain http; anyone on the network path can replace what is downloaded, use https'
+        }
+        if ($GithubMirror -match '^http://') {
+            Write-Log 'warning: -GithubMirror uses plain http; anyone on the network path can replace what is downloaded, use https'
+        }
+
+        $GitHubBase = "https://github.com/$Repo/releases/latest/download"
+        if ($GithubMirror) { $GitHubBase = $GithubMirror + '/' + $GitHubBase }
+
+        if ($DryRun) {
+            Write-Log "[dry-run] download $(Format-Url $Hub)/dl/SHA256SUMS and the newest ovp-agent for windows_$Arch"
+            Write-Log "[dry-run] if the hub has none: $(Format-Url $GitHubBase)/"
+            Write-Log '[dry-run] verify SHA-256'
+            if ($NoService) {
+                Write-Log "[dry-run] copy the binary to $Bin, skip service registration (-NoService)"
+            } else {
+                Write-Log "[dry-run] run the downloaded binary: ovp-agent.exe install --hub $(Format-Url $Hub) (token not shown), service: $ServiceName"
+            }
+            return
+        }
+
         Assert-Admin
-        Write-InstallDirWarning
-        if (Test-Path -LiteralPath $Bin -PathType Leaf) {
-            $code = Invoke-Agent $Bin @('uninstall')
-            if ($code -ne 0) { Write-Log 'removing the service reported an error; continuing' }
-        }
-        # Only the agent's own files are removed: the binary, the backup and
-        # failed copy of an upgrade and its temporary ovp-agent.exe.*.new files.
-        $leftovers = @($Bin, "$Bin.bak", "$Bin.failed")
-        if (Test-Path -LiteralPath $InstallDir -PathType Container) {
-            $leftovers += @(Get-ChildItem -LiteralPath $InstallDir -Force |
-                    Where-Object { $_.Name -clike 'ovp-agent.exe.*.new' } |
-                    ForEach-Object { $_.FullName })
-        }
-        foreach ($f in $leftovers) {
-            if ((Test-Present $f) -and ([int](New-Object IO.FileInfo($f)).Attributes -band [int][IO.FileAttributes]::Directory) -eq 0) {
-                [IO.File]::Delete($f)
+
+        # A private directory with an unguessable name; the downloaded binary
+        # only ever lives inside it, and it is removed however the script ends.
+        $Tmp = Join-Path ([IO.Path]::GetTempPath()) ('ovp-install-' + [Guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $Tmp | Out-Null
+        try {
+            if (-not (Get-FromHub $Tmp $Arch)) {
+                Write-Log "trying GitHub Releases for ovp-agent for windows_$Arch"
+                if (-not (Get-FromGitHub $Tmp $Arch $GitHubBase)) {
+                    throw "could not download ovp-agent for windows_$Arch"
+                }
             }
-        }
-        Write-Log 'ovp-agent removed'
-        return
-    }
 
-    if (-not $Hub) { throw '-Hub is required' }
-    if ($Hub -notmatch '^https?://') { throw '-Hub must start with http:// or https://' }
-    Assert-SafeArgument '-Hub' $Hub
-    if ($GithubMirror -and $GithubMirror -notmatch '^https?://') { throw '-GithubMirror must start with http:// or https://' }
-    Assert-SafeArgument '-GithubMirror' $GithubMirror
-    Assert-SafeArgument '-Name' $Name
-    if (-not $NoService -and -not $Token -and -not $EnrollToken) {
-        throw 'one of -Token or -EnrollToken is required (or set OVP_TOKEN or OVP_ENROLL_TOKEN)'
-    }
+            $Downloaded = Join-Path $Tmp 'ovp-agent.exe'
+            Assert-WindowsExecutable $Downloaded
+            $code = Invoke-Agent $Downloaded @('version') -Quiet
+            if ($code -ne 0) { throw "the downloaded binary does not run on this system (windows/$Arch)" }
 
-    $GitHubBase = "https://github.com/$Repo/releases/latest/download"
-    if ($GithubMirror) { $GitHubBase = $GithubMirror + '/' + $GitHubBase }
-
-    if ($DryRun) {
-        Write-Log "[dry-run] download $Hub/dl/SHA256SUMS and the newest ovp-agent for windows_$Arch"
-        Write-Log "[dry-run] if the hub has none: $GitHubBase/"
-        Write-Log '[dry-run] verify SHA-256'
-        if ($NoService) {
-            Write-Log "[dry-run] copy the binary to $Bin, skip service registration (-NoService)"
-        } else {
-            Write-Log "[dry-run] run the downloaded binary: ovp-agent.exe install --hub $Hub (token not shown), service: $ServiceName"
-        }
-        return
-    }
-
-    Assert-Admin
-
-    # A private directory with an unguessable name; the downloaded binary only
-    # ever lives inside it, and it is removed however the script ends.
-    $Tmp = Join-Path ([IO.Path]::GetTempPath()) ('ovp-install-' + [Guid]::NewGuid().ToString('N'))
-    New-Item -ItemType Directory -Path $Tmp | Out-Null
-    try {
-        if (-not (Get-FromHub $Tmp $Arch)) {
-            Write-Log "the hub has no ovp-agent for windows_$Arch; trying GitHub Releases"
-            if (-not (Get-FromGitHub $Tmp $Arch $GitHubBase)) {
-                throw "could not download ovp-agent for windows_$Arch"
+            if ($NoService) {
+                Write-InstallDirWarning
+                [IO.Directory]::CreateDirectory($InstallDir) | Out-Null
+                Assert-PlainFile $Bin
+                [IO.File]::Copy($Downloaded, $Bin, $true)
+                Write-Log "installed $Bin; skipping service registration (-NoService)"
+            } else {
+                # "ovp-agent install" copies the binary to its final location,
+                # grants LocalService access to it and registers the service.
+                $installArgs = @('install', '--hub', $Hub)
+                if ($Name) { $installArgs += @('--name', $Name) }
+                if ($GithubMirror) { $installArgs += @('--github-mirror', $GithubMirror) }
+                $code = Invoke-Agent $Downloaded $installArgs -DeviceToken $Token -EnrollmentToken $EnrollToken
+                if ($code -ne 0) { throw "ovp-agent install failed with exit code $code" }
+                # The agent has saved the token; it is not left in the session.
+                Set-AgentToken '' ''
+                Write-Log "ovp-agent is registered as the $ServiceName service and will appear on the hub within 30 seconds"
             }
-        }
-
-        $Downloaded = Join-Path $Tmp 'ovp-agent.exe'
-        Assert-WindowsExecutable $Downloaded
-        $code = Invoke-Agent $Downloaded @('version') -Quiet
-        if ($code -ne 0) { throw "the downloaded binary does not run on this system (windows/$Arch)" }
-
-        if ($NoService) {
-            Write-InstallDirWarning
-            [IO.Directory]::CreateDirectory($InstallDir) | Out-Null
-            Assert-PlainFile $Bin
-            [IO.File]::Copy($Downloaded, $Bin, $true)
-            Write-Log "installed $Bin; skipping service registration (-NoService)"
-        } else {
-            # "ovp-agent install" copies the binary to its final location,
-            # grants LocalService access to it and registers the service.
-            $installArgs = @('install', '--hub', $Hub)
-            if ($Name) { $installArgs += @('--name', $Name) }
-            if ($GithubMirror) { $installArgs += @('--github-mirror', $GithubMirror) }
-            $code = Invoke-Agent $Downloaded $installArgs -DeviceToken $Token -EnrollmentToken $EnrollToken
-            if ($code -ne 0) { throw "ovp-agent install failed with exit code $code" }
-            Write-Log "ovp-agent is registered as the $ServiceName service and will appear on the hub within 30 seconds"
+        } finally {
+            Remove-Item -LiteralPath $Tmp -Recurse -Force -ErrorAction SilentlyContinue
         }
     } finally {
-        Remove-Item -LiteralPath $Tmp -Recurse -Force -ErrorAction SilentlyContinue
+        [Net.ServicePointManager]::SecurityProtocol = $SavedProtocol
     }
 }

@@ -21,8 +21,8 @@ import (
 // The fake ovp-agent is this test binary itself: install.sh and install.ps1
 // refuse to run anything but a native executable, so a script cannot stand
 // in. Run under the name ovp-agent (ovp-agent.exe on Windows), it logs its
-// arguments and, on a separate "env" line, the tokens it received through
-// the environment, then prints a version line.
+// arguments as a quoted list (see argv) and, on a separate "env" line, the
+// tokens it received through the environment, then prints a version line.
 func TestMain(m *testing.M) {
 	if name := filepath.Base(os.Args[0]); name == "ovp-agent" || name == "ovp-agent.exe" {
 		fakeAgentMain()
@@ -32,7 +32,7 @@ func TestMain(m *testing.M) {
 
 func fakeAgentMain() {
 	if f, err := os.OpenFile(os.Getenv("OVP_FAKE_LOG"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
-		fmt.Fprintln(f, strings.Join(os.Args[1:], " "))
+		fmt.Fprintf(f, "%q\n", os.Args[1:])
 		if tok, enr := os.Getenv("OVP_TOKEN"), os.Getenv("OVP_ENROLL_TOKEN"); tok+enr != "" {
 			fmt.Fprintf(f, "env OVP_TOKEN=%s OVP_ENROLL_TOKEN=%s\n", tok, enr)
 		}
@@ -40,6 +40,12 @@ func fakeAgentMain() {
 	}
 	fmt.Println("ovp-agent 9.9.9")
 	os.Exit(0)
+}
+
+// argv returns the log line of the fake agent for a call with args. Every
+// argument is quoted, so argument boundaries are part of the comparison.
+func argv(args ...string) string {
+	return fmt.Sprintf("%q\n", args)
 }
 
 var (
@@ -211,7 +217,7 @@ func TestInstallShFromHub(t *testing.T) {
 	// The hub address rendered into the script is used when --hub is omitted.
 	// The token travels in OVP_TOKEN, not on the command line where every
 	// local user could read it from the process list.
-	want := "install --hub " + hub.URL + " --name web 1\nenv OVP_TOKEN=tok-123 OVP_ENROLL_TOKEN=\n"
+	want := argv("install", "--hub", hub.URL, "--name", "web 1") + "env OVP_TOKEN=tok-123 OVP_ENROLL_TOKEN=\n"
 	if !strings.Contains(r.log, want) {
 		t.Errorf("agent was not asked to register the service.\nwant lines:\n%s\ngot:\n%s", want, r.log)
 	}
@@ -234,7 +240,7 @@ func TestInstallShTokenFromEnvironment(t *testing.T) {
 	if r.code != 0 {
 		t.Fatalf("exit %d\n%s", r.code, r.out)
 	}
-	if want := "install --hub " + hub.URL + "\nenv OVP_TOKEN= OVP_ENROLL_TOKEN=enr-env\n"; !strings.Contains(r.log, want) {
+	if want := argv("install", "--hub", hub.URL) + "env OVP_TOKEN= OVP_ENROLL_TOKEN=enr-env\n"; !strings.Contains(r.log, want) {
 		t.Errorf("want lines:\n%s\ngot:\n%s", want, r.log)
 	}
 	if strings.Contains(r.out, "enr-env") {
@@ -245,7 +251,7 @@ func TestInstallShTokenFromEnvironment(t *testing.T) {
 	if r.code != 0 {
 		t.Fatalf("exit %d\n%s", r.code, r.out)
 	}
-	if want := "install --hub " + hub.URL + "\nenv OVP_TOKEN=tok-env OVP_ENROLL_TOKEN=\n"; !strings.Contains(r.log, want) {
+	if want := argv("install", "--hub", hub.URL) + "env OVP_TOKEN=tok-env OVP_ENROLL_TOKEN=\n"; !strings.Contains(r.log, want) {
 		t.Errorf("want lines:\n%s\ngot:\n%s", want, r.log)
 	}
 
@@ -253,7 +259,7 @@ func TestInstallShTokenFromEnvironment(t *testing.T) {
 	if r.code != 0 {
 		t.Fatalf("exit %d\n%s", r.code, r.out)
 	}
-	if want := "install --hub " + hub.URL + "\nenv OVP_TOKEN=tok-flag OVP_ENROLL_TOKEN=\n"; !strings.Contains(r.log, want) {
+	if want := argv("install", "--hub", hub.URL) + "env OVP_TOKEN=tok-flag OVP_ENROLL_TOKEN=\n"; !strings.Contains(r.log, want) {
 		t.Errorf("want lines:\n%s\ngot:\n%s", want, r.log)
 	}
 }
@@ -560,7 +566,7 @@ func TestInstallShUninstall(t *testing.T) {
 	if _, err := os.Stat(other); err != nil {
 		t.Errorf("--uninstall removed an unrelated file: %v", err)
 	}
-	if !strings.Contains(log, "uninstall\n") {
+	if !strings.Contains(log, argv("uninstall")) {
 		t.Errorf("ovp-agent uninstall was not called: %q", log)
 	}
 }
