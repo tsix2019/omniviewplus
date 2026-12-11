@@ -34,9 +34,17 @@ func badgeTextWidth(s string) int {
 
 // badgeLabel cleans label (control characters, invalid UTF-8 and bidi
 // controls removed, D2) and cuts it to badgeMaxLabel characters with an
-// ellipsis. The names are cleaned when they are stored already; this is
-// defence in depth for the only SVG the hub generates. Clean reads at most
-// 4*badgeMaxLabel kept characters, so the work does not grow with label.
+// ellipsis. The names are cleaned when they are stored already (and again
+// by buildView); this is defence in depth for the only SVG the hub
+// generates.
+//
+// display.Clean caps the text at 4*badgeMaxLabel characters before it
+// strips the bidi controls, and those count toward the cap: a label padded
+// with bidi controls can come out shorter than badgeMaxLabel, or empty.
+// That only affects labels that bypassed cleanLine, which strips bidi
+// first. Control characters and invalid UTF-8 are skipped without
+// counting, so the scan is linear in the label, which is at most
+// maxItemName characters after cleanLine.
 func badgeLabel(label string) string {
 	label = display.Clean(label, 4*badgeMaxLabel)
 	if r := []rune(label); len(r) > badgeMaxLabel {
