@@ -28,6 +28,26 @@ type deviceTokenJSON struct {
 	Install installJSON `json:"install"`
 }
 
+// Bidi control characters would let a name display reversed or mixed with
+// the text around it ("\u202Egnp.exe"); they are stripped on input.
+func TestDisplayNamesDropBidiControls(t *testing.T) {
+	e := newEnv(t)
+	op := e.actor(t, auth.RoleOperator)
+	rec := e.do(t, op, "POST", "/api/v1/devices", map[string]string{"name": "web\u202E-1", "group": "\u2066prod\u2069", "note": "rack\u202A 3"})
+	wantStatus(t, rec, 201)
+	got := decode[deviceCreatedJSON](t, rec)
+	if got.Device.Name != "web-1" || got.Device.Group != "prod" || got.Device.Note != "rack 3" {
+		t.Fatalf("device = %+v; want the bidi controls removed", got.Device)
+	}
+	rec = e.do(t, op, "PATCH", fmt.Sprintf("/api/v1/devices/%d", got.Device.ID), map[string]string{"name": "\u202Edb-2"})
+	wantStatus(t, rec, 200)
+	if d, _ := e.st.GetDevice(context.Background(), got.Device.ID); d.Name != "db-2" {
+		t.Fatalf("renamed to %q; want \"db-2\"", d.Name)
+	}
+	// A name that is only bidi controls is empty.
+	wantError(t, e.do(t, op, "PATCH", fmt.Sprintf("/api/v1/devices/%d", got.Device.ID), map[string]string{"name": "\u202E\u202C"}), 400, "bad_request")
+}
+
 func TestCreateDevice(t *testing.T) {
 	e := newEnv(t)
 	op := e.actor(t, auth.RoleOperator)

@@ -13,6 +13,7 @@ import (
 	"github.com/coder/websocket"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/tsix2019/omniviewplus/hub/display"
 	"github.com/tsix2019/omniviewplus/hub/store"
 	"github.com/tsix2019/omniviewplus/internal/clock"
 	ovpv1 "github.com/tsix2019/omniviewplus/proto/ovp/v1"
@@ -342,6 +343,10 @@ func readHello(ctx context.Context, conn *websocket.Conn) (*ovpv1.Hello, error) 
 	if hello.GetProtocol() == 0 {
 		return nil, errors.New("protocol version missing")
 	}
+	// The host name and the name hint become the device's displayed name
+	// and host name: drop bidi controls, which validate keeps.
+	hello.Hostname = display.StripBidi(hello.Hostname)
+	hello.NameHint = display.StripBidi(hello.NameHint)
 	return hello, nil
 }
 

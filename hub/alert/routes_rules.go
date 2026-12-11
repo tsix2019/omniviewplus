@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/tsix2019/omniviewplus/hub/api"
+	"github.com/tsix2019/omniviewplus/hub/display"
 	"github.com/tsix2019/omniviewplus/hub/notify"
 	"github.com/tsix2019/omniviewplus/hub/store"
 	"github.com/tsix2019/omniviewplus/proto/validate"
@@ -71,7 +72,7 @@ func finite(f float64) bool { return !math.IsNaN(f) && !math.IsInf(f, 0) }
 // buildRule validates the input and returns the rule to store.
 func (e *Engine) buildRule(ctx context.Context, in *ruleInput) (store.AlertRule, error) {
 	r := store.AlertRule{
-		Name: strings.TrimSpace(in.Name), ScopeType: in.ScopeType, Kind: in.Kind, Metric: in.Metric, Label: in.Label,
+		Name: strings.TrimSpace(display.StripBidi(in.Name)), ScopeType: in.ScopeType, Kind: in.Kind, Metric: in.Metric, Label: in.Label,
 		Op: in.Op, RecoverThreshold: in.RecoverThreshold, DurationSec: in.DurationSec,
 		Severity: in.Severity, RepeatSec: 1800, Enabled: true,
 	}

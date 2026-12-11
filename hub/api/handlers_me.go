@@ -6,8 +6,8 @@ import (
 	"strconv"
 
 	"github.com/tsix2019/omniviewplus/hub/auth"
+	"github.com/tsix2019/omniviewplus/hub/display"
 	"github.com/tsix2019/omniviewplus/hub/store"
-	"github.com/tsix2019/omniviewplus/proto/validate"
 )
 
 func init() { registrars = append(registrars, (*Server).registerMeRoutes) }
@@ -241,7 +241,7 @@ func (s *Server) handleCreateMyToken(w http.ResponseWriter, r *http.Request) err
 	if err := DecodeJSON(r, &req); err != nil {
 		return err
 	}
-	req.Name = validate.CleanString(req.Name, 64)
+	req.Name = display.Clean(req.Name, 64)
 	plain, tok, err := s.auth.CreateAPIToken(r.Context(), principal(r).UserID, req.Name, req.Scope, req.ExpiresAt)
 	if errors.Is(err, auth.ErrInvalidTokenRequest) {
 		return badRequest(`name must be 1 to 64 characters, scope "read" or "write", expires_at in the future or null`)

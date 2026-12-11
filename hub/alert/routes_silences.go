@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/tsix2019/omniviewplus/hub/api"
+	"github.com/tsix2019/omniviewplus/hub/display"
 	"github.com/tsix2019/omniviewplus/hub/store"
 )
 
@@ -65,7 +66,7 @@ func (e *Engine) createSilence(s *api.Server) api.HandlerFunc {
 		}
 		now := e.clk.Now().UnixMilli()
 		sl := store.Silence{
-			ScopeType: in.ScopeType, StartsAt: in.StartsAt, EndsAt: in.EndsAt, Reason: in.Reason,
+			ScopeType: in.ScopeType, StartsAt: in.StartsAt, EndsAt: in.EndsAt, Reason: display.StripBidi(in.Reason),
 			CreatedBy: username(r), CreatedAt: now,
 		}
 		scopeValue, err := e.checkScope(r.Context(), in.ScopeType, in.ScopeValue)

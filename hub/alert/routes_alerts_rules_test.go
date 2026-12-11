@@ -348,3 +348,25 @@ func TestRolesAlertsAndRules(t *testing.T) {
 		{"DELETE", "/api/v1/rules/9999", nil, auth.RoleOperator},
 	})
 }
+
+// Rule, channel and silence texts are shown in the panel and in
+// notifications: bidi control characters are dropped on input.
+func TestAlertTextsDropBidiControls(t *testing.T) {
+	e := newAPIEnv(t)
+	rule := into[ruleJSON](t, e.call(auth.RoleOperator, "POST", "/api/v1/rules", map[string]any{
+		"name": "CPU\u202E high", "scope_type": "global", "kind": "metric", "metric": "cpu.usage", "threshold": 90}), 201)
+	if rule.Name != "CPU high" {
+		t.Errorf("rule name %q, want %q", rule.Name, "CPU high")
+	}
+	ch := into[channelBody](t, e.call(auth.RoleOperator, "POST", "/api/v1/channels", map[string]any{
+		"name": "\u2066ops\u2069", "type": "ntfy", "config": map[string]any{"server": "https://ntfy.example.com", "topic": "t"}}), 201)
+	if ch.Name != "ops" {
+		t.Errorf("channel name %q, want %q", ch.Name, "ops")
+	}
+	now := e.clk.Now().UnixMilli()
+	sil := into[silenceJSON](t, e.call(auth.RoleOperator, "POST", "/api/v1/silences", map[string]any{
+		"scope_type": "global", "starts_at": now, "ends_at": now + 60_000, "reason": "deploy\u202D window"}), 201)
+	if sil.Reason != "deploy window" {
+		t.Errorf("silence reason %q, want %q", sil.Reason, "deploy window")
+	}
+}

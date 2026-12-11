@@ -395,6 +395,24 @@ func TestEnrollCreatesDeviceAndIssuesToken(t *testing.T) {
 	}
 }
 
+// The device name an agent suggests at enrolment, and its host name, are
+// shown in the panel: bidi control characters are dropped.
+func TestEnrollDropsBidiControlsFromNames(t *testing.T) {
+	e := newEnv(t)
+	enr := e.addEnrollToken(t, "", 0, nil)
+	h := helloMsg()
+	h.GetHello().NameHint = "edge\u202E-box"
+	h.GetHello().Hostname = "\u2067host-1\u2069"
+	_, w, _ := e.connect(t, enrollHeader(enr, fingerprint("machine-bidi")), h)
+	d, err := e.st.GetDevice(context.Background(), w.GetDeviceId())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Name != "edge-box" || d.Hostname != "host-1" {
+		t.Fatalf("device name %q, hostname %q; want the bidi controls removed", d.Name, d.Hostname)
+	}
+}
+
 func TestEnrollSameMachineKeepsDevice(t *testing.T) {
 	e := newEnv(t)
 	enr := e.addEnrollToken(t, "", 0, nil)

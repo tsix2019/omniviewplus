@@ -9,10 +9,10 @@ import (
 	"unicode/utf8"
 
 	"github.com/tsix2019/omniviewplus/hub/auth"
+	"github.com/tsix2019/omniviewplus/hub/display"
 	"github.com/tsix2019/omniviewplus/hub/ingest"
 	"github.com/tsix2019/omniviewplus/hub/store"
 	ovpv1 "github.com/tsix2019/omniviewplus/proto/ovp/v1"
-	"github.com/tsix2019/omniviewplus/proto/validate"
 )
 
 func init() { registrars = append(registrars, (*Server).registerDeviceWriteRoutes) }
@@ -34,10 +34,10 @@ const (
 	maxNoteLen  = 512
 )
 
-// cleanText strips control characters and surrounding spaces and enforces a
-// length in characters. min is 0 or 1.
+// cleanText strips control characters, bidi controls (display.Clean) and
+// surrounding spaces and enforces a length in characters. min is 0 or 1.
 func cleanText(field, v string, min, max int) (string, error) {
-	v = strings.TrimSpace(validate.CleanString(v, 4*max))
+	v = strings.TrimSpace(display.Clean(v, 4*max))
 	if n := utf8.RuneCountInString(v); n < min || n > max {
 		return "", badRequest(fmt.Sprintf("%s must be %d to %d characters long", field, min, max))
 	}
