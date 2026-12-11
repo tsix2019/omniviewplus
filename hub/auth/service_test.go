@@ -395,6 +395,8 @@ func TestTOTPEnrolmentAndLogin(t *testing.T) {
 	if _, err := e.svc.Login(ctx, "root", testPassword, "000000", "ip", ""); !errors.Is(err, ErrInvalidTOTP) {
 		t.Fatalf("login with wrong code err = %v", err)
 	}
+	e.clk.Advance(30 * time.Second) // the confirming code is used up
+	code, _ = TOTPCode(secretB32, e.clk.Now())
 	if _, err := e.svc.Login(ctx, "root", testPassword, code, "ip", ""); err != nil {
 		t.Fatalf("login with code: %v", err)
 	}
@@ -505,6 +507,8 @@ func enableTOTP(t *testing.T, e *svcEnv) (secretB32 string, recovery []string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The confirming code is used up; the next step's code signs in.
+	e.clk.Advance(30 * time.Second)
 	return secretB32, recovery
 }
 
@@ -770,4 +774,54 @@ func mustHash(t *testing.T, e *svcEnv, pw string) string {
 		t.Fatal(err)
 	}
 	return h
+}
+
+// A TOTP code is accepted at most once (RFC 6238 §5.2): neither the same code
+// nor the code of an earlier time step within the ±1-step window may be
+// reused, at login, at the TOTP-disable check (CheckLogin) or right after
+// enrolment with the code that confirmed it.
+func TestTOTPCodeIsNotReplayable(t *testing.T) {
+	e := newSvcEnv(t)
+	ctx := context.Background()
+	secretB32, _, err := e.svc.BeginTOTP(ctx, e.uid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	enrol, _ := TOTPCode(secretB32, e.clk.Now())
+	if _, err := e.svc.ConfirmTOTP(ctx, e.uid, enrol); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.Login(ctx, "root", testPassword, enrol, "10.9.0.1", ""); !errors.Is(err, ErrInvalidTOTP) {
+		t.Fatalf("login with the enrolment code err = %v, want ErrInvalidTOTP", err)
+	}
+
+	e.clk.Advance(30 * time.Second)
+	code, _ := TOTPCode(secretB32, e.clk.Now())
+	if _, err := e.svc.Login(ctx, "root", testPassword, code, "10.9.0.2", ""); err != nil {
+		t.Fatalf("first login with a fresh code: %v", err)
+	}
+	if _, err := e.svc.Login(ctx, "root", testPassword, code, "10.9.0.3", ""); !errors.Is(err, ErrInvalidTOTP) {
+		t.Fatalf("replayed code at login err = %v, want ErrInvalidTOTP", err)
+	}
+	if _, err := e.svc.CheckLogin(ctx, "root", testPassword, code, "10.9.0.4"); !errors.Is(err, ErrInvalidTOTP) {
+		t.Fatalf("replayed code at CheckLogin err = %v, want ErrInvalidTOTP", err)
+	}
+	// 30 s later the code is still inside the ±1-step window, but used.
+	e.clk.Advance(30 * time.Second)
+	if _, err := e.svc.Login(ctx, "root", testPassword, code, "10.9.0.5", ""); !errors.Is(err, ErrInvalidTOTP) {
+		t.Fatalf("replayed code one step later err = %v, want ErrInvalidTOTP", err)
+	}
+	// The previous step's code was never used, but it is older than the
+	// last accepted one.
+	prev, _ := TOTPCode(secretB32, e.clk.Now().Add(-60*time.Second))
+	if _, err := e.svc.Login(ctx, "root", testPassword, prev, "10.9.0.6", ""); !errors.Is(err, ErrInvalidTOTP) {
+		t.Fatalf("code of an older step err = %v, want ErrInvalidTOTP", err)
+	}
+	next, _ := TOTPCode(secretB32, e.clk.Now())
+	if _, err := e.svc.CheckLogin(ctx, "root", testPassword, next, "10.9.0.7"); err != nil {
+		t.Fatalf("fresh code at CheckLogin: %v", err)
+	}
+	if _, err := e.svc.Login(ctx, "root", testPassword, next, "10.9.0.8", ""); !errors.Is(err, ErrInvalidTOTP) {
+		t.Fatalf("code used by CheckLogin, then at login err = %v, want ErrInvalidTOTP", err)
+	}
 }

@@ -54,6 +54,9 @@ export interface paths {
          * @description Error codes: `invalid_credentials` (401), `totp_required` (401, password was correct, resend with `totp`),
          *     `invalid_totp` (401), `locked` (429, with `Retry-After` seconds).
          *     `totp` accepts a 6-digit code or a one-time recovery code.
+         *     A 6-digit code is accepted only once: the same code again, or the code of an earlier
+         *     time step than the last one accepted for the user (including the code that confirmed
+         *     enrolment), is `invalid_totp`.
          */
         post: operations["postLogin"];
         delete?: never;
@@ -148,7 +151,7 @@ export interface paths {
         put?: never;
         /**
          * Confirm two-step verification with a code
-         * @description Cookie session only. Errors `invalid_totp` (400), `totp_not_started` (409).
+         * @description Cookie session only. Errors `invalid_totp` (400), `totp_not_started` (409). The confirming code is used up and cannot also sign in.
          */
         post: operations["postTotpConfirm"];
         delete?: never;
@@ -168,7 +171,7 @@ export interface paths {
         put?: never;
         /**
          * Turn two-step verification off
-         * @description Cookie session only. Requires the current password and a current TOTP code or a one-time recovery code. Ends the caller's other sessions. Errors: `invalid_password` (400), `invalid_totp` (400), `totp_not_enabled` (409), `locked` (429, with `Retry-After`).
+         * @description Cookie session only. Requires the current password and a current TOTP code (accepted once, as at sign-in) or a one-time recovery code. Ends the caller's other sessions. Errors: `invalid_password` (400), `invalid_totp` (400), `totp_not_enabled` (409), `locked` (429, with `Retry-After`).
          */
         post: operations["disableTotp"];
         delete?: never;

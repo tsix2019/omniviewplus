@@ -77,21 +77,32 @@ func TOTPCode(secret string, t time.Time) (string, error) {
 	return hotp(key, uint64(t.Unix())/totpPeriod, totpDigits), nil
 }
 
-// VerifyTOTP accepts the code of the current time step and of one step either side.
+// VerifyTOTP accepts the code of the current time step and of one step either
+// side. It is stateless: a verifier that must not accept a code twice uses
+// matchTOTP and remembers the step (see Service.acceptTOTPStep).
 func VerifyTOTP(secret, code string, now time.Time) bool {
+	_, ok := matchTOTP(secret, code, now)
+	return ok
+}
+
+// matchTOTP is VerifyTOTP that also returns the time step the code belongs
+// to: the newest one if codes of several steps happen to be equal.
+func matchTOTP(secret, code string, now time.Time) (step int64, ok bool) {
 	key, err := decodeTOTPSecret(secret)
 	if err != nil || len(code) != totpDigits {
-		return false
+		return 0, false
 	}
-	step := now.Unix() / totpPeriod
-	ok := 0
+	cur := now.Unix() / totpPeriod
+	step = -1
 	for d := int64(-totpSkew); d <= totpSkew; d++ {
-		if step+d < 0 {
+		if cur+d < 0 {
 			continue
 		}
-		ok |= subtle.ConstantTimeCompare([]byte(hotp(key, uint64(step+d), totpDigits)), []byte(code))
+		if subtle.ConstantTimeCompare([]byte(hotp(key, uint64(cur+d), totpDigits)), []byte(code)) == 1 {
+			step = cur + d
+		}
 	}
-	return ok == 1
+	return step, step >= 0
 }
 
 // TOTPURI builds the otpauth:// URI that authenticator apps read from a QR code.

@@ -89,6 +89,12 @@ type Service struct {
 
 	mu      sync.Mutex
 	pending map[int64]pendingTOTP
+	// lastStep is the TOTP time step last accepted per user ID, so that a
+	// code works only once (RFC 6238 section 5.2): a code whose step is not
+	// newer is refused. It lives in memory: a code is valid for about 90 s
+	// (one step either side), so after a restart, which takes about that
+	// long, the window of a code seen before it has all but closed.
+	lastStep map[int64]int64
 
 	dummyOnce sync.Once
 	dummyHash string
@@ -109,7 +115,21 @@ func NewService(st *store.Store, box *secret.Box, clk clock.Clock) *Service {
 		box:      box,
 		clk:      clk,
 		pending:  map[int64]pendingTOTP{},
+		lastStep: map[int64]int64{},
 	}
+}
+
+// acceptTOTPStep records step as the user's last accepted TOTP step. It
+// reports false, recording nothing, when step is not newer than the last
+// accepted one: the code was used already, or an older code is replayed.
+func (s *Service) acceptTOTPStep(userID, step int64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if last, ok := s.lastStep[userID]; ok && step <= last {
+		return false
+	}
+	s.lastStep[userID] = step
+	return true
 }
 
 // cost is the iteration count for new hashes; HashCost 0 means production strength.
@@ -459,8 +479,10 @@ func (s *Service) checkSecondFactor(ctx context.Context, u *store.User, code str
 	if err != nil {
 		return false, fmt.Errorf("auth: unseal TOTP secret: %w", err)
 	}
-	if VerifyTOTP(string(secretRaw), code, s.clk.Now()) {
-		return true, nil
+	if step, ok := matchTOTP(string(secretRaw), code, s.clk.Now()); ok {
+		// A valid code of a step that is not newer than the last accepted
+		// one is a replay; it is never a recovery code either.
+		return s.acceptTOTPStep(u.ID, step), nil
 	}
 	return s.consumeRecoveryCode(ctx, u.ID, code)
 }
@@ -624,7 +646,8 @@ func (s *Service) ConfirmTOTP(ctx context.Context, userID int64, code string) ([
 	if !ok || !now.Before(p.expires) {
 		return nil, ErrTOTPNotStarted
 	}
-	if !VerifyTOTP(p.secret, strings.TrimSpace(code), now) {
+	step, ok := matchTOTP(p.secret, strings.TrimSpace(code), now)
+	if !ok {
 		return nil, ErrInvalidTOTP
 	}
 	sealed, err := s.box.Seal([]byte(p.secret))
@@ -644,6 +667,8 @@ func (s *Service) ConfirmTOTP(ctx context.Context, userID int64, code string) ([
 	}
 	s.mu.Lock()
 	delete(s.pending, userID)
+	// The code that confirmed the new secret is used up: it cannot sign in.
+	s.lastStep[userID] = step
 	s.mu.Unlock()
 	return plain, nil
 }
@@ -653,5 +678,8 @@ func (s *Service) DisableTOTP(ctx context.Context, userID int64) error {
 	if err := s.st.SetUserTOTP(ctx, userID, nil); err != nil {
 		return err
 	}
+	s.mu.Lock()
+	delete(s.lastStep, userID) // a later enrolment starts with a new secret
+	s.mu.Unlock()
 	return s.st.DeleteSetting(ctx, recoveryKeyPrefix+strconv.FormatInt(userID, 10))
 }

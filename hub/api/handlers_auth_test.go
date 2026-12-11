@@ -172,6 +172,10 @@ func TestLoginWithTOTP(t *testing.T) {
 	wantError(t, e.do(t, nil, "POST", "/api/v1/auth/login", login(e.wrongTOTP(t, secretB32))), 401, "invalid_totp")
 	e.wantAudit(t, "login.fail", "user:root", "root")
 
+	// The confirming code is used up (a code works once); the next step's works.
+	wantError(t, e.do(t, nil, "POST", "/api/v1/auth/login", login(code)), 401, "invalid_totp")
+	e.clk.Advance(30 * time.Second)
+	code, _ = auth.TOTPCode(secretB32, e.clk.Now())
 	rec := e.do(t, nil, "POST", "/api/v1/auth/login", login(code))
 	wantStatus(t, rec, 200)
 	if !decode[userJSON](t, rec).TOTPEnabled {

@@ -38,6 +38,9 @@ func (e *env) enableTOTP(t *testing.T, a *actor) (string, []string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A TOTP code works once: the confirming code is used up, so move on to
+	// the next time step for currentTOTP.
+	e.clk.Advance(30 * time.Second)
 	return secretB32, recovery
 }
 
