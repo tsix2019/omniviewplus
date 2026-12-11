@@ -280,3 +280,12 @@ func TestVendorPostDoesNotFollowRedirects(t *testing.T) {
 		t.Fatalf("redirect target received %d request(s): %+v", target.Hits, target)
 	}
 }
+
+func TestPhase2ChannelsRegistered(t *testing.T) {
+	for _, typ := range []string{"discord", "slack", "gotify", "serverchan", "pushplus"} {
+		ch, ok := Get(typ)
+		if !ok || ch.Type() != typ {
+			t.Errorf("channel %q is not registered", typ)
+		}
+	}
+}
