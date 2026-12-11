@@ -97,7 +97,7 @@ docker run -d --name ovp-agent --restart unless-stopped \
   --network host --pid host \
   -v /proc:/host/proc:ro \
   -v /sys:/host/sys:ro \
-  -v /:/host/root:ro \
+  -v /:/host/root:ro,rslave \
   -v ovp-agent-state:/var/lib/ovp-agent \
   -e HOST_PROC=/host/proc -e HOST_SYS=/host/sys -e HOST_ETC=/host/root/etc \
   -e HOST_ROOT=/host/root \
@@ -113,7 +113,7 @@ Why each option is there:
 | `--network host` | Network metrics describe the host's interfaces, and probes can reach services on the host |
 | `--pid host` | Process probes see the host's processes |
 | `/proc`, `/sys` (read-only), `HOST_PROC`, `HOST_SYS` | CPU, memory, disk I/O and network counters of the host; the two variables tell the agent where they are mounted |
-| `/` (read-only), `HOST_ROOT` | Disk usage of the host's file systems; `HOST_ROOT` tells the agent where the host root is mounted, so it reads the host's file systems instead of the container's |
+| `/` (read-only, `rslave`), `HOST_ROOT` | Disk usage of the host's file systems; `HOST_ROOT` tells the agent where the host root is mounted, so it reads the host's file systems instead of the container's, and `rslave` lets file systems the host mounts after the container started show up too |
 | `ovp-agent-state` volume | Keeps the device token the hub issued, so a recreated container is the same device |
 
 Instead of an enrollment token you can pass a device token with `OVP_TOKEN`. Anyone who can run `docker inspect` on the host can read environment variables of a container, so keep the token in a `.env` file or a Compose secret rather than in shell history. All settings are listed in [Agent configuration](/reference/agent-config); `deploy/docker-compose.yml` contains the same agent service as a commented-out block.

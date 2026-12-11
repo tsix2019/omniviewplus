@@ -107,7 +107,8 @@ func TestComposeAndNginxExamples(t *testing.T) {
 		// The agent block reports the host's disks only with HOST_ROOT set
 		// to where the host's / is mounted.
 		"HOST_ROOT: /host/root",
-		"- /:/host/root:ro",
+		// rslave: host mounts made after the container started show up too.
+		"- /:/host/root:ro,rslave",
 	)
 	wantAll(t, "nginx.conf.example", read(t, "nginx.conf.example"),
 		"proxy_pass http://127.0.0.1:4399",

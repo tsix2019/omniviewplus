@@ -38,7 +38,7 @@ services:
   #   volumes:
   #     - /proc:/host/proc:ro
   #     - /sys:/host/sys:ro
-  #     - /:/host/root:ro
+  #     - /:/host/root:ro,rslave  # rslave: host mounts made later show up too
   #     - ovp-agent-state:/var/lib/ovp-agent
 
 volumes:
