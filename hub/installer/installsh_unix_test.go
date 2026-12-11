@@ -16,9 +16,7 @@ func TestInstallShNoServiceAsRoot(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("needs root")
 	}
-	agent := []byte(fakeAgentSh)
-	name := "ovp-agent_9.9.9_" + platform()
-	hub := fakeHub(t, map[string][]byte{"SHA256SUMS": []byte(hexSum(agent) + "  " + name + "\n"), name: agent})
+	hub, _ := agentHub(t)
 
 	r := runInstallSh(t, hub.URL, "--no-service")
 	if r.code != 0 {

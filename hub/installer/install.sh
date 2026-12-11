@@ -9,6 +9,19 @@
 # This script runs as root. Every value that comes from the command line or
 # the environment is only ever expanded inside double quotes and passed as a
 # separate argument; nothing is eval'ed or built into a command string.
+#
+# What the downloads are checked against:
+# - From the hub: the hub's /dl/SHA256SUMS. The hub generates it and does not
+#   sign it, so the hub is trusted; give it an https address.
+# - From GitHub: the release's SHA256SUMS. SHA256SUMS.sig cannot be checked
+#   from sh, so this guards against broken transfers but not against a
+#   dishonest --github-mirror, which serves both files. The agent checks the
+#   signature for its own upgrades.
+# - https downloads must verify the server's certificate, because the files
+#   and their checksums come over the same connection. BusyBox wget does not
+#   verify certificates (some builds hand TLS to a helper that does, but that
+#   cannot be told from the outside), so for https it is used only when no
+#   curl, GNU wget or uclient-fetch exists and --insecure-download is given.
 set -eu
 umask 022
 LC_ALL=C
@@ -27,18 +40,25 @@ INSTALL_DIR=''
 BIN=''
 
 HUB=''
-TOKEN=''
-ENROLL=''
+# Taken from the environment unless --token or --enroll-token is given.
+TOKEN="${OVP_TOKEN:-}"
+ENROLL="${OVP_ENROLL_TOKEN:-}"
 NAME=''
 MIRROR=''
 NO_SERVICE=0
 UNINSTALL=0
 DRY_RUN=0
+INSECURE=0
 TMP=''
 OS=''
 ARCH=''
 INIT=''
 FETCH_TOOL=''
+HAVE_CURL=0
+HAVE_UCLIENT=0
+WGET_KIND=''
+INSECURE_WARNED=0
+PLACING=''
 SHA_TOOL=''
 
 log() { printf 'ovp-install: %s\n' "$*"; }
@@ -58,8 +78,15 @@ Usage: install.sh [options]
   --github-mirror URL   prefix for GitHub downloads when the hub has no binary
   --no-service          install the binary only, do not register a service
   --uninstall           remove the service and the binary
+  --insecure-download   allow https downloads with BusyBox wget, which does
+                        not verify TLS certificates (not recommended)
   --dry-run             print what would be done without changing anything
   -h, --help            show this help
+
+The tokens can also be given in the environment, which keeps them out of the
+process list:  curl -fsSL <hub>/install.sh | sudo OVP_TOKEN=<token> sh -s -- --hub <hub>
+  OVP_TOKEN             device token, used when --token is not given
+  OVP_ENROLL_TOKEN      enrollment token, used when --enroll-token is not given
 EOF
 }
 
@@ -82,6 +109,7 @@ while [ $# -gt 0 ]; do
     --no-service) NO_SERVICE=1; shift ;;
     --uninstall) UNINSTALL=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
+    --insecure-download) INSECURE=1; shift ;;
     -h | --help) usage; exit 0 ;;
     # Only the option name is shown: a mistyped option may carry a token.
     *) die "unknown option: ${1%%=*} (see --help)" ;;
@@ -100,13 +128,44 @@ detect_os() {
   esac
 }
 
-# Prints byte 6 of /bin/sh's ELF header: 1 = little endian, 2 = big endian.
-elf_endian() {
-  b=$(dd if=/bin/sh bs=1 skip=5 count=1 2>/dev/null | od -An -tu1 2>/dev/null | tr -d ' \n') || b=''
+# file_head FILE
+# Prints the first six bytes of FILE as decimal numbers separated by single
+# spaces, e.g. "127 69 76 70 2 1" for a 64-bit little-endian ELF file.
+file_head() {
+  b=$(dd if="$1" bs=1 count=6 2>/dev/null | od -An -tu1 2>/dev/null) || b=''
   if [ -z "$b" ]; then
-    b=$(dd if=/bin/sh bs=1 skip=5 count=1 2>/dev/null | hexdump -e '1/1 "%d"' 2>/dev/null) || b=''
+    b=$(dd if="$1" bs=1 count=6 2>/dev/null | hexdump -v -e '1/1 "%u "' 2>/dev/null) || b=''
   fi
-  printf '%s' "$b"
+  printf '%s\n' "$b" | tr -s ' \t\n' '   ' | sed 's/^ //; s/ $//'
+}
+
+# elf_data FILE
+# Prints EI_DATA, byte 6 of FILE's ELF header (1 = little endian, 2 = big
+# endian), or nothing when FILE does not start with a whole ELF identification.
+elf_data() {
+  hdr=$(file_head "$1") || hdr=''
+  case "$hdr" in
+    "127 69 76 70 "[0-9]*" "[0-9]*) printf '%s' "${hdr##* }" ;;
+  esac
+}
+
+# Prints the byte order of /bin/sh: 1 = little endian, 2 = big endian.
+elf_endian() {
+  elf_data /bin/sh
+}
+
+# check_elf FILE
+# On Linux the agent is an ELF executable; anything else is refused before
+# it is run. On MIPS its byte order must match the one detected.
+check_elf() {
+  [ "$OS" = linux ] || return 0
+  data=$(elf_data "$1") || data=''
+  [ -n "$data" ] || die "the downloaded ovp-agent is not an ELF executable"
+  case "$ARCH" in
+    mips) [ "$data" = 2 ] || die "the downloaded ovp-agent is not a big-endian MIPS executable" ;;
+    mipsle) [ "$data" = 1 ] || die "the downloaded ovp-agent is not a little-endian MIPS executable" ;;
+  esac
+  return 0
 }
 
 detect_arch() {
@@ -149,16 +208,24 @@ detect_init() {
   fi
 }
 
-# Chooses the download and the SHA-256 tool up front, so that a missing tool
+# Finds the download and the SHA-256 tools up front, so that a missing tool
 # stops the script before anything is downloaded. Verification is never skipped.
 pick_tools() {
   if command -v curl >/dev/null 2>&1; then
-    FETCH_TOOL=curl
-  elif command -v wget >/dev/null 2>&1; then
-    FETCH_TOOL=wget
-  elif command -v uclient-fetch >/dev/null 2>&1; then
-    FETCH_TOOL=uclient-fetch
-  else
+    HAVE_CURL=1
+  fi
+  if command -v wget >/dev/null 2>&1; then
+    # BusyBox wget names itself in its help text, GNU Wget does not.
+    wget_help=$(wget --help 2>&1) || true
+    case "$wget_help" in
+      *BusyBox*) WGET_KIND=busybox ;;
+      *) WGET_KIND=gnu ;;
+    esac
+  fi
+  if command -v uclient-fetch >/dev/null 2>&1; then
+    HAVE_UCLIENT=1
+  fi
+  if [ "$HAVE_CURL" -eq 0 ] && [ -z "$WGET_KIND" ] && [ "$HAVE_UCLIENT" -eq 0 ]; then
     die "need curl, wget or uclient-fetch to download files"
   fi
   if command -v sha256sum >/dev/null 2>&1; then
@@ -172,19 +239,60 @@ pick_tools() {
   fi
 }
 
+# choose_fetch URL
+# Sets FETCH_TOOL for URL. For https only tools that verify the server's
+# certificate are used: curl, GNU wget, then uclient-fetch (OpenWrt; it
+# verifies through ustream-ssl and needs ca-certificates). BusyBox wget is
+# refused for https unless --insecure-download is given.
+choose_fetch() {
+  case "$1" in
+    https://*)
+      if [ "$HAVE_CURL" -eq 1 ]; then
+        FETCH_TOOL=curl
+      elif [ "$WGET_KIND" = gnu ]; then
+        FETCH_TOOL=wget
+      elif [ "$HAVE_UCLIENT" -eq 1 ]; then
+        FETCH_TOOL=uclient-fetch
+      elif [ "$WGET_KIND" = busybox ] && [ "$INSECURE" -eq 1 ]; then
+        FETCH_TOOL=wget-insecure
+        if [ "$INSECURE_WARNED" -eq 0 ]; then
+          INSECURE_WARNED=1
+          printf '%s\n' \
+            'ovp-install: WARNING: --insecure-download: BusyBox wget does not verify TLS certificates.' \
+            'ovp-install: WARNING: anyone on the network path can replace the agent, which then runs as root.' >&2
+        fi
+      else
+        die "BusyBox wget does not verify TLS certificates, so it cannot download over https safely. Install curl (or ca-certificates and uclient-fetch) and run this again, or pass --insecure-download to accept the risk"
+      fi
+      ;;
+    *)
+      if [ "$HAVE_CURL" -eq 1 ]; then
+        FETCH_TOOL=curl
+      elif [ -n "$WGET_KIND" ]; then
+        FETCH_TOOL=wget
+      else
+        FETCH_TOOL=uclient-fetch
+      fi
+      ;;
+  esac
+}
+
 # fetch URL DEST
-# curl keeps an https download on https across redirects; wget and
-# uclient-fetch cannot be told to, which the SHA-256 check covers for the
-# binary itself.
+# curl keeps an https download on https across redirects (-g: IPv6 literals
+# in brackets are not globs); wget and uclient-fetch cannot be told to, which
+# the SHA-256 check covers for the binary itself.
 fetch() {
+  choose_fetch "$1"
   case "$FETCH_TOOL" in
     curl)
       case "$1" in
-        https://*) curl -fsSL --proto '=https' --proto-redir '=https' -o "$2" "$1" ;;
-        *) curl -fsSL --proto '=http,https' -o "$2" "$1" ;;
+        https://*) curl -fsSLg --proto '=https' --proto-redir '=https' -o "$2" "$1" ;;
+        *) curl -fsSLg --proto '=http,https' -o "$2" "$1" ;;
       esac
       ;;
     wget) wget -q -O "$2" "$1" ;;
+    # Not quiet, so that the user sees what is happening.
+    wget-insecure) wget -O "$2" "$1" ;;
     uclient-fetch) uclient-fetch -q -O "$2" "$1" ;;
     *) die "no download tool" ;;
   esac
@@ -346,30 +454,48 @@ make_tmp() {
 }
 
 cleanup() {
+  if [ -n "$PLACING" ]; then
+    rm -f "$PLACING"
+  fi
   if [ -n "$TMP" ]; then
     rm -rf "$TMP"
   fi
 }
 
 # place_binary: copies the verified binary to $BIN with mode 0755; run as
-# root it belongs to root:0. A directory every user can write to is refused.
+# root it belongs to root:0. A directory every user can write to is refused,
+# and so is one whose permissions cannot be checked.
 place_binary() {
   mkdir -p "$INSTALL_DIR" || die "could not create $INSTALL_DIR"
   is_root=0
   [ "$(id -u)" -ne 0 ] || is_root=1
   if [ "$is_root" -eq 1 ]; then
-    if [ -n "$(find "$INSTALL_DIR/." -prune -perm -0002 -print 2>/dev/null)" ]; then
+    ww=$(find "$INSTALL_DIR/." -prune -perm -0002 -print) ||
+      die "could not check the permissions of $INSTALL_DIR"
+    if [ -n "$ww" ]; then
       die "$INSTALL_DIR is writable by every user; refusing to put a root-owned binary there"
     fi
-    if [ -n "$(find "$INSTALL_DIR/." -prune -perm -0020 -print 2>/dev/null)" ]; then
+    gw=$(find "$INSTALL_DIR/." -prune -perm -0020 -print) ||
+      die "could not check the permissions of $INSTALL_DIR"
+    if [ -n "$gw" ]; then
       log "warning: $INSTALL_DIR is group-writable; members of its group can replace $BIN"
     fi
   fi
   if [ -d "$BIN" ] && [ ! -L "$BIN" ]; then
     die "$BIN is a directory"
   fi
-  rm -f "$BIN.new" || die "could not remove $BIN.new"
-  cp "$TMP/ovp-agent" "$BIN.new" || die "could not copy the binary to $BIN.new"
+  # $BIN.new is created exclusively (noclobber), so whatever already sits
+  # under that name, a planted symlink included, makes the install stop
+  # instead of being written through.
+  if [ -e "$BIN.new" ] || [ -L "$BIN.new" ]; then
+    die "$BIN.new already exists; remove it and run this again"
+  fi
+  (set -C && : >"$BIN.new") 2>/dev/null || die "could not create $BIN.new"
+  if [ -L "$BIN.new" ] || [ ! -f "$BIN.new" ]; then
+    die "$BIN.new is not a regular file"
+  fi
+  PLACING="$BIN.new"
+  cat "$TMP/ovp-agent" >"$BIN.new" || die "could not copy the binary to $BIN.new"
   if [ "$is_root" -eq 1 ]; then
     chown 0:0 "$BIN.new" || die "could not give $BIN.new to root"
   fi
@@ -380,6 +506,7 @@ place_binary() {
     rm -f "$BIN" || die "could not remove the symlink $BIN"
   fi
   mv -f "$BIN.new" "$BIN" || die "could not move the binary to $BIN"
+  PLACING=''
 }
 
 need_root() {
@@ -442,7 +569,7 @@ fi
 
 if [ "$DRY_RUN" -eq 1 ]; then
   log "[dry-run] download $HUB/dl/SHA256SUMS and the newest ovp-agent for ${OS}_${ARCH}"
-  log "[dry-run] if the hub has none: $(github_base)/"
+  log "[dry-run] if the hub cannot provide it: $(github_base)/"
   log "[dry-run] verify SHA-256"
   if [ "$NO_SERVICE" -eq 1 ]; then
     log "[dry-run] copy the binary to $BIN, skip service registration (--no-service)"
@@ -454,18 +581,22 @@ fi
 
 need_root
 pick_tools
+# Refuses an unverified https download, or warns about it, before anything
+# is fetched (the hub's SHA256SUMS is fetched with its errors hidden).
+choose_fetch "$HUB/"
 
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 make_tmp
 
 if ! from_hub; then
-  log "the hub has no ovp-agent for ${OS}_${ARCH}; trying GitHub Releases"
+  log "could not get ovp-agent for ${OS}_${ARCH} from the hub; trying GitHub"
   from_github || die "could not download ovp-agent for ${OS}_${ARCH}"
 fi
 
+check_elf "$TMP/ovp-agent"
 chmod 0755 "$TMP/ovp-agent"
-"$TMP/ovp-agent" version >/dev/null 2>&1 ||
+OVP_TOKEN='' OVP_ENROLL_TOKEN='' "$TMP/ovp-agent" version >/dev/null 2>&1 ||
   die "the downloaded binary does not run here ($OS/$ARCH); if $TMP is mounted noexec, set TMPDIR to another directory"
 
 if [ "$NO_SERVICE" -eq 1 ]; then
@@ -478,8 +609,7 @@ fi
 # owner and registers the service. The tokens go through OVP_TOKEN and
 # OVP_ENROLL_TOKEN, set for this one command only: unlike the command line,
 # a process's environment is not visible to other users. An empty value
-# counts as unset, which also keeps a stale OVP_TOKEN in the caller's
-# environment from being picked up.
+# counts as unset.
 set -- install --hub "$HUB"
 [ -z "$NAME" ] || set -- "$@" --name "$NAME"
 [ -z "$MIRROR" ] || set -- "$@" --github-mirror "$MIRROR"

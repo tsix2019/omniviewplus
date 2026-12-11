@@ -11,19 +11,65 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/tsix2019/omniviewplus/internal/ghrelease"
 	"github.com/tsix2019/omniviewplus/internal/ghrelease/ghtest"
 )
 
-// A stand-in for ovp-agent: logs its arguments, and on a separate "env" line
-// the tokens it received through the environment, then prints a version line.
-const fakeAgentSh = `#!/bin/sh
+// The fake ovp-agent is this test binary itself: install.sh refuses to run
+// anything but a native executable, so a shell script cannot stand in. Run
+// under the name ovp-agent, it logs its arguments and, on a separate "env"
+// line, the tokens it received through the environment, then prints a
+// version line.
+func TestMain(m *testing.M) {
+	if filepath.Base(os.Args[0]) == "ovp-agent" {
+		fakeAgentMain()
+	}
+	os.Exit(m.Run())
+}
+
+func fakeAgentMain() {
+	if f, err := os.OpenFile(os.Getenv("OVP_FAKE_LOG"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
+		fmt.Fprintln(f, strings.Join(os.Args[1:], " "))
+		if tok, enr := os.Getenv("OVP_TOKEN"), os.Getenv("OVP_ENROLL_TOKEN"); tok+enr != "" {
+			fmt.Fprintf(f, "env OVP_TOKEN=%s OVP_ENROLL_TOKEN=%s\n", tok, enr)
+		}
+		f.Close()
+	}
+	fmt.Println("ovp-agent 9.9.9")
+	os.Exit(0)
+}
+
+var (
+	fakeAgentOnce  sync.Once
+	fakeAgentBytes []byte
+	fakeAgentErr   error
+)
+
+// fakeAgent returns the contents of the fake ovp-agent (see TestMain). It
+// skips the test where install.sh cannot run.
+func fakeAgent(t *testing.T) []byte {
+	t.Helper()
+	lookSh(t)
+	fakeAgentOnce.Do(func() {
+		exe, err := os.Executable()
+		if err != nil {
+			fakeAgentErr = err
+			return
+		}
+		fakeAgentBytes, fakeAgentErr = os.ReadFile(exe)
+	})
+	if fakeAgentErr != nil {
+		t.Fatal(fakeAgentErr)
+	}
+	return fakeAgentBytes
+}
+
+// scriptAgent is not a native executable; install.sh must never run it.
+const scriptAgent = `#!/bin/sh
 printf '%s\n' "$*" >> "$OVP_FAKE_LOG"
-if [ -n "${OVP_TOKEN:-}${OVP_ENROLL_TOKEN:-}" ]; then
-  printf 'env OVP_TOKEN=%s OVP_ENROLL_TOKEN=%s\n' "${OVP_TOKEN:-}" "${OVP_ENROLL_TOKEN:-}" >> "$OVP_FAKE_LOG"
-fi
 echo "ovp-agent 9.9.9"
 `
 
@@ -108,8 +154,40 @@ func fakeHub(t *testing.T, files map[string][]byte) *httptest.Server {
 	return srv
 }
 
+// agentHub serves the fake agent as the only ovp-agent for this platform.
+func agentHub(t *testing.T) (*httptest.Server, []byte) {
+	t.Helper()
+	agent := fakeAgent(t)
+	name := "ovp-agent_9.9.9_" + platform()
+	return fakeHub(t, map[string][]byte{"SHA256SUMS": []byte(hexSum(agent) + "  " + name + "\n"), name: agent}), agent
+}
+
+// toolDir returns a directory of symlinks to the tools install.sh uses,
+// leaving out the ones named in except, for use as PATH.
+func toolDir(t *testing.T, except ...string) string {
+	t.Helper()
+	bin := t.TempDir()
+	skip := map[string]bool{}
+	for _, e := range except {
+		skip[e] = true
+	}
+	for _, tool := range []string{"uname", "dd", "od", "hexdump", "tr", "id", "cat", "curl", "wget", "uclient-fetch",
+		"awk", "cut", "sed", "mktemp", "chmod", "chown", "rm", "rmdir", "mkdir", "cp", "mv", "basename", "tar",
+		"find", "sha256sum", "shasum", "openssl"} {
+		if skip[tool] {
+			continue
+		}
+		if p, err := exec.LookPath(tool); err == nil {
+			if err := os.Symlink(p, filepath.Join(bin, tool)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	return bin
+}
+
 func TestInstallShFromHub(t *testing.T) {
-	agent := []byte(fakeAgentSh)
+	agent := fakeAgent(t)
 	newest := "ovp-agent_9.9.9_" + platform()
 	sums := fmt.Sprintf("%s  ovp-agent_9.9.8_%s\n%s  %s\n%s  ovp-agent_9.9.9_plan9_vax\n",
 		strings.Repeat("0", 64), platform(), hexSum(agent), newest, strings.Repeat("1", 64))
@@ -141,9 +219,43 @@ func TestInstallShFromHub(t *testing.T) {
 	}
 }
 
+// The panel's command can hand the token over in the environment:
+// curl … | sudo OVP_TOKEN=… sh -s -- --hub …; --token still wins.
+func TestInstallShTokenFromEnvironment(t *testing.T) {
+	hub, _ := agentHub(t)
+
+	r := runInstallShWith(t, "", []string{"OVP_ENROLL_TOKEN=enr-env"}, hub.URL)
+	if r.code != 0 {
+		t.Fatalf("exit %d\n%s", r.code, r.out)
+	}
+	if want := "install --hub " + hub.URL + "\nenv OVP_TOKEN= OVP_ENROLL_TOKEN=enr-env\n"; !strings.Contains(r.log, want) {
+		t.Errorf("want lines:\n%s\ngot:\n%s", want, r.log)
+	}
+	if strings.Contains(r.out, "enr-env") {
+		t.Error("the token must not be echoed")
+	}
+
+	r = runInstallShWith(t, "", []string{"OVP_TOKEN=tok-env"}, hub.URL)
+	if r.code != 0 {
+		t.Fatalf("exit %d\n%s", r.code, r.out)
+	}
+	if want := "install --hub " + hub.URL + "\nenv OVP_TOKEN=tok-env OVP_ENROLL_TOKEN=\n"; !strings.Contains(r.log, want) {
+		t.Errorf("want lines:\n%s\ngot:\n%s", want, r.log)
+	}
+
+	r = runInstallShWith(t, "", []string{"OVP_TOKEN=tok-env"}, hub.URL, "--token", "tok-flag")
+	if r.code != 0 {
+		t.Fatalf("exit %d\n%s", r.code, r.out)
+	}
+	if want := "install --hub " + hub.URL + "\nenv OVP_TOKEN=tok-flag OVP_ENROLL_TOKEN=\n"; !strings.Contains(r.log, want) {
+		t.Errorf("want lines:\n%s\ngot:\n%s", want, r.log)
+	}
+}
+
 func TestInstallShRejectsTamperedDownload(t *testing.T) {
+	agent := fakeAgent(t)
 	name := "ovp-agent_9.9.9_" + platform()
-	sums := hexSum([]byte(fakeAgentSh)) + "  " + name + "\n"
+	sums := hexSum(agent) + "  " + name + "\n"
 	hub := fakeHub(t, map[string][]byte{"SHA256SUMS": []byte(sums), name: []byte("#!/bin/sh\necho pwned\n")})
 
 	r := runInstallSh(t, hub.URL, "--token", "tok-123")
@@ -158,10 +270,30 @@ func TestInstallShRejectsTamperedDownload(t *testing.T) {
 	}
 }
 
+// A file that verifies but is not an ELF executable is never run on Linux.
+func TestInstallShRejectsNonELF(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the ELF check applies to Linux")
+	}
+	name := "ovp-agent_9.9.9_" + platform()
+	hub := fakeHub(t, map[string][]byte{
+		"SHA256SUMS": []byte(hexSum([]byte(scriptAgent)) + "  " + name + "\n"),
+		name:         []byte(scriptAgent),
+	})
+
+	r := runInstallSh(t, hub.URL, "--token", "tok-123")
+	if r.code == 0 || !strings.Contains(r.out, "not an ELF executable") {
+		t.Fatalf("exit %d\n%s", r.code, r.out)
+	}
+	if r.log != "" {
+		t.Fatalf("a non-ELF file was executed: %s", r.log)
+	}
+}
+
 // Lines that only resemble the wanted entry must not be picked, even when
 // they come last: the file name has to be well formed and the hash strict.
 func TestInstallShIgnoresMalformedSums(t *testing.T) {
-	agent := []byte(fakeAgentSh)
+	agent := fakeAgent(t)
 	good := "ovp-agent_9.9.9_" + platform()
 	bad := []byte("#!/bin/sh\necho pwned >> \"$OVP_FAKE_LOG\"\n")
 	sum := hexSum(bad)
@@ -184,7 +316,7 @@ func TestInstallShIgnoresMalformedSums(t *testing.T) {
 	if r.code != 0 {
 		t.Fatalf("exit %d\n%s", r.code, r.out)
 	}
-	if b, _ := os.ReadFile(filepath.Join(r.installDir, "ovp-agent")); string(b) != fakeAgentSh {
+	if b, _ := os.ReadFile(filepath.Join(r.installDir, "ovp-agent")); string(b) != string(agent) {
 		t.Fatalf("a malformed SHA256SUMS line was used:\n%s", r.out)
 	}
 	if !strings.Contains(r.out, "downloaded "+good) || strings.Contains(r.log, "pwned") {
@@ -195,14 +327,14 @@ func TestInstallShIgnoresMalformedSums(t *testing.T) {
 // A file name listed twice is ambiguous and treated as not listed, so the
 // script goes on to GitHub instead of picking one of the two hashes.
 func TestInstallShDuplicateSumsLineIsNotListed(t *testing.T) {
-	agent := []byte(fakeAgentSh)
+	agent := fakeAgent(t)
 	name := "ovp-agent_9.9.9_" + platform()
 	sums := hexSum(agent) + "  " + name + "\n" + strings.Repeat("3", 64) + "  " + name + "\n"
 	hub := fakeHub(t, map[string][]byte{"SHA256SUMS": []byte(sums), name: agent})
 	gh := fakeHub(t, nil)
 
 	r := runInstallSh(t, hub.URL, "--no-service", "--github-mirror", gh.URL)
-	if r.code == 0 || !strings.Contains(r.out, "trying GitHub Releases") {
+	if r.code == 0 || !strings.Contains(r.out, "from the hub; trying GitHub") {
 		t.Fatalf("exit %d\n%s", r.code, r.out)
 	}
 	if _, err := os.Stat(filepath.Join(r.installDir, "ovp-agent")); !os.IsNotExist(err) {
@@ -210,30 +342,36 @@ func TestInstallShDuplicateSumsLineIsNotListed(t *testing.T) {
 	}
 }
 
+// githubMirror serves a release under the mirror prefix.
+func githubMirror(t *testing.T, files map[string][]byte) *httptest.Server {
+	t.Helper()
+	const base = "/https://github.com/tsix2019/omniviewplus/releases/latest/download/"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, ok := files[strings.TrimPrefix(r.URL.Path, base)]
+		if !ok || !strings.HasPrefix(r.URL.Path, base) {
+			http.NotFound(w, r)
+			return
+		}
+		w.Write(data)
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
 func TestInstallShFallsBackToGitHubThroughMirror(t *testing.T) {
+	agent := fakeAgent(t)
 	hub := fakeHub(t, nil) // hub has no agent files
 	archiveName := "ovp-agent_9.9.9_" + platform() + ".tar.gz"
-	archive := ghtest.TarGz(map[string][]byte{"ovp-agent": []byte(fakeAgentSh), "LICENSE": []byte("x")})
+	archive := ghtest.TarGz(map[string][]byte{"ovp-agent": agent, "LICENSE": []byte("x")})
 	sums := hexSum(archive) + "  " + archiveName + "\n" + strings.Repeat("2", 64) + "  SHA256SUMS.sig\n"
-	const base = "/https://github.com/tsix2019/omniviewplus/releases/latest/download/"
-	mirror := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case base + "SHA256SUMS":
-			w.Write([]byte(sums))
-		case base + archiveName:
-			w.Write(archive)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer mirror.Close()
+	mirror := githubMirror(t, map[string][]byte{"SHA256SUMS": []byte(sums), archiveName: archive})
 
 	r := runInstallSh(t, hub.URL, "--no-service", "--github-mirror", mirror.URL+"/")
 	if r.code != 0 {
 		t.Fatalf("exit %d\n%s", r.code, r.out)
 	}
 	bin := filepath.Join(r.installDir, "ovp-agent")
-	if b, _ := os.ReadFile(bin); string(b) != fakeAgentSh {
+	if b, _ := os.ReadFile(bin); string(b) != string(agent) {
 		t.Fatal("binary from the GitHub archive was not installed")
 	}
 	if info, err := os.Stat(bin); err != nil || info.Mode().Perm() != 0o755 {
@@ -245,22 +383,12 @@ func TestInstallShFallsBackToGitHubThroughMirror(t *testing.T) {
 }
 
 func TestInstallShGitHubTamperedArchiveFails(t *testing.T) {
+	agent := fakeAgent(t)
 	hub := fakeHub(t, nil)
 	archiveName := "ovp-agent_9.9.9_" + platform() + ".tar.gz"
-	archive := ghtest.TarGz(map[string][]byte{"ovp-agent": []byte(fakeAgentSh)})
+	archive := ghtest.TarGz(map[string][]byte{"ovp-agent": agent})
 	sums := strings.Repeat("4", 64) + "  " + archiveName + "\n"
-	const base = "/https://github.com/tsix2019/omniviewplus/releases/latest/download/"
-	mirror := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case base + "SHA256SUMS":
-			w.Write([]byte(sums))
-		case base + archiveName:
-			w.Write(archive)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer mirror.Close()
+	mirror := githubMirror(t, map[string][]byte{"SHA256SUMS": []byte(sums), archiveName: archive})
 
 	r := runInstallSh(t, hub.URL, "--no-service", "--github-mirror", mirror.URL)
 	if r.code == 0 || !strings.Contains(r.out, "SHA-256 mismatch") {
@@ -274,19 +402,8 @@ func TestInstallShGitHubTamperedArchiveFails(t *testing.T) {
 // Without any SHA-256 tool the script stops before downloading anything; it
 // never installs an unverified binary.
 func TestInstallShNeedsHashTool(t *testing.T) {
-	lookSh(t)
-	bin := t.TempDir()
-	for _, tool := range []string{"uname", "dd", "od", "hexdump", "tr", "id", "cat", "curl", "wget", "awk", "cut", "sed",
-		"mktemp", "chmod", "chown", "rm", "rmdir", "mkdir", "cp", "mv", "basename", "tar", "find"} {
-		if p, err := exec.LookPath(tool); err == nil {
-			if err := os.Symlink(p, filepath.Join(bin, tool)); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	agent := []byte(fakeAgentSh)
-	name := "ovp-agent_9.9.9_" + platform()
-	hub := fakeHub(t, map[string][]byte{"SHA256SUMS": []byte(hexSum(agent) + "  " + name + "\n"), name: agent})
+	hub, _ := agentHub(t)
+	bin := toolDir(t, "sha256sum", "shasum", "openssl")
 
 	r := runInstallShWith(t, "", []string{"PATH=" + bin}, hub.URL, "--no-service")
 	if r.code == 0 || !strings.Contains(r.out, "need sha256sum, shasum or openssl") {
@@ -294,6 +411,73 @@ func TestInstallShNeedsHashTool(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(r.installDir, "ovp-agent")); !os.IsNotExist(err) {
 		t.Fatal("installed without verification")
+	}
+}
+
+// BusyBox wget does not verify TLS certificates. With nothing else to
+// download with, https is refused unless --insecure-download is given, and
+// then a warning is printed; plain http goes ahead.
+func TestInstallShBusyBoxWget(t *testing.T) {
+	agent := fakeAgent(t)
+	name := "ovp-agent_9.9.9_" + platform()
+	fixtures := t.TempDir()
+	for file, data := range map[string][]byte{"SHA256SUMS": []byte(hexSum(agent) + "  " + name + "\n"), name: agent} {
+		if err := os.WriteFile(filepath.Join(fixtures, file), data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bin := toolDir(t, "curl", "wget", "uclient-fetch")
+	// The stub answers --help like BusyBox and otherwise serves the fixtures
+	// by the last path element of the URL.
+	stub := `#!/bin/sh
+case "$1" in
+  --help) echo 'BusyBox v1.36.1 (2024-01-01 00:00:00 UTC) multi-call binary.' >&2; echo 'Usage: wget [-cqS] [-O FILE] URL...' >&2; exit 1 ;;
+esac
+printf '%s\n' "$*" >> "$WGET_LOG"
+out=''
+url=''
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -O) out=$2; shift 2 ;;
+    -*) shift ;;
+    *) url=$1; shift ;;
+  esac
+done
+cp "$FIXTURES/${url##*/}" "$out"
+`
+	if err := os.WriteFile(filepath.Join(bin, "wget"), []byte(stub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run := func(hubURL string, args ...string) (shRun, string) {
+		wgetLog := filepath.Join(t.TempDir(), "wget.log")
+		env := []string{"PATH=" + bin, "FIXTURES=" + fixtures, "WGET_LOG=" + wgetLog}
+		r := runInstallShWith(t, "", env, "", append([]string{"--hub", hubURL}, args...)...)
+		b, _ := os.ReadFile(wgetLog)
+		return r, string(b)
+	}
+
+	r, calls := run("https://hub.example", "--token", "tok-123")
+	if r.code == 0 || !strings.Contains(r.out, "does not verify TLS certificates") || !strings.Contains(r.out, "--insecure-download") {
+		t.Fatalf("exit %d\n%s", r.code, r.out)
+	}
+	if calls != "" || r.log != "" {
+		t.Fatalf("downloaded or ran something before refusing:\nwget: %s\nagent: %s", calls, r.log)
+	}
+
+	r, calls = run("https://hub.example", "--no-service", "--insecure-download")
+	if r.code != 0 || !strings.Contains(r.out, "WARNING: --insecure-download") {
+		t.Fatalf("exit %d\n%s", r.code, r.out)
+	}
+	if b, _ := os.ReadFile(filepath.Join(r.installDir, "ovp-agent")); string(b) != string(agent) {
+		t.Fatal("binary not installed with --insecure-download")
+	}
+	if !strings.Contains(calls, "https://hub.example/dl/"+name) || strings.Contains(calls, "-q") {
+		t.Errorf("insecure downloads must not be quiet: %q", calls)
+	}
+
+	r, _ = run("http://hub.example", "--no-service")
+	if r.code != 0 || strings.Contains(r.out, "WARNING") {
+		t.Fatalf("plain http with BusyBox wget: exit %d\n%s", r.code, r.out)
 	}
 }
 
@@ -315,11 +499,28 @@ func TestInstallShDryRunChangesNothing(t *testing.T) {
 	}
 }
 
+// uninstall runs install.sh --uninstall against installDir and returns the
+// fake agent's log.
+func uninstall(t *testing.T, hubURL, installDir string) string {
+	t.Helper()
+	sh := lookSh(t)
+	script := filepath.Join(t.TempDir(), "install.sh")
+	if err := os.WriteFile(script, []byte(render(installSh, hubURL)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	logPath := filepath.Join(t.TempDir(), "agent.log")
+	cmd := exec.Command(sh, script, "--uninstall")
+	cmd.Env = append(os.Environ(), "OVP_INSTALL_DIR="+installDir, "OVP_FAKE_LOG="+logPath)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("uninstall: %v\n%s", err, out)
+	}
+	b, _ := os.ReadFile(logPath)
+	return string(b)
+}
+
 func TestInstallShUninstall(t *testing.T) {
 	// Install first, then uninstall with the same install dir.
-	agent := []byte(fakeAgentSh)
-	name := "ovp-agent_9.9.9_" + platform()
-	hub := fakeHub(t, map[string][]byte{"SHA256SUMS": []byte(hexSum(agent) + "  " + name + "\n"), name: agent})
+	hub, _ := agentHub(t)
 	r := runInstallSh(t, hub.URL, "--no-service")
 	if r.code != 0 {
 		t.Fatalf("install: exit %d\n%s", r.code, r.out)
@@ -330,24 +531,96 @@ func TestInstallShUninstall(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	sh, _ := exec.LookPath("sh")
-	script := filepath.Join(t.TempDir(), "install.sh")
-	os.WriteFile(script, []byte(render(installSh, hub.URL)), 0o755)
-	logPath := filepath.Join(t.TempDir(), "agent.log")
-	cmd := exec.Command(sh, script, "--uninstall")
-	cmd.Env = append(os.Environ(), "OVP_INSTALL_DIR="+r.installDir, "OVP_FAKE_LOG="+logPath)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("uninstall: %v\n%s", err, out)
-	}
+	log := uninstall(t, hub.URL, r.installDir)
 	if _, err := os.Stat(filepath.Join(r.installDir, "ovp-agent")); !os.IsNotExist(err) {
 		t.Error("binary still present after --uninstall")
 	}
 	if _, err := os.Stat(other); err != nil {
 		t.Errorf("--uninstall removed an unrelated file: %v", err)
 	}
-	if b, _ := os.ReadFile(logPath); !strings.Contains(string(b), "uninstall\n") {
-		t.Errorf("ovp-agent uninstall was not called: %q", b)
+	if !strings.Contains(log, "uninstall\n") {
+		t.Errorf("ovp-agent uninstall was not called: %q", log)
 	}
+}
+
+// A symlink at the binary's path is replaced, never written through, and
+// --uninstall removes the link, not what it points to. A symlink planted
+// under the temporary name next to it stops the install.
+func TestInstallShSymlinkAtBinary(t *testing.T) {
+	hub, agent := agentHub(t)
+	outside := t.TempDir()
+	targetFile := filepath.Join(outside, "file")
+	targetDir := filepath.Join(outside, "dir")
+	if err := os.WriteFile(targetFile, []byte("keep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(targetDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	unchanged := func() {
+		t.Helper()
+		if b, err := os.ReadFile(targetFile); err != nil || string(b) != "keep" {
+			t.Errorf("the symlink target was changed: %q, %v", b, err)
+		}
+		if entries, _ := os.ReadDir(targetDir); len(entries) != 0 {
+			t.Errorf("something was written into the symlinked directory: %v", entries)
+		}
+	}
+
+	for _, target := range []string{targetFile, targetDir} {
+		dir := filepath.Join(t.TempDir(), "bin")
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		bin := filepath.Join(dir, "ovp-agent")
+		if err := os.Symlink(target, bin); err != nil {
+			t.Fatal(err)
+		}
+		r := runInstallShWith(t, dir, nil, hub.URL, "--no-service")
+		if r.code != 0 {
+			t.Fatalf("exit %d\n%s", r.code, r.out)
+		}
+		info, err := os.Lstat(bin)
+		if err != nil || !info.Mode().IsRegular() {
+			t.Fatalf("%s is not a regular file after --no-service: %v %v", bin, info, err)
+		}
+		if b, _ := os.ReadFile(bin); string(b) != string(agent) {
+			t.Error("wrong binary installed")
+		}
+		unchanged()
+	}
+
+	// A planted ovp-agent.new symlink makes the exclusive create fail.
+	dir := filepath.Join(t.TempDir(), "bin")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(targetFile, filepath.Join(dir, "ovp-agent.new")); err != nil {
+		t.Fatal(err)
+	}
+	r := runInstallShWith(t, dir, nil, hub.URL, "--no-service")
+	if r.code == 0 || !strings.Contains(r.out, "ovp-agent.new") {
+		t.Fatalf("exit %d\n%s", r.code, r.out)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "ovp-agent")); !os.IsNotExist(err) {
+		t.Error("installed despite the planted symlink")
+	}
+	unchanged()
+
+	// --uninstall removes a symlink at the binary's path, not its target.
+	dir = filepath.Join(t.TempDir(), "bin")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "ovp-agent")
+	if err := os.Symlink(targetFile, link); err != nil {
+		t.Fatal(err)
+	}
+	uninstall(t, hub.URL, dir)
+	if _, err := os.Lstat(link); !os.IsNotExist(err) {
+		t.Error("the symlink is still there after --uninstall")
+	}
+	unchanged()
 }
 
 func TestInstallShArgumentErrors(t *testing.T) {
