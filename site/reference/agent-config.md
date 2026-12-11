@@ -126,7 +126,7 @@ The `smart`, `pools`, `containers` and `services` collectors also send a snapsho
 
 With the `containers` collector working and `OVP_CONTAINER_LOGS` left at `true`, a user can follow a container's log from the hub: `GET /api/v1/devices/{id}/containers/{name}/logs` returns server-sent events. The hub asks the agent, the agent reads the log from the container runtime and passes it on, and the hub forwards it. Nothing is stored on the hub.
 
-- Opening a log needs the operator role, through a signed-in session or an API token with the `write` scope. Viewers and tokens with the `read` scope are refused (`403`). Logs can contain secrets, such as connection strings that an application prints.
+- Opening a log needs the operator role, through a signed-in session or an API token with the `write` scope. Viewers and tokens with the `read` scope are refused (`403`). A signed-in session works only from the panel itself: the hub refuses a session request that is not a same-site event stream (`403 event_stream_required`), so scripts and `curl` must use a `write`-scope API token. Logs can contain secrets, such as connection strings that an application prints.
 - Every opened log is written to the audit log (action `container.logs`, with the container name).
 - An agent serves at most 4 logs at a time, a log ends after 30 minutes, and `tail` sends at most 1000 existing lines first. The agent stops reading once the log is closed.
 - The agent only reads. It uses `GET` requests of the Docker Engine API, and the container name from the hub only becomes part of the request path after it has been checked.

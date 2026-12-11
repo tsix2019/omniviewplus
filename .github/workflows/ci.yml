@@ -93,7 +93,7 @@ jobs:
           done
 
   qemu-smoke:
-    name: QEMU smoke test (mipsle, armv7)
+    name: QEMU smoke test and agent sizes (mipsle, armv7, windows)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

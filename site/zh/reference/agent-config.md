@@ -126,7 +126,7 @@ log_level: info
 
 `containers` 采集器正常工作、且 `OVP_CONTAINER_LOGS` 保持为 `true` 时，用户可以在服务端查看某个容器的实时日志：`GET /api/v1/devices/{id}/containers/{name}/logs` 返回 server-sent events。服务端向采集端请求，采集端从容器运行时读取日志并转发，服务端再转给浏览器。服务端不保存任何日志内容。
 
-- 打开日志需要 operator 角色，通过已登录的会话或带 `write` 权限的 API 令牌。viewer 和只有 `read` 权限的令牌会被拒绝（`403`）。日志里可能有机密信息，例如应用打印出来的连接字符串。
+- 打开日志需要 operator 角色，通过已登录的会话或带 `write` 权限的 API 令牌。viewer 和只有 `read` 权限的令牌会被拒绝（`403`）。已登录的会话只能在面板内使用：不是同站点事件流的会话请求会被拒绝（`403 event_stream_required`），所以脚本和 `curl` 要用带 `write` 权限的 API 令牌。日志里可能有机密信息，例如应用打印出来的连接字符串。
 - 每次打开日志都会写一条审计日志（操作 `container.logs`，含容器名）。
 - 一个采集端同时最多提供 4 路日志，每路最长 30 分钟，`tail` 最多先发送 1000 行已有的日志。日志被关闭后，采集端停止读取。
 - 采集端只读：它只对 Docker Engine API 发送 `GET` 请求，服务端给出的容器名经过校验后才会出现在请求路径中。
