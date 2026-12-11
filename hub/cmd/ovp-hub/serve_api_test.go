@@ -3,7 +3,9 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"net/http"
@@ -179,9 +181,19 @@ func TestServeMountsDeepRoutes(t *testing.T) {
 	if resp.StatusCode != 201 {
 		t.Fatalf("POST /api/v1/setup = %d", resp.StatusCode)
 	}
-	for _, path := range []string{"/api/v1/devices/1/snapshots/bogus", "/api/v1/devices/1/containers/-bad/logs"} {
-		if code, _, body := httpGet(t, c, base+path); code != 400 || !strings.Contains(body, `"bad_request"`) {
-			t.Errorf("GET %s = %d %q; want 400 bad_request", path, code, body)
+	// A session request that is not an EventSource is refused by the log
+	// route before anything else.
+	for path, want := range map[string]string{
+		"/api/v1/devices/1/snapshots/bogus":     "400 bad_request",
+		"/api/v1/devices/1/containers/web/logs": "403 event_stream_required",
+	} {
+		code, _, body := httpGet(t, c, base+path)
+		var e struct {
+			Error struct{ Code string } `json:"error"`
+		}
+		_ = json.Unmarshal([]byte(body), &e)
+		if got := fmt.Sprintf("%d %s", code, e.Error.Code); got != want {
+			t.Errorf("GET %s = %s (%q); want %s", path, got, body, want)
 		}
 	}
 	if code := s.stop(t); code != 0 {

@@ -28,8 +28,10 @@ const (
 	// uses real time.
 	sseWriteTimeout = 30 * time.Second
 
-	// reasonShutdown is the eof reason when the hub stops.
-	reasonShutdown = "hub shutting down"
+	// eof reasons set by this package.
+	reasonShutdown     = "hub shutting down"
+	reasonRevoked      = "credentials no longer valid"
+	reasonRecheckError = "credentials could not be checked"
 )
 
 type logEvent struct {
@@ -136,11 +138,51 @@ func startStream(w http.ResponseWriter) *sseWriter {
 	return e
 }
 
+// acceptsEventStream reports whether the Accept header names
+// text/event-stream, as EventSource always sends it.
+func acceptsEventStream(h http.Header) bool {
+	for _, v := range h.Values("Accept") {
+		for _, part := range strings.Split(v, ",") {
+			mt, _, _ := strings.Cut(part, ";")
+			if strings.EqualFold(strings.TrimSpace(mt), "text/event-stream") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// eventSourceRequest reports whether a cookie-authenticated request looks
+// like the panel's own EventSource: it asks for text/event-stream, and when
+// the browser says where it came from (Sec-Fetch-Site), it came from this
+// origin. A link that a signed-in operator opens from another site is a
+// top-level navigation (Accept: text/html, Sec-Fetch-Site: cross-site): it
+// must not send a LogRequest, write an audit entry in the operator's name
+// or hold one of the agent's stream slots. Accept alone is not enough, as a
+// page on a sibling host (same-site, so the Lax cookie is sent) may set it
+// on a fetch without a preflight.
+func eventSourceRequest(r *http.Request) bool {
+	if !acceptsEventStream(r.Header) {
+		return false
+	}
+	site := r.Header.Get("Sec-Fetch-Site")
+	return site == "" || site == "same-origin"
+}
+
 func (s *Service) containerLogs(w http.ResponseWriter, r *http.Request) error {
+	p, ok := auth.FromContext(r.Context())
+	if !ok {
+		// Handle has authenticated the request; this cannot happen.
+		return api.Error(http.StatusUnauthorized, "unauthorized", "sign in or send a valid API token")
+	}
 	// Container logs may hold secrets: a read-scope token never gets them,
 	// whatever its user's role (user decision D3).
-	if p, ok := auth.FromContext(r.Context()); !ok || p.ReadOnly {
+	if p.ReadOnly {
 		return api.Error(http.StatusForbidden, "read_only_token", "container logs need a session or an API token with the write scope")
+	}
+	if !p.ViaToken && !eventSourceRequest(r) {
+		return api.Error(http.StatusForbidden, "event_stream_required",
+			"with a session, open the log stream from the panel (EventSource: Accept: text/event-stream, same origin)")
 	}
 	name := r.PathValue("name")
 	if !validate.ContainerName(name) {
@@ -203,8 +245,15 @@ func (s *Service) containerLogs(w http.ResponseWriter, r *http.Request) error {
 		case <-ping.C():
 			// The stream outlives the request's authentication check:
 			// logout, a revoked session or token, a disabled user and a
-			// role below operator end it within one ping interval.
-			if s.srv.Recheck(r, auth.RoleOperator) != nil {
+			// role below operator end it within one ping interval. A
+			// failed check (database error) ends it too, with its own
+			// reason; the eof keeps the browser from reconnecting.
+			if err := s.srv.Recheck(r, auth.RoleOperator); err != nil {
+				reason := reasonRecheckError
+				if errors.Is(err, api.ErrAccessRevoked) {
+					reason = reasonRevoked
+				}
+				out.event("eof", eofEvent{Error: reason})
 				return nil
 			}
 			if !out.frame(": ping\n\n") {

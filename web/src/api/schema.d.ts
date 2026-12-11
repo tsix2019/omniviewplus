@@ -881,17 +881,22 @@ export interface paths {
         };
         /**
          * Live log stream of one container (server-sent events)
-         * @description Minimum role operator; read-scope API tokens are refused (`403 read_only_token`). Every opened
+         * @description Minimum role operator; read-scope API tokens are refused (`403 read_only_token`). With a session
+         *     cookie the request must come from the panel's own `EventSource`: it must send
+         *     `Accept: text/event-stream`, and `Sec-Fetch-Site`, when present, must be `same-origin`; otherwise
+         *     `403 event_stream_required` (a link opened from another site cannot start a stream). Every opened
          *     stream is written to the audit log (action `container.logs`). The response is a
          *     `text/event-stream` with two event types: `log` (data: `LogEvent`) and `eof` (data: `LogEof`,
          *     then the connection is closed). A comment line `: ping` is sent every 20 seconds; the caller's
-         *     credentials are checked again at each one, and the stream ends without `eof` once they are no
-         *     longer valid. A stream is closed by the server after 30 minutes. `EventSource` reconnects
-         *     after the connection closes: close it yourself after `eof`.
+         *     credentials and role are checked again before each one, and once they no longer allow the
+         *     stream it ends with an `eof`. A stream is closed by the server after 30 minutes. `EventSource`
+         *     reconnects after the connection closes: close it yourself after `eof`.
          *
          *     `eof.error` is empty on a normal end (`follow=false` finished, or the container's log ended);
          *     otherwise one of `time limit reached`, `agent disconnected`, `agent reconnected`,
          *     `client too slow`, `too many streams`, `container logs are disabled`, `hub shutting down`,
+         *     `credentials no longer valid` (signed out, session or token revoked, user disabled, role below
+         *     operator), `credentials could not be checked` (the check failed, for example a database error),
          *     or the error text of the container runtime (for example, the container does not exist).
          */
         get: operations["streamContainerLogs"];
@@ -3589,7 +3594,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description `forbidden`: the role is below operator. `read_only_token`: the API token has the read scope. */
+            /** @description `forbidden`: the role is below operator. `read_only_token`: the API token has the read scope. `event_stream_required`: a session request that is not the panel's EventSource (no `Accept: text/event-stream`, or `Sec-Fetch-Site` other than `same-origin`). */
             403: {
                 headers: {
                     [name: string]: unknown;

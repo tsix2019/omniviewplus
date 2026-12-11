@@ -229,11 +229,17 @@ type sse struct{ Event, Data string }
 // tests assert the headers and events themselves.
 func (e *env) openSSE(t *testing.T, ctx context.Context, role auth.Role, path string) (*http.Response, <-chan sse) {
 	t.Helper()
+	return e.openSSEWith(t, ctx, path, http.Header{"Authorization": {"Bearer " + e.Token(role)}})
+}
+
+// openSSEWith is openSSE with the request headers given in full.
+func (e *env) openSSEWith(t *testing.T, ctx context.Context, path string, h http.Header) (*http.Response, <-chan sse) {
+	t.Helper()
 	req, err := http.NewRequestWithContext(ctx, "GET", e.srv.URL+path, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	req.Header.Set("Authorization", "Bearer "+e.Token(role))
+	req.Header = h
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -479,8 +485,8 @@ func TestLogsRefuseReadOnlyToken(t *testing.T) {
 }
 
 // The credentials are checked again at every keep-alive: once they no
-// longer allow the stream it ends without a ping, and the agent stream is
-// closed.
+// longer allow the stream it ends with an eof instead of a ping, and the
+// agent stream is closed.
 func TestLogsRecheckEndsStream(t *testing.T) {
 	ctx := context.Background()
 	cases := []struct {
@@ -522,8 +528,11 @@ func TestLogsRecheckEndsStream(t *testing.T) {
 				e.Clock.Advance(20 * time.Second)
 				select {
 				case ev, ok := <-events:
-					if ok {
-						t.Fatalf("event %+v after the credentials were revoked", ev)
+					if !ok || ev.Event != "eof" || ev.Data != `{"error":"credentials no longer valid"}` {
+						t.Fatalf("event %+v ok=%v after the credentials were revoked, want the eof", ev, ok)
+					}
+					if _, ok := next(t, events); ok {
+						t.Fatal("the response must end after eof")
 					}
 					return true
 				default:
@@ -592,4 +601,139 @@ func TestPatchDeviceHasCapabilities(t *testing.T) {
 	if resp.Status != 200 || !strings.Contains(string(resp.Body), `"capabilities":["logs.container"]`) {
 		t.Fatalf("PATCH: %d %s", resp.Status, resp.Body)
 	}
+}
+
+// session signs the user of role in and returns the session cookie header.
+func (e *env) session(t *testing.T, role auth.Role) (cookie, hash string) {
+	t.Helper()
+	id, _, err := auth.NewService(e.Store, e.Secret, e.Clock).CreateSession(context.Background(), e.UserID(role), "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return auth.SessionCookie + "=" + id, auth.HashSessionID(id)
+}
+
+// With a session cookie the stream opens only for the panel's own
+// EventSource. A link opened from another site is a top-level navigation:
+// it must not ask the agent for logs, audit in the operator's name or take
+// an agent slot.
+func TestLogsCookieNeedsEventSource(t *testing.T) {
+	e := newEnv(t)
+	cookie, _ := e.session(t, auth.RoleOperator)
+	path := fmt.Sprintf("/api/v1/devices/%d/containers/web/logs", e.device)
+	refused := []http.Header{
+		{"Accept": {"text/html,application/xhtml+xml,*/*;q=0.8"}, "Sec-Fetch-Site": {"cross-site"}, "Sec-Fetch-Mode": {"navigate"}},
+		{"Accept": {"text/html"}},
+		{},
+		{"Accept": {"*/*"}, "Sec-Fetch-Site": {"same-origin"}},
+		{"Accept": {"text/event-stream"}, "Sec-Fetch-Site": {"cross-site"}},
+		{"Accept": {"text/event-stream"}, "Sec-Fetch-Site": {"same-site"}},
+		{"Accept": {"text/event-stream"}, "Sec-Fetch-Site": {"none"}},
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	for _, h := range refused {
+		h.Set("Cookie", cookie)
+		resp, _ := e.openSSEWith(t, ctx, path, h)
+		if resp.StatusCode != 403 || !strings.HasPrefix(resp.Header.Get("Content-Type"), "application/json") {
+			t.Errorf("headers %v: status %d %q, want a JSON 403", h, resp.StatusCode, resp.Header.Get("Content-Type"))
+		}
+	}
+	if opened, _ := e.logs.state(); len(opened) != 0 {
+		t.Fatalf("streams opened by refused requests: %v", opened)
+	}
+	var n int
+	if err := e.Store.Reader().QueryRow(`SELECT count(*) FROM audit_log WHERE action = 'container.logs'`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("audit rows = %d (%v), want 0", n, err)
+	}
+
+	// The error body names the reason.
+	req, _ := http.NewRequest("GET", e.srv.URL+path, nil)
+	req.Header.Set("Cookie", cookie)
+	req.Header.Set("Accept", "text/html")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body struct {
+		Error struct{ Code string } `json:"error"`
+	}
+	err = json.NewDecoder(resp.Body).Decode(&body)
+	resp.Body.Close()
+	if err != nil || body.Error.Code != "event_stream_required" {
+		t.Fatalf("error code = %q (%v), want event_stream_required", body.Error.Code, err)
+	}
+
+	// What EventSource sends is accepted, with or without Sec-Fetch-Site.
+	for _, h := range []http.Header{
+		{"Accept": {"text/event-stream"}, "Sec-Fetch-Site": {"same-origin"}},
+		{"Accept": {"text/event-stream"}},
+	} {
+		h.Set("Cookie", cookie)
+		sctx, stop := context.WithCancel(ctx)
+		resp, _ := e.openSSEWith(t, sctx, path, h)
+		if resp.StatusCode != 200 {
+			t.Errorf("headers %v: status %d, want 200", h, resp.StatusCode)
+		}
+		stop()
+	}
+}
+
+// A stream opened with a session cookie is rechecked through the cookie:
+// it keeps going while the session is valid and ends with an eof once the
+// session is gone (logout, revocation).
+func TestLogsOverSessionCookie(t *testing.T) {
+	e := newEnv(t)
+	cookie, hash := e.session(t, auth.RoleOperator)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	path := fmt.Sprintf("/api/v1/devices/%d/containers/web/logs", e.device)
+	resp, events := e.openSSEWith(t, ctx, path, http.Header{
+		"Cookie": {cookie}, "Accept": {"text/event-stream"}, "Sec-Fetch-Site": {"same-origin"},
+	})
+	if resp.StatusCode != 200 {
+		t.Fatalf("status %d", resp.StatusCode)
+	}
+	ch := e.logs.stream(t)
+	ch <- ingest.LogEvent{Data: []byte("x\n")}
+	if ev, _ := next(t, events); ev.Event != "log" {
+		t.Fatalf("event = %+v", ev)
+	}
+
+	// The session is still valid: the keep-alive goes out.
+	var got sse
+	eventually(t, func() bool {
+		e.Clock.Advance(20 * time.Second)
+		select {
+		case got = <-events:
+			return true
+		default:
+			return false
+		}
+	})
+	if got.Event != ":" || got.Data != "ping" {
+		t.Fatalf("event = %+v, want a ': ping' comment", got)
+	}
+
+	// Signed out: the next keep-alive ends the stream. A ping from a tick
+	// handled before the sign-out may still be on its way; skip it.
+	if err := e.Store.DeleteSession(context.Background(), hash); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, func() bool {
+		e.Clock.Advance(20 * time.Second)
+		select {
+		case got = <-events:
+			return got.Event != ":"
+		default:
+			return false
+		}
+	})
+	if got.Event != "eof" || got.Data != `{"error":"credentials no longer valid"}` {
+		t.Fatalf("event = %+v, want the eof", got)
+	}
+	if _, ok := next(t, events); ok {
+		t.Fatal("the response must end after eof")
+	}
+	eventually(t, func() bool { _, closed := e.logs.state(); return closed == 1 })
 }
