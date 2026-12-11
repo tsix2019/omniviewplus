@@ -75,6 +75,7 @@
   "errors": {
     "unknown": "Something went wrong. Please try again.",
     "network": "The hub cannot be reached. Check your connection.",
+    "timeout": "The hub did not answer in time. Check your connection and try again.",
     "internal": "The hub ran into an internal error.",
     "bad_request": "The request was not accepted. Check the values you entered.",
     "unauthorized": "Your session has ended. Please sign in again.",

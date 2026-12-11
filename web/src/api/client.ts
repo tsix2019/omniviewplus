@@ -47,28 +47,59 @@ function parseError(res: Response, text: string): ApiError {
   return new ApiError(res.status, code, res.statusText || code, retryAfter)
 }
 
+// REQUEST_TIMEOUT_MS bounds a whole request, body included. Without it a hub
+// that stops answering (or a browser whose sockets are all taken) leaves
+// every button spinning forever.
+export const REQUEST_TIMEOUT_MS = 30_000
+
+const isAbort = (e: unknown) => (e as { name?: unknown } | null)?.name === 'AbortError'
+
 // apiFetch sends one JSON request to the hub. Every state-changing request
 // carries Content-Type: application/json, even without a body, because the
-// hub's CSRF check requires it for cookie sessions.
+// hub's CSRF check requires it for cookie sessions. A request that takes
+// longer than REQUEST_TIMEOUT_MS fails with code "timeout"; an abort by the
+// caller's own signal is rethrown as is and never reported.
 export async function apiFetch<T>(method: HttpMethod, path: string, body?: unknown, opts: RequestOptions = {}): Promise<T> {
   const headers: Record<string, string> = { Accept: 'application/json' }
   if (method !== 'GET') headers['Content-Type'] = 'application/json'
-  let res: Response
-  try {
-    res = await fetch(path, {
-      method,
-      headers,
-      credentials: 'same-origin',
-      body: body === undefined ? undefined : JSON.stringify(body),
-      signal: opts.signal,
-    })
-  } catch (e) {
+  // A timer and a controller rather than AbortSignal.timeout, so the timeout
+  // follows the page's (and the tests' fake) timers.
+  const ctrl = new AbortController()
+  let timedOut = false
+  const timer = setTimeout(() => {
+    timedOut = true
+    ctrl.abort()
+  }, REQUEST_TIMEOUT_MS)
+  const outer = opts.signal
+  const forward = () => ctrl.abort()
+  if (outer?.aborted) ctrl.abort()
+  else outer?.addEventListener('abort', forward, { once: true })
+  const failed = (e: unknown): unknown => {
+    if (timedOut) return report(new ApiError(0, 'timeout', 'request timed out'), opts)
     // DOMException is not always an Error subclass (jsdom), so check the name.
-    if ((e as { name?: unknown } | null)?.name === 'AbortError') throw e
-    throw report(new ApiError(0, 'network', e instanceof Error ? e.message : String(e)), opts)
+    if (isAbort(e)) return e
+    return report(new ApiError(0, 'network', e instanceof Error ? e.message : String(e)), opts)
   }
-  if (res.status === 204) return undefined as T
-  const text = await res.text()
-  if (res.ok) return (text === '' ? undefined : JSON.parse(text)) as T
-  throw report(parseError(res, text), opts)
+  try {
+    let res: Response
+    let text: string
+    try {
+      res = await fetch(path, {
+        method,
+        headers,
+        credentials: 'same-origin',
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: ctrl.signal,
+      })
+      if (res.status === 204) return undefined as T
+      text = await res.text()
+    } catch (e) {
+      throw failed(e)
+    }
+    if (res.ok) return (text === '' ? undefined : JSON.parse(text)) as T
+    throw report(parseError(res, text), opts)
+  } finally {
+    clearTimeout(timer)
+    outer?.removeEventListener('abort', forward)
+  }
 }

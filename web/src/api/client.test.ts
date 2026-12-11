@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ApiError, apiFetch, setApiErrorHook } from './client'
+import { ApiError, apiFetch, REQUEST_TIMEOUT_MS, setApiErrorHook } from './client'
 import { withQuery } from './query'
 
 function reply(status: number, body?: unknown, headers: Record<string, string> = {}): Response {
@@ -79,6 +79,71 @@ describe('apiFetch', () => {
     setApiErrorHook(hook)
     await expect(apiFetch('GET', '/api/v1/overview')).rejects.toBe(abort)
     expect(hook).not.toHaveBeenCalled()
+  })
+})
+
+// hang answers like a hub that never replies: it settles only when aborted.
+function stubHangingFetch() {
+  const fn = vi.fn(
+    (_url: string, init: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        init.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))
+      }),
+  )
+  vi.stubGlobal('fetch', fn)
+  return fn
+}
+
+describe('apiFetch timeout', () => {
+  afterEach(() => vi.useRealTimers())
+
+  it('gives up after REQUEST_TIMEOUT_MS with a timeout error the hook sees', async () => {
+    vi.useFakeTimers()
+    stubHangingFetch()
+    const hook = vi.fn()
+    setApiErrorHook(hook)
+    const p = apiFetch('POST', '/api/v1/alerts/1/ack').catch((e: unknown) => e)
+    await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS - 1)
+    expect(hook).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    const err = await p
+    expect(err).toBeInstanceOf(ApiError)
+    expect(err).toMatchObject({ status: 0, code: 'timeout' })
+    expect(hook).toHaveBeenCalledTimes(1)
+    expect(REQUEST_TIMEOUT_MS).toBe(30_000)
+  })
+
+  it('also times out a body that stops arriving', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init: RequestInit) => ({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        text: () => new Promise<string>((_r, reject) => init.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))),
+      })),
+    )
+    const p = apiFetch('GET', '/api/v1/overview').catch((e: unknown) => e)
+    await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS)
+    expect(await p).toMatchObject({ code: 'timeout' })
+  })
+
+  it('still rethrows an abort by the caller, unreported, and leaves no timer behind', async () => {
+    vi.useFakeTimers()
+    stubHangingFetch()
+    const hook = vi.fn()
+    setApiErrorHook(hook)
+    const ctrl = new AbortController()
+    const p = apiFetch('GET', '/api/v1/overview', undefined, { signal: ctrl.signal }).catch((e: unknown) => e)
+    ctrl.abort()
+    expect(await p).toMatchObject({ name: 'AbortError' })
+    expect(hook).not.toHaveBeenCalled()
+    expect(vi.getTimerCount()).toBe(0)
+
+    stubFetch(reply(200, { ok: true }))
+    await apiFetch('GET', '/api/v1/overview')
+    expect(vi.getTimerCount()).toBe(0)
   })
 })
 
