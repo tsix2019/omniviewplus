@@ -40,8 +40,10 @@ const (
 	reportInterval = 5 * time.Second // the smallest OVP_REPORT_INTERVAL the hub accepts
 )
 
-// Binaries built once for the whole package.
-var bins struct{ hub, agentV1, agentV2, agentV3 string }
+// Binaries built once for the whole package. hubDev is built without a
+// version (it reports "dev"), so it imports and pushes bundled agents of any
+// version; hub 0.0.1 only handles agents up to its own version.
+var bins struct{ hub, hubDev, agentV1, agentV2, agentV3 string }
 
 func TestMain(m *testing.M) {
 	os.Exit(buildAndRun(m))
@@ -64,12 +66,17 @@ func buildAndRun(m *testing.M) int {
 		name, pkg, ver string
 	}{
 		{&bins.hub, "ovp-hub", "./hub/cmd/ovp-hub", "0.0.1"},
+		{&bins.hubDev, "ovp-hub-dev", "./hub/cmd/ovp-hub", ""}, // no version: "dev"
 		{&bins.agentV1, "ovp-agent-0.0.1", "./agent/cmd/ovp-agent", "0.0.1"},
 		{&bins.agentV2, "ovp-agent-0.0.2", "./agent/cmd/ovp-agent", "0.0.2"},
 		{&bins.agentV3, "ovp-agent-0.0.3", "./agent/cmd/ovp-agent", "0.0.3"},
 	} {
 		*b.out = filepath.Join(dir, exeName(b.name))
-		cmd := exec.Command("go", "build", "-tags", "nowebui", "-ldflags", "-X "+metaVersionVar+"="+b.ver, "-o", *b.out, b.pkg)
+		args := []string{"build", "-tags", "nowebui"}
+		if b.ver != "" {
+			args = append(args, "-ldflags", "-X "+metaVersionVar+"="+b.ver)
+		}
+		cmd := exec.Command("go", append(args, "-o", *b.out, b.pkg)...)
 		cmd.Dir = root
 		cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
 		if out, err := cmd.CombinedOutput(); err != nil {
@@ -182,26 +189,43 @@ type Hub struct {
 	URL     string
 
 	client *http.Client // keeps the admin session cookie
-	cmd    *exec.Cmd
 	log    *logBuffer
-	dbOnce sync.Once
+
+	// Kill may run on an agent supervisor goroutine (a SetBeforeRestart
+	// hook), so the process fields are guarded by mu.
+	mu       sync.Mutex
+	cmd      *exec.Cmd
+	exited   chan struct{} // closed once cmd has exited
+	logShown bool          // a failure message already contains the hub log
+
+	dbMu   sync.Mutex
 	dbConn *sql.DB
 }
 
+// NewHub prepares a hub 0.0.1 in its own directory; it is not started yet.
 func NewHub(t *testing.T) *Hub {
+	t.Helper()
+	return newHubFrom(t, bins.hub)
+}
+
+// newHubFrom prepares a hub that runs a copy of src (bins.hub or bins.hubDev).
+func newHubFrom(t *testing.T, src string) *Hub {
 	t.Helper()
 	dir := t.TempDir()
 	h := &Hub{t: t, Dir: dir, DataDir: filepath.Join(dir, "data"), Addr: freeAddr(t), log: &logBuffer{}}
 	h.URL = "http://" + h.Addr
-	copyFile(t, bins.hub, h.exe())
+	copyFile(t, src, h.exe())
 	jar, _ := cookiejar.New(nil)
 	h.client = &http.Client{Jar: jar, Timeout: 15 * time.Second}
 	t.Cleanup(func() {
 		h.Kill()
+		h.dbMu.Lock()
 		if h.dbConn != nil {
 			h.dbConn.Close()
+			h.dbConn = nil
 		}
-		if t.Failed() {
+		h.dbMu.Unlock()
+		if t.Failed() && !h.logShown {
 			t.Logf("---- hub log ----\n%s", h.log.String())
 		}
 	})
@@ -234,9 +258,23 @@ func (h *Hub) Start() {
 	if err := cmd.Start(); err != nil {
 		h.t.Fatalf("start hub: %v", err)
 	}
-	h.cmd = cmd
+	exited := make(chan struct{})
+	var waitErr error
+	go func() {
+		waitErr = cmd.Wait()
+		close(exited)
+	}()
+	h.mu.Lock()
+	h.cmd, h.exited = cmd, exited
+	h.mu.Unlock()
 	probe := &http.Client{Timeout: 2 * time.Second}
 	waitFor(h.t, 30*time.Second, "the hub to answer /healthz", func() bool {
+		select {
+		case <-exited: // e.g. the port was taken meanwhile, or a bad setting
+			h.logShown = true
+			h.t.Fatalf("the hub exited before answering /healthz: %v\n---- hub log ----\n%s", waitErr, h.log.String())
+		default:
+		}
 		resp, err := probe.Get(h.URL + "/healthz")
 		if err != nil {
 			return false
@@ -247,13 +285,16 @@ func (h *Hub) Start() {
 }
 
 // Kill stops the hub abruptly, like a crash or power loss.
+// It is safe to call from an agent supervisor hook.
 func (h *Hub) Kill() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	if h.cmd == nil {
 		return
 	}
-	h.cmd.Process.Kill()
-	h.cmd.Wait()
-	h.cmd = nil
+	h.cmd.Process.Kill() // fails harmlessly if the hub has already exited
+	<-h.exited
+	h.cmd, h.exited = nil, nil
 }
 
 // post sends a JSON POST the way the web panel does.
@@ -342,20 +383,23 @@ func (h *Hub) OpenStream(ctx context.Context, topics string) <-chan struct{} {
 	return done
 }
 
-// db opens the hub's SQLite file read-only. The schema is fixed by the spec.
+// db opens the hub's SQLite file read-only on first use. The schema is fixed
+// by the spec. It fails the test, so call it from the test goroutine only.
 func (h *Hub) db() *sql.DB {
 	h.t.Helper()
-	h.dbOnce.Do(func() {
+	h.dbMu.Lock()
+	defer h.dbMu.Unlock() // also runs when Fatalf ends the goroutine
+	if h.dbConn == nil {
 		path := filepath.Join(h.DataDir, "ovp.db") // spec 19.2: config.DBPath()
 		if _, err := os.Stat(path); err != nil {
 			h.t.Fatalf("hub database: %v", err)
 		}
 		conn, err := sql.Open("sqlite", "file:"+filepath.ToSlash(path)+"?mode=ro&_pragma=busy_timeout(5000)")
 		if err != nil {
-			h.t.Fatal(err)
+			h.t.Fatalf("open hub database: %v", err)
 		}
 		h.dbConn = conn
-	})
+	}
 	return h.dbConn
 }
 
@@ -365,43 +409,54 @@ type deviceRow struct {
 	LastSeen     int64
 }
 
-// devices returns all device rows; nil if the query fails (callers poll).
+// devices returns all device rows. A failing query fails the test, so an
+// empty result always means "no rows". Call it from the test goroutine only
+// (waitFor runs its condition there).
 func (h *Hub) devices() []deviceRow {
+	h.t.Helper()
 	rows, err := h.db().Query(`SELECT id, agent_version, last_seen FROM devices ORDER BY id`)
 	if err != nil {
-		return nil
+		h.t.Fatalf("query devices: %v", err)
 	}
 	defer rows.Close()
 	var out []deviceRow
 	for rows.Next() {
 		var d deviceRow
 		if err := rows.Scan(&d.ID, &d.AgentVersion, &d.LastSeen); err != nil {
-			return nil
+			h.t.Fatalf("scan devices: %v", err)
 		}
 		out = append(out, d)
+	}
+	if err := rows.Err(); err != nil {
+		h.t.Fatalf("query devices: %v", err)
 	}
 	return out
 }
 
 // sampleTimes returns the stored timestamps (Unix ms, ascending) of one
-// unlabelled metric of a device.
+// unlabelled metric of a device. A failing query fails the test, so an empty
+// result always means "no samples". Call it from the test goroutine only.
 func (h *Hub) sampleTimes(deviceID int64, metric string) []int64 {
+	h.t.Helper()
 	rows, err := h.db().Query(`
 		SELECT r.ts FROM samples_raw r
 		JOIN series s ON s.id = r.series_id
 		WHERE s.device_id = ? AND s.metric = ? AND s.label = ''
 		ORDER BY r.ts`, deviceID, metric)
 	if err != nil {
-		return nil
+		h.t.Fatalf("query samples: %v", err)
 	}
 	defer rows.Close()
 	var out []int64
 	for rows.Next() {
 		var ts int64
 		if err := rows.Scan(&ts); err != nil {
-			return nil
+			h.t.Fatalf("scan samples: %v", err)
 		}
 		out = append(out, ts)
+	}
+	if err := rows.Err(); err != nil {
+		h.t.Fatalf("query samples: %v", err)
 	}
 	return out
 }
@@ -449,6 +504,12 @@ func (a *Agent) exe() string { return filepath.Join(a.Dir, exeName("ovp-agent"))
 
 // SetBeforeRestart installs a hook that runs after the agent exited with a
 // restart code (10 or 11) and before the supervisor starts it again.
+//
+// The hook runs on the supervisor goroutine, not the test goroutine: it must
+// not call t.Fatal, t.FailNow or anything that does (such as hub.devices or
+// hub.sampleTimes); use t.Error or a channel instead. It must also return
+// quickly, because Stop, and therefore the test's cleanup, waits for it.
+// Hub.Kill is safe to call from it.
 func (a *Agent) SetBeforeRestart(fn func(code int)) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -540,7 +601,9 @@ func (a *Agent) Stop() {
 // Version returns the output of "<agent binary> version".
 func (a *Agent) Version() string {
 	a.t.Helper()
-	out, err := exec.Command(a.exe(), "version").CombinedOutput()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, a.exe(), "version").CombinedOutput()
 	if err != nil {
 		a.t.Fatalf("agent version: %v\n%s", err, out)
 	}

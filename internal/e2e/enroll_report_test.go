@@ -3,12 +3,38 @@
 package e2e
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
+
+// agentState is the state file of spec 7.5.
+type agentState struct {
+	DeviceID int64  `json:"device_id"`
+	Token    string `json:"token"`
+	Hub      string `json:"hub"`
+}
+
+// readState returns the agent's state file, or ok == false while it does not
+// exist yet. A file that exists but cannot be read or parsed fails the test
+// (the agent writes it atomically).
+func readState(t *testing.T, path string) (st agentState, ok bool) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return st, false
+	}
+	if err != nil {
+		t.Fatalf("state file: %v", err)
+	}
+	if err := json.Unmarshal(data, &st); err != nil {
+		t.Fatalf("state file %s: %v", data, err)
+	}
+	return st, true
+}
 
 // Enrollment with a shared token, regular reporting, and re-running the same
 // install on the same machine (acceptance criteria 1 and 2).
@@ -31,12 +57,12 @@ func TestEnrollReportAndReEnroll(t *testing.T) {
 
 	// The hub issued a device token and the agent saved it.
 	statePath := filepath.Join(agent.StateDir, "state.json")
-	state, err := os.ReadFile(statePath)
-	if err != nil {
-		t.Fatalf("state file: %v", err)
+	first, ok := readState(t, statePath)
+	if !ok {
+		t.Fatal("the agent did not write state.json after enrolling")
 	}
-	if !strings.Contains(string(state), `"ovp_dev_`) || !strings.Contains(string(state), hub.URL) {
-		t.Errorf("state.json should hold the issued device token and the hub address: %s", state)
+	if !strings.HasPrefix(first.Token, "ovp_dev_") || first.Hub != hub.URL || first.DeviceID != dev.ID {
+		t.Errorf("state.json should hold the issued device token, the hub address and device %d: %+v", dev.ID, first)
 	}
 
 	// Same machine, same enrollment token, token lost: it must come back as
@@ -45,16 +71,34 @@ func TestEnrollReportAndReEnroll(t *testing.T) {
 	if err := os.Remove(statePath); err != nil {
 		t.Fatal(err)
 	}
-	before := hub.devices()[0].LastSeen
+	// Samples of the old process may still be flushed after this point, but
+	// they were all collected before it: anything stored with a later
+	// timestamp comes from the new process.
+	stopped := time.Now().UnixMilli()
 	agent.Start()
-	waitFor(t, 60*time.Second, "the re-enrolled agent to report", func() bool {
-		ds := hub.devices()
-		return len(ds) >= 1 && ds[0].LastSeen > before
+
+	// The new state file appears only once the hub has accepted the
+	// enrollment and issued a token (Welcome.issued_token).
+	var second agentState
+	waitFor(t, 60*time.Second, "the re-enrolled agent to save a new device token", func() bool {
+		st, ok := readState(t, statePath)
+		if !ok || !strings.HasPrefix(st.Token, "ovp_dev_") {
+			return false
+		}
+		second = st
+		return true
+	})
+	if second.DeviceID != dev.ID {
+		t.Fatalf("re-enrolling on the same machine was given device %d, want %d", second.DeviceID, dev.ID)
+	}
+	if second.Token == first.Token {
+		t.Errorf("re-enrolling should issue a new device token")
+	}
+	waitFor(t, 60*time.Second, "a sample from the re-enrolled agent", func() bool {
+		ts := hub.sampleTimes(dev.ID, "mem.usage")
+		return len(ts) > 0 && ts[len(ts)-1] > stopped
 	})
 	if ds := hub.devices(); len(ds) != 1 || ds[0].ID != dev.ID {
 		t.Fatalf("re-enrolling on the same machine produced %d device rows: %+v", len(ds), ds)
-	}
-	if state, err := os.ReadFile(statePath); err != nil || !strings.Contains(string(state), `"ovp_dev_`) {
-		t.Errorf("a new device token should have been issued and saved: %s, %v", state, err)
 	}
 }
