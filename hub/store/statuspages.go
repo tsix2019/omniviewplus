@@ -1,0 +1,256 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+)
+
+var (
+	ErrStatusSlugTaken   = errors.New("store: status page slug already in use")
+	ErrStatusDomainTaken = errors.New("store: status page domain already in use")
+)
+
+// StatusPage is one row of status_pages. Items is JSON text validated by
+// hub/statuspage.
+type StatusPage struct {
+	ID          int64
+	Slug        string
+	Title       string
+	Description string
+	Domain      string // "" when no custom domain is bound
+	Published   bool
+	Items       string // JSON array text
+	Theme       string
+	CreatedAt   int64
+	UpdatedAt   int64
+}
+
+type StatusIncident struct {
+	ID        int64
+	PageID    int64
+	Title     string
+	Status    string
+	Body      string
+	CreatedAt int64
+	UpdatedAt int64
+}
+
+// StatusDomain maps a bound custom domain to its page.
+type StatusDomain struct {
+	Domain    string
+	Slug      string
+	Published bool
+}
+
+const statusPageSelect = `SELECT id, slug, title, description, domain, published, items, theme, created_at, updated_at FROM status_pages`
+
+func scanStatusPage(r displayRow) (StatusPage, error) {
+	var p StatusPage
+	var published int
+	err := r.Scan(&p.ID, &p.Slug, &p.Title, &p.Description, &p.Domain, &published, &p.Items, &p.Theme, &p.CreatedAt, &p.UpdatedAt)
+	p.Published = published != 0
+	return p, err
+}
+
+// statusPageConflict reports a slug or domain already used by a page
+// other than selfID. It runs inside the single writer, so the check and
+// the following write cannot interleave with another write.
+func statusPageConflict(ctx context.Context, tx *sql.Tx, slug, domain string, selfID int64) error {
+	var n int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM status_pages WHERE slug = ? AND id <> ?`, slug, selfID).Scan(&n); err != nil {
+		return err
+	}
+	if n > 0 {
+		return ErrStatusSlugTaken
+	}
+	if domain == "" {
+		return nil
+	}
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM status_pages WHERE domain = ? AND id <> ?`, domain, selfID).Scan(&n); err != nil {
+		return err
+	}
+	if n > 0 {
+		return ErrStatusDomainTaken
+	}
+	return nil
+}
+
+func (s *Store) CreateStatusPage(ctx context.Context, p *StatusPage, nowMS int64) (int64, error) {
+	var id int64
+	err := s.Write(ctx, func(tx *sql.Tx) error {
+		if err := statusPageConflict(ctx, tx, p.Slug, p.Domain, 0); err != nil {
+			return err
+		}
+		res, err := tx.ExecContext(ctx,
+			`INSERT INTO status_pages(slug, title, description, domain, published, items, theme, created_at, updated_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			p.Slug, p.Title, p.Description, p.Domain, flag01(p.Published), p.Items, p.Theme, nowMS, nowMS)
+		if err != nil {
+			return err
+		}
+		id, err = res.LastInsertId()
+		return err
+	})
+	return id, err
+}
+
+func (s *Store) UpdateStatusPage(ctx context.Context, p *StatusPage, nowMS int64) error {
+	return s.Write(ctx, func(tx *sql.Tx) error {
+		if err := statusPageConflict(ctx, tx, p.Slug, p.Domain, p.ID); err != nil {
+			return err
+		}
+		return affectedOrNotFound(tx.ExecContext(ctx,
+			`UPDATE status_pages SET slug = ?, title = ?, description = ?, domain = ?, published = ?, items = ?, theme = ?, updated_at = ?
+			 WHERE id = ?`,
+			p.Slug, p.Title, p.Description, p.Domain, flag01(p.Published), p.Items, p.Theme, nowMS, p.ID))
+	})
+}
+
+func (s *Store) DeleteStatusPage(ctx context.Context, id int64) error {
+	return s.Write(ctx, func(tx *sql.Tx) error {
+		return affectedOrNotFound(tx.ExecContext(ctx, `DELETE FROM status_pages WHERE id = ?`, id))
+	})
+}
+
+func (s *Store) statusPageWhere(ctx context.Context, where string, arg any) (*StatusPage, error) {
+	p, err := scanStatusPage(s.Reader().QueryRowContext(ctx, statusPageSelect+` WHERE `+where, arg))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &p, nil
+}
+
+func (s *Store) GetStatusPage(ctx context.Context, id int64) (*StatusPage, error) {
+	return s.statusPageWhere(ctx, `id = ?`, id)
+}
+
+func (s *Store) StatusPageBySlug(ctx context.Context, slug string) (*StatusPage, error) {
+	return s.statusPageWhere(ctx, `slug = ?`, slug)
+}
+
+// ListStatusPages returns every status page ordered by id.
+func (s *Store) ListStatusPages(ctx context.Context) ([]StatusPage, error) {
+	rows, err := s.Reader().QueryContext(ctx, statusPageSelect+` ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []StatusPage{}
+	for rows.Next() {
+		p, err := scanStatusPage(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) CountStatusPages(ctx context.Context) (int, error) {
+	var n int
+	err := s.Reader().QueryRowContext(ctx, `SELECT COUNT(*) FROM status_pages`).Scan(&n)
+	return n, err
+}
+
+// ListStatusDomains returns the pages that have a custom domain bound.
+func (s *Store) ListStatusDomains(ctx context.Context) ([]StatusDomain, error) {
+	rows, err := s.Reader().QueryContext(ctx, `SELECT domain, slug, published FROM status_pages WHERE domain <> '' ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []StatusDomain{}
+	for rows.Next() {
+		var d StatusDomain
+		var published int
+		if err := rows.Scan(&d.Domain, &d.Slug, &published); err != nil {
+			return nil, err
+		}
+		d.Published = published != 0
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+const statusIncidentSelect = `SELECT id, page_id, title, status, body, created_at, updated_at FROM status_incidents`
+
+func scanStatusIncident(r displayRow) (StatusIncident, error) {
+	var in StatusIncident
+	err := r.Scan(&in.ID, &in.PageID, &in.Title, &in.Status, &in.Body, &in.CreatedAt, &in.UpdatedAt)
+	return in, err
+}
+
+// CreateStatusIncident adds an incident to in.PageID; ErrNotFound when
+// the page does not exist.
+func (s *Store) CreateStatusIncident(ctx context.Context, in *StatusIncident, nowMS int64) (int64, error) {
+	var id int64
+	err := s.Write(ctx, func(tx *sql.Tx) error {
+		var n int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM status_pages WHERE id = ?`, in.PageID).Scan(&n); err != nil {
+			return err
+		}
+		if n == 0 {
+			return ErrNotFound
+		}
+		res, err := tx.ExecContext(ctx,
+			`INSERT INTO status_incidents(page_id, title, status, body, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`,
+			in.PageID, in.Title, in.Status, in.Body, nowMS, nowMS)
+		if err != nil {
+			return err
+		}
+		id, err = res.LastInsertId()
+		return err
+	})
+	return id, err
+}
+
+// UpdateStatusIncident changes the title, status and body of incident in.ID.
+func (s *Store) UpdateStatusIncident(ctx context.Context, in *StatusIncident, nowMS int64) error {
+	return s.Write(ctx, func(tx *sql.Tx) error {
+		return affectedOrNotFound(tx.ExecContext(ctx,
+			`UPDATE status_incidents SET title = ?, status = ?, body = ?, updated_at = ? WHERE id = ?`,
+			in.Title, in.Status, in.Body, nowMS, in.ID))
+	})
+}
+
+func (s *Store) DeleteStatusIncident(ctx context.Context, id int64) error {
+	return s.Write(ctx, func(tx *sql.Tx) error {
+		return affectedOrNotFound(tx.ExecContext(ctx, `DELETE FROM status_incidents WHERE id = ?`, id))
+	})
+}
+
+func (s *Store) GetStatusIncident(ctx context.Context, id int64) (*StatusIncident, error) {
+	in, err := scanStatusIncident(s.Reader().QueryRowContext(ctx, statusIncidentSelect+` WHERE id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &in, nil
+}
+
+// ListStatusIncidents returns a page's incidents newest first. beforeID
+// is the id of the last incident already seen; 0 starts from the newest.
+func (s *Store) ListStatusIncidents(ctx context.Context, pageID, beforeID int64, limit int) ([]StatusIncident, error) {
+	rows, err := s.Reader().QueryContext(ctx,
+		statusIncidentSelect+` WHERE page_id = ? AND (? = 0 OR id < ?) ORDER BY id DESC LIMIT ?`,
+		pageID, beforeID, beforeID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []StatusIncident{}
+	for rows.Next() {
+		in, err := scanStatusIncident(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, in)
+	}
+	return out, rows.Err()
+}
