@@ -31,7 +31,7 @@ func TestUserManagement(t *testing.T) {
 		t.Fatal("the password was written to the audit log")
 	}
 	wantError(t, e.do(t, admin, "POST", "/api/v1/users", map[string]string{"username": "eve", "password": testPassword, "role": "viewer"}), 409, "conflict")
-	for _, name := range []string{"agent", "system", "Agent", "SYSTEM"} {
+	for _, name := range []string{"agent", "system", "cli", "Agent", "SYSTEM", "CLI"} {
 		rec := e.do(t, admin, "POST", "/api/v1/users", map[string]string{"username": name, "password": testPassword, "role": "viewer"})
 		wantError(t, rec, 400, "bad_request")
 		if !strings.Contains(rec.Body.String(), "reserved") {

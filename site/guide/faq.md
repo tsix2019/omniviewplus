@@ -59,7 +59,7 @@ A two-step verification code can be used only once. After you sign in with a cod
 
 ## Which user names cannot be used?
 
-`agent` and `system` are reserved names. The setup wizard and **Settings → Users** refuse them. Users that already exist are not affected.
+`agent`, `system` and `cli` are reserved names: the audit log uses them for enrolling agents, the hub itself and the `ovp-hub` command line. The setup wizard and **Settings → Users** refuse them. Users that already exist are not affected.
 
 ## How long is data kept?
 

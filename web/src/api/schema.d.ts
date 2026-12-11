@@ -31,7 +31,7 @@ export interface paths {
         put?: never;
         /**
          * Create the first administrator and sign in
-         * @description Only works while no user exists; afterwards it answers `409 already_initialized`. The usernames `agent` and `system` (in any case) are reserved for the audit log and answer `400 bad_request`.
+         * @description Only works while no user exists; afterwards it answers `409 already_initialized`. The usernames `agent`, `system` and `cli` (in any case) are reserved for the audit log and answer `400 bad_request`.
          */
         post: operations["postSetup"];
         delete?: never;
@@ -495,7 +495,7 @@ export interface paths {
         put?: never;
         /**
          * Create a user
-         * @description The new user must change the password at first sign-in. `409 conflict` when the name is taken. The usernames `agent` and `system` (in any case) are reserved for the audit log and answer `400 bad_request`.
+         * @description The new user must change the password at first sign-in. `409 conflict` when the name is taken. The usernames `agent`, `system` and `cli` (in any case) are reserved for the audit log and answer `400 bad_request`.
          */
         post: operations["createUser"];
         delete?: never;

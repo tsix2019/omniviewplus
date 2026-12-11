@@ -59,7 +59,7 @@ docker exec -it ovp-hub /opt/ovp-hub/ovp-hub user reset-password <name>
 
 ## 哪些用户名不能使用？
 
-`agent` 和 `system` 是保留名称。初始化向导和**设置 → 用户**都会拒绝它们。已经存在的用户不受影响。
+`agent`、`system` 和 `cli` 是保留名称：审计日志用它们表示登记的采集端、服务端自身和 `ovp-hub` 命令行。初始化向导和**设置 → 用户**都会拒绝它们。已经存在的用户不受影响。
 
 ## 数据保留多久？
 

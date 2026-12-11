@@ -26,14 +26,15 @@ var usernameRe = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
 
 // checkUsername validates the name of a new user: the character set, and
 // none of the names the audit log uses for actors that are not users
-// ("agent" for enrolments, "system" for the hub itself), in any case,
-// so no user can pass for them. Existing users keep their names.
+// ("agent" for enrolments, "system" for the hub itself, "cli" for the
+// ovp-hub rescue commands), in any case, so no user can pass for them.
+// Existing users keep their names.
 func checkUsername(name string) error {
 	if !usernameRe.MatchString(name) {
 		return badRequest("username must be 1 to 64 characters of A-Z a-z 0-9 _ . -")
 	}
 	switch strings.ToLower(name) {
-	case "agent", "system":
+	case "agent", "system", "cli":
 		return badRequest(fmt.Sprintf("username %q is reserved", strings.ToLower(name)))
 	}
 	return nil

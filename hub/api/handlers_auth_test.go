@@ -34,8 +34,8 @@ func TestSetupFlow(t *testing.T) {
 			t.Errorf("%s: status = %d; want 400", name, rec.Code)
 		}
 	}
-	// The audit log names the hub and its agents "system" and "agent".
-	for _, name := range []string{"agent", "system", "System", "AGENT"} {
+	// The audit log names the hub, its agents and the CLI "system", "agent" and "cli".
+	for _, name := range []string{"agent", "system", "cli", "System", "AGENT", "Cli"} {
 		wantError(t, e.do(t, nil, "POST", "/api/v1/setup", map[string]string{"username": name, "password": testPassword}), 400, "bad_request")
 	}
 
