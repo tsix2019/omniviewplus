@@ -109,7 +109,7 @@
     "already_up_to_date": "The agent is already up to date.",
     "download_failed": "Downloading or verifying the agent failed.",
     "too_many_series": "Too many series to show at once. Narrow the selection.",
-    "rate_limited": "Too many requests. Try again in {seconds} seconds."
+    "rate_limited": "Too many requests. Wait a few seconds and try again."
   },
   "live": {
     "disconnected": "Live connection lost. Reconnecting; data refreshes every 15 seconds meanwhile."

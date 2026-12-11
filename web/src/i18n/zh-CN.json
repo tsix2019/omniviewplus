@@ -109,7 +109,7 @@
     "already_up_to_date": "采集端已是最新版本。",
     "download_failed": "下载或校验采集端失败。",
     "too_many_series": "要显示的序列过多，请缩小选择范围。",
-    "rate_limited": "请求过于频繁，请 {seconds} 秒后再试。"
+    "rate_limited": "请求过于频繁，请稍等几秒后再试。"
   },
   "live": {
     "disconnected": "实时连接已断开，正在重连；期间数据每 15 秒刷新一次。"
