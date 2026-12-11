@@ -3,10 +3,11 @@ package prober
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"net/http"
+	"net/netip"
 	"sync"
 	"time"
 
@@ -37,8 +38,7 @@ type Options struct {
 	Store    *store.Store
 	Clock    clock.Clock   // nil means clock.Real()
 	Runner   *probe.Runner // executes http, tcp, icmp, dns, tls and multistep probes
-	HTTP     *http.Client  // RDAP client; nil means a client with a 20 s timeout
-	RDAPBase string        // "" means "https://rdap.org/domain/"
+	RDAPBase string        // "" means "https://rdap.org/domain/"; must be https
 	Log      *slog.Logger  // nil means slog.Default()
 }
 
@@ -74,6 +74,12 @@ type Prober struct {
 	mu      sync.Mutex
 	entries map[int64]*entry
 	state   map[int64]any // per-probe state owned by a kind (push), guarded by mu
+
+	// The RDAP client is built by rdapClient and has no options: it talks
+	// HTTPS to public addresses only. Tests trust their own certificate and
+	// server addresses here.
+	rdapRoots  *x509.CertPool            // nil means the system roots
+	rdapAddrOK func(netip.AddrPort) bool // nil means publicRDAPAddr
 
 	afterLaunch func()              // test hook: called by Run after each round was started
 	afterRun    func(probeID int64) // test hook: called when a run has ended
