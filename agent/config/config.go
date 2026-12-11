@@ -236,16 +236,49 @@ func (c *Config) Level() slog.Level {
 	}
 }
 
-// Save writes the configuration as YAML with mode 0600.
+// Save writes the configuration as YAML with mode 0600. Outside Windows the
+// file is replaced atomically: the YAML goes to a temporary file in the same
+// directory, which is synced and renamed over path, so a crash never leaves a
+// half-written file and an existing file's looser mode is not kept (the file
+// holds tokens). On Windows, ovp-agent install first creates the file with a
+// protected DACL; a rename would replace that with the directory's inherited
+// ACL, so Save writes into the existing file there.
 func (c *Config) Save(path string) error {
 	data, err := yaml.Marshal(c)
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(path, data, 0o600)
+	if runtime.GOOS == "windows" {
+		return os.WriteFile(path, data, 0o600)
+	}
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	_, werr := tmp.Write(data)
+	var serr error
+	if werr == nil {
+		serr = tmp.Sync()
+	}
+	cerr := tmp.Close()
+	if err := errors.Join(werr, serr, cerr, os.Chmod(tmpName, 0o600)); err != nil {
+		os.Remove(tmpName)
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		os.Remove(tmpName)
+		return err
+	}
+	if d, err := os.Open(dir); err == nil {
+		d.Sync() // best effort: make the rename durable
+		d.Close()
+	}
+	return nil
 }
 
 // InstallType reports how this agent was installed: OVP_INSTALL_TYPE

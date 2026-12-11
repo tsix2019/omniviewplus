@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -199,5 +201,60 @@ func TestLevelAndInstallType(t *testing.T) {
 	}
 	if InstallType(env(map[string]string{"OVP_INSTALL_TYPE": "docker"})) != "docker" {
 		t.Error("OVP_INSTALL_TYPE should win")
+	}
+}
+
+func TestSaveReplacesTheFileWithMode0600(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows: ovp-agent install creates the file with its DACL first and Save writes into it")
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	// A pre-existing world-readable file (procd and launchd installs do not
+	// chmod afterwards), hard-linked elsewhere: Save must not write in place.
+	if err := os.WriteFile(path, []byte("hub: https://old\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(dir, "other")
+	if err := os.Link(path, other); err != nil {
+		t.Fatal(err)
+	}
+	c := Config{Hub: "https://h", Token: "ovp_dev_secret"}
+	if err := c.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := fi.Mode().Perm(); m != 0o600 {
+		t.Errorf("mode = %o, want 600", m)
+	}
+	if b, _ := os.ReadFile(other); string(b) != "hub: https://old\n" {
+		t.Errorf("Save wrote through the existing file (its other link now holds %q); want a new file renamed into place", b)
+	}
+	if b, _ := os.ReadFile(path); !strings.Contains(string(b), "ovp_dev_secret") {
+		t.Errorf("saved file = %q", b)
+	}
+}
+
+func TestSaveLeavesNoTemporaryFiles(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	for range 2 {
+		if err := (&Config{Hub: "https://h"}).Save(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "config.yaml" {
+		var names []string
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		t.Errorf("directory holds %v, want only config.yaml", names)
 	}
 }
