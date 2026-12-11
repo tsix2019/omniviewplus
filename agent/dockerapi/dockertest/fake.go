@@ -205,7 +205,7 @@ func (f *Fake) stats(w http.ResponseWriter, r *http.Request) {
 	}
 	out := map[string]any{
 		"read":         "2026-09-22T03:33:20.000000000Z",
-		"cpu_stats":    map[string]any{"cpu_usage": map[string]any{"total_usage": c.CPUTotal}, "system_cpu_usage": 739306590000000, "online_cpus": 4},
+		"cpu_stats":    map[string]any{"cpu_usage": map[string]any{"total_usage": c.CPUTotal}, "system_cpu_usage": int64(739306590000000), "online_cpus": 4},
 		"precpu_stats": map[string]any{"cpu_usage": map[string]any{"total_usage": 0}},
 		"memory_stats": map[string]any{"usage": c.MemUsage, "limit": c.MemLimit, "stats": map[string]any{"inactive_file": c.MemInactiveFile, "active_file": 4096}},
 	}
