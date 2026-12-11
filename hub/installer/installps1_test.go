@@ -526,6 +526,15 @@ func TestInstallPs1NoServiceThenUninstall(t *testing.T) {
 	if !strings.Contains(u.out, "the "+missing+" service is not installed") {
 		t.Errorf("-Uninstall did not look for the service:\n%s", u.out)
 	}
+	// The test hooks say what they change.
+	for _, want := range []string{"test hook OVP_INSTALL_DIR", "test hook OVP_TEST_SERVICE_NAME: removing the " + missing + " service"} {
+		if !strings.Contains(u.out, want) {
+			t.Errorf("-Uninstall output lacks %q:\n%s", want, u.out)
+		}
+	}
+	if u := runInstallPs1With(t, r.installDir, nil, hub, "-Uninstall"); u.code != 0 || !strings.Contains(u.out, "the service is left alone") {
+		t.Errorf("-Uninstall without OVP_TEST_SERVICE_NAME: exit %d, want a note that the service is left alone\n%s", u.code, u.out)
+	}
 	for _, f := range []string{"ovp-agent.exe", "ovp-agent.exe.bak", "ovp-agent.exe.failed", "ovp-agent.exe.123.new", ".ovp-agent-upgrade-1.exe"} {
 		if _, err := os.Stat(filepath.Join(r.installDir, f)); !os.IsNotExist(err) {
 			t.Errorf("%s still present after -Uninstall", f)

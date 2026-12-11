@@ -63,6 +63,14 @@
     configuration file and the state directory are kept.
 .PARAMETER DryRun
     Print what would be done without changing anything.
+.NOTES
+    Test hooks, for the repository's own tests only; never set them on a
+    real install. Each one logs a line when it changes what the script does.
+    OVP_INSTALL_DIR        put the binary there and do not require
+                           elevation; -Uninstall removes only the agent's
+                           files there and leaves the directories
+    OVP_TEST_SERVICE_NAME  with OVP_INSTALL_DIR and -Uninstall: the service
+                           to remove; without it no service is removed
 .EXAMPLE
     $env:OVP_TOKEN = Read-Host -Prompt 'device token'
     & ([scriptblock]::Create((Invoke-WebRequest -UseBasicParsing https://mon.example.com/install.ps1).Content))
@@ -155,9 +163,13 @@ param(
     }
 
     # Assert-Admin throws unless the script runs elevated. OVP_INSTALL_DIR
-    # (meant for tests) lifts the requirement.
+    # (a test hook) lifts the requirement.
     function Assert-Admin {
-        if (-not $env:OVP_INSTALL_DIR -and -not (Test-Admin)) {
+        if ($env:OVP_INSTALL_DIR) {
+            Write-Log "test hook OVP_INSTALL_DIR: using $InstallDir; elevation is not required"
+            return
+        }
+        if (-not (Test-Admin)) {
             throw 'please run this script from an elevated (Administrator) PowerShell'
         }
     }
@@ -355,6 +367,10 @@ param(
             Stop-Service -Name $Name -Force
             $service.WaitForStatus([ServiceProcess.ServiceControllerStatus]::Stopped, [TimeSpan]::FromSeconds(30))
         }
+        # The handle is closed first: while one is open, sc.exe delete only
+        # marks the service for deletion, and an immediate reinstall then
+        # fails with error 1072.
+        $service.Dispose()
         $sc = Join-Path $env:SystemRoot 'System32\sc.exe'
         & $sc delete $Name | Out-Null
         # 1072: already marked for deletion (a handle to it is still open).
@@ -512,10 +528,17 @@ param(
             # "ovp-agent.exe uninstall": the service account may modify the
             # program directory (for the self-upgrade), so it may have
             # replaced that binary, and this script runs elevated. With
-            # OVP_INSTALL_DIR (meant for tests) the service name comes from
+            # OVP_INSTALL_DIR (a test hook) the service name comes from
             # OVP_TEST_SERVICE_NAME and the service step is skipped without it.
             $removeName = $ServiceName
-            if ($env:OVP_INSTALL_DIR) { $removeName = $env:OVP_TEST_SERVICE_NAME }
+            if ($env:OVP_INSTALL_DIR) {
+                $removeName = $env:OVP_TEST_SERVICE_NAME
+                if ($removeName) {
+                    Write-Log "test hook OVP_TEST_SERVICE_NAME: removing the $removeName service instead of $ServiceName"
+                } else {
+                    Write-Log "test hook OVP_INSTALL_DIR: the service is left alone"
+                }
+            }
             if ($removeName) { Remove-AgentService $removeName }
             # Only the agent's own files are removed: the binary, the backup
             # and failed copy of an upgrade, and the temporary files of
