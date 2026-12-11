@@ -35,6 +35,7 @@ watch(
 )
 
 async function submit(): Promise<void> {
+  if (busy.value) return
   tried.value = true
   error.value = ''
   const now = Date.now()

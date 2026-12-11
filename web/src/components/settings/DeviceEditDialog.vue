@@ -46,6 +46,7 @@ watch(
 )
 
 async function submit(): Promise<void> {
+  if (busy.value) return
   tried.value = true
   error.value = ''
   if (hasErrors(validate())) return

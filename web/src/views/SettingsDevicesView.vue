@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 import type { DeviceSummary, EnrollToken, InstallCommands } from '@/api/types'
@@ -45,6 +45,14 @@ function openEdit(d: DeviceSummary): void {
   editing.value = d
   editOpen.value = true
 }
+
+// The token and install commands live in state only while their dialog is open.
+watch(
+  () => secret.open,
+  (open) => {
+    if (!open) Object.assign(secret, { title: '', label: '', value: '', install: null, note: '' })
+  },
+)
 
 function showSecret(title: string, label: string, value: string, install: InstallCommands | null, note: string): void {
   Object.assign(secret, { open: true, title, label, value, install, note })

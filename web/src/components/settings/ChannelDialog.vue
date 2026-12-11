@@ -29,7 +29,15 @@ const errors = computed(() => (tried.value ? validateChannelForm(state.type, sta
 watch(
   () => props.open,
   (open) => {
-    if (!open) return
+    if (!open) {
+      // Drop typed secrets (bot tokens, SMTP passwords, webhook secrets).
+      config.value = emptyChannelForm('feishu')
+      Object.assign(state, { name: '', type: 'feishu', enabled: true, minSeverity: 'info' })
+      tried.value = false
+      busy.value = false
+      error.value = ''
+      return
+    }
     const c = props.channel
     Object.assign(state, { name: c?.name ?? '', type: c?.type ?? 'feishu', enabled: c?.enabled ?? true, minSeverity: c?.min_severity ?? 'info' })
     config.value = c ? configToForm(c.type, c.config) : emptyChannelForm(state.type)

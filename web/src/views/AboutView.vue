@@ -14,10 +14,9 @@ const a = computed(() => store.about)
 
 onMounted(() => store.load().catch(notifyError))
 
-// checkNow is not silent, so the global apiFetch error hook already toasts a
-// failure; swallow the rethrow here (no unhandled rejection, no second toast).
+// checkNow rethrows and the global hook does not toast, so surface it here.
 async function check(): Promise<void> {
-  await store.checkNow().catch(() => undefined)
+  await store.checkNow().catch(notifyError)
 }
 </script>
 

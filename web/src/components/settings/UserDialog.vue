@@ -32,7 +32,14 @@ const errors = computed(() => (tried.value ? validate() : {}))
 watch(
   () => props.open,
   (open) => {
-    if (!open) return
+    if (!open) {
+      // Do not keep an initial or reset password after the dialog closes.
+      Object.assign(form, { username: '', password: '', role: 'viewer', disabled: false })
+      tried.value = false
+      busy.value = false
+      error.value = ''
+      return
+    }
     Object.assign(form, { username: props.user?.username ?? '', password: '', role: props.user?.role ?? 'viewer', disabled: props.user?.disabled ?? false })
     tried.value = false
     error.value = ''
@@ -40,6 +47,7 @@ watch(
 )
 
 async function submit(): Promise<void> {
+  if (busy.value) return
   tried.value = true
   error.value = ''
   if (hasErrors(validate())) return

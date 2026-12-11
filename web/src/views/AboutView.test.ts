@@ -1,6 +1,7 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
-import { apiFetch } from '@/api/client'
+import { ApiError, apiFetch } from '@/api/client'
+import { toasts } from '@/components/toast'
 import type { About } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
 import { mountOptions } from '@/test/mount'
@@ -46,5 +47,14 @@ describe('AboutView', () => {
     await flushPromises()
     expect(api).toHaveBeenLastCalledWith('POST', '/api/v1/system/update-check')
     expect(w.text()).toContain('0.2.1')
+  })
+
+  it('shows an error toast when the update check fails', async () => {
+    const w = await render('admin')
+    toasts.splice(0)
+    api.mockRejectedValueOnce(new ApiError(502, 'update_check_failed', 'upstream'))
+    await w.find('button.about__check').trigger('click')
+    await flushPromises()
+    expect(toasts.some((t) => t.kind === 'error')).toBe(true)
   })
 })

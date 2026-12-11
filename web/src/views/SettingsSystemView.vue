@@ -28,10 +28,8 @@ const columns = computed<Column<Backup>[]>(() => [
   { key: 'download', label: t('common.actions') },
 ])
 
-// checkNow is not silent: the global error hook toasts a failure, so only
-// swallow the rethrow here.
 function checkUpdate(): void {
-  about.checkNow().catch(() => undefined)
+  about.checkNow().catch(notifyError)
 }
 
 async function backup(): Promise<void> {
