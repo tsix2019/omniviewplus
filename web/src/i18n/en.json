@@ -412,6 +412,7 @@
       "token": "Device token",
       "created": "{name} added",
       "installNote": "Run one of these commands on the machine as root or administrator.",
+      "publicUrlHint": "Behind a reverse proxy? Set public_url in the hub configuration so these commands point at the right address.",
       "rotate": "New token",
       "rotateConfirm": "Issue a new token for {name}? The old token stops working at once and the agent disconnects until it is reinstalled or reconfigured with the new token.",
       "rotated": "New token for {name}",

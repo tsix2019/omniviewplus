@@ -412,6 +412,7 @@
       "token": "设备令牌",
       "created": "已添加 {name}",
       "installNote": "在目标机器上以 root 或管理员身份运行其中一条命令。",
+      "publicUrlHint": "如果hub位于反向代理之后，请在hub配置中设置 public_url，使这些命令指向正确的地址。",
       "rotate": "轮换令牌",
       "rotateConfirm": "为 {name} 签发新令牌？旧令牌立即失效，采集端会断开，需要用新令牌重新安装或修改配置。",
       "rotated": "{name} 的新令牌",
