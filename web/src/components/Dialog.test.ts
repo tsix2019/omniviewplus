@@ -8,6 +8,7 @@ import Dialog from './Dialog.vue'
 import OneTimeSecretDialog from './OneTimeSecretDialog.vue'
 
 afterEach(() => {
+  document.querySelectorAll('.toasts').forEach((el) => el.remove())
   document.body.innerHTML = ''
   document.body.style.overflow = ''
   settleConfirm(false)
@@ -324,6 +325,37 @@ describe('Dialog modal behaviour', () => {
     const btn = document.getElementById('toast-x') as HTMLElement
     btn.focus()
     expect(document.activeElement).toBe(btn)
+    w.unmount()
+  })
+
+  it('restores focus after the inert shell is released when the dialog unmounts open', async () => {
+    const { openDialogCount } = await import('./modal')
+    const shown = ref(false)
+    const w = mount(
+      defineComponent({
+        setup: () => () =>
+          h('div', [
+            h('div', { id: 'shell', inert: openDialogCount.value > 0 ? true : undefined }, [h('button', { id: 'opener' }, 'o')]),
+            shown.value ? h(Dialog, { open: true, title: 'A' }, { default: () => h('input') }) : null,
+          ]),
+      }),
+      { ...mountOptions(), attachTo: document.body },
+    )
+    const opener = document.getElementById('opener') as HTMLElement
+    opener.focus()
+    shown.value = true
+    await settle()
+    expect(document.getElementById('shell')!.hasAttribute('inert')).toBe(true)
+    let inertAtFocus: boolean | null = null
+    const real = opener.focus.bind(opener)
+    opener.focus = () => {
+      inertAtFocus = document.getElementById('shell')!.hasAttribute('inert')
+      real()
+    }
+    shown.value = false
+    await settle()
+    expect(inertAtFocus).toBe(false)
+    expect(document.activeElement).toBe(opener)
     w.unmount()
   })
 

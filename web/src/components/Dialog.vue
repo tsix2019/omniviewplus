@@ -145,7 +145,11 @@ watch(
 
 onBeforeUnmount(() => {
   unregister()
-  previous?.focus()
+  // The app shell is still inert until the render that follows this unmount;
+  // focusing inside it now would be ignored.
+  const back = previous
+  previous = null
+  if (back) void nextTick(() => back.focus())
 })
 
 function close(): void {
