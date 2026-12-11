@@ -1,0 +1,81 @@
+package main
+
+import (
+	"context"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/tsix2019/omniviewplus/agent/collector"
+	"github.com/tsix2019/omniviewplus/agent/config"
+	"github.com/tsix2019/omniviewplus/internal/clock"
+	"github.com/tsix2019/omniviewplus/proto/capability"
+	ovpv1 "github.com/tsix2019/omniviewplus/proto/ovp/v1"
+)
+
+// resetDeep restores the process-wide v0.2 collector options after a test,
+// so that no fake clock or ended context leaks into later tests (A4-1).
+func resetDeep(t *testing.T) {
+	t.Helper()
+	t.Cleanup(func() { collector.SetDeepOptions(collector.DeepOptions{}) })
+}
+
+func TestNewExtensionWithoutCollectors(t *testing.T) {
+	resetDeep(t)
+	var sent []*ovpv1.AgentMessage
+	send := func(m *ovpv1.AgentMessage) bool { sent = append(sent, m); return true }
+	clk := clock.NewFake(time.UnixMilli(1790000000000))
+	ctx := context.Background()
+
+	setupDeep(ctx, deepSettings{}, clk) // must accept the zero value
+	ext := newExtension(ctx, deepSettings{ContainerLogs: true}, nil, send, clk, nil)
+
+	if caps := ext.Capabilities(); caps == nil || len(caps) != 0 {
+		t.Fatalf("Capabilities = %#v, want empty non-nil", caps)
+	}
+	// Without a containers collector, log requests are refused, not ignored.
+	req := &ovpv1.HubMessage{Body: &ovpv1.HubMessage_LogRequest{
+		LogRequest: &ovpv1.LogRequest{StreamId: 9, Source: "container", Name: "web"},
+	}}
+	if !ext.HandleHub(req) {
+		t.Fatal("LogRequest must be consumed by the extension")
+	}
+	if len(sent) != 1 || !sent[0].GetLogChunk().GetEof() || sent[0].GetLogChunk().GetStreamId() != 9 {
+		t.Fatalf("sent = %v", sent)
+	}
+}
+
+func TestDeepSettingsFromConfig(t *testing.T) {
+	cfg := &config.Config{DockerHost: "unix:///p.sock", Smartctl: "/s", ContainerLogs: true}
+	if s := deepSettingsFrom(cfg, true); s != (deepSettings{DockerHost: "unix:///p.sock", Smartctl: "/s", ContainerLogs: true, Inline: true}) {
+		t.Errorf("deepSettingsFrom = %+v", s)
+	}
+}
+
+// setupDeep hands the shutdown context and the settings to the collectors.
+func TestSetupDeepPassesContextAndSettings(t *testing.T) {
+	resetDeep(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	clk := clock.NewFake(time.UnixMilli(1790000000000))
+	var got collector.DeepOptions
+	orig := setDeepOptions
+	setDeepOptions = func(o collector.DeepOptions) { got = o }
+	t.Cleanup(func() { setDeepOptions = orig })
+	setupDeep(ctx, deepSettings{Smartctl: "/x/smartctl", Inline: true}, clk)
+	if got.Context != ctx || got.Clock != clk || got.Smartctl != "/x/smartctl" || !got.Inline ||
+		got.DockerHost != config.DefaultDockerHost || got.Runner == nil {
+		t.Errorf("deep options = %+v", got)
+	}
+}
+
+func TestBuildHelloCarriesCapabilities(t *testing.T) {
+	caps := []string{capability.ForSnapshot(capability.KindSmart), capability.LogsContainer}
+	h, err := buildHello(context.Background(), &config.Config{}, nil, caps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(h.GetCapabilities(), caps) {
+		t.Errorf("Hello.Capabilities = %v, want %v", h.GetCapabilities(), caps)
+	}
+}

@@ -114,14 +114,28 @@ func serve(ctx context.Context, cfg *config.Config, clk clock.Clock, exit func(i
 	if unknown := collector.Unknown(cfg.Collectors); len(unknown) > 0 {
 		log.Warn("unknown collectors in configuration", "names", unknown)
 	}
+	// setupDeep must run before the first call to any collector
+	// (runner.Unsupported below); it hands them the shutdown context.
+	ds := deepSettingsFrom(cfg, false)
+	setupDeep(ctx, ds, clk)
+	enabled := collector.Enabled(cfg.Collectors)
 	// The runner is not safe for concurrent use: only the transport loop
 	// calls it, through Options.Collect.
-	runner := collector.NewRunner(collector.Enabled(cfg.Collectors), clk, log)
+	runner := collector.NewRunner(enabled, clk, log)
 	sched := probe.NewScheduler(allow, clk, log)
 	if roots != nil {
 		sched.UseRootCAs(roots) // HTTPS probes trust the hub's private CA too
 	}
-	hello, err := buildHello(ctx, cfg, runner.Unsupported())
+	// The extension sends snapshots and log chunks through client.Send, which
+	// never blocks and reports false while offline or after Run returned.
+	// client is set before anything can call the send function: the
+	// extension only sends from ext.Run and the transport loop, both started
+	// after transport.New.
+	var client *transport.Client
+	ext := newExtension(ctx, ds, enabled, func(m *ovpv1.AgentMessage) bool {
+		return client != nil && client.Send(m)
+	}, clk, log)
+	hello, err := buildHello(ctx, cfg, runner.Unsupported(), ext.Capabilities())
 	if err != nil {
 		return fail(err)
 	}
@@ -140,7 +154,6 @@ func serve(ctx context.Context, cfg *config.Config, clk clock.Clock, exit func(i
 	}
 
 	var (
-		client      *transport.Client
 		samples     sampleBuf
 		bg          tasks
 		welcomed    = make(chan struct{})
@@ -189,12 +202,16 @@ func serve(ctx context.Context, cfg *config.Config, clk clock.Clock, exit func(i
 				}
 			})
 		},
+		OnConnected:    ext.OnConnected,
+		OnDisconnected: ext.OnDisconnected,
+		HandleHub:      ext.HandleHub,
 	})
 	if err != nil {
 		return fail(err)
 	}
 
 	bg.goFunc(func() { sched.Run(ctx) })
+	bg.goFunc(func() { ext.Run(ctx) })
 	bg.goFunc(func() {
 		// After a self-upgrade: confirm the new binary once the hub accepts
 		// it, or roll back and exit after 60 seconds.
@@ -216,7 +233,7 @@ func serve(ctx context.Context, cfg *config.Config, clk clock.Clock, exit func(i
 }
 
 // buildHello describes this agent to the hub.
-func buildHello(ctx context.Context, cfg *config.Config, unsupported []string) (*ovpv1.Hello, error) {
+func buildHello(ctx context.Context, cfg *config.Config, unsupported, capabilities []string) (*ovpv1.Hello, error) {
 	hostname, _ := os.Hostname()
 	platform, kernel := inventory.Platform(ctx)
 	h := &ovpv1.Hello{
@@ -229,6 +246,7 @@ func buildHello(ctx context.Context, cfg *config.Config, unsupported []string) (
 		Platform:           platform,
 		Kernel:             kernel,
 		UnsupportedMetrics: unsupported,
+		Capabilities:       capabilities,
 		NameHint:           cfg.Name,
 	}
 	if err := validate.Hello(h); err != nil {

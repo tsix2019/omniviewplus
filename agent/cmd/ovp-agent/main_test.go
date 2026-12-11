@@ -59,8 +59,13 @@ func TestHelpListsCommands(t *testing.T) {
 }
 
 func TestDiagnosePrintsSamplesAndInventory(t *testing.T) {
+	resetDeep(t)
 	out, _ := capture(t)
-	clk := clock.NewFake(time.Unix(1_800_000_000, 0))
+	// diagnose hands its fake clock to the process-wide v0.2 collectors. The
+	// refreshers remember when they last ran, so the clock starts well in the
+	// past: tests that run later on the real clock see every interval (6 h at
+	// most) as elapsed.
+	clk := clock.NewFake(time.Now().Add(-7 * time.Hour))
 	done := make(chan int, 1)
 	go func() { done <- diagnose(context.Background(), out, &config.Config{Collectors: "all,-nosuch"}, clk) }()
 
@@ -84,6 +89,10 @@ func TestDiagnosePrintsSamplesAndInventory(t *testing.T) {
 		"hardware inventory:",
 		`"cpu"`,
 		"network addresses:",
+		// v0.2: every new collector has a status line, and the capabilities close the output.
+		"collector status:",
+		"\n  sensors ", "\n  gpu ", "\n  smart ", "\n  pools ", "\n  containers ", "\n  services ",
+		"\ncapabilities: ",
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("diagnose output lacks %q:\n%s", want, out)

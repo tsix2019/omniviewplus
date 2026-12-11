@@ -33,6 +33,8 @@ type miniHub struct {
 	hellos  chan *ovpv1.Hello
 	reports chan *ovpv1.Report
 	results chan *ovpv1.UpgradeResult
+	chunks  chan *ovpv1.LogChunk
+	toAgent chan *ovpv1.HubMessage // written to the agent after Welcome
 }
 
 func newMiniHub(t *testing.T, issued string) *miniHub {
@@ -41,6 +43,8 @@ func newMiniHub(t *testing.T, issued string) *miniHub {
 		hellos:  make(chan *ovpv1.Hello, 4),
 		reports: make(chan *ovpv1.Report, 64),
 		results: make(chan *ovpv1.UpgradeResult, 4),
+		chunks:  make(chan *ovpv1.LogChunk, 16),
+		toAgent: make(chan *ovpv1.HubMessage, 4),
 	}
 	h.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{"ovp.v1"}})
@@ -66,10 +70,20 @@ func newMiniHub(t *testing.T, issued string) *miniHub {
 					DeviceId: 42, IssuedToken: issued, HubVersion: "0.1.0",
 				}}})
 				ws.Write(context.Background(), websocket.MessageBinary, welcome)
+				go func() {
+					for m := range h.toAgent {
+						b, _ := proto.Marshal(m)
+						if ws.Write(context.Background(), websocket.MessageBinary, b) != nil {
+							return
+						}
+					}
+				}()
 			case *ovpv1.AgentMessage_Report:
 				h.reports <- b.Report
 			case *ovpv1.AgentMessage_UpgradeResult:
 				h.results <- b.UpgradeResult
+			case *ovpv1.AgentMessage_LogChunk:
+				h.chunks <- b.LogChunk
 			}
 		}
 	}))
@@ -90,6 +104,7 @@ func wait[T any](t *testing.T, ch <-chan T, what string) T {
 }
 
 func TestServeEnrollsReportsAndSavesState(t *testing.T) {
+	resetDeep(t)
 	_, errOut := capture(t)
 	t.Setenv("OVP_INSTALL_TYPE", "") // the default install type is "binary"
 	hub := newMiniHub(t, "ovp_dev_issued")
@@ -138,7 +153,40 @@ func TestServeEnrollsReportsAndSavesState(t *testing.T) {
 	}
 }
 
+// The v0.2 extension is wired into the connection loop: a LogRequest is
+// consumed and answered with a LogChunk (an EOF here: the stream either is
+// refused or names a container that does not exist).
+func TestServeAnswersLogRequests(t *testing.T) {
+	resetDeep(t)
+	_, errOut := capture(t)
+	hub := newMiniHub(t, "ovp_dev_issued")
+	cfg := &config.Config{
+		Hub: hub.srv.URL, EnrollToken: "ovp_enr_test", StateDir: t.TempDir(), Collectors: "all",
+		ProbeAllow: "local", LogLevel: "warn", ContainerLogs: true,
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan int, 1)
+	go func() { done <- serve(ctx, cfg, clock.Real(), func(int) {}) }()
+
+	wait(t, hub.hellos, "Hello")
+	wait(t, hub.reports, "the first Report") // the agent has been welcomed
+	hub.toAgent <- &ovpv1.HubMessage{Body: &ovpv1.HubMessage_LogRequest{
+		LogRequest: &ovpv1.LogRequest{StreamId: 7, Source: "container", Name: "ovp-test-no-such-container", Tail: 10},
+	}}
+	for {
+		c := wait(t, hub.chunks, "a LogChunk for stream 7")
+		if c.GetStreamId() == 7 && c.GetEof() {
+			break
+		}
+	}
+	cancel()
+	if code := wait(t, done, "serve to return"); code != 0 {
+		t.Errorf("exit code %d, stderr:\n%s", code, errOut)
+	}
+}
+
 func TestServePrefersTheSavedToken(t *testing.T) {
+	resetDeep(t)
 	capture(t)
 	hub := newMiniHub(t, "ovp_dev_issued")
 	dir := t.TempDir()
@@ -162,6 +210,7 @@ func TestServePrefersTheSavedToken(t *testing.T) {
 }
 
 func TestServeNeedsATokenSource(t *testing.T) {
+	resetDeep(t)
 	_, errOut := capture(t)
 	cfg := &config.Config{
 		Hub: "https://mon.example.com", StateDir: t.TempDir(),
@@ -178,6 +227,7 @@ func TestServeNeedsATokenSource(t *testing.T) {
 }
 
 func TestServeRejectsBadProbeAllowlist(t *testing.T) {
+	resetDeep(t)
 	_, errOut := capture(t)
 	cfg := &config.Config{
 		Hub: "https://mon.example.com", Token: "ovp_dev_x", StateDir: t.TempDir(),
@@ -216,6 +266,7 @@ func countSaves(t *testing.T) *atomic.Int32 {
 }
 
 func TestServeIgnoresTheStateOfAnotherHub(t *testing.T) {
+	resetDeep(t)
 	capture(t)
 	hub := newMiniHub(t, "ovp_dev_issued")
 	dir := t.TempDir()
@@ -248,6 +299,7 @@ func TestServeIgnoresTheStateOfAnotherHub(t *testing.T) {
 }
 
 func TestServeKeepsTheStateFileWhenTheTokenIsUnchanged(t *testing.T) {
+	resetDeep(t)
 	capture(t)
 	hub := newMiniHub(t, "ovp_dev_saved") // the hub re-issues the token the agent already has
 	dir := t.TempDir()
@@ -271,6 +323,7 @@ func TestServeKeepsTheStateFileWhenTheTokenIsUnchanged(t *testing.T) {
 }
 
 func TestServeConfirmsAPendingUpgrade(t *testing.T) {
+	resetDeep(t)
 	capture(t)
 	// A backup next to the running binary marks an upgrade awaiting
 	// confirmation (selfupdate.Pending); confirming removes it.

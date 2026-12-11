@@ -62,6 +62,10 @@ func diagnose(ctx context.Context, w io.Writer, cfg *config.Config, clk clock.Cl
 	platform, kernel := inventory.Platform(ctx)
 	fmt.Fprintf(w, "platform:   %s, kernel %s\n", platform, kernel)
 
+	// Before any collector runs: the slow v0.2 collectors refresh inline here,
+	// so that one run prints their data.
+	ds := deepSettingsFrom(cfg, true)
+	setupDeep(ctx, ds, clk)
 	cols := collector.Enabled(cfg.Collectors)
 	names := make([]string, len(cols))
 	for i, c := range cols {
@@ -73,6 +77,11 @@ func diagnose(ctx context.Context, w io.Writer, cfg *config.Config, clk clock.Cl
 	}
 	runner := collector.NewRunner(cols, clk, log)
 	fmt.Fprintf(w, "unsupported metrics on this platform: %s\n", orNone(runner.Unsupported()))
+	ext := newExtension(ctx, ds, cols, nil, clk, log)
+	fmt.Fprintln(w, "\ncollector status:")
+	for _, c := range cols {
+		fmt.Fprintf(w, "  %-11s %s\n", c.Name(), collectorStatus(c))
+	}
 
 	// Rates need two readings; take them one second apart.
 	runner.Collect(ctx)
@@ -95,7 +104,39 @@ func diagnose(ctx context.Context, w io.Writer, cfg *config.Config, clk clock.Cl
 	printJSON(w, func() ([]byte, error) { return inventory.Hardware(ctx) })
 	fmt.Fprintln(w, "\nnetwork addresses:")
 	printJSON(w, func() ([]byte, error) { return inventory.NetInfo(ctx, "", nil) })
+
+	for _, c := range cols {
+		s, ok := c.(collector.Snapshotter)
+		if !ok {
+			continue
+		}
+		fmt.Fprintf(w, "\nsnapshot %s:\n", s.SnapshotKind())
+		switch data := s.Snapshot(); {
+		case !s.SnapshotSupported():
+			fmt.Fprintln(w, "  not supported")
+		case len(data) == 0:
+			fmt.Fprintln(w, "  (none yet)")
+		default:
+			printJSON(w, func() ([]byte, error) { return data, nil })
+		}
+	}
+	fmt.Fprintf(w, "\ncapabilities: %s\n", orNone(ext.Capabilities()))
 	return 0
+}
+
+// collectorStatus is "ok", or the unsupported metrics and why.
+func collectorStatus(c collector.Collector) string {
+	unsup := c.Unsupported()
+	if len(unsup) == 0 {
+		return "ok"
+	}
+	why := "not available on this platform"
+	if e, ok := c.(collector.Explainer); ok {
+		if r := e.UnsupportedReason(); r != "" {
+			why = r
+		}
+	}
+	return fmt.Sprintf("unsupported %s: %s", strings.Join(unsup, ", "), why)
 }
 
 func orNone(items []string) string {
