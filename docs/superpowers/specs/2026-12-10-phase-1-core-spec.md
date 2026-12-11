@@ -400,7 +400,7 @@ SHA-256(`machine-id` + 主网卡 MAC) 的十六进制。`machine-id` 来源：Li
 | OpenRC | `/etc/init.d/ovp-agent` | 专用用户 |
 | procd | `/etc/init.d/ovp-agent`（`USE_PROCD=1`，respawn） | root（OpenWrt 惯例） |
 | launchd | `/Library/LaunchDaemons/com.tsix2019.omniviewplus.agent.plist` | root |
-| Windows | 服务名 `OmniViewPlusAgent` | LocalService |
+| Windows | 服务名 `OmniViewPlusAgent` | 虚拟账户 `NT SERVICE\OmniViewPlusAgent`（见 10.1） |
 
 **安装目录与自升级权限**：自升级要在二进制所在目录内改名替换，而加固后的服务账号默认写不了系统目录。因此二进制安装在服务账号自己拥有的目录里：
 
@@ -408,11 +408,11 @@ SHA-256(`machine-id` + 主网卡 MAC) 的十六进制。`machine-id` 来源：Li
 |---|---|---|
 | systemd、OpenRC | `/opt/ovp-agent/ovp-agent` | 目录属主为 `ovp-agent` 用户；`/usr/local/bin/ovp-agent` 是指向它的符号链接；systemd 单元加 `ReadWritePaths=/opt/ovp-agent` |
 | procd、launchd | `/usr/local/bin/ovp-agent`（OpenWrt 为 `/usr/bin/ovp-agent`） | 以 root 运行，无需调整 |
-| Windows | `%ProgramFiles%\OmniViewPlus\agent\ovp-agent.exe` | 安装时授予 LocalService 对该目录的修改权限 |
+| Windows | `%ProgramFiles%\OmniViewPlus\agent\ovp-agent.exe` | 安装时授予服务的虚拟账户对该目录的修改权限，并移除早期版本授予 LocalService 的权限 |
 
 `ovp-agent install` 负责把自身复制到上述位置并设置属主与权限；`install.sh`、`install.ps1` 只负责下载、校验并调用它。服务端二进制同理安装在 `/opt/ovp-hub/`。
 
-安全约束（实现时确定）：程序目录归服务账户所有，意味着服务账户可以改写日后被 root 运行的程序（例如 `sudo ovp-agent uninstall`）。因此：`install.sh` 必须把下载放在 root 所有的临时目录，替换 `/usr/local/bin/ovp-agent` 与 `/opt/ovp-agent/ovp-agent` 只用改名，绝不顺着符号链接写入；以 root 身份运行 `install`/`uninstall` 时若可执行文件或其目录不归 root 所有，程序打印警告并建议改用新下载的副本。是否改为「程序归 root、升级经特权助手」留待维护者决定。
+安全约束（维护者决定见 10.1）：程序目录归服务账户所有，意味着服务账户可以改写日后被 root 运行的程序（例如 `sudo ovp-agent uninstall`）。因此：`install.sh` 必须把下载放在 root 所有的临时目录，替换 `/usr/local/bin/ovp-agent` 与 `/opt/ovp-agent/ovp-agent` 只用改名，绝不顺着符号链接写入；安装脚本从不以 root 或管理员身份运行已安装的二进制，`install.sh --uninstall`、`install.ps1 -Uninstall` 自己通过服务管理器移除服务，`install.sh` 以服务用户身份清空 `/opt/ovp-agent`，root 只删除清空后的目录。以 root 身份运行 `install`、`uninstall`、`update`、`diagnose` 时，若可执行文件或其目录不归 root 所有、或可被所属组或其他用户写入，命令拒绝执行并给出替代做法，除非带 `--force`（此时只打印警告）。Windows 上的规则按位置判断：在管理员提示符下从程序目录运行这些命令会被拒绝，除非带 `--force`。「程序归 root、升级经特权助手」留到第 2 期。
 
 ### 7.8 自升级
 
