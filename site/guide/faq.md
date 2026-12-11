@@ -23,39 +23,41 @@ Point the agent at your CA certificate with `OVP_CA_FILE` (or `--ca-file`). The 
 
 ## A device stays offline after installing the agent. What do I check?
 
-1. On the machine, run `ovp-agent diagnose`. It prints one collection run, the metrics this platform cannot provide and the hardware inventory. It does not contact the hub, so it tells you whether collection works, not whether the connection does.
+1. On the machine, run `ovp-agent diagnose` as the agent's service user: `sudo -u ovp-agent ovp-agent diagnose` with systemd or OpenRC. Run as root, it refuses a binary that another account can modify, unless you add `--force`. It prints one collection run, the metrics this platform cannot provide and the hardware inventory. It does not contact the hub, so it tells you whether collection works, not whether the connection does.
 2. Check the agent's log (`journalctl -u ovp-agent` with systemd). If the hub rejected the token, the agent logs it and tries again only every 5 minutes.
 3. Make sure the machine can reach the hub address given in `OVP_HUB`, and that the hub's certificate is trusted (see the previous question).
 4. If you rotated the device token or deleted the device, install again with a new token, or restart the agent after correcting its configuration.
 
 ## Why does a metric show "Not supported" instead of a number?
 
-The agent tells the hub which metrics its platform cannot provide, and the panel shows those as not supported rather than as zero. Load averages are not available on Windows, and disk busy time is not available on Windows and macOS. `ovp-agent diagnose` lists what your machine cannot provide.
+The agent tells the hub which metrics its platform cannot provide, and the panel shows those as not supported rather than as zero. Load averages are not available on Windows, and disk busy time is not available on Windows and macOS. `ovp-agent diagnose` (run as in the previous question) lists what your machine cannot provide.
 
 ## I forgot my password or lost my authenticator.
 
-Anyone who can run commands on the hub machine can reset it from the command line:
+Anyone who can run commands on the hub machine can reset it from the command line. For a script install, run the commands as the `ovp-hub` service user:
 
 ```sh
-ovp-hub user reset-password <name>   # prints a one-time temporary password
-ovp-hub user disable-totp <name>     # turns off two-step verification for that user
+sudo -u ovp-hub ovp-hub user reset-password <name>   # prints a one-time temporary password
+sudo -u ovp-hub ovp-hub user disable-totp <name>     # turns off two-step verification for that user
 ```
 
-The temporary password is shown once, all sessions of that user end, and a new password must be chosen at the next sign-in. The commands open the data directory directly, so run them with the same settings as the hub (for example `--data-dir`). With Docker, run them inside the container:
+The service user owns `/opt/ovp-hub` so that the hub can update itself, so it could have replaced the binary. Run as root, `ovp-hub update`, `user`, `backup` and `doctor` therefore refuse that binary unless you add `--force`.
+
+`reset-password` shows the temporary password once, ends all sessions of that user, lifts any sign-in lockout of the user name, and requires a new password at the next sign-in. `disable-totp` lifts the lockout as well. Both take effect at once, also in a hub that is running. The commands open the data directory directly, so run them with the same settings as the hub (for example `--data-dir`). With Docker, run them inside the container:
 
 ```sh
 docker exec -it ovp-hub /opt/ovp-hub/ovp-hub user reset-password <name>
 ```
 
-If you can still sign in, you can turn two-step verification off in the panel with your password and a current code or recovery code.
+If you can still sign in, you can turn two-step verification off in the panel with your password and a current code or recovery code. A code you have just used to sign in does not count again: wait for the next one.
 
 ## Why is my sign-in locked?
 
-Five failed sign-ins within 15 minutes lock that user name for 15 minutes, and the same limit applies to each IP address. While a user name is locked, even the correct password is refused until the time is up. A lock sends a security notification to all enabled notification channels (see [Alerts and notifications](/guide/alerts)). An administrator on the hub machine can also clear a forgotten password or two-step verification with the commands in the previous question.
+Five failed sign-ins within 15 minutes lock that user name for 15 minutes, and the same limit applies to each IP address. While a user name is locked, even the correct password is refused until the time is up, unless an administrator lifts the lock: `ovp-hub user reset-password` and `ovp-hub user disable-totp` (see the previous question) lift it at once, also in a running hub, and so does resetting the user's password under **Settings → Users**. The lock of an IP address is not lifted: it lasts its 15 minutes. A lock sends a security notification to all enabled notification channels (see [Alerts and notifications](/guide/alerts)).
 
 ## Why is my verification code rejected?
 
-A two-step verification code can be used only once. After you sign in with a code, the same code is refused until the authenticator shows the next one (up to 30 seconds). Wait for the new code and try again. Recovery codes are one-time as well.
+Each two-step verification code works only once. The code you enter to confirm setting up two-step verification cannot then be used to sign in, and a code older than the last one accepted is refused. A code you have just used to sign in cannot be used again, not even to turn two-step verification off. Wait until the authenticator shows the next code (up to 30 seconds) and try again. Recovery codes are one-time as well.
 
 ## Where do I find the setup code?
 
@@ -63,7 +65,7 @@ The setup wizard asks for a one-time code so that only someone with access to th
 
 ## Which user names cannot be used?
 
-`agent`, `system` and `cli` are reserved names: the audit log uses them for enrolling agents, the hub itself and the `ovp-hub` command line. The setup wizard and **Settings → Users** refuse them. Users that already exist are not affected.
+`agent`, `system` and `cli` are reserved names: the audit log uses them for enrolling agents, the hub itself and the `ovp-hub` command line. The setup wizard and **Settings → Users** refuse them in any letter case (`Agent` or `CLI`, say). Users that already exist are not affected.
 
 ## How long is data kept?
 
@@ -82,7 +84,7 @@ There is no restore command. A backup is a complete SQLite database file, so res
 
 Restore a backup into the same or a newer hub version only: a hub upgrades the database when it starts, but an older hub cannot read a database written by a newer one.
 
-Back up `master.key` as well. It is deliberately not inside the database snapshots. If you restore a database without it, you have to enter notification channel secrets again and users have to set up two-step verification again.
+Back up `master.key` as well. It is deliberately not inside the database snapshots. If you restore a database without it, you have to enter notification channel secrets again and users have to set up two-step verification again. Until then, users with two-step verification cannot sign in at all: an administrator first turns it off for each of them with `ovp-hub user disable-totp <name>`.
 
 ## What happens when the hub's disk is almost full?
 
