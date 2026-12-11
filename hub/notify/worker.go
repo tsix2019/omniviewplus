@@ -17,6 +17,9 @@ type job struct {
 	retry bool
 }
 
+// maxDigestTitleBytes bounds the latest security event title quoted in the security digest.
+const maxDigestTitleBytes = 200
+
 // worker owns one channel's queue and its rate-limit window.
 type worker struct {
 	d     *Dispatcher
@@ -24,10 +27,12 @@ type worker struct {
 	queue chan job
 
 	windowStart time.Time
-	sent        int              // messages actually sent in the current window
-	suppressed  int              // messages folded into the next digest
-	maxSeverity string           // highest severity among the suppressed messages
-	timer       <-chan time.Time // fires at the end of a window that has suppressed messages
+	sent        int              // messages actually sent in the current window, digests included
+	suppressed  int              // alerts folded into the next alert digest
+	maxSeverity string           // highest severity among the folded alerts
+	secFolded   int              // security events folded into the next security digest
+	secLatest   string           // title of the most recent folded security event
+	timer       <-chan time.Time // fires at the end of a window that has folded messages
 }
 
 func (w *worker) run() {
@@ -47,11 +52,11 @@ func (w *worker) run() {
 			now := w.d.clk.Now()
 			if now.Sub(w.windowStart) >= time.Minute {
 				w.roll(now)
+				if w.d.ctx.Err() != nil {
+					return // shutdown started while the digests were sent; drop the job
+				}
 			}
-			// Security events are never merged into the digest: a lockout or
-			// password-reset notice must not hide in "N more alerts". They
-			// still use up the window's budget.
-			if w.sent >= ratePerMinute && j.msg.Event != EventSecurity {
+			if w.sent >= ratePerMinute {
 				w.suppress(j, now)
 				continue
 			}
@@ -61,29 +66,52 @@ func (w *worker) run() {
 	}
 }
 
-// roll opens a new window and, if the previous one overflowed, sends the digest first.
+// roll opens a new window and, if the previous one overflowed, sends the
+// digests first: security events, then alerts. Each digest takes one slot.
 func (w *worker) roll(now time.Time) {
 	w.windowStart, w.sent, w.timer = now, 0, nil
-	if w.suppressed == 0 {
-		return
+	if w.secFolded > 0 {
+		n, latest := w.secFolded, w.secLatest
+		w.secFolded, w.secLatest = 0, ""
+		w.sendDigest(Message{
+			Event: EventSecurity, Severity: "critical", Title: fmt.Sprintf("%d more security events", n),
+			Body: fmt.Sprintf("This channel is limited to %d notifications per minute. %d security events were merged into this summary. Most recent: %s. Open the panel for details.",
+				ratePerMinute, n, truncateBytes(latest, maxDigestTitleBytes)),
+		})
 	}
-	n, sev := w.suppressed, w.maxSeverity
-	w.suppressed, w.maxSeverity = 0, ""
-	w.sent = 1
-	digest := Message{
-		Event: EventFired, Severity: sev, Title: fmt.Sprintf("%d more alerts", n),
-		Body: fmt.Sprintf("This channel is limited to %d notifications per minute. %d notifications were merged into this summary; open the panel for details.", ratePerMinute, n),
-		At:   now,
+	if w.suppressed > 0 {
+		n, sev := w.suppressed, w.maxSeverity
+		w.suppressed, w.maxSeverity = 0, ""
+		w.sendDigest(Message{
+			Event: EventFired, Severity: sev, Title: fmt.Sprintf("%d more alerts", n),
+			Body: fmt.Sprintf("This channel is limited to %d notifications per minute. %d notifications were merged into this summary; open the panel for details.", ratePerMinute, n),
+		})
 	}
-	w.d.finish(nil, w.id, w.deliver(job{msg: digest, retry: true}))
 }
 
-// suppress folds a message into the pending digest. The message counts as
-// delivered: it must not trigger the fallback.
+// sendDigest sends one digest as a new, retryable send that takes one slot.
+// Nothing is sent once shutdown has started.
+func (w *worker) sendDigest(msg Message) {
+	if w.d.ctx.Err() != nil {
+		return
+	}
+	w.sent++
+	msg.At = w.d.clk.Now()
+	w.d.finish(nil, w.id, w.deliver(job{msg: msg, retry: true}))
+}
+
+// suppress folds a message into the pending digest for its kind. The message
+// counts as delivered: it must not trigger the fallback. Security events get
+// their own digest so a lockout notice never hides in "N more alerts".
 func (w *worker) suppress(j job, now time.Time) {
-	w.suppressed++
-	if severityRank(j.msg.Severity) > severityRank(w.maxSeverity) {
-		w.maxSeverity = j.msg.Severity
+	if j.msg.Event == EventSecurity {
+		w.secFolded++
+		w.secLatest = j.msg.Title
+	} else {
+		w.suppressed++
+		if severityRank(j.msg.Severity) > severityRank(w.maxSeverity) {
+			w.maxSeverity = j.msg.Severity
+		}
 	}
 	if w.timer == nil {
 		w.timer = w.d.clk.After(w.windowStart.Add(time.Minute).Sub(now))

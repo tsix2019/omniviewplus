@@ -2,6 +2,7 @@ package notify
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 )
@@ -92,9 +93,10 @@ func TestRateLimitIsPerChannel(t *testing.T) {
 	}
 }
 
-// Security events are never merged into a digest: a lockout notice must not
-// hide inside "N more alerts". They still use up the window's budget.
-func TestRateLimitNeverSuppressesSecurity(t *testing.T) {
+// Over the limit, security events are folded into their own digest: never sent
+// at once (a lockout storm must not get every robot throttled) and never mixed
+// into the alert digest.
+func TestRateLimitFoldsSecurityIntoOwnDigest(t *testing.T) {
 	e := newDispEnv(t)
 	a := e.addChannel("a", true, "info")
 	suppressed := make(chan struct{}, 100)
@@ -106,32 +108,130 @@ func TestRateLimitNeverSuppressesSecurity(t *testing.T) {
 	for i := 0; i < ratePerMinute-1; i++ {
 		recv(t, e.fake.calls)
 	}
-	// The security event is the 20th send and fills the window.
+	// Within the budget a security event is sent and uses a normal slot.
 	e.d.Security("Login locked", "first")
 	if call := recv(t, e.fake.calls); call.Msg.Event != EventSecurity || call.Msg.Body != "first" {
 		t.Fatalf("unexpected call: %+v", call.Msg)
 	}
+
+	// The window is full: everything below is folded.
+	latest := "Admin password reset " + strings.Repeat("x", 1000)
+	e.d.Security("Login locked", "second")
 	e.d.Send([]int64{a}, Message{Event: EventFired, Severity: "warning", Title: "over"})
-	recv(t, suppressed)
+	e.d.Security(latest, "third")
+	for i := 0; i < 3; i++ {
+		recv(t, suppressed)
+	}
 	if d := recv(t, e.clk.afters); d != time.Minute {
 		t.Fatalf("digest timer = %v, want 1m", d)
 	}
-	// Over the limit, a security event is still sent at once.
-	e.d.Security("Admin password reset", "second")
-	if call := recv(t, e.fake.calls); call.Msg.Event != EventSecurity || call.Msg.Body != "second" {
-		t.Fatalf("unexpected call: %+v", call.Msg)
-	}
-	if len(suppressed) != 0 {
-		t.Fatal("security event was folded into the digest")
+	if len(e.fake.calls) != 0 || len(e.clk.afters) != 0 {
+		t.Fatalf("sent over the limit: calls=%d afters=%d (one timer covers both digests)", len(e.fake.calls), len(e.clk.afters))
 	}
 
 	e.clk.Advance(time.Minute)
-	if digest := recv(t, e.fake.calls); digest.Msg.Title != "1 more alerts" || digest.Msg.Severity != "warning" {
-		t.Fatalf("unexpected digest: %+v", digest.Msg)
+	sec := recv(t, e.fake.calls)
+	if sec.Msg.Title != "2 more security events" || sec.Msg.Event != EventSecurity || sec.Msg.Severity != "critical" {
+		t.Fatalf("unexpected security digest: %+v", sec.Msg)
+	}
+	if !sec.Msg.At.Equal(e.clk.Now()) {
+		t.Errorf("security digest At = %v", sec.Msg.At)
+	}
+	if !strings.Contains(sec.Msg.Body, "Admin password reset xxx") || strings.Contains(sec.Msg.Body, latest) || len(sec.Msg.Body) > 600 {
+		t.Fatalf("security digest body does not carry the bounded latest title (%d bytes): %q", len(sec.Msg.Body), sec.Msg.Body)
+	}
+	alerts := recv(t, e.fake.calls)
+	if alerts.Msg.Title != "1 more alerts" || alerts.Msg.Event != EventFired || alerts.Msg.Severity != "warning" {
+		t.Fatalf("unexpected alert digest: %+v", alerts.Msg)
+	}
+	if strings.Contains(alerts.Msg.Body, "Login") || strings.Contains(alerts.Msg.Body, "Admin") {
+		t.Fatalf("security events leaked into the alert digest: %q", alerts.Msg.Body)
+	}
+
+	e.d.Close()
+	if len(e.fake.calls) != 0 || len(e.clk.afters) != 0 {
+		t.Fatalf("unexpected activity: calls=%d afters=%d", len(e.fake.calls), len(e.clk.afters))
+	}
+	if n := e.auditCount("notify.failed"); n != 0 {
+		t.Fatalf("folded messages were treated as failures (%d audit rows)", n)
+	}
+}
+
+// A new message after the window has expired opens the next window itself
+// (the timer never fires here): the digests go out first, then the message.
+func TestRateWindowRolledByMessage(t *testing.T) {
+	e := newDispEnv(t)
+	e.clk.stall = true
+	a := e.addChannel("a", true, "info")
+	suppressed := make(chan struct{}, 100)
+	e.d.afterSuppress = func() { suppressed <- struct{}{} }
+
+	for i := 0; i < ratePerMinute; i++ {
+		e.d.Send([]int64{a}, Message{Event: EventFired, Severity: "warning", Title: "x"})
+	}
+	for i := 0; i < ratePerMinute; i++ {
+		recv(t, e.fake.calls)
+	}
+	e.d.Send([]int64{a}, Message{Event: EventFired, Severity: "critical", Title: "over"})
+	e.d.Security("Login locked", "folded")
+	for i := 0; i < 2; i++ {
+		recv(t, suppressed)
+	}
+	if d := recv(t, e.clk.afters); d != time.Minute {
+		t.Fatalf("digest timer = %v, want 1m", d)
+	}
+
+	e.clk.Advance(time.Minute)
+	e.d.Send([]int64{a}, Message{Event: EventFired, Severity: "warning", Title: "next"})
+	want := []string{"1 more security events", "1 more alerts", "next"}
+	for i, title := range want {
+		if call := recv(t, e.fake.calls); call.Msg.Title != title {
+			t.Fatalf("call %d = %q, want %q", i, call.Msg.Title, title)
+		}
 	}
 	e.d.Close()
 	if len(e.fake.calls) != 0 || len(e.clk.afters) != 0 {
 		t.Fatalf("unexpected activity: calls=%d afters=%d", len(e.fake.calls), len(e.clk.afters))
+	}
+}
+
+// A window opened by a digest has the digest in slot 1: 19 more messages are
+// sent and the 20th is folded.
+func TestRateWindowOpenedByDigestBoundary(t *testing.T) {
+	e := newDispEnv(t)
+	a := e.addChannel("a", true, "info")
+	suppressed := make(chan struct{}, 100)
+	e.d.afterSuppress = func() { suppressed <- struct{}{} }
+
+	for i := 0; i <= ratePerMinute; i++ {
+		e.d.Send([]int64{a}, Message{Event: EventFired, Severity: "warning", Title: "x"})
+	}
+	for i := 0; i < ratePerMinute; i++ {
+		recv(t, e.fake.calls)
+	}
+	recv(t, suppressed)
+	if d := recv(t, e.clk.afters); d != time.Minute {
+		t.Fatalf("digest timer = %v, want 1m", d)
+	}
+	e.clk.Advance(time.Minute)
+	if call := recv(t, e.fake.calls); call.Msg.Title != "1 more alerts" {
+		t.Fatalf("unexpected digest: %+v", call.Msg)
+	}
+
+	for i := 1; i <= ratePerMinute; i++ {
+		e.d.Send([]int64{a}, Message{Event: EventFired, Severity: "warning", Title: fmt.Sprintf("n%d", i)})
+	}
+	for i := 1; i < ratePerMinute; i++ {
+		if call := recv(t, e.fake.calls); call.Msg.Title != fmt.Sprintf("n%d", i) {
+			t.Fatalf("call %d: %+v", i, call.Msg)
+		}
+	}
+	recv(t, suppressed) // n20 is folded
+	if d := recv(t, e.clk.afters); d != time.Minute {
+		t.Fatalf("second digest timer = %v, want 1m", d)
+	}
+	if len(e.fake.calls) != 0 {
+		t.Fatalf("the window opened by a digest allowed %d extra sends", len(e.fake.calls))
 	}
 }
 

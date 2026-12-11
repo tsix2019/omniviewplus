@@ -89,10 +89,18 @@ func (fakeProxy) Send(ctx context.Context, cfg json.RawMessage, msg Message) err
 type signalClock struct {
 	*clock.Fake
 	afters chan time.Duration
+	// stall, when set before the first Send, makes every After channel never
+	// fire, so tests can move Now past a deadline without waking the worker.
+	stall bool
 }
 
 func (c *signalClock) After(d time.Duration) <-chan time.Time {
-	ch := c.Fake.After(d)
+	var ch <-chan time.Time
+	if c.stall {
+		ch = make(chan time.Time)
+	} else {
+		ch = c.Fake.After(d)
+	}
 	c.afters <- d
 	return ch
 }
@@ -511,8 +519,8 @@ func TestAllTargetsFailAuditsAndFallsBackOnce(t *testing.T) {
 	e := newDispEnv(t)
 	a := e.addChannel("a", true, "info")
 	b := e.addChannel("b", true, "info")
-	e.addChannel("c", true, "info")
-	e.addChannel("d", true, "warning")
+	c := e.addChannel("c", true, "info")
+	d := e.addChannel("d", true, "warning")
 	off := e.addChannel("off", false, "info")          // disabled: never a fallback
 	strict := e.addChannel("strict", true, "critical") // filtered by severity: never a fallback
 	e.fake.fail["a"] = -1
@@ -550,6 +558,20 @@ func TestAllTargetsFailAuditsAndFallsBackOnce(t *testing.T) {
 	}
 	if fallback["c"] != 1 || fallback["d"] != 1 {
 		t.Fatalf("fallback calls: %v", fallback)
+	}
+
+	// Settle the delivery before Close so a second fallback would show up:
+	// a sync through a and b means both finishes have run (and enqueued any
+	// fallback); a sync through c and d then means every queued fallback was sent.
+	e.setFail("a", 0)
+	e.setFail("b", 0)
+	for _, ids := range [][]int64{{a, b}, {c, d}} {
+		e.d.Send(ids, Message{Event: EventFired, Severity: "warning", Title: "sync"})
+		for i := 0; i < 2; i++ {
+			if call := recv(t, e.fake.calls); call.Msg.Title != "sync" {
+				t.Fatalf("unexpected call before sync: %+v", call)
+			}
+		}
 	}
 	e.d.Close()
 	if len(e.fake.calls) != 0 || len(e.clk.afters) != 0 {
