@@ -70,17 +70,20 @@ async function changePassword(): Promise<void> {
   pwBusy.value = true
   try {
     await apiFetch<void>('POST', '/api/v1/me/password', { current_password: pw.current, new_password: pw.next })
-    Object.assign(pw, { current: '', next: '', confirm: '' })
-    pwTried.value = false
-    pushToast({ kind: 'success', message: t('account.passwordChanged') })
-    const wasForced = forced.value
-    await auth.reload()
-    if (wasForced) await router.replace({ name: 'overview' })
   } catch (e) {
     pwError.value = errorText(e)
+    return
   } finally {
     pwBusy.value = false
   }
+  // The change worked; a failed reload afterwards is not a password error.
+  Object.assign(pw, { current: '', next: '', confirm: '' })
+  pwTried.value = false
+  pushToast({ kind: 'success', message: t('account.passwordChanged') })
+  const wasForced = forced.value
+  if (auth.user) auth.replaceUser({ ...auth.user, must_change_password: false })
+  await auth.reload().catch(notifyError)
+  if (wasForced) await router.replace({ name: 'overview' })
 }
 
 // Two-step verification
@@ -102,16 +105,20 @@ async function confirmTotp(): Promise<void> {
   if (totp.busy) return
   totp.busy = true
   totp.error = ''
+  let r: Schemas['TotpConfirm']
   try {
-    const r = await apiFetch<Schemas['TotpConfirm']>('POST', '/api/v1/me/totp/confirm', { code: totp.code.trim() })
-    Object.assign(recovery, { open: true, codes: r.recovery_codes })
-    Object.assign(totp, { secret: '', uri: '', code: '' })
-    await auth.reload()
+    r = await apiFetch<Schemas['TotpConfirm']>('POST', '/api/v1/me/totp/confirm', { code: totp.code.trim() })
   } catch (e) {
     totp.error = errorText(e)
+    return
   } finally {
     totp.busy = false
   }
+  // Two-step verification is on now, whether or not the reload below works.
+  Object.assign(recovery, { open: true, codes: r.recovery_codes })
+  Object.assign(totp, { secret: '', uri: '', code: '' })
+  if (auth.user) auth.replaceUser({ ...auth.user, totp_enabled: true })
+  await auth.reload().catch(notifyError)
 }
 // Disabling asks for the current password and a code (or recovery code).
 const disable = reactive({ open: false, password: '', code: '', busy: false, error: '' })
@@ -124,15 +131,18 @@ async function disableTotp(): Promise<void> {
   disable.busy = true
   try {
     await apiFetch<void>('POST', '/api/v1/me/totp/disable', { current_password: disable.password, totp: disable.code.trim() })
-    disable.open = false
-    Object.assign(disable, { password: '', code: '' })
-    await auth.reload()
-    pushToast({ kind: 'success', message: t('account.totpDisabled') })
   } catch (e) {
     disable.error = errorText(e)
+    return
   } finally {
     disable.busy = false
   }
+  // It is off now: say so first, then close; a failed reload is its own toast.
+  pushToast({ kind: 'success', message: t('account.totpDisabled') })
+  disable.open = false
+  Object.assign(disable, { password: '', code: '' })
+  if (auth.user) auth.replaceUser({ ...auth.user, totp_enabled: false })
+  await auth.reload().catch(notifyError)
 }
 watch(
   () => disable.open,

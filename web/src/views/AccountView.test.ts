@@ -1,7 +1,8 @@
 import { flushPromises, mount } from '@vue/test-utils'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { ApiError, apiFetch } from '@/api/client'
+import { dismissToast, toasts } from '@/components/toast'
 import { useAuthStore } from '@/stores/auth'
 import { mountOptions } from '@/test/mount'
 import AccountView from './AccountView.vue'
@@ -12,6 +13,11 @@ const Blank = { render: () => null }
 const SECRET = 'JBSWY3DPEHPK3PXP'
 const URI = `otpauth://totp/OmniViewPlus:u?secret=${SECRET}&issuer=OmniViewPlus`
 const QR = 'svg[aria-label="QR code for setting up two-step verification"]'
+
+beforeEach(() => {
+  for (const t of [...toasts]) dismissToast(t.id)
+})
+const toastTexts = () => toasts.map((t) => `${t.kind}: ${t.message}`)
 
 describe('AccountView', () => {
   it('shows a QR code of the otpauth URI next to the copyable secret', async () => {
@@ -99,3 +105,67 @@ describe('AccountView: turning off two-step verification', () => {
   })
 })
 
+describe('AccountView: a failed user reload after a change that worked', () => {
+  const base = { id: 1, username: 'u', role: 'viewer' as const, locale: '', totp_enabled: false, must_change_password: false, disabled: false, created_at: 1 }
+
+  async function render(user: typeof base, path = '/account') {
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/account', name: 'account', component: AccountView }, { path: '/about', name: 'about', component: Blank }, { path: '/', name: 'overview', component: Blank }] })
+    await router.push(path)
+    const opts = mountOptions()
+    useAuthStore().replaceUser(user)
+    api.mockReset()
+    api.mockImplementation(async (method: string, p: string) => {
+      if (p === '/api/v1/me/tokens') return { items: [], next_cursor: null }
+      if (p === '/api/v1/me' && method === 'GET') throw new ApiError(0, 'network', 'down')
+      if (p === '/api/v1/me/totp/begin') return { secret: SECRET, otpauth_uri: URI }
+      if (p === '/api/v1/me/totp/confirm') return { recovery_codes: ['aaaaa-bbbbb'] }
+      return undefined
+    })
+    const w = mount(AccountView, { global: { ...opts.global, plugins: [...opts.global.plugins, router] } })
+    await flushPromises()
+    return { w, router }
+  }
+  const button = (w: Awaited<ReturnType<typeof render>>['w'], text: string) => w.findAll('button').find((b) => b.text() === text)!
+
+  it('disabling: reports success, closes the dialog, shows Off and toasts the reload error', async () => {
+    const { w } = await render({ ...base, totp_enabled: true })
+    await button(w, 'Turn off').trigger('click')
+    await flushPromises()
+    await w.get('#totp-disable-form input[autocomplete="current-password"]').setValue('hunter2hunter2')
+    await w.get('#totp-disable-form input[autocomplete="one-time-code"]').setValue('123456')
+    await w.get('#totp-disable-form').trigger('submit')
+    await flushPromises()
+    expect(w.find('#totp-disable-form').exists()).toBe(false)
+    expect(useAuthStore().user?.totp_enabled).toBe(false)
+    expect(toastTexts()).toEqual(['success: Two-step verification is off.', 'error: The hub cannot be reached. Check your connection.'])
+  })
+
+  it('confirming: shows the recovery codes and On, not an error under Enable', async () => {
+    const { w } = await render(base)
+    await button(w, 'Turn on').trigger('click')
+    await flushPromises()
+    await w.get('input[autocomplete="one-time-code"]').setValue('123456')
+    await w.get('form.row').trigger('submit')
+    await flushPromises()
+    expect(w.text()).toContain('aaaaa-bbbbb')
+    expect(useAuthStore().user?.totp_enabled).toBe(true)
+    expect(w.findAll('[role="alert"]').filter((a) => a.text().includes('cannot be reached'))).toHaveLength(0)
+    expect(toastTexts()).toContain('error: The hub cannot be reached. Check your connection.')
+  })
+
+  it('changing the password: reports success, not a password error, and leaves the forced page', async () => {
+    const { w, router } = await render({ ...base, must_change_password: true }, '/account?force=1')
+    const inputs = w.findAll('input[type="password"]')
+    await inputs[0]!.setValue('old-password-1')
+    await inputs[1]!.setValue('new-password-123')
+    await inputs[2]!.setValue('new-password-123')
+    await w.get('form:has(input[autocomplete="new-password"])').trigger('submit')
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith('POST', '/api/v1/me/password', { current_password: 'old-password-1', new_password: 'new-password-123' })
+    expect(w.findAll('[role="alert"]')).toHaveLength(0)
+    expect(toastTexts()[0]).toBe('success: Password changed. Your other sessions were signed out.')
+    expect(toastTexts()).toContain('error: The hub cannot be reached. Check your connection.')
+    expect(useAuthStore().user?.must_change_password).toBe(false)
+    expect(router.currentRoute.value.name).toBe('overview')
+  })
+})
