@@ -2,6 +2,7 @@ package traffic
 
 import (
 	"context"
+	"runtime"
 	"testing"
 	"time"
 
@@ -132,7 +133,7 @@ func TestRunWritesOnTick(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatal("Run did not write derived metrics within 5s")
 		}
-		time.Sleep(time.Millisecond)
+		runtime.Gosched() // let the loop goroutine run; no fixed sleep
 	}
 
 	cancel()
