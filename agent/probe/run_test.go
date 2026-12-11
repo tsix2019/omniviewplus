@@ -2,7 +2,9 @@ package probe
 
 import (
 	"context"
+	"crypto/x509"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -191,5 +193,26 @@ func TestRunUsesPackageDefaults(t *testing.T) {
 	srv := testServer(t)
 	if res := Run(context.Background(), httpSpec(srv.URL), mustAllow(t, "local")); !res.OK {
 		t.Errorf("Run: %+v", res)
+	}
+}
+
+// HTTPS probes trust the CA bundle the agent trusts for its hub (OVP_CA_FILE)
+// in addition to the system roots.
+func TestRunHTTPSUsesTheConfiguredRootCAs(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "ok") }))
+	t.Cleanup(srv.Close)
+	local := mustAllow(t, "local")
+	ctx := context.Background()
+
+	if res := testRunner().run(ctx, httpSpec(srv.URL), local); res.OK || !strings.Contains(res.Detail, "certificate") {
+		t.Errorf("without the private CA: %+v, want a certificate error", res)
+	}
+
+	pool := x509.NewCertPool()
+	pool.AddCert(srv.Certificate())
+	s := NewScheduler(local, clock.Real(), slog.New(slog.DiscardHandler))
+	s.UseRootCAs(pool)
+	if res := s.run(ctx, httpSpec(srv.URL), local); !res.OK {
+		t.Errorf("with the private CA: %+v, want success", res)
 	}
 }

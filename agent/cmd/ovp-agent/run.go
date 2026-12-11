@@ -102,10 +102,11 @@ func serve(ctx context.Context, cfg *config.Config, clk clock.Clock, exit func(i
 		return fail(errors.New("no credentials: set OVP_TOKEN, OVP_TOKEN_FILE or OVP_ENROLL_TOKEN"))
 	}
 
-	hubClient, err := hubHTTPClient(cfg.CAFile)
+	roots, err := caPool(cfg.CAFile)
 	if err != nil {
 		return fail(err)
 	}
+	hubClient := hubHTTPClient(roots)
 	allow, err := probe.ParseAllowlist(cfg.ProbeAllow)
 	if err != nil {
 		return fail(err)
@@ -117,6 +118,9 @@ func serve(ctx context.Context, cfg *config.Config, clk clock.Clock, exit func(i
 	// calls it, through Options.Collect.
 	runner := collector.NewRunner(collector.Enabled(cfg.Collectors), clk, log)
 	sched := probe.NewScheduler(allow, clk, log)
+	if roots != nil {
+		sched.UseRootCAs(roots) // HTTPS probes trust the hub's private CA too
+	}
 	hello, err := buildHello(ctx, cfg, runner.Unsupported())
 	if err != nil {
 		return fail(err)
@@ -233,25 +237,34 @@ func buildHello(ctx context.Context, cfg *config.Config, unsupported []string) (
 	return h, nil
 }
 
-// hubHTTPClient returns the client used for the WebSocket handshake and for
-// downloads from the hub. caFile adds a private CA to the system roots.
-func hubHTTPClient(caFile string) (*http.Client, error) {
-	tr := http.DefaultTransport.(*http.Transport).Clone()
-	if caFile != "" {
-		pem, err := os.ReadFile(caFile)
-		if err != nil {
-			return nil, fmt.Errorf("ca_file: %w", err)
-		}
-		pool, err := x509.SystemCertPool()
-		if err != nil || pool == nil {
-			pool = x509.NewCertPool()
-		}
-		if !pool.AppendCertsFromPEM(pem) {
-			return nil, fmt.Errorf("ca_file %s contains no PEM certificate", caFile)
-		}
-		tr.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+// caPool returns the system roots plus the certificates in caFile
+// (OVP_CA_FILE), or nil for the system roots alone when caFile is empty.
+func caPool(caFile string) (*x509.CertPool, error) {
+	if caFile == "" {
+		return nil, nil
 	}
-	return &http.Client{Transport: tr}, nil
+	pem, err := os.ReadFile(caFile)
+	if err != nil {
+		return nil, fmt.Errorf("ca_file: %w", err)
+	}
+	pool, err := x509.SystemCertPool()
+	if err != nil || pool == nil {
+		pool = x509.NewCertPool()
+	}
+	if !pool.AppendCertsFromPEM(pem) {
+		return nil, fmt.Errorf("ca_file %s contains no PEM certificate", caFile)
+	}
+	return pool, nil
+}
+
+// hubHTTPClient returns the client used for the WebSocket handshake and for
+// downloads from the hub. roots, when not nil, replaces the system roots.
+func hubHTTPClient(roots *x509.CertPool) *http.Client {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	if roots != nil {
+		tr.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+	}
+	return &http.Client{Transport: tr}
 }
 
 // sampleBuf converts collector samples to protocol samples, reusing the

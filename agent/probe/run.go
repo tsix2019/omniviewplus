@@ -3,6 +3,8 @@ package probe
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -40,6 +42,7 @@ type runner struct {
 	procs func(ctx context.Context) ([]string, error)
 	clk   clock.Clock
 	goos  string
+	roots *x509.CertPool // HTTPS roots; nil means the system roots
 }
 
 var std = &runner{
@@ -102,6 +105,9 @@ func (r *runner) http(ctx context.Context, spec *ovpv1.ProbeSpec, g *guard) erro
 		Proxy:             nil,
 		DialContext:       g.DialContext,
 		DisableKeepAlives: true,
+	}
+	if r.roots != nil {
+		tr.TLSClientConfig = &tls.Config{RootCAs: r.roots, MinVersion: tls.VersionTLS12}
 	}
 	defer tr.CloseIdleConnections()
 	client := &http.Client{

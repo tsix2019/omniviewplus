@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"encoding/pem"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync/atomic"
@@ -305,4 +307,33 @@ func TestServeConfirmsAPendingUpgrade(t *testing.T) {
 	}
 	cancel()
 	wait(t, done, "serve to return")
+}
+
+func TestCAPoolFromFile(t *testing.T) {
+	if pool, err := caPool(""); pool != nil || err != nil {
+		t.Errorf("caPool(\"\") = %v, %v; want the system roots (nil)", pool, err)
+	}
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer srv.Close()
+	file := filepath.Join(t.TempDir(), "ca.pem")
+	if err := os.WriteFile(file, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pool, err := caPool(file)
+	if err != nil || pool == nil {
+		t.Fatalf("caPool = %v, %v", pool, err)
+	}
+	// The same pool serves the hub client and the probe scheduler.
+	client := hubHTTPClient(pool)
+	resp, err := client.Get(srv.URL)
+	if err != nil {
+		t.Fatalf("hub client does not trust the CA file: %v", err)
+	}
+	resp.Body.Close()
+
+	bad := filepath.Join(t.TempDir(), "bad.pem")
+	os.WriteFile(bad, []byte("not a certificate"), 0o600)
+	if _, err := caPool(bad); err == nil {
+		t.Error("a file without PEM certificates must be an error")
+	}
 }

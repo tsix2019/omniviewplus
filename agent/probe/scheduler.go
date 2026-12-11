@@ -2,6 +2,7 @@ package probe
 
 import (
 	"context"
+	"crypto/x509"
 	"log/slog"
 	"sync"
 	"time"
@@ -63,6 +64,16 @@ func NewScheduler(allow Allowlist, clk clock.Clock, log *slog.Logger) *Scheduler
 		syncC:  make(chan chan int),
 		sem:    make(chan struct{}, MaxConcurrent),
 	}
+}
+
+// UseRootCAs makes HTTPS probes verify certificates against pool instead of
+// the system roots. The agent passes the system roots plus OVP_CA_FILE, so
+// internal services signed by the hub's private CA can be probed. Call it
+// before Run.
+func (s *Scheduler) UseRootCAs(pool *x509.CertPool) {
+	r := *std
+	r.roots = pool
+	s.run = r.run
 }
 
 // SetSpecs replaces the full set of probes. It is safe to call from any

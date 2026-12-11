@@ -56,7 +56,7 @@ func (c *Config) options() []option {
 		{"OVP_STATE_DIR", "state-dir", "directory for the state file", &c.StateDir},
 		{"OVP_COLLECTORS", "collectors", "comma-separated collectors; -name disables one, e.g. all,-diskio", &c.Collectors},
 		{"OVP_PROBE_ALLOW", "probe-allow", "probe targets: local, any, none, or CIDR/hostname list", &c.ProbeAllow},
-		{"OVP_CA_FILE", "ca-file", "CA bundle for a hub with a private certificate", &c.CAFile},
+		{"OVP_CA_FILE", "ca-file", "CA bundle for a hub with a private certificate (HTTPS probes trust it too)", &c.CAFile},
 		{"OVP_PUBLIC_IP_URL", "public-ip-url", "URL returning this host's public IP (off when empty)", &c.PublicIPURL},
 		{"OVP_GITHUB_MIRROR", "github-mirror", "GitHub download mirror prefix", &c.GitHubMirror},
 		{"OVP_LOG_LEVEL", "log-level", "debug, info, warn or error", &c.LogLevel},
