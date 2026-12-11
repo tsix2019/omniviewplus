@@ -314,7 +314,7 @@ func (a *app) serve(ctx context.Context) (err error) {
 	a.background(func(ctx context.Context) {
 		ledger.Run(ctx, traffic.DeriveInterval(a.cfg.ReportInterval))
 	})
-	// traffic:routes - Task 7 registers the traffic routes here.
+	ledger.RegisterRoutes(a.api)
 
 	// wire:update - plan 7 adds the update checker, the /dl/ and installer
 	// routes and a.ing.OnUpgradeResult here.
