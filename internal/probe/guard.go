@@ -18,6 +18,10 @@ type dialFunc func(ctx context.Context, network, addr string) (net.Conn, error)
 
 var errBlocked = errors.New("blocked by agent allowlist")
 
+// errNoAddresses is wrapped by the error for a host name that resolved to
+// no address.
+var errNoAddresses = errors.New("no addresses")
+
 // guard is a dialer that resolves the host itself, checks every resolved
 // address against the allowlist, and connects only to address literals it
 // has checked. Because the name is never handed to the underlying dialer, a
@@ -46,7 +50,7 @@ func (g *guard) DialContext(ctx context.Context, network, addr string) (net.Conn
 			return nil, err
 		}
 		if len(ips) == 0 {
-			return nil, fmt.Errorf("no addresses for %s", host)
+			return nil, fmt.Errorf("%w for %s", errNoAddresses, host)
 		}
 		byName = g.allow.Allowed(g.kind, host)
 	}

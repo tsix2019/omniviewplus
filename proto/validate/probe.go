@@ -1,6 +1,7 @@
 package validate
 
 import (
+	"errors"
 	"math"
 	"net"
 	"net/url"
@@ -203,6 +204,35 @@ func multistepBytes(p *ovpv1.ProbeSpec) int {
 	return n
 }
 
+// StepURL checks the URL of a multistep step as written, before variables
+// are substituted: it must be an absolute http:// or https:// URL without
+// credentials, and its scheme and host (with port) must not contain a
+// {{variable}}. Variables may appear in the path and the query only, so a
+// step can never choose its destination, or a DNS name to look up, from a
+// value it read from a response.
+func StepURL(s string) (*url.URL, error) {
+	authority := s
+	if i := strings.Index(s, "://"); i >= 0 {
+		rest := s[i+3:]
+		end := strings.IndexAny(rest, "/?#")
+		if end < 0 {
+			end = len(rest)
+		}
+		authority = s[:i+3+end]
+	}
+	if strings.Contains(authority, "{{") {
+		return nil, errors.New("invalid url: variables are not allowed in the scheme or host")
+	}
+	u, err := url.Parse(s)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+		return nil, errors.New("invalid url: must be an http:// or https:// URL")
+	}
+	if u.User != nil {
+		return nil, errors.New("invalid url: credentials are not allowed in the url")
+	}
+	return u, nil
+}
+
 func probeStep(n int, st *ovpv1.HttpStep) error {
 	if st == nil {
 		return invalid("probe: step %d is empty", n)
@@ -215,9 +245,8 @@ func probeStep(n int, st *ovpv1.HttpStep) error {
 		return invalid("probe: step %d: unsupported method %q", n, st.Method)
 	}
 	st.Url = CleanString(st.Url, maxProbeTarget)
-	// The URL may start with a variable such as {{base}}; otherwise it must be absolute.
-	if !strings.HasPrefix(st.Url, "{{") && !probeHTTPURL(st.Url) {
-		return invalid("probe: step %d: url must be an http:// or https:// URL", n)
+	if _, err := StepURL(st.Url); err != nil {
+		return invalid("probe: step %d: %v", n, err)
 	}
 	if len(st.Body) > MaxProbeStepBody {
 		return invalid("probe: step %d: body larger than %d bytes", n, MaxProbeStepBody)

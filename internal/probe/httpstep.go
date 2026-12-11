@@ -15,6 +15,7 @@ import (
 
 	"github.com/tsix2019/omniviewplus/proto/meta"
 	ovpv1 "github.com/tsix2019/omniviewplus/proto/ovp/v1"
+	"github.com/tsix2019/omniviewplus/proto/validate"
 )
 
 // maxSteps is the largest number of steps of a multistep probe. The body and
@@ -91,29 +92,92 @@ func stepMethod(st *ovpv1.HttpStep) string {
 	return http.MethodGet
 }
 
-// checkStep applies the local write policy (D7) to one step before anything
-// is sent: without AllowWrite only GET and HEAD without a body may go out.
+func hasVar(s string) bool { return stepVar.MatchString(s) }
+
+// stepUsesVariables reports whether a step reads or writes variables.
+func stepUsesVariables(st *ovpv1.HttpStep) bool {
+	if len(st.GetExtract()) > 0 || hasVar(st.GetUrl()) || hasVar(st.GetBody()) {
+		return true
+	}
+	for _, v := range st.GetHeaders() {
+		if hasVar(v) {
+			return true
+		}
+	}
+	return false
+}
+
+// checkStep applies the step policy before anything is sent. Always: a
+// known method, and a URL without credentials whose scheme and host hold no
+// variable (D10, D13). Without AllowWrite (the local probe_write opt-in,
+// D7 and D11): only GET and HEAD, no body, no extract and no variables, so
+// a probe can neither write to a service nor carry a value read from one
+// service to another.
 func (r *Runner) checkStep(st *ovpv1.HttpStep) error {
 	method := stepMethod(st)
 	if !stepMethods[method] {
 		return fmt.Errorf("unsupported method %s", method)
 	}
+	if _, err := validate.StepURL(st.GetUrl()); err != nil {
+		return err
+	}
 	if r.AllowWrite {
 		return nil
 	}
 	if !readMethods[method] {
-		return fmt.Errorf("blocked by agent: method %s not allowed (probe_write is off)", method)
+		return fmt.Errorf("blocked by %s: method %s not allowed (probe_write is off)", r.blockedBy(), method)
 	}
 	if st.GetBody() != "" {
-		return errors.New("blocked by agent: request body not allowed (probe_write is off)")
+		return fmt.Errorf("blocked by %s: request body not allowed (probe_write is off)", r.blockedBy())
+	}
+	if stepUsesVariables(st) {
+		return fmt.Errorf("blocked by %s: variables not allowed (probe_write is off)", r.blockedBy())
 	}
 	return nil
 }
 
-// requestError strips what a failed request reports about the URL: the
-// URL can hold extracted values and a redirect target, both of which come
-// from a response.
+// stepTarget substitutes the variables of a step URL and checks the result
+// again: the scheme and host must be the ones written in the step and the
+// URL must carry no credentials. With vars == nil the URL is used as
+// written.
+func stepTarget(raw string, vars map[string]string) (string, error) {
+	invalidURL := errors.New("invalid url")
+	tmpl, err := url.Parse(raw)
+	if err != nil || strings.Contains(tmpl.Scheme+tmpl.Host, "{{") {
+		return "", invalidURL
+	}
+	target := raw
+	if vars != nil {
+		if target, err = substitute(raw, vars); err != nil {
+			return "", err
+		}
+	}
+	u, err := url.Parse(target)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" ||
+		u.Scheme != tmpl.Scheme || u.Host != tmpl.Host {
+		return "", invalidURL
+	}
+	if u.User != nil {
+		return "", errors.New("invalid url: credentials are not allowed in the url")
+	}
+	return target, nil
+}
+
+func substituteIf(s string, vars map[string]string) (string, error) {
+	if vars == nil {
+		return s, nil
+	}
+	return substitute(s, vars)
+}
+
+// requestError strips what a failed request reports about its target: the
+// URL can hold extracted values, and a redirect target and the host name of
+// a failed lookup can come from a response.
 func requestError(err error) error {
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) || errors.Is(err, errNoAddresses) {
+		return errors.New("dns lookup failed")
+	}
 	var ue *url.Error
 	if errors.As(err, &ue) {
 		return ue.Err
@@ -121,24 +185,18 @@ func requestError(err error) error {
 	return err
 }
 
-// doStep runs one HTTP step and stores extracted variables in vars. Its
-// errors report the status, the size and the expectation that failed, never
-// response content (D7): probe details travel to the hub and are shown to
-// every viewer.
+// doStep runs one HTTP step and stores extracted variables in vars; with
+// vars == nil nothing is substituted. Multistep callers run checkStep on
+// every step first. Its errors report the status, the size and the
+// expectation that failed, never response content (D7): probe details
+// travel to the hub and are shown to every viewer.
 func (r *Runner) doStep(ctx context.Context, c *http.Client, st *ovpv1.HttpStep, vars map[string]string) error {
-	if err := r.checkStep(st); err != nil {
-		return err
-	}
 	method := stepMethod(st)
-	target, err := substitute(st.GetUrl(), vars)
+	target, err := stepTarget(st.GetUrl(), vars)
 	if err != nil {
 		return err
 	}
-	u, err := url.Parse(target)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
-		return errors.New("invalid url")
-	}
-	body, err := substitute(st.GetBody(), vars)
+	body, err := substituteIf(st.GetBody(), vars)
 	if err != nil {
 		return err
 	}
@@ -152,7 +210,7 @@ func (r *Runner) doStep(ctx context.Context, c *http.Client, st *ovpv1.HttpStep,
 	}
 	req.Header.Set("User-Agent", meta.Name)
 	for k, v := range st.GetHeaders() {
-		sv, err := substitute(v, vars)
+		sv, err := substituteIf(v, vars)
 		if err != nil {
 			return err
 		}
@@ -207,7 +265,7 @@ func (r *Runner) runHTTPJSON(ctx context.Context, spec *ovpv1.ProbeSpec) Result 
 		JsonPath:     spec.GetJsonPath(),
 		JsonExpect:   spec.GetJsonExpect(),
 	}
-	if err := r.doStep(ctx, r.httpClient("http"), step, map[string]string{}); err != nil {
+	if err := r.doStep(ctx, r.httpClient("http"), step, nil); err != nil {
 		return r.fail("http", err)
 	}
 	return Result{OK: true}

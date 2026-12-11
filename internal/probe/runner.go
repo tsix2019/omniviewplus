@@ -46,6 +46,10 @@ type Runner struct {
 	// when its owner opted in locally (probe_write), so that a hub cannot
 	// make agents write to services in their allowlist.
 	AllowWrite bool
+
+	// BlockedBy names the runner in refusals of the write policy:
+	// "blocked by <BlockedBy>: ...". "" means "agent"; the hub sets "hub".
+	BlockedBy string
 }
 
 // execFunc runs one probe kind. Executors register themselves in init().
@@ -86,6 +90,13 @@ func (r *Runner) blockedDetail() string {
 		return errBlocked.Error()
 	}
 	return r.BlockedDetail
+}
+
+func (r *Runner) blockedBy() string {
+	if r.BlockedBy == "" {
+		return "agent"
+	}
+	return r.BlockedBy
 }
 
 func executorKey(spec *ovpv1.ProbeSpec) string {
@@ -150,7 +161,7 @@ func (r *Runner) pin(ctx context.Context, kind, host string) (net.IP, error) {
 		return nil, err
 	}
 	if len(addrs) == 0 {
-		return nil, fmt.Errorf("no addresses for %s", host)
+		return nil, fmt.Errorf("%w for %s", errNoAddresses, host)
 	}
 	byName := allow.Allowed(kind, host)
 	for _, a := range addrs {
