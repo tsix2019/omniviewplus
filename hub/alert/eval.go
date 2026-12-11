@@ -75,7 +75,24 @@ func (e *Engine) evalOnce(ctx context.Context) error {
 			e.evalOffline(ctx, nowMS, dev, offline, sil, inGrace, live)
 		}
 		if probe != nil {
-			e.evalProbes(ctx, nowMS, dev, probe, probesByDev[dev.ID], sil, live)
+			e.evalProbes(ctx, now, dev, probe, probesByDev[dev.ID], silences, live)
+		}
+	}
+	// Probes the hub runs itself have no device (they are bucketed under
+	// DeviceID 0 above), so only global probe rules apply to them: a device
+	// with ID 0 and no group matches nothing else. Of several the strictest
+	// decides, as for devices.
+	if hubProbes := probesByDev[0]; len(hubProbes) > 0 {
+		hub := &store.Device{Name: hubDeviceName}
+		var rule *store.AlertRule
+		eff := effectiveRules(rules, hub)
+		for j := range eff {
+			if eff[j].Kind == "probe" {
+				rule = stricter(rule, &eff[j])
+			}
+		}
+		if rule != nil {
+			e.evalProbes(ctx, now, hub, rule, hubProbes, silences, live)
 		}
 	}
 	e.sweep(ctx, nowMS, live)
@@ -184,9 +201,17 @@ func probeWindow(threshold float64) int {
 	return int(threshold)
 }
 
+// hubDeviceName stands in for the device name in the titles and
+// notifications of alerts of probes that the hub runs itself. The alert row
+// itself has no device (device_id NULL, device_name "").
+const hubDeviceName = "hub"
+
 // evalProbes fires for each enabled probe whose latest N results all failed,
-// N being the rule's threshold, and resolves on the first success.
-func (e *Engine) evalProbes(ctx context.Context, nowMS int64, dev *store.Device, r *store.AlertRule, probes []store.Probe, sil bool, live map[string]bool) {
+// N being the rule's threshold, and resolves on the first success. Silences
+// are judged per probe, so that a probe-scoped silence mutes one probe only;
+// global, group and device silences still cover every probe of the device.
+func (e *Engine) evalProbes(ctx context.Context, now time.Time, dev *store.Device, r *store.AlertRule, probes []store.Probe, silences []store.Silence, live map[string]bool) {
+	nowMS := now.UnixMilli()
 	need := probeWindow(r.Threshold)
 	for i := range probes {
 		p := &probes[i]
@@ -211,13 +236,42 @@ func (e *Engine) evalProbes(ctx context.Context, nowMS int64, dev *store.Device,
 				allFailed = false
 			}
 		}
+		var value *float64 // a copy: the alert outlives this cycle's probe list
+		if p.LastValue != nil {
+			v := *p.LastValue
+			value = &v
+		}
 		e.step(ctx, nowMS, input{
 			key: key, dev: dev, rule: r, kind: "probe", severity: p.Severity,
 			title:  r.Name + ": " + p.Name + " @ " + dev.Name,
-			detail: fmt.Sprintf("%s probe %s failed %d times in a row", p.Kind, p.Target, need),
-			breach: allFailed, recovered: recent[0], silenced: sil,
+			detail: probeDetail(p, need),
+			value:  value,
+			breach: allFailed, recovered: recent[0],
+			silenced: silenced(silences, dev, p.ID, now),
 		})
 	}
+}
+
+// probeDetail describes a failing probe, with its last value where the kind
+// has one: days left for tls and domain, packet loss for icmp. Kinds without
+// a target (push, multistep) name only the kind.
+func probeDetail(p *store.Probe, need int) string {
+	what := p.Kind + " probe"
+	if p.Target != "" {
+		what += " " + p.Target
+	}
+	d := fmt.Sprintf("%s failed %d times in a row", what, need)
+	if p.LastValue == nil {
+		return d
+	}
+	v := strconv.FormatFloat(*p.LastValue, 'f', -1, 64)
+	switch p.Kind {
+	case "tls", "domain":
+		d += " (days left: " + v + ")"
+	case "icmp":
+		d += " (packet loss: " + v + "%)"
+	}
+	return d
 }
 
 // sweep ends every state whose owner (device, probe or effective rule) is gone:

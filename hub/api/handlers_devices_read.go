@@ -200,6 +200,10 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) error {
 			out.Groups = append(out.Groups, d.Group)
 		}
 	}
+	// Probes the hub runs itself and their alerts have no device (key 0);
+	// they belong to no row but count in the totals.
+	out.Summary.FiringAlerts += alerts[0]
+	out.Summary.FailingProbes += probesFailing[0]
 	sort.Strings(out.Groups)
 	WriteJSON(w, http.StatusOK, out)
 	return nil

@@ -387,8 +387,8 @@ func TestAlertWithoutDeviceReads(t *testing.T) {
 	mustExec(t, st, `INSERT INTO alerts(device_id, "key", kind, severity, title, detail, fired_at)
 		VALUES(NULL, 'probe:10', 'probe', 'warning', 'dns', 'nxdomain', ?)`, t0+4)
 	counts, err := st.FiringAlertCounts(ctx)
-	if err != nil || !reflect.DeepEqual(counts, map[int64]int{dev: 1}) {
-		t.Fatalf("FiringAlertCounts = %v, %v; want only device %d", counts, err, dev)
+	if err != nil || !reflect.DeepEqual(counts, map[int64]int{dev: 1, 0: 1}) {
+		t.Fatalf("FiringAlertCounts = %v, %v; want device %d and the hub (0) once each", counts, err, dev)
 	}
 }
 

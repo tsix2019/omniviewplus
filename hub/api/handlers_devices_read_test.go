@@ -366,3 +366,27 @@ func TestMetricsFanOutCaps(t *testing.T) {
 	wantError(t, e.do(t, viewer, "GET", single, nil), 400, "bad_request")
 	wantStatus(t, e.do(t, viewer, "GET", single+"&label=eth0", nil), 200)
 }
+
+// Probes the hub runs itself and their alerts have no device; the summary
+// counts them all the same, while no device row does.
+func TestOverviewCountsHubProbesAndAlerts(t *testing.T) {
+	e := newEnv(t)
+	viewer := e.actor(t, auth.RoleViewer)
+	web := e.addDevice(t, "web-1", "")
+	e.exec(t, `INSERT INTO probes (device_id, runner, name, kind, target, enabled, last_ok, created_at) VALUES
+		(?, 'agent', 'a', 'tcp', 'h:1', 1, 0, 1), (NULL, 'hub', 'b', 'tcp', 'h:2', 1, 0, 1),
+		(NULL, 'hub', 'c', 'tcp', 'h:3', 0, 0, 1), (NULL, 'hub', 'd', 'tcp', 'h:4', 1, 1, 1)`, web)
+	e.exec(t, `INSERT INTO alerts (device_id, key, kind, severity, title, detail, fired_at, resolved_at) VALUES
+		(?, 'probe:1', 'probe', 'warning', 't', 'd', 1, NULL), (NULL, 'probe:2', 'probe', 'warning', 't', 'd', 1, NULL),
+		(NULL, 'probe:3', 'probe', 'warning', 't', 'd', 1, 2)`, web)
+
+	rec := e.do(t, viewer, "GET", "/api/v1/overview", nil)
+	wantStatus(t, rec, 200)
+	got := decode[overviewJSON](t, rec)
+	if got.Summary.FiringAlerts != 2 || got.Summary.FailingProbes != 2 {
+		t.Fatalf("summary = %+v; want 2 firing alerts and 2 failing probes", got.Summary)
+	}
+	if len(got.Devices) != 1 || got.Devices[0].AlertsFiring != 1 || got.Devices[0].ProbesFailing != 1 || got.Devices[0].ProbesTotal != 1 {
+		t.Fatalf("devices = %+v", got.Devices)
+	}
+}

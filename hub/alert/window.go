@@ -2,6 +2,7 @@ package alert
 
 import (
 	"strconv"
+	"sync"
 	"time"
 	_ "time/tzdata" // the hub may run in a container without a zoneinfo database
 
@@ -27,7 +28,7 @@ func SilenceActive(sl *store.Silence, now time.Time) bool {
 	if tz == "" {
 		tz = "UTC"
 	}
-	loc, err := time.LoadLocation(tz)
+	loc, err := loadLocation(tz)
 	if err != nil {
 		return false
 	}
@@ -48,6 +49,25 @@ func SilenceActive(sl *store.Silence, now time.Time) bool {
 		return true
 	}
 	return false
+}
+
+// locations caches the zones loadLocation has loaded, by name. Only names
+// that load are stored, so the cache is bounded by the zone database.
+var locations sync.Map // string -> *time.Location
+
+// loadLocation is time.LoadLocation with a cache: SilenceActive runs for
+// every silence and probe in every evaluation cycle, and loading a zone
+// parses the zone database each time.
+func loadLocation(name string) (*time.Location, error) {
+	if loc, ok := locations.Load(name); ok {
+		return loc.(*time.Location), nil
+	}
+	loc, err := time.LoadLocation(name)
+	if err != nil {
+		return nil, err
+	}
+	locations.Store(name, loc)
+	return loc, nil
 }
 
 // windowDay reports whether a window starts on the given day.

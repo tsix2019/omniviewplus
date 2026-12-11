@@ -52,6 +52,12 @@ export function formToSilenceInput(f: SilenceForm, now: number): SilenceInput {
     starts_at: f.startNow ? 0 : (start ?? 0),
     ends_at: end ?? 0,
     reason: f.reason.trim(),
+    // The form creates one-shot silences only; recurring windows are not editable here yet.
+    recur: '',
+    weekdays: 0,
+    start_minute: 0,
+    duration_min: 0,
+    tz: 'UTC',
   }
 }
 

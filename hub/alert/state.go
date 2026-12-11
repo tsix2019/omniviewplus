@@ -76,7 +76,7 @@ func (e *Engine) step(ctx context.Context, nowMS int64, in input) {
 // fire writes the alert row first; only then does it change memory and notify.
 func (e *Engine) fire(ctx context.Context, nowMS int64, in input) {
 	a := &store.Alert{
-		DeviceID: in.dev.ID, DeviceName: in.dev.Name, Key: in.key, Kind: in.kind, Severity: in.severity,
+		DeviceID: in.dev.ID, DeviceName: alertDeviceName(in.dev), Key: in.key, Kind: in.kind, Severity: in.severity,
 		Title: in.title, Detail: in.detail, Value: in.value, FiredAt: nowMS,
 	}
 	if in.kind != "probe" {
@@ -178,8 +178,26 @@ func (e *Engine) message(event string, a *store.Alert, nowMS int64) notify.Messa
 	case notify.EventRepeat:
 		m.Body = a.Detail + "\nFiring since " + time.UnixMilli(a.FiredAt).UTC().Format("2006-01-02 15:04:05") + " UTC"
 	}
+	if a.DeviceID == 0 {
+		m.Device = hubDeviceName // an alert of a probe the hub runs itself
+	}
 	if e.publicURL != "" {
-		m.URL = strings.TrimRight(e.publicURL, "/") + "/devices/" + strconv.FormatInt(a.DeviceID, 10)
+		base := strings.TrimRight(e.publicURL, "/")
+		if a.DeviceID != 0 {
+			m.URL = base + "/devices/" + strconv.FormatInt(a.DeviceID, 10)
+		} else {
+			m.URL = base + "/probes" // there is no device page to link to
+		}
 	}
 	return m
+}
+
+// alertDeviceName is the device name an alert row carries: empty for an
+// alert of a hub-run probe, as when the row is read back from the database
+// (device_id NULL), so that live events and the REST API agree.
+func alertDeviceName(dev *store.Device) string {
+	if dev.ID == 0 {
+		return ""
+	}
+	return dev.Name
 }

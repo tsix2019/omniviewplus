@@ -1163,7 +1163,9 @@ export interface components {
             online: number;
             offline: number;
             never_connected: number;
+            /** @description Unresolved alerts, including those of probes the hub runs itself. */
             firing_alerts: number;
+            /** @description Enabled probes whose last result failed, hub-run probes included. */
             failing_probes: number;
         };
         Overview: {
@@ -1503,9 +1505,12 @@ export interface components {
              * @description Null for probe alerts.
              */
             rule_id: number | null;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description 0 for an alert of a probe the hub runs itself (it has no device).
+             */
             device_id: number;
-            /** @description Empty if the device no longer exists. */
+            /** @description Empty if the device no longer exists and for an alert of a hub-run probe. */
             device_name: string;
             /** @description Dedup key: rule:<rule_id>:dev:<device_id>:<label>, offline:dev:<device_id> or probe:<probe_id>. */
             key: string;
@@ -1517,7 +1522,7 @@ export interface components {
             detail: string;
             /**
              * Format: double
-             * @description The metric value that triggered the alert; null for offline and probe alerts.
+             * @description The metric value that triggered the alert; for probe alerts the last value of the probe (days left for tls and domain, packet loss in % for icmp), otherwise null.
              */
             value: number | null;
             /** Format: int64 */
@@ -1735,23 +1740,47 @@ export interface components {
             /** Format: int64 */
             id: number;
             /** @enum {string} */
-            scope_type: "global" | "group" | "device";
-            /** @description Empty for global, the group name for group, the device id in decimal for device. */
+            scope_type: "global" | "group" | "device" | "probe";
+            /** @description Empty for global, the group name for group, the device id in decimal for device, the probe id in decimal for probe. */
             scope_value: string;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description One-shot: start of the silence. Recurring: when the rule starts to apply.
+             */
             starts_at: number;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description One-shot: end of the silence. Recurring: when the rule stops applying; 0 means never.
+             */
             ends_at: number;
             reason: string;
             /** @description Username. */
             created_by: string;
             /** Format: int64 */
             created_at: number;
+            /**
+             * @description Empty for a one-shot silence.
+             * @enum {string}
+             */
+            recur: "" | "daily" | "weekly";
+            /** @description weekly: bit mask of the days a window starts on, bit 0 = Monday ... bit 6 = Sunday; otherwise 0. */
+            weekdays: number;
+            /** @description Recurring: minute of the day (in tz) at which the window starts. */
+            start_minute: number;
+            /** @description Recurring: length of the window; it may run past midnight. */
+            duration_min: number;
+            /** @description IANA time zone the window is computed in, e.g. Asia/Shanghai. */
+            tz: string;
+            /** @description Whether the silence is in effect right now. */
+            active: boolean;
         };
         SilenceInput: {
             /** @enum {string} */
-            scope_type: "global" | "group" | "device";
-            /** @default  */
+            scope_type: "global" | "group" | "device" | "probe";
+            /**
+             * @description Empty for global, a group name, a device id or the id of an existing probe.
+             * @default
+             */
             scope_value: string;
             /**
              * Format: int64
@@ -1761,11 +1790,37 @@ export interface components {
             starts_at: number;
             /**
              * Format: int64
-             * @description Must be after starts_at and in the future; at most 366 days after starts_at.
+             * @description One-shot: required, after starts_at, in the future, at most 366 days after starts_at. Recurring: 0 or omitted means no end; otherwise after starts_at and in the future.
+             * @default 0
              */
             ends_at: number;
             /** @default  */
             reason: string;
+            /**
+             * @default
+             * @enum {string}
+             */
+            recur: "" | "daily" | "weekly";
+            /**
+             * @description Required (1-127) for weekly; must be 0 otherwise.
+             * @default 0
+             */
+            weekdays: number;
+            /**
+             * @description Recurring only; must be 0 for a one-shot silence.
+             * @default 0
+             */
+            start_minute: number;
+            /**
+             * @description Required (1-1440) for a recurring silence; must be 0 otherwise.
+             * @default 0
+             */
+            duration_min: number;
+            /**
+             * @description IANA time zone name for a recurring silence ("Local" is refused); a one-shot silence accepts only UTC.
+             * @default UTC
+             */
+            tz: string;
         };
         SilenceList: {
             items: components["schemas"]["Silence"][];
@@ -3417,7 +3472,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Active and scheduled silences, newest first. Not paginated; next_cursor is always null. */
+            /** @description Active and scheduled silences, newest first, including recurring silences without an end. Not paginated; next_cursor is always null. */
             200: {
                 headers: {
                     [name: string]: unknown;

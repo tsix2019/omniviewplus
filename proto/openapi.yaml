@@ -1008,7 +1008,7 @@ paths:
       x-min-role: viewer
       responses:
         '200':
-          description: Active and scheduled silences, newest first. Not paginated; next_cursor is always null.
+          description: Active and scheduled silences, newest first, including recurring silences without an end. Not paginated; next_cursor is always null.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SilenceList' }
@@ -1714,8 +1714,8 @@ components:
         online: { type: integer }
         offline: { type: integer }
         never_connected: { type: integer }
-        firing_alerts: { type: integer }
-        failing_probes: { type: integer }
+        firing_alerts: { type: integer, description: 'Unresolved alerts, including those of probes the hub runs itself.' }
+        failing_probes: { type: integer, description: 'Enabled probes whose last result failed, hub-run probes included.' }
 
     Overview:
       type: object
@@ -2086,14 +2086,14 @@ components:
       properties:
         id: { type: integer, format: int64 }
         rule_id: { type: integer, format: int64, nullable: true, description: Null for probe alerts. }
-        device_id: { type: integer, format: int64 }
-        device_name: { type: string, description: Empty if the device no longer exists. }
+        device_id: { type: integer, format: int64, description: 0 for an alert of a probe the hub runs itself (it has no device). }
+        device_name: { type: string, description: Empty if the device no longer exists and for an alert of a hub-run probe. }
         key: { type: string, description: 'Dedup key: rule:<rule_id>:dev:<device_id>:<label>, offline:dev:<device_id> or probe:<probe_id>.' }
         kind: { type: string, enum: [offline, metric, probe] }
         severity: { type: string, enum: [info, warning, critical] }
         title: { type: string }
         detail: { type: string }
-        value: { type: number, format: double, nullable: true, description: The metric value that triggered the alert; null for offline and probe alerts. }
+        value: { type: number, format: double, nullable: true, description: 'The metric value that triggered the alert; for probe alerts the last value of the probe (days left for tls and domain, packet loss in % for icmp), otherwise null.' }
         fired_at: { type: integer, format: int64 }
         resolved_at: { type: integer, format: int64, nullable: true, description: Null while the alert is firing. }
         last_notified_at: { type: integer, format: int64, description: 0 if no notification has been sent (for example while silenced). }
@@ -2267,26 +2267,38 @@ components:
         tls: { type: string, enum: [starttls, tls, none], default: starttls }
     Silence:
       type: object
-      required: [id, scope_type, scope_value, starts_at, ends_at, reason, created_by, created_at]
+      required: [id, scope_type, scope_value, starts_at, ends_at, reason, created_by, created_at,
+                 recur, weekdays, start_minute, duration_min, tz, active]
       properties:
         id: { type: integer, format: int64 }
-        scope_type: { type: string, enum: [global, group, device] }
-        scope_value: { type: string, description: 'Empty for global, the group name for group, the device id in decimal for device.' }
-        starts_at: { type: integer, format: int64 }
-        ends_at: { type: integer, format: int64 }
+        scope_type: { type: string, enum: [global, group, device, probe] }
+        scope_value: { type: string, description: 'Empty for global, the group name for group, the device id in decimal for device, the probe id in decimal for probe.' }
+        starts_at: { type: integer, format: int64, description: 'One-shot: start of the silence. Recurring: when the rule starts to apply.' }
+        ends_at: { type: integer, format: int64, description: 'One-shot: end of the silence. Recurring: when the rule stops applying; 0 means never.' }
         reason: { type: string }
         created_by: { type: string, description: Username. }
         created_at: { type: integer, format: int64 }
+        recur: { type: string, enum: ['', daily, weekly], description: Empty for a one-shot silence. }
+        weekdays: { type: integer, minimum: 0, maximum: 127, description: 'weekly: bit mask of the days a window starts on, bit 0 = Monday ... bit 6 = Sunday; otherwise 0.' }
+        start_minute: { type: integer, minimum: 0, maximum: 1439, description: 'Recurring: minute of the day (in tz) at which the window starts.' }
+        duration_min: { type: integer, minimum: 0, maximum: 1440, description: 'Recurring: length of the window; it may run past midnight.' }
+        tz: { type: string, description: 'IANA time zone the window is computed in, e.g. Asia/Shanghai.' }
+        active: { type: boolean, description: Whether the silence is in effect right now. }
     SilenceInput:
       type: object
-      required: [scope_type, ends_at]
+      required: [scope_type]
       additionalProperties: false
       properties:
-        scope_type: { type: string, enum: [global, group, device] }
-        scope_value: { type: string, default: '' }
+        scope_type: { type: string, enum: [global, group, device, probe] }
+        scope_value: { type: string, default: '', description: 'Empty for global, a group name, a device id or the id of an existing probe.' }
         starts_at: { type: integer, format: int64, default: 0, description: Unix milliseconds; 0 or omitted means now. }
-        ends_at: { type: integer, format: int64, description: Must be after starts_at and in the future; at most 366 days after starts_at. }
+        ends_at: { type: integer, format: int64, default: 0, description: 'One-shot: required, after starts_at, in the future, at most 366 days after starts_at. Recurring: 0 or omitted means no end; otherwise after starts_at and in the future.' }
         reason: { type: string, default: '', maxLength: 200 }
+        recur: { type: string, enum: ['', daily, weekly], default: '' }
+        weekdays: { type: integer, minimum: 0, maximum: 127, default: 0, description: 'Required (1-127) for weekly; must be 0 otherwise.' }
+        start_minute: { type: integer, minimum: 0, maximum: 1439, default: 0, description: 'Recurring only; must be 0 for a one-shot silence.' }
+        duration_min: { type: integer, minimum: 0, maximum: 1440, default: 0, description: 'Required (1-1440) for a recurring silence; must be 0 otherwise.' }
+        tz: { type: string, default: UTC, description: 'IANA time zone name for a recurring silence ("Local" is refused); a one-shot silence accepts only UTC.' }
     SilenceList:
       type: object
       required: [items, next_cursor]
