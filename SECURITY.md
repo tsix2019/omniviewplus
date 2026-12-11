@@ -41,11 +41,15 @@ Out of scope:
 
 These properties are intentional. A way around any of them is a vulnerability we want to hear about.
 
-- **No remote execution, by design.** OmniViewPlus has no remote terminal, no file manager and no remote command execution, and none will be added. The agent does not execute commands sent by the hub.
+- **No remote execution, by design.** OmniViewPlus has no remote terminal, no file manager and no remote command execution, and none will be added. The agent does not execute commands sent by the hub. (An agent upgrade pushed by the hub is a different path, see "Known limitations" below.)
 - **Agents only connect out.** An agent opens a connection to the hub and does not listen on a port.
 - **Probe allowlist.** Each agent decides locally which targets it may probe; the default is the machine itself and private networks. The check is made on the resolved IP address, and the connection uses that address, to prevent DNS rebinding.
 - **Tokens are stored as hashes.** Device, enrollment and API tokens and session identifiers are stored only as hashes and are shown once.
 - **Secrets are encrypted at rest.** Notification channel secrets and TOTP secrets are encrypted with a master key that is kept outside the database and outside database backups.
-- **Signed updates.** Release files are verified against `SHA256SUMS`, whose Ed25519 signature is verified with a public key built into the binaries.
+- **Verified self-updates.** `ovp-hub update` and `ovp-agent update` verify the Ed25519 signature of `SHA256SUMS` with a public key compiled into the binaries, then check the file against it. A build without an embedded key refuses to install anything downloaded from GitHub. The install scripts and `deploy/install-hub.sh` check `SHA256SUMS` only, not its signature.
 - **Least privilege.** On systemd and OpenRC systems the agent runs as a dedicated unprivileged user, and the hub Docker image runs as a non-root user.
 - **Login protection.** Repeated failed logins lock the account or address for a time, and two-step verification (TOTP) is available.
+
+## Known limitations
+
+- **A compromised hub can push code to its agents.** An agent upgrade pushed from the hub is checked only against the SHA-256 and size that the hub announces, so an attacker who controls the hub can have agents install a binary of their choice. The agent still never executes arbitrary commands from the hub, but the upgrade path is a way to run new code. Closing this by forwarding the signed `SHA256SUMS` to agents is planned for phase 2. Until then, protect the hub as you would any system that manages your machines, and serve it over `https`.

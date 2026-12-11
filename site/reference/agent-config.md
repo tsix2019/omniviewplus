@@ -38,7 +38,7 @@ Use the flag `--config <path>` to load a different file. A file named this way m
 
 Two more switches exist that are not in the table. `--config` is a flag only (see above). `OVP_INSTALL_TYPE` is an environment variable only: `docker`, `package` or unset for a plain binary. The Docker image sets it to `docker`; for `docker` and `package` the agent never replaces its own binary, because the image or the package manager owns it. You normally never set it yourself.
 
-The host paths that the Docker image reads metrics from are set with the separate variables `HOST_PROC`, `HOST_SYS` and `HOST_ETC`. See [Install with Docker](/guide/install-docker#agent).
+The host paths that the Docker image reads metrics from are set with the separate variables `HOST_PROC`, `HOST_SYS`, `HOST_ETC` and `HOST_ROOT`. See [Install with Docker](/guide/install-docker#agent).
 
 ### Tokens
 
@@ -76,11 +76,11 @@ Metrics a platform cannot provide are reported as not supported and shown that w
 
 ## Probe allowlist
 
-Probes are configured on the hub but run on the agent. `OVP_PROBE_ALLOW` is set on the agent's own machine and limits which HTTP and TCP targets it will contact, so that even a compromised hub cannot use an agent to scan arbitrary addresses.
+Probes are configured on the hub but run on the agent. `OVP_PROBE_ALLOW` is set on the agent's own machine and limits which HTTP and TCP targets it will contact, so that the hub cannot use the probe feature to make an agent scan arbitrary addresses.
 
 | Value | Allowed targets |
 |---|---|
-| `local` (default) | The machine itself and private networks: loopback, RFC 1918 and RFC 4193 private ranges, and link-local addresses. The link-local ranges that cloud providers use for instance metadata (such as `169.254.169.254`) are not included |
+| `local` (default) | The machine itself and private networks: loopback, RFC 1918 and RFC 4193 private ranges, and IPv6 link-local (`fe80::/10`). IPv4 link-local `169.254.0.0/16` (which includes the cloud instance metadata address `169.254.169.254`) and AWS `fd00:ec2::/64` are never included |
 | `any` | Any target |
 | `none` | No HTTP or TCP probes. Cannot be combined with other entries |
 | a list | Comma-separated CIDR ranges, IP addresses and host names, for example `10.0.0.0/8,status.example.com`. `local` and `any` may be mixed into the list |

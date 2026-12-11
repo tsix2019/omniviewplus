@@ -42,8 +42,8 @@ ovp:
         details: Several users with three roles (admin, operator, viewer), TOTP two-step verification, API tokens and an audit log.
       - title: One binary, one SQLite file
         details: The hub is a single static binary with the web panel embedded. No MongoDB, InfluxDB or Redis. Scheduled local backups are built in.
-      - title: Signed updates
-        details: The hub checks GitHub Releases once a day and tells you when a new version exists. Downloads are verified against a signed checksum file. The check can be turned off.
+      - title: Verified updates
+        details: The hub checks GitHub Releases once a day and tells you when a new version exists. `ovp-hub update` and `ovp-agent update` verify the signature of the checksum file. The check can be turned off.
       - title: English and Chinese
         details: The panel and this documentation are maintained in English and Simplified Chinese. Light and dark themes, usable on phones, installable as a PWA.
   screenshots:
@@ -61,7 +61,7 @@ ovp:
         caption: Alerts
   platforms:
     title: Supported platforms
-    note: Which platforms were verified on real hardware is recorded in the notes of each release.
+    note: systemd and Docker are exercised by CI and tests. The Windows service, launchd, procd and OpenRC paths are not yet tested on real systems for this release; reports are welcome (see "Tested platforms" in the README).
     items:
       - title: Agent on Linux
         details: amd64, arm64, armv7, 386, riscv64, mipsle and mips. Runs as a service under systemd, OpenRC or procd.
@@ -74,7 +74,7 @@ ovp:
   scope:
     title: What it deliberately does not do
     items:
-      - No remote terminal, file manager or remote command execution. The agent cannot be turned into a remote-control tool.
+      - No remote terminal, file manager or remote command execution. The agent never executes commands from the hub.
       - No application launcher or third-party app widgets. OmniViewPlus is a monitoring tool.
       - The hub is not meant to run on a router. Routers run only the agent.
       - No dependency on an external database.

@@ -23,11 +23,11 @@
 - **用户与权限**：多用户，三种角色（管理员、操作员、只读），TOTP 两步验证，API 令牌，审计日志。
 - **REST 接口**：以 OpenAPI 描述。
 - **运维**：定时本地备份，保留期可配置，磁盘空间保护。
-- **带签名校验的更新**：从 GitHub Releases 检查更新，下载的文件用带签名的校验和文件验证，采集端自升级失败时自动回滚。检查更新可以关闭。
+- **经过校验的更新**：从 GitHub Releases 检查更新。`ovp-hub update` 和 `ovp-agent update` 会校验校验和文件的 Ed25519 签名；采集端自升级失败时自动回滚。检查更新可以关闭。
 
 ### 明确不做的事
 
-- 不提供远程终端、文件管理和远程命令执行，采集端不会变成远控工具。
+- 不提供远程终端、文件管理和远程命令执行，采集端从不执行服务端下发的命令。
 - 不做应用导航门户和第三方应用小组件。
 - 不建议在路由器上运行服务端，路由器只安装采集端。
 - 不依赖外部数据库。
@@ -75,7 +75,9 @@ curl -fsSL https://mon.example.com/install.sh | sh -s -- --hub https://mon.examp
 | 服务端 Docker 镜像 | `ghcr.io/tsix2019/omniviewplus-hub`：linux/amd64、linux/arm64、linux/arm/v7 |
 | 采集端 Docker 镜像 | `ghcr.io/tsix2019/omniviewplus-agent`：linux/amd64、linux/arm64、linux/arm/v7、linux/386、linux/riscv64 |
 
-哪些平台已在真实设备上验证，记录在每个版本的发布说明中。
+### 已测试的平台
+
+systemd 和 Docker 路径由 CI 与自动化测试覆盖。Windows 服务、launchd、procd 和 OpenRC 的安装路径，在本版本中尚未在真实系统上测试过，欢迎在这些平台上试用并反馈（请提交 issue）。
 
 ## 文档
 

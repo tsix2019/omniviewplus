@@ -41,8 +41,8 @@ ovp:
         details: 多用户，三种角色（管理员、操作员、只读），TOTP 两步验证，API 令牌，审计日志。
       - title: 单个二进制，单个 SQLite 文件
         details: 服务端是内嵌网页面板的单个静态二进制，不需要 MongoDB、InfluxDB 或 Redis。内置定时本地备份。
-      - title: 带签名校验的更新
-        details: 服务端每天检查一次 GitHub Releases，有新版本时提示。下载的文件用带签名的校验和文件验证。检查可以关闭。
+      - title: 经过校验的更新
+        details: 服务端每天检查一次 GitHub Releases，有新版本时提示。`ovp-hub update` 和 `ovp-agent update` 会校验校验和文件的签名。检查可以关闭。
       - title: 中英双语
         details: 面板和本文档同时维护简体中文和英文。支持浅色与深色主题，手机浏览器可用，可安装为 PWA。
   screenshots:
@@ -60,7 +60,7 @@ ovp:
         caption: 告警
   platforms:
     title: 支持的平台
-    note: 哪些平台已在真实设备上验证，记录在每个版本的发布说明中。
+    note: systemd 和 Docker 由 CI 与测试覆盖；Windows 服务、launchd、procd 和 OpenRC 路径在本版本中尚未在真实系统上测试，欢迎反馈（见 README 的“已测试的平台”）。
     items:
       - title: Linux 采集端
         details: amd64、arm64、armv7、386、riscv64、mipsle、mips。可作为 systemd、OpenRC 或 procd 服务运行。
@@ -73,7 +73,7 @@ ovp:
   scope:
     title: 明确不做的事
     items:
-      - 不提供远程终端、文件管理和远程命令执行，采集端不会变成远控工具。
+      - 不提供远程终端、文件管理和远程命令执行，采集端从不执行服务端下发的命令。
       - 不做应用导航门户和第三方应用小组件，OmniViewPlus 只做监控。
       - 不建议在路由器上运行服务端，路由器只安装采集端。
       - 不依赖外部数据库。

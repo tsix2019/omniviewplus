@@ -27,6 +27,10 @@ Run it as root. The script:
 - From GitHub, the script checks the release's `SHA256SUMS`. The signature file `SHA256SUMS.sig` is not checked by the script, so a download mirror you pass with `--github-mirror` has to be one you trust. `ovp-agent update` does check the signature. An upgrade pushed from the panel is checked only against the checksum the hub announces.
 - For `https`, the script uses `curl`, GNU `wget` or `uclient-fetch`, which verify certificates. It refuses BusyBox `wget` unless you pass `--insecure-download`, which accepts the risk of an unverified connection.
 
+### Tested platforms
+
+The systemd and Docker paths are exercised by CI and automated tests. The Windows service, launchd, procd and OpenRC install paths have not yet been tested on real systems for this release. Reports are welcome: please open an issue.
+
 ### Script options
 
 | Option | Meaning |
@@ -48,7 +52,7 @@ A token given as `--token` or `--enroll-token` is part of the command line, and 
 To keep the token out of every command line, put it in your own environment and ask sudo to pass it on (sudo 1.8.21 or later):
 
 ```sh
-read -r OVP_TOKEN && export OVP_TOKEN
+read -rs OVP_TOKEN && export OVP_TOKEN; echo
 curl -fsSL https://mon.example.com/install.sh | sudo --preserve-env=OVP_TOKEN sh -s -- --hub https://mon.example.com
 ```
 

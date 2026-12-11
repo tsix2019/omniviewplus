@@ -17,9 +17,9 @@ The check is a single ordinary HTTPS request to GitHub. The only identifying hea
 
 Every release contains `SHA256SUMS` and its Ed25519 signature `SHA256SUMS.sig`. The public key is compiled into `ovp-hub` and `ovp-agent`. A build that has no release key embedded refuses to install anything it downloads from GitHub.
 
-Whenever the hub or an agent downloads from GitHub (`ovp-hub update`, `ovp-agent update`, and the hub fetching an agent binary for a push upgrade), the signature of `SHA256SUMS` is verified with the built-in key and the file's SHA-256 checksum is compared with the list. A file that fails either check is rejected.
+Whenever the hub or an agent downloads from GitHub (`ovp-hub update`, `ovp-agent update`, and the hub fetching an agent binary from GitHub for a push upgrade), the signature of `SHA256SUMS` is verified with the built-in key and the file's SHA-256 checksum is compared with the list. A file that fails either check is rejected.
 
-An agent that is upgraded from the panel does not talk to GitHub. It downloads the binary from your hub and checks it against the SHA-256 and size the hub announced, so it trusts the hub for that step. Give the hub an `https` address (`OVP_PUBLIC_URL`) so the download cannot be tampered with on the way.
+An agent that is upgraded from the panel does not talk to GitHub. It downloads the binary from your hub and checks it against the SHA-256 and size the hub announced, so it trusts the hub for that step. A compromised hub could therefore push a modified agent. This is a known limitation, planned to be closed in phase 2 by forwarding the signed checksums to agents. Give the hub an `https` address (`OVP_PUBLIC_URL`) so the download cannot be tampered with on the way.
 
 ## Upgrading the hub
 

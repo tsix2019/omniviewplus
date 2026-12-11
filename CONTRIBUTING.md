@@ -97,7 +97,7 @@ pnpm --dir site run build    # production build, fails on dead internal links
 
 - The web panel is bilingual. Every user-visible string goes into both `web/src/i18n/en.json` and `web/src/i18n/zh-CN.json`; a test checks that the keys match.
 - The documentation is bilingual. A change to a page under `site/` must update the English page and its counterpart under `site/zh/` in the same pull request.
-- A platform or feature that has not been verified in a real environment is marked as unverified in the documentation.
+- A platform or feature that has not been verified in a real environment is marked as unverified in the documentation (see "Tested platforms" in the README and the install-script page).
 
 ## License
 

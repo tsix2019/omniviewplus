@@ -141,7 +141,7 @@ ovp-hub backup <file>                立即把数据库备份到文件
 ovp-hub doctor                       检查数据目录、主密钥、数据库完整性、磁盘空间和备份
 ```
 
-所有命令都接受 `serve` 的参数，所以 `--data-dir` 和 `--config` 在哪里都能用。`user`、`backup` 和 `doctor` 直接打开数据目录，所以要给它们指定与运行中的服务端相同的数据目录。在 Docker 里已经设好了，直接执行，例如：
+读取配置的命令（`user`、`backup`、`doctor` 和 `update`）都接受 `serve` 的参数，所以 `--data-dir` 和 `--config` 在这些命令里都能用；`version` 会忽略参数。`user`、`backup` 和 `doctor` 直接打开数据目录，所以要给它们指定与运行中的服务端相同的数据目录。在 Docker 里已经设好了，直接执行，例如：
 
 ```sh
 docker exec -it ovp-hub /opt/ovp-hub/ovp-hub user reset-password admin

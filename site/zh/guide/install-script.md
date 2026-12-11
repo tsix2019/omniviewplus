@@ -27,6 +27,10 @@ curl -fsSL https://mon.example.com/install.sh | sh -s -- --hub https://mon.examp
 - 从 GitHub 下载时，脚本用发布版本的 `SHA256SUMS` 校验。脚本不检查签名文件 `SHA256SUMS.sig`，所以通过 `--github-mirror` 指定的镜像必须是你信任的。`ovp-agent update` 会检查签名；从面板推送的升级只按服务端公布的校验和检查。
 - 对 `https` 地址，脚本使用会校验证书的 `curl`、GNU `wget` 或 `uclient-fetch`。除非加上 `--insecure-download`（接受连接未经验证的风险），否则脚本拒绝使用 BusyBox `wget`。
 
+### 已测试的平台
+
+systemd 和 Docker 路径由 CI 与自动化测试覆盖。Windows 服务、launchd、procd 和 OpenRC 的安装路径，在本版本中尚未在真实系统上测试过，欢迎反馈（请提交 issue）。
+
 ### 脚本参数
 
 | 参数 | 含义 |
@@ -48,7 +52,7 @@ curl -fsSL https://mon.example.com/install.sh | sh -s -- --hub https://mon.examp
 要让令牌不出现在任何命令行上，先把它放进自己的环境变量，再让 sudo 带过去（sudo 1.8.21 及以上）：
 
 ```sh
-read -r OVP_TOKEN && export OVP_TOKEN
+read -rs OVP_TOKEN && export OVP_TOKEN; echo
 curl -fsSL https://mon.example.com/install.sh | sudo --preserve-env=OVP_TOKEN sh -s -- --hub https://mon.example.com
 ```
 

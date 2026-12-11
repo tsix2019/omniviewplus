@@ -141,7 +141,7 @@ ovp-hub backup <file>                write a database backup to a file now
 ovp-hub doctor                       check the data directory, master key, database integrity, disk space and backups
 ```
 
-Every command accepts the flags of `serve`, so `--data-dir` and `--config` work everywhere. The `user`, `backup` and `doctor` commands open the data directory directly, so give them the same data directory as the running hub. In Docker that is already set; run, for example:
+The commands that read the configuration (`user`, `backup`, `doctor` and `update`) accept the flags of `serve`, so `--data-dir` and `--config` work there. `version` ignores its arguments. The `user`, `backup` and `doctor` commands open the data directory directly, so give them the same data directory as the running hub. In Docker that is already set; run, for example:
 
 ```sh
 docker exec -it ovp-hub /opt/ovp-hub/ovp-hub user reset-password admin

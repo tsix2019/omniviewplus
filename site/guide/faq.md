@@ -2,7 +2,7 @@
 
 ## Is there a remote terminal, a file manager or a way to run commands on my machines?
 
-No, and there will not be. The agent reports metrics and runs the probes you configured; it does not execute commands sent by the hub. A remote shell in a monitoring agent is exactly what attackers look for, and tools that include one have been abused as remote-access trojans. Leaving the feature out also keeps a compromised hub from becoming a way into every monitored machine.
+No, and there will not be. The agent reports metrics and runs the probes you configured; it does not execute commands sent by the hub. A remote shell in a monitoring agent is exactly what attackers look for, and tools that include one have been abused as remote-access trojans. Leaving the feature out means there is no command channel to abuse. One caveat: an agent upgrade pushed from the hub is checked only against the SHA-256 and size the hub announces, so an attacker who controls the hub could push a modified agent binary. This is a known limitation, planned to be closed in phase 2 by forwarding the signed checksums to agents. Protect your hub accordingly.
 
 ## Which ports do I have to open?
 

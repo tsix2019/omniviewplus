@@ -23,11 +23,11 @@ Documentation: <https://tsix2019.github.io/omniviewplus/> ([中文](https://tsix
 - **Users and access control**: several users, three roles (admin, operator, viewer), TOTP two-step verification, API tokens and an audit log.
 - **REST API** described with OpenAPI.
 - **Operations**: scheduled local backups, configurable retention, disk-space protection.
-- **Signed updates**: update checks against GitHub Releases, downloads verified with a signed checksum file, agent self-upgrade with automatic rollback. The check can be turned off.
+- **Verified updates**: update checks against GitHub Releases. `ovp-hub update` and `ovp-agent update` verify the Ed25519 signature of the checksum file; agent self-upgrade rolls back automatically. The check can be turned off.
 
 ### What it deliberately does not do
 
-- No remote terminal, file manager or remote command execution. The agent cannot be turned into a remote-control tool.
+- No remote terminal, file manager or remote command execution. The agent never executes commands from the hub.
 - No application launcher or third-party app widgets.
 - The hub is not meant to run on a router. Routers run only the agent.
 - No dependency on an external database.
@@ -75,7 +75,9 @@ Default alert rules exist from the start. Add a channel under **Settings → Cha
 | Hub Docker image | `ghcr.io/tsix2019/omniviewplus-hub`: linux/amd64, linux/arm64, linux/arm/v7 |
 | Agent Docker image | `ghcr.io/tsix2019/omniviewplus-agent`: linux/amd64, linux/arm64, linux/arm/v7, linux/386, linux/riscv64 |
 
-Which platforms were verified on real hardware is recorded in the notes of each release.
+### Tested platforms
+
+The systemd and Docker paths are exercised by CI and automated tests. The Windows service, launchd, procd and OpenRC install paths have not yet been tested on real systems for this release. Reports from those platforms are welcome: please open an issue.
 
 ## Documentation
 

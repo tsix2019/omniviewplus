@@ -92,7 +92,7 @@ Tokens can also come from the environment:
 A token on any command line, "sudo OVP_TOKEN=<token> sh ..." included, can be
 seen in the process list while the install runs. To avoid that, put it in
 the environment first and let sudo pass it on (sudo 1.8.21 or later):
-  read -r OVP_TOKEN && export OVP_TOKEN
+  read -rs OVP_TOKEN && export OVP_TOKEN; echo
   curl -fsSL <hub>/install.sh | sudo --preserve-env=OVP_TOKEN sh -s -- --hub <hub>
 In a root shell, export it and run "sh -s -- --hub <hub>" without sudo.
 "export OVP_TOKEN=<token>" also works but leaves the token in the shell history.

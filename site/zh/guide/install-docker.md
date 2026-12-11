@@ -100,6 +100,7 @@ docker run -d --name ovp-agent --restart unless-stopped \
   -v /:/host/root:ro \
   -v ovp-agent-state:/var/lib/ovp-agent \
   -e HOST_PROC=/host/proc -e HOST_SYS=/host/sys -e HOST_ETC=/host/root/etc \
+  -e HOST_ROOT=/host/root \
   -e OVP_HUB=https://mon.example.com \
   -e OVP_ENROLL_TOKEN=<注册令牌> \
   ghcr.io/tsix2019/omniviewplus-agent:latest
@@ -112,7 +113,7 @@ docker run -d --name ovp-agent --restart unless-stopped \
 | `--network host` | 网络指标反映宿主机的网卡，探测也能访问宿主机上的服务 |
 | `--pid host` | 进程探测能看到宿主机的进程 |
 | `/proc`、`/sys`（只读）、`HOST_PROC`、`HOST_SYS` | 宿主机的 CPU、内存、磁盘 IO 和网络计数；两个环境变量告诉采集端它们挂载在哪里 |
-| `/`（只读） | 宿主机各文件系统的磁盘用量 |
+| `/`（只读）、`HOST_ROOT` | 宿主机各文件系统的磁盘用量；`HOST_ROOT` 告诉采集端宿主机根目录挂载在哪里，这样读取的是宿主机而不是容器的文件系统 |
 | `ovp-agent-state` 卷 | 保存服务端签发的设备令牌，容器重建后仍是同一台设备 |
 
 也可以不用注册令牌，改用 `OVP_TOKEN` 传入设备令牌。能在宿主机上执行 `docker inspect` 的人可以读到容器的环境变量，所以请把令牌放在 `.env` 文件或 Compose secret 里，不要留在 shell 历史中。全部配置项见[采集端配置](/zh/reference/agent-config)；`deploy/docker-compose.yml` 中有同样的采集端服务，默认被注释掉。
