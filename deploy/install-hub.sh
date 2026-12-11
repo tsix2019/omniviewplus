@@ -174,10 +174,11 @@ if [ -d "$TMP/x/agents" ]; then
 fi
 mv -fT "$STAGE/ovp-hub" "$PREFIX/ovp-hub"
 if [ -d "$STAGE/agents" ]; then
-  # The bundled agents of the previous release were imported into the data
-  # directory when that release started, so the directory is replaced. The
-  # old one is renamed into the stage first and deleted there, where the
-  # service user cannot swap paths under rm.
+  # The hub imports the bundled agents into its data directory at start, but
+  # only once a pending self-update has settled (been confirmed), so the
+  # previous release's copies were imported long ago and this directory is
+  # replaced. The old one is renamed into the stage first and deleted there,
+  # where the service user cannot swap paths under rm.
   if [ -e "$PREFIX/agents" ] || [ -L "$PREFIX/agents" ]; then
     mv -T "$PREFIX/agents" "$STAGE/old-agents"
   fi

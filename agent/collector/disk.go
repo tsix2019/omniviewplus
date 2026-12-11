@@ -29,6 +29,10 @@ var pseudoFS = map[string]bool{
 	"selinuxfs": true, "fuse.lxcfs": true, "iso9660": true, "udf": true, "none": true,
 }
 
+// FUSE filesystems other than the listed ones (sshfs, rclone, s3fs, ...) count
+// as real storage and are collected. A hung FUSE daemon can block statfs
+// indefinitely, which is why the calls run under a timeout and one at a time
+// per path (see statfsTimeout).
 func realFS(fstype string) bool {
 	return fstype != "" && !pseudoFS[strings.ToLower(fstype)]
 }
