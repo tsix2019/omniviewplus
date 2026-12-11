@@ -3,7 +3,7 @@ import { intInRange, maxLength, required, type FieldError, type FormErrors } fro
 
 export const MASK = '********'
 
-export const CHANNEL_TYPES: readonly ChannelType[] = ['feishu', 'wecom', 'dingtalk', 'bark', 'telegram', 'ntfy', 'webhook', 'email']
+export const CHANNEL_TYPES: readonly ChannelType[] = ['feishu', 'wecom', 'dingtalk', 'bark', 'telegram', 'ntfy', 'webhook', 'email', 'discord', 'slack', 'gotify', 'serverchan', 'pushplus']
 
 interface ConfigMap {
   feishu: Schemas['ChannelConfigFeishu']
@@ -14,6 +14,11 @@ interface ConfigMap {
   ntfy: Schemas['ChannelConfigNtfy']
   webhook: Schemas['ChannelConfigWebhook']
   email: Schemas['ChannelConfigEmail']
+  discord: Schemas['ChannelConfigDiscord']
+  slack: Schemas['ChannelConfigSlack']
+  gotify: Schemas['ChannelConfigGotify']
+  serverchan: Schemas['ChannelConfigServerchan']
+  pushplus: Schemas['ChannelConfigPushplus']
 }
 
 export type FieldKind = 'text' | 'url' | 'secret' | 'number' | 'list' | 'select'
@@ -24,6 +29,9 @@ export interface FieldSpec<C> {
   required: boolean
   options?: readonly string[]
   placeholder?: string
+  // Bounds of a number field; 1-65535 (a port) when omitted.
+  min?: number
+  max?: number
 }
 
 // Field names and required flags follow the ChannelConfig* schemas of plan 5.
@@ -63,6 +71,18 @@ export const CHANNEL_FIELDS: { [T in ChannelType]: ReadonlyArray<FieldSpec<Confi
     { key: 'password', kind: 'secret', required: false },
     { key: 'from', kind: 'text', required: true, placeholder: 'ovp@example.com' },
     { key: 'to', kind: 'list', required: true },
+  ],
+  discord: [{ key: 'webhook', kind: 'url', required: true, placeholder: 'https://discord.com/api/webhooks/…' }],
+  slack: [{ key: 'webhook', kind: 'url', required: true, placeholder: 'https://hooks.slack.com/services/…' }],
+  gotify: [
+    { key: 'server', kind: 'url', required: true, placeholder: 'https://gotify.example.com' },
+    { key: 'token', kind: 'secret', required: true },
+    { key: 'priority', kind: 'number', required: false, min: 0, max: 10 },
+  ],
+  serverchan: [{ key: 'sendkey', kind: 'secret', required: true, placeholder: 'SCT… / sctp…t…' }],
+  pushplus: [
+    { key: 'token', kind: 'secret', required: true },
+    { key: 'topic', kind: 'text', required: false },
   ],
 }
 
@@ -122,7 +142,7 @@ function fieldError(f: FieldSpec<Record<string, unknown>>, value: string): Field
     case 'url':
       return /^https?:\/\/\S+$/.test(v) ? null : { key: 'validation.url' }
     case 'number':
-      return intInRange(v, 1, 65535)
+      return intInRange(v, f.min ?? 1, f.max ?? 65535)
     case 'list':
       return listItems(v).every((s) => /^[^@\s]+@[^@\s]+$/.test(s)) ? null : { key: 'validation.email' }
     default:

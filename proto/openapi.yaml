@@ -2320,7 +2320,7 @@ components:
       properties:
         id: { type: integer, format: int64 }
         name: { type: string }
-        type: { type: string, enum: [feishu, wecom, dingtalk, bark, telegram, ntfy, webhook, email] }
+        type: { type: string, enum: [feishu, wecom, dingtalk, bark, telegram, ntfy, webhook, email, discord, slack, gotify, serverchan, pushplus] }
         config:
           type: object
           additionalProperties: true
@@ -2334,7 +2334,7 @@ components:
       additionalProperties: false
       properties:
         name: { type: string, minLength: 1, maxLength: 64 }
-        type: { type: string, enum: [feishu, wecom, dingtalk, bark, telegram, ntfy, webhook, email], description: 'Required when creating. Optional when updating, where it must equal the current type.' }
+        type: { type: string, enum: [feishu, wecom, dingtalk, bark, telegram, ntfy, webhook, email, discord, slack, gotify, serverchan, pushplus], description: 'Required when creating. Optional when updating, where it must equal the current type.' }
         config:
           type: object
           additionalProperties: true
@@ -2419,6 +2419,39 @@ components:
           type: array
           items: { type: string }
         tls: { type: string, enum: [starttls, tls, none], default: starttls }
+    ChannelConfigDiscord:
+      type: object
+      required: [webhook]
+      additionalProperties: false
+      properties:
+        webhook: { type: string, description: 'Incoming webhook, https://discord.com/api/webhooks/<id>/<token>. The last path segment (the token) is masked, so the URL must end in the token: a trailing "/" and the Slack- or GitHub-compatible forms (.../slack, .../github, also percent-encoded) are rejected.' }
+    ChannelConfigSlack:
+      type: object
+      required: [webhook]
+      additionalProperties: false
+      properties:
+        webhook: { type: string, description: 'Incoming webhook, https://hooks.slack.com/services/<T>/<B>/<secret>. The last path segment (the secret) is masked; a URL ending in "/" is rejected.' }
+    ChannelConfigGotify:
+      type: object
+      required: [server, token]
+      additionalProperties: false
+      properties:
+        server: { type: string, description: 'Gotify server base URL, which may include a path prefix; messages go to <server>/message. Userinfo, query string and last path segment are masked.' }
+        token: { type: string, maxLength: 256, description: 'Application token (1-256 visible ASCII characters), sent in the X-Gotify-Key header. Masked.' }
+        priority: { type: integer, minimum: 0, maximum: 10, description: 'Optional fixed priority. When omitted it follows the severity: critical 8, warning 5, otherwise 2; resolved messages 2.' }
+    ChannelConfigServerchan:
+      type: object
+      required: [sendkey]
+      additionalProperties: false
+      properties:
+        sendkey: { type: string, maxLength: 128, pattern: '^[A-Za-z0-9_-]+$', description: 'ServerChan SendKey: a Turbo key (SCT...) is sent to https://sctapi.ftqq.com; a ServerChan³ (SC3) key (sctp<uid>t...) to https://<uid>.push.ft07.com. Masked.' }
+    ChannelConfigPushplus:
+      type: object
+      required: [token]
+      additionalProperties: false
+      properties:
+        token: { type: string, description: User token. Masked. }
+        topic: { type: string, maxLength: 64, description: 'Optional group code (at most 64 characters); empty sends only to the token owner.' }
     Silence:
       type: object
       required: [id, scope_type, scope_value, starts_at, ends_at, reason, created_by, created_at,

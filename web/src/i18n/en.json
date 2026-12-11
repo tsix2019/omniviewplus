@@ -532,7 +532,12 @@
       "telegram": "Telegram",
       "ntfy": "ntfy",
       "webhook": "Webhook",
-      "email": "Email"
+      "email": "Email",
+      "discord": "Discord",
+      "slack": "Slack",
+      "gotify": "Gotify",
+      "serverchan": "ServerChan",
+      "pushplus": "PushPlus"
     },
     "help": {
       "feishu": "Custom bot of a Feishu group. Add the signing secret if signature verification is on.",
@@ -542,7 +547,12 @@
       "telegram": "Bot token from BotFather and the chat id of the group or channel.",
       "ntfy": "Topic on an ntfy server. Leave the server empty for ntfy.sh.",
       "webhook": "Receives a JSON POST. With a secret, requests carry an HMAC-SHA256 signature header.",
-      "email": "SMTP server used to send alert emails."
+      "email": "SMTP server used to send alert emails.",
+      "discord": "Incoming webhook of a Discord channel. Use the plain URL that ends in the token, not the /slack or /github form.",
+      "slack": "Incoming webhook of a Slack app.",
+      "gotify": "Application token on your Gotify server. Without a priority it follows the severity.",
+      "serverchan": "SendKey of ServerChan Turbo (SCT…) or ServerChan³ (sctp…t…).",
+      "pushplus": "Token of your PushPlus account. Add a topic code to send to a group."
     },
     "field": {
       "webhook": "Webhook address",
@@ -561,7 +571,9 @@
       "username": "Username",
       "password": "Password",
       "from": "Sender",
-      "to": "Recipients"
+      "to": "Recipients",
+      "sendkey": "SendKey",
+      "priority": "Priority"
     }
   },
   "silences": {

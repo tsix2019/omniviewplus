@@ -532,7 +532,12 @@
       "telegram": "Telegram",
       "ntfy": "ntfy",
       "webhook": "Webhook",
-      "email": "邮件"
+      "email": "邮件",
+      "discord": "Discord",
+      "slack": "Slack",
+      "gotify": "Gotify",
+      "serverchan": "Server酱",
+      "pushplus": "PushPlus"
     },
     "help": {
       "feishu": "飞书群的自定义机器人；开启了签名校验时填写签名密钥。",
@@ -542,7 +547,12 @@
       "telegram": "BotFather 给出的机器人令牌，以及群组或频道的 chat id。",
       "ntfy": "ntfy 服务器上的主题；服务器留空使用 ntfy.sh。",
       "webhook": "以 JSON POST 接收告警；设置密钥后请求带 HMAC-SHA256 签名头。",
-      "email": "用于发送告警邮件的 SMTP 服务器。"
+      "email": "用于发送告警邮件的 SMTP 服务器。",
+      "discord": "Discord 频道的 Webhook；填以令牌结尾的原始地址，不要用 /slack 或 /github 形式。",
+      "slack": "Slack 应用的 Incoming Webhook。",
+      "gotify": "Gotify 服务器上的应用令牌；不填优先级时按告警级别决定。",
+      "serverchan": "Server酱 Turbo（SCT…）或 Server酱³（sctp…t…）的 SendKey。",
+      "pushplus": "PushPlus 账号的令牌；填写群组编码可发送到群组。"
     },
     "field": {
       "webhook": "Webhook 地址",
@@ -561,7 +571,9 @@
       "username": "用户名",
       "password": "密码",
       "from": "发件人",
-      "to": "收件人"
+      "to": "收件人",
+      "sendkey": "SendKey",
+      "priority": "优先级"
     }
   },
   "silences": {

@@ -1748,7 +1748,7 @@ export interface components {
             id: number;
             name: string;
             /** @enum {string} */
-            type: "feishu" | "wecom" | "dingtalk" | "bark" | "telegram" | "ntfy" | "webhook" | "email";
+            type: "feishu" | "wecom" | "dingtalk" | "bark" | "telegram" | "ntfy" | "webhook" | "email" | "discord" | "slack" | "gotify" | "serverchan" | "pushplus";
             /** @description The settings of this channel type, see the ChannelConfig* schemas. Secrets are shown as "********". In webhook, url, server and api_base fields the userinfo, the query string, the fragment and the last path segment are each shown as "********", for example ".../bot/v2/hook/********" or ".../robot/********?********". */
             config: {
                 [key: string]: unknown;
@@ -1768,7 +1768,7 @@ export interface components {
              * @description Required when creating. Optional when updating, where it must equal the current type.
              * @enum {string}
              */
-            type?: "feishu" | "wecom" | "dingtalk" | "bark" | "telegram" | "ntfy" | "webhook" | "email";
+            type?: "feishu" | "wecom" | "dingtalk" | "bark" | "telegram" | "ntfy" | "webhook" | "email" | "discord" | "slack" | "gotify" | "serverchan" | "pushplus";
             /** @description See the ChannelConfig* schema of the type. Keys must be spelled exactly as listed there. When updating, a masked value sent back exactly as it was returned keeps the stored value; a URL field that still contains a mask but differs from the returned form is rejected, and so is keeping a masked secret while changing where the channel sends (webhook, url, server, api_base, host, port or username). Masked values are rejected when creating. */
             config: {
                 [key: string]: unknown;
@@ -1850,6 +1850,32 @@ export interface components {
              * @enum {string}
              */
             tls: "starttls" | "tls" | "none";
+        };
+        ChannelConfigDiscord: {
+            /** @description Incoming webhook, https://discord.com/api/webhooks/<id>/<token>. The last path segment (the token) is masked, so the URL must end in the token: a trailing "/" and the Slack- or GitHub-compatible forms (.../slack, .../github, also percent-encoded) are rejected. */
+            webhook: string;
+        };
+        ChannelConfigSlack: {
+            /** @description Incoming webhook, https://hooks.slack.com/services/<T>/<B>/<secret>. The last path segment (the secret) is masked; a URL ending in "/" is rejected. */
+            webhook: string;
+        };
+        ChannelConfigGotify: {
+            /** @description Gotify server base URL, which may include a path prefix; messages go to <server>/message. Userinfo, query string and last path segment are masked. */
+            server: string;
+            /** @description Application token (1-256 visible ASCII characters), sent in the X-Gotify-Key header. Masked. */
+            token: string;
+            /** @description Optional fixed priority. When omitted it follows the severity: critical 8, warning 5, otherwise 2; resolved messages 2. */
+            priority?: number;
+        };
+        ChannelConfigServerchan: {
+            /** @description ServerChan SendKey: a Turbo key (SCT...) is sent to https://sctapi.ftqq.com; a ServerChan³ (SC3) key (sctp<uid>t...) to https://<uid>.push.ft07.com. Masked. */
+            sendkey: string;
+        };
+        ChannelConfigPushplus: {
+            /** @description User token. Masked. */
+            token: string;
+            /** @description Optional group code (at most 64 characters); empty sends only to the token owner. */
+            topic?: string;
         };
         Silence: {
             /** Format: int64 */
