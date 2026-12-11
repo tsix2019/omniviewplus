@@ -381,7 +381,7 @@ func (s *Service) Login(ctx context.Context, username, password, code, ip, userA
 // ErrInvalidCredentials, ErrTOTPRequired, ErrInvalidTOTP.
 func (s *Service) CheckLogin(ctx context.Context, username, password, code, ip string) (*store.User, error) {
 	keys := loginKeys(username, ip)
-	if err := s.lockedErr(keys); err != nil {
+	if err := s.lockedErr(ctx, keys); err != nil {
 		return nil, err
 	}
 	return s.verifyLogin(ctx, keys, username, password, code)
@@ -398,20 +398,60 @@ func loginKeys(username, ip string) []string {
 }
 
 // lockedErr returns a *LockedError when any of keys is locked, otherwise nil.
-func (s *Service) lockedErr(keys []string) error {
+// A user key that an administrator unlocked (ClearLockout, possibly in
+// another process) after it was locked is reset instead.
+func (s *Service) lockedErr(ctx context.Context, keys []string) error {
 	for _, k := range keys {
 		if until, locked := s.Limiter.Locked(k); locked {
+			if s.unlockedSince(ctx, k, until.Add(-LoginLockout)) {
+				s.Limiter.Reset(k)
+				continue
+			}
 			return &LockedError{Until: until}
 		}
 	}
 	return nil
 }
 
+// unlockKeyPrefix starts the settings key that ClearLockout writes for a
+// limiter key: "login_unlock:user:<name>", value the time in Unix ms.
+const unlockKeyPrefix = "login_unlock:"
+
+// ClearLockout lifts the sign-in lockout of username (its "user:" limiter
+// key) here and in the hub that is serving: the limiter lives in the
+// serving process's memory, so the CLI rescue commands, which run in a
+// process of their own, leave the time of the rescue in the settings table.
+// The serving hub consults it only for a locked user key, and lifts a lock
+// that began at or before that time; a later lockout stays.
+func (s *Service) ClearLockout(ctx context.Context, username string) error {
+	key := loginKeys(username, "")[1]
+	s.Limiter.Reset(key)
+	return s.st.SetSetting(ctx, unlockKeyPrefix+key, strconv.FormatInt(s.clk.Now().UnixMilli(), 10))
+}
+
+// unlockedSince reports whether ClearLockout ran for the user key k at or
+// after lockedAt, and then removes the record. Any error counts as no.
+func (s *Service) unlockedSince(ctx context.Context, k string, lockedAt time.Time) bool {
+	if !strings.HasPrefix(k, "user:") {
+		return false
+	}
+	raw, ok, err := s.st.GetSetting(ctx, unlockKeyPrefix+k)
+	if err != nil || !ok {
+		return false
+	}
+	at, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || at < lockedAt.UnixMilli() {
+		return false
+	}
+	_ = s.st.DeleteSetting(context.WithoutCancel(ctx), unlockKeyPrefix+k)
+	return true
+}
+
 // fail records a wrong password or code against every key. It returns a
 // *LockedError with JustLocked when this failure locked a key, a plain
 // *LockedError when a key is locked already (another request locked it while
 // this one was hashing), and reason otherwise.
-func (s *Service) fail(keys []string, reason error) error {
+func (s *Service) fail(ctx context.Context, keys []string, reason error) error {
 	lockedNow := false
 	for _, k := range keys {
 		if s.Limiter.Fail(k) {
@@ -421,7 +461,7 @@ func (s *Service) fail(keys []string, reason error) error {
 	if lockedNow {
 		return &LockedError{Until: s.clk.Now().Add(LoginLockout), JustLocked: true}
 	}
-	if err := s.lockedErr(keys); err != nil {
+	if err := s.lockedErr(ctx, keys); err != nil {
 		return err
 	}
 	return reason
@@ -432,7 +472,7 @@ func (s *Service) fail(keys []string, reason error) error {
 // answer that would reveal something about the password re-checks the lock:
 // once a key is locked, in-flight attempts get *LockedError, never a verdict.
 func (s *Service) verifyLogin(ctx context.Context, keys []string, username, password, code string) (*store.User, error) {
-	fail := func(reason error) error { return s.fail(keys, reason) }
+	fail := func(reason error) error { return s.fail(ctx, keys, reason) }
 
 	var u *store.User
 	err := store.ErrNotFound // over-long names are treated as unknown users
@@ -451,7 +491,7 @@ func (s *Service) verifyLogin(ctx context.Context, keys []string, username, pass
 	}
 	// The password is right. Re-check before saying anything that confirms
 	// it (ErrTOTPRequired, success) and before a recovery code is consumed.
-	if err := s.lockedErr(keys); err != nil {
+	if err := s.lockedErr(ctx, keys); err != nil {
 		return nil, err
 	}
 	if u.TOTPSecretEnc != nil {
@@ -465,7 +505,7 @@ func (s *Service) verifyLogin(ctx context.Context, keys []string, username, pass
 		if !ok {
 			return nil, fail(ErrInvalidTOTP)
 		}
-		if err := s.lockedErr(keys); err != nil {
+		if err := s.lockedErr(ctx, keys); err != nil {
 			return nil, err
 		}
 	}
@@ -558,7 +598,7 @@ func (s *Service) ChangePassword(ctx context.Context, userID int64, current, nex
 		return err
 	}
 	keys := loginKeys(u.Username, ip)
-	if err := s.lockedErr(keys); err != nil {
+	if err := s.lockedErr(ctx, keys); err != nil {
 		return err
 	}
 	return s.changePassword(ctx, u, keys, current, next, keepSessionID)
@@ -570,11 +610,11 @@ func (s *Service) ChangePassword(ctx context.Context, userID int64, current, nex
 // and commits nothing.
 func (s *Service) changePassword(ctx context.Context, u *store.User, keys []string, current, next, keepSessionID string) error {
 	if !VerifyPassword(u.PasswordHash, current) {
-		return s.fail(keys, ErrInvalidCredentials)
+		return s.fail(ctx, keys, ErrInvalidCredentials)
 	}
 	// The password is right. Re-check before a policy error on next could
 	// confirm that to a request that is already locked out.
-	if err := s.lockedErr(keys); err != nil {
+	if err := s.lockedErr(ctx, keys); err != nil {
 		return err
 	}
 	if err := ValidatePassword(next); err != nil {
@@ -591,7 +631,7 @@ func (s *Service) changePassword(ctx context.Context, u *store.User, keys []stri
 // unless a key was locked while the new password was being hashed: then it
 // returns *LockedError and changes nothing.
 func (s *Service) commitPassword(ctx context.Context, userID int64, keys []string, hash, keepSessionID string) error {
-	if err := s.lockedErr(keys); err != nil {
+	if err := s.lockedErr(ctx, keys); err != nil {
 		return err
 	}
 	if err := s.st.SetUserPassword(ctx, userID, hash, false); err != nil {

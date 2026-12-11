@@ -143,7 +143,7 @@ func TestUserDisableTOTP(t *testing.T) {
 	if err := runUser(ctx, []string{"disable-totp", "root"}, e.st, e.clk, &out); err != nil {
 		t.Fatal(err)
 	}
-	if out.String() != "Two-step verification is now off for \"root\".\n" {
+	if out.String() != "Two-step verification is now off for \"root\", and any sign-in lockout was lifted.\n" {
 		t.Fatalf("output = %q", out.String())
 	}
 	u, _ := e.st.UserByID(ctx, e.uid)
@@ -220,4 +220,75 @@ func TestUserCommandLine(t *testing.T) {
 	if _, out, _ := runCmd(t, "help"); !strings.Contains(out, "  user ") {
 		t.Fatalf("help does not list the user command:\n%s", out)
 	}
+}
+
+// lockUser locks the user key of name on svc (the running hub's service)
+// with failures from several addresses, as a brute-force attempt would.
+func lockUser(t *testing.T, e *userCmdEnv, name string) {
+	t.Helper()
+	ctx := context.Background()
+	for i := 0; i < auth.LoginMaxFailures; i++ {
+		e.svc.Login(ctx, name, "wrong-password", "", "10.66.0."+string(rune('1'+i)), "")
+	}
+	if _, err := e.svc.Login(ctx, name, "wrong-password", "", "10.66.1.1", ""); !isLocked(err) {
+		t.Fatalf("%s is not locked: %v", name, err)
+	}
+}
+
+func isLocked(err error) bool {
+	var le *auth.LockedError
+	return errors.As(err, &le)
+}
+
+// The rescue commands also lift the user's sign-in lockout in the running
+// hub, which is another process: they work through the database.
+func TestUserCommandsClearLockout(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("reset-password", func(t *testing.T) {
+		e := newUserCmdEnv(t)
+		lockUser(t, e, "root")
+		var out bytes.Buffer
+		if err := runUser(ctx, []string{"reset-password", "root"}, e.st, e.clk, &out); err != nil {
+			t.Fatal(err)
+		}
+		temp := regexp.MustCompile(`: ([a-z2-7-]{23})\n`).FindStringSubmatch(out.String())
+		if temp == nil {
+			t.Fatalf("output = %q", out.String())
+		}
+		if _, err := e.svc.Login(ctx, "root", temp[1], "", "10.66.2.1", ""); err != nil {
+			t.Fatalf("login after reset-password: %v; want the lockout lifted", err)
+		}
+	})
+
+	t.Run("disable-totp", func(t *testing.T) {
+		e := newUserCmdEnv(t)
+		secretB32, _, err := e.svc.BeginTOTP(ctx, e.uid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		code, _ := auth.TOTPCode(secretB32, e.clk.Now())
+		if _, err := e.svc.ConfirmTOTP(ctx, e.uid, code); err != nil {
+			t.Fatal(err)
+		}
+		lockUser(t, e, "root")
+		if err := runUser(ctx, []string{"disable-totp", "root"}, e.st, e.clk, &bytes.Buffer{}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.svc.Login(ctx, "root", "the-old-password", "", "10.66.2.2", ""); err != nil {
+			t.Fatalf("login after disable-totp: %v; want the lockout lifted", err)
+		}
+	})
+
+	t.Run("an earlier rescue does not lift a later lockout", func(t *testing.T) {
+		e := newUserCmdEnv(t)
+		if err := runUser(ctx, []string{"reset-password", "root"}, e.st, e.clk, &bytes.Buffer{}); err != nil {
+			t.Fatal(err)
+		}
+		e.clk.Advance(time.Minute)
+		lockUser(t, e, "root")
+		if _, err := e.svc.Login(ctx, "root", "anything", "", "10.66.2.3", ""); !isLocked(err) {
+			t.Fatalf("err = %v; want the later lockout to stay", err)
+		}
+	})
 }

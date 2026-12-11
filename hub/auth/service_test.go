@@ -531,7 +531,7 @@ func TestInFlightLoginSeesLockout(t *testing.T) {
 	e := newSvcEnv(t)
 	ctx := context.Background()
 	keys := loginKeys("root", "10.0.0.50")
-	if err := e.svc.lockedErr(keys); err != nil {
+	if err := e.svc.lockedErr(context.Background(), keys); err != nil {
 		t.Fatal(err) // the attempt passes the initial check
 	}
 	lockRootFromElsewhere(t, e) // ... and the key locks while it is hashing
@@ -641,7 +641,7 @@ func TestInFlightChangePasswordSeesLockout(t *testing.T) {
 		t.Fatal(err)
 	}
 	keys := loginKeys(u.Username, "10.0.0.50")
-	if err := e.svc.lockedErr(keys); err != nil {
+	if err := e.svc.lockedErr(context.Background(), keys); err != nil {
 		t.Fatal(err) // the change passes the initial check
 	}
 	lockRootFromElsewhere(t, e) // ... and the user key locks while it is hashing

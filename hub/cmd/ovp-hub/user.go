@@ -78,10 +78,16 @@ func runUser(ctx context.Context, args []string, st *store.Store, clk clock.Cloc
 	}
 	svc := auth.NewService(st, nil, clk) // neither command touches sealed data
 
+	// Both commands rescue a user who cannot sign in, so they also lift the
+	// user's sign-in lockout, in the serving hub too (auth.ClearLockout). It
+	// runs first: if it fails, nothing has changed yet.
 	switch action {
 	case "reset-password":
 		temp, err := tempPassword()
 		if err != nil {
+			return err
+		}
+		if err := svc.ClearLockout(ctx, u.Username); err != nil {
 			return err
 		}
 		if err := svc.SetPassword(ctx, u.ID, temp, true); err != nil {
@@ -91,7 +97,7 @@ func runUser(ctx context.Context, args []string, st *store.Store, clk clock.Cloc
 			return err
 		}
 		fmt.Fprintf(out, "Temporary password for %q: %s\n", u.Username, temp)
-		fmt.Fprintln(out, "It is shown only once. All sessions of this user were ended, and a new password must be chosen at the next sign-in.")
+		fmt.Fprintln(out, "It is shown only once. All sessions of this user were ended, any sign-in lockout was lifted, and a new password must be chosen at the next sign-in.")
 		if u.Disabled {
 			fmt.Fprintln(out, "Note: this account is disabled; an administrator has to enable it before it can sign in.")
 		}
@@ -100,13 +106,16 @@ func runUser(ctx context.Context, args []string, st *store.Store, clk clock.Cloc
 			fmt.Fprintf(out, "Two-step verification was not enabled for %q; nothing changed.\n", u.Username)
 			return nil
 		}
+		if err := svc.ClearLockout(ctx, u.Username); err != nil {
+			return err
+		}
 		if err := svc.DisableTOTP(ctx, u.ID); err != nil {
 			return err
 		}
 		if err := cliAudit(ctx, st, clk, "user.disable_totp", u); err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "Two-step verification is now off for %q.\n", u.Username)
+		fmt.Fprintf(out, "Two-step verification is now off for %q, and any sign-in lockout was lifted.\n", u.Username)
 	}
 	return nil
 }
