@@ -10,6 +10,29 @@ import { useAuthStore } from './stores/auth'
 import { hardNavigate } from './utils/navigation'
 
 vi.mock('@/utils/navigation', () => ({ hardNavigate: vi.fn() }))
+// These tests check the guards and the error routing, not the pages. The
+// real views are lazy imports that the first navigation of a test resolves,
+// and BoardView pulls in ECharts: on a loaded machine the first guard test
+// spent more than the 5 s test timeout importing them. Every route gets an
+// empty page instead.
+const page = vi.hoisted(() => () => ({ default: { render: () => null } }))
+vi.mock('./views/AboutView.vue', page)
+vi.mock('./views/AccountView.vue', page)
+vi.mock('./views/AlertsView.vue', page)
+vi.mock('./views/BoardView.vue', page)
+vi.mock('./views/DeviceDetailView.vue', page)
+vi.mock('./views/LoginView.vue', page)
+vi.mock('./views/NotFoundView.vue', page)
+vi.mock('./views/OverviewView.vue', page)
+vi.mock('./views/SettingsAuditView.vue', page)
+vi.mock('./views/SettingsChannelsView.vue', page)
+vi.mock('./views/SettingsDevicesView.vue', page)
+vi.mock('./views/SettingsLayout.vue', page)
+vi.mock('./views/SettingsRulesView.vue', page)
+vi.mock('./views/SettingsSilencesView.vue', page)
+vi.mock('./views/SettingsSystemView.vue', page)
+vi.mock('./views/SettingsUsersView.vue', page)
+vi.mock('./views/SetupView.vue', page)
 vi.mock('@/api/client', async (importOriginal) => ({ ...(await importOriginal<typeof import('@/api/client')>()), apiFetch: vi.fn() }))
 const api = vi.mocked(apiFetch)
 const leave = vi.mocked(hardNavigate)
