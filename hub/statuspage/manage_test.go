@@ -86,9 +86,18 @@ type incidentListBody struct {
 	NextCursor *string        `json:"next_cursor"`
 }
 
-type countingInvalidator struct{ n int }
+// countingInvalidator counts Invalidate calls. Handlers may call it
+// concurrently; tests read n only after their requests have returned.
+type countingInvalidator struct {
+	mu sync.Mutex
+	n  int
+}
 
-func (c *countingInvalidator) Invalidate() { c.n++ }
+func (c *countingInvalidator) Invalidate() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.n++
+}
 
 // testPublicURL is the hub's public URL in the management tests. Its host
 // is what agents, the installer and push probes use (A11-2).
