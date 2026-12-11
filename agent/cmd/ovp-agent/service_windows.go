@@ -82,9 +82,11 @@ func programDirACL(dir string) [][]string {
 var (
 	connectSCM            = mgr.Connect
 	fileOwner             = ownerOf
-	setOwner              = setOwnerNoFollow
+	handOver              = handOverNoFollow
 	restrictStateDir      = state.RestrictDir
 	enableOwnerPrivileges = enablePrivileges
+	createEntryHandle     = windows.CreateFile
+	setEntrySecurity      = windows.SetSecurityInfo
 )
 
 // administratorsSID is BUILTIN\Administrators, which install makes the owner
@@ -279,10 +281,13 @@ func secureStateDir(dir string) error {
 		return err
 	}
 	// The DACL comes first: an earlier version's DACL let LocalService
-	// add, rename and link entries in dir, and from here on it cannot,
-	// so the entries the owner change sees stay what they are. It is
-	// applied again once Administrators own the children, so that the
-	// inherited entries reach every one of them.
+	// add, rename and link entries in dir. From here on it cannot create
+	// an entry in dir or rename one into it. It can still delete an entry
+	// it owns, or move one out to a directory it may write, until that
+	// entry is handed over; giveToAdministrators skips an entry that is
+	// gone. The hand-over also empties each entry's own DACL, and the
+	// second RestrictDir then gives every entry the inherited entries of
+	// this DACL.
 	if err := restrictStateDir(dir); err != nil {
 		return err
 	}
@@ -293,19 +298,24 @@ func secureStateDir(dir string) error {
 }
 
 // giveToAdministrators makes Administrators the owner of dir and of its
-// direct children. A service installed by an earlier version ran as
-// LocalService, which owns the files it wrote there, the token in
-// state.json included; through the OWNER RIGHTS entry of state.DirSDDL their
-// owner has full control, so every service running as LocalService would
-// keep it. The service account creates its files anew when it saves.
+// direct children, and leaves each of them only the DACL entries it
+// inherits. A service installed by an earlier version ran as LocalService,
+// which owns the files it wrote there, the token in state.json included;
+// through the OWNER RIGHTS entry of state.DirSDDL their owner has full
+// control, and as owner it may also have rewritten their DACLs (protected,
+// or with explicit entries of its own), which a later RestrictDir of the
+// directory would not remove. Either way every service running as
+// LocalService would keep the files. The service account creates its
+// files anew when it saves.
 //
 // Nothing deeper is walked: the agent writes no subdirectories, and one
 // that LocalService owned could be rearranged (a directory swapped for a
 // junction) between a check and the descent. Each entry is changed through
-// a handle on the entry itself (setOwnerNoFollow), so a link is handed over,
-// never what it points to. An entry its owner deleted meanwhile is skipped.
-// The take-ownership and restore privileges are enabled for the change, so
-// that a child whose DACL denies Administrators can still be taken.
+// a handle on the entry itself (handOverNoFollow), so a link is handed over,
+// never what it points to. An entry deleted or moved away meanwhile (its
+// owner may still do that) is skipped. The take-ownership, backup and
+// restore privileges are enabled for the change, so that a child whose DACL
+// denies Administrators can still be opened and taken.
 func giveToAdministrators(dir string) error {
 	admins, err := windows.StringToSid(administratorsSID)
 	if err != nil {
@@ -325,22 +335,22 @@ func giveToAdministrators(dir string) error {
 		paths = append(paths, filepath.Join(dir, e.Name()))
 	}
 	for i, p := range paths {
-		err := setOwner(p, admins)
+		err := handOver(p, admins)
 		if i > 0 && (errors.Is(err, windows.ERROR_FILE_NOT_FOUND) || errors.Is(err, windows.ERROR_PATH_NOT_FOUND)) {
 			continue
 		}
 		if err != nil {
-			return fmt.Errorf("make Administrators the owner of %s: %w", p, err)
+			return fmt.Errorf("hand %s over to Administrators: %w", p, err)
 		}
 	}
 	return nil
 }
 
-// enablePrivileges enables SeTakeOwnershipPrivilege and SeRestorePrivilege
-// in the process token, as far as the token holds them (an elevated
+// enablePrivileges enables SeTakeOwnershipPrivilege, SeBackupPrivilege and
+// SeRestorePrivilege in the process token, as far as the token holds them (an elevated
 // administrator's does), and returns a function that puts the previous
 // state back. A privilege the token lacks is no error: the owner change
-// then needs WRITE_OWNER from the DACL, as before.
+// then needs READ_CONTROL, WRITE_DAC and WRITE_OWNER from the DACL.
 func enablePrivileges() (revert func(), err error) {
 	var token windows.Token
 	if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_ADJUST_PRIVILEGES|windows.TOKEN_QUERY, &token); err != nil {
@@ -353,7 +363,7 @@ func enablePrivileges() (revert func(), err error) {
 		}
 		token.Close()
 	}
-	for _, name := range []string{"SeTakeOwnershipPrivilege", "SeRestorePrivilege"} {
+	for _, name := range []string{"SeTakeOwnershipPrivilege", "SeBackupPrivilege", "SeRestorePrivilege"} {
 		var luid windows.LUID
 		n, err := windows.UTF16PtrFromString(name)
 		if err == nil {
@@ -380,21 +390,39 @@ func enablePrivileges() (revert func(), err error) {
 	return revert, nil
 }
 
-// setOwnerNoFollow sets the owner of path through a handle on path itself:
-// a symlink or junction there is changed, not what it points to.
-func setOwnerNoFollow(path string, owner *windows.SID) error {
+// handOverNoFollow makes owner the owner of path and replaces its DACL by
+// an empty, unprotected one, in one call on a handle on path itself: a
+// symlink or junction there is changed, not what it points to. With the
+// DACL empty and no longer protected, the entry keeps only the entries it
+// inherits from its directory; whatever a former owner wrote into it
+// (explicit entries, or a protected DACL that shuts the inherited ones out)
+// is gone, and with it that owner's way to take the entry back (full
+// control includes WRITE_DAC and WRITE_OWNER). The handle is opened with
+// backup semantics, so that with SeBackupPrivilege and SeRestorePrivilege
+// enabled (enablePrivileges) the DACL being replaced cannot refuse it.
+func handOverNoFollow(path string, owner *windows.SID) error {
 	p, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		return err
 	}
-	h, err := windows.CreateFile(p, windows.WRITE_OWNER,
+	empty, err := windows.SecurityDescriptorFromString("D:")
+	if err != nil {
+		return err
+	}
+	dacl, _, err := empty.DACL()
+	if err != nil {
+		return err
+	}
+	h, err := createEntryHandle(p, windows.READ_CONTROL|windows.WRITE_DAC|windows.WRITE_OWNER,
 		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING,
 		windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
 	if err != nil {
 		return err
 	}
 	defer windows.CloseHandle(h)
-	return windows.SetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION, owner, nil, nil, nil)
+	return setEntrySecurity(h, windows.SE_FILE_OBJECT,
+		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION|windows.UNPROTECTED_DACL_SECURITY_INFORMATION,
+		owner, nil, dacl, nil)
 }
 
 // writeConfig saves the configuration with the DACL of configSDDL. An

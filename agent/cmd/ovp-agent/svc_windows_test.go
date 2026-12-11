@@ -399,17 +399,17 @@ func TestInstallValidatesBeforeTouchingTheService(t *testing.T) {
 	}
 }
 
-// recordOwners replaces setOwner with a recorder: only an elevated process
+// recordOwners replaces handOver with a recorder: only an elevated process
 // may make Administrators the owner. It returns the calls as "path owner".
 func recordOwners(t *testing.T) *[]string {
 	t.Helper()
 	var calls []string
-	orig := setOwner
-	setOwner = func(path string, owner *windows.SID) error {
+	orig := handOver
+	handOver = func(path string, owner *windows.SID) error {
 		calls = append(calls, path+" "+owner.String())
 		return nil
 	}
-	t.Cleanup(func() { setOwner = orig })
+	t.Cleanup(func() { handOver = orig })
 	return &calls
 }
 
@@ -574,7 +574,7 @@ func TestSecureStateDirGivesTheStateToAdministrators(t *testing.T) {
 	}
 
 	// A child that disappears meanwhile (its owner may delete it) is skipped.
-	setOwner = func(p string, _ *windows.SID) error {
+	handOver = func(p string, _ *windows.SID) error {
 		if filepath.Base(p) == "machine-id" {
 			return windows.ERROR_FILE_NOT_FOUND
 		}
@@ -585,21 +585,21 @@ func TestSecureStateDirGivesTheStateToAdministrators(t *testing.T) {
 	}
 
 	// A failure stops install.
-	setOwner = func(string, *windows.SID) error { return windows.ERROR_INVALID_OWNER }
-	if err := secureStateDir(dir); err == nil || !strings.Contains(err.Error(), "owner") {
+	handOver = func(string, *windows.SID) error { return windows.ERROR_INVALID_OWNER }
+	if err := secureStateDir(dir); err == nil || !strings.Contains(err.Error(), "over to Administrators") {
 		t.Errorf("err = %v, want the failure to set the owner", err)
 	}
 }
 
 // The state directory gets its DACL before any owner is changed, so that
 // LocalService can no longer add, rename or link entries in it while the
-// owners change; the owner change runs with the take-ownership and restore
-// privileges; and the DACL is applied again afterwards, when Administrators
-// own the children and the inherited entries reach them all.
+// owners change; the owner change runs with the take-ownership, backup
+// and restore privileges; and the DACL is applied again afterwards, when
+// Administrators own the children and the inherited entries reach them all.
 func TestSecureStateDirOrder(t *testing.T) {
 	var events []string
-	origRestrict, origPriv, origOwner := restrictStateDir, enableOwnerPrivileges, setOwner
-	t.Cleanup(func() { restrictStateDir, enableOwnerPrivileges, setOwner = origRestrict, origPriv, origOwner })
+	origRestrict, origPriv, origOwner := restrictStateDir, enableOwnerPrivileges, handOver
+	t.Cleanup(func() { restrictStateDir, enableOwnerPrivileges, handOver = origRestrict, origPriv, origOwner })
 	restrictStateDir = func(dir string) error {
 		events = append(events, "dacl "+filepath.Base(dir))
 		return origRestrict(dir)
@@ -608,7 +608,7 @@ func TestSecureStateDirOrder(t *testing.T) {
 		events = append(events, "privileges on")
 		return func() { events = append(events, "privileges off") }, nil
 	}
-	setOwner = func(p string, _ *windows.SID) error {
+	handOver = func(p string, _ *windows.SID) error {
 		events = append(events, "owner "+filepath.Base(p))
 		return nil
 	}
@@ -662,9 +662,61 @@ func TestGiveToAdministratorsDoesNotFollowLinks(t *testing.T) {
 	}
 }
 
-// setOwnerNoFollow really sets the owner: the account running the test may
-// make itself the owner, but not SYSTEM, which needs a privilege.
-func TestSetOwnerNoFollow(t *testing.T) {
+// handOverNoFollow opens the entry itself (no reparse point followed, with
+// backup semantics) for READ_CONTROL, WRITE_DAC and WRITE_OWNER, and sets
+// the owner and an empty, unprotected DACL in one call: the entry then
+// carries only what it inherits, and no ACE its former owner wrote stays.
+func TestHandOverCall(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "state.json")
+	if err := os.WriteFile(file, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	origCreate, origSet := createEntryHandle, setEntrySecurity
+	t.Cleanup(func() { createEntryHandle, setEntrySecurity = origCreate, origSet })
+	var access, flags, disposition uint32
+	createEntryHandle = func(name *uint16, acc, mode uint32, sa *windows.SecurityAttributes, disp, attrs uint32, tmpl windows.Handle) (windows.Handle, error) {
+		access, disposition, flags = acc, disp, attrs
+		return origCreate(name, acc, mode, sa, disp, attrs, tmpl)
+	}
+	var info windows.SECURITY_INFORMATION
+	var gotOwner, gotGroup *windows.SID
+	var gotDACL, gotSACL *windows.ACL
+	setEntrySecurity = func(h windows.Handle, ot windows.SE_OBJECT_TYPE, si windows.SECURITY_INFORMATION, owner, group *windows.SID, dacl, sacl *windows.ACL) error {
+		if ot != windows.SE_FILE_OBJECT {
+			t.Errorf("object type %d, want SE_FILE_OBJECT", ot)
+		}
+		info, gotOwner, gotGroup, gotDACL, gotSACL = si, owner, group, dacl, sacl
+		return nil
+	}
+	admins, err := windows.StringToSid(administratorsSID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := handOverNoFollow(file, admins); err != nil {
+		t.Fatal(err)
+	}
+	if want := uint32(windows.READ_CONTROL | windows.WRITE_DAC | windows.WRITE_OWNER); access != want {
+		t.Errorf("access %#x, want %#x", access, want)
+	}
+	if want := uint32(windows.FILE_FLAG_BACKUP_SEMANTICS | windows.FILE_FLAG_OPEN_REPARSE_POINT); flags != want || disposition != windows.OPEN_EXISTING {
+		t.Errorf("flags %#x, disposition %d; want %#x, OPEN_EXISTING", flags, disposition, want)
+	}
+	if want := windows.SECURITY_INFORMATION(windows.OWNER_SECURITY_INFORMATION | windows.DACL_SECURITY_INFORMATION | windows.UNPROTECTED_DACL_SECURITY_INFORMATION); info != want {
+		t.Errorf("security information %#x, want %#x", info, want)
+	}
+	if gotOwner == nil || !gotOwner.Equals(admins) || gotGroup != nil || gotSACL != nil {
+		t.Errorf("owner %v, group %v, SACL %v; want Administrators and neither", gotOwner, gotGroup, gotSACL)
+	}
+	if gotDACL == nil || gotDACL.AceCount != 0 {
+		t.Errorf("DACL %+v, want an empty one (not a NULL DACL)", gotDACL)
+	}
+}
+
+// handOverNoFollow really sets the owner and drops the entries a former
+// owner wrote into the DACL, protected or explicit: what is left is
+// inherited. The account running the test may make itself the owner, but
+// not SYSTEM, which needs a privilege.
+func TestHandOverNoFollow(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "state.json")
 	if err := os.WriteFile(file, []byte("{}"), 0o600); err != nil {
 		t.Fatal(err)
@@ -673,20 +725,54 @@ func TestSetOwnerNoFollow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := setOwnerNoFollow(file, user.User.Sid); err != nil {
+	// As LocalService could have left it: protected, with explicit entries.
+	planted, err := windows.SecurityDescriptorFromString("D:P(A;;FA;;;WD)(A;;FA;;;" + user.User.Sid.String() + ")")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pd, _, err := planted.DACL()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := windows.SetNamedSecurityInfo(file, windows.SE_FILE_OBJECT,
+		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, pd, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := handOverNoFollow(file, user.User.Sid); err != nil {
 		t.Fatalf("own account: %v", err)
 	}
 	if got, err := ownerOf(file); err != nil || !got.Equals(user.User.Sid) {
 		t.Errorf("owner = %v, %v; want %v", got, err, user.User.Sid)
 	}
+	sd, err := windows.GetNamedSecurityInfo(file, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ctrl, _, err := sd.Control(); err != nil || ctrl&windows.SE_DACL_PROTECTED != 0 {
+		t.Errorf("DACL control %#x, %v; want it no longer protected", ctrl, err)
+	}
+	acl, _, err := sd.DACL()
+	if err != nil || acl == nil || acl.AceCount == 0 {
+		t.Fatalf("DACL: %+v, %v; want the entries inherited from the directory", acl, err)
+	}
+	for i := uint32(0); i < uint32(acl.AceCount); i++ {
+		var ace *windows.ACCESS_ALLOWED_ACE
+		if err := windows.GetAce(acl, i, &ace); err != nil {
+			t.Fatal(err)
+		}
+		sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
+		if ace.Header.AceFlags&windows.INHERITED_ACE == 0 || sid.String() == "S-1-1-0" {
+			t.Errorf("ACE %d for %s (flags %#x) survived the hand-over; want inherited entries only", i, sid, ace.Header.AceFlags)
+		}
+	}
 	system, err := windows.StringToSid("S-1-5-18")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := setOwnerNoFollow(file, system); err == nil {
+	if err := handOverNoFollow(file, system); err == nil {
 		t.Error("SYSTEM was accepted as the owner without the restore privilege")
 	}
-	if err := setOwnerNoFollow(filepath.Join(t.TempDir(), "missing"), user.User.Sid); err == nil {
+	if err := handOverNoFollow(filepath.Join(t.TempDir(), "missing"), user.User.Sid); err == nil {
 		t.Error("a missing file was accepted")
 	}
 }
