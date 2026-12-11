@@ -143,10 +143,12 @@ func (e *Engine) evalMetric(ctx context.Context, nowMS int64, dev *store.Device,
 		for key := range e.states {
 			if strings.HasPrefix(key, prefix) {
 				live[key] = true
+				e.dropReused(ctx, nowMS, key, dev.CreatedAt)
 			}
 		}
 	} else {
 		live[prefix+r.Label] = true
+		e.dropReused(ctx, nowMS, prefix+r.Label, dev.CreatedAt)
 		if l, ok := e.st.LatestValue(dev.ID, r.Metric, r.Label); ok {
 			series = []store.Latest{l}
 		}
@@ -175,6 +177,7 @@ func (e *Engine) evalMetric(ctx context.Context, nowMS int64, dev *store.Device,
 func (e *Engine) evalOffline(ctx context.Context, nowMS int64, dev *store.Device, r *store.AlertRule, sil, inGrace bool, live map[string]bool) {
 	key := fmt.Sprintf("offline:dev:%d", dev.ID)
 	live[key] = true
+	e.dropReused(ctx, nowMS, key, dev.CreatedAt)
 	if inGrace || dev.LastSeen == 0 {
 		return
 	}
@@ -222,6 +225,9 @@ func (e *Engine) evalProbes(ctx context.Context, now time.Time, dev *store.Devic
 		// Marked live before the read: a probe whose results cannot be read
 		// keeps its alert as it is rather than being swept.
 		live[key] = true
+		// The probe was created after its device; the device's time counts
+		// too in case the probe row is older. Hub probes have a zero device.
+		e.dropReused(ctx, nowMS, key, max(p.CreatedAt, dev.CreatedAt))
 		recent, err := e.recentProbeOK(ctx, p.ID, need)
 		if err != nil {
 			slog.Error("alert: reading probe results failed", "probe", p.ID, "err", err)
@@ -272,6 +278,25 @@ func probeDetail(p *store.Probe, need int) string {
 		d += " (packet loss: " + v + "%)"
 	}
 	return d
+}
+
+// dropReused ends the state of key when the owner of the key (a probe or a
+// device, created at createdAt) is newer than the state. SQLite reuses the
+// id of the newest row once it is deleted, so a probe or device recreated
+// before the sweep saw the key go would otherwise inherit the deleted one's
+// state: its failures would only renotify an alert whose row is already
+// resolved or gone, and its first success would announce that alert's
+// recovery. A firing alert is resolved without a notification, a pending
+// state is dropped; the new owner then starts from ok. The caller holds e.mu.
+func (e *Engine) dropReused(ctx context.Context, nowMS int64, key string, createdAt int64) {
+	s := e.states[key]
+	switch {
+	case s == nil:
+	case s.phase == phaseFiring && createdAt > s.alert.FiredAt:
+		e.resolve(ctx, nowMS, key, s, nil, false)
+	case s.phase == phasePending && createdAt > s.since:
+		delete(e.states, key)
+	}
 }
 
 // sweep ends every state whose owner (device, probe or effective rule) is gone:

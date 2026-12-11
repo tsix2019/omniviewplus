@@ -33,9 +33,10 @@ func (s *Store) CreateProbe(ctx context.Context, p Probe, nowMS int64) (int64, e
 // DeleteProbe removes the probe, its stored results, the silences scoped to
 // it and its status page items, and resolves its firing alert. SQLite reuses
 // the id of the newest probe once it is deleted, and a recurring silence never
-// ends, so a left-over silence would mute the next probe, a left-over item
-// would publish it and a left-over firing "probe:<id>" alert (kept for agent
-// probes until their device goes, and for hub probes for good) would be its.
+// ends, so a left-over silence would mute the next probe and a left-over item
+// would publish it. The alert engine's sweep would resolve the firing
+// "probe:<id>" alert within one evaluation cycle; resolving it here closes the
+// row at once, and the engine drops its state when a newer probe reuses the id.
 func (s *Store) DeleteProbe(ctx context.Context, id int64) error {
 	return s.Write(ctx, func(tx *sql.Tx) error {
 		nowMS := s.nowMS()

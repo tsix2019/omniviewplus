@@ -550,6 +550,7 @@ func TestInsertConflictAdoptsTheFiringRow(t *testing.T) {
 	dev := e.device("web-1", "")
 	ruleID := e.rule(store.AlertRule{Name: "High CPU usage", Kind: "metric", Metric: "cpu.usage", Label: "", Threshold: 90})
 	key := fmt.Sprintf("rule:%d:dev:%d:", ruleID, dev)
+	e.clk.Advance(2 * time.Minute) // the row must be newer than its device
 	earlier := e.clk.Now().UnixMilli() - 60_000
 	rowID, err := e.st.InsertAlert(context.Background(), &store.Alert{RuleID: &ruleID, DeviceID: dev, Key: key, Kind: "metric",
 		Severity: "warning", Title: "High CPU usage: web-1", Detail: "cpu.usage = 95 (threshold > 90)", FiredAt: earlier, LastNotifiedAt: earlier})
