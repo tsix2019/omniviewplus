@@ -104,13 +104,15 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends qemu-user-static
-      - name: Build the agent for mipsle (softfloat) and armv7
+      - name: Build the agent for mipsle (softfloat), armv7 and windows/amd64
         env:
           CGO_ENABLED: "0"
         run: |
           set -eu
           GOOS=linux GOARCH=mipsle GOMIPS=softfloat go build -trimpath -ldflags "-s -w" -o ovp-agent-mipsle ./agent/cmd/ovp-agent
           GOOS=linux GOARCH=arm GOARM=7 go build -trimpath -ldflags "-s -w" -o ovp-agent-armv7 ./agent/cmd/ovp-agent
+          # Not run under QEMU; built only for the size check below (it has the least headroom).
+          GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o ovp-agent-windows-amd64.exe ./agent/cmd/ovp-agent
       - name: Run ovp-agent under QEMU
         run: |
           set -eu
@@ -118,7 +120,7 @@ jobs:
           qemu-mipsel-static ./ovp-agent-mipsle diagnose
           qemu-arm-static ./ovp-agent-armv7 version
           qemu-arm-static ./ovp-agent-armv7 diagnose
-      - name: Check the agent binary sizes (acceptance criterion 4, mips/mipsle 11 MiB, others 10 MiB)
+      - name: Check the agent binary sizes (acceptance criterion 4, mips/mipsle 11 MiB, others 10 MiB, windows/amd64 included)
         run: |
           set -eu
           check() {
@@ -128,6 +130,7 @@ jobs:
           }
           check ovp-agent-mipsle 11534336
           check ovp-agent-armv7 10485760
+          check ovp-agent-windows-amd64.exe 10485760
 
   # Depends on plan 6 (web/ with package.json scripts typecheck, test, build). Fails until it lands.
   web:
