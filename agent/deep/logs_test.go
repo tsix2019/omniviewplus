@@ -317,3 +317,37 @@ func TestErrText(t *testing.T) {
 		t.Fatalf("len = %d, want 200", len(got))
 	}
 }
+
+// cancelOnRead returns data, but cancels its stream first, as a LogCancel
+// or a shutdown arriving between Read and send would.
+type cancelOnRead struct {
+	cancel func()
+	done   bool
+}
+
+func (c *cancelOnRead) Read(p []byte) (int, error) {
+	if c.done {
+		return 0, io.EOF
+	}
+	c.done = true
+	c.cancel()
+	return copy(p, "late"), nil
+}
+
+func (c *cancelOnRead) Close() error { return nil }
+
+func TestLogStreamSendsNothingAfterCancel(t *testing.T) {
+	s := newChanSink()
+	var m *logManager
+	b := logBackendFunc(func(context.Context, string, uint32, bool) (io.ReadCloser, error) {
+		return &cancelOnRead{cancel: func() { m.cancel(3) }}, nil
+	})
+	m = newTestManager(b, s, testClock())
+	m.start(request(3, "web"))
+	m.wg.Wait()
+	select {
+	case msg := <-s.ch:
+		t.Fatalf("sent after cancel: %v", msg)
+	default:
+	}
+}

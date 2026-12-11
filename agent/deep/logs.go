@@ -37,6 +37,7 @@ type logManager struct {
 
 	mu      sync.Mutex
 	streams map[uint64]context.CancelFunc
+	closed  bool // set by shutdown: no new streams
 	wg      sync.WaitGroup
 }
 
@@ -75,7 +76,7 @@ func (m *logManager) start(req *ovpv1.LogRequest) {
 		return
 	}
 	m.mu.Lock()
-	if m.base.Err() != nil {
+	if m.closed || m.base.Err() != nil {
 		m.mu.Unlock()
 		sendEOF(m.send, req.StreamId, "agent is shutting down")
 		return
@@ -116,6 +117,17 @@ func (m *logManager) cancelAll() {
 	for _, c := range cancels {
 		c()
 	}
+}
+
+// shutdown stops every stream, refuses new ones and waits for the pumps to
+// return. wg.Add only happens under mu while closed is false, so no Add can
+// race with the Wait.
+func (m *logManager) shutdown() {
+	m.mu.Lock()
+	m.closed = true
+	m.mu.Unlock()
+	m.cancelAll()
+	m.wg.Wait()
 }
 
 func (m *logManager) forget(id uint64) {
@@ -170,6 +182,9 @@ func (m *logManager) pump(ctx context.Context, req *ovpv1.LogRequest) {
 						return
 					}
 				}
+			}
+			if ctx.Err() != nil {
+				return // cancelled or shutting down: send nothing more
 			}
 			data := append([]byte(nil), buf[:n]...)
 			ok := m.send(&ovpv1.AgentMessage{Body: &ovpv1.AgentMessage_LogChunk{

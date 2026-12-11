@@ -336,9 +336,16 @@ func TestRunStopsLogStreamsOnShutdown(t *testing.T) {
 
 	cancel()
 	<-done
-	waitDone(t, &e.logs.wg)
+	// Run has waited for the pumps: everything is already closed.
+	if e.logs.active() != 0 {
+		t.Fatal("Run returned before its log streams ended")
+	}
 	if _, err := w.Write([]byte("b")); err == nil {
 		t.Fatal("the backend stream must be closed after shutdown")
+	}
+	e.HandleHub(&ovpv1.HubMessage{Body: &ovpv1.HubMessage_LogRequest{LogRequest: request(2, "web")}})
+	if c := s.next(t); c.GetStreamId() != 2 || !c.GetEof() || c.GetError() != "agent is shutting down" {
+		t.Fatalf("chunk = %v", c)
 	}
 }
 

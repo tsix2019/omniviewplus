@@ -160,8 +160,9 @@ func (e *Extension) Tick() {
 	}
 }
 
-// Run calls Tick every 5 seconds until ctx is done, then stops every log
-// stream.
+// Run calls Tick every 5 seconds until ctx (the agent's lifetime) is done,
+// then stops every log stream, refuses new ones and returns once the stream
+// goroutines have finished.
 func (e *Extension) Run(ctx context.Context) {
 	tk := e.clk.NewTicker(snapshotTick)
 	defer tk.Stop()
@@ -169,7 +170,7 @@ func (e *Extension) Run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			if e.logs != nil {
-				e.logs.cancelAll()
+				e.logs.shutdown()
 			}
 			return
 		case <-tk.C():
