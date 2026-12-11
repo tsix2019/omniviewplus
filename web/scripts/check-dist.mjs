@@ -1,5 +1,5 @@
 // Post-build checks run by `pnpm run build`:
-//  - the files of the PWA exist;
+//  - the files of the PWA exist (registration is bundled into the main chunk, so no registerSW.js);
 //  - index.html has no inline script and loads nothing from other hosts (CSP);
 //  - the service worker precaches only the static shell and has no runtime caching.
 import { existsSync, readFileSync } from 'node:fs'
@@ -8,7 +8,7 @@ const dist = new URL('../dist/', import.meta.url)
 const problems = []
 const read = (p) => readFileSync(new URL(p, dist), 'utf8')
 
-for (const f of ['index.html', 'registerSW.js', 'sw.js', 'manifest.webmanifest', 'favicon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png']) {
+for (const f of ['index.html', 'sw.js', 'manifest.webmanifest', 'favicon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png']) {
   if (!existsSync(new URL(f, dist))) problems.push(`missing dist/${f}`)
 }
 
@@ -19,6 +19,7 @@ if (problems.length === 0) {
   }
   for (const m of html.matchAll(/\b(?:src|href)="(https?:)?\/\/[^"]*"/g)) problems.push(`index.html loads an external resource: ${m[0]}`)
 
+  if (existsSync(new URL('registerSW.js', dist))) problems.push('dist/registerSW.js exists: registration should be bundled into the main chunk')
   const sw = read('sw.js')
   const urls = [...sw.matchAll(/url:"([^"]+)"/g)].map((m) => m[1])
   if (urls.length === 0) problems.push('sw.js has no precache manifest')

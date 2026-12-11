@@ -1,5 +1,6 @@
 import { createPinia } from 'pinia'
 import { createApp } from 'vue'
+import { registerSW } from 'virtual:pwa-register'
 import { setApiErrorHook } from './api/client'
 import App from './App.vue'
 import { handleApiError } from './apiErrorRouting'
@@ -25,3 +26,11 @@ app.use(router)
 setApiErrorHook((err) => handleApiError(err, router, useAuthStore(pinia)))
 
 app.mount('#app')
+
+// registerType is autoUpdate: the new worker activates itself (skipWaiting and
+// clientsClaim). A failed registration (private mode, blocked worker) must not
+// surface as an unhandled rejection; the app works without the worker.
+registerSW({
+  immediate: true,
+  onRegisterError: (err) => console.warn('service worker registration failed', err),
+})

@@ -60,6 +60,9 @@ importers:
       vue-tsc:
         specifier: 3.4.1
         version: 3.4.1(typescript@5.9.3)
+      workbox-window:
+        specifier: 7.4.1
+        version: 7.4.1
 
 packages:
 

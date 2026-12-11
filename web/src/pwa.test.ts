@@ -6,8 +6,14 @@ import { pwaOptions } from '../pwa.config'
 const denied = (path: string) => (pwaOptions.workbox?.navigateFallbackDenylist ?? []).some((re) => re.test(path))
 
 describe('PWA configuration', () => {
-  it('registers through a separate script file (CSP forbids inline scripts)', () => {
-    expect(pwaOptions.injectRegister).toBe('script')
+  it('injects no registration of its own (main.ts registers; CSP forbids inline scripts)', () => {
+    expect(pwaOptions.injectRegister).toBeNull()
+  })
+
+  it('catches a failed registration in main.ts', () => {
+    const main = readFileSync(new URL('./main.ts', import.meta.url), 'utf8')
+    expect(main).toMatch(/from 'virtual:pwa-register'/)
+    expect(main).toMatch(/onRegisterError/)
   })
 
   it('never caches API responses', () => {

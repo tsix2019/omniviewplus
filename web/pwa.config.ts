@@ -4,8 +4,10 @@ import type { VitePWAOptions } from 'vite-plugin-pwa'
 // stream and agent downloads always go to the hub.
 export const pwaOptions: Partial<VitePWAOptions> = {
   registerType: 'autoUpdate',
-  // A separate registerSW.js: the hub's Content-Security-Policy blocks inline scripts.
-  injectRegister: 'script',
+  // No injected registration: src/main.ts calls registerSW from
+  // virtual:pwa-register, which is bundled into the main chunk (the hub's
+  // Content-Security-Policy blocks inline scripts) and can catch a failure.
+  injectRegister: null,
   includeAssets: ['favicon.svg', 'icons/apple-touch-icon.png'],
   manifest: {
     name: 'OmniViewPlus',
@@ -29,8 +31,7 @@ export const pwaOptions: Partial<VitePWAOptions> = {
     navigateFallbackDenylist: [/^\/api\//, /^\/ws\//, /^\/dl\//, /^\/install\.(sh|ps1)$/, /^\/healthz$/, /^\/metrics$/],
     runtimeCaching: [],
     cleanupOutdatedCaches: true,
-    // injectRegister 'script' means the plugin does not add these itself, so a new
-    // service worker would wait until every tab closes. Activate it immediately.
+    // A new service worker must not wait until every tab closes. Activate it immediately.
     skipWaiting: true,
     clientsClaim: true,
   },
