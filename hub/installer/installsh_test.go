@@ -18,13 +18,13 @@ import (
 	"github.com/tsix2019/omniviewplus/internal/ghrelease/ghtest"
 )
 
-// The fake ovp-agent is this test binary itself: install.sh refuses to run
-// anything but a native executable, so a shell script cannot stand in. Run
-// under the name ovp-agent, it logs its arguments and, on a separate "env"
-// line, the tokens it received through the environment, then prints a
-// version line.
+// The fake ovp-agent is this test binary itself: install.sh and install.ps1
+// refuse to run anything but a native executable, so a script cannot stand
+// in. Run under the name ovp-agent (ovp-agent.exe on Windows), it logs its
+// arguments and, on a separate "env" line, the tokens it received through
+// the environment, then prints a version line.
 func TestMain(m *testing.M) {
-	if filepath.Base(os.Args[0]) == "ovp-agent" {
+	if name := filepath.Base(os.Args[0]); name == "ovp-agent" || name == "ovp-agent.exe" {
 		fakeAgentMain()
 	}
 	os.Exit(m.Run())
@@ -53,6 +53,12 @@ var (
 func fakeAgent(t *testing.T) []byte {
 	t.Helper()
 	lookSh(t)
+	return testBinary(t)
+}
+
+// testBinary returns the contents of this test binary, the fake ovp-agent.
+func testBinary(t *testing.T) []byte {
+	t.Helper()
 	fakeAgentOnce.Do(func() {
 		exe, err := os.Executable()
 		if err != nil {
