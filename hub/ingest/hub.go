@@ -444,7 +444,8 @@ func (h *Hub) get(deviceID int64) *session {
 	return h.sessions[deviceID]
 }
 
-// sendConfig sends the base interval and the device's enabled probes. Calls
+// sendConfig sends the base interval and those enabled probes of the device
+// that the agent can run, by the capabilities it declared in Hello. Calls
 // for one session are serialized, so the Config sent last is built from the
 // newest probe list and matches what knownProbe checks against.
 func (h *Hub) sendConfig(s *session) bool {
@@ -455,17 +456,21 @@ func (h *Hub) sendConfig(s *session) bool {
 		h.logFailure(s.ctx, "ingest: cannot load probes", "device", s.deviceID, "err", err)
 		return false
 	}
-	cfg := &ovpv1.Config{IntervalSec: uint32(h.o.ReportInterval / time.Second)}
-	for _, p := range probes {
-		if !p.Enabled || p.DeviceID != s.deviceID {
-			continue
-		}
-		cfg.Probes = append(cfg.Probes, &ovpv1.ProbeSpec{
-			Id: p.ID, Kind: p.Kind, Target: p.Target,
-			IntervalSec: uint32(p.IntervalSec), TimeoutSec: uint32(p.TimeoutSec),
-			Expect: p.Expect, ExpectStatus: uint32(p.ExpectStatus),
-		})
+	caps, err := h.o.Store.DeviceCapabilities(s.ctx, s.deviceID)
+	if err != nil {
+		h.logFailure(s.ctx, "ingest: cannot load capabilities", "device", s.deviceID, "err", err)
+		return false
 	}
+	// ListProbes filters by device already; the guard keeps a probe of
+	// another device out of this agent's Config whatever the query does.
+	own := probes[:0]
+	for _, p := range probes {
+		if p.DeviceID == s.deviceID {
+			own = append(own, p)
+		}
+	}
+	cfg := &ovpv1.Config{IntervalSec: uint32(h.o.ReportInterval / time.Second)}
+	cfg.Probes = SpecsForDevice(own, caps)
 	if dropped := fitConfig(cfg, configBudget); len(dropped) > 0 {
 		h.log.Warn("ingest: probes left out of the Config, it would not fit in one frame",
 			"device", s.deviceID, "probes", dropped)
