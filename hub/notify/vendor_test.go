@@ -189,6 +189,10 @@ func TestVendorCheckWebhook(t *testing.T) {
 		"", "http://:8080/x", "https://discord.com", "https://discord.com/",
 		"https://discord.com/api/webhooks/1/tok/", "https://discord.com/api/webhooks/1/tok/?wait=true",
 		"https://discord.com/api/webhooks/1/tok/#f",
+		// Discord's Slack- and GitHub-compatible forms end in a fixed word,
+		// which masking would hide instead of the token.
+		"https://discord.com/api/webhooks/1/tok/slack", "https://discord.com/api/webhooks/1/tok/github",
+		"https://discord.com/api/webhooks/1/tok/Slack", "https://discord.com/api/webhooks/1/tok/GITHUB?wait=true",
 	} {
 		if err := vendorCheckWebhook("webhook", bad); err == nil {
 			t.Errorf("%q accepted", bad)

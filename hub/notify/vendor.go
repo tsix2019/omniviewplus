@@ -41,14 +41,19 @@ func vendorCheckURL(field, raw string) error { return validateHTTPURL(field, raw
 
 // vendorCheckWebhook is vendorCheckURL for webhooks whose last path segment is
 // the token. maskURL hides that segment, so the path must not be empty or end
-// in "/": such a URL would be shown to users in clear.
+// in "/", and the last segment must not be "slack" or "github": Discord's
+// Slack- and GitHub-compatible webhooks (.../{id}/{token}/slack, see
+// https://docs.discord.com/developers/resources/webhook) put the token one
+// segment earlier. Any of these would be shown to users in clear.
 func vendorCheckWebhook(field, raw string) error {
 	if err := vendorCheckURL(field, raw); err != nil {
 		return err
 	}
 	u, _ := url.Parse(raw) // parsed by vendorCheckURL
-	if p := u.EscapedPath(); p == "" || strings.HasSuffix(p, "/") {
-		return fmt.Errorf("%s must be the full webhook URL, ending in its token (not in \"/\")", field)
+	p := u.EscapedPath()
+	last := p[strings.LastIndexByte(p, '/')+1:]
+	if last == "" || strings.EqualFold(last, "slack") || strings.EqualFold(last, "github") {
+		return fmt.Errorf("%s must be the plain webhook URL, ending in its token (not in \"/\", /slack or /github)", field)
 	}
 	return nil
 }
