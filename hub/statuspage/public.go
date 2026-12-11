@@ -113,10 +113,12 @@ func NewPublic(o PublicOptions) *Public {
 	}
 }
 
-// Invalidate drops every cached view and the cached domain table; the
-// management routes call it after each change, possibly concurrently. A
-// build already running is not cached when it ends. It is safe to call
-// on a nil *Public.
+// Invalidate drops every cached view and marks the cached domain table
+// stale; the management routes call it after each change, possibly
+// concurrently. A build already running is not cached when it ends. The
+// domain table is kept rather than dropped, so that a failing reload
+// leaves the last known custom domains isolated instead of opening them
+// to the panel. It is safe to call on a nil *Public.
 func (p *Public) Invalidate() {
 	if p == nil {
 		return
@@ -127,9 +129,11 @@ func (p *Public) Invalidate() {
 	p.flights = map[string]*flight{}
 	p.mu.Unlock()
 	// Waits for a reload in progress, so that it cannot store a table
-	// read before the change.
+	// read before the change. A zero "at" makes the next request reload.
 	p.domMu.Lock()
-	p.domains.Store(nil)
+	if t := p.domains.Load(); t != nil {
+		p.domains.Store(&domainTable{byHost: t.byHost})
+	}
 	p.domMu.Unlock()
 }
 
@@ -176,8 +180,9 @@ func (p *Public) domainFor(ctx context.Context, host string) (store.StatusDomain
 }
 
 // loadDomains reloads the domain table unless another request just did.
-// When the store fails it keeps the previous table, or none; without a
-// table no host is treated as a custom domain until a load succeeds.
+// When the store fails it keeps the previous table, stale or not, so the
+// last known domains stay isolated; only before the first successful load
+// is no host treated as a custom domain (see PrimeDomains).
 func (p *Public) loadDomains(ctx context.Context) *domainTable {
 	p.domMu.Lock()
 	defer p.domMu.Unlock()
@@ -185,17 +190,37 @@ func (p *Public) loadDomains(ctx context.Context) *domainTable {
 	if t := p.domains.Load(); t != nil && now.Sub(t.at) < viewTTL {
 		return t
 	}
-	list, err := p.st.ListStatusDomains(context.WithoutCancel(ctx))
+	t, err := p.reloadDomainsLocked(ctx, now)
 	if err != nil {
 		slog.Error("statuspage: load custom domains", "err", err)
 		return p.domains.Load()
+	}
+	return t
+}
+
+// PrimeDomains loads the custom domain table. Until a load succeeds no
+// host is treated as a custom domain, so the hub should call it once
+// before it starts listening.
+func (p *Public) PrimeDomains(ctx context.Context) error {
+	p.domMu.Lock()
+	defer p.domMu.Unlock()
+	_, err := p.reloadDomainsLocked(ctx, p.clk.Now())
+	return err
+}
+
+// reloadDomainsLocked reads the domain table from the store and stores it
+// on success. p.domMu must be held.
+func (p *Public) reloadDomainsLocked(ctx context.Context, now time.Time) (*domainTable, error) {
+	list, err := p.st.ListStatusDomains(context.WithoutCancel(ctx))
+	if err != nil {
+		return nil, err
 	}
 	t := &domainTable{byHost: make(map[string]store.StatusDomain, len(list)), at: now}
 	for _, d := range list {
 		t.byHost[hostOnly(d.Domain)] = d
 	}
 	p.domains.Store(t)
-	return t
+	return t, nil
 }
 
 // serveCustomDomain answers a request for a bound domain: the page

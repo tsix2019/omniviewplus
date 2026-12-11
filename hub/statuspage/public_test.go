@@ -1,6 +1,7 @@
 package statuspage
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -808,4 +809,70 @@ func (p *Public) waiters(slug string) int {
 		return f.waiters
 	}
 	return 0
+}
+
+// breakStatusPages makes every status page query fail until the returned
+// function restores the table.
+func breakStatusPages(t *testing.T, env *hubtest.Env) (restore func()) {
+	t.Helper()
+	execSQL(t, env, `ALTER TABLE status_pages RENAME TO status_pages_gone`)
+	return func() {
+		t.Helper()
+		execSQL(t, env, `ALTER TABLE status_pages_gone RENAME TO status_pages`)
+	}
+}
+
+// Invalidate only marks the domain table stale: while it cannot be
+// reloaded, the last known custom domains stay isolated instead of
+// falling through to the panel.
+func TestCustomDomainStaysIsolatedWhenReloadFails(t *testing.T) {
+	env, pub := publicEnv(t, true, testDomain)
+	env.Handler = pub.Wrap(panelStub(env))
+	if rec := getOn(env, testDomain, "/login"); rec.Code != http.StatusNotFound {
+		t.Fatalf("bound host = %d, want 404", rec.Code)
+	}
+	restore := breakStatusPages(t, env)
+	pub.Invalidate()
+	for i := 0; i < 5; i++ {
+		for _, p := range []string{"/login", "/api/v1/me", "/ws/agent"} {
+			if rec := getOn(env, testDomain, p); rec.Code != http.StatusNotFound {
+				t.Fatalf("request %d: GET %s after Invalidate with the reload failing = %d, want 404", i+1, p, rec.Code)
+			}
+		}
+	}
+	env.Clock.Advance(viewTTL)
+	if rec := getOn(env, testDomain, "/login"); rec.Code != http.StatusNotFound {
+		t.Fatalf("stale table with the reload failing = %d, want 404", rec.Code)
+	}
+
+	restore()
+	execSQL(t, env, `UPDATE status_pages SET domain = '' WHERE slug = ?`, fxSlug)
+	pub.Invalidate()
+	if rec := getOn(env, testDomain, "/login"); rec.Code != http.StatusTeapot {
+		t.Fatalf("after recovery and unbinding = %d, want pass-through", rec.Code)
+	}
+}
+
+// Before any table has loaded, no host is a custom domain (accepted
+// fail-open). PrimeDomains lets the hub load the table before it listens.
+func TestPrimeDomains(t *testing.T) {
+	env := newEnv(t)
+	seedFixture(t, env, true, testDomain)
+	pub := NewPublic(PublicOptions{Store: env.Store, Clock: env.Clock, WebFS: testWebFS})
+	env.Handler = pub.Wrap(panelStub(env))
+
+	restore := breakStatusPages(t, env)
+	if err := pub.PrimeDomains(context.Background()); err == nil {
+		t.Fatalf("PrimeDomains with the table missing = nil, want an error")
+	}
+	if rec := getOn(env, testDomain, "/login"); rec.Code != http.StatusTeapot {
+		t.Fatalf("never loaded = %d, want pass-through (fail-open)", rec.Code)
+	}
+	restore()
+	if err := pub.PrimeDomains(context.Background()); err != nil {
+		t.Fatalf("PrimeDomains = %v", err)
+	}
+	if rec := getOn(env, testDomain, "/login"); rec.Code != http.StatusNotFound {
+		t.Fatalf("after PrimeDomains = %d, want 404", rec.Code)
+	}
 }
