@@ -449,18 +449,25 @@ param(
 
     # Windows PowerShell 5.1 (.NET Framework) may offer only TLS 1.0 and 1.1:
     # unless the setting is SystemDefault (0), which leaves the choice to
-    # Windows, TLS 1.2, and TLS 1.3 where .NET knows it, are required for the
-    # downloads. The setting belongs to the whole process, so it is put back
-    # when the script ends. PowerShell 7 leaves it at SystemDefault.
-    # Certificate validation is never turned off.
+    # Windows, it is set to TLS 1.2. TLS 1.3 is not added: on Windows builds
+    # whose Schannel lacks it, asking for it can break the handshake.
+    # PowerShell 7 leaves the setting at SystemDefault.
+    #
+    # Certificates are always validated. A session may have turned that off
+    # with a ServerCertificateValidationCallback (commonly { $true }); it is
+    # cleared for the downloads.
+    #
+    # Both settings belong to the whole process, so they are put back when
+    # the script ends.
     $SavedProtocol = [Net.ServicePointManager]::SecurityProtocol
+    $SavedCertificateCallback = [Net.ServicePointManager]::ServerCertificateValidationCallback
     try {
         if ([int]$SavedProtocol -ne 0) {
-            $protocol = [Net.SecurityProtocolType]::Tls12
-            if ([enum]::IsDefined([Net.SecurityProtocolType], 'Tls13')) {
-                $protocol = $protocol -bor [Net.SecurityProtocolType]'Tls13'
-            }
-            [Net.ServicePointManager]::SecurityProtocol = $protocol
+            [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        }
+        if ($null -ne $SavedCertificateCallback) {
+            [Net.ServicePointManager]::ServerCertificateValidationCallback = $null
+            Write-Log 'warning: this session had replaced certificate validation (ServerCertificateValidationCallback); certificates are validated for this install anyway'
         }
 
         $Arch = Get-Arch
@@ -572,5 +579,6 @@ param(
         }
     } finally {
         [Net.ServicePointManager]::SecurityProtocol = $SavedProtocol
+        [Net.ServicePointManager]::ServerCertificateValidationCallback = $SavedCertificateCallback
     }
 }

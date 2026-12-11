@@ -225,6 +225,72 @@ func TestInstallPs1RedirectLimit(t *testing.T) {
 	}
 }
 
+// Get-File, over plain http: a redirect without a Location fails and leaves
+// no file behind, and so does a body over the size limit; a protocol-relative
+// Location ("//host:port/path") is resolved against the current address and
+// followed.
+func TestInstallPs1GetFileEdgeCases(t *testing.T) {
+	skipUnlessWindows(t)
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/noloc":
+			w.WriteHeader(http.StatusFound)
+			w.Write([]byte("partial body"))
+		case "/protocol-relative":
+			w.Header().Set("Location", "//"+strings.TrimPrefix(srv.URL, "http://")+"/final")
+			w.WriteHeader(http.StatusMovedPermanently)
+		case "/final":
+			w.Write([]byte("hello"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	lines := runPs1Functions(t, strings.ReplaceAll(`
+$a = Join-Path $dir 'a'
+try { Get-File 'SRV/noloc' $a 1MB; 'a ok' } catch { 'a ' + $_.Exception.Message }
+'a exists ' + (Test-Path -LiteralPath $a)
+$b = Join-Path $dir 'b'
+Get-File 'SRV/protocol-relative' $b 1MB
+'b ' + [IO.File]::ReadAllText($b)
+$c = Join-Path $dir 'c'
+try { Get-File 'SRV/final' $c 3; 'c ok' } catch { 'c ' + $_.Exception.GetType().Name }
+'c exists ' + (Test-Path -LiteralPath $c)
+`, "SRV", srv.URL))
+	want := "a HTTP 302 without a Location header|a exists False|b hello|c SecurityException|c exists False"
+	if got := strings.Join(lines, "|"); got != want {
+		t.Errorf("want %q\ngot  %q", want, got)
+	}
+}
+
+// A session that had turned certificate validation off gets a warning; the
+// callback is cleared for the install and put back afterwards.
+func TestInstallPs1EnforcesCertificateValidation(t *testing.T) {
+	hub := hubWithAgent(t, fakeAgentExe(t))
+	ps := findPowerShell(t)
+	dir := t.TempDir()
+	command := `$text = [IO.File]::ReadAllText($args[0]); ` +
+		`[Net.ServicePointManager]::ServerCertificateValidationCallback = { $true }; ` +
+		`$before = [Net.ServicePointManager]::ServerCertificateValidationCallback; ` +
+		`& ([scriptblock]::Create($text)) -NoService; ` +
+		`Write-Output ("after: restored=" + [object]::ReferenceEquals($before, [Net.ServicePointManager]::ServerCertificateValidationCallback))`
+	cmd := exec.Command(ps, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command",
+		"& { "+command+" } '"+writePs1(t, hub)+"'")
+	cmd.Env = append(cleanEnv(), "OVP_INSTALL_DIR="+filepath.Join(dir, "agent"), "OVP_FAKE_LOG="+filepath.Join(dir, "agent.log"))
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if !strings.Contains(string(out), "warning: this session had replaced certificate validation") {
+		t.Errorf("no warning:\n%s", out)
+	}
+	if !strings.Contains(string(out), "after: restored=True") {
+		t.Errorf("the callback was not put back:\n%s", out)
+	}
+}
+
 type psRun struct {
 	code       int
 	out        string
