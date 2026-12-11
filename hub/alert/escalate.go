@@ -105,9 +105,9 @@ func (x *escalator) logBadList(ruleID int64, now time.Time) {
 // rule id uses that rule (none if it was disabled or deleted). Only probe
 // alerts are fired without a rule id; for them it picks the rule the engine
 // fired them with, by the engine's own rules: of the enabled rules of the
-// same kind (and an empty metric, as probe rules have) at the most specific
-// scope level (scopeSpecificity), the one with the lowest threshold, and of
-// equal thresholds the lowest id (stricter in eval.go). An alert without a
+// same kind, each at the most specific scope level of its (kind, metric)
+// (scopeSpecificity, as effectiveRules), the one with the lowest threshold,
+// and of equal thresholds the lowest id (stricter in eval.go). An alert without a
 // device is resolved against the engine's stand-in for the hub: ID 0 and no
 // group.
 func escalationRuleFor(c store.EscalationCandidate, rules []store.EscalationRule) (store.EscalationRule, bool) {
@@ -120,21 +120,29 @@ func escalationRuleFor(c store.EscalationCandidate, rules []store.EscalationRule
 		return store.EscalationRule{}, false
 	}
 	dev := &store.Device{ID: c.DeviceID, Group: c.DeviceGroup}
-	var best store.EscalationRule
-	top := 0
-	for _, r := range rules { // ordered by id
-		if r.Kind != c.Kind || r.Metric != "" {
+	top := map[string]int{} // most specific level per metric, as effectiveRules
+	for _, r := range rules {
+		if r.Kind != c.Kind {
 			continue
 		}
-		switch s := scopeSpecificity(r.ScopeType, r.ScopeValue, dev); {
-		case s == 0 || s < top:
-		case s > top:
-			best, top = r, s
-		case r.Threshold < best.Threshold:
-			best = r
+		if s := scopeSpecificity(r.ScopeType, r.ScopeValue, dev); s > top[r.Metric] {
+			top[r.Metric] = s
 		}
 	}
-	return best, top > 0
+	var best store.EscalationRule
+	found := false
+	for _, r := range rules { // ordered by id, so ties keep the lowest id
+		if r.Kind != c.Kind {
+			continue
+		}
+		if s := scopeSpecificity(r.ScopeType, r.ScopeValue, dev); s == 0 || s != top[r.Metric] {
+			continue
+		}
+		if !found || r.Threshold < best.Threshold {
+			best, found = r, true
+		}
+	}
+	return best, found
 }
 
 // candidateProbeID returns the probe a probe alert belongs to, or 0 for any

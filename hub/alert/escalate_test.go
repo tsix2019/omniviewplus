@@ -470,7 +470,8 @@ func TestEngineEscalationHonoursSilences(t *testing.T) {
 // Its alert stays unmarked; the other rules escalate as usual.
 func TestCorruptEscalationListNeverBroadcasts(t *testing.T) {
 	e := newEscEnv(t)
-	bad := e.alert(e.rule("global", "", "metric", 60, "not json"), "metric")
+	badRule := e.rule("global", "", "metric", 60, "not json")
+	bad := e.alert(badRule, "metric")
 	good := e.alert(e.rule("global", "", "offline", 60, "[7]"), "offline")
 	e.clk.Advance(time.Hour)
 	e.tick()
@@ -484,12 +485,33 @@ func TestCorruptEscalationListNeverBroadcasts(t *testing.T) {
 	if _, ok := e.escalatedAt(good); !ok {
 		t.Error("alert of the valid rule not marked as escalated")
 	}
+
+	// Once the list is repaired, the held alert escalates to the repaired
+	// list, exactly once.
+	ch, err := e.st.CreateChannel(context.Background(), &store.Channel{Name: "ops", Type: "webhook",
+		ConfigEnc: []byte("sealed"), Enabled: true, MinSeverity: "info"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p2ExecSQL(t, e.st, `UPDATE alert_rules SET escalate_channel_ids = ? WHERE id = ?`, fmt.Sprintf("[%d]", ch), badRule)
+	e.tick()
+	if len(e.sender.sent) != 2 || !reflect.DeepEqual(e.sender.sent[1].channels, []int64{ch}) {
+		t.Fatalf("sent %+v, want a second escalation to [%d] after the repair", e.sender.sent, ch)
+	}
+	if _, ok := e.escalatedAt(bad); !ok {
+		t.Error("alert of the repaired rule not marked as escalated")
+	}
+	e.tick()
+	if len(e.sender.sent) != 2 {
+		t.Fatalf("sent %d escalations after another tick, want still 2", len(e.sender.sent))
+	}
 }
 
 // The escalator resolves the rule of a rule-less (probe) alert exactly as the
 // engine picks the probe rule it fires with (effectiveRules, then stricter),
 // for devices, groups and the hub's own probes (device ID 0, no group), on
-// any rule set, including scopes the API refuses (device "0", group "").
+// any rule set, including scopes the API refuses (device "0", group "") and
+// probe rules with a metric, which the engine levels per (kind, metric).
 func TestEscalationRuleMatchesEngine(t *testing.T) {
 	ctx := context.Background()
 	st, _ := newP2Store(t)
@@ -498,14 +520,20 @@ func TestEscalationRuleMatchesEngine(t *testing.T) {
 		scopeType, scopeValue string
 		threshold             float64
 		enabled               bool
+		metric                string
 	}{
-		{"global", "", 3, true}, {"global", "", 2, true}, {"global", "", 1, false},
-		{"group", "edge", 5, true}, {"group", "edge", 4, true}, {"group", "", 1, true},
-		{"device", "7", 9, true}, {"device", "7", 9, true}, {"device", "0", 1, true}, {"device", "8", 1, false},
+		{"global", "", 3, true, ""}, {"global", "", 2, true, ""}, {"global", "", 1, false, ""},
+		{"group", "edge", 5, true, ""}, {"group", "edge", 4, true, ""}, {"group", "", 1, true, ""},
+		{"device", "7", 9, true, ""}, {"device", "7", 9, true, ""}, {"device", "0", 1, true, ""}, {"device", "8", 1, false, ""},
+		// A metric puts a probe rule in a level of its own: it neither
+		// overrides nor is overridden by the rules without one.
+		{"group", "core", 0.5, true, "x"}, // the strictest for device 8 in core
+		{"device", "9", 7, true, "x"},     // device 9 still gets the global 2
+		{"global", "", 0.25, false, "y"},  // disabled: ignored
 	}
 	for _, r := range rules {
-		p2ExecSQL(t, st, `INSERT INTO alert_rules (name, scope_type, scope_value, kind, threshold, enabled, created_at)
-			VALUES ('r', ?, ?, 'probe', ?, ?, 1)`, r.scopeType, r.scopeValue, r.threshold, r.enabled)
+		p2ExecSQL(t, st, `INSERT INTO alert_rules (name, scope_type, scope_value, kind, metric, threshold, enabled, created_at)
+			VALUES ('r', ?, ?, 'probe', ?, ?, ?, 1)`, r.scopeType, r.scopeValue, r.metric, r.threshold, r.enabled)
 	}
 	all, err := st.ListAlertRules(ctx)
 	if err != nil {
