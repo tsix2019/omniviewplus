@@ -1,0 +1,241 @@
+package collector
+
+import (
+	"context"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/tsix2019/omniviewplus/agent/execx"
+	"github.com/tsix2019/omniviewplus/internal/clock"
+	"github.com/tsix2019/omniviewplus/proto/metrics"
+)
+
+// Snapshotter is implemented by collectors that also publish a non-numeric
+// state snapshot (see ovpv1.Snapshot).
+type Snapshotter interface {
+	SnapshotKind() string
+	// SnapshotSupported reports whether this collector can produce snapshots
+	// on this machine at all.
+	SnapshotSupported() bool
+	// Snapshot returns the most recent snapshot JSON, or nil when none exists yet.
+	Snapshot() []byte
+}
+
+// DeepOptions configures the v0.2 collectors. Zero fields get defaults.
+type DeepOptions struct {
+	Runner     execx.Runner
+	Clock      clock.Clock
+	SysRoot    string // default: $HOST_SYS or /sys
+	ProcRoot   string // default: $HOST_PROC or /proc
+	DockerHost string // default: unix:///var/run/docker.sock
+	Smartctl   string // default: smartctl (looked up in PATH)
+	Inline     bool   // run refreshes synchronously (diagnose, tests)
+}
+
+var (
+	deepMu   sync.RWMutex
+	deepOpts DeepOptions
+)
+
+// SetDeepOptions must be called once at start-up, before any collector runs.
+func SetDeepOptions(o DeepOptions) {
+	deepMu.Lock()
+	deepOpts = o
+	deepMu.Unlock()
+}
+
+func currentDeepOptions() DeepOptions {
+	deepMu.RLock()
+	defer deepMu.RUnlock()
+	return deepOpts.withDefaults()
+}
+
+func envOr(key, def string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
+}
+
+func (o DeepOptions) withDefaults() DeepOptions {
+	if o.Runner == nil {
+		o.Runner = execx.Default()
+	}
+	if o.Clock == nil {
+		o.Clock = clock.Real()
+	}
+	if o.SysRoot == "" {
+		o.SysRoot = envOr("HOST_SYS", "/sys")
+	}
+	if o.ProcRoot == "" {
+		o.ProcRoot = envOr("HOST_PROC", "/proc")
+	}
+	if o.DockerHost == "" {
+		o.DockerHost = "unix:///var/run/docker.sock"
+	}
+	if o.Smartctl == "" {
+		o.Smartctl = "smartctl"
+	}
+	return o
+}
+
+// deepBase resolves options lazily so collectors can be registered in init()
+// before the configuration is known. Tests set preset.
+type deepBase struct {
+	preset *DeepOptions
+	once   sync.Once
+	o      DeepOptions
+}
+
+func (b *deepBase) opts() DeepOptions {
+	b.once.Do(func() {
+		if b.preset != nil {
+			b.o = b.preset.withDefaults()
+		} else {
+			b.o = currentDeepOptions()
+		}
+	})
+	return b.o
+}
+
+// refreshBudget bounds one background refresh (several external commands).
+const refreshBudget = 2 * time.Minute
+
+// refresher gives a collector its own interval, independent of how often
+// Collect is called.
+type refresher struct {
+	interval time.Duration // 0: refresh on every kick
+
+	mu      sync.Mutex
+	last    time.Time
+	ran     bool
+	running bool
+}
+
+// kick runs fn when the interval has elapsed since the previous run started
+// and no run is in flight. With inline=false fn runs in a new goroutine.
+func (r *refresher) kick(clk clock.Clock, inline bool, fn func(ctx context.Context)) {
+	now := clk.Now()
+	r.mu.Lock()
+	if r.running || (r.ran && now.Sub(r.last) < r.interval) {
+		r.mu.Unlock()
+		return
+	}
+	r.running, r.ran, r.last = true, true, now
+	r.mu.Unlock()
+
+	run := func() {
+		ctx, cancel := context.WithTimeout(context.Background(), refreshBudget)
+		defer cancel()
+		fn(ctx)
+		r.mu.Lock()
+		r.running = false
+		r.mu.Unlock()
+	}
+	if inline {
+		run()
+		return
+	}
+	go run()
+}
+
+// sampleCache holds the result of the latest refresh.
+type sampleCache struct {
+	mu      sync.Mutex
+	samples []Sample
+	snap    []byte
+	dead    bool
+}
+
+func (c *sampleCache) set(samples []Sample, snap []byte) {
+	c.mu.Lock()
+	if !c.dead {
+		c.samples, c.snap = samples, snap
+	}
+	c.mu.Unlock()
+}
+
+func (c *sampleCache) appendTo(out []Sample) []Sample {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append(out, c.samples...)
+}
+
+func (c *sampleCache) snapshot() []byte {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.snap
+}
+
+// kill marks the collector as unsupported until restart and drops its data.
+func (c *sampleCache) kill() {
+	c.mu.Lock()
+	c.dead, c.samples, c.snap = true, nil, nil
+	c.mu.Unlock()
+}
+
+func (c *sampleCache) isDead() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.dead
+}
+
+// unsupportedOnly stands in for a collector that is compiled out or not
+// available on this platform, so the panel shows "unsupported" instead of
+// silently missing data.
+type unsupportedOnly struct {
+	name    string
+	metrics []string
+}
+
+var _ Collector = unsupportedOnly{}
+
+func (u unsupportedOnly) Name() string          { return u.name }
+func (u unsupportedOnly) Unsupported() []string { return u.metrics }
+func (u unsupportedOnly) Collect(_ context.Context, _ time.Duration, out []Sample) ([]Sample, error) {
+	return out, nil
+}
+
+var (
+	sensorsMetrics = []string{metrics.TempCelsius, metrics.FanRPM}
+	gpuMetrics     = []string{metrics.GPUUsage, metrics.GPUMemUsed, metrics.GPUMemTotal, metrics.GPUTemp, metrics.GPUPower}
+	smartMetrics   = []string{
+		metrics.SmartHealth, metrics.SmartTemp, metrics.SmartPowerOnHours, metrics.SmartReallocated,
+		metrics.SmartPending, metrics.SmartWearPct, metrics.SmartMediaErrors,
+	}
+	poolsMetrics      = []string{metrics.PoolHealth, metrics.PoolUsed, metrics.PoolTotal}
+	containersMetrics = []string{
+		metrics.ContainerState, metrics.ContainerCPU, metrics.ContainerMem, metrics.ContainerMemLimit,
+		metrics.ContainerRxBps, metrics.ContainerTxBps, metrics.ContainerRestarts,
+	}
+	servicesMetrics = []string{metrics.SvcFailed, metrics.PkgUpdates}
+)
+
+func readTrim(path string) (string, bool) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", false
+	}
+	return strings.TrimSpace(string(b)), true
+}
+
+func readNum(path string) (float64, bool) {
+	s, ok := readTrim(path)
+	if !ok {
+		return 0, false
+	}
+	v, err := strconv.ParseFloat(s, 64)
+	return v, err == nil
+}
+
+// clipLabel cuts a label to the protocol limit of 128 characters.
+func clipLabel(s string) string {
+	r := []rune(s)
+	if len(r) <= 128 {
+		return s
+	}
+	return string(r[:128])
+}
