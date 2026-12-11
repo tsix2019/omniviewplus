@@ -168,3 +168,32 @@ func TestInstallHubScriptInstallsByRenameOnly(t *testing.T) {
 		}
 	}
 }
+
+// nginx inherits proxy_set_header from the server level only into locations
+// that set none themselves. Every location that sets its own must repeat the
+// forwarding headers, or the hub sees the proxy's address for its clients.
+func TestNginxLocationsKeepForwardingHeaders(t *testing.T) {
+	conf := active(read(t, "nginx.conf.example"))
+	forwarding := []string{
+		"proxy_set_header Host              $host;",
+		"proxy_set_header X-Real-IP         $remote_addr;",
+		"proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;",
+		"proxy_set_header X-Forwarded-Proto $scheme;",
+	}
+	blocks := strings.Split(conf, "location ")[1:]
+	if len(blocks) < 3 {
+		t.Fatalf("found %d location blocks, want 3", len(blocks))
+	}
+	for _, b := range blocks {
+		b, _, _ = strings.Cut(b, "}")
+		name, _, _ := strings.Cut(b, " {")
+		if !strings.Contains(b, "proxy_set_header") {
+			continue
+		}
+		for _, h := range forwarding {
+			if !strings.Contains(b, h) {
+				t.Errorf("location %s sets its own headers but lacks %q", name, h)
+			}
+		}
+	}
+}
