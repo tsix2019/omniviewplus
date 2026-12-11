@@ -3,6 +3,7 @@ package ingest
 import (
 	"errors"
 	"runtime"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -268,7 +269,7 @@ func TestLogBrokerDropDevice(t *testing.T) {
 	s1, _ := b.open(7, "a", 0, true)
 	s2, _ := b.open(7, "b", 0, true)
 	other, _ := b.open(8, "c", 0, true)
-	b.dropDevice(7, "agent reconnected")
+	b.dropDevice(7, "agent reconnected", false)
 	for _, s := range []*LogStream{s1, s2} {
 		ev, ok := p2Recv(t, s)
 		if !ok || !ev.EOF || ev.Err != "agent reconnected" {
@@ -276,7 +277,32 @@ func TestLogBrokerDropDevice(t *testing.T) {
 		}
 	}
 	if len(link.cancels()) != 0 {
-		t.Fatal("dropDevice must not send LogCancel")
+		t.Fatal("dropDevice without cancel must not send LogCancel")
+	}
+	b.chunk(8, p2Data(other.ID, "x"))
+	if ev, ok := p2Recv(t, other); !ok || string(ev.Data) != "x" {
+		t.Fatal("streams of other devices must survive")
+	}
+}
+
+// On a reconnect the hub cancels the dropped streams on the new connection
+// (cleanup item a): a LogRequest that went out on it just before would
+// otherwise leave the agent streaming a log nobody reads.
+func TestLogBrokerDropDeviceCancel(t *testing.T) {
+	b, link, _ := newP2Broker()
+	s1, _ := b.open(7, "a", 0, true)
+	s2, _ := b.open(7, "b", 0, true)
+	other, _ := b.open(8, "c", 0, true)
+	b.dropDevice(7, "agent reconnected", true)
+	for _, s := range []*LogStream{s1, s2} {
+		if ev, ok := p2Recv(t, s); !ok || !ev.EOF || ev.Err != "agent reconnected" {
+			t.Fatalf("event = %+v ok=%v", ev, ok)
+		}
+	}
+	got := link.cancels()
+	slices.Sort(got)
+	if want := []uint64{s1.ID, s2.ID}; !slices.Equal(got, want) {
+		t.Fatalf("cancels = %v, want %v", got, want)
 	}
 	b.chunk(8, p2Data(other.ID, "x"))
 	if ev, ok := p2Recv(t, other); !ok || string(ev.Data) != "x" {
@@ -388,7 +414,7 @@ func TestLogBrokerCancelsStreamEndedDuringOpen(t *testing.T) {
 	var b *logBroker
 	send := func(id int64, m *ovpv1.HubMessage) bool {
 		if m.GetLogRequest() != nil {
-			b.dropDevice(id, "agent reconnected")
+			b.dropDevice(id, "agent reconnected", false)
 		}
 		return link.send(id, m)
 	}

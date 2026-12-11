@@ -192,7 +192,12 @@ func (b *logBroker) chunk(deviceID int64, c *ovpv1.LogChunk) {
 }
 
 // dropDevice ends all streams of a device, e.g. when its agent reconnects.
-func (b *logBroker) dropDevice(deviceID int64, reason string) {
+// cancel sends a LogCancel for each of them to the device's current
+// connection. On a reconnect that connection is the new one: a stream the
+// agent started there in the short window before dropDevice ran would
+// otherwise keep sending a log nobody reads, while an agent that never saw
+// a stream ignores the LogCancel (stream ids are never reused).
+func (b *logBroker) dropDevice(deviceID int64, reason string, cancel bool) {
 	b.mu.Lock()
 	var list []*LogStream
 	for _, s := range b.streams {
@@ -202,7 +207,7 @@ func (b *logBroker) dropDevice(deviceID int64, reason string) {
 	}
 	b.mu.Unlock()
 	for _, s := range list {
-		b.end(s, &LogEvent{EOF: true, Err: reason}, false)
+		b.end(s, &LogEvent{EOF: true, Err: reason}, cancel)
 	}
 }
 

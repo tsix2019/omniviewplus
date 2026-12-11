@@ -32,9 +32,11 @@ func (h *Hub) initP2(o Options) {
 
 // onHelloP2 is called after a Hello was accepted and stored, before Welcome.
 // UpdateDeviceHello has already stored the announced capabilities; what is
-// left is ending the log streams of the device's previous connection.
+// left is ending the log streams of the device's previous connection. The
+// new session is registered already, so an OpenLog in between may have sent
+// its LogRequest on the new connection: the LogCancel stops that stream.
 func (h *Hub) onHelloP2(deviceID int64) {
-	h.p2.logs.dropDevice(deviceID, "agent reconnected")
+	h.p2.logs.dropDevice(deviceID, "agent reconnected", true)
 }
 
 // handleP2 consumes the v0.2 agent messages. It returns false for every
