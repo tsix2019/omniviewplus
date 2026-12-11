@@ -18,17 +18,18 @@ type agentState struct {
 	Hub      string `json:"hub"`
 }
 
-// readState returns the agent's state file, or ok == false while it does not
-// exist yet. A file that exists but cannot be read or parsed fails the test
-// (the agent writes it atomically).
+// readState returns the agent's state file, or ok == false while it cannot be
+// read yet: missing, or briefly locked while the agent replaces it (Windows
+// reports a sharing violation then). Content that does not parse fails the
+// test, because the agent writes the file atomically.
 func readState(t *testing.T, path string) (st agentState, ok bool) {
 	t.Helper()
 	data, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		return st, false
-	}
 	if err != nil {
-		t.Fatalf("state file: %v", err)
+		if !os.IsNotExist(err) {
+			t.Logf("state file not readable yet: %v", err)
+		}
+		return st, false
 	}
 	if err := json.Unmarshal(data, &st); err != nil {
 		t.Fatalf("state file %s: %v", data, err)
