@@ -41,9 +41,28 @@ The systemd and Docker paths are exercised by CI and automated tests. The Window
 | `--name <name>` | Display name used when the device registers for the first time |
 | `--github-mirror <prefix>` | Download mirror prefix used when falling back to GitHub |
 | `--no-service` | Install the binary but do not register a service |
+| `--enable-docker` | Let the agent use the container runtime socket, for container metrics and logs. systemd only. Makes the agent root-equivalent; see [Access to containers and SMART data](/reference/agent-config#privileges) |
+| `--enable-smart` | Let the agent read SMART data with `smartctl`. systemd only. Makes the agent root-equivalent; see [Access to containers and SMART data](/reference/agent-config#privileges) |
+| `--disable-docker`, `--disable-smart` | Take a grant back. The choice is kept in the configuration file, so a run without any of these options keeps the earlier grant |
 | `--insecure-download` | Allow `https` downloads with BusyBox `wget`, which does not verify certificates. Not recommended |
 | `--dry-run` | Print what would be done without changing anything |
 | `--uninstall` | Remove the service and the agent without running the installed binary. The configuration file, the state directory and the service user are kept |
+
+### Containers and SMART data
+
+Under systemd the agent runs as an unprivileged user and cannot reach the Docker socket or the disks, so containers and SMART are reported as not supported until you allow it. Both permissions are opt-in, because each makes the agent's service user root-equivalent:
+
+```sh
+curl -fsSL https://mon.example.com/install.sh | sh -s -- --hub https://mon.example.com --token <token> --enable-docker --enable-smart
+```
+
+To take them back, run the script again with `--disable-docker` and/or `--disable-smart`. Run without these options, the script keeps what the configuration file says. The options only change systemd units: under OpenRC the agent gets neither permission, and under procd and launchd it runs as root anyway. Details, including NVMe disks, are in [Access to containers and SMART data](/reference/agent-config#privileges).
+
+### Upgrading an agent from v0.1 {#upgrade-from-v01}
+
+An upgrade pushed from the panel, or `ovp-agent update`, replaces only the agent binary. The service definition stays as the v0.1 install wrote it. The new collectors run anyway, and those that need no extra permission, such as temperatures, most GPUs, pools and services, start reporting. For container metrics and logs, and for SMART data, re-run the install script on that machine with `--enable-docker` or `--enable-smart`. That is the only way to get the permissions into the systemd unit. The script asks for a token as on a first install (`--token`, `--enroll-token` or `OVP_TOKEN`); see [One command for many machines](#one-command-for-many-machines) for what a second run with an enrollment token does.
+
+Keep this in mind if you later roll the agent back to v0.1: see [Configuration files and older agents](/reference/agent-config#older-agents).
 
 ### Keeping a token out of the process list
 

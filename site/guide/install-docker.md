@@ -119,3 +119,33 @@ Why each option is there:
 Instead of an enrollment token you can pass a device token with `OVP_TOKEN`. Anyone who can run `docker inspect` on the host can read environment variables of a container, so keep the token in a `.env` file or a Compose secret rather than in shell history. All settings are listed in [Agent configuration](/reference/agent-config); `deploy/docker-compose.yml` contains the same agent service as a commented-out block.
 
 An agent running in Docker does not upgrade itself. Pull the new image and recreate the container.
+
+### Containers and the Docker socket {#containers-and-the-docker-socket}
+
+Without further options the agent in the container cannot see the host's containers, so the `containers` metrics are reported as not supported and container logs are not offered. To monitor the containers of this host, give the agent the Docker socket and the socket's group. The agent runs as user `10001`, so the group is needed as well as the mount:
+
+```sh
+docker run ... \
+  -v /var/run/docker.sock:/var/run/docker.sock:ro \
+  --group-add "$(stat -c %g /var/run/docker.sock)" \
+  ...
+```
+
+`deploy/docker-compose.yml` contains the same two settings as commented-out lines in the agent service (`- /var/run/docker.sock:/var/run/docker.sock:ro` and `group_add`).
+
+::: warning This makes the agent container root-equivalent on the host
+Whoever can use the Docker socket can start a privileged container that mounts the host's `/`, so the agent container, and anyone who takes it over, then controls the host. `:ro` only makes the socket file read-only. It does not limit what can be done through the Docker API. The agent itself only sends `GET` requests. Mount the socket only if that is acceptable for this host.
+:::
+
+### What the v0.2 collectors can see in the container
+
+| Collector | In the agent container |
+|---|---|
+| `sensors` | Works, from the host's `/sys` (`HOST_SYS`) |
+| `gpu` | AMD from the host's `/sys`. Nvidia and Intel need `nvidia-smi` and `intel_gpu_top`, which the image does not contain |
+| `smart` | Not supported: the image contains no `smartctl` |
+| `pools` | Linux md arrays from the host's `/proc/mdstat`. ZFS and btrfs need `zpool` and `btrfs`, which the image does not contain |
+| `containers` | Only with the Docker socket, see above |
+| `services` | Not supported: in a container the agent cannot see the host's systemd units and packages, so `svc.failed` and `pkg.updates` are reported as not supported |
+
+For SMART data, ZFS or btrfs pools and services, install the agent on the host with the [install script](/guide/install-script) instead.

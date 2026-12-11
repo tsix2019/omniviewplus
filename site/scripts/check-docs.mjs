@@ -68,6 +68,14 @@ const AGENT_CODE_EXTRA = [
   '--enable-docker', '--enable-smart', 'enable_docker', 'enable_smart',
 ]
 
+// Options of hub/installer/install.sh that take no value (the ones with a
+// value appear as `--hub <url>` and so on). The v0.2 privilege switches are
+// the reason for this list: the install-script page must name all of them.
+const INSTALL_SCRIPT_FLAGS = [
+  '--no-service', '--enable-docker', '--enable-smart', '--disable-docker', '--disable-smart',
+  '--uninstall', '--insecure-download', '--dry-run',
+]
+
 // Phase 1 spec, section 9.3.
 const CHANNEL_TYPES = ['feishu', 'wecom', 'dingtalk', 'bark', 'webhook', 'email', 'telegram', 'ntfy']
 
@@ -116,6 +124,7 @@ function requireCode(page, tokens) {
 requireCode('reference/hub-config.md', [...HUB_KEYS, ...HUB_CODE_EXTRA])
 requireCode('reference/agent-config.md', [...AGENT_KEYS, ...AGENT_CODE_EXTRA])
 requireCode('guide/alerts.md', CHANNEL_TYPES)
+requireCode('guide/install-script.md', INSTALL_SCRIPT_FLAGS)
 
 // 4. The only real email address on the site is the project contact address.
 const meta = JSON.parse(readFileSync(resolve(siteDir, 'meta.json'), 'utf8'))

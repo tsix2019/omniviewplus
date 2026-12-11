@@ -39,11 +39,34 @@ Use the flag `--config <path>` to load a different file. A file named this way m
 | `OVP_SMARTCTL` | `--smartctl` | `smartctl` | empty (look up `smartctl` in `PATH`) | Path of the `smartctl` executable for the `smart` collector |
 | `OVP_CONTAINER_LOGS` | `--container-logs` | `container_logs` | `true` | With `false` the agent does not offer container logs and refuses log requests from the hub |
 
-`ovp-agent install` also takes `--enable-docker` and `--enable-smart` (the install script passes them on). Under systemd, `--enable-docker` adds the service to the `docker` group, and `--enable-smart` adds it to the `disk` group and grants `CAP_SYS_RAWIO` and `CAP_SYS_ADMIN`, so that the `containers` and `smart` collectors can read their data. Both make the agent's service user root-equivalent; they are off by default. The choice is stored in the configuration file as `enable_docker` and `enable_smart`, so a later install keeps it. To take a grant back, re-run the install script with `--disable-docker` or `--disable-smart` (or `--enable-docker=false`, `--enable-smart=false`); the script runs a freshly downloaded copy as root, which the service user cannot have modified. They have no environment variable and only affect systemd units.
-
 Two more switches exist that are not in the table. `--config` is a flag only (see above). `OVP_INSTALL_TYPE` is an environment variable only: `docker`, `package` or unset for a plain binary. The Docker image sets it to `docker`; for `docker` and `package` the agent never replaces its own binary, because the image or the package manager owns it. You normally never set it yourself.
 
 The host paths that the Docker image reads metrics from are set with the separate variables `HOST_PROC`, `HOST_SYS`, `HOST_ETC` and `HOST_ROOT`. See [Install with Docker](/guide/install-docker#agent).
+
+### Access to containers and SMART data {#privileges}
+
+On systemd, the agent runs as the unprivileged user `ovp-agent` with an empty capability set. In that state it cannot reach the container runtime socket and cannot read SMART data, so the `containers` and `smart` collectors report their metrics as not supported. Two install options change this. Both are off by default:
+
+| Option | What the systemd unit gets | Effect |
+|---|---|---|
+| `--enable-docker` | `SupplementaryGroups=docker`, only if the `docker` group exists | The agent can use the container runtime socket: container metrics, the container snapshot and container logs |
+| `--enable-smart` | `SupplementaryGroups=disk`, if the group exists, and `CAP_SYS_RAWIO` and `CAP_SYS_ADMIN` as both `AmbientCapabilities` and `CapabilityBoundingSet` | `smartctl` can open the disks. `CAP_SYS_RAWIO` covers SATA and SAS, and `CAP_SYS_ADMIN` covers NVMe admin commands |
+
+::: warning Both options make the agent root-equivalent
+Whoever can use the Docker socket can start a privileged container and so control the host. The `disk` group can read and write every disk directly, and `CAP_SYS_ADMIN` is close to full root. The agent's service user can also replace its own binary (see [Running the agent as root](/guide/install-script#root-and-force)), so someone who takes over the agent keeps these rights. Turn the options on only on machines where that is acceptable.
+:::
+
+- The install script takes the same options and passes them on: `--enable-docker`, `--enable-smart`, and `--disable-docker` and `--disable-smart` to take a grant back. `ovp-agent install` accepts `--enable-docker=false` and `--enable-smart=false` for the same purpose.
+- The choice is stored in the configuration file as `enable_docker` and `enable_smart`. A later install without the option keeps it, so it has to be taken back explicitly. Run as root, `ovp-agent install` refuses the installed binary, which the service user may have modified, so grant and revoke by re-running the install script. The script runs a freshly downloaded copy as root.
+- They only change systemd units. OpenRC, procd, launchd, Windows and the Docker image ignore them. Under OpenRC the agent runs without these rights, so containers and SMART are reported as not supported. Under procd (OpenWrt) and launchd (macOS) the agent already runs as root. In Docker, see [Install with Docker](/guide/install-docker#containers-and-the-docker-socket).
+- They have no environment variable or flag of `run`. Only `install` reads them.
+- NVMe controller nodes (`/dev/nvme*`) usually belong to `root` with mode `0600`, not to the `disk` group. Even with `--enable-smart`, the agent may then not read NVMe SMART data unless it runs as root or a udev rule gives those nodes to the `disk` group. `ovp-agent diagnose` names this case. This has not yet been checked on real NVMe hardware.
+- If Docker is installed after the agent, re-run the install script with `--enable-docker`: the `docker` group did not exist at the first install, so the unit could not name it. The script rewrites the unit and restarts the agent.
+- An agent upgraded from v0.1 through the panel or `ovp-agent update` keeps the unit of its v0.1 install. Re-run the install script to grant either option; see [Upgrading an agent from v0.1](/guide/install-script#upgrade-from-v01).
+
+### Configuration files and older agents {#older-agents}
+
+A configuration file is checked strictly: an agent refuses a key it does not know. `ovp-agent install` leaves the v0.2 keys (`docker_host`, `smartctl`, `container_logs`, `enable_docker`, `enable_smart`) out of the file while they hold their defaults, so a file written by v0.2 still loads in a v0.1 agent. Once a grant is on or one of these keys has another value, a v0.1 agent can no longer read the file and stops with `field ... not found`. This matters when you roll an agent back to v0.1 or copy the file to a machine with an older agent. Remove those lines first.
 
 ### Tokens
 
@@ -68,16 +91,46 @@ log_level: info
 
 ## Collectors
 
-| Collector | Metrics |
-|---|---|
-| `host` | CPU usage (total and per core), memory, swap, load averages, uptime |
-| `disk` | Used and total space and usage per mount point. Only real file systems are included; tmpfs, overlay, squashfs and similar are left out |
-| `diskio` | Read and write rate and busy time per whole disk, not per partition |
-| `net` | Receive and transmit rate and totals per interface and summed. Loopback and virtual interfaces (`lo`, `docker*`, `veth*`, `br-*` and similar) are left out |
+| Collector | Metrics | Interval |
+|---|---|---|
+| `host` | CPU usage (total and per core), memory, swap, load averages, uptime | every report |
+| `disk` | Used and total space and usage per mount point. Only real file systems are included; tmpfs, overlay, squashfs and similar are left out | every report |
+| `diskio` | Read and write rate and busy time per whole disk, not per partition | every report |
+| `net` | Receive and transmit rate and totals per interface and summed. Loopback and virtual interfaces (`lo`, `docker*`, `veth*`, `br-*` and similar) are left out | every report |
+| `sensors` | Temperatures (`temp.celsius`) and fan speeds (`fan.rpm`). On Linux from `/sys/class/hwmon` and `/sys/class/thermal`. On Windows only temperatures, from the ACPI thermal zones (WMI `MSAcpi_ThermalZoneTemperature`), which many boards do not provide. Not on macOS | every report |
+| `gpu` | Usage, memory used and total, temperature and power per GPU (`gpu.*`). Nvidia through `nvidia-smi`, AMD from sysfs, Intel through `intel_gpu_top` (usage and power only) | every report |
+| `smart` | Disk health, temperature, power-on hours, reallocated and pending sectors, wear, NVMe media errors (`smart.*`), plus a snapshot with the details of each disk. Needs `smartctl` | 30 minutes |
+| `pools` | Health, used and total space of ZFS pools (`zpool`), btrfs file systems (`btrfs`) and Linux md arrays (`/proc/mdstat`, health only) (`pool.*`), plus a snapshot. Linux only | 5 minutes |
+| `containers` | State, CPU (percent of one core, so it can exceed 100), memory and limit, network rates and restarts per container (`container.*`), plus a snapshot (name, image, state, health, ports, restarts). Through the Docker Engine API on the socket of `OVP_DOCKER_HOST`; Podman works through its Docker-compatible socket. At most 200 containers, sorted by name; the snapshot says when the list was cut. Linux only | every report, at least 10 seconds |
+| `services` | Number of failed systemd units (`svc.failed`) and of upgradable packages (`pkg.updates`, from `apt`, `dnf`, `yum`, `apk`, `pacman` or `opkg`), plus a snapshot with the failed units. Linux only | 5 minutes; packages every 6 hours |
 
-The agent also sends a hardware inventory (system, CPU, memory, disks, network interfaces, mainboard) and its IP addresses. It does not read any serial numbers.
+The agent also sends a hardware inventory (system, CPU, memory, disks, network interfaces, mainboard) and its IP addresses. It does not read any serial numbers, including those in the `smartctl` output.
 
-Metrics a platform cannot provide are reported as not supported and shown that way in the panel: load averages on Windows, and disk busy time on Windows and macOS. Per-core CPU usage is not reported on machines with more than 64 cores.
+Metrics a platform cannot provide are reported as not supported and shown that way in the panel: load averages on Windows, and disk busy time on Windows and macOS. Per-core CPU usage is not reported on machines with more than 64 cores. A collector whose tool, sysfs directory or socket is missing, or which may not use it, reports its metrics as not supported too. It never sends zeros instead. `ovp-agent diagnose` names the reason for each one.
+
+The low-resource build (build tag `ovp_lite`) leaves out `gpu`, `smart`, `pools`, `containers` and `services`. It reports their metrics as not supported.
+
+The `smart`, `pools`, `containers` and `services` collectors also send a snapshot, the current state as a whole, such as the list of containers. It is sent when it changes and at least every 10 minutes. The hub keeps the latest snapshot of each kind and returns it at `GET /api/v1/devices/{id}/snapshots/{kind}` (`containers`, `smart`, `pools` or `services`; viewer role). A device announces which snapshots it sends in its `capabilities`.
+
+### Requirements for hardware and container collection
+
+- Disk health needs smartmontools 7.0 or newer, which provides `smartctl --json`. Without it the `smart` metrics show as not supported. Under systemd the agent also needs `--enable-smart` (see [Access to containers and SMART data](#privileges)).
+- GPU: Nvidia needs `nvidia-smi`. AMD is read from kernel sysfs and needs no extra tool. Intel needs `intel_gpu_top` (igt-gpu-tools) and the agent running as root, which it does not under systemd and OpenRC. Without root, usage and power of an Intel GPU stay empty. Memory and temperature are not available for Intel.
+- Containers: the agent's user must be able to reach the container runtime socket. Under systemd, that is what `--enable-docker` grants. If you install the agent first and Docker later, re-run the install script with `--enable-docker`; it rewrites the unit with the new `docker` group and restarts the agent. (A socket that only appears later while the agent already has access is picked up by itself. The hub learns that container logs and the container snapshot are available at the agent's next connection.)
+- Access to the Docker socket is equivalent to root on the machine. If you do not want to grant it, leave `--enable-docker` off, or turn the `containers` collector off (`OVP_COLLECTORS=all,-containers`).
+- The agent reads SMART data every 30 minutes, which wakes up disks that are in standby.
+- Failed units need systemd. Under the hardened systemd unit, `dnf` and `yum` read only their existing cache (`-C`), so `pkg.updates` is as fresh as the last metadata refresh done by the system. Whether `btrfs filesystem usage` works without `CAP_SYS_ADMIN` has not yet been checked on a real system.
+- The agent in the Docker image cannot see the host's services and packages, so `svc.failed` and `pkg.updates` are not supported there. See [Install with Docker](/guide/install-docker#containers-and-the-docker-socket) for what works in the container.
+
+## Container logs
+
+With the `containers` collector working and `OVP_CONTAINER_LOGS` left at `true`, a user can follow a container's log from the hub: `GET /api/v1/devices/{id}/containers/{name}/logs` returns server-sent events. The hub asks the agent, the agent reads the log from the container runtime and passes it on, and the hub forwards it. Nothing is stored on the hub.
+
+- Opening a log needs the operator role, through a signed-in session or an API token with the `write` scope. Viewers and tokens with the `read` scope are refused (`403`). Logs can contain secrets, such as connection strings that an application prints.
+- Every opened log is written to the audit log (action `container.logs`, with the container name).
+- An agent serves at most 4 logs at a time, a log ends after 30 minutes, and `tail` sends at most 1000 existing lines first. The agent stops reading once the log is closed.
+- The agent only reads. It uses `GET` requests of the Docker Engine API, and the container name from the hub only becomes part of the request path after it has been checked.
+- With `OVP_CONTAINER_LOGS=false` the agent does not offer logs, and the hub answers `409 capability_missing`.
 
 ## Probe allowlist
 

@@ -30,7 +30,7 @@ Point the agent at your CA certificate with `OVP_CA_FILE` (or `--ca-file`). The 
 
 ## Why does a metric show "Not supported" instead of a number?
 
-The agent tells the hub which metrics its platform cannot provide, and the panel shows those as not supported rather than as zero. Load averages are not available on Windows, and disk busy time is not available on Windows and macOS. `ovp-agent diagnose` (run as in the previous question) lists what your machine cannot provide.
+The agent tells the hub which metrics its platform cannot provide, and the panel shows those as not supported rather than as zero. Load averages are not available on Windows, and disk busy time is not available on Windows and macOS. Temperatures, GPUs, SMART, pools, containers and services need hardware, tools or permissions that many machines lack; containers and SMART in particular stay not supported under systemd until you allow them at install time (see [Access to containers and SMART data](/reference/agent-config#privileges)). `ovp-agent diagnose` (run as in the previous question) lists what your machine cannot provide, and why.
 
 ## I forgot my password or lost my authenticator.
 

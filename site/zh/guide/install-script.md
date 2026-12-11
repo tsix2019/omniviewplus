@@ -41,9 +41,28 @@ systemd 和 Docker 路径由 CI 与自动化测试覆盖。Windows 服务、laun
 | `--name <name>` | 设备首次登记时使用的显示名 |
 | `--github-mirror <prefix>` | 回退到 GitHub 下载时使用的镜像前缀 |
 | `--no-service` | 只安装二进制，不注册服务 |
+| `--enable-docker` | 允许采集端使用容器运行时的套接字，用于容器指标和日志。只对 systemd 生效。会让采集端等同于 root，见[容器与 SMART 数据的访问权限](/zh/reference/agent-config#privileges) |
+| `--enable-smart` | 允许采集端用 `smartctl` 读取 SMART 数据。只对 systemd 生效。会让采集端等同于 root，见[容器与 SMART 数据的访问权限](/zh/reference/agent-config#privileges) |
+| `--disable-docker`、`--disable-smart` | 收回授权。选择保存在配置文件里，所以不带这几个参数运行时会保留之前的授权 |
 | `--insecure-download` | 允许用 BusyBox `wget` 下载 `https` 地址，它不校验证书。不推荐 |
 | `--dry-run` | 只打印将要执行的操作，不做任何改动 |
 | `--uninstall` | 移除服务和采集端，不运行已安装的二进制。配置文件、状态目录和服务用户会保留 |
+
+### 容器与 SMART 数据
+
+在 systemd 下，采集端以非特权用户运行，访问不了 Docker 套接字和磁盘，所以在你允许之前，容器和 SMART 都显示为「不支持」。这两项权限都需要主动开启，因为每一项都会让采集端的服务用户等同于 root：
+
+```sh
+curl -fsSL https://mon.example.com/install.sh | sh -s -- --hub https://mon.example.com --token <token> --enable-docker --enable-smart
+```
+
+要收回，带 `--disable-docker` 和/或 `--disable-smart` 再运行一次脚本。不带这些参数运行时，脚本沿用配置文件里的选择。这些参数只改 systemd 单元：在 OpenRC 下采集端两项权限都拿不到；在 procd 和 launchd 下它本来就以 root 运行。详细说明（包括 NVMe 盘）见[容器与 SMART 数据的访问权限](/zh/reference/agent-config#privileges)。
+
+### 从 v0.1 升级采集端 {#upgrade-from-v01}
+
+从面板推送的升级和 `ovp-agent update` 只替换采集端二进制，服务定义仍是 v0.1 安装时写的那份。新采集器照样会运行，不需要额外权限的（例如温度、大多数 GPU、存储池和系统服务）会开始上报。要采集容器指标和日志、SMART 数据，请在那台机器上带 `--enable-docker` 或 `--enable-smart` 重新运行安装脚本，这是把权限写进 systemd 单元的唯一途径。脚本和首次安装时一样需要令牌（`--token`、`--enroll-token` 或 `OVP_TOKEN`）；用注册令牌再运行一次会怎样，见[多台机器用同一条命令](#多台机器用同一条命令)。
+
+以后若要把采集端回退到 v0.1，请注意[配置文件与旧版采集端](/zh/reference/agent-config#older-agents)。
 
 ### 不让令牌出现在进程列表中
 

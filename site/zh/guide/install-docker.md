@@ -119,3 +119,33 @@ docker run -d --name ovp-agent --restart unless-stopped \
 也可以不用注册令牌，改用 `OVP_TOKEN` 传入设备令牌。能在宿主机上执行 `docker inspect` 的人可以读到容器的环境变量，所以请把令牌放在 `.env` 文件或 Compose secret 里，不要留在 shell 历史中。全部配置项见[采集端配置](/zh/reference/agent-config)；`deploy/docker-compose.yml` 中有同样的采集端服务，默认被注释掉。
 
 Docker 中的采集端不会自升级，升级时拉取新镜像并重建容器。
+
+### 容器与 Docker 套接字 {#containers-and-the-docker-socket}
+
+不加其他参数时，容器里的采集端看不到宿主机上的容器，所以 `containers` 的指标显示为「不支持」，也不提供容器日志。要监控这台宿主机的容器，需要把 Docker 套接字和套接字所属的组交给采集端。采集端以用户 `10001` 运行，所以除了挂载，还要加上这个组：
+
+```sh
+docker run ... \
+  -v /var/run/docker.sock:/var/run/docker.sock:ro \
+  --group-add "$(stat -c %g /var/run/docker.sock)" \
+  ...
+```
+
+`deploy/docker-compose.yml` 的采集端服务里有这两项设置，默认被注释掉（`- /var/run/docker.sock:/var/run/docker.sock:ro` 和 `group_add`）。
+
+::: warning 这会让采集端容器等同于宿主机的 root
+能使用 Docker 套接字的人可以启动一个挂载宿主机 `/` 的特权容器，所以采集端容器以及控制了它的人从此就能控制宿主机。`:ro` 只让套接字文件只读，并不限制通过 Docker API 能做的事。采集端自己只发送 `GET` 请求。只有在这台宿主机能接受这一点时才挂载套接字。
+:::
+
+### v0.2 采集器在容器里能看到什么
+
+| 采集器 | 在采集端容器中 |
+|---|---|
+| `sensors` | 可用，读取宿主机的 `/sys`（`HOST_SYS`） |
+| `gpu` | AMD 读取宿主机的 `/sys`。Nvidia 和 Intel 需要 `nvidia-smi`、`intel_gpu_top`，镜像里没有 |
+| `smart` | 不支持：镜像里没有 `smartctl` |
+| `pools` | Linux md 阵列读取宿主机的 `/proc/mdstat`。ZFS 和 btrfs 需要 `zpool`、`btrfs`，镜像里没有 |
+| `containers` | 只有挂载了 Docker 套接字才可用，见上文 |
+| `services` | 不支持：在容器里采集端看不到宿主机的 systemd 单元和软件包，所以 `svc.failed` 和 `pkg.updates` 显示为「不支持」 |
+
+需要 SMART 数据、ZFS 或 btrfs 存储池和系统服务时，请改用[安装脚本](/zh/guide/install-script)把采集端装在宿主机上。
