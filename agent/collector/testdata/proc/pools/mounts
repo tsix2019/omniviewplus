@@ -1,0 +1,4 @@
+/dev/nvme0n1p2 / ext4 rw,relatime 0 0
+proc /proc proc rw,nosuid,nodev,noexec,relatime 0 0
+/dev/sdf /mnt/data btrfs rw,relatime,space_cache=v2,subvolid=5,subvol=/ 0 0
+/dev/sdf /mnt/data/snapshots btrfs rw,relatime,space_cache=v2,subvolid=256,subvol=/snapshots 0 0
