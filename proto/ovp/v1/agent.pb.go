@@ -31,6 +31,8 @@ type AgentMessage struct {
 	//	*AgentMessage_Hardware
 	//	*AgentMessage_NetInfo
 	//	*AgentMessage_UpgradeResult
+	//	*AgentMessage_Snapshot
+	//	*AgentMessage_LogChunk
 	Body          isAgentMessage_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -118,6 +120,24 @@ func (x *AgentMessage) GetUpgradeResult() *UpgradeResult {
 	return nil
 }
 
+func (x *AgentMessage) GetSnapshot() *Snapshot {
+	if x != nil {
+		if x, ok := x.Body.(*AgentMessage_Snapshot); ok {
+			return x.Snapshot
+		}
+	}
+	return nil
+}
+
+func (x *AgentMessage) GetLogChunk() *LogChunk {
+	if x != nil {
+		if x, ok := x.Body.(*AgentMessage_LogChunk); ok {
+			return x.LogChunk
+		}
+	}
+	return nil
+}
+
 type isAgentMessage_Body interface {
 	isAgentMessage_Body()
 }
@@ -142,6 +162,14 @@ type AgentMessage_UpgradeResult struct {
 	UpgradeResult *UpgradeResult `protobuf:"bytes,5,opt,name=upgrade_result,json=upgradeResult,proto3,oneof"`
 }
 
+type AgentMessage_Snapshot struct {
+	Snapshot *Snapshot `protobuf:"bytes,6,opt,name=snapshot,proto3,oneof"`
+}
+
+type AgentMessage_LogChunk struct {
+	LogChunk *LogChunk `protobuf:"bytes,7,opt,name=log_chunk,json=logChunk,proto3,oneof"`
+}
+
 func (*AgentMessage_Hello) isAgentMessage_Body() {}
 
 func (*AgentMessage_Report) isAgentMessage_Body() {}
@@ -151,6 +179,10 @@ func (*AgentMessage_Hardware) isAgentMessage_Body() {}
 func (*AgentMessage_NetInfo) isAgentMessage_Body() {}
 
 func (*AgentMessage_UpgradeResult) isAgentMessage_Body() {}
+
+func (*AgentMessage_Snapshot) isAgentMessage_Body() {}
+
+func (*AgentMessage_LogChunk) isAgentMessage_Body() {}
 
 type Hello struct {
 	state              protoimpl.MessageState `protogen:"open.v1"`
@@ -164,6 +196,7 @@ type Hello struct {
 	Kernel             string                 `protobuf:"bytes,8,opt,name=kernel,proto3" json:"kernel,omitempty"`
 	UnsupportedMetrics []string               `protobuf:"bytes,9,rep,name=unsupported_metrics,json=unsupportedMetrics,proto3" json:"unsupported_metrics,omitempty"`
 	NameHint           string                 `protobuf:"bytes,10,opt,name=name_hint,json=nameHint,proto3" json:"name_hint,omitempty"` // optional, from OVP_NAME
+	Capabilities       []string               `protobuf:"bytes,11,rep,name=capabilities,proto3" json:"capabilities,omitempty"`         // capabilities supported by this agent, see proto/capability
 	unknownFields      protoimpl.UnknownFields
 	sizeCache          protoimpl.SizeCache
 }
@@ -266,6 +299,13 @@ func (x *Hello) GetNameHint() string {
 		return x.NameHint
 	}
 	return ""
+}
+
+func (x *Hello) GetCapabilities() []string {
+	if x != nil {
+		return x.Capabilities
+	}
+	return nil
 }
 
 type Sample struct {
@@ -630,6 +670,8 @@ type HubMessage struct {
 	//	*HubMessage_SetRate
 	//	*HubMessage_RefreshHardware
 	//	*HubMessage_Upgrade
+	//	*HubMessage_LogRequest
+	//	*HubMessage_LogCancel
 	Body          isHubMessage_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -717,6 +759,24 @@ func (x *HubMessage) GetUpgrade() *Upgrade {
 	return nil
 }
 
+func (x *HubMessage) GetLogRequest() *LogRequest {
+	if x != nil {
+		if x, ok := x.Body.(*HubMessage_LogRequest); ok {
+			return x.LogRequest
+		}
+	}
+	return nil
+}
+
+func (x *HubMessage) GetLogCancel() *LogCancel {
+	if x != nil {
+		if x, ok := x.Body.(*HubMessage_LogCancel); ok {
+			return x.LogCancel
+		}
+	}
+	return nil
+}
+
 type isHubMessage_Body interface {
 	isHubMessage_Body()
 }
@@ -741,6 +801,14 @@ type HubMessage_Upgrade struct {
 	Upgrade *Upgrade `protobuf:"bytes,5,opt,name=upgrade,proto3,oneof"`
 }
 
+type HubMessage_LogRequest struct {
+	LogRequest *LogRequest `protobuf:"bytes,6,opt,name=log_request,json=logRequest,proto3,oneof"`
+}
+
+type HubMessage_LogCancel struct {
+	LogCancel *LogCancel `protobuf:"bytes,7,opt,name=log_cancel,json=logCancel,proto3,oneof"`
+}
+
 func (*HubMessage_Welcome) isHubMessage_Body() {}
 
 func (*HubMessage_Config) isHubMessage_Body() {}
@@ -750,6 +818,10 @@ func (*HubMessage_SetRate) isHubMessage_Body() {}
 func (*HubMessage_RefreshHardware) isHubMessage_Body() {}
 
 func (*HubMessage_Upgrade) isHubMessage_Body() {}
+
+func (*HubMessage_LogRequest) isHubMessage_Body() {}
+
+func (*HubMessage_LogCancel) isHubMessage_Body() {}
 
 type Welcome struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -1111,18 +1183,264 @@ func (x *Upgrade) GetSize() uint64 {
 	return 0
 }
 
+// Snapshot carries a non-numeric state snapshot (agent → hub).
+type Snapshot struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Kind          string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"` // containers | smart | pools | services
+	Json          []byte                 `protobuf:"bytes,2,opt,name=json,proto3" json:"json,omitempty"` // at most 256KiB
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Snapshot) Reset() {
+	*x = Snapshot{}
+	mi := &file_ovp_v1_agent_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Snapshot) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Snapshot) ProtoMessage() {}
+
+func (x *Snapshot) ProtoReflect() protoreflect.Message {
+	mi := &file_ovp_v1_agent_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Snapshot.ProtoReflect.Descriptor instead.
+func (*Snapshot) Descriptor() ([]byte, []int) {
+	return file_ovp_v1_agent_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *Snapshot) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *Snapshot) GetJson() []byte {
+	if x != nil {
+		return x.Json
+	}
+	return nil
+}
+
+// LogChunk carries a piece of a log stream (agent → hub).
+type LogChunk struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	StreamId      uint64                 `protobuf:"varint,1,opt,name=stream_id,json=streamId,proto3" json:"stream_id,omitempty"`
+	Data          []byte                 `protobuf:"bytes,2,opt,name=data,proto3" json:"data,omitempty"` // at most 64KiB
+	Eof           bool                   `protobuf:"varint,3,opt,name=eof,proto3" json:"eof,omitempty"`
+	Error         string                 `protobuf:"bytes,4,opt,name=error,proto3" json:"error,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LogChunk) Reset() {
+	*x = LogChunk{}
+	mi := &file_ovp_v1_agent_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LogChunk) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LogChunk) ProtoMessage() {}
+
+func (x *LogChunk) ProtoReflect() protoreflect.Message {
+	mi := &file_ovp_v1_agent_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LogChunk.ProtoReflect.Descriptor instead.
+func (*LogChunk) Descriptor() ([]byte, []int) {
+	return file_ovp_v1_agent_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *LogChunk) GetStreamId() uint64 {
+	if x != nil {
+		return x.StreamId
+	}
+	return 0
+}
+
+func (x *LogChunk) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
+func (x *LogChunk) GetEof() bool {
+	if x != nil {
+		return x.Eof
+	}
+	return false
+}
+
+func (x *LogChunk) GetError() string {
+	if x != nil {
+		return x.Error
+	}
+	return ""
+}
+
+// LogRequest asks the agent to start a log stream (hub → agent).
+type LogRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	StreamId      uint64                 `protobuf:"varint,1,opt,name=stream_id,json=streamId,proto3" json:"stream_id,omitempty"`
+	Source        string                 `protobuf:"bytes,2,opt,name=source,proto3" json:"source,omitempty"` // container
+	Name          string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`     // container name
+	Tail          uint32                 `protobuf:"varint,4,opt,name=tail,proto3" json:"tail,omitempty"`    // initial lines, at most 1000
+	Follow        bool                   `protobuf:"varint,5,opt,name=follow,proto3" json:"follow,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LogRequest) Reset() {
+	*x = LogRequest{}
+	mi := &file_ovp_v1_agent_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LogRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LogRequest) ProtoMessage() {}
+
+func (x *LogRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ovp_v1_agent_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LogRequest.ProtoReflect.Descriptor instead.
+func (*LogRequest) Descriptor() ([]byte, []int) {
+	return file_ovp_v1_agent_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *LogRequest) GetStreamId() uint64 {
+	if x != nil {
+		return x.StreamId
+	}
+	return 0
+}
+
+func (x *LogRequest) GetSource() string {
+	if x != nil {
+		return x.Source
+	}
+	return ""
+}
+
+func (x *LogRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *LogRequest) GetTail() uint32 {
+	if x != nil {
+		return x.Tail
+	}
+	return 0
+}
+
+func (x *LogRequest) GetFollow() bool {
+	if x != nil {
+		return x.Follow
+	}
+	return false
+}
+
+// LogCancel stops a log stream (hub → agent).
+type LogCancel struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	StreamId      uint64                 `protobuf:"varint,1,opt,name=stream_id,json=streamId,proto3" json:"stream_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LogCancel) Reset() {
+	*x = LogCancel{}
+	mi := &file_ovp_v1_agent_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LogCancel) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LogCancel) ProtoMessage() {}
+
+func (x *LogCancel) ProtoReflect() protoreflect.Message {
+	mi := &file_ovp_v1_agent_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LogCancel.ProtoReflect.Descriptor instead.
+func (*LogCancel) Descriptor() ([]byte, []int) {
+	return file_ovp_v1_agent_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *LogCancel) GetStreamId() uint64 {
+	if x != nil {
+		return x.StreamId
+	}
+	return 0
+}
+
 var File_ovp_v1_agent_proto protoreflect.FileDescriptor
 
 const file_ovp_v1_agent_proto_rawDesc = "" +
 	"\n" +
-	"\x12ovp/v1/agent.proto\x12\x06ovp.v1\"\x85\x02\n" +
+	"\x12ovp/v1/agent.proto\x12\x06ovp.v1\"\xe6\x02\n" +
 	"\fAgentMessage\x12%\n" +
 	"\x05hello\x18\x01 \x01(\v2\r.ovp.v1.HelloH\x00R\x05hello\x12(\n" +
 	"\x06report\x18\x02 \x01(\v2\x0e.ovp.v1.ReportH\x00R\x06report\x12.\n" +
 	"\bhardware\x18\x03 \x01(\v2\x10.ovp.v1.HardwareH\x00R\bhardware\x12,\n" +
 	"\bnet_info\x18\x04 \x01(\v2\x0f.ovp.v1.NetInfoH\x00R\anetInfo\x12>\n" +
-	"\x0eupgrade_result\x18\x05 \x01(\v2\x15.ovp.v1.UpgradeResultH\x00R\rupgradeResultB\x06\n" +
-	"\x04body\"\xad\x02\n" +
+	"\x0eupgrade_result\x18\x05 \x01(\v2\x15.ovp.v1.UpgradeResultH\x00R\rupgradeResult\x12.\n" +
+	"\bsnapshot\x18\x06 \x01(\v2\x10.ovp.v1.SnapshotH\x00R\bsnapshot\x12/\n" +
+	"\tlog_chunk\x18\a \x01(\v2\x10.ovp.v1.LogChunkH\x00R\blogChunkB\x06\n" +
+	"\x04body\"\xd1\x02\n" +
 	"\x05Hello\x12\x1a\n" +
 	"\bprotocol\x18\x01 \x01(\rR\bprotocol\x12#\n" +
 	"\ragent_version\x18\x02 \x01(\tR\fagentVersion\x12!\n" +
@@ -1134,7 +1452,8 @@ const file_ovp_v1_agent_proto_rawDesc = "" +
 	"\x06kernel\x18\b \x01(\tR\x06kernel\x12/\n" +
 	"\x13unsupported_metrics\x18\t \x03(\tR\x12unsupportedMetrics\x12\x1b\n" +
 	"\tname_hint\x18\n" +
-	" \x01(\tR\bnameHint\"L\n" +
+	" \x01(\tR\bnameHint\x12\"\n" +
+	"\fcapabilities\x18\v \x03(\tR\fcapabilities\"L\n" +
 	"\x06Sample\x12\x16\n" +
 	"\x06metric\x18\x01 \x01(\tR\x06metric\x12\x14\n" +
 	"\x05label\x18\x02 \x01(\tR\x05label\x12\x14\n" +
@@ -1158,14 +1477,18 @@ const file_ovp_v1_agent_proto_rawDesc = "" +
 	"\rUpgradeResult\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\tR\aversion\x12\x0e\n" +
 	"\x02ok\x18\x02 \x01(\bR\x02ok\x12\x14\n" +
-	"\x05error\x18\x03 \x01(\tR\x05error\"\x8c\x02\n" +
+	"\x05error\x18\x03 \x01(\tR\x05error\"\xf7\x02\n" +
 	"\n" +
 	"HubMessage\x12+\n" +
 	"\awelcome\x18\x01 \x01(\v2\x0f.ovp.v1.WelcomeH\x00R\awelcome\x12(\n" +
 	"\x06config\x18\x02 \x01(\v2\x0e.ovp.v1.ConfigH\x00R\x06config\x12,\n" +
 	"\bset_rate\x18\x03 \x01(\v2\x0f.ovp.v1.SetRateH\x00R\asetRate\x12D\n" +
 	"\x10refresh_hardware\x18\x04 \x01(\v2\x17.ovp.v1.RefreshHardwareH\x00R\x0frefreshHardware\x12+\n" +
-	"\aupgrade\x18\x05 \x01(\v2\x0f.ovp.v1.UpgradeH\x00R\aupgradeB\x06\n" +
+	"\aupgrade\x18\x05 \x01(\v2\x0f.ovp.v1.UpgradeH\x00R\aupgrade\x125\n" +
+	"\vlog_request\x18\x06 \x01(\v2\x12.ovp.v1.LogRequestH\x00R\n" +
+	"logRequest\x122\n" +
+	"\n" +
+	"log_cancel\x18\a \x01(\v2\x11.ovp.v1.LogCancelH\x00R\tlogCancelB\x06\n" +
 	"\x04body\"j\n" +
 	"\aWelcome\x12\x1b\n" +
 	"\tdevice_id\x18\x01 \x01(\x03R\bdeviceId\x12!\n" +
@@ -1192,7 +1515,24 @@ const file_ovp_v1_agent_proto_rawDesc = "" +
 	"\aversion\x18\x01 \x01(\tR\aversion\x12\x10\n" +
 	"\x03url\x18\x02 \x01(\tR\x03url\x12\x16\n" +
 	"\x06sha256\x18\x03 \x01(\tR\x06sha256\x12\x12\n" +
-	"\x04size\x18\x04 \x01(\x04R\x04sizeB5Z3github.com/tsix2019/omniviewplus/proto/ovp/v1;ovpv1b\x06proto3"
+	"\x04size\x18\x04 \x01(\x04R\x04size\"2\n" +
+	"\bSnapshot\x12\x12\n" +
+	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x12\n" +
+	"\x04json\x18\x02 \x01(\fR\x04json\"c\n" +
+	"\bLogChunk\x12\x1b\n" +
+	"\tstream_id\x18\x01 \x01(\x04R\bstreamId\x12\x12\n" +
+	"\x04data\x18\x02 \x01(\fR\x04data\x12\x10\n" +
+	"\x03eof\x18\x03 \x01(\bR\x03eof\x12\x14\n" +
+	"\x05error\x18\x04 \x01(\tR\x05error\"\x81\x01\n" +
+	"\n" +
+	"LogRequest\x12\x1b\n" +
+	"\tstream_id\x18\x01 \x01(\x04R\bstreamId\x12\x16\n" +
+	"\x06source\x18\x02 \x01(\tR\x06source\x12\x12\n" +
+	"\x04name\x18\x03 \x01(\tR\x04name\x12\x12\n" +
+	"\x04tail\x18\x04 \x01(\rR\x04tail\x12\x16\n" +
+	"\x06follow\x18\x05 \x01(\bR\x06follow\"(\n" +
+	"\tLogCancel\x12\x1b\n" +
+	"\tstream_id\x18\x01 \x01(\x04R\bstreamIdB5Z3github.com/tsix2019/omniviewplus/proto/ovp/v1;ovpv1b\x06proto3"
 
 var (
 	file_ovp_v1_agent_proto_rawDescOnce sync.Once
@@ -1206,7 +1546,7 @@ func file_ovp_v1_agent_proto_rawDescGZIP() []byte {
 	return file_ovp_v1_agent_proto_rawDescData
 }
 
-var file_ovp_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
+var file_ovp_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 19)
 var file_ovp_v1_agent_proto_goTypes = []any{
 	(*AgentMessage)(nil),    // 0: ovp.v1.AgentMessage
 	(*Hello)(nil),           // 1: ovp.v1.Hello
@@ -1223,6 +1563,10 @@ var file_ovp_v1_agent_proto_goTypes = []any{
 	(*SetRate)(nil),         // 12: ovp.v1.SetRate
 	(*RefreshHardware)(nil), // 13: ovp.v1.RefreshHardware
 	(*Upgrade)(nil),         // 14: ovp.v1.Upgrade
+	(*Snapshot)(nil),        // 15: ovp.v1.Snapshot
+	(*LogChunk)(nil),        // 16: ovp.v1.LogChunk
+	(*LogRequest)(nil),      // 17: ovp.v1.LogRequest
+	(*LogCancel)(nil),       // 18: ovp.v1.LogCancel
 }
 var file_ovp_v1_agent_proto_depIdxs = []int32{
 	1,  // 0: ovp.v1.AgentMessage.hello:type_name -> ovp.v1.Hello
@@ -1230,19 +1574,23 @@ var file_ovp_v1_agent_proto_depIdxs = []int32{
 	5,  // 2: ovp.v1.AgentMessage.hardware:type_name -> ovp.v1.Hardware
 	6,  // 3: ovp.v1.AgentMessage.net_info:type_name -> ovp.v1.NetInfo
 	7,  // 4: ovp.v1.AgentMessage.upgrade_result:type_name -> ovp.v1.UpgradeResult
-	2,  // 5: ovp.v1.Report.samples:type_name -> ovp.v1.Sample
-	3,  // 6: ovp.v1.Report.probe_results:type_name -> ovp.v1.ProbeResult
-	9,  // 7: ovp.v1.HubMessage.welcome:type_name -> ovp.v1.Welcome
-	11, // 8: ovp.v1.HubMessage.config:type_name -> ovp.v1.Config
-	12, // 9: ovp.v1.HubMessage.set_rate:type_name -> ovp.v1.SetRate
-	13, // 10: ovp.v1.HubMessage.refresh_hardware:type_name -> ovp.v1.RefreshHardware
-	14, // 11: ovp.v1.HubMessage.upgrade:type_name -> ovp.v1.Upgrade
-	10, // 12: ovp.v1.Config.probes:type_name -> ovp.v1.ProbeSpec
-	13, // [13:13] is the sub-list for method output_type
-	13, // [13:13] is the sub-list for method input_type
-	13, // [13:13] is the sub-list for extension type_name
-	13, // [13:13] is the sub-list for extension extendee
-	0,  // [0:13] is the sub-list for field type_name
+	15, // 5: ovp.v1.AgentMessage.snapshot:type_name -> ovp.v1.Snapshot
+	16, // 6: ovp.v1.AgentMessage.log_chunk:type_name -> ovp.v1.LogChunk
+	2,  // 7: ovp.v1.Report.samples:type_name -> ovp.v1.Sample
+	3,  // 8: ovp.v1.Report.probe_results:type_name -> ovp.v1.ProbeResult
+	9,  // 9: ovp.v1.HubMessage.welcome:type_name -> ovp.v1.Welcome
+	11, // 10: ovp.v1.HubMessage.config:type_name -> ovp.v1.Config
+	12, // 11: ovp.v1.HubMessage.set_rate:type_name -> ovp.v1.SetRate
+	13, // 12: ovp.v1.HubMessage.refresh_hardware:type_name -> ovp.v1.RefreshHardware
+	14, // 13: ovp.v1.HubMessage.upgrade:type_name -> ovp.v1.Upgrade
+	17, // 14: ovp.v1.HubMessage.log_request:type_name -> ovp.v1.LogRequest
+	18, // 15: ovp.v1.HubMessage.log_cancel:type_name -> ovp.v1.LogCancel
+	10, // 16: ovp.v1.Config.probes:type_name -> ovp.v1.ProbeSpec
+	17, // [17:17] is the sub-list for method output_type
+	17, // [17:17] is the sub-list for method input_type
+	17, // [17:17] is the sub-list for extension type_name
+	17, // [17:17] is the sub-list for extension extendee
+	0,  // [0:17] is the sub-list for field type_name
 }
 
 func init() { file_ovp_v1_agent_proto_init() }
@@ -1256,6 +1604,8 @@ func file_ovp_v1_agent_proto_init() {
 		(*AgentMessage_Hardware)(nil),
 		(*AgentMessage_NetInfo)(nil),
 		(*AgentMessage_UpgradeResult)(nil),
+		(*AgentMessage_Snapshot)(nil),
+		(*AgentMessage_LogChunk)(nil),
 	}
 	file_ovp_v1_agent_proto_msgTypes[8].OneofWrappers = []any{
 		(*HubMessage_Welcome)(nil),
@@ -1263,6 +1613,8 @@ func file_ovp_v1_agent_proto_init() {
 		(*HubMessage_SetRate)(nil),
 		(*HubMessage_RefreshHardware)(nil),
 		(*HubMessage_Upgrade)(nil),
+		(*HubMessage_LogRequest)(nil),
+		(*HubMessage_LogCancel)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
@@ -1270,7 +1622,7 @@ func file_ovp_v1_agent_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_ovp_v1_agent_proto_rawDesc), len(file_ovp_v1_agent_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   15,
+			NumMessages:   19,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

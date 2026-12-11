@@ -16,6 +16,8 @@ message AgentMessage {
     Hardware hardware = 3;
     NetInfo net_info = 4;
     UpgradeResult upgrade_result = 5;
+    Snapshot snapshot = 6;
+    LogChunk log_chunk = 7;
   }
 }
 
@@ -30,6 +32,7 @@ message Hello {
   string kernel = 8;
   repeated string unsupported_metrics = 9;
   string name_hint = 10;            // optional, from OVP_NAME
+  repeated string capabilities = 11;   // capabilities supported by this agent, see proto/capability
 }
 
 message Sample {
@@ -70,6 +73,8 @@ message HubMessage {
     SetRate set_rate = 3;
     RefreshHardware refresh_hardware = 4;
     Upgrade upgrade = 5;
+    LogRequest log_request = 6;
+    LogCancel log_cancel = 7;
   }
 }
 
@@ -107,3 +112,31 @@ message Upgrade {
   string sha256 = 3;
   uint64 size = 4;
 }
+
+// ---------- v0.2 additions ----------
+
+// Snapshot carries a non-numeric state snapshot (agent → hub).
+message Snapshot {
+  string kind = 1;                     // containers | smart | pools | services
+  bytes json = 2;                      // at most 256KiB
+}
+
+// LogChunk carries a piece of a log stream (agent → hub).
+message LogChunk {
+  uint64 stream_id = 1;
+  bytes data = 2;                      // at most 64KiB
+  bool eof = 3;
+  string error = 4;
+}
+
+// LogRequest asks the agent to start a log stream (hub → agent).
+message LogRequest {
+  uint64 stream_id = 1;
+  string source = 2;                   // container
+  string name = 3;                     // container name
+  uint32 tail = 4;                     // initial lines, at most 1000
+  bool follow = 5;
+}
+
+// LogCancel stops a log stream (hub → agent).
+message LogCancel { uint64 stream_id = 1; }

@@ -211,10 +211,10 @@ func TestHubMessageBody(t *testing.T) {
 // without updating the table, which forces the change to be deliberate.
 func TestFieldNumbers(t *testing.T) {
 	want := map[string]map[string]int32{
-		"ovp.v1.AgentMessage": {"hello": 1, "report": 2, "hardware": 3, "net_info": 4, "upgrade_result": 5},
+		"ovp.v1.AgentMessage": {"hello": 1, "report": 2, "hardware": 3, "net_info": 4, "upgrade_result": 5, "snapshot": 6, "log_chunk": 7},
 		"ovp.v1.Hello": {
 			"protocol": 1, "agent_version": 2, "install_type": 3, "hostname": 4, "os": 5,
-			"arch": 6, "platform": 7, "kernel": 8, "unsupported_metrics": 9, "name_hint": 10,
+			"arch": 6, "platform": 7, "kernel": 8, "unsupported_metrics": 9, "name_hint": 10, "capabilities": 11,
 		},
 		"ovp.v1.Sample":          {"metric": 1, "label": 2, "value": 3},
 		"ovp.v1.ProbeResult":     {"probe_id": 1, "checked_at_ms": 2, "ok": 3, "latency_ms": 4, "detail": 5},
@@ -222,13 +222,17 @@ func TestFieldNumbers(t *testing.T) {
 		"ovp.v1.Hardware":        {"json": 1},
 		"ovp.v1.NetInfo":         {"json": 1},
 		"ovp.v1.UpgradeResult":   {"version": 1, "ok": 2, "error": 3},
-		"ovp.v1.HubMessage":      {"welcome": 1, "config": 2, "set_rate": 3, "refresh_hardware": 4, "upgrade": 5},
+		"ovp.v1.HubMessage":      {"welcome": 1, "config": 2, "set_rate": 3, "refresh_hardware": 4, "upgrade": 5, "log_request": 6, "log_cancel": 7},
 		"ovp.v1.Welcome":         {"device_id": 1, "issued_token": 2, "hub_version": 3},
 		"ovp.v1.ProbeSpec":       {"id": 1, "kind": 2, "target": 3, "interval_sec": 4, "timeout_sec": 5, "expect": 6, "expect_status": 7},
 		"ovp.v1.Config":          {"interval_sec": 1, "probes": 2},
 		"ovp.v1.SetRate":         {"interval_sec": 1, "ttl_sec": 2},
 		"ovp.v1.RefreshHardware": {},
 		"ovp.v1.Upgrade":         {"version": 1, "url": 2, "sha256": 3, "size": 4},
+		"ovp.v1.Snapshot":        {"kind": 1, "json": 2},
+		"ovp.v1.LogChunk":        {"stream_id": 1, "data": 2, "eof": 3, "error": 4},
+		"ovp.v1.LogRequest":      {"stream_id": 1, "source": 2, "name": 3, "tail": 4, "follow": 5},
+		"ovp.v1.LogCancel":       {"stream_id": 1},
 	}
 
 	file := File_ovp_v1_agent_proto
