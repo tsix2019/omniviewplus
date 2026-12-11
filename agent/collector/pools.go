@@ -63,15 +63,17 @@ func parseZpoolList(b []byte) []poolInfo {
 		if len(f) < 4 {
 			continue
 		}
-		size, err1 := strconv.ParseInt(f[1], 10, 64)
-		alloc, err2 := strconv.ParseInt(f[2], 10, 64)
-		if err1 != nil || err2 != nil {
-			continue
+		// UNAVAIL, FAULTED and SUSPENDED pools print "-" for size and
+		// allocated: keep the pool (its health matters most) and just omit
+		// the numbers.
+		p := poolInfo{Type: "zfs", Name: f[0], Health: zfsHealth(f[3]), State: f[3], Members: []poolMember{}}
+		if size, err := strconv.ParseInt(f[1], 10, 64); err == nil {
+			p.Total = size
 		}
-		out = append(out, poolInfo{
-			Type: "zfs", Name: f[0], Health: zfsHealth(f[3]), State: f[3],
-			Used: alloc, Total: size, Members: []poolMember{}, hasUsed: true,
-		})
+		if alloc, err := strconv.ParseInt(f[2], 10, 64); err == nil {
+			p.Used, p.hasUsed = alloc, true
+		}
+		out = append(out, p)
 	}
 	return out
 }

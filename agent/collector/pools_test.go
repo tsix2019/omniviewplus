@@ -205,3 +205,26 @@ func TestPoolsCollectorToolFailsQuietly(t *testing.T) {
 		t.Fatalf("Collect = %v, %v", out, err)
 	}
 }
+
+func TestFaultedZpoolsKeepHealth(t *testing.T) {
+	r := execxtest.New()
+	r.Set("zpool list -Hp -o name,size,allocated,health", fixture(t, "zpool-list-faulted.txt"), 0)
+	for _, n := range []string{"tank", "lost", "broken"} {
+		r.Set("zpool status "+n, "", 1)
+	}
+	c := newTestPools(r, "none")
+	out, _ := c.Collect(context.Background(), 0, nil)
+	for label, want := range map[string]float64{"zfs:tank": 0, "zfs:lost": 2, "zfs:broken": 2} {
+		if got := sampleValue(t, out, metrics.PoolHealth, label); got != want {
+			t.Errorf("health %s = %v, want %v", label, got, want)
+		}
+	}
+	for _, l := range []string{"zfs:lost", "zfs:broken"} {
+		if hasSample(out, metrics.PoolUsed, l) || hasSample(out, metrics.PoolTotal, l) {
+			t.Errorf("%s: unknown size/allocated must not produce samples", l)
+		}
+	}
+	if len(out) != 5 {
+		t.Errorf("samples = %d, want 5 (3 health + used + total for tank): %v", len(out), out)
+	}
+}
