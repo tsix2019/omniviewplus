@@ -64,15 +64,20 @@ func (s *Store) queryAlerts(ctx context.Context, query string, args ...any) ([]A
 	return out, rows.Err()
 }
 
-// InsertAlert stores a new alert row. It returns ErrConflict when a firing
-// alert with the same key already exists (unique index alerts_firing).
+// InsertAlert stores a new alert row. DeviceID 0 (an alert of a hub-run
+// probe) is stored as NULL. It returns ErrConflict when a firing alert with
+// the same key already exists (unique index alerts_firing).
 func (s *Store) InsertAlert(ctx context.Context, a *Alert) (int64, error) {
+	var device any
+	if a.DeviceID != 0 {
+		device = a.DeviceID
+	}
 	var id int64
 	err := s.Write(ctx, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx,
 			`INSERT INTO alerts(rule_id,device_id,"key",kind,severity,title,detail,value,fired_at,resolved_at,
 				last_notified_at,acked_by,acked_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-			a.RuleID, a.DeviceID, a.Key, a.Kind, a.Severity, a.Title, a.Detail, a.Value, a.FiredAt, a.ResolvedAt,
+			a.RuleID, device, a.Key, a.Kind, a.Severity, a.Title, a.Detail, a.Value, a.FiredAt, a.ResolvedAt,
 			a.LastNotifiedAt, a.AckedBy, a.AckedAt)
 		if err != nil {
 			return conflictErr(err)

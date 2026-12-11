@@ -26,7 +26,7 @@ func TestSilenceCRUD(t *testing.T) {
 	if len(list) != 2 || list[0].ID != id2 || list[1].ID != id1 {
 		t.Fatalf("unexpected order: %+v", list)
 	}
-	want := Silence{ID: id1, ScopeType: "global", StartsAt: 100, EndsAt: 200, Reason: "maintenance", CreatedBy: "alice", CreatedAt: 90}
+	want := Silence{ID: id1, ScopeType: "global", StartsAt: 100, EndsAt: 200, Reason: "maintenance", CreatedBy: "alice", CreatedAt: 90, TZ: "UTC"}
 	if list[1] != want {
 		t.Fatalf("got %+v, want %+v", list[1], want)
 	}
