@@ -86,6 +86,19 @@ describe('AccountView: turning off two-step verification', () => {
     expect(useAuthStore().user?.totp_enabled).toBe(false)
   })
 
+  it('lets a phone type a recovery code: no numeric keypad, no capitals, no spellcheck', async () => {
+    const w = await render()
+    const code = w.get('#totp-disable-form input[autocomplete="one-time-code"]')
+    expect(code.attributes('inputmode')).toBeUndefined()
+    expect(code.attributes('autocapitalize')).toBe('off')
+    expect(code.attributes('spellcheck')).toBe('false')
+    await w.get('#totp-disable-form input[autocomplete="current-password"]').setValue('hunter2hunter2')
+    await code.setValue('abcde-fghij')
+    await w.get('#totp-disable-form').trigger('submit')
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith('POST', '/api/v1/me/totp/disable', { current_password: 'hunter2hunter2', totp: 'abcde-fghij' })
+  })
+
   it('shows the error inline, keeps the dialog open and clears fields when it is closed', async () => {
     const w = await render()
     api.mockRejectedValueOnce(new ApiError(400, 'invalid_totp', 'bad'))

@@ -315,7 +315,7 @@ onMounted(() => loadTokens().catch(notifyError))
           <input :id="f.id" v-model="disable.password" class="input" type="password" autocomplete="current-password" :aria-describedby="f.describedby" />
         </FormField>
         <FormField v-slot="f" :label="t('login.code')" :hint="t('login.totpHint')" required>
-          <input :id="f.id" v-model="disable.code" class="input mono" autocomplete="one-time-code" inputmode="numeric" :aria-describedby="f.describedby" />
+          <input :id="f.id" v-model="disable.code" class="input mono" autocomplete="one-time-code" autocapitalize="off" spellcheck="false" :aria-describedby="f.describedby" />
         </FormField>
         <p v-if="disable.error" class="notice notice--crit" role="alert">{{ disable.error }}</p>
       </form>
