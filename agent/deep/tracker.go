@@ -35,7 +35,9 @@ func (t *tracker) due(kind string, data []byte, now time.Time) bool {
 		return true
 	}
 	age := now.Sub(s.at)
-	if age >= snapshotMaxAge {
+	// Half a tick of slack: a tick that arrives slightly early must not push
+	// the forced resend a whole tick past snapshotMaxAge.
+	if age >= snapshotMaxAge-snapshotTick/2 {
 		return true
 	}
 	return age >= snapshotMinGap && sha256.Sum256(data) != s.sum

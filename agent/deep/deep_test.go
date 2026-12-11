@@ -183,15 +183,33 @@ func TestTickSendsOnChangeAndAtLeastEveryTenMinutes(t *testing.T) {
 		t.Fatalf("changed snapshot not sent after the gap (count=%d)", out.count())
 	}
 
-	clk.Advance(10*time.Minute - time.Second)
+	clk.Advance(10*time.Minute - snapshotTick)
 	e.Tick()
 	if out.count() != 2 {
-		t.Fatal("unchanged snapshot resent before 10 minutes")
+		t.Fatal("unchanged snapshot resent a tick before 10 minutes")
 	}
-	clk.Advance(time.Second)
+	clk.Advance(snapshotTick)
 	e.Tick()
 	if out.count() != 3 {
 		t.Fatal("unchanged snapshot not resent after 10 minutes")
+	}
+}
+
+// A tick that lands slightly before the 10-minute mark (ticker jitter) still
+// forces the resend instead of waiting for the next tick at 10m+5s.
+func TestTrackerForcedResendToleratesJitter(t *testing.T) {
+	tr := newTracker()
+	at := time.UnixMilli(1790000000000)
+	data := []byte(`{"same":true}`)
+	tr.mark("smart", data, at)
+	if tr.due("smart", data, at.Add(snapshotMaxAge-snapshotTick/2-time.Millisecond)) {
+		t.Fatal("due more than half a tick before 10 minutes")
+	}
+	if !tr.due("smart", data, at.Add(snapshotMaxAge-time.Second)) {
+		t.Fatal("a tick 1s early did not force the resend")
+	}
+	if !tr.due("smart", data, at.Add(snapshotMaxAge)) {
+		t.Fatal("not due at 10 minutes")
 	}
 }
 
