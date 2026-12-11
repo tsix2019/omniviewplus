@@ -44,6 +44,7 @@ systemd 和 Docker 路径由 CI 与自动化测试覆盖。Windows 服务、laun
 | `--enable-docker` | 允许采集端使用容器运行时的套接字，用于容器指标和日志。只对 systemd 生效。会让采集端等同于 root，见[容器与 SMART 数据的访问权限](/zh/reference/agent-config#privileges) |
 | `--enable-smart` | 允许采集端用 `smartctl` 读取 SMART 数据。只对 systemd 生效。会让采集端等同于 root，见[容器与 SMART 数据的访问权限](/zh/reference/agent-config#privileges) |
 | `--disable-docker`、`--disable-smart` | 收回授权。选择保存在配置文件里，所以不带这几个参数运行时会保留之前的授权 |
+| `--probe-write` | 允许多步骤探测发送 `POST`、`PUT`、`DELETE` 请求、请求体和提取的值；不开启时只发送 `GET` 和 `HEAD`。对所有服务管理器都生效。`--probe-write=false` 关闭；不带这个参数运行时保留已保存的选择。见[探测中的写请求](/zh/reference/agent-config#probe-write) |
 | `--insecure-download` | 允许用 BusyBox `wget` 下载 `https` 地址，它不校验证书。不推荐 |
 | `--dry-run` | 只打印将要执行的操作，不做任何改动 |
 | `--uninstall` | 移除服务和采集端，不运行已安装的二进制。配置文件、状态目录和服务用户会保留 |
@@ -136,7 +137,7 @@ curl -fsSL https://mon.example.com/install.sh | sh -s -- --uninstall
 & ([scriptblock]::Create((irm https://mon.example.com/install.ps1))) -Hub https://mon.example.com -Token <token>
 ```
 
-脚本把采集端安装到 `%ProgramFiles%\OmniViewPlus\agent\`，并注册名为 `OmniViewPlusAgent` 的 Windows 服务。配置文件和状态目录在 `%ProgramData%\OmniViewPlus\agent\` 下。它提供与 `install.sh` 同等的功能，参数为 PowerShell 写法：`-Hub`、`-Token`、`-EnrollToken`、`-Name`、`-GithubMirror`、`-NoService`、`-Uninstall`、`-DryRun`。Windows 采集端提供 amd64 和 arm64 构建。校验和的检查方式与 `install.sh` 相同。
+脚本把采集端安装到 `%ProgramFiles%\OmniViewPlus\agent\`，并注册名为 `OmniViewPlusAgent` 的 Windows 服务。配置文件和状态目录在 `%ProgramData%\OmniViewPlus\agent\` 下。它提供与 `install.sh` 同等的功能，参数为 PowerShell 写法：`-Hub`、`-Token`、`-EnrollToken`、`-Name`、`-GithubMirror`、`-NoService`、`-Uninstall`、`-DryRun`。Windows 采集端提供 amd64 和 arm64 构建。校验和的检查方式与 `install.sh` 相同。`install.ps1` 暂时没有与 `--probe-write` 对应的参数：要允许多步骤探测发送写请求，请在配置文件中加入 `probe_write: true` 并重启服务。
 
 服务以它自己的虚拟账户 `NT SERVICE\OmniViewPlusAgent` 运行。这个账户由 Windows 管理，不与其他服务共用。它可以修改程序目录（自行升级需要）、读取配置文件、写入状态目录；普通用户这些都做不到。在旧版本（以 `LocalService` 运行）之上重新安装时，服务会改用新账户，并移除 `LocalService` 对程序目录的权限。从面板推送的升级不会更改账户，所以这样的采集端会继续以 `LocalService` 运行，直到你再次运行 `install.ps1`。
 

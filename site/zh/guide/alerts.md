@@ -59,23 +59,98 @@
 ### 确认与静默
 
 - 在**告警**页**确认**一条告警，会记录是谁在处理，并停止这条告警的重复通知。
-- **静默**可以覆盖全部设备、一个分组或一台设备，可以立即开始，也可以指定开始时间，最长 366 天。静默范围内的告警照常流转并记录，但不发送通知。静默结束时如果告警仍在触发，会补发一次通知。完全在静默期间触发又恢复的告警不会被通知。
+- **静默**可以覆盖全部设备、一个分组、一台设备或一个探测（`scope_type` 为 `global`、`group`、`device` 或 `probe`），可以立即开始，也可以指定开始时间，最长 366 天。静默范围内的告警照常流转并记录，但不发送通知。静默结束时如果告警仍在触发，会补发一次通知。完全在静默期间触发又恢复的告警不会被通知。删除设备或探测时，指向它的静默也一并删除。
+
+### 周期性维护窗口
+
+静默也可以重复：`recur` 为 `daily`（每天），或为 `weekly`（每周）并用 `weekdays` 指定星期几（位掩码，第 0 位是星期一……第 6 位是星期日）。窗口在 `start_minute`（从零点起的分钟数，0 到 1439）打开，持续 `duration_min` 分钟（1 到 1440）。对周期静默，`starts_at` 和 `ends_at` 表示这条规则从何时起、到何时止有效；`ends_at` 为 0 表示一直有效。
+
+- 窗口按 `tz` 时区的墙上时间计算。`tz` 是 IANA 时区名，写法与时区数据库一致，例如 `Asia/Shanghai`（默认 `UTC`，不接受 `Local`）。服务端自带一份时区数据库。
+- 跨过午夜的窗口属于它开始的那一天：`weekly` 的 `weekdays` 指的是窗口打开的那一天。
+- 夏令时切换的那一天，窗口可能短一小时或长一小时。落在被跳过的那一小时里的部分不会发生，所以完全位于这一小时内的窗口当天不会打开；时钟回拨时，重复的那一小时会算两次。
+
+面板目前只能创建一次性静默；周期性维护窗口要通过 REST API 创建（`POST /api/v1/silences`，操作员角色）。
 
 操作员和管理员可以确认告警，管理规则、探测、渠道和静默。只读用户可以查看告警、规则、静默和探测，但看不到通知渠道。
 
 ## 探测
 
-探测是采集端在自己所在的机器上执行的检查，在设备详情页的**探测**部分添加。
+探测从外部检查一项服务。大多数探测由采集端在它所在的机器上执行；一部分也可以由服务端自己执行（`runner` 为 `hub`），`domain` 和 `push` 两种只能由服务端执行。
 
-| 类型 | 目标 | 通过条件 |
-|---|---|---|
-| `http` | 一个 URL | 响应状态码符合预期（默认 200 到 399 都算通过）；如果设置了关键字，响应体还要包含它。最多跟随 5 次重定向 |
-| `tcp` | `host:port` | 连接成功 |
-| `process` | 进程名（不含路径） | 存在名称完全一致的进程 |
+| 类型 | 执行方 | 目标 | 通过条件 | 数值 |
+|---|---|---|---|---|
+| `http` | 采集端、服务端 | 一个 URL | 响应状态码符合预期（默认 200 到 399 都算通过）；设置了关键字时响应体包含它；设置了 JSON 条件时条件成立（见下文）。最多跟随 5 次重定向 | |
+| `tcp` | 采集端、服务端 | `host:port` | 连接成功 | |
+| `process` | 采集端 | 进程名（不含路径） | 存在名称完全一致的进程 | |
+| `icmp` | 采集端、服务端 | 主机名或 IP 地址 | 发出的回显请求（`count` 个，默认 4，最多 10）中至少有一个得到应答 | 丢包率（%） |
+| `dns` | 采集端、服务端 | 域名 | 查询 `dns_type`（默认 `A`，可选 `AAAA`、`CNAME`、`MX`、`TXT`、`NS`）有记录返回；设置了 `expect` 时，至少一条记录包含它 | |
+| `tls` | 采集端、服务端 | `host:port` | 证书链有效、与主机名匹配，且剩余天数不少于 `min_days` | 剩余天数 |
+| `container` | 采集端（Linux） | 容器名 | 容器正在运行；有健康检查时，状态不是 `unhealthy` | |
+| `multistep` | 采集端、服务端 | 无（URL 写在各步骤里） | 所有步骤在超时时间内按顺序全部通过 | |
+| `domain` | 服务端 | 已注册的域名 | 按 RDAP 查到的注册到期日，剩余天数不少于 `min_days` | 剩余天数 |
+| `push` | 服务端 | 无 | 在 `interval_sec` 加 `grace_sec` 之内收到心跳 | |
 
-间隔可设为 10 到 3600 秒（默认 60 秒），超时可设为 1 到 30 秒（默认 10 秒）。每个探测有自己的级别，默认的探测规则会使用它。
+间隔可设为 10 到 3600 秒（默认 60 秒），超时可设为 1 到 30 秒（默认 10 秒）。`push` 探测的间隔最长可到 31 天；`domain` 探测不使用间隔：服务端每 12 小时查询一次域名，查询失败后 15 分钟重试。每个探测有自己的级别，默认的探测规则会使用它。带数值的探测，告警详情里会写上数值，例如证书的剩余天数。
 
-采集端只探测本地白名单允许的目标，默认是本机和私有网段。被拒绝的探测会失败，详情为 `blocked by agent allowlist`。见[采集端配置](/zh/reference/agent-config)中的 `OVP_PROBE_ALLOW`。
+在面板里，可以在设备详情页的**探测**部分添加 `http`、`tcp` 和 `process` 探测。其他类型以及由服务端执行的探测，目前要通过 [REST API](/zh/api/) 创建：采集端的探测用 `POST /api/v1/devices/{id}/probes`，服务端的探测用 `POST /api/v1/probes`（都需要操作员角色）。`GET /api/v1/probes?runner=hub|agent|all` 列出探测。
+
+### 哪些采集端能执行
+
+采集端会告诉服务端自己能执行哪些新类型的探测，服务端只把探测下发给能执行它的采集端。采集端不能执行的探测显示 `agent_supported: false`，也不会有结果。v0.3 之前的采集端是这样，另外还有以下情况：
+
+- 采集端无权打开 ICMP 套接字时的 `icmp`。在 Linux 上采集端从不获得 `CAP_NET_RAW`，而是使用非特权 ICMP 套接字，这要求采集端所在的组落在 `net.ipv4.ping_group_range` 范围内（`sysctl net.ipv4.ping_group_range` 可查看）。systemd 243 及以后的版本默认允许所有组；Alpine 等使用 OpenRC 的系统默认是 `1 0`，即不允许任何组。允许所有组：`sysctl -w net.ipv4.ping_group_range="0 2147483647"`，写进 `/etc/sysctl.d/` 下的文件可在重启后保留。以 root 身份运行（不在服务单元里）的采集端改用原始套接字。Windows 上 ICMP 不需要特权，但只支持 IPv4 目标。
+- 采集端无法使用容器运行时套接字时的 `container`：systemd 下需要 `--enable-docker`（见[采集端配置](/zh/reference/agent-config#privileges)）。容器探测只在 Linux 上提供，低资源构建中没有。
+
+### 白名单
+
+采集端只连接本地白名单 `OVP_PROBE_ALLOW` 允许的目标，默认是本机和私有网段。检查范围包括 `http`、`tcp`、`icmp`、`tls`、`multistep` 的每一步和每一次重定向，以及指定了 `dns_server` 的 `dns` 探测。没有指定 `dns_server` 的 `dns` 探测使用系统解析器。被拒绝的探测会失败，详情为 `blocked by agent allowlist`。见[采集端配置](/zh/reference/agent-config#探测白名单)。
+
+服务端执行的探测以同样的方式受 `OVP_HUB_PROBE_ALLOW` 约束，被拒绝时详情为 `blocked by hub allowlist`。它的默认值 `any` 可以访问服务端能访问的一切，包括服务端本机回环地址上的服务（例如 `127.0.0.1` 上它自己的接口）和它所在的局域网，只排除云元数据网段。见[服务端配置](/zh/reference/hub-config#hub-probes)。`domain` 和 `push` 探测不受它约束。
+
+### JSON 条件
+
+`http` 探测和 `multistep` 的步骤可以检查 JSON 响应中的某个值。`json_path` 选取这个值，支持 `$`、`.name`、`[n]` 和 `['name']`，例如 `data.items[0].status`。`json_expect` 是条件：`== v`、`!= v`、`> n`、`>= n`、`< n`、`<= n`、`contains text` 或 `exists`，为空表示 `exists`。条件不成立时，详情只写出实际值的类型（`a string`、`a number`、`null` 等），不写值本身。
+
+### 多步骤探测
+
+`multistep` 探测按顺序执行最多 8 个 HTTP 步骤，例如先登录、再访问受保护的页面。每一步有 `method`、`url`，可选的 `headers` 和 `body`，与 `http` 探测相同的检查项（`expect_status`、`expect`、`json_path`、`json_expect`），以及 `extract`：把 JSON 响应中的值存成变量，供后面的步骤使用。
+
+默认情况下，步骤只能是不带请求体的 `GET` 或 `HEAD` 请求，不能使用 `extract` 和变量。写方法（`POST`、`PUT`、`DELETE`）、请求体和变量需要在本地开启 `probe_write`：采集端设置 `OVP_PROBE_WRITE=true`（或在安装脚本中加 `--probe-write`），服务端设置 `OVP_HUB_PROBE_WRITE=true`。未开启时，这样的步骤会失败，详情类似 `blocked by agent: method POST not allowed (probe_write is off)`，并且不会发出任何请求。这样服务端就不能借采集端向它旁边的服务写入数据，也不能把从一个服务读到的值带给另一个服务。
+
+开启 `probe_write` 后，变量写作 `{{name}}`，可以出现在 URL 的路径和查询串、请求头的值和请求体中，但永远不能出现在 URL 的协议或主机部分，所以步骤不能在运行时决定访问哪里：`{{base}}/health` 这样的 URL 会被拒绝。`Host`、`Connection`、`Transfer-Encoding`、`Content-Length` 以及其他逐跳请求头、`Proxy-*` 请求头和改写请求方法的请求头都不能设置。
+
+失败详情只给出步骤序号、状态码、响应大小和没有满足的检查项，从不包含响应内容。
+
+### 探测中的密钥
+
+带凭据的 URL（`https://user:pass@host/`）会被拒绝。令牌和密码请放在步骤的请求头或请求体里，不要放在 URL 中：对只读用户和 `read` 权限的 API 令牌，请求头的值和请求体显示为 `********`，而 URL（包括查询串）按原样显示。更新探测时把 `********` 原样传回，会保留已保存的值，前提是该步骤的方法和 URL 没有变化。这些值以明文保存在数据库中，因为采集端需要用到它们。
+
+### DNS 探测与 hosts 文件
+
+即使指定了 `dns_server`，只要执行探测的机器的 hosts 文件（`/etc/hosts`，Windows 上是 `%SystemRoot%\System32\drivers\etc\hosts`）里有这个名字，`A` 和 `AAAA` 查询就由 hosts 文件回答。其他记录类型总是向服务器查询。
+
+### 域名到期
+
+`domain` 探测通过 RDAP 查询域名注册的到期日，从 `https://rdap.org/domain/<域名>` 开始，它会重定向到注册局自己的 RDAP 服务器。查询只跟随指向公网地址的 HTTPS 重定向，并且忽略 `HTTP_PROXY`、`HTTPS_PROXY` 环境变量，所以只能经代理访问互联网的服务端无法执行域名探测。每次查询都会让 rdap.org 和注册局知道你在监控哪个域名。注册局不提供 RDAP 时，探测失败，详情为 `not found in RDAP`。
+
+### 心跳（push）探测 {#heartbeat-push-probes}
+
+`push` 探测反过来：由你的任务向服务端报告。创建时会返回一次 `push_url` 和 `push_token`；令牌之后无法再次查看，丢失后只能删除探测再重建。至少每 `interval_sec` 秒请求一次这个 URL：
+
+```sh
+curl -fsS https://mon.example.com/api/v1/push/ovp_hb_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+curl -fsS "https://mon.example.com/api/v1/push/ovp_hb_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx?status=down&msg=backup%20failed"
+```
+
+- `GET` 和 `POST` 都可以，不需要登录：路径中的令牌是唯一的凭据。`HEAD` 请求返回 `405`，不记录心跳。
+- `status=down` 立即记一次失败，`msg`（最多 200 个字符）作为详情。
+- 超过 `interval_sec` 加 `grace_sec`（0 到 7 天）没有收到心跳时探测失败，并且每隔 `interval_sec`（最长 60 秒）再记一次失败，直到下一次心跳，因此探测规则几分钟内就会触发。从未收到过心跳的探测，从服务端第一次看到它（创建后或重启后）起有一个完整的等待窗口。
+- 未知的令牌、格式不对的令牌和已停用探测的令牌得到相同的 `404`。同一个令牌一分钟内请求超过 60 次会得到 `429`。
+- 服务端只保存令牌的哈希，但令牌出现在 URL 路径中，所以服务端前面的反向代理会把它写进访问日志。请在访问日志中排除 `/api/v1/push/`，或者妥善保管日志。
+
+### 服务端探测的告警
+
+服务端执行的探测不属于任何设备或分组，所以只有 `global` 范围的探测规则对它们生效，也只有 `global` 和 `probe` 范围的静默能覆盖它们。它们的告警中 `device_id` 为 0，设备名写作 `hub`。它们不向面板推送实时更新，请重新请求 `GET /api/v1/probes` 查看新结果。
 
 ## 通知渠道
 

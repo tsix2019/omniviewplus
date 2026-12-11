@@ -14,8 +14,8 @@ Documentation: <https://tsix2019.github.io/omniviewplus/> ([中文](https://tsix
 
 - **Host metrics with history**: CPU (total and per core), memory, swap, load, uptime, disk usage per mount point, disk I/O and traffic per network interface. Raw samples are kept for 24 hours, 1-minute averages for 7 days and 1-hour averages for 1 year by default.
 - **Hardware inventory**: system, CPU, memory, disks, network interfaces and mainboard. No serial numbers are read.
-- **Service probes**: HTTP, TCP and process checks run by the agent. A local allowlist on each agent limits what it may probe.
-- **Alerts**: offline, metric threshold and probe failure rules with a hold duration and a separate recovery threshold, three severities, repeat reminders and silences. Global rules can be overridden per group or per device.
+- **Service probes**: HTTP (with JSON conditions), TCP, process, ICMP, DNS, TLS certificate, container and multistep checks run by the agent, and probes run by the hub itself, including domain expiry (RDAP) and heartbeat (push) checks. A local allowlist on each agent, and one on the hub, limits what they may probe.
+- **Alerts**: offline, metric threshold and probe failure rules with a hold duration and a separate recovery threshold, three severities, repeat reminders and silences, including recurring maintenance windows. Global rules can be overridden per group or per device.
 - **Eight notification channels**: Feishu, WeCom, DingTalk, Bark, generic webhook (HMAC signed), email (SMTP), Telegram and ntfy. Channel secrets are encrypted at rest.
 - **Easy enrollment**: the panel generates a one-line install command. One enrollment token can register many machines.
 - **Live updates**: the panel is fed over server-sent events. While a device page is open its agent reports every second.

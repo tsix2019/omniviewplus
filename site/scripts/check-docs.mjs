@@ -69,6 +69,8 @@ const AGENT_CODE_EXTRA = [
   '--docker-host', '--smartctl', '--container-logs',
   'docker_host', 'smartctl', 'container_logs',
   '--enable-docker', '--enable-smart', 'enable_docker', 'enable_smart',
+  // v0.3 (phase 2, plan 2): the local opt-in for write requests in multistep probes.
+  'OVP_PROBE_WRITE', '--probe-write', 'probe_write',
 ]
 
 // Options of hub/installer/install.sh that take no value (the ones with a
@@ -76,7 +78,7 @@ const AGENT_CODE_EXTRA = [
 // the reason for this list: the install-script page must name all of them.
 const INSTALL_SCRIPT_FLAGS = [
   '--no-service', '--enable-docker', '--enable-smart', '--disable-docker', '--disable-smart',
-  '--uninstall', '--insecure-download', '--dry-run',
+  '--uninstall', '--insecure-download', '--dry-run', '--probe-write',
 ]
 
 // Phase 1 spec, section 9.3.

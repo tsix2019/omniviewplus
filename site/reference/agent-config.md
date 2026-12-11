@@ -38,6 +38,7 @@ Use the flag `--config <path>` to load a different file. A file named this way m
 | `OVP_DOCKER_HOST` | `--docker-host` | `docker_host` | `unix:///var/run/docker.sock` | Container runtime socket for the `containers` collector and container logs. For Podman use its compatible socket, such as `unix:///run/podman/podman.sock` |
 | `OVP_SMARTCTL` | `--smartctl` | `smartctl` | empty (look up `smartctl` in `PATH`) | Path of the `smartctl` executable for the `smart` collector |
 | `OVP_CONTAINER_LOGS` | `--container-logs` | `container_logs` | `true` | With `false` the agent does not offer container logs and refuses log requests from the hub |
+| `OVP_PROBE_WRITE` | `--probe-write` | `probe_write` | `false` | Let multistep probes send `POST`, `PUT` and `DELETE` requests, request bodies and values extracted from earlier steps. See [Write requests in probes](#probe-write) |
 
 Two more switches exist that are not in the table. `--config` is a flag only (see above). `OVP_INSTALL_TYPE` is an environment variable only: `docker`, `package` or unset for a plain binary. The Docker image sets it to `docker`; for `docker` and `package` the agent never replaces its own binary, because the image or the package manager owns it. You normally never set it yourself.
 
@@ -66,7 +67,7 @@ Whoever can use the Docker socket can start a privileged container and so contro
 
 ### Configuration files and older agents {#older-agents}
 
-A configuration file is checked strictly: an agent refuses a key it does not know. `ovp-agent install` leaves the v0.2 keys (`docker_host`, `smartctl`, `container_logs`, `enable_docker`, `enable_smart`) out of the file while they hold their defaults, so a file written by v0.2 still loads in a v0.1 agent. Once a grant is on or one of these keys has another value, a v0.1 agent can no longer read the file and stops with `field ... not found`. This matters when you roll an agent back to v0.1 or copy the file to a machine with an older agent. Remove those lines first.
+A configuration file is checked strictly: an agent refuses a key it does not know. `ovp-agent install` leaves the v0.2 keys (`docker_host`, `smartctl`, `container_logs`, `enable_docker`, `enable_smart`) out of the file while they hold their defaults, so a file written by v0.2 still loads in a v0.1 agent. The same holds for the v0.3 key `probe_write`, which is left out while it is `false`. Once a grant is on or one of these keys has another value, an older agent can no longer read the file and stops with `field ... not found`. This matters when you roll an agent back to v0.1 or copy the file to a machine with an older agent. Remove those lines first.
 
 ### Tokens
 
@@ -134,16 +135,29 @@ With the `containers` collector working and `OVP_CONTAINER_LOGS` left at `true`,
 
 ## Probe allowlist
 
-Probes are configured on the hub but run on the agent. `OVP_PROBE_ALLOW` is set on the agent's own machine and limits which HTTP and TCP targets it will contact, so that the hub cannot use the probe feature to make an agent scan arbitrary addresses.
+Probes are configured on the hub but run on the agent. `OVP_PROBE_ALLOW` is set on the agent's own machine and limits which targets its probes will contact, so that the hub cannot use the probe feature to make an agent scan arbitrary addresses. It applies to `http`, `tcp`, `icmp` and `tls` probes, to every step of a `multistep` probe, and to the server of a `dns` probe that names a `dns_server`.
 
 | Value | Allowed targets |
 |---|---|
 | `local` (default) | The machine itself and private networks: loopback, RFC 1918 and RFC 4193 private ranges, and IPv6 link-local (`fe80::/10`). IPv4 link-local `169.254.0.0/16` (which includes the cloud instance metadata address `169.254.169.254`) and AWS `fd00:ec2::/64` are never included |
 | `any` | Any target |
-| `none` | No HTTP or TCP probes. Cannot be combined with other entries |
+| `none` | No probe may contact the network. Cannot be combined with other entries |
 | a list | Comma-separated CIDR ranges, IP addresses and host names, for example `10.0.0.0/8,status.example.com`. `local` and `any` may be mixed into the list |
 
-The check is made on the IP address a name resolves to, and the connection then uses exactly that address, so a second DNS answer cannot redirect it. HTTP redirects are checked the same way. A probe to a target that is not allowed fails with the detail `blocked by agent allowlist`. Process probes are not affected by the allowlist. The value must not be empty; use `none` to turn probes off.
+The check is made on the IP address a name resolves to, and the connection then uses exactly that address, so a second DNS answer cannot redirect it. HTTP redirects are checked the same way. A probe to a target that is not allowed fails with the detail `blocked by agent allowlist`. `process` and `container` probes look at the local machine only and are not affected by the allowlist. A `dns` probe without `dns_server` asks the system resolver, so the names it looks up are not checked. The value must not be empty; use `none` to turn network probes off.
+
+### Write requests in probes {#probe-write}
+
+A `multistep` probe runs a series of HTTP requests that the hub defines. By default the agent sends only `GET` and `HEAD` requests without a body, and refuses `extract` and `{{variables}}`, so the hub cannot make it write to the services it can reach, or carry a value read from one service to another. Such a step fails with a detail like `blocked by agent: method POST not allowed (probe_write is off)` and nothing is sent.
+
+`probe_write` turns on `POST`, `PUT` and `DELETE`, request bodies and variables for this agent. Set it only where the probes that operators define on the hub may change things on the services this agent's allowlist permits. With the install script, pass `--probe-write`, and `--probe-write=false` to turn it off again; the choice is kept in the configuration file, and a later install without the option keeps it. Even with `probe_write`, a variable can never appear in the scheme or the host of a URL.
+
+### ICMP and container probes
+
+- `icmp` probes use unprivileged ICMP sockets; the agent never gets `CAP_NET_RAW`. On Linux the agent's group must be inside `net.ipv4.ping_group_range`. systemd 243 and later allow every group by default; Alpine and other OpenRC systems ship `1 0`, which allows none. Allow all groups with `sysctl -w net.ipv4.ping_group_range="0 2147483647"`, and keep the setting in a file under `/etc/sysctl.d/`. An agent run as root outside the service unit uses a raw socket instead. On Windows no privilege is needed, but only IPv4 targets are supported. Restart the agent after changing the setting: it checks once at start whether it can ping.
+- `container` probes ask the container runtime at `OVP_DOCKER_HOST` for one container's state, with a single `GET` request. They need the same access as the `containers` collector (`--enable-docker` under systemd) and exist on Linux only, not in the low-resource build.
+
+An agent that cannot run `icmp` or `container` probes does not announce them, and the hub does not send it such probes. `ovp-agent diagnose` prints the capabilities, including the `probe.*` ones, in its last line.
 
 ## State file
 

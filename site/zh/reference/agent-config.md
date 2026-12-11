@@ -38,6 +38,7 @@
 | `OVP_DOCKER_HOST` | `--docker-host` | `docker_host` | `unix:///var/run/docker.sock` | `containers` 采集器和容器日志使用的容器运行时套接字。Podman 请填它的兼容套接字，例如 `unix:///run/podman/podman.sock` |
 | `OVP_SMARTCTL` | `--smartctl` | `smartctl` | 空（在 `PATH` 中查找 `smartctl`） | `smart` 采集器使用的 `smartctl` 可执行文件路径 |
 | `OVP_CONTAINER_LOGS` | `--container-logs` | `container_logs` | `true` | 设为 `false` 时采集端不提供容器日志，并拒绝服务端的日志请求 |
+| `OVP_PROBE_WRITE` | `--probe-write` | `probe_write` | `false` | 允许多步骤探测发送 `POST`、`PUT`、`DELETE` 请求、请求体以及从前面步骤提取的值，见[探测中的写请求](#probe-write) |
 
 表外还有两个开关。`--config` 只能用命令行参数设置（见上文）。`OVP_INSTALL_TYPE` 只能用环境变量设置：取值 `docker`、`package`，不设置表示直接使用二进制。Docker 镜像会把它设为 `docker`；取值为 `docker` 或 `package` 时，采集端不会替换自身的二进制，因为二进制归镜像或包管理器管理。通常不需要自己设置它。
 
@@ -66,7 +67,7 @@ Docker 镜像读取宿主机指标所用的路径由另外的变量 `HOST_PROC`�
 
 ### 配置文件与旧版采集端 {#older-agents}
 
-配置文件按严格模式检查：采集端遇到不认识的键会拒绝启动。v0.2 新增的键（`docker_host`、`smartctl`、`container_logs`、`enable_docker`、`enable_smart`）保持默认值时，`ovp-agent install` 不把它们写进文件，所以 v0.2 写出的文件在 v0.1 采集端里仍能加载。一旦开启了某项授权，或者这些键中有一个不是默认值，v0.1 采集端就读不了这个文件，并以 `field ... not found` 报错退出。把采集端回退到 v0.1，或者把文件复制到装着旧版采集端的机器上时，请先删掉这些行。
+配置文件按严格模式检查：采集端遇到不认识的键会拒绝启动。v0.2 新增的键（`docker_host`、`smartctl`、`container_logs`、`enable_docker`、`enable_smart`）保持默认值时，`ovp-agent install` 不把它们写进文件，所以 v0.2 写出的文件在 v0.1 采集端里仍能加载。v0.3 新增的键 `probe_write` 也一样，为 `false` 时不写进文件。一旦开启了某项授权，或者这些键中有一个不是默认值，旧版采集端就读不了这个文件，并以 `field ... not found` 报错退出。把采集端回退到 v0.1，或者把文件复制到装着旧版采集端的机器上时，请先删掉这些行。
 
 ### 令牌
 
@@ -134,16 +135,29 @@ log_level: info
 
 ## 探测白名单
 
-探测在服务端配置，但由采集端执行。`OVP_PROBE_ALLOW` 设置在采集端所在的机器上，限制它会访问哪些 HTTP 和 TCP 目标。这样服务端无法通过探测功能让采集端去扫描任意地址。
+探测在服务端配置，但由采集端执行。`OVP_PROBE_ALLOW` 设置在采集端所在的机器上，限制它的探测会访问哪些目标，这样服务端无法通过探测功能让采集端去扫描任意地址。它适用于 `http`、`tcp`、`icmp` 和 `tls` 探测、`multistep` 探测的每一步，以及指定了 `dns_server` 的 `dns` 探测所用的服务器。
 
 | 取值 | 允许的目标 |
 |---|---|
 | `local`（默认） | 本机和私有网段：回环、RFC 1918 与 RFC 4193 私有地址，以及 IPv6 链路本地地址（`fe80::/10`）。IPv4 链路本地 `169.254.0.0/16`（包含云实例元数据地址 `169.254.169.254`）和 AWS 的 `fd00:ec2::/64` 一律不包含 |
 | `any` | 任意目标 |
-| `none` | 不执行 HTTP 和 TCP 探测，不能与其他项组合 |
+| `none` | 任何探测都不能访问网络，不能与其他项组合 |
 | 列表 | 逗号分隔的 CIDR 网段、IP 地址和主机名，例如 `10.0.0.0/8,status.example.com`。列表中也可以混入 `local` 和 `any` |
 
-白名单针对域名解析后的实际 IP 判断，随后的连接固定使用这个 IP，所以第二次 DNS 应答无法把连接重定向。HTTP 重定向的每一跳也按同样方式检查。目标不被允许时探测失败，详情为 `blocked by agent allowlist`。进程探测不受白名单限制。取值不能为空；要关闭探测请用 `none`。
+白名单针对域名解析后的实际 IP 判断，随后的连接固定使用这个 IP，所以第二次 DNS 应答无法把连接重定向。HTTP 重定向的每一跳也按同样方式检查。目标不被允许时探测失败，详情为 `blocked by agent allowlist`。`process` 和 `container` 探测只检查本机，不受白名单限制。没有指定 `dns_server` 的 `dns` 探测使用系统解析器，所以它查询的名字不经检查。取值不能为空；要关闭访问网络的探测请用 `none`。
+
+### 探测中的写请求 {#probe-write}
+
+`multistep` 探测执行服务端定义的一系列 HTTP 请求。默认情况下，采集端只发送不带请求体的 `GET` 和 `HEAD` 请求，并拒绝 `extract` 和 `{{变量}}`，这样服务端既不能让它向能访问到的服务写入数据，也不能把从一个服务读到的值带给另一个服务。这样的步骤会失败，详情类似 `blocked by agent: method POST not allowed (probe_write is off)`，并且不会发出任何请求。
+
+`probe_write` 为本采集端开启 `POST`、`PUT`、`DELETE`、请求体和变量。只在可以接受「操作员在服务端定义的探测会改动本采集端白名单内的服务」的机器上开启。使用安装脚本时传 `--probe-write`，传 `--probe-write=false` 关闭；选择保存在配置文件里，之后不带这个参数重新安装会保留它。即使开启了 `probe_write`，变量也永远不能出现在 URL 的协议或主机部分。
+
+### ICMP 与容器探测
+
+- `icmp` 探测使用非特权 ICMP 套接字，采集端从不获得 `CAP_NET_RAW`。在 Linux 上，采集端所在的组必须落在 `net.ipv4.ping_group_range` 范围内。systemd 243 及以后的版本默认允许所有组；Alpine 等使用 OpenRC 的系统默认是 `1 0`，即不允许任何组。用 `sysctl -w net.ipv4.ping_group_range="0 2147483647"` 允许所有组，并把这项设置写进 `/etc/sysctl.d/` 下的文件。以 root 身份在服务单元之外运行的采集端改用原始套接字。Windows 上不需要特权，但只支持 IPv4 目标。修改设置后请重启采集端：它只在启动时检查一次能否发送 ICMP。
+- `container` 探测用一次 `GET` 请求向 `OVP_DOCKER_HOST` 上的容器运行时查询一个容器的状态。它需要与 `containers` 采集器相同的访问权限（systemd 下为 `--enable-docker`），只在 Linux 上提供，低资源构建中没有。
+
+不能执行 `icmp` 或 `container` 探测的采集端不会声明这两项能力，服务端也不会向它下发这类探测。`ovp-agent diagnose` 的最后一行列出能力，其中包括 `probe.*`。
 
 ## 状态文件
 

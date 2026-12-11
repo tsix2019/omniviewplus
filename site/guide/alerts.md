@@ -59,23 +59,98 @@ Firing alerts survive a restart of the hub. An alert that was still pending is e
 ### Acknowledge and silence
 
 - **Acknowledging** an alert on the **Alerts** page records who is looking at it and stops the repeat notifications for that alert.
-- A **silence** covers all devices, one group or one device, from now or from a set time, for at most 366 days. Alerts inside a silence still change state and are recorded, but no notifications are sent. If an alert is still firing when the silence ends, one notification is sent then. An alert that fired and recovered entirely inside a silence is never announced.
+- A **silence** covers all devices, one group, one device or one probe (`scope_type` `global`, `group`, `device` or `probe`), from now or from a set time, for at most 366 days. Alerts inside a silence still change state and are recorded, but no notifications are sent. If an alert is still firing when the silence ends, one notification is sent then. An alert that fired and recovered entirely inside a silence is never announced. Deleting a device or a probe also deletes the silences that name it.
+
+### Recurring maintenance windows
+
+A silence can also repeat: `recur` `daily`, or `weekly` with `weekdays` (a bit mask, bit 0 = Monday … bit 6 = Sunday). The window opens at `start_minute` (minutes after midnight, 0 to 1439) and lasts `duration_min` minutes (1 to 1440). For a recurring silence `starts_at` and `ends_at` say when the rule applies; `ends_at` 0 means it never ends.
+
+- Windows follow the wall clock of `tz`, an IANA time zone name written as in the time zone database, such as `Asia/Shanghai` (default `UTC`; `Local` is not accepted). The hub carries its own copy of the database.
+- A window that runs past midnight belongs to the day it starts: with `weekly`, `weekdays` names the day a window opens.
+- On the day clocks change for daylight saving time a window can be an hour shorter or longer. The part of a window that falls into the skipped hour does not happen, so a window that lies entirely inside that hour does not open that day. When the clock goes back, the repeated hour counts twice.
+
+The panel creates one-shot silences only for now; recurring windows are created through the REST API (`POST /api/v1/silences`, operator role).
 
 Operators and administrators can acknowledge alerts and manage rules, probes, channels and silences. Viewers can see alerts, rules, silences and probes, but not the channels.
 
 ## Probes
 
-Probes are checks an agent runs from its own machine. You add them in the **Probes** section of a device page.
+Probes check a service from the outside. Most of them run on an agent, from the agent's own machine. Some can also run on the hub itself (`runner` `hub`), and two kinds, `domain` and `push`, run on the hub only.
 
-| Kind | Target | Passes when |
-|---|---|---|
-| `http` | A URL | The response status is the expected one (by default any status from 200 to 399) and, if a keyword is set, the body contains it. Up to 5 redirects are followed |
-| `tcp` | `host:port` | The connection succeeds |
-| `process` | A process name without path | A process with exactly that name is running |
+| Kind | Runs on | Target | Passes when | Value |
+|---|---|---|---|---|
+| `http` | agent, hub | A URL | The response status is the expected one (by default any status from 200 to 399), the body contains the keyword if one is set, and the JSON condition holds if one is set (see below). Up to 5 redirects are followed | |
+| `tcp` | agent, hub | `host:port` | The connection succeeds | |
+| `process` | agent | A process name without path | A process with exactly that name is running | |
+| `icmp` | agent, hub | A host name or IP address | At least one of the echo requests (`count`, 4 by default, at most 10) is answered | Packet loss in percent |
+| `dns` | agent, hub | A domain name | The lookup of `dns_type` (`A`, the default, `AAAA`, `CNAME`, `MX`, `TXT` or `NS`) returns records and, if `expect` is set, one of them contains it | |
+| `tls` | agent, hub | `host:port` | The certificate chain is valid, matches the host name and has at least `min_days` days left | Days left |
+| `container` | agent (Linux) | A container name | The container is running and its health check, if it has one, is not `unhealthy` | |
+| `multistep` | agent, hub | (none; the URLs are in the steps) | Every step passes, in order, within the timeout | |
+| `domain` | hub | A registered domain name | The registration has at least `min_days` days left, according to RDAP | Days left |
+| `push` | hub | (none) | A heartbeat arrives within `interval_sec` plus `grace_sec` | |
 
-The interval can be 10 to 3600 seconds (default 60) and the timeout 1 to 30 seconds (default 10). Each probe has its own severity, which the default probe rule uses.
+The interval can be 10 to 3600 seconds (default 60) and the timeout 1 to 30 seconds (default 10). `push` probes accept intervals of up to 31 days, and `domain` probes ignore the interval: the hub looks a domain up every 12 hours, and 15 minutes after a failed lookup. Each probe has its own severity, which the default probe rule uses. Where a probe has a value, alert details include it, for example the days left of a certificate.
 
-An agent only probes targets its local allowlist permits. By default that is the machine itself and private networks. A blocked probe fails with the detail `blocked by agent allowlist`. See `OVP_PROBE_ALLOW` in [Agent configuration](/reference/agent-config).
+In the panel you add `http`, `tcp` and `process` probes in the **Probes** section of a device page. The other kinds, and probes run by the hub, are created through the [REST API](/api/) for now: `POST /api/v1/devices/{id}/probes` for an agent, `POST /api/v1/probes` for the hub (both need the operator role). `GET /api/v1/probes?runner=hub|agent|all` lists them.
+
+### Which agents can run a probe
+
+An agent tells the hub which of the newer kinds it can run, and the hub sends a probe only to an agent that can. A probe the agent cannot run shows `agent_supported: false` and gets no results. This is the case for agents older than v0.3, and for:
+
+- `icmp` where the agent may not open an ICMP socket. On Linux the agent never gets `CAP_NET_RAW`; it uses unprivileged ICMP sockets, which need the agent's group to be inside `net.ipv4.ping_group_range` (`sysctl net.ipv4.ping_group_range`). systemd 243 and later allow every group by default; Alpine and other OpenRC systems ship `1 0`, which allows none. To allow all groups: `sysctl -w net.ipv4.ping_group_range="0 2147483647"`, kept across reboots in a file under `/etc/sysctl.d/`. An agent running as root (outside the service unit) uses a raw socket instead. On Windows ICMP needs no privilege but supports IPv4 targets only.
+- `container` where the agent cannot use the container runtime socket: under systemd that needs `--enable-docker` (see [Agent configuration](/reference/agent-config#privileges)). Container probes exist on Linux only and not in the low-resource build.
+
+### Allowlists
+
+An agent only connects to targets its local allowlist `OVP_PROBE_ALLOW` permits; by default that is the machine itself and private networks. The check covers `http`, `tcp`, `icmp`, `tls`, every `multistep` step and every redirect, and `dns` probes that name a `dns_server`. A `dns` probe without `dns_server` asks the system resolver. A blocked probe fails with the detail `blocked by agent allowlist`. See [Agent configuration](/reference/agent-config#probe-allowlist).
+
+Probes run by the hub follow `OVP_HUB_PROBE_ALLOW` the same way and fail with `blocked by hub allowlist`. Its default, `any`, reaches everything the hub can reach, including services on the hub's own loopback (such as its API on `127.0.0.1`) and its local network; only the cloud-metadata ranges are left out. See [Hub configuration](/reference/hub-config#hub-probes). `domain` and `push` probes are not subject to it.
+
+### JSON conditions
+
+An `http` probe or a `multistep` step can check a value in a JSON response. `json_path` selects the value: `$`, `.name`, `[n]` and `['name']`, for example `data.items[0].status`. `json_expect` is the condition: `== v`, `!= v`, `> n`, `>= n`, `< n`, `<= n`, `contains text` or `exists`; empty means `exists`. When a condition fails, the detail names the type of the value found (`a string`, `a number`, `null` and so on), never the value itself.
+
+### Multistep probes
+
+A `multistep` probe runs up to 8 HTTP steps in order, for example a login followed by a request to a protected page. Each step has a `method`, a `url`, optional `headers` and `body`, the same checks as an `http` probe (`expect_status`, `expect`, `json_path`, `json_expect`), and `extract`, which stores values from a JSON response as variables for later steps.
+
+By default a step may only be a `GET` or `HEAD` request without a body, without `extract` and without variables. Write methods (`POST`, `PUT`, `DELETE`), bodies and variables need the local opt-in `probe_write`: `OVP_PROBE_WRITE=true` on the agent (or `--probe-write` with the install script), `OVP_HUB_PROBE_WRITE=true` on the hub. Without it such a step fails with a detail like `blocked by agent: method POST not allowed (probe_write is off)` and nothing is sent. This keeps the hub from using an agent to write to the services next to it, or to carry a value read from one service to another.
+
+With `probe_write` on, a variable is written `{{name}}` and may appear in the path and query of a URL, in header values and in the body. It is never allowed in the scheme or the host of a URL, so a step cannot pick its destination at run time: a URL such as `{{base}}/health` is refused. The headers `Host`, `Connection`, `Transfer-Encoding`, `Content-Length` and the other hop-by-hop, `Proxy-*` and method-override headers cannot be set.
+
+Failure details give the step number, the status, the response size and which expectation failed, but never response content.
+
+### Secrets in probes
+
+URLs with credentials (`https://user:pass@host/`) are refused. Put tokens and passwords in step headers or bodies instead of the URL: for viewers and `read`-scope API tokens, header values and bodies are shown as `********`, while URLs, query strings included, are shown as stored. Sending `********` back when you update a probe keeps the stored value, as long as that step's method and URL are unchanged. The values are stored in the database in plain text, because the agent needs them.
+
+### DNS probes and the hosts file
+
+Even with a `dns_server`, `A` and `AAAA` lookups are answered from the hosts file of the machine that runs the probe (`/etc/hosts`, or `%SystemRoot%\System32\drivers\etc\hosts` on Windows) when it lists the name. The other record types always come from the server.
+
+### Domain expiry
+
+A `domain` probe asks RDAP when a domain's registration expires, starting at `https://rdap.org/domain/<name>`, which redirects to the registry's own RDAP server. The lookup follows HTTPS redirects to public addresses only and ignores the `HTTP_PROXY` and `HTTPS_PROXY` environment variables, so a hub that can reach the internet only through a proxy cannot run domain probes. Every lookup tells rdap.org and the registry which domain you monitor. A registry that offers no RDAP makes the probe fail with `not found in RDAP`.
+
+### Heartbeat (push) probes {#heartbeat-push-probes}
+
+A `push` probe turns things around: your job reports to the hub. Creating one returns `push_url` and `push_token` once; the token cannot be shown again, so a lost token means deleting the probe and creating a new one. Call the URL at least every `interval_sec` seconds:
+
+```sh
+curl -fsS https://mon.example.com/api/v1/push/ovp_hb_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+curl -fsS "https://mon.example.com/api/v1/push/ovp_hb_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx?status=down&msg=backup%20failed"
+```
+
+- `GET` and `POST` both work and need no login: the token in the path is the only credential. `HEAD` is answered with `405` and records nothing.
+- `status=down` records a failure at once, with `msg` (up to 200 characters) as the detail.
+- When no heartbeat has arrived for `interval_sec` plus `grace_sec` (0 to 7 days), the probe fails, and the failure is recorded again every `interval_sec` (at most every 60 seconds) until the next heartbeat, so a probe rule fires within a few minutes. A probe that has never received a heartbeat gets a full window from the moment the hub first sees it, after it was created or after a restart.
+- An unknown token, a malformed one and the token of a disabled probe get the same `404`. A token used more than 60 times in a minute gets `429`.
+- The token is stored on the hub only as a hash, but it travels in the URL path, so a reverse proxy in front of the hub writes it to its access log. Leave `/api/v1/push/` out of the access log, or keep the log private.
+
+### Alerts for probes run by the hub
+
+Probes run by the hub belong to no device or group, so only `global` probe rules apply to them, and only `global` and `probe` silences cover them. Their alerts carry `device_id` 0 and name the device `hub`. They send no live updates to the panel; reload `GET /api/v1/probes` to see new results.
 
 ## Notification channels
 

@@ -44,14 +44,18 @@
 |---|---|---|---|---|
 | `OVP_REPORT_INTERVAL` | `report_interval` | `--report-interval` | `30s` | 下发给所有采集端的基础上报间隔，允许范围 `5s` 到 `300s` |
 
-### 服务端执行的探测
+### 服务端执行的探测 {#hub-probes}
 
 | 环境变量 | 文件键 | 参数 | 默认值 | 说明 |
 |---|---|---|---|---|
 | `OVP_HUB_PROBE_ALLOW` | `hub_probe_allow` | `--hub-probe-allow` | `any` | 服务端自己可以探测的目标：`any`、`local`、`none`，或逗号分隔的 CIDR、IP 地址和主机名，写法与采集端的 `OVP_PROBE_ALLOW` 相同。在服务端上，`any` 不包含云元数据网段 `169.254.0.0/16` 和 `fd00:ec2::/64`，要探测它们必须以 CIDR 或 IP 地址明确列出。列出主机名不能打开它们：在 `any` 下，每个主机名都按它解析出的地址检查 |
 | `OVP_HUB_PROBE_WRITE` | `probe_write` | `--probe-write` | `false` | 允许服务端执行的多步骤探测发送 `POST`、`PUT`、`DELETE`、请求体以及从前面步骤提取的值。关闭时只发送不带请求体的 `GET` 和 `HEAD` |
 
-服务端的 ICMP 探测使用非特权 ICMP 套接字，不需要额外权限，但在 Linux 上服务端进程所在的组必须落在 `net.ipv4.ping_group_range` 范围内。Docker 镜像以 UID/GID `10001` 运行；使用桥接网络的容器由 Docker 给出完整范围，使用 `network_mode: host` 时沿用宿主机的设置。
+这类探测由操作员通过接口创建（`POST /api/v1/probes`），见[探测](/zh/guide/alerts#探测)。在默认的 `any` 下，服务端探测可以访问服务端自己能访问的一切：服务端本机回环地址上的服务（例如 `127.0.0.1` 上它自己的接口）以及它所在的局域网，只排除云元数据网段。探测结果、延迟和简短的失败详情对所有用户可见，如果不希望操作员借此探查服务端所在的网络，请设为 `local`、一个列表或 `none`。`domain` 和 `push` 探测不受 `OVP_HUB_PROBE_ALLOW` 约束：`domain` 探测只通过 HTTPS 访问公网地址上的 RDAP 服务器，`push` 探测不发起任何连接。
+
+服务端的 ICMP 探测使用非特权 ICMP 套接字，不需要额外权限，但在 Linux 上服务端进程所在的组必须落在 `net.ipv4.ping_group_range` 范围内。Docker 镜像以 UID/GID `10001` 运行；使用桥接网络的容器由 Docker 给出完整范围，使用 `network_mode: host` 时沿用宿主机的设置。不满足时，服务端执行的 ICMP 探测失败，详情为 `icmp: not available on this host`。
+
+`domain` 探测不使用 `HTTP_PROXY`、`HTTPS_PROXY` 环境变量，所以只能经代理访问互联网的服务端无法执行它。每次查询都会让 rdap.org 和该域名的注册局知道被监控的是哪个域名。
 
 ### 备份
 
@@ -87,6 +91,7 @@
 listen: ":4399"
 public_url: https://mon.example.com
 trusted_proxies: 127.0.0.1/32
+hub_probe_allow: any
 report_interval: 30s
 
 retention:
@@ -118,6 +123,8 @@ log_level: info
 
 - `/ws/agent` 是长时间保持的 WebSocket 连接。需要转发 `Upgrade` 和 `Connection` 请求头，并允许较长的空闲时间。
 - `/api/v1/stream` 以服务器推送事件的方式传送实时更新，需要关闭代理对它的缓冲。
+
+心跳探测的心跳地址 `/api/v1/push/<令牌>` 把唯一的凭据放在路径中，所以代理的访问日志会记下这些令牌。请在访问日志中排除这个路径，或者像保管令牌一样保管访问日志。
 
 仓库中的 [`deploy/nginx.conf.example`](https://github.com/tsix2019/omniviewplus/blob/main/deploy/nginx.conf.example) 是一份带 TLS 的完整 nginx 配置，已经包含以上全部处理。
 
@@ -169,5 +176,6 @@ docker exec -it ovp-hub /opt/ovp-hub/ovp-hub user reset-password admin
 | `/healthz` | 存活检查，供负载均衡和容器健康检查使用 |
 | `/ws/agent` | 采集端的接入地址（WebSocket），反向代理需要放行协议升级 |
 | `/api/v1/stream` | 面板的实时更新（SSE），反向代理不能缓冲它 |
+| `/api/v1/push/<令牌>` | 心跳探测的心跳（`GET` 或 `POST`，不需要登录；`HEAD` 返回 `405`），见[心跳探测](/zh/guide/alerts#heartbeat-push-probes) |
 | `/install.sh`、`/install.ps1` | 已填好服务端地址的采集端安装脚本 |
 | `/dl/` | 采集端二进制和 `SHA256SUMS`，供安装脚本和采集端升级使用。校验清单由服务端自己生成，没有签名，所以请给服务端配置 `https` 地址 |
