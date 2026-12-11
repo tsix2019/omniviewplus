@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/x509"
 	"fmt"
+	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -28,7 +30,7 @@ type fakeRDAP struct {
 func newFakeRDAP(t *testing.T) *fakeRDAP {
 	t.Helper()
 	f := &fakeRDAP{requests: map[string]int{}, replies: map[string]func(http.ResponseWriter, *http.Request){}}
-	f.srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	f.srv = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		name := strings.TrimPrefix(r.URL.Path, "/domain/")
 		f.mu.Lock()
 		f.requests[name]++
@@ -44,6 +46,8 @@ func newFakeRDAP(t *testing.T) *fakeRDAP {
 		}
 		reply(w, r)
 	}))
+	f.srv.Config.ErrorLog = log.New(io.Discard, "", 0) // refused TLS handshakes are expected
+	f.srv.StartTLS()
 	t.Cleanup(f.srv.Close)
 	return f
 }
@@ -358,7 +362,7 @@ func TestDomainRDAPClientIsHardened(t *testing.T) {
 		if d := domainOnce(t, e, 1); d != "domain: RDAP lookup timed out" {
 			t.Errorf("detail = %q", d)
 		}
-		if took := time.Since(start); took > guard {
+		if took := time.Since(start); took >= 5*time.Second {
 			t.Errorf("the lookup took %v", took)
 		}
 	})
@@ -414,6 +418,18 @@ func TestPublicRDAPAddr(t *testing.T) {
 		"255.255.255.255":        false,
 		"64:ff9b::a9fe:a9fe":     false, // NAT64 of 169.254.169.254
 		"64:ff9b::5db8:d70e":     true,  // NAT64 of 93.184.215.14
+		"2002:5db8:d70e::1":      true,  // 6to4 of 93.184.215.14
+		"2002:a9fe:a9fe::1":      false, // 6to4 of 169.254.169.254
+		"2002:7f00:1::1":         false, // 6to4 of 127.0.0.1
+		"2002:c0a8:101::1":       false, // 6to4 of 192.168.1.1
+		"fec0::1":                false, // site-local
+		"64:ff9b:1::a01:203":     false, // local-use NAT64
+		"240.0.0.1":              false,
+		"250.1.2.3":              false,
+		"198.18.0.1":             false,
+		"198.19.255.255":         false,
+		"192.0.0.1":              false,
+		"192.0.1.1":              true,
 	} {
 		if got := publicRDAPAddr(netip.MustParseAddr(addr)); got != want {
 			t.Errorf("publicRDAPAddr(%s) = %v, want %v", addr, got, want)

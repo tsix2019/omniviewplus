@@ -292,9 +292,10 @@ func (p *Prober) finish(j job, now time.Time, next time.Duration) {
 }
 
 // record stores one result of a hub probe, waiting at most writeTimeout for
-// the store. The detail is cleaned like an agent's (decision D2): domain and
-// push results do not pass through probe.Runner.
-func (p *Prober) record(ctx context.Context, probeID int64, res probe.Result, at time.Time) {
+// the store, and reports whether it was stored. The detail is cleaned like
+// an agent's (decision D2): domain and push results do not pass through
+// probe.Runner.
+func (p *Prober) record(ctx context.Context, probeID int64, res probe.Result, at time.Time) bool {
 	r := &ovpv1.ProbeResult{
 		ProbeId: probeID, CheckedAtMs: at.UnixMilli(), Ok: res.OK, LatencyMs: res.LatencyMS,
 		Detail: display.Clean(res.Detail, maxDetail), Value: res.Value, HasValue: res.HasValue,
@@ -305,7 +306,7 @@ func (p *Prober) record(ctx context.Context, probeID int64, res probe.Result, at
 	case p.writes <- struct{}{}:
 	case <-wctx.Done():
 		p.dropped(ctx, probeID)
-		return
+		return false
 	}
 	errc := make(chan error, 1)
 	go func() {
@@ -317,8 +318,10 @@ func (p *Prober) record(ctx context.Context, probeID int64, res probe.Result, at
 		if err != nil && ctx.Err() == nil {
 			p.log.Error("prober: cannot store probe result", "probe", probeID, "err", err)
 		}
+		return err == nil
 	case <-wctx.Done():
 		p.dropped(ctx, probeID)
+		return false
 	}
 }
 

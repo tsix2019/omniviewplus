@@ -252,32 +252,49 @@ func (d *rdapDialer) DialContext(ctx context.Context, network, addr string) (net
 }
 
 var (
-	thisNetwork = netip.MustParsePrefix("0.0.0.0/8")
-	sharedCGNAT = netip.MustParsePrefix("100.64.0.0/10")
-	nat64       = netip.MustParsePrefix("64:ff9b::/96")
-	ipv4Compat  = netip.MustParsePrefix("::/96")
+	nat64     = netip.MustParsePrefix("64:ff9b::/96") // well-known NAT64 prefix: IPv4 in the last 4 bytes
+	sixToFour = netip.MustParsePrefix("2002::/16")    // 6to4: IPv4 in bytes 2-5
+
+	// Special-purpose ranges that netip's predicates do not cover.
+	nonPublic = []netip.Prefix{
+		netip.MustParsePrefix("0.0.0.0/8"),      // "this network"
+		netip.MustParsePrefix("100.64.0.0/10"),  // shared address space (CGNAT)
+		netip.MustParsePrefix("192.0.0.0/24"),   // IETF protocol assignments
+		netip.MustParsePrefix("198.18.0.0/15"),  // benchmarking
+		netip.MustParsePrefix("240.0.0.0/4"),    // reserved, and 255.255.255.255
+		netip.MustParsePrefix("::/96"),          // IPv4-compatible (deprecated)
+		netip.MustParsePrefix("64:ff9b:1::/48"), // local-use NAT64
+		netip.MustParsePrefix("fec0::/10"),      // site-local (deprecated)
+	}
 )
 
 // publicRDAPAddr reports whether the hub may connect to a for an RDAP lookup:
-// not loopback, private, shared (CGNAT), link-local, multicast, unspecified
-// or a cloud-metadata range (probe.CloudMetadata). NAT64 addresses are judged
-// by the IPv4 address they carry.
+// not loopback, private, shared (CGNAT), link-local, site-local, multicast,
+// unspecified, reserved, benchmarking or a cloud-metadata range
+// (probe.CloudMetadata). NAT64 (64:ff9b::/96) and 6to4 (2002::/16)
+// addresses are judged by the IPv4 address they carry.
 func publicRDAPAddr(a netip.Addr) bool {
 	a = a.Unmap().WithZone("")
-	if a.Is6() && nat64.Contains(a) {
+	if a.Is6() {
 		b := a.As16()
-		a = netip.AddrFrom4([4]byte(b[12:16]))
+		switch {
+		case nat64.Contains(a):
+			a = netip.AddrFrom4([4]byte(b[12:16]))
+		case sixToFour.Contains(a):
+			a = netip.AddrFrom4([4]byte(b[2:6]))
+		}
 	}
-	switch {
-	case !a.IsValid(), a.IsUnspecified(), a.IsLoopback(), a.IsPrivate(), a.IsMulticast(),
-		a.IsLinkLocalUnicast(), a.IsLinkLocalMulticast(), a.IsInterfaceLocalMulticast(),
-		probe.CloudMetadata(a):
+	if !a.IsValid() || a.IsUnspecified() || a.IsLoopback() || a.IsPrivate() || a.IsMulticast() ||
+		a.IsLinkLocalUnicast() || a.IsLinkLocalMulticast() || a.IsInterfaceLocalMulticast() ||
+		probe.CloudMetadata(a) {
 		return false
-	case a.Is4():
-		return !thisNetwork.Contains(a) && !sharedCGNAT.Contains(a) && a != netip.AddrFrom4([4]byte{255, 255, 255, 255})
-	default:
-		return !ipv4Compat.Contains(a)
 	}
+	for _, p := range nonPublic {
+		if p.Contains(a) {
+			return false
+		}
+	}
+	return true
 }
 
 // domainName reports whether s looks like a lower-case ASCII domain name

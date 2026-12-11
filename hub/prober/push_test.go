@@ -3,15 +3,19 @@ package prober
 import (
 	"bytes"
 	"context"
+	"database/sql"
+	"errors"
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/tsix2019/omniviewplus/hub/hubtest"
 	"github.com/tsix2019/omniviewplus/hub/ingest"
 	"github.com/tsix2019/omniviewplus/hub/store"
+	"github.com/tsix2019/omniviewplus/internal/probe"
 )
 
 type pushEnv struct {
@@ -338,5 +342,152 @@ func TestHeartbeatErrorsDoNotLogTheToken(t *testing.T) {
 	}
 	if strings.Contains(out, e.token) || strings.Contains(out, ingest.HashToken(e.token)) {
 		t.Fatalf("the log holds the token or its hash:\n%s", out)
+	}
+}
+
+// ServeMux sends HEAD to the GET pattern; a HEAD is refused before the
+// token is looked up and records nothing.
+func TestHeadIsNotAHeartbeat(t *testing.T) {
+	e := newPushEnv(t)
+	rec := e.DoRaw(anonymous, "HEAD", "/api/v1/push/"+e.token, nil)
+	if rec.Status != http.StatusMethodNotAllowed || rec.Header.Get("Allow") != "GET, POST" {
+		t.Fatalf("HEAD: status %d, Allow %q; want 405 and GET, POST", rec.Status, rec.Header.Get("Allow"))
+	}
+	if _, _, results := e.state(); results != 0 {
+		t.Fatalf("HEAD wrote %d results", results)
+	}
+}
+
+// A heartbeat whose result the store does not take in time answers 500 and
+// leaves the probe's state as it was.
+func TestDroppedHeartbeatIsAnError(t *testing.T) {
+	old := writeTimeout
+	writeTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { writeTimeout = old })
+
+	e := newPushEnv(t)
+	e.p.log = slog.New(slog.DiscardHandler) // the dropped result is logged
+	ctx := context.Background()
+	e.p.Tick(ctx) // first sight: waiting for the first heartbeat starts now
+
+	started, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	blocked := make(chan error, 1)
+	go func() {
+		blocked <- e.Store.Write(ctx, func(*sql.Tx) error {
+			once.Do(func() { close(started) })
+			<-release
+			return nil
+		})
+	}()
+	wait(t, "the writer to block", started)
+	e.Clock.Advance(5 * time.Minute)
+	code := e.beat("GET", "")
+	close(release)
+	if err := <-blocked; err != nil {
+		t.Fatal(err)
+	}
+	if code != http.StatusInternalServerError {
+		t.Fatalf("status %d, want 500", code)
+	}
+
+	// The dropped heartbeat did not count: the first window still ends 6 min
+	// after first sight.
+	e.Clock.Advance(time.Minute + time.Second)
+	e.p.Tick(ctx)
+	e.wantState("after the first window", false, "no heartbeat for 6m1s", 1)
+
+	// A cancelled request is not stored either.
+	cctx, cancel := context.WithCancel(ctx)
+	cancel()
+	p, err := e.Store.ProbeByID(ctx, e.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.p.record(cctx, p.ID, probe.Result{OK: true}, e.Clock.Now()) {
+		t.Fatal("record with a cancelled context reported success")
+	}
+}
+
+func pushStateOf(p *Prober, id int64) *pushState {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	st, _ := p.state[id].(*pushState)
+	return st
+}
+
+// Disabling or deleting a push probe frees its state, rate limiter included.
+func TestPushStateIsFreed(t *testing.T) {
+	e := newPushEnv(t)
+	ctx := context.Background()
+	for range 60 {
+		e.beat("GET", "")
+	}
+	if code := e.beat("GET", ""); code != http.StatusTooManyRequests {
+		t.Fatalf("request 61: status %d, want 429", code)
+	}
+
+	p, _ := e.Store.ProbeByID(ctx, e.id)
+	p.Enabled = false
+	if err := e.Store.ReplaceProbe(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	e.p.Tick(ctx)
+	if pushStateOf(e.p, e.id) != nil {
+		t.Fatal("a disabled probe keeps its state")
+	}
+	p.Enabled = true
+	if err := e.Store.ReplaceProbe(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	if code := e.beat("GET", ""); code != 200 {
+		t.Fatalf("re-enabled within the same minute: status %d, want 200 (a fresh limiter)", code)
+	}
+
+	if err := e.Store.DeleteProbe(ctx, e.id); err != nil {
+		t.Fatal(err)
+	}
+	if pushStateOf(e.p, e.id) == nil {
+		t.Fatal("test setup: the heartbeat created no state")
+	}
+	e.p.Tick(ctx)
+	if pushStateOf(e.p, e.id) != nil {
+		t.Fatal("a deleted probe keeps its state")
+	}
+	if code := e.beat("GET", ""); code != 404 {
+		t.Fatalf("deleted probe: status %d, want 404", code)
+	}
+}
+
+// Beat and Tick share the state map; run them together under -race.
+func TestBeatAndTickConcurrently(t *testing.T) {
+	e := newPushEnv(t)
+	ctx := context.Background()
+	var wg sync.WaitGroup
+	for i := range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := range 10 {
+				down := (i+j)%3 == 0
+				if err := e.p.Beat(ctx, e.token, down, "m"); err != nil && !errors.Is(err, ErrRateLimited) {
+					t.Error(err)
+					return
+				}
+			}
+		}()
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for range 20 {
+			e.p.Tick(ctx)
+		}
+	}()
+	wg.Wait()
+	// Results with the same timestamp share one row, so only check that
+	// the probe has a result and its state is still there.
+	if ok, _, results := e.state(); ok == nil || results == 0 || pushStateOf(e.p, e.id) == nil {
+		t.Fatalf("after the run: ok=%v results=%d", ok, results)
 	}
 }

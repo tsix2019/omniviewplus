@@ -22,6 +22,13 @@ func writeBeatError(w http.ResponseWriter, status int, code, message string) {
 
 func (p *Prober) handleBeat(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	if r.Method != http.MethodGet && r.Method != http.MethodPost {
+		// ServeMux routes HEAD to the GET pattern; a HEAD must not count
+		// as a heartbeat.
+		w.Header().Set("Allow", "GET, POST")
+		writeBeatError(w, http.StatusMethodNotAllowed, "method_not_allowed", "use GET or POST")
+		return
+	}
 	q := r.URL.Query()
 	var down bool
 	switch q.Get("status") {

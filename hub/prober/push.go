@@ -26,6 +26,9 @@ var (
 	ErrUnknownToken = errors.New("prober: unknown heartbeat token")
 	// ErrRateLimited means the token was used more than 60 times in a minute.
 	ErrRateLimited = errors.New("prober: heartbeat rate limit exceeded")
+	// errBeatNotStored means the heartbeat's result was dropped (the store
+	// did not take it in time, or the request was cancelled).
+	errBeatNotStored = errors.New("prober: heartbeat result was not stored")
 )
 
 // pushState is what the hub remembers about one push probe. It lives in
@@ -150,16 +153,25 @@ func (p *Prober) Beat(ctx context.Context, token string, down bool, msg string) 
 		p.mu.Unlock()
 		return ErrRateLimited
 	}
-	st.winCount++
-	st.lastBeat, st.down, st.msg = now, down, msg
+	st.winCount++ // every attempt counts, stored or not
+	p.mu.Unlock()
+
 	res := probe.Result{OK: true, Detail: "heartbeat received"}
-	st.lastRecorded = time.Time{}
 	if down {
 		res = probe.Result{Detail: downDetail(msg)}
+	}
+	// The store is written without p.mu held (it may take up to
+	// writeTimeout); the state moves on only once the result is stored.
+	if !p.record(ctx, pr.ID, res, now) {
+		return errBeatNotStored
+	}
+	p.mu.Lock()
+	st = p.pushStateLocked(pr, now) // the probe may have been dropped meanwhile
+	st.lastBeat, st.down, st.msg = now, down, msg
+	st.lastRecorded = time.Time{}
+	if down {
 		st.lastRecorded = now
 	}
 	p.mu.Unlock()
-
-	p.record(ctx, pr.ID, res, now)
 	return nil
 }
