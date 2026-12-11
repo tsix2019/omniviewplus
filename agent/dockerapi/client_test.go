@@ -257,3 +257,47 @@ func TestOversizedJSONIsRejected(t *testing.T) {
 		t.Fatal("a response beyond the size bound must fail")
 	}
 }
+
+func TestBadNamesAreRefused(t *testing.T) {
+	f := dockertest.New(web())
+	defer f.Close()
+	c := client(t, f)
+	ctx := context.Background()
+	for _, n := range []string{"", ".", ".."} {
+		if _, err := c.Inspect(ctx, n); !errors.Is(err, dockerapi.ErrBadName) {
+			t.Errorf("Inspect(%q) = %v", n, err)
+		}
+		if _, err := c.Stats(ctx, n); !errors.Is(err, dockerapi.ErrBadName) {
+			t.Errorf("Stats(%q) = %v", n, err)
+		}
+		if _, err := c.Logs(ctx, n, 1, false); !errors.Is(err, dockerapi.ErrBadName) {
+			t.Errorf("Logs(%q) = %v", n, err)
+		}
+	}
+	if f.Requests("/") != 0 {
+		t.Errorf("bad names reached the daemon (%d requests)", f.Requests("/"))
+	}
+}
+
+func TestTooLargeIsClearError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write(bytes.Repeat([]byte(" "), 9<<20))
+	}))
+	defer srv.Close()
+	c, _ := dockerapi.New(srv.URL)
+	if _, err := c.List(context.Background()); !errors.Is(err, dockerapi.ErrTooLarge) {
+		t.Fatalf("err = %v, want ErrTooLarge", err)
+	}
+}
+
+func TestTCPHostTrailingSlash(t *testing.T) {
+	f := dockertest.New(web())
+	defer f.Close()
+	c, err := dockerapi.New(f.Host() + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Ping(context.Background()); err != nil {
+		t.Fatalf("Ping with trailing slash: %v", err)
+	}
+}

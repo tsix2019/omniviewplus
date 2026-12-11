@@ -33,6 +33,9 @@ func (d *demuxReader) Read(p []byte) (int, error) {
 	}
 	n, err := d.br.Read(p)
 	d.remain -= uint32(n)
+	if err == io.EOF && d.remain > 0 {
+		err = io.ErrUnexpectedEOF // the payload was cut mid-frame
+	}
 	return n, err
 }
 

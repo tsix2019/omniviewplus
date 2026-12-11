@@ -61,3 +61,12 @@ func TestDemuxTruncatedHeaderIsEOF(t *testing.T) {
 		t.Fatalf("got %q, %v", got, err)
 	}
 }
+
+func TestDemuxTruncatedPayloadIsUnexpectedEOF(t *testing.T) {
+	full := frame(1, "hello world")
+	d := &demuxReader{br: bufio.NewReader(bytes.NewReader(full[:8+5]))} // header + 5 of 11 bytes
+	got, err := io.ReadAll(d)
+	if err != io.ErrUnexpectedEOF || string(got) != "hello" {
+		t.Fatalf("got %q, %v", got, err)
+	}
+}

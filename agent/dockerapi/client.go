@@ -21,6 +21,20 @@ import (
 // ErrNotFound is returned when the daemon answers 404.
 var ErrNotFound = errors.New("dockerapi: no such container")
 
+// ErrTooLarge is returned when a JSON response exceeds the size bound.
+var ErrTooLarge = errors.New("dockerapi: response too large")
+
+// ErrBadName is returned for container names that cannot be used in a path.
+var ErrBadName = errors.New("dockerapi: invalid container name")
+
+// checkName refuses names that would change the meaning of the request path.
+func checkName(name string) error {
+	if name == "" || name == "." || name == ".." {
+		return ErrBadName
+	}
+	return nil
+}
+
 const (
 	// callTimeout bounds one non-streaming API call.
 	callTimeout = 10 * time.Second
@@ -64,7 +78,7 @@ func New(host string) (*Client, error) {
 		})
 		return &Client{hc: &http.Client{Transport: tr, CheckRedirect: refuseRedirect}, base: "http://docker", socket: path}, nil
 	case strings.HasPrefix(host, "tcp://"):
-		return newTCP("http://" + strings.TrimPrefix(host, "tcp://")), nil
+		return newTCP("http://" + strings.TrimRight(strings.TrimPrefix(host, "tcp://"), "/")), nil
 	case strings.HasPrefix(host, "http://"):
 		return newTCP(strings.TrimRight(host, "/")), nil
 	default:
@@ -113,7 +127,14 @@ func (c *Client) getJSON(ctx context.Context, path string, v any) error {
 		return err
 	}
 	defer resp.Body.Close()
-	return json.NewDecoder(io.LimitReader(resp.Body, maxJSONBody)).Decode(v)
+	b, err := io.ReadAll(io.LimitReader(resp.Body, maxJSONBody+1))
+	if err != nil {
+		return err
+	}
+	if len(b) > maxJSONBody {
+		return fmt.Errorf("%w: GET %s exceeds %d bytes", ErrTooLarge, path, maxJSONBody)
+	}
+	return json.Unmarshal(b, v)
 }
 
 func (c *Client) Ping(ctx context.Context) error {
@@ -166,6 +187,9 @@ type Inspect struct {
 }
 
 func (c *Client) Inspect(ctx context.Context, idOrName string) (*Inspect, error) {
+	if err := checkName(idOrName); err != nil {
+		return nil, err
+	}
 	var out Inspect
 	if err := c.getJSON(ctx, "/containers/"+url.PathEscape(idOrName)+"/json", &out); err != nil {
 		return nil, err
@@ -222,6 +246,9 @@ func (s *Stats) NetTotals() (rx, tx uint64, ok bool) {
 
 // Stats takes a single stats sample without waiting for a second cycle.
 func (c *Client) Stats(ctx context.Context, id string) (*Stats, error) {
+	if err := checkName(id); err != nil {
+		return nil, err
+	}
 	var out Stats
 	if err := c.getJSON(ctx, "/containers/"+url.PathEscape(id)+"/stats?stream=false&one-shot=true", &out); err != nil {
 		return nil, err
@@ -233,6 +260,9 @@ func (c *Client) Stats(ctx context.Context, id string) (*Stats, error) {
 // non-TTY containers the 8-byte frame headers are removed and stdout/stderr
 // are merged in arrival order. Cancel ctx or Close to stop.
 func (c *Client) Logs(ctx context.Context, name string, tail uint32, follow bool) (io.ReadCloser, error) {
+	if err := checkName(name); err != nil {
+		return nil, err
+	}
 	ins, err := c.Inspect(ctx, name)
 	if err != nil {
 		return nil, err
