@@ -98,6 +98,7 @@ func TestTakeForce(t *testing.T) {
 		{[]string{"--check", "--force"}, []string{"--check", "--force"}, false, false, true},
 		{[]string{"--check", "--force"}, []string{"--check"}, true, true, true},
 		{[]string{"--", "--force"}, []string{"--", "--force"}, false, false, true},
+		{[]string{"---force"}, []string{"---force"}, false, false, true},
 	} {
 		rest, force, err := takeForce(c.args, c.update)
 		if (err == nil) != c.wantOK || err == nil && (force != c.force || !slices.Equal(rest, c.rest)) {

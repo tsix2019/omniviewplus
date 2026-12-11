@@ -163,8 +163,15 @@ func takeForce(args []string, update bool) (rest []string, force bool, err error
 			rest = append(rest, args[i:]...)
 			break
 		}
-		name, value, hasValue := strings.Cut(strings.TrimLeft(a, "-"), "=")
-		if strings.HasPrefix(a, "-") && name == "force" {
+		// Flags as the flag package reads them: one or two dashes. Anything
+		// else ("---force", say) goes on and is rejected there.
+		isFlag := strings.HasPrefix(a, "-")
+		body := strings.TrimPrefix(strings.TrimPrefix(a, "-"), "-")
+		if body == "" || strings.HasPrefix(body, "-") {
+			isFlag = false
+		}
+		name, value, hasValue := strings.Cut(body, "=")
+		if isFlag && name == "force" {
 			force = true
 			if hasValue {
 				if force, err = strconv.ParseBool(value); err != nil {
@@ -175,7 +182,7 @@ func takeForce(args []string, update bool) (rest []string, force bool, err error
 		}
 		rest = append(rest, a)
 		noValue := name == "help" || name == "h" || update && name == "check"
-		if strings.HasPrefix(a, "-") && !hasValue && !noValue && i+1 < len(args) {
+		if isFlag && !hasValue && !noValue && i+1 < len(args) {
 			i++
 			rest = append(rest, args[i])
 		}
