@@ -38,7 +38,14 @@ func Settle(u SelfUpdate, startErr error, log *slog.Logger) int {
 	}
 	if startErr == nil {
 		if err := u.Confirm(); err != nil {
-			log.Warn("could not remove the previous binary after a successful update; it remains as .bak, so a later failed start will roll back to it", "error", err)
+			if u.DiscardData != nil {
+				// The snapshot is discarded below all the same: the new
+				// binary has served, and restoring days-old data later
+				// would silently lose everything written since.
+				log.Error("could not remove the previous binary after a successful update; it remains as .bak, so a later failed start will roll back to it, and the database will not be restorable: the pre-update snapshot is discarded now, and the previous binary cannot open a database this version migrated. Delete the .bak file next to ovp-hub to keep this version", "error", err)
+			} else {
+				log.Warn("could not remove the previous binary after a successful update; it remains as .bak, so a later failed start will roll back to it", "error", err)
+			}
 		} else {
 			log.Info("self-update confirmed")
 		}

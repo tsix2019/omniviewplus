@@ -1,9 +1,11 @@
 package update
 
 import (
+	"bytes"
 	"errors"
 	"io"
 	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/tsix2019/omniviewplus/internal/selfupdate"
@@ -98,4 +100,33 @@ func TestSettleDataHooks(t *testing.T) {
 		t.Fatalf("restore failed: code %d, %+v; want 1 and no rollback", code, f)
 	}
 	want("restore failed", "restore")
+}
+
+// When Confirm fails the .bak stays, so a later failed start rolls back to
+// it; with DiscardData the snapshot is gone by then, and the log says the
+// database will not be restorable.
+func TestSettleConfirmFailureWarnsTheDatabaseIsNotRestorable(t *testing.T) {
+	var buf bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&buf, nil))
+	u := (&fakeSelfUpdate{pending: true}).ops()
+	u.Confirm = func() error { return errors.New("access denied") }
+	discarded := false
+	u.DiscardData = func() { discarded = true }
+	if code := Settle(u, nil, log); code != 0 {
+		t.Fatalf("code %d, want 0", code)
+	}
+	if !discarded {
+		t.Fatal("the snapshot was not discarded")
+	}
+	if !strings.Contains(buf.String(), "the database will not be restorable") {
+		t.Fatalf("no warning that the database cannot be restored:\n%s", buf.String())
+	}
+
+	// Without data hooks there is nothing to warn about.
+	buf.Reset()
+	u.DiscardData = nil
+	Settle(u, nil, log)
+	if strings.Contains(buf.String(), "restorable") {
+		t.Fatalf("warned about a database without data hooks:\n%s", buf.String())
+	}
 }
