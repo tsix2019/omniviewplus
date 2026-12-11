@@ -38,10 +38,12 @@ func Clean(s string, max int) string { return StripBidi(validate.CleanString(s, 
 // lineBreaks turns CRLF and lone CR into LF.
 var lineBreaks = strings.NewReplacer("\r\n", "\n", "\r", "\n")
 
-// CleanMultiline is Clean for multi-line text such as notes and
-// announcements: line breaks are kept as \n (CRLF and CR become \n), while
-// every other control character, invalid UTF-8 and the bidi controls are
-// removed. The result has at most max characters, newlines included.
+// CleanMultiline cleans multi-line text such as notes and announcements:
+// line breaks are kept as \n (CRLF and CR become \n), while every other
+// control character, invalid UTF-8 and the bidi controls are removed. The
+// result has at most max characters, newlines included. Unlike Clean, which
+// truncates before it strips the bidi controls, only the characters kept
+// count toward max.
 func CleanMultiline(s string, max int) string {
 	if max <= 0 {
 		return ""

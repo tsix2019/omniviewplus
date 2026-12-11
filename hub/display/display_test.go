@@ -41,6 +41,8 @@ func TestCleanMultiline(t *testing.T) {
 		{"bad\xffutf8", 100, "badutf8"},           // invalid UTF-8 removed
 		{"\u0085next line", 100, "next line"},     // C1 controls removed
 		{"abc\ndef", 5, "abc\nd"},                 // a kept newline counts as a character
+		{"日本語\n語", 3, "日本語"},                      // truncation counts characters, not bytes
+		{"a\u202Eb", 2, "ab"},                     // removed characters do not count toward max
 		{"anything", 0, ""},
 	}
 	for _, c := range cases {
