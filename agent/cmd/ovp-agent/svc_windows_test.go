@@ -131,18 +131,37 @@ func TestRunAsServiceIsNotHandledInteractively(t *testing.T) {
 // ---------- installation helpers ----------
 
 // The service account may modify the program directory, so an administrator
-// running the binary from there is warned, like root on Unix.
+// running the binary from there is refused unless --force is given, like
+// root on Unix. Without elevation install and uninstall stop, and update is
+// not checked.
 func TestWindowsPreflight(t *testing.T) {
 	binDir := `C:\Program Files\OmniViewPlus\agent`
-	if _, err := windowsPreflight(`C:\Temp\ovp-agent.exe`, binDir, false); err == nil || !strings.Contains(err.Error(), "elevated") {
+	install := privCheck{cmd: "install", needAdmin: true}
+	if _, err := windowsPreflight(`C:\Temp\ovp-agent.exe`, binDir, false, install); err == nil || !strings.Contains(err.Error(), "elevated") {
 		t.Errorf("not elevated: err = %v, want a hint to use an elevated prompt", err)
 	}
-	if w, err := windowsPreflight(`C:\Temp\ovp-agent.exe`, binDir, true); w != "" || err != nil {
+	installed := `c:\program files\omniviewplus\AGENT\ovp-agent.exe`
+	if w, err := windowsPreflight(installed, binDir, false, privCheck{cmd: "update"}); w != "" || err != nil {
+		t.Errorf("update without elevation: %q, %v; want neither", w, err)
+	}
+	if w, err := windowsPreflight(`C:\Temp\ovp-agent.exe`, binDir, true, install); w != "" || err != nil {
 		t.Errorf("fresh download: %q, %v; want no warning", w, err)
 	}
-	w, err := windowsPreflight(`c:\program files\omniviewplus\AGENT\ovp-agent.exe`, binDir, true)
-	if err != nil || !strings.Contains(w, "LocalService") {
-		t.Errorf("installed binary: %q, %v; want a warning", w, err)
+	for cmd, advice := range map[string]string{"install": "install.ps1", "uninstall": "install.ps1 -Uninstall", "update": "install.ps1"} {
+		_, err := windowsPreflight(installed, binDir, true, privCheck{cmd: cmd, needAdmin: cmd != "update"})
+		if err == nil {
+			t.Errorf("%s: the installed binary was accepted", cmd)
+			continue
+		}
+		for _, want := range []string{"refusing to run", serviceAccount, "--force", advice} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("%s: error %q lacks %q", cmd, err, want)
+			}
+		}
+	}
+	w, err := windowsPreflight(installed, binDir, true, privCheck{cmd: "uninstall", needAdmin: true, force: true})
+	if err != nil || !strings.HasPrefix(w, "warning: --force: ") || !strings.Contains(w, serviceAccount) {
+		t.Errorf("installed binary with --force: %q, %v; want a warning", w, err)
 	}
 }
 

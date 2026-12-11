@@ -25,6 +25,7 @@ func runUpdate(args []string) int {
 	fs.SetOutput(stderr)
 	check := fs.Bool("check", false, "only check whether a newer release exists")
 	mirror := fs.String("github-mirror", os.Getenv("OVP_GITHUB_MIRROR"), "prefix for GitHub download URLs")
+	force := fs.Bool("force", false, "run as root or administrator even though another account may have modified this binary")
 	if err := fs.Parse(args); err != nil {
 		if err == flag.ErrHelp {
 			return 0
@@ -35,11 +36,11 @@ func runUpdate(args []string) int {
 		fmt.Fprintf(stderr, "ovp-agent update: unexpected argument %q\n", fs.Arg(0))
 		return 2
 	}
-	// selfupdate.Executable resolves the /usr/local/bin symlink to the real
-	// file in /opt/ovp-agent, which is the one that must be replaced.
-	exe, err := selfupdate.Executable()
-	if err != nil {
-		fmt.Fprintln(stderr, "ovp-agent: cannot locate the running executable:", err)
+	// selfupdate.Executable (in preflight) resolves the /usr/local/bin
+	// symlink to the real file in /opt/ovp-agent, which is the one that must
+	// be replaced. Run as root, that file is checked like for install.
+	exe, ok := preflight(privCheck{cmd: "update", force: *force})
+	if !ok {
 		return 1
 	}
 	return updateRun(context.Background(), updatecmd.Options{

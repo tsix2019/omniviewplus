@@ -58,7 +58,9 @@
     Put the binary in %ProgramFiles%\OmniViewPlus\agent without registering
     the service.
 .PARAMETER Uninstall
-    Remove the service and the binary.
+    Stop and delete the service and remove the binary. The installed
+    binary is not run: the service account may modify its directory. The
+    configuration file and the state directory are kept.
 .PARAMETER DryRun
     Print what would be done without changing anything.
 .EXAMPLE
@@ -340,6 +342,28 @@ param(
         }
     }
 
+    # Remove-AgentService stops the service Name, waits for it to stop and
+    # deletes it, through the service manager only: the installed binary is
+    # never run. A missing service is not an error.
+    function Remove-AgentService([string]$Name) {
+        $service = Get-Service -Name $Name -ErrorAction SilentlyContinue
+        if ($null -eq $service) {
+            Write-Log "the $Name service is not installed"
+            return
+        }
+        if ($service.Status -ne [ServiceProcess.ServiceControllerStatus]::Stopped) {
+            Stop-Service -Name $Name -Force
+            $service.WaitForStatus([ServiceProcess.ServiceControllerStatus]::Stopped, [TimeSpan]::FromSeconds(30))
+        }
+        $sc = Join-Path $env:SystemRoot 'System32\sc.exe'
+        & $sc delete $Name | Out-Null
+        # 1072: already marked for deletion (a handle to it is still open).
+        if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne 1072) {
+            throw "could not delete the $Name service (sc.exe exit code $LASTEXITCODE)"
+        }
+        Write-Log "removed the $Name service"
+    }
+
     # Get-FromHub fetches the newest agent for Arch from the hub into
     # Tmp\ovp-agent.exe. It returns $false when the hub cannot provide one and
     # throws when a download does not verify or is refused.
@@ -478,23 +502,28 @@ param(
 
         if ($Uninstall) {
             if ($DryRun) {
-                Write-Log "[dry-run] $Bin uninstall"
+                Write-Log "[dry-run] stop and delete the $ServiceName service (the installed binary is not run)"
                 Write-Log "[dry-run] remove $Bin and its leftovers"
                 return
             }
             Assert-Admin
             Write-InstallDirWarning
-            if (Test-Path -LiteralPath $Bin -PathType Leaf) {
-                $code = Invoke-Agent $Bin @('uninstall')
-                if ($code -ne 0) { Write-Log 'removing the service reported an error; continuing' }
-            }
+            # The service is removed here, not by running the installed
+            # "ovp-agent.exe uninstall": the service account may modify the
+            # program directory (for the self-upgrade), so it may have
+            # replaced that binary, and this script runs elevated. With
+            # OVP_INSTALL_DIR (meant for tests) the service name comes from
+            # OVP_TEST_SERVICE_NAME and the service step is skipped without it.
+            $removeName = $ServiceName
+            if ($env:OVP_INSTALL_DIR) { $removeName = $env:OVP_TEST_SERVICE_NAME }
+            if ($removeName) { Remove-AgentService $removeName }
             # Only the agent's own files are removed: the binary, the backup
-            # and failed copy of an upgrade and its temporary
-            # ovp-agent.exe.*.new files.
+            # and failed copy of an upgrade, and the temporary files of
+            # install (ovp-agent.exe.*.new) and of upgrades (.ovp-agent-upgrade-*).
             $leftovers = @($Bin, "$Bin.bak", "$Bin.failed")
             if (Test-Path -LiteralPath $InstallDir -PathType Container) {
                 $leftovers += @(Get-ChildItem -LiteralPath $InstallDir -Force |
-                        Where-Object { $_.Name -clike 'ovp-agent.exe.*.new' } |
+                        Where-Object { $_.Name -clike 'ovp-agent.exe.*.new' -or $_.Name -clike '.ovp-agent-upgrade-*' } |
                         ForEach-Object { $_.FullName })
             }
             foreach ($f in $leftovers) {
@@ -502,7 +531,15 @@ param(
                     [IO.File]::Delete($f)
                 }
             }
-            Write-Log 'ovp-agent removed'
+            if (-not $env:OVP_INSTALL_DIR) {
+                # Both directories go only when empty, as with "ovp-agent uninstall".
+                foreach ($d in @($InstallDir, (Split-Path -Parent $InstallDir))) {
+                    if ((Test-Path -LiteralPath $d -PathType Container) -and -not (Get-ChildItem -LiteralPath $d -Force)) {
+                        Remove-Item -LiteralPath $d -Force -ErrorAction SilentlyContinue
+                    }
+                }
+            }
+            Write-Log 'ovp-agent removed; the configuration file and the state directory were kept'
             return
         }
 

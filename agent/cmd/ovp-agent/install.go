@@ -5,6 +5,8 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strconv"
+	"strings"
 
 	"github.com/tsix2019/omniviewplus/agent/config"
 	"github.com/tsix2019/omniviewplus/agent/state"
@@ -16,16 +18,68 @@ import (
 var (
 	installService   func(cfg *config.Config, exe string) (note string, err error)
 	uninstallService func() (note string, err error)
-	// checkPrivileges runs before install and uninstall: an error stops them
-	// (not root), a warning is printed and they go on. nil means no check.
-	checkPrivileges func(exe string) (warning string, err error)
+	// checkPrivileges runs before install, uninstall and update: an error
+	// stops them, a warning is printed and they go on. nil means no check.
+	checkPrivileges func(exe string, c privCheck) (warning string, err error)
 )
+
+// privCheck tells checkPrivileges which command is about to run.
+//
+// Root (or an administrator on Windows) must not run a binary that another
+// account may have modified: the service account owns the install directory
+// so that it can upgrade itself (spec 7.7), so a compromised service could
+// have replaced the file, and running it with full rights would hand them to
+// whoever controls the service. checkPrivileges refuses such a binary unless
+// force is set, in which case it warns.
+type privCheck struct {
+	cmd       string // "install", "uninstall" or "update"; selects the advice
+	needAdmin bool   // the command fails without root or administrator rights
+	force     bool   // --force: run a binary another account may modify anyway
+}
+
+// takeForce removes --force (also -force and --force=<bool>) from args. An
+// argument that is the value of the flag before it stays: every flag of the
+// configuration takes a value except --update-check and --help. Nothing after
+// "--" is looked at.
+func takeForce(args []string) (rest []string, force bool, err error) {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			rest = append(rest, args[i:]...)
+			break
+		}
+		name, value, hasValue := strings.Cut(strings.TrimLeft(a, "-"), "=")
+		if strings.HasPrefix(a, "-") && name == "force" {
+			force = true
+			if hasValue {
+				if force, err = strconv.ParseBool(value); err != nil {
+					return nil, false, fmt.Errorf("invalid value %q for --force", value)
+				}
+			}
+			continue
+		}
+		rest = append(rest, a)
+		if strings.HasPrefix(a, "-") && !hasValue && !noValueFlags[name] && i+1 < len(args) {
+			i++
+			rest = append(rest, args[i])
+		}
+	}
+	return rest, force, nil
+}
+
+// noValueFlags are the flags of the configuration that take no value.
+var noValueFlags = map[string]bool{"update-check": true, "help": true, "h": true}
 
 const errUnsupported = "ovp-agent: service installation is not supported on this platform"
 
 // runInstall writes the effective configuration to the configuration file
 // and registers the agent as a system service. It takes the flags of "run".
 func runInstall(args []string) int {
+	args, force, err := takeForce(args)
+	if err != nil {
+		fmt.Fprintln(stderr, "ovp-agent:", err)
+		return 2
+	}
 	cfg, err := config.Load(args, os.Getenv)
 	if errors.Is(err, flag.ErrHelp) {
 		config.Usage(stdout)
@@ -43,7 +97,7 @@ func runInstall(args []string) int {
 		fmt.Fprintln(stderr, errUnsupported)
 		return 1
 	}
-	exe, ok := preflight()
+	exe, ok := preflight(privCheck{cmd: "install", needAdmin: true, force: force})
 	if !ok {
 		return 1
 	}
@@ -62,7 +116,7 @@ func runInstall(args []string) int {
 
 // preflight locates the running executable and runs checkPrivileges on it.
 // It reports false after printing why the command cannot go on.
-func preflight() (exe string, ok bool) {
+func preflight(c privCheck) (exe string, ok bool) {
 	exe, err := selfupdate.Executable()
 	if err != nil {
 		fmt.Fprintln(stderr, "ovp-agent: cannot locate the executable:", err)
@@ -71,7 +125,7 @@ func preflight() (exe string, ok bool) {
 	if checkPrivileges == nil {
 		return exe, true
 	}
-	warning, err := checkPrivileges(exe)
+	warning, err := checkPrivileges(exe, c)
 	if err != nil {
 		fmt.Fprintln(stderr, "ovp-agent:", err)
 		return "", false
@@ -92,15 +146,24 @@ func hasCredentials(cfg *config.Config) bool {
 }
 
 func runUninstall(args []string) int {
-	if len(args) > 0 {
-		fmt.Fprintln(stderr, "ovp-agent: uninstall takes no arguments")
+	fs := flag.NewFlagSet("ovp-agent uninstall", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	force := fs.Bool("force", false, "run even though another account may have modified this binary (see the documentation)")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	if fs.NArg() > 0 {
+		fmt.Fprintln(stderr, "ovp-agent: uninstall takes no arguments besides --force")
 		return 2
 	}
 	if uninstallService == nil {
 		fmt.Fprintln(stderr, errUnsupported)
 		return 1
 	}
-	if _, ok := preflight(); !ok {
+	if _, ok := preflight(privCheck{cmd: "uninstall", needAdmin: true, force: *force}); !ok {
 		return 1
 	}
 	note, err := uninstallService()

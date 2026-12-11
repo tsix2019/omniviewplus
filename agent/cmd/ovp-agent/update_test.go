@@ -2,6 +2,9 @@ package main
 
 import (
 	"context"
+	"errors"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/tsix2019/omniviewplus/internal/updatecmd"
@@ -69,5 +72,36 @@ func TestRunUpdateGitHubMirror(t *testing.T) {
 		if o.Binary != "ovp-agent" || !o.Enabled || o.ExePath == "" {
 			t.Errorf("env %q, args %v: options %+v", tc.env, tc.args, o)
 		}
+	}
+}
+
+// update replaces the binary it runs from, so run with root or administrator
+// rights it is checked like install; --force is passed on.
+func TestRunUpdateChecksTheExecutable(t *testing.T) {
+	t.Setenv("OVP_UPDATE_CHECK", "")
+	_, errOut := capture(t)
+	got := captureUpdate(t)
+	orig := checkPrivileges
+	t.Cleanup(func() { checkPrivileges = orig })
+	var checks []privCheck
+	checkPrivileges = func(_ string, c privCheck) (string, error) {
+		checks = append(checks, c)
+		if !c.force {
+			return "", errors.New("refusing to run the binary as root")
+		}
+		return "warning: --force", nil
+	}
+	if code := runUpdate([]string{"--check"}); code != 1 || len(*got) != 0 {
+		t.Errorf("refused: exit %d after %d updates, want 1 and none", code, len(*got))
+	}
+	if code := runUpdate([]string{"--check", "--force"}); code != 0 || len(*got) != 1 {
+		t.Errorf("--force: exit %d after %d updates, want 0 and one", code, len(*got))
+	}
+	want := []privCheck{{cmd: "update"}, {cmd: "update", force: true}}
+	if !slices.Equal(checks, want) {
+		t.Errorf("checks = %+v, want %+v", checks, want)
+	}
+	if !strings.Contains(errOut.String(), "refusing to run") || !strings.Contains(errOut.String(), "warning: --force") {
+		t.Errorf("stderr = %q", errOut)
 	}
 }

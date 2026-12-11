@@ -566,8 +566,176 @@ func TestInstallShUninstall(t *testing.T) {
 	if _, err := os.Stat(other); err != nil {
 		t.Errorf("--uninstall removed an unrelated file: %v", err)
 	}
-	if !strings.Contains(log, argv("uninstall")) {
-		t.Errorf("ovp-agent uninstall was not called: %q", log)
+	if log != "" {
+		t.Errorf("--uninstall ran the installed binary: %q", log)
+	}
+}
+
+// stubTools returns a directory of scripts named after the service manager
+// tools that log their name and arguments to logPath, for use first on PATH.
+func stubTools(t *testing.T, logPath string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for _, tool := range []string{"systemctl", "rc-service", "rc-update", "launchctl"} {
+		script := "#!/bin/sh\nprintf '%s %s\\n' \"$(basename \"$0\")\" \"$*\" >>" + shQuote(logPath) + "\n"
+		if err := os.WriteFile(filepath.Join(dir, tool), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+func shQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
+// --uninstall removes the service and the agent's files itself and never runs
+// the installed binary: under systemd and OpenRC it belongs to the service
+// user, who may have replaced it, and the script runs as root. OVP_TEST_ROOT
+// (honoured only with OVP_INSTALL_DIR) moves the system paths into a
+// temporary directory. The installed binaries are the fake agent, which logs
+// any call.
+func TestInstallShUninstallRemovesServiceWithoutRunningTheAgent(t *testing.T) {
+	sh := lookSh(t)
+	agent := testBinary(t)
+	type layout struct {
+		name    string
+		files   map[string]string // relative path: content; "agent" is the fake agent, made executable
+		links   map[string]string // relative path: symlink target
+		want    []string          // service manager calls
+		removed []string
+	}
+	keep := map[string]string{"etc/ovp-agent/config.yaml": "hub: x", "var/lib/ovp-agent/state.json": "{}"}
+	owned := map[string]string{"opt/ovp-agent/ovp-agent": "agent", "opt/ovp-agent/ovp-agent.bak": "agent",
+		"opt/ovp-agent/ovp-agent.failed": "x", "opt/ovp-agent/ovp-agent.123.new": "x",
+		"opt/ovp-agent/.ovp-agent-upgrade-1": "x", "opt/ovp-agent/.ovp-update-1/ovp-agent": "agent"}
+	with := func(extra map[string]string) map[string]string {
+		m := map[string]string{}
+		for _, src := range []map[string]string{keep, owned, extra} {
+			for k, v := range src {
+				m[k] = v
+			}
+		}
+		return m
+	}
+	cases := []layout{
+		{
+			name:    "systemd",
+			files:   with(map[string]string{"etc/systemd/system/ovp-agent.service": "[Unit]"}),
+			links:   map[string]string{"usr/local/bin/ovp-agent": "/opt/ovp-agent/ovp-agent"},
+			want:    []string{"systemctl disable --now ovp-agent.service", "systemctl daemon-reload"},
+			removed: []string{"etc/systemd/system/ovp-agent.service", "usr/local/bin/ovp-agent", "opt/ovp-agent"},
+		},
+		{
+			name:    "openrc",
+			files:   with(map[string]string{"etc/init.d/ovp-agent": "#!/sbin/openrc-run"}),
+			links:   map[string]string{"usr/local/bin/ovp-agent": "/opt/ovp-agent/ovp-agent"},
+			want:    []string{"rc-service ovp-agent stop", "rc-update del ovp-agent default"},
+			removed: []string{"etc/init.d/ovp-agent", "usr/local/bin/ovp-agent", "opt/ovp-agent"},
+		},
+		{
+			name: "procd",
+			files: map[string]string{"etc/openwrt_release": "", "usr/bin/ovp-agent": "agent", "etc/ovp-agent/config.yaml": "hub: x",
+				"etc/init.d/ovp-agent": "init"},
+			want:    []string{"ovp-agent stop", "ovp-agent disable"},
+			removed: []string{"etc/init.d/ovp-agent", "usr/bin/ovp-agent"},
+		},
+	}
+	if runtime.GOOS == "darwin" {
+		cases = []layout{{
+			name:    "launchd",
+			files:   map[string]string{"Library/LaunchDaemons/com.tsix2019.omniviewplus.agent.plist": "<plist/>", "usr/local/bin/ovp-agent": "agent"},
+			want:    []string{"launchctl bootout system/com.tsix2019.omniviewplus.agent"},
+			removed: []string{"Library/LaunchDaemons/com.tsix2019.omniviewplus.agent.plist", "usr/local/bin/ovp-agent"},
+		}}
+	}
+	for _, c := range cases {
+		root := t.TempDir()
+		logs := t.TempDir()
+		agentLog, toolLog := filepath.Join(logs, "agent.log"), filepath.Join(logs, "tools.log")
+		for rel, content := range c.files {
+			p := filepath.Join(root, rel)
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			data, mode := []byte(content), os.FileMode(0o644)
+			switch content {
+			case "agent":
+				data, mode = agent, 0o755
+			case "init": // the procd init script: logs its arguments like the stubs
+				data, mode = []byte("#!/bin/sh\nprintf 'ovp-agent %s\\n' \"$*\" >>"+shQuote(toolLog)+"\n"), 0o755
+			}
+			if err := os.WriteFile(p, data, mode); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for rel, target := range c.links {
+			p := filepath.Join(root, rel)
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(filepath.Join(root, target), p); err != nil {
+				t.Fatal(err)
+			}
+		}
+		script := filepath.Join(t.TempDir(), "install.sh")
+		if err := os.WriteFile(script, []byte(render(installSh, "")), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(sh, script, "--uninstall")
+		cmd.Env = append(os.Environ(), "OVP_INSTALL_DIR="+filepath.Join(root, "custom"), "OVP_TEST_ROOT="+root,
+			"OVP_FAKE_LOG="+agentLog, "PATH="+stubTools(t, toolLog)+string(os.PathListSeparator)+os.Getenv("PATH"))
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s: %v\n%s", c.name, err, out)
+		}
+		if b, _ := os.ReadFile(agentLog); len(b) != 0 {
+			t.Errorf("%s: --uninstall ran the installed binary: %q", c.name, b)
+		}
+		b, _ := os.ReadFile(toolLog)
+		if got := strings.Split(strings.TrimSpace(string(b)), "\n"); strings.Join(got, "|") != strings.Join(c.want, "|") {
+			t.Errorf("%s: service manager calls %q, want %q\n%s", c.name, got, c.want, out)
+		}
+		for _, rel := range c.removed {
+			if _, err := os.Lstat(filepath.Join(root, rel)); !os.IsNotExist(err) {
+				t.Errorf("%s: %s is still there", c.name, rel)
+			}
+		}
+		for rel := range keep {
+			if _, ok := c.files[rel]; !ok {
+				continue
+			}
+			if _, err := os.Stat(filepath.Join(root, rel)); err != nil {
+				t.Errorf("%s: %s was removed: %v", c.name, rel, err)
+			}
+		}
+	}
+}
+
+// A symlink at /opt/ovp-agent is not followed.
+func TestInstallShUninstallRefusesSymlinkedOwnedDir(t *testing.T) {
+	sh := lookSh(t)
+	root := t.TempDir()
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "keep"), []byte("keep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "opt"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "opt", "ovp-agent")); err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(t.TempDir(), "install.sh")
+	if err := os.WriteFile(script, []byte(render(installSh, "")), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(sh, script, "--uninstall")
+	cmd.Env = append(os.Environ(), "OVP_INSTALL_DIR="+filepath.Join(root, "custom"), "OVP_TEST_ROOT="+root)
+	out, err := cmd.CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "symlink") {
+		t.Errorf("err = %v, want a refusal naming the symlink\n%s", err, out)
+	}
+	if b, err := os.ReadFile(filepath.Join(outside, "keep")); err != nil || string(b) != "keep" {
+		t.Errorf("the symlink target was changed: %q, %v", b, err)
 	}
 }
 

@@ -51,9 +51,9 @@ var (
 func init() {
 	installService = installWindowsService
 	uninstallService = uninstallWindowsService
-	checkPrivileges = func(exe string) (string, error) {
+	checkPrivileges = func(exe string, c privCheck) (string, error) {
 		return windowsPreflight(exe, filepath.Dir(windowsBinaryPath(os.Getenv("ProgramFiles"))),
-			windows.GetCurrentProcessToken().IsElevated())
+			windows.GetCurrentProcessToken().IsElevated(), c)
 	}
 }
 
@@ -66,19 +66,33 @@ func windowsBinaryPath(programFiles string) string {
 	return filepath.Join(programFiles, meta.Name, "agent", binaryName)
 }
 
-// windowsPreflight runs before install and uninstall. Both need an elevated
-// prompt. The service account may modify the program directory (for the
-// self-upgrade), so an administrator running the binary from there is warned
-// that a compromised service could have replaced it, as root is on Unix.
-func windowsPreflight(exe, binDir string, elevated bool) (warning string, err error) {
+// windowsPreflight runs before install, uninstall and update. install and
+// uninstall need an elevated prompt. The service account may modify the
+// program directory (for the self-upgrade), so an elevated run of a binary
+// from there is refused unless --force is given (see privCheck): a
+// compromised service could have replaced it, as on Unix. Without elevation
+// update runs with the rights of its user and is not checked.
+func windowsPreflight(exe, binDir string, elevated bool, c privCheck) (warning string, err error) {
 	if !elevated {
-		return "", errors.New("managing the service needs administrator rights; run the command again from an elevated prompt")
+		if c.needAdmin {
+			return "", errors.New("managing the service needs administrator rights; run the command again from an elevated prompt")
+		}
+		return "", nil
 	}
-	if within(filepath.Clean(exe), binDir) {
-		return fmt.Sprintf("warning: running %s as administrator although the LocalService account may modify %s; "+
-			"prefer a freshly downloaded copy, e.g. through install.ps1", exe, binDir), nil
+	if !within(filepath.Clean(exe), binDir) {
+		return "", nil
 	}
-	return "", nil
+	problem := fmt.Sprintf("the %s account may modify %s", serviceAccount, binDir)
+	if c.force {
+		return fmt.Sprintf("warning: --force: running %s as administrator although %s", exe, problem), nil
+	}
+	advice := "Run install.ps1 again instead, which downloads and verifies a fresh copy."
+	if c.cmd == "uninstall" {
+		advice = `Remove the agent with "install.ps1 -Uninstall" instead, which does not run the installed binary.`
+	}
+	return "", fmt.Errorf("refusing to run %s as administrator: %s so that the agent can upgrade itself, "+
+		"so a compromised service may have replaced the file, and whatever it holds now would run with administrator rights. %s "+
+		"If you have checked this file yourself, run the command again with --force", exe, problem, advice)
 }
 
 // within reports whether p is dir or lies below it, ignoring letter case.

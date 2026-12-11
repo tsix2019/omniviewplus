@@ -8,9 +8,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/tsix2019/omniviewplus/internal/ghrelease/ghtest"
 )
@@ -505,20 +507,26 @@ func TestInstallPs1NoServiceThenUninstall(t *testing.T) {
 	}
 
 	// Uninstall with the same install directory removes the binary and the
-	// agent's leftovers, nothing else; the agent gets no token.
-	for _, f := range []string{"ovp-agent.exe.bak", "ovp-agent.exe.failed", "ovp-agent.exe.123.new", "keep.txt", "ovp-agent.exe.keep"} {
+	// agent's leftovers, nothing else. It never runs the installed binary
+	// (the service account may have replaced it) and asks the service
+	// manager about the service instead; the name used here does not exist.
+	for _, f := range []string{"ovp-agent.exe.bak", "ovp-agent.exe.failed", "ovp-agent.exe.123.new", ".ovp-agent-upgrade-1.exe", "keep.txt", "ovp-agent.exe.keep"} {
 		if err := os.WriteFile(filepath.Join(r.installDir, f), []byte("x"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
-	u := runInstallPs1With(t, r.installDir, []string{"OVP_TOKEN=tok-env"}, hub, "-Uninstall")
+	missing := "OvpAgentTest" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	u := runInstallPs1With(t, r.installDir, []string{"OVP_TOKEN=tok-env", "OVP_TEST_SERVICE_NAME=" + missing}, hub, "-Uninstall")
 	if u.code != 0 {
 		t.Fatalf("uninstall: exit %d\n%s", u.code, u.out)
 	}
-	if u.log != argv("uninstall") {
-		t.Errorf("ovp-agent uninstall was not called (or got a token): %q", u.log)
+	if u.log != "" {
+		t.Errorf("-Uninstall ran the installed binary: %q", u.log)
 	}
-	for _, f := range []string{"ovp-agent.exe", "ovp-agent.exe.bak", "ovp-agent.exe.failed", "ovp-agent.exe.123.new"} {
+	if !strings.Contains(u.out, "the "+missing+" service is not installed") {
+		t.Errorf("-Uninstall did not look for the service:\n%s", u.out)
+	}
+	for _, f := range []string{"ovp-agent.exe", "ovp-agent.exe.bak", "ovp-agent.exe.failed", "ovp-agent.exe.123.new", ".ovp-agent-upgrade-1.exe"} {
 		if _, err := os.Stat(filepath.Join(r.installDir, f)); !os.IsNotExist(err) {
 			t.Errorf("%s still present after -Uninstall", f)
 		}

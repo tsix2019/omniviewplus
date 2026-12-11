@@ -78,7 +78,9 @@ Usage: install.sh [options]
   --name NAME           display name used when the device first registers
   --github-mirror URL   prefix for GitHub downloads when the hub has no binary
   --no-service          install the binary only, do not register a service
-  --uninstall           remove the service and the binary
+  --uninstall           remove the service and the binary; the installed
+                        binary is not run, and the configuration file, the
+                        state directory and the service user are kept
   --insecure-download   allow https downloads with BusyBox (non-GNU) wget,
                         which does not verify TLS certificates (not
                         recommended)
@@ -423,27 +425,89 @@ from_github() {
   log "downloaded $file from GitHub Releases"
 }
 
-# Prints the path of an installed ovp-agent, if there is one.
-find_installed() {
-  if [ -n "${OVP_INSTALL_DIR:-}" ]; then
-    set -- "$BIN"
-  else
-    set -- /opt/ovp-agent/ovp-agent /usr/local/bin/ovp-agent /usr/bin/ovp-agent
-  fi
-  for f in "$@"; do
-    if [ -x "$f" ]; then
-      printf '%s' "$f"
-      return 0
-    fi
-  done
-  return 1
-}
-
 # remove_known PATH: deletes PATH if it is a regular file or a symlink.
 remove_known() {
   if [ -L "$1" ] || [ -f "$1" ]; then
     rm -f "$1" || die "could not remove $1"
   fi
+}
+
+# try CMD ARGS...: runs a step of the uninstall whose failure (the service is
+# not running, not enabled, the tool is missing) does not stop it.
+try() {
+  "$@" || log "$* reported an error; continuing"
+}
+
+# remove_service ROOT: stops and removes the service that "ovp-agent install"
+# registered, the same steps "ovp-agent uninstall" takes, under ROOT ("" on a
+# real system). The installed ovp-agent is never run: under systemd and
+# OpenRC it belongs to the service user, who may have replaced it, and this
+# script runs as root. The service definitions themselves are root's files.
+remove_service() {
+  unit="$1/etc/systemd/system/ovp-agent.service"
+  initscript="$1/etc/init.d/ovp-agent"
+  plist="$1/Library/LaunchDaemons/com.tsix2019.omniviewplus.agent.plist"
+  if [ -f "$plist" ] || [ -L "$plist" ]; then
+    try launchctl bootout system/com.tsix2019.omniviewplus.agent
+    remove_known "$plist"
+    log "removed the launchd service"
+  fi
+  if [ -f "$unit" ] || [ -L "$unit" ]; then
+    try systemctl disable --now ovp-agent.service
+    remove_known "$unit"
+    try systemctl daemon-reload
+    log "removed the systemd service"
+  fi
+  if [ -f "$initscript" ] || [ -L "$initscript" ]; then
+    # OpenWrt is told apart as "ovp-agent install" does, by procd's files.
+    if [ -x "$1/sbin/procd" ] || [ -f "$1/etc/openwrt_release" ]; then
+      if [ -f "$initscript" ] && [ ! -L "$initscript" ]; then
+        try "$initscript" stop
+        try "$initscript" disable
+      fi
+      remove_known "$initscript"
+      log "removed the procd service"
+    else
+      try rc-service ovp-agent stop
+      try rc-update del ovp-agent default
+      remove_known "$initscript"
+      log "removed the OpenRC service"
+    fi
+  fi
+}
+
+# remove_owned_dir DIR: deletes DIR, the service user's install directory
+# (/opt/ovp-agent), with everything the self-upgrade left in it. The service
+# user owns it and could have put anything there, so root first takes it
+# over and closes it to every other account; nothing in it can then be
+# swapped for a symlink while rm walks it.
+remove_owned_dir() {
+  if [ -L "$1" ]; then
+    die "$1 is a symlink, not the agent's directory; remove it by hand"
+  fi
+  [ -d "$1" ] || return 0
+  if [ "$(id -u)" -eq 0 ]; then
+    chown 0:0 "$1" || die "could not give $1 to root"
+  fi
+  chmod 0700 "$1" || die "could not make $1 private"
+  rm -rf "$1" || die "could not remove $1"
+}
+
+# uninstall_agent: the --uninstall steps. With OVP_INSTALL_DIR (meant for
+# tests) only $BIN is removed, unless OVP_TEST_ROOT is set too, which puts
+# every system path below that directory.
+uninstall_agent() {
+  root=''
+  if [ -n "${OVP_INSTALL_DIR:-}" ]; then
+    remove_known "$BIN"
+    [ -n "${OVP_TEST_ROOT:-}" ] || return 0
+    root="$OVP_TEST_ROOT"
+  fi
+  remove_service "$root"
+  # Only the agent's own files and symlinks, at fixed paths, are removed.
+  remove_known "$root/usr/local/bin/ovp-agent"
+  remove_known "$root/usr/bin/ovp-agent"
+  remove_owned_dir "$root/opt/ovp-agent"
 }
 
 # Creates the private temporary directory and sets TMP; the EXIT trap
@@ -549,27 +613,15 @@ fi
 BIN="$INSTALL_DIR/ovp-agent"
 
 if [ "$UNINSTALL" -eq 1 ]; then
-  installed=$(find_installed) || installed=''
   if [ "$DRY_RUN" -eq 1 ]; then
-    log "[dry-run] ${installed:-ovp-agent (not found)} uninstall"
-    log "[dry-run] remove leftover ovp-agent files"
+    log "[dry-run] stop and remove the ovp-agent service (the installed binary is not run)"
+    log "[dry-run] remove /usr/local/bin/ovp-agent, /usr/bin/ovp-agent and /opt/ovp-agent"
+    log "[dry-run] keep the configuration file, the state directory and the service user"
     exit 0
   fi
   need_root
-  if [ -n "$installed" ]; then
-    "$installed" uninstall || log "removing the service reported an error; continuing"
-  fi
-  # Only the agent's own files and symlinks, at fixed paths, are removed.
-  if [ -n "${OVP_INSTALL_DIR:-}" ]; then
-    remove_known "$BIN"
-  else
-    remove_known /usr/local/bin/ovp-agent
-    remove_known /usr/bin/ovp-agent
-    remove_known /opt/ovp-agent/ovp-agent
-    remove_known /opt/ovp-agent/ovp-agent.bak
-    rmdir /opt/ovp-agent 2>/dev/null || true
-  fi
-  log "ovp-agent removed"
+  uninstall_agent
+  log "ovp-agent removed; the configuration file, the state directory and the service user were kept"
   exit 0
 fi
 

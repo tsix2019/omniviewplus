@@ -21,7 +21,8 @@ const testExe = "/tmp/dl/ovp-agent"
 type recorder struct {
 	cmds       []string
 	userExists bool
-	owners     map[string]uint32 // uid by full path; missing means root
+	infos      map[string]pathInfo // owner and mode by full path; missing means root:0 0755
+	inspected  []string
 }
 
 // fakeSystem builds a system rooted in a temporary directory. markers are
@@ -65,7 +66,13 @@ func fakeSystem(t *testing.T, goos string, tools []string, markers ...string) (*
 			rec.cmds = append(rec.cmds, "fchown "+owner+":"+group+" "+name)
 			return nil
 		},
-		owner: func(path string) (uint32, error) { return rec.owners[path], nil },
+		inspect: func(path string) (pathInfo, error) {
+			rec.inspected = append(rec.inspected, path)
+			if info, ok := rec.infos[path]; ok {
+				return info, nil
+			}
+			return pathInfo{mode: 0o755}, nil
+		},
 	}, rec
 }
 
@@ -502,27 +509,94 @@ func TestInstallNestedStateDir(t *testing.T) {
 	}
 }
 
+// Root runs only a binary that root owns and only root can write, in a
+// directory of the same kind; anything else is refused unless --force is
+// given, and then it is a warning.
 func TestPreflight(t *testing.T) {
-	s, rec := fakeSystem(t, "linux", nil, "run/systemd/system")
 	const exe = "/opt/ovp-agent/ovp-agent"
+	install := privCheck{cmd: "install", needAdmin: true}
 
-	if warning, err := s.preflight(exe); err != nil || warning != "" {
+	s, rec := fakeSystem(t, "linux", nil, "run/systemd/system")
+	if warning, err := s.preflight(exe, install); err != nil || warning != "" {
 		t.Errorf("root-owned binary: warning %q, err %v; want neither", warning, err)
 	}
-	for _, owned := range []string{exe, "/opt/ovp-agent"} {
-		rec.owners = map[string]uint32{s.path(owned): 999}
-		warning, err := s.preflight(exe)
-		if err != nil || !strings.Contains(warning, "not owned by root") || !strings.Contains(warning, exe) {
-			t.Errorf("%s owned by the service user: warning %q, err %v", owned, warning, err)
+	if want := []string{s.path(exe), s.path("/opt/ovp-agent")}; !slices.Equal(rec.inspected, want) {
+		t.Errorf("inspected %q, want %q", rec.inspected, want)
+	}
+
+	for _, c := range []struct {
+		name, path string
+		info       pathInfo
+		why        string
+	}{
+		{"binary owned by the service user", exe, pathInfo{uid: 999, gid: 999, mode: 0o755}, "owned by uid 999"},
+		{"directory owned by the service user", "/opt/ovp-agent", pathInfo{uid: 999, gid: 999, mode: 0o755}, "owned by uid 999"},
+		{"group-writable binary", exe, pathInfo{mode: 0o775}, "writable by its group or others"},
+		{"world-writable binary", exe, pathInfo{mode: 0o757}, "writable by its group or others"},
+		{"world-writable directory", "/opt/ovp-agent", pathInfo{mode: 0o777}, "writable by its group or others"},
+		{"group-writable directory of group root", "/opt/ovp-agent", pathInfo{mode: 0o775}, "writable by its group or others"},
+	} {
+		s, rec := fakeSystem(t, "linux", nil, "run/systemd/system")
+		rec.infos = map[string]pathInfo{s.path(c.path): c.info}
+		_, err := s.preflight(exe, install)
+		if err == nil {
+			t.Errorf("%s: no error", c.name)
+			continue
+		}
+		for _, want := range []string{"refusing to run " + exe + " as root", c.path, c.why, "--force", "install.sh"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("%s: error %q lacks %q", c.name, err, want)
+			}
+		}
+		forced := install
+		forced.force = true
+		warning, err := s.preflight(exe, forced)
+		if err != nil || !strings.HasPrefix(warning, "warning: --force: ") || !strings.Contains(warning, c.why) {
+			t.Errorf("%s with --force: warning %q, err %v", c.name, warning, err)
 		}
 	}
 
-	s.euid = 1000
-	if _, err := s.preflight(exe); err == nil || !strings.Contains(err.Error(), "root") {
-		t.Errorf("non-root: err = %v, want a message about root", err)
+	// Ownership that cannot be read counts as foreign.
+	s, _ = fakeSystem(t, "linux", nil, "run/systemd/system")
+	s.inspect = func(string) (pathInfo, error) { return pathInfo{}, errors.New("stat failed") }
+	if _, err := s.preflight(exe, install); err == nil || !strings.Contains(err.Error(), "stat failed") {
+		t.Errorf("unreadable owner: err = %v", err)
 	}
-	if len(rec.cmds) != 0 {
-		t.Errorf("preflight ran %v", rec.cmds)
+
+	// On macOS /usr/local/bin is often writable by the admin group, whose
+	// members can become root anyway.
+	s, rec = fakeSystem(t, "darwin", nil)
+	rec.infos = map[string]pathInfo{s.path("/usr/local/bin"): {gid: 80, mode: 0o775}}
+	if warning, err := s.preflight("/usr/local/bin/ovp-agent", install); err != nil || warning != "" {
+		t.Errorf("macOS admin-writable /usr/local/bin: warning %q, err %v; want neither", warning, err)
+	}
+	rec.infos = map[string]pathInfo{s.path("/usr/local/bin"): {gid: 20, mode: 0o775}}
+	if _, err := s.preflight("/usr/local/bin/ovp-agent", install); err == nil {
+		t.Error("macOS: a directory writable by the staff group was accepted")
+	}
+
+	// The advice fits the command.
+	s, rec = fakeSystem(t, "linux", nil, "run/systemd/system")
+	rec.infos = map[string]pathInfo{s.path(exe): {uid: 999, gid: 999, mode: 0o755}}
+	for cmd, want := range map[string]string{"uninstall": "install.sh --uninstall", "update": "sudo -u ovp-agent " + exe + " update"} {
+		if _, err := s.preflight(exe, privCheck{cmd: cmd, needAdmin: cmd != "update"}); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: err = %v, want advice %q", cmd, err, want)
+		}
+	}
+
+	// Without root, install and uninstall stop; update runs with the rights
+	// of its user, who must already be able to write the binary.
+	s, rec = fakeSystem(t, "linux", nil, "run/systemd/system")
+	rec.infos = map[string]pathInfo{s.path(exe): {uid: 999, gid: 999, mode: 0o755}}
+	s.euid = 999
+	if _, err := s.preflight(exe, install); err == nil || !strings.Contains(err.Error(), "root") {
+		t.Errorf("non-root install: err = %v, want a message about root", err)
+	}
+	if warning, err := s.preflight(exe, privCheck{cmd: "update"}); err != nil || warning != "" {
+		t.Errorf("non-root update: warning %q, err %v; want neither", warning, err)
+	}
+	if len(rec.cmds) != 0 || len(rec.inspected) != 0 {
+		t.Errorf("preflight ran %v and inspected %v", rec.cmds, rec.inspected)
 	}
 }
 
