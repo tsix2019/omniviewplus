@@ -7,6 +7,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -18,6 +19,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -169,6 +171,22 @@ func copyFile(t *testing.T, src, dst string) {
 	}
 }
 
+// startCmd starts the command that newCmd builds. On Linux, starting a binary
+// that was just copied can fail with ETXTBSY while a fork made by a parallel
+// test still holds the copy's write descriptor (golang.org/issue/22315); that
+// error is retried with a fresh Cmd until a deadline.
+func startCmd(newCmd func() *exec.Cmd) (*exec.Cmd, error) {
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		cmd := newCmd()
+		err := cmd.Start()
+		if err == nil || !errors.Is(err, syscall.ETXTBSY) || time.Now().After(deadline) {
+			return cmd, err
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
 func freeAddr(t *testing.T) string {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -244,18 +262,21 @@ func (h *Hub) BundleAgent(version, src string) {
 
 func (h *Hub) Start() {
 	h.t.Helper()
-	cmd := exec.Command(h.exe(), "serve")
-	cmd.Env = cleanEnv(
-		"OVP_LISTEN="+h.Addr,
-		"OVP_DATA_DIR="+h.DataDir,
-		"OVP_PUBLIC_URL="+h.URL,
-		"OVP_REPORT_INTERVAL=5s",
-		"OVP_UPDATE_CHECK=false", // e2e tests never contact GitHub
-		"OVP_BACKUP_INTERVAL=0",
-		"OVP_LOG_LEVEL=debug",
-	)
-	cmd.Stdout, cmd.Stderr = h.log, h.log
-	if err := cmd.Start(); err != nil {
+	cmd, err := startCmd(func() *exec.Cmd {
+		cmd := exec.Command(h.exe(), "serve")
+		cmd.Env = cleanEnv(
+			"OVP_LISTEN="+h.Addr,
+			"OVP_DATA_DIR="+h.DataDir,
+			"OVP_PUBLIC_URL="+h.URL,
+			"OVP_REPORT_INTERVAL=5s",
+			"OVP_UPDATE_CHECK=false", // e2e tests never contact GitHub
+			"OVP_BACKUP_INTERVAL=0",
+			"OVP_LOG_LEVEL=debug",
+		)
+		cmd.Stdout, cmd.Stderr = h.log, h.log
+		return cmd
+	})
+	if err != nil {
 		h.t.Fatalf("start hub: %v", err)
 	}
 	exited := make(chan struct{})
@@ -536,10 +557,6 @@ func (a *Agent) supervise(done chan struct{}, started chan<- error) {
 	defer close(done)
 	first := true
 	for {
-		cmd := exec.Command(a.exe(), "run")
-		cmd.Env = a.env
-		cmd.Stdout, cmd.Stderr = a.log, a.log
-
 		a.mu.Lock()
 		if a.stopped {
 			a.mu.Unlock()
@@ -548,7 +565,12 @@ func (a *Agent) supervise(done chan struct{}, started chan<- error) {
 			}
 			return
 		}
-		err := cmd.Start()
+		cmd, err := startCmd(func() *exec.Cmd {
+			cmd := exec.Command(a.exe(), "run")
+			cmd.Env = a.env
+			cmd.Stdout, cmd.Stderr = a.log, a.log
+			return cmd
+		})
 		if err == nil {
 			a.cmd = cmd
 		}
