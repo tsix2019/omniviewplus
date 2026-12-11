@@ -39,3 +39,11 @@ CREATE TABLE status_incidents (
   body TEXT NOT NULL,
   created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
 );
+-- ListStatusIncidents: a page's incidents, newest first.
+CREATE INDEX status_incidents_page ON status_incidents(page_id, id);
+
+-- Status page uptime reads one device's offline history (key, fired_at);
+-- the attention list reads the alerts that are neither resolved nor
+-- acknowledged. Neither may scan the whole retained alert history.
+CREATE INDEX alerts_key_fired ON alerts(key, fired_at);
+CREATE INDEX alerts_open_fired ON alerts(fired_at) WHERE resolved_at IS NULL AND acked_at IS NULL;

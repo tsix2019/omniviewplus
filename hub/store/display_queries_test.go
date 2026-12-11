@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -167,5 +168,52 @@ func TestStatusProbeState(t *testing.T) {
 	}
 	if _, err := st.StatusProbeState(ctx, 404); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("missing probe: err = %v", err)
+	}
+}
+
+// queryPlan returns the EXPLAIN QUERY PLAN details of query, one per line.
+func queryPlan(t *testing.T, st *Store, query string, args ...any) string {
+	t.Helper()
+	rows, err := st.Reader().Query(`EXPLAIN QUERY PLAN `+query, args...)
+	if err != nil {
+		t.Fatalf("explain: %v", err)
+	}
+	defer rows.Close()
+	var plan []string
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+			t.Fatalf("explain row: %v", err)
+		}
+		plan = append(plan, detail)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("explain rows: %v", err)
+	}
+	return strings.Join(plan, "\n")
+}
+
+// The display queries run per status page item and per attention refresh;
+// none may scan the retained alert history or sort in a temporary b-tree.
+func TestDisplayQueriesUseIndexes(t *testing.T) {
+	st, _ := openDisplayStore(t)
+	cases := []struct {
+		name, query, want string
+		args              []any
+	}{
+		{"OfflineIntervals", offlineIntervalsSQL, "SEARCH alerts USING INDEX alerts_key_fired (key=? AND fired_at<?)",
+			[]any{"offline:dev:1", 2, 1}},
+		{"ListUnackedFiringAlerts", unackedFiringAlertsSQL, "SCAN alerts USING INDEX alerts_open_fired", nil},
+		{"ListStatusIncidents", statusIncidentsListSQL, "SEARCH status_incidents USING INDEX status_incidents_page (page_id=?)",
+			[]any{1, 0, 0, 20}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			plan := queryPlan(t, st, tc.query, tc.args...)
+			if !strings.Contains(plan, tc.want) || strings.Contains(plan, "TEMP B-TREE") {
+				t.Fatalf("plan:\n%s\nwant %q and no temporary b-tree", plan, tc.want)
+			}
+		})
 	}
 }

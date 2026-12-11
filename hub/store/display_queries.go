@@ -48,12 +48,15 @@ type OpenAlert struct {
 	FiredAt  int64
 }
 
+// unackedFiringAlertsSQL reads the partial index alerts_open_fired, which
+// holds only unresolved, unacknowledged alerts.
+const unackedFiringAlertsSQL = `SELECT id, COALESCE(device_id, 0), severity, title, detail, value, fired_at FROM alerts
+WHERE resolved_at IS NULL AND acked_at IS NULL ORDER BY fired_at DESC, id DESC LIMIT 200`
+
 // ListUnackedFiringAlerts returns unresolved, unacknowledged alerts, newest
 // first, at most 200.
 func (s *Store) ListUnackedFiringAlerts(ctx context.Context) ([]OpenAlert, error) {
-	rows, err := s.Reader().QueryContext(ctx,
-		`SELECT id, COALESCE(device_id, 0), severity, title, detail, value, fired_at FROM alerts
-		 WHERE resolved_at IS NULL AND acked_at IS NULL ORDER BY fired_at DESC, id DESC LIMIT 200`)
+	rows, err := s.Reader().QueryContext(ctx, unackedFiringAlertsSQL)
 	if err != nil {
 		return nil, err
 	}
@@ -77,14 +80,15 @@ func (s *Store) ListUnackedFiringAlerts(ctx context.Context) ([]OpenAlert, error
 // DownInterval is one offline period. To == 0 means still offline.
 type DownInterval struct{ From, To int64 }
 
+// offlineIntervalsSQL reads the index alerts_key_fired (key, fired_at).
+const offlineIntervalsSQL = `SELECT fired_at, COALESCE(resolved_at, 0) FROM alerts
+WHERE key = ? AND fired_at < ? AND (resolved_at IS NULL OR resolved_at > ?) ORDER BY fired_at`
+
 // OfflineIntervals returns the device's offline alert periods that
 // overlap [fromMS, toMS), ordered by start. Periods are not clipped.
 func (s *Store) OfflineIntervals(ctx context.Context, deviceID, fromMS, toMS int64) ([]DownInterval, error) {
 	key := "offline:dev:" + strconv.FormatInt(deviceID, 10)
-	rows, err := s.Reader().QueryContext(ctx,
-		`SELECT fired_at, COALESCE(resolved_at, 0) FROM alerts
-		 WHERE key = ? AND fired_at < ? AND (resolved_at IS NULL OR resolved_at > ?) ORDER BY fired_at`,
-		key, toMS, fromMS)
+	rows, err := s.Reader().QueryContext(ctx, offlineIntervalsSQL, key, toMS, fromMS)
 	if err != nil {
 		return nil, err
 	}

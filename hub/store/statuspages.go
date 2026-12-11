@@ -300,12 +300,13 @@ func (s *Store) GetStatusIncident(ctx context.Context, id int64) (*StatusInciden
 	return &in, nil
 }
 
+// statusIncidentsListSQL reads the index status_incidents_page (page_id, id).
+const statusIncidentsListSQL = statusIncidentSelect + ` WHERE page_id = ? AND (? = 0 OR id < ?) ORDER BY id DESC LIMIT ?`
+
 // ListStatusIncidents returns a page's incidents newest first. beforeID
 // is the id of the last incident already seen; 0 starts from the newest.
 func (s *Store) ListStatusIncidents(ctx context.Context, pageID, beforeID int64, limit int) ([]StatusIncident, error) {
-	rows, err := s.Reader().QueryContext(ctx,
-		statusIncidentSelect+` WHERE page_id = ? AND (? = 0 OR id < ?) ORDER BY id DESC LIMIT ?`,
-		pageID, beforeID, beforeID, limit)
+	rows, err := s.Reader().QueryContext(ctx, statusIncidentsListSQL, pageID, beforeID, beforeID, limit)
 	if err != nil {
 		return nil, err
 	}
