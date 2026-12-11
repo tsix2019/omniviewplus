@@ -1,0 +1,104 @@
+# Contributing to OmniViewPlus
+
+Thank you for helping. This document explains how the repository is organised and what a change needs before it can be merged.
+
+By taking part you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md). Security problems are reported privately; see [SECURITY.md](SECURITY.md).
+
+## Before you start
+
+- **Bugs**: open an issue with the bug form. Include versions, platform and logs.
+- **Features**: open an issue with the feature form before writing code, and check the [roadmap](docs/ROADMAP.md) first. Work is organised in phases and features are not pulled forward across phases.
+- **Out of scope**: remote terminal, file management, remote command execution, an application launcher, deep packet inspection, running the hub on routers, and dependencies on external databases. Requests for these are closed with a pointer to the design document.
+- **Questions**: write to <tsix2019@gmail.com>.
+
+## Repository layout
+
+| Path | Contents |
+|---|---|
+| `proto/` | Project metadata, the agent protocol (Protobuf), validation, metric names and `openapi.yaml` |
+| `agent/` | The agent (`ovp-agent`) |
+| `hub/` | The hub (`ovp-hub`) |
+| `internal/` | Code shared by hub and agent, end-to-end tests and the agent simulator |
+| `web/` | The web panel (Vue 3 + TypeScript) |
+| `site/` | This project's website and documentation (VitePress) |
+| `scripts/`, `deploy/` | Build scripts, Dockerfiles, Compose file, systemd unit, nginx example |
+| `docs/` | Design documents, research and the roadmap |
+
+`agent/` and `hub/` depend only on `proto/` and `internal/`, never on each other.
+
+## Toolchain
+
+| Tool | Version |
+|---|---|
+| Go | 1.26 |
+| Node.js | 22 LTS |
+| pnpm | 10 |
+
+The repository is a single Go module, `github.com/tsix2019/omniviewplus`. Everything is built with `CGO_ENABLED=0`.
+
+## Building and testing
+
+### Go
+
+```sh
+sh scripts/test.sh                        # go vet and go test, with -tags nowebui
+sh scripts/build.sh                       # builds ovp-hub and ovp-agent into bin/
+OVP_BUILD_TAGS=nowebui sh scripts/build.sh
+```
+
+The `nowebui` build tag embeds a placeholder page instead of the web panel, so the Go code can be built and tested without building `web/` first. Without the tag the hub needs the built panel; `sh scripts/embed-web.sh` builds `web/` and copies it to where the hub embeds it.
+
+CI runs the same tests with the race detector (`go test -race -tags nowebui ./...`), which needs cgo.
+
+### Web panel
+
+```sh
+pnpm --dir web install
+pnpm --dir web run typecheck
+pnpm --dir web run test
+pnpm --dir web run build
+```
+
+`pnpm --dir web run dev` starts the Vite dev server. The build output `web/dist` is not committed.
+
+### Website
+
+```sh
+pnpm --dir site install
+pnpm --dir site run test     # unit tests of the site scripts
+pnpm --dir site run check    # metadata consistency check
+pnpm --dir site run dev      # local preview
+pnpm --dir site run build    # production build, fails on dead internal links
+```
+
+## Rules for changes
+
+### Commits and pull requests
+
+- Use [Conventional Commits](https://www.conventionalcommits.org/): `feat:`, `fix:`, `docs:`, `refactor:`, `test:`, `chore:` and so on. The changelog and version numbers are generated from commit messages by release-please, so do not edit `CHANGELOG.md` by hand.
+- Keep a pull request to one topic. Fill in the pull request template.
+- Commit messages, code identifiers, comments and log messages are written in English.
+
+### Code
+
+- New Go dependencies need a justification in the pull request. The project keeps a short allowlist and prefers the standard library.
+- The web panel does not use a UI component library.
+- `proto/openapi.yaml` is the single source of the REST API. Change it in the same pull request as the handler.
+- The generated `proto/ovp/v1/agent.pb.go` is committed. Regenerate it with `sh scripts/gen.sh` when `agent.proto` changes.
+- Project name, repository address, site address and contact email are defined once in `proto/meta/meta.go`. Do not hard-code them elsewhere in Go code.
+- Never add a feature that lets the hub run commands on, open a shell on, or read or write arbitrary files on a monitored machine.
+
+### Tests
+
+- New behaviour comes with tests. Every REST route has a contract test against `openapi.yaml` and a test for its role restriction.
+- Code that depends on time takes a clock through an interface (`internal/clock`). Tests do not wait with fixed sleeps.
+
+### Languages
+
+- The web panel is bilingual. Every user-visible string goes into both `web/src/i18n/en.json` and `web/src/i18n/zh-CN.json`; a test checks that the keys match.
+- The documentation is bilingual. A change to a page under `site/` must update the English page and its counterpart under `site/zh/` in the same pull request.
+- A platform or feature that has not been verified in a real environment is marked as unverified in the documentation.
+
+## License
+
+By contributing you agree that your contribution is licensed under the [Apache License 2.0](LICENSE).
