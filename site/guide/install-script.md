@@ -56,6 +56,13 @@ read -rs OVP_TOKEN && export OVP_TOKEN; echo
 curl -fsSL https://mon.example.com/install.sh | sudo --preserve-env=OVP_TOKEN sh -s -- --hub https://mon.example.com
 ```
 
+`read -s` is a bash feature. In `sh`, `dash` or BusyBox `ash`, turn off the terminal echo yourself:
+
+```sh
+stty -echo; read -r OVP_TOKEN; stty echo; echo
+export OVP_TOKEN
+```
+
 In a root shell, export `OVP_TOKEN` and run `sh -s -- --hub ...` without sudo. Typing `export OVP_TOKEN=<token>` works too but leaves the token in your shell history.
 
 ### Service managers

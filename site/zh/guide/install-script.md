@@ -56,6 +56,13 @@ read -rs OVP_TOKEN && export OVP_TOKEN; echo
 curl -fsSL https://mon.example.com/install.sh | sudo --preserve-env=OVP_TOKEN sh -s -- --hub https://mon.example.com
 ```
 
+`read -s` 是 bash 的功能。在 `sh`、`dash` 或 BusyBox `ash` 中，需要自己关闭终端回显：
+
+```sh
+stty -echo; read -r OVP_TOKEN; stty echo; echo
+export OVP_TOKEN
+```
+
 在 root shell 里，先导出 `OVP_TOKEN`，再不加 sudo 执行 `sh -s -- --hub ...`。直接输入 `export OVP_TOKEN=<token>` 也可以，但会把令牌留在 shell 历史里。
 
 ### 服务管理器
