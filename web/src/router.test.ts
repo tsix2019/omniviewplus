@@ -6,9 +6,12 @@ import type { Role } from '@/api/types'
 import { handleApiError } from './apiErrorRouting'
 import { createAppRouter } from './router'
 import { useAuthStore } from './stores/auth'
+import { hardNavigate } from './utils/navigation'
 
+vi.mock('@/utils/navigation', () => ({ hardNavigate: vi.fn() }))
 vi.mock('@/api/client', async (importOriginal) => ({ ...(await importOriginal<typeof import('@/api/client')>()), apiFetch: vi.fn() }))
 const api = vi.mocked(apiFetch)
+const leave = vi.mocked(hardNavigate)
 
 function signedIn(role: Role, mustChange = false) {
   api.mockImplementation(async (_m, path) => {
@@ -28,6 +31,7 @@ async function go(path: string): Promise<{ name: unknown; fullPath: string }> {
 beforeEach(() => {
   setActivePinia(createPinia())
   api.mockReset()
+  leave.mockReset()
   // jsdom does not implement scrolling; the router calls it after each navigation.
   vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
 })
@@ -105,7 +109,7 @@ describe('route names used in the source', () => {
 })
 
 describe('global error routing', () => {
-  it('clears the user before leaving for login on a mid-session 401, so there is no login/overview loop', async () => {
+  it('clears the user and reloads the login page on a mid-session 401, so no store keeps the old session', async () => {
     signedIn('admin')
     const router = createAppRouter(createMemoryHistory())
     await router.push('/alerts')
@@ -116,14 +120,32 @@ describe('global error routing', () => {
     // The session has expired: /me now answers 401 too.
     api.mockRejectedValue(new ApiError(401, 'unauthorized', ''))
     handleApiError({ status: 401, code: 'unauthorized' }, router, auth)
-    await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('login'))
 
     expect(auth.user).toBeNull()
-    expect(router.currentRoute.value.fullPath).toBe('/login?redirect=/alerts')
-    // Staying put: nothing bounces back to the overview.
-    await router.isReady()
-    await new Promise((r) => setTimeout(r, 20))
-    expect(router.currentRoute.value.name).toBe('login')
+    // A full document load discards every store; the redirect is kept.
+    expect(leave).toHaveBeenCalledTimes(1)
+    expect(leave).toHaveBeenCalledWith('/login?redirect=/alerts')
+    // No in-app navigation competes with the reload.
+    await Promise.resolve()
+    expect(router.currentRoute.value.name).toBe('alerts')
+  })
+
+  it('reloads the login page when a signed-in tab finds its session gone', async () => {
+    signedIn('admin')
+    const router = createAppRouter(createMemoryHistory())
+    await router.push('/settings/users')
+    // A silent /me reload answered 401 (for example after a password change).
+    useAuthStore().clear()
+    const ok = await router.push('/board').then(() => true, () => false)
+    expect(ok).toBe(true)
+    expect(leave).toHaveBeenCalledWith('/login?redirect=/board')
+    expect(router.currentRoute.value.name).toBe('settings-users')
+  })
+
+  it('stays in the app for anonymous visitors who never signed in', async () => {
+    api.mockRejectedValue(new ApiError(401, 'unauthorized', ''))
+    expect((await go('/alerts')).name).toBe('login')
+    expect(leave).not.toHaveBeenCalled()
   })
 
   it('does nothing for a 401 on a public page', async () => {
@@ -131,8 +153,9 @@ describe('global error routing', () => {
     const router = createAppRouter(createMemoryHistory())
     await router.push('/login')
     handleApiError({ status: 401, code: 'invalid_credentials' }, router, useAuthStore())
-    await new Promise((r) => setTimeout(r, 20))
+    await Promise.resolve()
     expect(router.currentRoute.value.name).toBe('login')
+    expect(leave).not.toHaveBeenCalled()
   })
 
   it('marks setup required and opens the wizard', async () => {

@@ -65,4 +65,18 @@ describe('auth store', () => {
     expect(api).toHaveBeenLastCalledWith('POST', '/api/v1/auth/logout', undefined, { silent: true })
     expect(auth.user).toBeNull()
   })
+
+  it('treats a 401 on logout as signed out, and keeps the session when logout fails', async () => {
+    const auth = useAuthStore()
+    auth.replaceUser(user)
+    api.mockRejectedValueOnce(new ApiError(401, 'unauthorized', ''))
+    await auth.logout()
+    expect(auth.user).toBeNull()
+
+    auth.replaceUser(user)
+    api.mockRejectedValueOnce(new ApiError(0, 'network', 'down'))
+    await expect(auth.logout()).rejects.toMatchObject({ code: 'network' })
+    // The hub did not end the session, so the panel must not pretend it did.
+    expect(auth.user?.id).toBe(1)
+  })
 })

@@ -5,6 +5,7 @@ import { errorText } from '@/composables/useErrorText'
 import { translate } from '@/i18n'
 import { decideRoute } from '@/models/guard'
 import { useAuthStore } from '@/stores/auth'
+import { hardNavigate } from '@/utils/navigation'
 
 declare module 'vue-router' {
   interface RouteMeta {
@@ -44,6 +45,10 @@ export const routes: RouteRecordRaw[] = [
 ]
 
 export function installGuards(router: Router): void {
+  // signedIn records that this document has held a session. Once it has, the
+  // way to the login page is a full page load, which drops the stores of the
+  // ended session; anonymous visitors stay inside the app.
+  let signedIn = false
   router.beforeEach(async (to) => {
     const auth = useAuthStore()
     try {
@@ -52,8 +57,13 @@ export function installGuards(router: Router): void {
       pushToast({ kind: 'error', message: errorText(e) })
       return to.meta.public ? true : { name: 'login' }
     }
+    if (auth.user) signedIn = true
     const result = decideRoute({ name: to.name, fullPath: to.fullPath, meta: to.meta }, { setupRequired: auth.setupRequired, user: auth.user })
     if (result === true) return true
+    if (result.reason === 'login' && signedIn) {
+      hardNavigate(router.resolve(result.to).fullPath)
+      return false
+    }
     if (result.reason === 'forbidden') pushToast({ kind: 'error', message: translate('errors.forbidden') })
     return result.to
   })

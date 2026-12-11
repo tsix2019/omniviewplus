@@ -1,16 +1,15 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRouter } from 'vue-router'
 import { setTheme, themePref, type ThemePref } from '@/composables/useTheme'
 import { notifyError } from '@/composables/useErrorText'
 import { useAboutStore } from '@/stores/about'
 import { useAuthStore } from '@/stores/auth'
+import { hardNavigate } from '@/utils/navigation'
 
 const { t } = useI18n()
 const auth = useAuthStore()
 const about = useAboutStore()
-const router = useRouter()
 const showUpdate = computed(() => auth.atLeast('admin') && about.updateAvailable)
 const NEXT: Record<ThemePref, ThemePref> = { system: 'light', light: 'dark', dark: 'system' }
 
@@ -18,13 +17,16 @@ function cycleTheme(): void {
   setTheme(NEXT[themePref.value])
 }
 
+// A full page load after signing out drops every store, stream and timer, so
+// the next user of this tab starts from nothing.
 async function logout(): Promise<void> {
   try {
     await auth.logout()
   } catch (e) {
     notifyError(e)
+    return
   }
-  await router.replace({ name: 'login' })
+  hardNavigate('/login')
 }
 </script>
 

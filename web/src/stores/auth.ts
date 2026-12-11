@@ -59,12 +59,16 @@ export const useAuthStore = defineStore('auth', () => {
     loaded.value = true
   }
 
+  // logout ends the session on the hub. A 401 means it had already ended.
+  // Any other failure keeps the user: the session is still valid, and the
+  // caller says so instead of pretending the sign-out worked.
   async function logout(): Promise<void> {
     try {
       await apiFetch<void>('POST', '/api/v1/auth/logout', undefined, { silent: true })
-    } finally {
-      clear()
+    } catch (e) {
+      if (!(e instanceof ApiError && e.status === 401)) throw e
     }
+    clear()
   }
 
   function markSetupRequired(): void {
