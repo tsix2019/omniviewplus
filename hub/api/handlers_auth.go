@@ -93,12 +93,13 @@ func (s *Server) noteFreshLock(r *http.Request, userID *int64, name string) {
 
 // noteSetupLock is noteFreshLock for the first-start setup: the wrong setup
 // code that has just locked the address is audited as "setup.locked" and
-// raises the security event. name is the cleaned user name the request
+// raises the security event. The address's limiter key is shared with
+// sign-ins, so the failures that locked it may include sign-ins. name is the cleaned user name the request
 // asked for.
 func (s *Server) noteSetupLock(r *http.Request, name string) {
 	s.auditAs(r, nil, name, "setup.locked", "setup", map[string]any{"minutes": int(auth.LoginLockout.Minutes())})
 	s.fireSecurity("Setup locked after repeated failures",
-		"Address: "+clientIP(r)+"\nLocked for 15 minutes after 5 wrong setup codes.")
+		"Address: "+clientIP(r)+"\nLocked for 15 minutes after 5 failed attempts (setup codes or sign-ins) from this address.")
 }
 
 func (s *Server) handleGetSetup(w http.ResponseWriter, r *http.Request) error {

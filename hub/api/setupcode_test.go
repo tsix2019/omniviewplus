@@ -118,7 +118,7 @@ func TestSetupCodeGuessesAreRateLimited(t *testing.T) {
 	// The guess that locked the address is recorded like a sign-in lockout:
 	// an audit entry and one security event.
 	e.wantAudit(t, "setup.locked", "setup", "root")
-	if len(events) != 1 || !strings.Contains(events[0][0], "Setup locked") || !strings.Contains(events[0][1], "setup code") {
+	if len(events) != 1 || !strings.Contains(events[0][0], "Setup locked") || !strings.Contains(events[0][1], "5 failed attempts (setup codes or sign-ins) from this address") {
 		t.Fatalf("security events = %+v", events)
 	}
 	audits := e.auditCount(t)

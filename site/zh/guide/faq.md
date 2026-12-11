@@ -53,7 +53,7 @@ docker exec -it ovp-hub /opt/ovp-hub/ovp-hub user reset-password <name>
 
 ## 为什么我的登录被锁定了？
 
-15 分钟内连续 5 次登录失败，会把该用户名锁定 15 分钟，同一限制也分别适用于每个 IP 地址。用户名被锁定期间，即使密码正确也会被拒绝，直到时间结束，除非管理员解除锁定：`ovp-hub user reset-password` 和 `ovp-hub user disable-totp`（见上一个问题）会立即解除，服务端正在运行时也一样；在**设置 → 用户**中重置该用户的密码也会解除。IP 地址的锁定不会被解除，要等满 15 分钟。发生锁定时，会向全部已启用的通知渠道发送安全通知（见[告警与通知](/zh/guide/alerts)）。
+15 分钟内连续 5 次登录失败，会把该用户名锁定 15 分钟，同一限制也分别适用于每个 IP 地址。用户名被锁定期间，即使密码正确也会被拒绝，直到时间结束，除非管理员解除锁定：`ovp-hub user reset-password` 和 `ovp-hub user disable-totp`（见上一个问题）会立即解除，服务端正在运行时也一样；在**设置 → 用户**中重置该用户的密码也会解除。没有命令或面板操作能解除 IP 地址的锁定，要等满 15 分钟。所有锁定（无论是用户名还是 IP 地址）都只保存在正在运行的服务端的内存中，所以重启服务端会解除全部锁定。发生锁定时，会向全部已启用的通知渠道发送安全通知（见[告警与通知](/zh/guide/alerts)）。
 
 ## 为什么我的验证码被拒绝？
 
@@ -61,7 +61,7 @@ docker exec -it ovp-hub /opt/ovp-hub/ovp-hub user reset-password <name>
 
 ## 安装码在哪里？
 
-初始化向导要求输入一次性安装码，确保只有能访问服务端所在机器的人才能创建首个管理员。在还没有管理员时，服务端启动时会把安装码写入日志（一条包含 `setup_code=` 的警告），并写入数据目录下的 `setup-code` 文件：Docker 安装用 `docker logs ovp-hub` 或 `docker exec ovp-hub cat /data/setup-code`，脚本安装用 `journalctl -u ovp-hub` 或 `sudo cat /var/lib/ovp-hub/setup-code`。每次重启都会生成新的安装码，请使用最新的那个。如果向导提示「失败次数过多……」，说明 15 分钟内从你的地址输错了 5 次，该地址被锁定 15 分钟。锁定按地址计算。在反向代理之后，请把 `trusted_proxies`（`OVP_TRUSTED_PROXIES`）设为代理的地址范围，否则所有访问者的地址都是代理的地址，会共用同一个锁定。锁定只保存在服务端的内存中，所以重启服务端会解除它；重启也会生成新的安装码。见[快速开始](/zh/guide/quick-start)。
+初始化向导要求输入一次性安装码，确保只有能访问服务端所在机器的人才能创建首个管理员。在还没有管理员时，服务端启动时会把安装码写入日志（一条包含 `setup_code=` 的警告），并写入数据目录下的 `setup-code` 文件：Docker 安装用 `docker logs ovp-hub` 或 `docker exec ovp-hub cat /data/setup-code`，脚本安装用 `journalctl -u ovp-hub` 或 `sudo cat /var/lib/ovp-hub/setup-code`。每次重启都会生成新的安装码，请使用最新的那个。如果向导提示「失败次数过多……」，说明 15 分钟内从你的地址失败了 5 次（安装码或登录），该地址被锁定 15 分钟。锁定按地址计算。在反向代理之后，请把 `trusted_proxies`（`OVP_TRUSTED_PROXIES`）设为代理的地址范围，否则所有访问者的地址都是代理的地址，会共用同一个锁定。锁定只保存在服务端的内存中，所以重启服务端会解除它；重启也会生成新的安装码。见[快速开始](/zh/guide/quick-start)。
 
 ## 哪些用户名不能使用？
 
