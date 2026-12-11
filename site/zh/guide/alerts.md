@@ -22,6 +22,8 @@
 | 级别 | `info`（提示）、`warning`（警告）或 `critical`（严重） |
 | 重发间隔 | 告警持续期间两次提醒之间的秒数。`0` 表示只通知一次。默认规则使用 1800 |
 | 渠道 | 这条规则的通知发往哪些渠道。留空表示全部已启用的渠道 |
+| 升级时间 | `escalate_after_sec`：告警持续触发且无人确认多少秒后升级，0 到 604800（7 天）。默认 `0` 表示不升级。见[告警升级](#escalation) |
+| 升级渠道 | `escalate_channel_ids`：接收升级消息的渠道，最多 20 个。留空表示全部已启用的渠道 |
 | 启用 | 停用的规则不参与求值 |
 
 ### 哪条规则生效
@@ -42,14 +44,26 @@
 | Disk almost full（磁盘将满） | 任一挂载点 `disk.usage` > 90，低于 88 恢复 | 60 秒 | warning |
 | Probe failed（探测失败） | 连续 3 次失败 | 无 | 取探测自身的级别 |
 
-它们的重发间隔都是 1800 秒。
+0.3 版另外新增七条全局规则：新安装时创建，已有的服务端在升级时也会添加一次。你已经为某个指标建了全局规则的，跳过该指标；你修改或删除过的规则保持原样，服务端不会再次添加。
+
+| 规则 | 条件 | 持续时间 | 级别 |
+|---|---|---|---|
+| Traffic quota above 80%（流量用量超过 80%） | `traffic.quota_pct` > 80 | 无 | warning |
+| Traffic quota above 95%（流量用量超过 95%） | `traffic.quota_pct` > 95 | 无 | critical |
+| Service expires within 7 days（服务 7 天内到期） | `traffic.days_left` < 7 | 无 | warning |
+| Disk SMART health failed（磁盘 SMART 异常） | 任一磁盘 `smart.health` < 1 | 无 | critical |
+| Storage pool degraded（存储池降级） | 任一存储池 `pool.health` > 0 | 无 | critical |
+| Failed system services（系统服务失败） | `svc.failed` > 0 | 300 秒 | warning |
+| Temperature high（温度过高） | 任一传感器 `temp.celsius` > 85，低于 80 恢复 | 300 秒 | warning |
+
+它们的重发间隔都是 1800 秒。两条配额规则处于同一级，所以用量 96% 时两条同时触发。服务到期后 `traffic.days_left` 变为负数，到期提醒会每 30 分钟重复一次，直到你修改套餐的到期时间或这条规则。`traffic.*` 指标只在设置了[流量套餐](#traffic-ledger)的设备上存在，其余四个指标只在采集端采集它们的设备上存在，所以其他设备不会触发这些新规则。
 
 ## 告警的状态流转
 
 每个「规则 + 设备 + 标签」的组合都有独立的状态：**正常 → 待定 → 触发 → 正常**。
 
 - **指标规则**读取指标的最新值。越过阈值后进入*待定*；条件持续达到规则的持续时间后变为*触发*；没有设置持续时间的规则立即触发。持续时间未满条件就消失，告警回到正常。触发中的告警在数值越过恢复阈值后恢复。把两个阈值分开，可以避免数值在阈值附近波动时告警反复触发和恢复。
-- 如果最新值的时间超过三个上报间隔，视为**无数据**：既不触发也不恢复。
+- 如果最新值的时间超过该指标更新间隔的三倍，视为**无数据**：既不触发也不恢复。更新间隔是上报间隔；采集端采集得更慢的指标取更长的间隔：`smart.*` 30 分钟，`pool.*` 和 `svc.*` 5 分钟，`pkg.*` 6 小时，`traffic.*` 1 分钟。按默认 30 秒的上报间隔，`cpu.usage` 90 秒后算无数据，`smart.health` 90 分钟后才算。
 - **离线规则**在设备超过阈值时间（默认 90 秒）没有上报时触发。服务端实际使用的阈值不少于三个上报间隔，例如 `report_interval` 为 60 秒时，至少 180 秒没有上报才算离线。从未连接过的设备不会触发。服务端启动后的前 120 秒不判定任何设备离线，留给采集端重连的时间。
 - **探测规则**在连续失败次数达到设定值（默认 3 次）时触发，一次成功即恢复。停用的探测不参与求值。
 - 删除设备、探测或规则时，它们进行中的告警直接标记为恢复，不发通知。
@@ -70,6 +84,19 @@
 - 夏令时切换的那一天，窗口可能短一小时或长一小时。落在被跳过的那一小时里的部分不会发生，所以完全位于这一小时内的窗口当天不会打开；时钟回拨时，重复的那一小时会算两次。
 
 面板目前只能创建一次性静默；周期性维护窗口要通过 REST API 创建（`POST /api/v1/silences`，操作员角色）。
+
+### 告警升级 {#escalation}
+
+规则的 `escalate_after_sec` 大于 0 时，它的告警会升级：告警持续触发达到这个秒数且无人确认时，服务端额外发送一条事件为 `escalated` 的消息，发往规则的升级渠道（`escalate_channel_ids`；留空表示全部已启用的渠道，各渠道的最低级别照常生效）。
+
+- 只升级仍在触发、未被确认、也不在静默中的告警。静默期间的告警在静默结束时如果仍在触发且未被确认，就在那时升级。
+- 每条告警最多升级一次，服务端重启也不会重复。告警恢复后再次触发，新的告警可以再次升级。
+- 规则停用或删除后，它的告警不再升级。探测告警按引擎触发它时所用的那条探测规则处理。
+- 删除渠道时，它会从所有升级渠道列表中移除。如果它是某条规则唯一的升级渠道，列表就变为空，也就是发往**全部**已启用的渠道：删除渠道后请检查这类规则。
+- 设置了 `OVP_PUBLIC_URL` 时，消息链接到**告警**页（`/alerts`）；服务端自己执行的探测则链接到探测页。
+- 如果规则保存的渠道列表无法读取（数据库损坏），这条规则完全不升级，服务端记录错误日志，而不是发往全部渠道。
+
+面板的规则对话框暂时还没有升级字段，请通过 REST API 设置（`POST /api/v1/rules`、`PUT /api/v1/rules/{id}`，操作员角色）。`PUT` 不带 `escalate_after_sec` 或 `escalate_channel_ids`，或者传 `null` 时，保留已保存的值，所以在面板里编辑规则不会清掉它的升级设置。`POST` 不带这两个字段时，新建的规则不升级。在 API 中，升级过的告警带有升级时间 `escalated_at`。
 
 操作员和管理员可以确认告警，管理规则、探测、渠道和静默。只读用户可以查看告警、规则、静默和探测，但看不到通知渠道。
 
@@ -152,6 +179,74 @@ curl -fsS "https://mon.example.com/api/v1/push/ovp_hb_xxxxxxxxxxxxxxxxxxxxxxxxxx
 
 服务端执行的探测不属于任何设备或分组，所以只有 `global` 范围的探测规则对它们生效，也只有 `global` 和 `probe` 范围的静默能覆盖它们。它们的告警中 `device_id` 为 0，设备名写作 `hub`。它们不向面板推送实时更新，请重新请求 `GET /api/v1/probes` 查看新结果。
 
+## 流量账本 {#traffic-ledger}
+
+对于按流量计费的服务器（例如 VPS 套餐），服务端可以按计费周期统计设备的流量。给设备设置套餐后，服务端会累加采集端上报的该网卡的字节计数器（`net.rx_total` 和 `net.tx_total`），并写入 `traffic.*` 指标，它们和其他指标一样可以画图、设告警。
+
+面板暂时没有流量页面，请使用 REST API；读取需要只读用户角色，修改需要操作员角色并写入审计日志：
+
+| 请求 | 作用 |
+|---|---|
+| `GET /api/v1/devices/{id}/traffic` | 套餐和当前周期的用量。没有套餐时返回 `{"configured": false}` |
+| `PUT /api/v1/devices/{id}/traffic` | 创建或替换套餐 |
+| `DELETE /api/v1/devices/{id}/traffic` | 删除套餐及全部周期记录 |
+| `POST /api/v1/devices/{id}/traffic/calibrate` | 把当前周期的用量设为服务商显示的数值 |
+| `POST /api/v1/devices/{id}/traffic/reset` | 立即开始新周期（`manual` 和 `days` 套餐） |
+| `GET /api/v1/devices/{id}/traffic/history` | 各计费周期，最新的在前 |
+
+### 套餐
+
+| 字段 | 含义 |
+|---|---|
+| `iface` | 要统计的网卡，例如 `eth0`。必须与采集端给它的名称完全一致，也就是该设备 `net.rx_total` 序列的标签；对不上任何网卡的名称什么也统计不到。留空（默认）统计除虚拟网卡（回环、Docker 及其他容器网卡等）之外全部网卡的合计 |
+| `cycle_kind` | `monthly`（按月）、`days`（按天数）或 `manual`（手动） |
+| `cycle_day` | `monthly`：每月从哪一天开始新周期，1 到 31（默认 1） |
+| `cycle_days` | `days`：周期长度，1 到 366 天（默认 30） |
+| `anchor_at` | Unix 毫秒，不能晚于当前时间。`days` 套餐是第一个周期的开始，`manual` 套餐是当前周期的开始。不填时，`cycle_kind` 不变的套餐保留原来的锚点，否则取当前时间 |
+| `tz` | `monthly` 周期边界所用的 IANA 时区，例如 `Asia/Shanghai`（默认 `UTC`，不接受 `Local`） |
+| `quota_bytes` | 流量额度（字节），最大 2^53；`0`（默认）表示没有额度 |
+| `direction` | 统计哪个方向：`both`（接收加发送，默认）、`rx`（接收）、`tx`（发送）或 `max`（两者中较大的） |
+| `expires_at` | 可选：服务到期的 Unix 毫秒时间 |
+| `price` | 可选备注，例如 `$5/mo`，最多 64 字节 |
+
+`PUT` 整体替换套餐：没有给出的字段取默认值。修改 `iface` 后的下一份报告只作为起点，不计入用量。
+
+### 计费周期
+
+- `monthly`：周期在 `tz` 时区 `cycle_day` 当天的 00:00 开始。月份没有这一天时改在该月最后一天开始，所以 `cycle_day` 为 31 时，4 月从 30 日开始，2 月从 28 日或 29 日开始。如果夏令时切换恰好跳过了那一天的零点，周期会提前一小时，在前一天 23:00 开始，仍然算作那个月的周期。周期在下一个周期开始时结束。
+- `days`：从 `anchor_at` 起，每个周期正好是 `cycle_days` × 24 小时，不受 `tz` 和夏令时影响。
+- `manual`：从 `anchor_at` 起只有一个周期，直到你重置。
+- **重置**只用于 `manual` 和 `days` 套餐：锚点变为当前时间，新周期从零开始。`monthly` 套餐的周期由日历决定，重置返回 `409` `conflict`；想修正它的用量请用校准。
+
+### 流量如何计算
+
+- 新建套餐后的第一份报告只作为起点：服务端无法知道计数器中有多少属于当前周期。
+- 之后每份报告累加计数器的增长量。计数器变小说明采集端重启过（它的计数器从零开始），这时把新值计入。所以采集端重启既不会让用量归零，也不会把它的全部历史再加一遍。采集端停止前最后几秒的流量不会计入。
+- 跨过周期边界后到达的报告计入新周期，即使它是缓存后补发的、时间戳稍早于边界：用量不会回到已结束的周期。
+- 你重置、校准或修改套餐时，已经到达但还没写入的报告按修改前的状态计算：计入即将结束的周期，或者算作你校准时所填数值的一部分。
+- 时间戳早于套餐锚点的报告不计入用量，只移动起点。如果在新建或重置套餐之后，服务端时钟被回拨了 Δ（例如由 NTP 校时），最多会有 Δ 时间内的流量没有计入。
+- 一个周期内每个方向最多累计到 2^60 字节，之后不再增长。
+
+### 校准
+
+发送 `{"used_bytes": n}`，`n` 是服务商显示的本周期用量，按套餐的 `direction` 口径计算（最大 2^53）。服务端把它与自身测量值的差额存为调整量，使当前周期的用量正好等于 `n`；之后测到的流量在此基础上继续累加。`both` 按测得的比例把调整量分给接收和发送，`max` 让两个方向按同一比例缩放，`rx` 或 `tx` 只调整对应方向。调整量显示为 `adj_rx_bytes` 和 `adj_tx_bytes`，可以是负数。
+
+### 历史
+
+`GET /api/v1/devices/{id}/traffic/history` 按从新到旧列出各周期。第一页的第一项始终是当前周期，还没有统计到流量时用量为零。`limit` 为 1 到 200（默认 50），更大的值返回 `400` `bad_request`。把 `next_cursor` 作为 `cursor` 传入可取下一页，最后一页它为 `null`。
+
+### 流量指标
+
+对套餐设置了额度或到期时间的设备，服务端每分钟（上报间隔更短时按上报间隔）写入以下指标：
+
+| 指标 | 值 | 何时写入 |
+|---|---|---|
+| `traffic.used` | 当前周期已用字节数 | 套餐设置了额度或到期时间 |
+| `traffic.quota_pct` | `used_bytes` / `quota_bytes` × 100；超额时大于 100 | 套餐设置了额度 |
+| `traffic.days_left` | 距 `expires_at` 的天数，带小数；到期后为负数 | 套餐设置了到期时间 |
+
+上面的默认规则就是基于它们告警的。它们和其他指标一样存储，按普通保留期过期；删除套餐不会删除它们。
+
 ## 通知渠道
 
 每个渠道都有名称、类型、启用开关和**最低级别**。低于最低级别的消息不会发往该渠道，可以借此只把严重告警发到某个渠道。
@@ -170,6 +265,19 @@ curl -fsS "https://mon.example.com/api/v1/push/ovp_hb_xxxxxxxxxxxxxxxxxxxxxxxxxx
 | `email` | SMTP | `host`；`port`；`username`；`password`；`from`；`to`（地址列表）；`tls`（`starttls`（默认）、`tls` 或 `none`） |
 | `telegram` | Telegram 机器人 | `bot_token`；`chat_id`；`api_base`（默认 `https://api.telegram.org`） |
 | `ntfy` | ntfy | `server`（默认 `https://ntfy.sh`）；`topic`；`token`（可空） |
+| `discord` | Discord Webhook | `webhook` |
+| `slack` | Slack Incoming Webhook | `webhook` |
+| `gotify` | Gotify | `server`；`token`（应用令牌）；`priority`（可空，0 到 10） |
+| `serverchan` | Server酱 | `sendkey` |
+| `pushplus` | PushPlus（推送加） | `token`；`topic`（可空） |
+
+新增类型的说明：
+
+- `discord`：频道**整合 → Webhook** 中的地址，`https://discord.com/api/webhooks/<id>/<token>`，原样填写。以 `/` 结尾的地址，以及以 `/slack` 或 `/github` 结尾的 Discord 兼容 Slack、GitHub 的形式（包括用百分号转义写成的，如 `/sl%61ck`）都会被拒绝，因为令牌必须是地址的最后一段才能被遮盖。消息是嵌入卡片，颜色随级别变化（严重红色、警告琥珀色、提示蓝色、恢复绿色），且不会 @ 任何人。
+- `slack`：Incoming Webhook 地址，`https://hooks.slack.com/services/<T…>/<B…>/<secret>`，同样不能以 `/` 结尾。标题加粗，面板链接可点击。
+- `gotify`：`server` 是你的 Gotify 服务器，可以带路径前缀；消息发往 `<server>/message`，应用令牌放在请求头 `X-Gotify-Key` 中。不设 `priority` 时按级别决定：严重 8，警告 5，其他及恢复消息 2。
+- `serverchan`：SendKey 决定发往哪个服务。Server酱 Turbo 的 SendKey（`SCT…`）发往 `sctapi.ftqq.com`，Server酱³ 的 SendKey（`sctp<uid>t…`）发往 `<uid>.push.ft07.com`。SendKey 只能包含字母、数字、`-` 和 `_`。标题截断为 32 个字符，完整标题在消息正文中再写一次。
+- `pushplus`：`token` 是你的 PushPlus 令牌。`topic`（可空，最多 64 个字符）是群组编码，不填时只发给令牌所属的用户。消息以纯文本发送。
 
 ### Webhook 请求体
 
@@ -179,7 +287,7 @@ curl -fsS "https://mon.example.com/api/v1/push/ovp_hb_xxxxxxxxxxxxxxxxxxxxxxxxxx
 {"event":"fired","severity":"critical","title":"Device offline: web-1","body":"No report for 95s (threshold 90s)","device":"web-1","url":"https://mon.example.com/devices/12","at":1800000000000}
 ```
 
-`event` 为 `fired`、`resolved`、`repeat`、`test` 或 `security`（以后的版本可能增加取值，接收方应忽略不认识的值）；`severity` 为 `info`、`warning` 或 `critical`；`device` 和 `url` 可能为空；`at` 是 Unix 毫秒时间。
+`event` 为 `fired`、`resolved`、`repeat`、`escalated`、`test` 或 `security`（以后的版本可能增加取值，接收方应忽略不认识的值）；`severity` 为 `info`、`warning` 或 `critical`；`device` 和 `url` 可能为空；`at` 是 Unix 毫秒时间。
 
 ### 校验 Webhook 请求
 
@@ -198,10 +306,11 @@ X-OVP-Signature: sha256=<hex>
 | 触发 | 告警开始触发 |
 | 恢复 | 触发中的告警恢复 |
 | 重发 | 告警仍在触发且未被确认时的提醒 |
+| 升级 | 告警持续触发且未被确认的时间超过了规则的 `escalate_after_sec`（见[告警升级](#escalation)）；只发一次，发往规则的升级渠道 |
 | 测试 | 你点击了**测试发送** |
 | 安全 | 登录因多次失败被锁定，或管理员密码被重置。发往全部已启用的渠道，不受最低级别限制 |
 
-设置了 `OVP_PUBLIC_URL` 时，消息中会带有设备页的链接。
+设置了 `OVP_PUBLIC_URL` 时，消息中会带有设备页的链接；升级消息则链接到**告警**页。
 
 ### 发送机制
 
@@ -209,7 +318,8 @@ X-OVP-Signature: sha256=<hex>
 - 每次发送超时为 10 秒，失败后按 2 秒、8 秒、30 秒重试 3 次。
 - 每个渠道每分钟最多发送 20 条，超出的部分合并成一条摘要，在下一分钟开始时发送。安全事件有单独的摘要，不会淹没在「更多告警」里。
 - 一条消息在指定的渠道全部失败时，会改发到其余已启用且最低级别允许它的渠道各一次，并写入审计日志。
+- 不跟随重定向，渠道地址必须是最终地址。服务返回错误时，**测试发送**显示的错误只包含状态和服务返回的简短消息，并去掉了渠道的密钥，从不包含原始响应内容。
 
 ### 密钥
 
-渠道配置用服务端的主密钥加密后才入库。保存之后，面板和 API 都不会再显示密钥：密钥类字段（`secret`、`password`、`key`、`bot_token`、`token`）显示为 `********`；Webhook 地址中的凭据、查询串和最后一段路径也同样被遮盖。ntfy 的 `topic` 不遮盖。保存表单时保留掩码不动，表示不修改已保存的值。如果修改了渠道的发送目的地（地址、主机、端口或用户名），必须重新填写密钥。
+渠道配置用服务端的主密钥加密后才入库。保存之后，面板和 API 都不会再显示密钥：密钥类字段（`secret`、`password`、`key`、`bot_token`、`token`、`sendkey`）显示为 `********`；Webhook 和服务器地址中的凭据、查询串和最后一段路径也同样被遮盖。Discord 和 Slack 地址的最后一段就是令牌，所以保存后的 Discord Webhook 显示为 `https://discord.com/api/webhooks/42/********`。ntfy 和 PushPlus 的 `topic` 不遮盖。保存表单时保留掩码不动，表示不修改已保存的值。如果修改了渠道的发送目的地（地址、主机、端口或用户名），必须重新填写密钥。

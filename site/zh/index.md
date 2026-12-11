@@ -31,8 +31,8 @@ ovp:
         details: HTTP、TCP 和进程检查由采集端在服务所在的机器上执行。每个采集端用本地白名单决定允许探测哪些目标。
       - title: 不反复抖动的告警
         details: 离线、指标阈值、探测失败三类规则，带持续时间和独立的恢复阈值，三个级别，支持重复提醒和静默。
-      - title: 八种通知渠道
-        details: 飞书、企业微信、钉钉、Bark、通用 Webhook、邮件（SMTP）、Telegram、ntfy。渠道密钥加密后才入库。
+      - title: 十三种通知渠道
+        details: 飞书、企业微信、钉钉、Bark、通用 Webhook、邮件（SMTP）、Telegram、ntfy、Discord、Slack、Gotify、Server酱、PushPlus（推送加）。渠道密钥加密后才入库。
       - title: 每台机器一条命令
         details: 安装命令由面板生成。一个注册令牌可以登记多台机器，登记后每台机器获得各自的设备令牌。
       - title: 查看时实时更新

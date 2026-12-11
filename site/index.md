@@ -32,8 +32,8 @@ ovp:
         details: HTTP, TCP and process checks run by the agent, next to the services they watch. A local allowlist on each agent decides which targets it may probe.
       - title: Alerts that do not flap
         details: Offline, metric threshold and probe failure rules with a hold duration and a separate recovery threshold, three severities, repeat reminders and silences.
-      - title: Eight notification channels
-        details: Feishu, WeCom, DingTalk, Bark, generic webhook, email (SMTP), Telegram and ntfy. Channel secrets are encrypted before they are stored.
+      - title: Thirteen notification channels
+        details: Feishu, WeCom, DingTalk, Bark, generic webhook, email (SMTP), Telegram, ntfy, Discord, Slack, Gotify, Server酱 (ServerChan) and PushPlus. Channel secrets are encrypted before they are stored.
       - title: One command per machine
         details: The panel generates the install command. One enrollment token can register many machines, and each machine then receives its own device token.
       - title: Live when you look

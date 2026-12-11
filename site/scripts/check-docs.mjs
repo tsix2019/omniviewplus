@@ -81,8 +81,11 @@ const INSTALL_SCRIPT_FLAGS = [
   '--uninstall', '--insecure-download', '--dry-run', '--probe-write',
 ]
 
-// Phase 1 spec, section 9.3.
-const CHANNEL_TYPES = ['feishu', 'wecom', 'dingtalk', 'bark', 'webhook', 'email', 'telegram', 'ntfy']
+// Phase 1 spec, section 9.3, and the v0.3 types (phase 2 spec, section 7.5).
+const CHANNEL_TYPES = [
+  'feishu', 'wecom', 'dingtalk', 'bark', 'webhook', 'email', 'telegram', 'ntfy',
+  'discord', 'slack', 'gotify', 'serverchan', 'pushplus',
+]
 
 const problems = []
 

@@ -22,6 +22,8 @@ A rule has these fields:
 | Severity | `info`, `warning` or `critical` |
 | Repeat | Seconds between reminders while the alert stays active. `0` sends one notification only. The default rules use 1800 |
 | Channels | Which channels receive this rule's notifications. Empty means all enabled channels |
+| Escalate after | `escalate_after_sec`: seconds an alert may stay firing without acknowledgement before it is escalated, 0 to 604800 (7 days). `0`, the default, never escalates. See [Escalation](#escalation) |
+| Escalation channels | `escalate_channel_ids`: the channels that receive the escalation, at most 20. Empty means all enabled channels |
 | Enabled | Disabled rules are not evaluated |
 
 ### Which rule applies
@@ -42,14 +44,26 @@ A fresh installation starts with these global rules. You can edit, disable or de
 | Disk almost full | `disk.usage` > 90 on any mount point, recovers below 88 | 60 seconds | warning |
 | Probe failed | 3 consecutive failures | none | the probe's own severity |
 
-All of them repeat every 1800 seconds.
+Version 0.3 adds seven more global rules, on new installations and once when an existing hub is upgraded. A metric that already has a global rule of yours is skipped, and a rule you edit or delete stays that way: the hub never adds them again.
+
+| Rule | Condition | Duration | Severity |
+|---|---|---|---|
+| Traffic quota above 80% | `traffic.quota_pct` > 80 | none | warning |
+| Traffic quota above 95% | `traffic.quota_pct` > 95 | none | critical |
+| Service expires within 7 days | `traffic.days_left` < 7 | none | warning |
+| Disk SMART health failed | `smart.health` < 1 on any disk | none | critical |
+| Storage pool degraded | `pool.health` > 0 on any pool | none | critical |
+| Failed system services | `svc.failed` > 0 | 300 seconds | warning |
+| Temperature high | `temp.celsius` > 85 on any sensor, recovers below 80 | 300 seconds | warning |
+
+All of them repeat every 1800 seconds. The two quota rules are at the same level, so at 96% both are firing. `traffic.days_left` turns negative once the service has expired, so the expiry reminder keeps repeating every 30 minutes until you change the plan's expiry date or the rule. The `traffic.*` metrics exist only for devices with a [traffic plan](#traffic-ledger), and the other four only where the agent collects them, so the new rules stay quiet on the other devices.
 
 ## How an alert moves through its states
 
 Every combination of rule, device and label has its own state: **ok → pending → firing → ok**.
 
 - **Metric rules** read the latest value of the metric. Crossing the threshold puts the alert in *pending*; when the condition has held for the rule's duration it becomes *firing*. A rule with no duration fires at once. If the condition stops before the duration is over, the alert goes back to ok. A firing alert resolves once the value has crossed the recovery threshold. Keeping the two thresholds apart stops an alert from firing and resolving over and over when a value hovers around the limit.
-- If the latest value is older than three report intervals, the metric counts as having **no data**: the alert neither fires nor resolves.
+- If the latest value is older than three times the metric's update interval, the metric counts as having **no data**: the alert neither fires nor resolves. The update interval is the report interval, or longer for metrics the agent collects less often: 30 minutes for `smart.*`, 5 minutes for `pool.*` and `svc.*`, 6 hours for `pkg.*` and 1 minute for `traffic.*`. With the default 30-second report interval, `cpu.usage` has no data after 90 seconds and `smart.health` after 90 minutes.
 - **Offline rules** fire when a device has not reported for longer than the threshold (90 seconds by default). The hub never uses less than three report intervals, so with a 60-second `report_interval` a device counts as offline after 180 seconds at the earliest. A device that has never connected does not trigger it. For the first 120 seconds after the hub starts, no device is declared offline, so agents have time to reconnect.
 - **Probe rules** fire after the configured number of consecutive failures (3 by default) and resolve on the first success. Disabled probes are not evaluated.
 - Deleting a device, a probe or a rule resolves its active alerts without sending a notification.
@@ -70,6 +84,19 @@ A silence can also repeat: `recur` `daily`, or `weekly` with `weekdays` (a bit m
 - On the day clocks change for daylight saving time a window can be an hour shorter or longer. The part of a window that falls into the skipped hour does not happen, so a window that lies entirely inside that hour does not open that day. When the clock goes back, the repeated hour counts twice.
 
 The panel creates one-shot silences only for now; recurring windows are created through the REST API (`POST /api/v1/silences`, operator role).
+
+### Escalation
+
+A rule with `escalate_after_sec` above 0 escalates its alerts: when an alert has been firing for that many seconds and nobody has acknowledged it, the hub sends one extra message, with the event `escalated`, to the rule's escalation channels (`escalate_channel_ids`; empty means all enabled channels, and each channel's minimum severity still applies).
+
+- Only alerts that are still firing, not acknowledged and not silenced are escalated. An alert inside a silence is escalated when the silence ends, if it is still firing and unacknowledged by then.
+- Each alert is escalated at most once, also across restarts of the hub. If it resolves and fires again, the new alert can be escalated again.
+- Alerts of a rule that has been disabled or deleted are not escalated. Probe alerts follow the probe rule the engine fired them with.
+- Deleting a channel removes it from every escalation list. If it was the only escalation channel of a rule, the list becomes empty, which means **all** enabled channels: check such rules after deleting a channel.
+- When `OVP_PUBLIC_URL` is set, the message links to the **Alerts** page (`/alerts`), or to the probes page for probes the hub runs itself.
+- If a rule's stored channel list cannot be read (a damaged database), the rule does not escalate at all and the hub logs an error, rather than send to every channel.
+
+The panel's rule dialog does not show the escalation fields yet; set them through the REST API (`POST /api/v1/rules`, `PUT /api/v1/rules/{id}`, operator role). A `PUT` that leaves out `escalate_after_sec` or `escalate_channel_ids`, or sends them as `null`, keeps the stored values, so editing a rule in the panel never clears its escalation. A `POST` without them creates a rule that does not escalate. In the API, an alert that was escalated carries the time in `escalated_at`.
 
 Operators and administrators can acknowledge alerts and manage rules, probes, channels and silences. Viewers can see alerts, rules, silences and probes, but not the channels.
 
@@ -152,6 +179,74 @@ curl -fsS "https://mon.example.com/api/v1/push/ovp_hb_xxxxxxxxxxxxxxxxxxxxxxxxxx
 
 Probes run by the hub belong to no device or group, so only `global` probe rules apply to them, and only `global` and `probe` silences cover them. Their alerts carry `device_id` 0 and name the device `hub`. They send no live updates to the panel; reload `GET /api/v1/probes` to see new results.
 
+## Traffic ledger
+
+For servers with a traffic allowance, such as a VPS plan, the hub can count a device's traffic per billing cycle. Give the device a plan: the hub then adds up the byte counters the agent reports (`net.rx_total` and `net.tx_total`) for the plan's interface, and writes `traffic.*` metrics that can be charted and alerted on like any other metric.
+
+The panel has no traffic page yet. Use the REST API; reading needs the viewer role, changes need the operator role and are written to the audit log:
+
+| Request | What it does |
+|---|---|
+| `GET /api/v1/devices/{id}/traffic` | The plan and the usage of the current cycle. Without a plan the answer is `{"configured": false}` |
+| `PUT /api/v1/devices/{id}/traffic` | Creates or replaces the plan |
+| `DELETE /api/v1/devices/{id}/traffic` | Deletes the plan and every recorded cycle |
+| `POST /api/v1/devices/{id}/traffic/calibrate` | Sets the usage of the current cycle to the figure your provider shows |
+| `POST /api/v1/devices/{id}/traffic/reset` | Starts a new cycle now (`manual` and `days` plans) |
+| `GET /api/v1/devices/{id}/traffic/history` | The billing cycles, newest first |
+
+### The plan
+
+| Field | Meaning |
+|---|---|
+| `iface` | The interface to count, for example `eth0`. It must be written exactly as the agent names it, which is the label of the device's `net.rx_total` series; a name that matches no interface counts nothing. Empty, the default, counts the total of all interfaces except virtual ones (loopback, Docker and other container interfaces and the like) |
+| `cycle_kind` | `monthly`, `days` or `manual` |
+| `cycle_day` | `monthly`: the day of the month a cycle starts on, 1 to 31 (default 1) |
+| `cycle_days` | `days`: the length of a cycle, 1 to 366 days (default 30) |
+| `anchor_at` | Unix milliseconds, not in the future. For `days` the start of the first cycle, for `manual` the start of the current one. Left out, a plan that keeps its `cycle_kind` keeps its anchor; otherwise the anchor is the current time |
+| `tz` | The IANA time zone of `monthly` cycle boundaries, such as `Asia/Shanghai` (default `UTC`; `Local` is not accepted) |
+| `quota_bytes` | The allowance in bytes, at most 2^53; `0` (default) means no quota |
+| `direction` | Which traffic counts: `both` (received plus sent, the default), `rx` (received), `tx` (sent) or `max` (the larger of the two) |
+| `expires_at` | Optional: Unix milliseconds when the service expires |
+| `price` | Optional note, such as `$5/mo`, at most 64 bytes |
+
+A `PUT` replaces the whole plan: fields you leave out take their defaults. After a change of `iface` the next report only sets the starting point and is not counted.
+
+### Billing cycles
+
+- `monthly`: a cycle starts at 00:00 in `tz` on `cycle_day`. In shorter months it starts on the last day instead, so `cycle_day` 31 starts on 30 April and on 28 or 29 February. Where a daylight-saving change skips midnight on that day, the cycle starts an hour early, at 23:00 the evening before; it still counts as that month's cycle. The cycle ends where the next one starts.
+- `days`: cycles of exactly `cycle_days` × 24 hours from `anchor_at`, unaffected by `tz` and daylight saving.
+- `manual`: one cycle from `anchor_at` until you reset it.
+- **Reset** works for `manual` and `days` plans: the anchor becomes the current time and a new cycle starts at zero. A `monthly` plan answers `409` `conflict`, as its cycles follow the calendar; use calibration to correct its usage.
+
+### How traffic is counted
+
+- The first report after a plan is created only sets the starting point: the hub cannot know how much of the counter belongs to the current cycle.
+- Every later report adds the growth of the counters. When a counter goes down, the agent has restarted (its counters start at zero), and the new value is counted. So a restarted agent neither resets the usage nor adds its whole history again. Traffic in the last seconds before an agent stops is not counted.
+- A report that arrives after a cycle boundary counts in the new cycle, even when it was buffered and is stamped a little earlier: usage never moves back into a closed cycle.
+- A report that has arrived but is not yet written when you reset, calibrate or change the plan is counted under the old state: in the cycle that ends, or as part of the figure you calibrate to.
+- Reports stamped before the plan's anchor are not counted; they only move the starting point. If the hub's clock is stepped back by some amount Δ (by NTP, for example) after a plan was created or reset, up to Δ worth of traffic is not counted.
+- Within a cycle each direction stops growing at 2^60 bytes.
+
+### Calibration
+
+Send `{"used_bytes": n}` with the usage your provider shows for the current cycle, counted the way the plan's `direction` counts it (at most 2^53). The hub stores the difference to its own measurement as an adjustment, so the usage of the current cycle becomes exactly `n`; traffic measured afterwards is added on top. With `both` the adjustment is split between received and sent traffic in proportion to what was measured, with `max` both directions are scaled by the same factor, and with `rx` or `tx` only that direction changes. The adjustments appear as `adj_rx_bytes` and `adj_tx_bytes` and may be negative.
+
+### History
+
+`GET /api/v1/devices/{id}/traffic/history` lists the cycles newest first. The first item of the first page is always the current cycle, with zero usage if nothing has been counted in it yet. `limit` is 1 to 200 (default 50); a larger value is refused with `400` `bad_request`. Pass `next_cursor` as `cursor` to get the next page; it is `null` on the last page.
+
+### Traffic metrics
+
+For every device whose plan has a quota or an expiry date, the hub writes these metrics every minute, or every report interval when that is shorter:
+
+| Metric | Value | Written when |
+|---|---|---|
+| `traffic.used` | Bytes used in the current cycle | the plan has a quota or an expiry date |
+| `traffic.quota_pct` | `used_bytes` / `quota_bytes` × 100; above 100 when the quota is exceeded | the plan has a quota |
+| `traffic.days_left` | Days until `expires_at`, with fractions; negative once expired | the plan has an expiry date |
+
+The default rules above alert on them. They are stored like every other metric and expire with the normal retention; deleting a plan does not delete them.
+
 ## Notification channels
 
 Every channel has a name, a type, an enabled switch and a **minimum severity**. Messages below the minimum severity are not sent to that channel, which is how you route only critical alerts to a noisy channel.
@@ -170,6 +265,19 @@ Use **Send test** after creating a channel to send a test message. A test also w
 | `email` | SMTP | `host`; `port`; `username`; `password`; `from`; `to` (a list of addresses); `tls` (`starttls`, the default, `tls` or `none`) |
 | `telegram` | Telegram bot | `bot_token`; `chat_id`; `api_base` (default `https://api.telegram.org`) |
 | `ntfy` | ntfy | `server` (default `https://ntfy.sh`); `topic`; `token` (optional) |
+| `discord` | Discord webhook | `webhook` |
+| `slack` | Slack incoming webhook | `webhook` |
+| `gotify` | Gotify | `server`; `token` (application token); `priority` (optional, 0 to 10) |
+| `serverchan` | Server酱 (ServerChan) | `sendkey` |
+| `pushplus` | PushPlus | `token`; `topic` (optional) |
+
+Notes on the newer types:
+
+- `discord`: the webhook address from the channel's **Integrations → Webhooks**, `https://discord.com/api/webhooks/<id>/<token>`. Use it as it is: an address that ends in `/`, or Discord's Slack- and GitHub-compatible forms ending in `/slack` or `/github` (also when written with percent escapes such as `/sl%61ck`), is refused, because the token must be the last part of the address to be masked. Messages are embeds whose colour follows the severity (red critical, amber warning, blue info, green resolved), and they never mention anyone.
+- `slack`: the incoming-webhook address, `https://hooks.slack.com/services/<T…>/<B…>/<secret>`; it may not end in `/` either. The title is bold and the panel link is clickable.
+- `gotify`: `server` is your Gotify server, which may include a path prefix; messages go to `<server>/message`, with the application token in the `X-Gotify-Key` header. Without `priority` it follows the severity: 8 for critical, 5 for warning, 2 otherwise and for resolved messages.
+- `serverchan`: the SendKey decides the service. A Server酱 Turbo key (`SCT…`) sends to `sctapi.ftqq.com`; a Server酱³ key (`sctp<uid>t…`) sends to `<uid>.push.ft07.com`. Keys may only contain letters, digits, `-` and `_`. The title is cut to 32 characters and repeated in full in the message body.
+- `pushplus`: `token` is your PushPlus token. `topic` (optional, at most 64 characters) is a group code: without it the message goes to the token's owner only. Messages are sent as plain text.
 
 ### Webhook request body
 
@@ -179,7 +287,7 @@ A `webhook` channel sends a `POST` request with `Content-Type: application/json;
 {"event":"fired","severity":"critical","title":"Device offline: web-1","body":"No report for 95s (threshold 90s)","device":"web-1","url":"https://mon.example.com/devices/12","at":1800000000000}
 ```
 
-`event` is `fired`, `resolved`, `repeat`, `test` or `security` (later versions may add values; ignore the ones you do not know). `severity` is `info`, `warning` or `critical`. `device` and `url` can be empty. `at` is the time in Unix milliseconds.
+`event` is `fired`, `resolved`, `repeat`, `escalated`, `test` or `security` (later versions may add values; ignore the ones you do not know). `severity` is `info`, `warning` or `critical`. `device` and `url` can be empty. `at` is the time in Unix milliseconds.
 
 ### Verifying webhook requests
 
@@ -198,10 +306,11 @@ The value is the HMAC-SHA256 of the raw request body, keyed with the secret. Com
 | Fired | An alert starts firing |
 | Resolved | A firing alert recovers |
 | Repeat | A reminder for an alert that is still firing and not acknowledged |
+| Escalated | An alert has been firing unacknowledged for longer than its rule's `escalate_after_sec` (see [Escalation](#escalation)); sent once, to the rule's escalation channels |
 | Test | You clicked **Send test** |
 | Security | A login was locked after repeated failures, or an administrator's password was reset. Sent to all enabled channels, whatever their minimum severity |
 
-Messages contain a link to the device page when `OVP_PUBLIC_URL` is set.
+Messages contain a link to the device page when `OVP_PUBLIC_URL` is set; escalation messages link to the **Alerts** page instead.
 
 ### Delivery
 
@@ -209,7 +318,8 @@ Messages contain a link to the device page when `OVP_PUBLIC_URL` is set.
 - A send times out after 10 seconds and is retried 3 times, after 2, 8 and 30 seconds.
 - A channel sends at most 20 messages per minute. Anything beyond that is merged into one summary message at the start of the next minute. Security events are summarised in a message of their own, so they do not get lost in "more alerts".
 - If a message fails on all of the channels it was meant for, it is sent once to each of the other enabled channels whose minimum severity it meets, and the failure is written to the audit log.
+- Redirects are never followed, so a channel address must be the final one. When a service reports an error, the error shown under **Send test** carries only its status and a short message the service returned, with the channel's secrets removed, never the raw response.
 
 ### Secrets
 
-Channel settings are encrypted with the hub's master key before they are stored. The panel and the API never show secrets again after saving: secret fields (`secret`, `password`, `key`, `bot_token`, `token`) are displayed as `********`, and in webhook addresses the credentials, the query string and the last path segment are masked the same way. The ntfy `topic` is not masked. Saving a form with the mask left in place keeps the stored value. If you change where a channel sends to (the address, host, port or user name), you have to enter its secret again.
+Channel settings are encrypted with the hub's master key before they are stored. The panel and the API never show secrets again after saving: secret fields (`secret`, `password`, `key`, `bot_token`, `token`, `sendkey`) are displayed as `********`, and in webhook and server addresses the credentials, the query string and the last path segment are masked the same way. For Discord and Slack the last path segment is the token, so `https://discord.com/api/webhooks/42/********` is how a saved Discord webhook looks. The ntfy `topic` and the PushPlus `topic` are not masked. Saving a form with the mask left in place keeps the stored value. If you change where a channel sends to (the address, host, port or user name), you have to enter its secret again.
