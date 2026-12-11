@@ -1,0 +1,158 @@
+package alert
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/tsix2019/omniviewplus/hub/notify"
+	"github.com/tsix2019/omniviewplus/hub/store"
+	"github.com/tsix2019/omniviewplus/hub/stream"
+)
+
+type phase int
+
+const (
+	phasePending phase = iota + 1
+	phaseFiring
+)
+
+// state is the in-memory state of one dedup key. A key without a state is ok.
+type state struct {
+	phase phase
+	since int64        // pending: when the condition first held, Unix ms
+	alert *store.Alert // firing: the unresolved row
+}
+
+// input is one observation of one key in one evaluation cycle.
+type input struct {
+	key       string
+	dev       *store.Device
+	rule      *store.AlertRule // supplies duration, repeat and channels
+	kind      string
+	severity  string
+	title     string
+	detail    string
+	value     *float64
+	breach    bool // the trigger condition holds
+	recovered bool // the recovery condition holds
+	silenced  bool
+}
+
+// step advances the state machine for one key. The caller holds e.mu.
+func (e *Engine) step(ctx context.Context, nowMS int64, in input) {
+	s := e.states[in.key]
+	switch {
+	case s == nil:
+		if !in.breach {
+			return
+		}
+		if in.rule.DurationSec <= 0 {
+			e.fire(ctx, nowMS, in)
+			return
+		}
+		e.states[in.key] = &state{phase: phasePending, since: nowMS}
+	case s.phase == phasePending:
+		if !in.breach {
+			delete(e.states, in.key)
+			return
+		}
+		if nowMS-s.since >= int64(in.rule.DurationSec)*1000 {
+			e.fire(ctx, nowMS, in)
+		}
+	case s.phase == phaseFiring:
+		if in.recovered {
+			e.resolve(ctx, nowMS, in.key, s, in.rule.ChannelIDs, !in.silenced)
+			return
+		}
+		e.renotify(ctx, nowMS, s, in)
+	}
+}
+
+// fire writes the alert row first; only then does it change memory and notify.
+func (e *Engine) fire(ctx context.Context, nowMS int64, in input) {
+	a := &store.Alert{
+		DeviceID: in.dev.ID, DeviceName: in.dev.Name, Key: in.key, Kind: in.kind, Severity: in.severity,
+		Title: in.title, Detail: in.detail, Value: in.value, FiredAt: nowMS,
+	}
+	if in.kind != "probe" {
+		ruleID := in.rule.ID
+		a.RuleID = &ruleID
+	}
+	if !in.silenced {
+		a.LastNotifiedAt = nowMS
+	}
+	id, err := e.insertAlert(ctx, a)
+	if err != nil {
+		slog.Error("alert: insert failed, will retry next cycle", "key", in.key, "err", err)
+		return
+	}
+	a.ID = id
+	e.states[in.key] = &state{phase: phaseFiring, alert: a}
+	e.bus.Publish(stream.TopicAlerts, "alert.fired", toAlertJSON(a))
+	if !in.silenced {
+		e.n.Send(in.rule.ChannelIDs, e.message(notify.EventFired, a, nowMS))
+	}
+}
+
+// resolve marks the row resolved first; only then does it drop the state and
+// notify. A "resolved" notification goes out only for alerts the user was told about.
+func (e *Engine) resolve(ctx context.Context, nowMS int64, key string, s *state, channelIDs []int64, notifyUser bool) {
+	a := s.alert
+	if err := e.resolveAlert(ctx, a.ID, nowMS); err != nil {
+		slog.Error("alert: resolve failed, will retry next cycle", "key", key, "err", err)
+		return
+	}
+	delete(e.states, key)
+	a.ResolvedAt = &nowMS
+	e.bus.Publish(stream.TopicAlerts, "alert.resolved", toAlertJSON(a))
+	if notifyUser && a.LastNotifiedAt > 0 {
+		e.n.Send(channelIDs, e.message(notify.EventResolved, a, nowMS))
+	}
+}
+
+// renotify handles a firing alert that is still firing: the catch-up after a
+// silence and the periodic repeat.
+func (e *Engine) renotify(ctx context.Context, nowMS int64, s *state, in input) {
+	if in.silenced {
+		return
+	}
+	a := s.alert
+	var event string
+	switch {
+	case a.LastNotifiedAt == 0:
+		event = notify.EventFired // fired inside a silence: tell the user once now
+	case a.AckedAt != nil:
+		return // acknowledged alerts are not repeated
+	case in.rule.RepeatSec > 0 && nowMS-a.LastNotifiedAt >= int64(in.rule.RepeatSec)*1000:
+		event = notify.EventRepeat
+	default:
+		return
+	}
+	if err := e.st.SetAlertNotified(ctx, a.ID, nowMS); err != nil {
+		slog.Error("alert: update last_notified_at failed, will retry next cycle", "key", in.key, "err", err)
+		return
+	}
+	a.LastNotifiedAt = nowMS
+	e.n.Send(in.rule.ChannelIDs, e.message(event, a, nowMS))
+}
+
+// message builds the notification for an alert. At is always "now", because
+// channel signatures are computed from it; the firing time goes into the body.
+func (e *Engine) message(event string, a *store.Alert, nowMS int64) notify.Message {
+	m := notify.Message{Event: event, Severity: a.Severity, Title: a.Title, Body: a.Detail, Device: a.DeviceName, At: time.UnixMilli(nowMS)}
+	switch event {
+	case notify.EventResolved:
+		lasted := (time.Duration(nowMS-a.FiredAt) * time.Millisecond).Round(time.Second)
+		m.Body = fmt.Sprintf("Recovered after %s. %s", lasted, a.Detail)
+	case notify.EventRepeat:
+		m.Body = a.Detail + "\nFiring since " + time.UnixMilli(a.FiredAt).UTC().Format("2006-01-02 15:04:05") + " UTC"
+	}
+	if e.publicURL != "" {
+		m.URL = strings.TrimRight(e.publicURL, "/") + "/devices/" + strconv.FormatInt(a.DeviceID, 10)
+	}
+	return m
+}
