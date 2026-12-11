@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"unicode"
 
 	"github.com/tsix2019/omniviewplus/hub/auth"
 	"github.com/tsix2019/omniviewplus/hub/display"
@@ -437,7 +438,10 @@ func buildProbe(in *probeInput, deviceID int64, kind string, old *store.Probe) (
 	case "http":
 		p.Params = store.ProbeParams{JSONPath: display.StripBidi(prm.JSONPath), JSONExpect: display.StripBidi(prm.JSONExpect)}
 	case "multistep":
-		steps := cleanSteps(prm.Steps)
+		steps, err := cleanSteps(prm.Steps)
+		if err != nil {
+			return p, err
+		}
 		if err := unmaskSteps(steps, old); err != nil {
 			return p, err
 		}
@@ -509,43 +513,47 @@ func buildProbe(in *probeInput, deviceID int64, kind string, old *store.Probe) (
 }
 
 // cleanSteps returns a copy of steps with the bidi controls removed from
-// every text field but the body, which is sent as given (decision D2).
-// Control characters are left for validate.ProbeSpec to refuse or remove.
-func cleanSteps(steps []store.ProbeStep) []store.ProbeStep {
+// the method, URL, expectations and extract paths (decision D2). Header
+// names containing bidi or control characters are refused rather than
+// cleaned, so two names can never collide. Header values and the body are
+// secrets sent as given. Control characters elsewhere are left for
+// validate.ProbeSpec to refuse or remove.
+func cleanSteps(steps []store.ProbeStep) ([]store.ProbeStep, error) {
 	if len(steps) == 0 {
-		return nil
+		return nil, nil
 	}
 	out := make([]store.ProbeStep, len(steps))
 	for i, st := range steps {
+		for k := range st.Headers {
+			if display.StripBidi(k) != k || strings.ContainsFunc(k, unicode.IsControl) {
+				return nil, probeBadRequest("step %d: header name %q contains control or bidi characters", i+1, k)
+			}
+		}
 		st.Method = display.StripBidi(st.Method)
 		st.URL = display.StripBidi(st.URL)
 		st.Expect = display.StripBidi(st.Expect)
 		st.JSONPath = display.StripBidi(st.JSONPath)
 		st.JSONExpect = display.StripBidi(st.JSONExpect)
-		st.Headers = stripBidiMap(st.Headers)
-		st.Extract = stripBidiMap(st.Extract)
+		st.Headers = maps.Clone(st.Headers)
+		if st.Extract != nil {
+			// Names are checked against a strict pattern by validate.ProbeSpec.
+			ex := make(map[string]string, len(st.Extract))
+			for name, path := range st.Extract {
+				ex[name] = display.StripBidi(path)
+			}
+			st.Extract = ex
+		}
 		out[i] = st
 	}
-	return out
-}
-
-func stripBidiMap(m map[string]string) map[string]string {
-	if m == nil {
-		return nil
-	}
-	out := make(map[string]string, len(m))
-	for k, v := range m {
-		out[display.StripBidi(k)] = display.StripBidi(v)
-	}
-	return out
+	return out, nil
 }
 
 // unmaskSteps replaces header values and bodies sent back as
 // probeSecretMask with the values stored for the same step of old. A
-// restored value is only accepted while the step still sends to the same
-// scheme, host and port, so a hidden secret can never be redirected to a new
-// destination. A partly masked value, or a mask with nothing stored, is
-// refused.
+// restored value is only accepted while the step's method and full URL are
+// unchanged (as notify.MergeMasked requires every destination field to be
+// equal), so a hidden secret can never be sent anywhere new. A partly masked
+// value, or a mask with nothing stored, is refused.
 func unmaskSteps(steps []store.ProbeStep, old *store.Probe) error {
 	var stored []store.ProbeStep
 	if old != nil {
@@ -567,8 +575,8 @@ func unmaskSteps(steps []store.ProbeStep, old *store.Probe) error {
 			if prev == nil || have == "" {
 				return "", probeBadRequest("step %d: %s was sent masked but nothing is stored; enter the real value", i+1, what)
 			}
-			if !sameOrigin(st.URL, prev.URL) {
-				return "", probeBadRequest("step %d: the url now points elsewhere; enter the real value of %s", i+1, what)
+			if !sameRequest(st, prev) {
+				return "", probeBadRequest("step %d: the method or url changed; enter the real value of %s", i+1, what)
 			}
 			return have, nil
 		}
@@ -613,14 +621,46 @@ func headerValue(h map[string]string, name string) string {
 	return ""
 }
 
-// sameOrigin reports whether two step URLs have the same scheme, host and port.
-func sameOrigin(a, b string) bool {
-	ua, err1 := url.Parse(a)
-	ub, err2 := url.Parse(b)
-	if err1 != nil || err2 != nil || ua.Host == "" {
+// sameRequest reports whether two steps send the same method to the same
+// URL. The scheme and host compare in ASCII lower case (strings.EqualFold
+// would match the Kelvin sign with "k"); path, query and fragment compare
+// exactly. An empty method is GET, as validate.ProbeSpec defaults it.
+func sameRequest(a, b *store.ProbeStep) bool {
+	method := func(m string) string {
+		if m == "" {
+			return "GET"
+		}
+		return asciiUpper(m)
+	}
+	if method(a.Method) != method(b.Method) {
 		return false
 	}
-	return strings.EqualFold(ua.Scheme, ub.Scheme) && strings.EqualFold(ua.Host, ub.Host)
+	ua, err1 := url.Parse(a.URL)
+	ub, err2 := url.Parse(b.URL)
+	if err1 != nil || err2 != nil || ua.Host == "" || ua.User != nil || ub.User != nil {
+		return false
+	}
+	return asciiLower(ua.Scheme) == asciiLower(ub.Scheme) && asciiLower(ua.Host) == asciiLower(ub.Host) &&
+		ua.EscapedPath() == ub.EscapedPath() && ua.RawQuery == ub.RawQuery && ua.ForceQuery == ub.ForceQuery &&
+		ua.EscapedFragment() == ub.EscapedFragment()
+}
+
+func asciiLower(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= 'A' && r <= 'Z' {
+			return r + ('a' - 'A')
+		}
+		return r
+	}, s)
+}
+
+func asciiUpper(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' {
+			return r - ('a' - 'A')
+		}
+		return r
+	}, s)
 }
 
 // applySpec copies the fields that validate.ProbeSpec normalised back into p.

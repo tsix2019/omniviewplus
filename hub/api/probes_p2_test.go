@@ -391,7 +391,7 @@ func TestProbeRoles(t *testing.T) {
 // multistepBody is a two-step probe whose second step carries secrets.
 func multistepBody(name string) map[string]any {
 	return map[string]any{"name": name, "kind": "multistep", "params": map[string]any{"steps": []map[string]any{
-		{"url": "http://127.0.0.1:8080/health"},
+		{"url": "http://k.lan:8080/health", "headers": map[string]string{"X-Api-Key": "k3y"}},
 		{"method": "POST", "url": "http://127.0.0.1:8080/login", "body": `{"password":"hunter2"}`,
 			"headers": map[string]string{"Authorization": "Bearer s3cret", "Accept": "application/json", "X-Empty": ""}},
 	}}}
@@ -474,39 +474,78 @@ func TestMultistepMaskedValuesAreKeptOnUpdate(t *testing.T) {
 	steps := masked["params"].(map[string]any)["steps"].([]map[string]any)
 	steps[1]["headers"] = map[string]string{"authorization": "********", "Accept": "text/plain"}
 	steps[1]["body"] = "********"
-	steps[1]["url"] = "http://127.0.0.1:8080/login?v=2" // same scheme, host and port
+	steps[1]["method"] = "post"                     // normalised, so the same method
+	steps[1]["url"] = "HTTP://127.0.0.1:8080/login" // scheme case does not matter
+	steps[0]["headers"] = map[string]string{"X-Api-Key": "********"}
+	steps[0]["url"] = "http://K.LAN:8080/health" // nor does host case
 	got := stepsOf(t, e.Do(auth.RoleOperator, "PUT", path, masked), 200)
-	if got[1].Headers["authorization"] != "Bearer s3cret" || got[1].Headers["Accept"] != "text/plain" || got[1].Body != `{"password":"hunter2"}` {
-		t.Fatalf("after the update: %+v, want the stored secrets kept", got[1])
+	if got[1].Headers["authorization"] != "Bearer s3cret" || got[1].Headers["Accept"] != "text/plain" || got[1].Body != `{"password":"hunter2"}` ||
+		got[0].Headers["X-Api-Key"] != "k3y" {
+		t.Fatalf("after the update: %+v, want the stored secrets kept", got)
 	}
 
-	bad := map[string]func(st []map[string]any){
-		"masked header with a new host": func(st []map[string]any) {
+	bad := map[string]func(st []map[string]any) []map[string]any{
+		"masked body with a new query": func(st []map[string]any) []map[string]any {
+			st[1]["url"] = "http://127.0.0.1:8080/login?v=2"
+			st[1]["body"] = "********"
+			return st
+		},
+		"masked body with a new path": func(st []map[string]any) []map[string]any {
+			st[1]["url"] = "http://127.0.0.1:8080/signin"
+			st[1]["body"] = "********"
+			return st
+		},
+		"masked body with a new method": func(st []map[string]any) []map[string]any {
+			st[1]["method"] = "PUT"
+			st[1]["body"] = "********"
+			return st
+		},
+		"masked header with GET turned into POST": func(st []map[string]any) []map[string]any {
+			st[0]["method"] = "POST"
+			st[0]["headers"] = map[string]string{"X-Api-Key": "********"}
+			return st
+		},
+		"masked header with a Kelvin-sign host": func(st []map[string]any) []map[string]any {
+			st[0]["url"] = "http://\u212A.lan:8080/health"
+			st[0]["headers"] = map[string]string{"X-Api-Key": "********"}
+			return st
+		},
+		"masked header on a newly added step": func(st []map[string]any) []map[string]any {
+			return append(st, map[string]any{"url": "http://k.lan:8080/health", "headers": map[string]string{"X-Api-Key": "********"}})
+		},
+		"masked header with a new host": func(st []map[string]any) []map[string]any {
 			st[1]["url"] = "http://192.168.1.9:8080/login"
 			st[1]["body"] = "plain"
 			st[1]["headers"] = map[string]string{"Authorization": "********"}
+			return st
 		},
-		"masked body with a new port": func(st []map[string]any) {
+		"masked body with a new port": func(st []map[string]any) []map[string]any {
 			st[1]["url"] = "http://127.0.0.1:9090/login"
 			st[1]["body"] = "********"
+			return st
 		},
-		"masked body with a new scheme": func(st []map[string]any) {
+		"masked body with a new scheme": func(st []map[string]any) []map[string]any {
 			st[1]["url"] = "https://127.0.0.1:8080/login"
 			st[1]["body"] = "********"
+			return st
 		},
-		"partly masked header": func(st []map[string]any) {
+		"partly masked header": func(st []map[string]any) []map[string]any {
 			st[1]["headers"] = map[string]string{"Authorization": "Bearer ********"}
+			return st
 		},
-		"masked header that is not stored": func(st []map[string]any) {
+		"masked header that is not stored": func(st []map[string]any) []map[string]any {
 			st[1]["headers"] = map[string]string{"X-Other": "********"}
+			return st
 		},
-		"masked body of a step that has none": func(st []map[string]any) {
+		"masked body of a step that has none": func(st []map[string]any) []map[string]any {
 			st[0]["body"] = "********"
+			return st
 		},
 	}
 	for name, edit := range bad {
 		body := multistepBody("login")
-		edit(body["params"].(map[string]any)["steps"].([]map[string]any))
+		prm := body["params"].(map[string]any)
+		prm["steps"] = edit(prm["steps"].([]map[string]any))
 		if rec := e.Do(auth.RoleOperator, "PUT", path, body); rec.Status != 400 || rec.ErrorCode() != "bad_request" {
 			t.Errorf("%s: status %d, body %s; want 400 bad_request", name, rec.Status, string(rec.Body))
 		}
@@ -690,5 +729,28 @@ func TestProbeNumbersDoNotWrap(t *testing.T) {
 	all := decode[probeList](t, e.Do(auth.RoleViewer, "GET", "/api/v1/probes?runner=all", nil), 200)
 	if len(all.Items) != 1 || all.Items[0].IntervalSec != 60 {
 		t.Errorf("probes after the refused requests: %+v", all.Items)
+	}
+}
+
+// Header names with bidi or control characters are refused, not cleaned, so
+// two names cannot collide; header values are secrets and kept as given.
+func TestMultistepHeaderNames(t *testing.T) {
+	e := newProbeEnv(t)
+	step := func(h map[string]string) map[string]any {
+		return map[string]any{"name": "x", "kind": "multistep", "params": map[string]any{"steps": []map[string]any{{"url": "http://h/", "headers": h}}}}
+	}
+	for _, name := range []string{"X-\u202EKey", "X-Key\u2066", "X-\tKey", "X-Key\x00"} {
+		rec := e.Do(auth.RoleOperator, "POST", "/api/v1/probes", step(map[string]string{name: "v"}))
+		if rec.Status != 400 || rec.ErrorCode() != "bad_request" {
+			t.Errorf("header name %q: status %d, body %s; want 400", name, rec.Status, string(rec.Body))
+		}
+	}
+	// "X-Key" and "X-\u202EKey" would collide if names were cleaned.
+	if rec := e.Do(auth.RoleOperator, "POST", "/api/v1/probes", step(map[string]string{"X-Key": "a", "X-\u202EKey": "b"})); rec.Status != 400 {
+		t.Errorf("colliding header names: status %d, want 400", rec.Status)
+	}
+	got := stepsOf(t, e.Do(auth.RoleOperator, "POST", "/api/v1/probes", step(map[string]string{"X-Key": "va\u202Elue"})), 201)
+	if got[0].Headers["X-Key"] != "va\u202Elue" {
+		t.Errorf("header value = %q, want it kept as given", got[0].Headers["X-Key"])
 	}
 }
