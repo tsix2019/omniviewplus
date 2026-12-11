@@ -41,6 +41,9 @@ function save(key: string, value: string): void {
 export const useOverviewStore = defineStore('overview', () => {
   const data = ref<Overview | null>(null)
   const loading = ref(false)
+  // loadError is the failure of the latest load, so the page can say why it
+  // has nothing to show instead of showing zeros.
+  const loadError = ref<unknown>(null)
   const filter = reactive<OverviewFilter>({ query: '', group: '', status: 'all' })
   const sort = ref<DeviceSort>(readSort())
   const view = ref<'cards' | 'table'>(readView())
@@ -52,12 +55,21 @@ export const useOverviewStore = defineStore('overview', () => {
   watch(view, (v) => save(VIEW_KEY, v))
   watch(sort, (s) => save(SORT_KEY, JSON.stringify(s)), { deep: true })
 
+  // seq lets only the latest of overlapping loads write.
+  let seq = 0
   async function load(): Promise<void> {
+    const mine = ++seq
     loading.value = true
     try {
-      data.value = await apiFetch<Overview>('GET', '/api/v1/overview')
+      const v = await apiFetch<Overview>('GET', '/api/v1/overview')
+      if (mine !== seq) return
+      data.value = v
+      loadError.value = null
+    } catch (e) {
+      if (mine === seq) loadError.value = e
+      throw e
     } finally {
-      loading.value = false
+      if (mine === seq) loading.value = false
     }
   }
 
@@ -118,5 +130,5 @@ export const useOverviewStore = defineStore('overview', () => {
     return devices.value.find((d) => d.id === id)?.name ?? `#${id}`
   }
 
-  return { data, loading, filter, sort, view, devices, groups, visible, load, ensureLoaded, onEvent, startLive, stopLive, clearFilter, deviceName }
+  return { data, loading, loadError, filter, sort, view, devices, groups, visible, load, ensureLoaded, onEvent, startLive, stopLive, clearFilter, deviceName }
 })

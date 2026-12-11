@@ -11,7 +11,7 @@ import StatTile from '@/components/StatTile.vue'
 import StatusPill from '@/components/StatusPill.vue'
 import type { Column, SortState } from '@/components/table'
 import { statusTone } from '@/components/tone'
-import { notifyError } from '@/composables/useErrorText'
+import { errorText, notifyError } from '@/composables/useErrorText'
 import { useNow } from '@/composables/useNow'
 import { SORT_KEYS, type SortKey, type StatusFilter } from '@/models/overview'
 import { useAuthStore } from '@/stores/auth'
@@ -24,8 +24,16 @@ const auth = useAuthStore()
 const router = useRouter()
 const now = useNow()
 
+// Until the first answer the page shows a loading line or the error with a
+// retry; a failure after that (data on screen) is a toast.
+function load(): void {
+  store.load().catch((e: unknown) => {
+    if (store.data) notifyError(e)
+  })
+}
+
 onMounted(() => {
-  store.load().catch(notifyError)
+  load()
   store.startLive()
 })
 onBeforeUnmount(() => store.stopLive())
@@ -80,7 +88,7 @@ const filtered = computed(() => store.filter.query !== '' || store.filter.group 
     <header class="page__head">
       <div class="page__title">
         <h1>{{ t('overview.title') }}</h1>
-        <p class="muted">{{ t('overview.subtitle', { n: summary?.total ?? 0 }) }}</p>
+        <p v-if="summary" class="muted">{{ t('overview.subtitle', { n: summary.total }) }}</p>
       </div>
       <div class="page__actions">
         <input
@@ -94,78 +102,86 @@ const filtered = computed(() => store.filter.query !== '' || store.filter.group 
       </div>
     </header>
 
-    <section class="grid grid--tiles" :aria-label="t('overview.summary')">
-      <StatTile tone="ok" :label="t('status.online')" :value="String(summary?.online ?? 0)" toggle :pressed="store.filter.status === 'online'" @click="toggleStatus('online')" />
-      <StatTile tone="crit" :label="t('status.offline')" :value="String(summary?.offline ?? 0)" toggle :pressed="store.filter.status === 'offline'" @click="toggleStatus('offline')" />
-      <StatTile tone="muted" :label="t('status.never')" :value="String(summary?.never_connected ?? 0)" toggle :pressed="store.filter.status === 'never'" @click="toggleStatus('never')" />
-      <StatTile
-        :tone="(summary?.firing_alerts ?? 0) > 0 ? 'crit' : 'ok'"
-        :label="t('overview.firingAlerts')"
-        :value="String(summary?.firing_alerts ?? 0)"
-        toggle
-        @click="router.push({ name: 'alerts' })"
-      />
-      <StatTile :tone="(summary?.failing_probes ?? 0) > 0 ? 'warn' : 'ok'" :label="t('overview.failingProbes')" :value="String(summary?.failing_probes ?? 0)" />
-    </section>
+    <GlassCard v-if="!store.data && store.loadError !== null && !store.loading">
+      <p class="notice notice--crit" role="alert">{{ errorText(store.loadError) }}</p>
+      <div><button type="button" class="btn" @click="load">{{ t('common.retry') }}</button></div>
+    </GlassCard>
+    <p v-else-if="!store.data" class="muted" role="status">{{ t('common.loading') }}</p>
 
-    <GlassCard :padded="true" as="section" class="overview__filters">
-      <div class="row">
-        <label class="row">
-          <span class="muted">{{ t('overview.group') }}</span>
-          <select v-model="store.filter.group" class="select overview__select">
-            <option value="">{{ t('common.all') }}</option>
-            <option v-for="g in store.groups" :key="g" :value="g">{{ g }}</option>
-          </select>
-        </label>
-        <SegmentedControl
-          :model-value="store.filter.status"
-          :options="statusOptions"
-          :label="t('overview.status')"
-          @update:model-value="(v: StatusFilter) => (store.filter.status = v)"
+    <template v-if="store.data">
+      <section class="grid grid--tiles" :aria-label="t('overview.summary')">
+        <StatTile tone="ok" :label="t('status.online')" :value="String(summary?.online ?? 0)" toggle :pressed="store.filter.status === 'online'" @click="toggleStatus('online')" />
+        <StatTile tone="crit" :label="t('status.offline')" :value="String(summary?.offline ?? 0)" toggle :pressed="store.filter.status === 'offline'" @click="toggleStatus('offline')" />
+        <StatTile tone="muted" :label="t('status.never')" :value="String(summary?.never_connected ?? 0)" toggle :pressed="store.filter.status === 'never'" @click="toggleStatus('never')" />
+        <StatTile
+          :tone="(summary?.firing_alerts ?? 0) > 0 ? 'crit' : 'ok'"
+          :label="t('overview.firingAlerts')"
+          :value="String(summary?.firing_alerts ?? 0)"
+          toggle
+          @click="router.push({ name: 'alerts' })"
         />
-        <label class="row overview__sort">
-          <span class="muted">{{ t('overview.sortBy') }}</span>
-          <select v-model="sortKey" class="select overview__select">
-            <option v-for="k in SORT_KEYS" :key="k" :value="k">{{ t(`overview.sort.${k}`) }}</option>
-          </select>
-          <button type="button" class="btn btn--icon" :aria-label="store.sort.dir === 'asc' ? t('common.ascending') : t('common.descending')" @click="flipDir">
-            {{ store.sort.dir === 'asc' ? '▲' : '▼' }}
-          </button>
-        </label>
-      </div>
-    </GlassCard>
+        <StatTile :tone="(summary?.failing_probes ?? 0) > 0 ? 'warn' : 'ok'" :label="t('overview.failingProbes')" :value="String(summary?.failing_probes ?? 0)" />
+      </section>
 
-    <GlassCard v-if="store.data && store.devices.length === 0">
-      <p>{{ t('overview.empty') }}</p>
-      <div v-if="auth.atLeast('operator')">
-        <RouterLink class="btn btn--primary" :to="{ name: 'settings-devices', query: { add: '1' } }">{{ t('overview.addDevice') }}</RouterLink>
+      <GlassCard :padded="true" as="section" class="overview__filters">
+        <div class="row">
+          <label class="row">
+            <span class="muted">{{ t('overview.group') }}</span>
+            <select v-model="store.filter.group" class="select overview__select">
+              <option value="">{{ t('common.all') }}</option>
+              <option v-for="g in store.groups" :key="g" :value="g">{{ g }}</option>
+            </select>
+          </label>
+          <SegmentedControl
+            :model-value="store.filter.status"
+            :options="statusOptions"
+            :label="t('overview.status')"
+            @update:model-value="(v: StatusFilter) => (store.filter.status = v)"
+          />
+          <label class="row overview__sort">
+            <span class="muted">{{ t('overview.sortBy') }}</span>
+            <select v-model="sortKey" class="select overview__select">
+              <option v-for="k in SORT_KEYS" :key="k" :value="k">{{ t(`overview.sort.${k}`) }}</option>
+            </select>
+            <button type="button" class="btn btn--icon" :aria-label="store.sort.dir === 'asc' ? t('common.ascending') : t('common.descending')" @click="flipDir">
+              {{ store.sort.dir === 'asc' ? '▲' : '▼' }}
+            </button>
+          </label>
+        </div>
+      </GlassCard>
+
+      <GlassCard v-if="store.data && store.devices.length === 0">
+        <p>{{ t('overview.empty') }}</p>
+        <div v-if="auth.atLeast('operator')">
+          <RouterLink class="btn btn--primary" :to="{ name: 'settings-devices', query: { add: '1' } }">{{ t('overview.addDevice') }}</RouterLink>
+        </div>
+      </GlassCard>
+      <GlassCard v-else-if="store.data && store.visible.length === 0">
+        <p>{{ t('overview.noMatch') }}</p>
+        <div><button v-if="filtered" type="button" class="btn" @click="store.clearFilter()">{{ t('overview.clearFilter') }}</button></div>
+      </GlassCard>
+      <div v-else-if="store.view === 'cards'" class="grid grid--cards">
+        <DeviceCard v-for="d in store.visible" :key="d.id" :device="d" />
       </div>
-    </GlassCard>
-    <GlassCard v-else-if="store.data && store.visible.length === 0">
-      <p>{{ t('overview.noMatch') }}</p>
-      <div><button v-if="filtered" type="button" class="btn" @click="store.clearFilter()">{{ t('overview.clearFilter') }}</button></div>
-    </GlassCard>
-    <div v-else-if="store.view === 'cards'" class="grid grid--cards">
-      <DeviceCard v-for="d in store.visible" :key="d.id" :device="d" />
-    </div>
-    <GlassCard v-else :padded="false">
-      <DataTable
-        :columns="columns"
-        :rows="store.visible"
-        :row-key="(d: DeviceSummary) => d.id"
-        :caption="t('overview.title')"
-        :sort="tableSort"
-        :local-sort="false"
-        @update:sort="onTableSort"
-      >
-        <template #cell-name="{ row }">
-          <RouterLink class="link" :to="{ name: 'device', params: { id: row.id } }">{{ row.name }}</RouterLink>
-        </template>
-        <template #cell-status="{ row }">
-          <StatusPill :tone="statusTone(row.status)">{{ t(`status.${row.status}`) }}</StatusPill>
-        </template>
-      </DataTable>
-    </GlassCard>
+      <GlassCard v-else :padded="false">
+        <DataTable
+          :columns="columns"
+          :rows="store.visible"
+          :row-key="(d: DeviceSummary) => d.id"
+          :caption="t('overview.title')"
+          :sort="tableSort"
+          :local-sort="false"
+          @update:sort="onTableSort"
+        >
+          <template #cell-name="{ row }">
+            <RouterLink class="link" :to="{ name: 'device', params: { id: row.id } }">{{ row.name }}</RouterLink>
+          </template>
+          <template #cell-status="{ row }">
+            <StatusPill :tone="statusTone(row.status)">{{ t(`status.${row.status}`) }}</StatusPill>
+          </template>
+        </DataTable>
+      </GlassCard>
+    </template>
   </div>
 </template>
 

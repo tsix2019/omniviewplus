@@ -1,6 +1,6 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { apiFetch } from '@/api/client'
+import { ApiError, apiFetch } from '@/api/client'
 import { openStream } from '@/api/sse'
 import type { Overview } from '@/api/types'
 import { useOverviewStore } from './overview'
@@ -77,5 +77,25 @@ describe('overview store', () => {
     expect(JSON.parse(localStorage.getItem('ovp.overview.sort')!)).toEqual({ key: 'cpu', dir: 'desc' })
     expect(store.deviceName(7)).toBe('nas')
     expect(store.deviceName(8)).toBe('#8')
+  })
+
+  it('keeps the first-load error until a load works, and lets only the latest load write', async () => {
+    const store = useOverviewStore()
+    api.mockRejectedValueOnce(new ApiError(0, 'network', 'down'))
+    await expect(store.load()).rejects.toMatchObject({ code: 'network' })
+    expect(store.data).toBeNull()
+    expect(store.loadError).toMatchObject({ code: 'network' })
+
+    let slow!: (v: Overview) => void
+    api.mockReturnValueOnce(new Promise((r) => (slow = r)) as never)
+    api.mockResolvedValueOnce(data)
+    const first = store.load()
+    await store.load()
+    expect(store.loadError).toBeNull()
+    expect(store.data).toEqual(data)
+    slow({ ...data, groups: ['stale'] })
+    await first
+    expect(store.groups).toEqual([])
+    expect(store.loading).toBe(false)
   })
 })
