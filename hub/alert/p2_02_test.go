@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -377,7 +378,106 @@ func TestLoadLocationCache(t *testing.T) {
 	if _, err := loadLocation("Mars/Olympus"); err == nil {
 		t.Fatal("an unknown zone loaded")
 	}
-	if _, ok := locations.Load("Mars/Olympus"); ok {
+	locationsMu.RLock()
+	_, ok := locations["Mars/Olympus"]
+	locationsMu.RUnlock()
+	if ok {
 		t.Fatal("an unknown zone was cached")
+	}
+}
+
+// The zone cache stops growing at its cap; zones past it still load.
+func TestLoadLocationCacheIsCapped(t *testing.T) {
+	locationsMu.Lock()
+	saved, savedMax := locations, maxLocations
+	locations, maxLocations = map[string]*time.Location{}, 2
+	locationsMu.Unlock()
+	t.Cleanup(func() {
+		locationsMu.Lock()
+		locations, maxLocations = saved, savedMax
+		locationsMu.Unlock()
+	})
+
+	for _, name := range []string{"Asia/Shanghai", "Europe/Berlin", "America/New_York", "Asia/Tokyo"} {
+		if loc, err := loadLocation(name); err != nil || loc.String() != name {
+			t.Fatalf("loadLocation(%q) = %v, %v", name, loc, err)
+		}
+	}
+	locationsMu.RLock()
+	n := len(locations)
+	locationsMu.RUnlock()
+	if n != 2 {
+		t.Fatalf("%d cached zones, want the cap of 2", n)
+	}
+}
+
+// Only canonical zone names are stored: a path variant that a zoneinfo
+// directory would accept is refused, since it would not load on a hub that has
+// only the embedded database.
+func TestSilenceTimeZoneSyntax(t *testing.T) {
+	e := newAPIEnv(t)
+	window := func(tz string) map[string]any {
+		return map[string]any{"scope_type": "global", "recur": "daily", "start_minute": 0, "duration_min": 60, "tz": tz}
+	}
+	for _, tz := range []string{"Asia//Shanghai", "Asia/./Shanghai", "./Asia/Shanghai", "/etc/x", "Asia/Shanghai/",
+		"Asia/../Asia/Shanghai", "Asia/Shang hai", `Asia\Shanghai`} {
+		if rec := e.call(auth.RoleOperator, "POST", "/api/v1/silences", window(tz)); rec.Status != 400 {
+			t.Errorf("tz %q: status %d, want 400; body: %s", tz, rec.Status, rec.Body)
+		}
+	}
+	for _, tz := range []string{"Etc/GMT+5", "America/Argentina/Buenos_Aires", "UTC"} {
+		got := into[silenceJSON](t, e.call(auth.RoleOperator, "POST", "/api/v1/silences", window(tz)), 201)
+		if got.TZ != tz {
+			t.Errorf("tz %q stored as %q", tz, got.TZ)
+		}
+	}
+}
+
+// The web form sends every window field of a one-shot silence with its
+// zero value and tz "UTC".
+func TestOneShotSilenceWithWebFormDefaults(t *testing.T) {
+	e := newAPIEnv(t)
+	dev := e.device("web-1", "")
+	endsAt := e.clk.Now().Add(time.Hour).UnixMilli()
+	got := into[silenceJSON](t, e.call(auth.RoleOperator, "POST", "/api/v1/silences", map[string]any{
+		"scope_type": "device", "scope_value": fmt.Sprint(dev), "starts_at": 0, "ends_at": endsAt, "reason": "",
+		"recur": "", "weekdays": 0, "start_minute": 0, "duration_min": 0, "tz": "UTC"}), 201)
+	if got.ScopeType != "device" || got.ScopeValue != fmt.Sprint(dev) || got.EndsAt != endsAt || got.Recur != "" ||
+		got.TZ != "UTC" || !got.Active {
+		t.Fatalf("silence: %+v", got)
+	}
+}
+
+// A probe silence mutes that probe only: the offline and metric alerts of
+// the probe's device are still announced, even when the probe id equals the
+// device id.
+func TestProbeSilenceLeavesDeviceAlerts(t *testing.T) {
+	e := newEngEnv(t)
+	dev := e.device("web-1", "")
+	e.rule(store.AlertRule{Name: "Offline", Kind: "offline", Label: "*", Threshold: 90, Severity: "critical"})
+	e.rule(store.AlertRule{Name: "High CPU usage", Kind: "metric", Metric: "cpu.usage", Label: "", Threshold: 90})
+	e.rule(store.AlertRule{Name: "Probe failed", Kind: "probe", Label: "*", Threshold: 1})
+	e.probe(dev, dev, "api", "warning", true)
+	e.clk.Advance(120 * time.Second) // past the startup grace
+	now := e.clk.Now().UnixMilli()
+	if _, err := e.st.CreateSilence(context.Background(), &store.Silence{ScopeType: "probe", ScopeValue: fmt.Sprint(dev),
+		StartsAt: now, EndsAt: now + time.Hour.Milliseconds(), CreatedBy: "alice", CreatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+
+	e.probeResult(dev, false)
+	e.setLastSeen(dev, now-100_000)
+	e.sample(dev, "cpu.usage", "", 95)
+	e.tick()
+	if n := len(e.firing()); n != 3 {
+		t.Fatalf("%d firing alerts, want offline, metric and probe", n)
+	}
+	var titles []string
+	for _, m := range e.out.take() {
+		titles = append(titles, m.Msg.Title)
+	}
+	sort.Strings(titles)
+	if got := strings.Join(titles, " | "); got != "High CPU usage: web-1 | Offline: web-1" {
+		t.Fatalf("announced %q, want the offline and metric alerts only", got)
 	}
 }

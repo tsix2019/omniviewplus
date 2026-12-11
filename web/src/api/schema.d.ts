@@ -1817,7 +1817,7 @@ export interface components {
              */
             duration_min: number;
             /**
-             * @description IANA time zone name for a recurring silence ("Local" is refused); a one-shot silence accepts only UTC.
+             * @description IANA time zone name for a recurring silence, written as in the zone database (e.g. Asia/Shanghai, Etc/GMT+5): "/"-separated segments of letters, digits, "_", "+" and "-", no empty, "." or ".." segment. "Local" is refused; a one-shot silence accepts only UTC.
              * @default UTC
              */
             tz: string;

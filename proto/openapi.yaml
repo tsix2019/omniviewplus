@@ -2298,7 +2298,7 @@ components:
         weekdays: { type: integer, minimum: 0, maximum: 127, default: 0, description: 'Required (1-127) for weekly; must be 0 otherwise.' }
         start_minute: { type: integer, minimum: 0, maximum: 1439, default: 0, description: 'Recurring only; must be 0 for a one-shot silence.' }
         duration_min: { type: integer, minimum: 0, maximum: 1440, default: 0, description: 'Required (1-1440) for a recurring silence; must be 0 otherwise.' }
-        tz: { type: string, default: UTC, description: 'IANA time zone name for a recurring silence ("Local" is refused); a one-shot silence accepts only UTC.' }
+        tz: { type: string, default: UTC, maxLength: 64, description: 'IANA time zone name for a recurring silence, written as in the zone database (e.g. Asia/Shanghai, Etc/GMT+5): "/"-separated segments of letters, digits, "_", "+" and "-", no empty, "." or ".." segment. "Local" is refused; a one-shot silence accepts only UTC.' }
     SilenceList:
       type: object
       required: [items, next_cursor]
