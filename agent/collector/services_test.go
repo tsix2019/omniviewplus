@@ -20,18 +20,25 @@ func TestParseFailedUnits(t *testing.T) {
 		{Unit: "nginx.service", Description: "A high performance web server and a reverse proxy server"},
 		{Unit: "backup.service", Description: "Nightly backup"},
 	}
-	if got := parseFailedUnits([]byte(fixture(t, "systemctl-failed.json"))); !reflect.DeepEqual(got, want) {
+	pf := func(s string) []failedUnit {
+		got, ok := parseFailedUnits([]byte(s))
+		if !ok {
+			t.Fatalf("%q: parse failed", s)
+		}
+		return got
+	}
+	if got := pf(fixture(t, "systemctl-failed.json")); !reflect.DeepEqual(got, want) {
 		t.Errorf("json: %+v", got)
 	}
-	if got := parseFailedUnits([]byte(fixture(t, "systemctl-failed-plain.txt"))); !reflect.DeepEqual(got, want) {
+	if got := pf(fixture(t, "systemctl-failed-plain.txt")); !reflect.DeepEqual(got, want) {
 		t.Errorf("plain: %+v", got)
 	}
 	bullet := "● nginx.service loaded failed failed A high performance web server and a reverse proxy server\n"
-	if got := parseFailedUnits([]byte(bullet)); len(got) != 1 || got[0].Unit != "nginx.service" {
+	if got := pf(bullet); len(got) != 1 || got[0].Unit != "nginx.service" {
 		t.Errorf("bullet: %+v", got)
 	}
 	for _, empty := range []string{"[]", "", "\n", "0 loaded units listed.\n"} {
-		if got := parseFailedUnits([]byte(empty)); got == nil || len(got) != 0 {
+		if got := pf(empty); got == nil || len(got) != 0 {
 			t.Errorf("%q: got %#v, want empty non-nil slice", empty, got)
 		}
 	}
@@ -46,7 +53,14 @@ func TestCountPackages(t *testing.T) {
 		want    int
 	}{
 		{"apt", countApt, "apt-upgradable.txt", 0, 3},
+		{"apt failed", countApt, "apt-upgradable.txt", 100, -1},
+		{"apk failed", countApk, "apk-version.txt", 1, -1},
+		{"opkg failed", countOpkg, "opkg-upgradable.txt", 255, -1},
 		{"dnf updates", countDnf, "dnf-check-update.txt", 100, 2},
+		{"dnf 100 but nothing parsed", countDnf, "", 100, -1},
+		{"pacman updates", countPacman, "pacman-qu.txt", 0, 2},
+		{"pacman none", countPacman, "", 1, 0},
+		{"pacman error", countPacman, "", 2, -1},
 		{"dnf none", countDnf, "", 0, 0},
 		{"dnf error", countDnf, "", 1, -1},
 		{"apk", countApk, "apk-version.txt", 0, 2},
@@ -184,7 +198,7 @@ func TestServicesUnsupportedInContainer(t *testing.T) {
 func TestServicesPermissionProblemsStayQuiet(t *testing.T) {
 	r, clk := execxtest.New(), testClock()
 	r.Set(systemctlCmd, "Failed to connect to bus: Permission denied\n", 1)
-	r.Set("dnf -q check-update", "Error: This command has to be run with superuser privileges\n", 1)
+	r.Set("dnf -q -C check-update", "Error: This command has to be run with superuser privileges\n", 1)
 	c := newTestServices(r, clk, true)
 	out, err := c.Collect(context.Background(), 0, nil)
 	if err != nil || len(out) != 0 || c.Snapshot() != nil {
@@ -196,5 +210,72 @@ func TestServicesPermissionProblemsStayQuiet(t *testing.T) {
 	}
 	if r.Count("systemctl") != 1 || r.Count("dnf") != 1 {
 		t.Fatalf("systemctl=%d dnf=%d, want 1 each", r.Count("systemctl"), r.Count("dnf"))
+	}
+}
+
+func TestParseFailedUnitsBadJSONIsUnknown(t *testing.T) {
+	if _, ok := parseFailedUnits([]byte(`[{"unit":`)); ok {
+		t.Fatal("broken JSON must be reported as unknown")
+	}
+}
+
+func TestServicesTruncatedUnitsOutputIsUnknown(t *testing.T) {
+	r := execxtest.New()
+	r.Set(systemctlCmd, "[]", 0)
+	c := newTestServices(r, testClock(), true)
+	c.opts() // resolve
+	res := execx.Result{Stdout: []byte("[]"), Truncated: true}
+
+	// The fake cannot mark output as truncated, so drive the refresh directly.
+	c.refreshUnitsResult(res, nil)
+	if c.haveUnits {
+		t.Fatal("truncated output must not produce a count")
+	}
+}
+
+func TestServicesPkgFailureRetriesSoonNotInSixHours(t *testing.T) {
+	r, clk := execxtest.New(), testClock()
+	r.Set(systemctlCmd, "[]", 0)
+	r.Set("dnf -q -C check-update", "", 1) // no usable cache
+	c := newTestServices(r, clk, true)
+	c.Collect(context.Background(), 0, nil)
+	clk.Advance(10 * time.Minute)
+	c.Collect(context.Background(), 0, nil)
+	if r.Count("dnf") != 1 {
+		t.Fatalf("dnf=%d after 10m, want 1", r.Count("dnf"))
+	}
+	clk.Advance(6 * time.Minute) // 16 minutes after the failure
+	c.Collect(context.Background(), 0, nil)
+	if r.Count("dnf") != 2 {
+		t.Fatalf("dnf=%d after 16m, want 2", r.Count("dnf"))
+	}
+	r.Set("dnf -q -C check-update", fixture(t, "dnf-check-update.txt"), 100)
+	clk.Advance(16 * time.Minute)
+	out, _ := c.Collect(context.Background(), 0, nil)
+	if got := sampleValue(t, out, metrics.PkgUpdates, ""); got != 2 {
+		t.Fatalf("pkg.updates = %v", got)
+	}
+	clk.Advance(time.Hour)
+	c.Collect(context.Background(), 0, nil)
+	if r.Count("dnf") != 3 {
+		t.Fatalf("a success must wait the full interval, dnf=%d", r.Count("dnf"))
+	}
+}
+
+func TestServicesPrefersDnfThenYumThenPacman(t *testing.T) {
+	r := execxtest.New()
+	r.Set("yum -q -C check-update", fixture(t, "dnf-check-update.txt"), 100)
+	r.Set("pacman -Qu", fixture(t, "pacman-qu.txt"), 0)
+	c := newTestServices(r, testClock(), false)
+	out, _ := c.Collect(context.Background(), 0, nil)
+	if got := sampleValue(t, out, metrics.PkgUpdates, ""); got != 2 || r.Count("pacman") != 0 {
+		t.Fatalf("yum should win over pacman: %v", out)
+	}
+	r2 := execxtest.New()
+	r2.Set("pacman -Qu", fixture(t, "pacman-qu.txt"), 0)
+	c2 := newTestServices(r2, testClock(), false)
+	out, _ = c2.Collect(context.Background(), 0, nil)
+	if got := sampleValue(t, out, metrics.PkgUpdates, ""); got != 2 {
+		t.Fatalf("pacman: %v", out)
 	}
 }
