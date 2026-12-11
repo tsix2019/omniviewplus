@@ -5,9 +5,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"reflect"
+	"runtime"
+	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -199,7 +205,7 @@ func TestContainersDeniedAfterStartIsQuietlyUnsupported(t *testing.T) {
 	f := dockertest.New(fakeWeb())
 	defer f.Close()
 	c := newTestContainers(f.Host(), testClock())
-	c.client() // resolve
+	c.init() // resolve
 	c.denied.Store(true)
 	if u := c.Unsupported(); !reflect.DeepEqual(u, containersMetrics) {
 		t.Fatalf("Unsupported = %v, want all", u)
@@ -207,5 +213,172 @@ func TestContainersDeniedAfterStartIsQuietlyUnsupported(t *testing.T) {
 	out, err := c.Collect(context.Background(), 0, nil)
 	if err != nil || len(out) != 0 || f.Requests("/") != 0 {
 		t.Fatalf("a denied collector must stay silent: %v %v requests=%d", out, err, f.Requests("/"))
+	}
+}
+
+// unixDaemon serves the fake on a unix socket at path.
+func unixDaemon(t *testing.T, f *dockertest.Fake, path string) func() {
+	t.Helper()
+	l, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: f.Handler()}
+	go srv.Serve(l)
+	return func() { srv.Close() }
+}
+
+func TestContainersSocketAppearingLaterIsPickedUp(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix sockets")
+	}
+	dir, err := os.MkdirTemp("", "ovp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	sock := filepath.Join(dir, "docker.sock")
+	f := dockertest.New(fakeWeb())
+	defer f.Close()
+	clk := testClock()
+	c := newTestContainers("unix://"+sock, clk)
+
+	if u := c.Unsupported(); !reflect.DeepEqual(u, containersMetrics) {
+		t.Fatalf("Unsupported at start = %v, want all", u)
+	}
+	defer unixDaemon(t, f, sock)()
+
+	// Within 5 minutes the socket is not looked for again.
+	clk.Advance(4 * time.Minute)
+	if out, _ := c.Collect(context.Background(), 0, nil); len(out) != 0 || c.SnapshotSupported() {
+		t.Fatalf("re-probed too early: %v", out)
+	}
+	clk.Advance(time.Minute)
+	out, _ := c.Collect(context.Background(), 0, nil)
+	if got := sampleValue(t, out, metrics.ContainerState, "web"); got != 1 {
+		t.Fatalf("state after the socket appeared = %v (samples %v)", got, out)
+	}
+	if !c.SnapshotSupported() || len(c.Unsupported()) != 0 {
+		t.Fatal("collector must become supported once the socket is usable")
+	}
+}
+
+func TestContainersDeniedIsTerminal(t *testing.T) {
+	c := newTestContainers("tcp://127.0.0.1:1", testClock())
+	c.init()
+	c.denied.Store(true)
+	clk := c.preset.Clock.(*clock.Fake)
+	clk.Advance(time.Hour)
+	c.Collect(context.Background(), 0, nil)
+	if c.usable.Load() && !c.denied.Load() {
+		t.Fatal("denied must stay denied")
+	}
+	if len(c.Unsupported()) == 0 {
+		t.Fatal("denied collector must be unsupported")
+	}
+}
+
+// flaky wraps the fake so tests can break single endpoints.
+type flaky struct {
+	h       http.Handler
+	failIns atomic.Bool
+	onIns   func() // called for every inspect request
+}
+
+func (f *flaky) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	p := r.URL.Path
+	if strings.HasSuffix(p, "/json") && strings.HasPrefix(p, "/containers/") && p != "/containers/json" {
+		if f.onIns != nil {
+			f.onIns()
+		}
+		if f.failIns.Load() {
+			http.Error(w, `{"message":"boom"}`, http.StatusInternalServerError)
+			return
+		}
+	}
+	f.h.ServeHTTP(w, r)
+}
+
+func TestContainersTransientInspectErrorKeepsValues(t *testing.T) {
+	f := dockertest.New(fakeWeb())
+	defer f.Close()
+	fl := &flaky{h: f.Handler()}
+	srv := httptest.NewServer(fl)
+	defer srv.Close()
+	clk := testClock()
+	c := newTestContainers("tcp://"+srv.Listener.Addr().String(), clk)
+	c.Collect(context.Background(), 0, nil)
+	a := c.Snapshot()
+
+	fl.failIns.Store(true)
+	clk.Advance(10 * time.Second)
+	out, _ := c.Collect(context.Background(), 0, nil)
+	if string(c.Snapshot()) != string(a) {
+		t.Fatalf("snapshot flapped on a transient Inspect error:\n%s\n%s", a, c.Snapshot())
+	}
+	if got := sampleValue(t, out, metrics.ContainerRestarts, "web"); got != 2 {
+		t.Fatalf("restarts = %v, want the previous value 2", got)
+	}
+}
+
+func TestContainersBudgetExpiryKeepsGatheredData(t *testing.T) {
+	f := dockertest.New()
+	defer f.Close()
+	for i := 0; i < 12; i++ {
+		f.Add(&dockertest.Container{ID: fmt.Sprintf("%064d", i), Name: fmt.Sprintf("c%02d", i), Image: "busybox", State: "exited"})
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var n atomic.Int32
+	fl := &flaky{h: f.Handler(), onIns: func() {
+		if n.Add(1) == 3 {
+			cancel() // the refresh budget "expires" while containers are being inspected
+		}
+	}}
+	srv := httptest.NewServer(fl)
+	defer srv.Close()
+	c := newTestContainers("tcp://"+srv.Listener.Addr().String(), testClock())
+	c.init()
+	c.probe(ctx)
+	c.refresh(ctx)
+	out := c.cache.appendTo(nil)
+	states := 0
+	for _, s := range out {
+		if s.Metric == metrics.ContainerState {
+			states++
+		}
+	}
+	var snap containersSnapshot
+	if err := json.Unmarshal(c.Snapshot(), &snap); err != nil {
+		t.Fatal(err)
+	}
+	if states != 12 || len(snap.Containers) != 12 {
+		t.Fatalf("states=%d containers=%d, want the whole pass kept", states, len(snap.Containers))
+	}
+}
+
+func TestContainersSnapshotIsBounded(t *testing.T) {
+	f := dockertest.New()
+	defer f.Close()
+	for i := 0; i < 200; i++ {
+		var ports []dockerapi.Port
+		for p := 0; p < 100; p++ {
+			ports = append(ports, dockerapi.Port{IP: "0.0.0.0", PrivatePort: p, PublicPort: 20000 + p, Type: "tcp"})
+		}
+		f.Add(&dockertest.Container{ID: fmt.Sprintf("%064d", i), Name: fmt.Sprintf("c%03d", i), Image: strings.Repeat("i", 5000), State: "exited", Ports: ports})
+	}
+	c := newTestContainers(f.Host(), testClock())
+	c.Collect(context.Background(), 0, nil)
+	b := c.Snapshot()
+	if len(b) > 256<<10 {
+		t.Fatalf("snapshot is %d bytes", len(b))
+	}
+	var snap containersSnapshot
+	json.Unmarshal(b, &snap)
+	if !snap.Truncated || snap.Total != 200 || len(snap.Containers) == 0 || len(snap.Containers) >= 200 {
+		t.Fatalf("total=%d truncated=%v len=%d", snap.Total, snap.Truncated, len(snap.Containers))
+	}
+	if len(snap.Containers[0].Ports) != 64 || len([]rune(snap.Containers[0].Image)) != 256 {
+		t.Fatalf("ports=%d image=%d", len(snap.Containers[0].Ports), len(snap.Containers[0].Image))
 	}
 }
