@@ -37,8 +37,9 @@ type Config struct {
 	GitHubMirror string `yaml:"github_mirror,omitempty"`
 	LogLevel     string `yaml:"log_level"`
 
-	// v0.2 collectors.
-	DockerHost    string `yaml:"docker_host"`
+	// v0.2 collectors. Save leaves them out while they hold their defaults
+	// (see marshal), so the file still loads in an older agent.
+	DockerHost    string `yaml:"docker_host,omitempty"`
 	Smartctl      string `yaml:"smartctl,omitempty"`
 	ContainerLogs bool   `yaml:"container_logs"`
 
@@ -295,7 +296,7 @@ func (c *Config) Level() slog.Level {
 // protected DACL; a rename would replace that with the directory's inherited
 // ACL, so Save writes into the existing file there.
 func (c *Config) Save(path string) error {
-	data, err := yaml.Marshal(c)
+	data, err := c.marshal()
 	if err != nil {
 		return err
 	}
@@ -330,6 +331,33 @@ func (c *Config) Save(path string) error {
 		d.Close()
 	}
 	return nil
+}
+
+// marshal encodes c as YAML without the settings added in v0.2 that hold
+// their default values. An agent rejects unknown keys, so a file written by
+// this version must keep loading in an older one (after a rollback, or when
+// the config is copied to another machine) unless a v0.2 setting was
+// actually changed. Load supplies the defaults again.
+func (c *Config) marshal() ([]byte, error) {
+	var n yaml.Node
+	if err := n.Encode(c); err != nil {
+		return nil, err
+	}
+	atDefault := map[string]bool{
+		"docker_host":    c.DockerHost == DefaultDockerHost,
+		"container_logs": c.ContainerLogs,
+	}
+	if n.Kind == yaml.MappingNode {
+		kept := n.Content[:0]
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			if atDefault[n.Content[i].Value] {
+				continue
+			}
+			kept = append(kept, n.Content[i], n.Content[i+1])
+		}
+		n.Content = kept
+	}
+	return yaml.Marshal(&n)
 }
 
 // InstallType reports how this agent was installed: OVP_INSTALL_TYPE

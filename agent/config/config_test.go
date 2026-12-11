@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"errors"
 	"flag"
 	"log/slog"
@@ -9,6 +10,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 func env(m map[string]string) func(string) string {
@@ -331,5 +334,68 @@ func TestBoolFlags(t *testing.T) {
 	})
 	if seen == 0 || !bools["update-check"] || !bools["container-logs"] {
 		t.Errorf("visited %d flags, BoolFlags() = %q", seen, BoolFlags())
+	}
+}
+
+// A configuration saved with the v0.2 settings at their defaults must still
+// load in a phase 1 agent, which rejects unknown keys.
+func TestSaveOmitsDefaultV02Settings(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	c, err := Load([]string{"--config", writeFile(t, "hub: https://h\n")}, env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"docker_host", "container_logs", "smartctl", "enable_docker", "enable_smart"} {
+		if strings.Contains(string(data), key) {
+			t.Errorf("saved file names %s at its default:\n%s", key, data)
+		}
+	}
+	// The keys of phase 1 (agent/config at v0.1).
+	var v01 struct {
+		Hub          string `yaml:"hub"`
+		Token        string `yaml:"token,omitempty"`
+		TokenFile    string `yaml:"token_file,omitempty"`
+		EnrollToken  string `yaml:"enroll_token,omitempty"`
+		Name         string `yaml:"name,omitempty"`
+		StateDir     string `yaml:"state_dir"`
+		Collectors   string `yaml:"collectors"`
+		ProbeAllow   string `yaml:"probe_allow"`
+		CAFile       string `yaml:"ca_file,omitempty"`
+		PublicIPURL  string `yaml:"public_ip_url,omitempty"`
+		UpdateCheck  bool   `yaml:"update_check"`
+		GitHubMirror string `yaml:"github_mirror,omitempty"`
+		LogLevel     string `yaml:"log_level"`
+	}
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	if err := dec.Decode(&v01); err != nil {
+		t.Errorf("a phase 1 agent cannot read the saved file: %v\n%s", err, data)
+	}
+	back, err := Load([]string{"--config", path}, env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back.DockerHost != DefaultDockerHost || !back.ContainerLogs {
+		t.Errorf("defaults did not load back: %+v", back)
+	}
+
+	// Values other than the defaults are written and read back.
+	c.DockerHost, c.ContainerLogs = "unix:///run/podman/podman.sock", false
+	if err := c.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	back, err = Load([]string{"--config", path}, env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back.DockerHost != "unix:///run/podman/podman.sock" || back.ContainerLogs {
+		t.Errorf("non-default values lost: %+v", back)
 	}
 }
