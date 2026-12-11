@@ -135,11 +135,67 @@ func TestFailedDeleteKeepsStatusPageItems(t *testing.T) {
 	if err := st.DeleteDevice(ctx, 9); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("delete missing device: %v", err)
 	}
+	displayExec(t, st, `INSERT INTO alerts(rule_id, device_id, key, kind, severity, title, detail, fired_at) VALUES
+		(NULL, NULL, 'probe:9', 'probe', 'warning', 't', 'd', 100)`)
 	if err := st.DeleteProbe(ctx, 9); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("delete missing probe: %v", err)
 	}
 	p, _ := st.GetStatusPage(ctx, pageID)
 	if p.Items != items || p.UpdatedAt != 1000 {
 		t.Fatalf("page changed by a failed delete: %+v", *p)
+	}
+	if n := queryInt(t, st, `SELECT COUNT(*) FROM alerts WHERE key = 'probe:9' AND resolved_at IS NULL`); n != 1 {
+		t.Fatalf("a failed probe delete resolved its alert")
+	}
+}
+
+// DeleteProbe resolves the probe's firing alert, so that a probe reusing the
+// id does not start out with it. Agent probes and hub probes (no device, so
+// no cascade) are both covered.
+func TestDeleteProbeResolvesItsFiringAlert(t *testing.T) {
+	st, clk := openDisplayStore(t)
+	ctx := context.Background()
+	displayExec(t, st, `INSERT INTO devices(id, name, token_hash, created_at) VALUES (5, 'edge', 'h5', 1)`)
+	displayExec(t, st, `INSERT INTO probes(id, device_id, name, kind, target, runner, created_at) VALUES
+		(3, NULL, 'keep',  'http', 'https://keep.example.test', 'hub',   1),
+		(4, 5,    'agent', 'tcp',  'h:1',                       'agent', 1),
+		(5, NULL, 'hub',   'http', 'https://hub.example.test',  'hub',   1)`)
+	displayExec(t, st, `INSERT INTO alerts(id, rule_id, device_id, key, kind, severity, title, detail, fired_at, resolved_at) VALUES
+		(1, NULL, NULL, 'probe:3', 'probe', 'warning', 't', 'd', 100, NULL),
+		(2, NULL, 5,    'probe:4', 'probe', 'warning', 't', 'd', 100, NULL),
+		(3, NULL, NULL, 'probe:5', 'probe', 'warning', 't', 'd', 100, NULL),
+		(4, NULL, NULL, 'probe:5', 'probe', 'warning', 't', 'd', 10,  50),
+		(5, NULL, NULL, 'probe:55', 'probe', 'warning', 't', 'd', 100, NULL)`)
+
+	for _, id := range []int64{4, 5} {
+		if err := st.DeleteProbe(ctx, id); err != nil {
+			t.Fatalf("delete probe %d: %v", id, err)
+		}
+	}
+	now := clk.Now().UnixMilli()
+	want := map[int64]int64{1: 0, 2: now, 3: now, 4: 50, 5: 0} // alert id -> resolved_at (0: firing)
+	for id, at := range want {
+		if got := queryInt(t, st, `SELECT COALESCE(resolved_at, 0) FROM alerts WHERE id = ?`, id); got != at {
+			t.Errorf("alert %d resolved_at = %d, want %d", id, got, at)
+		}
+	}
+
+	// Both freed ids are handed out again, lowest first.
+	for _, reused := range []int64{4, 5} {
+		id, err := st.CreateProbe(ctx, Probe{DeviceID: 5, Name: "new", Kind: "tcp", Target: "h:2",
+			IntervalSec: 60, TimeoutSec: 5, Severity: "warning", Enabled: true}, 2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if id != reused {
+			t.Fatalf("new probe id = %d, want the reused id %d", id, reused)
+		}
+		state, err := st.StatusProbeState(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if state.AlertFiring {
+			t.Errorf("new probe %d inherits the deleted probe's firing alert", id)
+		}
 	}
 }

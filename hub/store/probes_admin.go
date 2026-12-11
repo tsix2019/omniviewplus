@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"strconv"
 )
 
 // GetProbe returns one probe, or ErrNotFound. It is ProbeByID, kept for the
@@ -30,15 +31,22 @@ func (s *Store) CreateProbe(ctx context.Context, p Probe, nowMS int64) (int64, e
 }
 
 // DeleteProbe removes the probe, its stored results, the silences scoped to
-// it and its status page items. SQLite reuses the id of the newest probe once
-// it is deleted, and a recurring silence never ends, so a left-over silence
-// would mute the next probe and a left-over item would publish it.
+// it and its status page items, and resolves its firing alert. SQLite reuses
+// the id of the newest probe once it is deleted, and a recurring silence never
+// ends, so a left-over silence would mute the next probe, a left-over item
+// would publish it and a left-over firing "probe:<id>" alert (kept for agent
+// probes until their device goes, and for hub probes for good) would be its.
 func (s *Store) DeleteProbe(ctx context.Context, id int64) error {
 	return s.Write(ctx, func(tx *sql.Tx) error {
-		err := pruneStatusPageItems(ctx, tx, s.nowMS(), func(it statusItemRef) bool {
+		nowMS := s.nowMS()
+		err := pruneStatusPageItems(ctx, tx, nowMS, func(it statusItemRef) bool {
 			return it.Type == "probe" && it.ID == id
 		})
 		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE alerts SET resolved_at = ? WHERE key = ? AND resolved_at IS NULL`,
+			nowMS, "probe:"+strconv.FormatInt(id, 10)); err != nil {
 			return err
 		}
 		for _, q := range []string{
