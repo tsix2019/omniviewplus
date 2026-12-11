@@ -120,6 +120,8 @@ func TestInstallSystemd(t *testing.T) {
 		"Group=ovp-agent",
 		`ExecStart="/opt/ovp-agent/ovp-agent" run --config "/etc/ovp-agent/config.yaml"`,
 		"Restart=always",
+		// Exit 10 (upgraded) and 11 (rolled back) are planned restarts, not failures.
+		"SuccessExitStatus=10 11",
 		"NoNewPrivileges=yes",
 		"ProtectSystem=strict",
 		"ProtectHome=read-only",

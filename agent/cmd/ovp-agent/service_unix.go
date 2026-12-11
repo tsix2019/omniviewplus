@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/tsix2019/omniviewplus/agent/config"
+	"github.com/tsix2019/omniviewplus/internal/selfupdate"
 	"github.com/tsix2019/omniviewplus/proto/meta"
 )
 
@@ -545,7 +546,8 @@ func (s *system) uninstall() (string, error) {
 
 // systemdUnitFile returns the hardened unit. The agent only needs to read
 // /proc and /sys, talk to the network, write its state directory and, for
-// the self-upgrade, its own install directory.
+// the self-upgrade, its own install directory. The self-upgrade's exit codes
+// are planned restarts, so they are not logged as failures.
 func systemdUnitFile(exe, cfgPath, stateDir string) string {
 	return `[Unit]
 Description=` + meta.Name + ` agent
@@ -560,6 +562,7 @@ Group=` + serviceUser + `
 ExecStart=` + strconv.Quote(exe) + ` run --config ` + strconv.Quote(cfgPath) + `
 Restart=always
 RestartSec=5
+SuccessExitStatus=` + strconv.Itoa(selfupdate.ExitRestart) + ` ` + strconv.Itoa(selfupdate.ExitRolledBack) + `
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=read-only
