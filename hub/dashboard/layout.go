@@ -130,7 +130,8 @@ func Normalize(raw []byte) (string, error) {
 		if w.X < 0 || w.Y < 0 || w.Y > maxRow || w.W < 1 || w.H < 1 || w.H > maxHeight {
 			return "", fmt.Errorf("%s: need x >= 0, 0 <= y <= %d, w >= 1, 1 <= h <= %d", at, maxRow, maxHeight)
 		}
-		if w.X+w.W > l.Cols {
+		// w.X+w.W could overflow; with w.W >= 1 and l.Cols <= 24 this cannot.
+		if w.W > l.Cols || w.X > l.Cols-w.W {
 			return "", fmt.Errorf("%s: x + w must not exceed cols (%d)", at, l.Cols)
 		}
 		w.Title = cleanLine(w.Title, maxTitle)

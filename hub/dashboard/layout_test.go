@@ -93,6 +93,8 @@ func TestNormalizeRejects(t *testing.T) {
 		{"cols zero", `{"cols": 0, "widgets": []}`, "cols"},
 		{"cols too large", `{"cols": 25, "widgets": []}`, "cols"},
 		{"x + w exceeds cols", widget(`{"id":"a","x":7,"y":0,"w":6,"h":1,` + text + `}`), "widgets[0]: x + w"},
+		{"x + w overflows", widget(`{"id":"a","x":5000000000000000000,"y":0,"w":5000000000000000000,"h":1,` + text + `}`), "widgets[0]: x + w"},
+		{"huge x", widget(`{"id":"a","x":9223372036854775807,"y":0,"w":1,"h":1,` + text + `}`), "widgets[0]: x + w"},
 		{"negative x", widget(`{"id":"a","x":-1,"y":0,"w":6,"h":1,` + text + `}`), "widgets[0]"},
 		{"zero width", widget(`{"id":"a","x":0,"y":0,"w":0,"h":1,` + text + `}`), "widgets[0]"},
 		{"zero height", widget(`{"id":"a","x":0,"y":0,"w":1,"h":0,` + text + `}`), "widgets[0]"},
