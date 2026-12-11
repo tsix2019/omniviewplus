@@ -37,6 +37,7 @@ tags:
   - name: probes
   - name: users
   - name: stream
+  - name: traffic
 
 paths:
   /healthz:
@@ -1410,6 +1411,127 @@ paths:
               schema: { $ref: "#/components/schemas/ProbeCreated" }
         default: { $ref: "#/components/responses/Error" }
 
+  /api/v1/devices/{id}/traffic:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [traffic]
+      operationId: getDeviceTraffic
+      summary: Traffic plan and current-cycle usage of a device
+      x-min-role: viewer
+      description: >-
+        Minimum role viewer. `configured` is false (and `plan` / `usage` are absent) when the device has no plan.
+        404 `not_found` for an unknown device.
+      responses:
+        "200":
+          description: Plan and usage.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TrafficStatus" }
+        default: { $ref: "#/components/responses/Error" }
+    put:
+      tags: [traffic]
+      operationId: putDeviceTraffic
+      summary: Create or replace the traffic plan of a device
+      x-min-role: operator
+      description: >-
+        Minimum role operator. Full replacement: omitted fields take their defaults.
+        When `anchor_at` is omitted or 0, an existing plan with the same `cycle_kind`
+        keeps its anchor; otherwise the anchor is the current time.
+        Changing `iface` drops the counter baseline (the next report is not counted).
+        `iface` and `price` are stored without control or bidi characters and surrounding spaces;
+        their limits are in bytes. 400 `bad_request` for an invalid value, 404 `not_found` for an unknown device.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TrafficPlanInput" }
+      responses:
+        "200":
+          description: The saved plan and its current usage.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TrafficStatus" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [traffic]
+      operationId: deleteDeviceTraffic
+      summary: Delete the traffic plan and all recorded cycles of a device
+      x-min-role: operator
+      description: Minimum role operator. 404 `not_found` when the device does not exist or has no plan.
+      responses:
+        "204":
+          description: Deleted.
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/v1/devices/{id}/traffic/calibrate:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [traffic]
+      operationId: calibrateDeviceTraffic
+      summary: Set the actual usage of the current cycle
+      x-min-role: operator
+      description: >-
+        Minimum role operator. `used_bytes` is the total the provider reports for the
+        current cycle, in the plan's `direction` semantics. The hub stores the difference
+        as adjustments; traffic measured afterwards is added on top. 404 `not_found` without a plan.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TrafficCalibrateInput" }
+      responses:
+        "200":
+          description: Plan and usage after calibration.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TrafficStatus" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/v1/devices/{id}/traffic/reset:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [traffic]
+      operationId: resetDeviceTraffic
+      summary: Start a new cycle now
+      x-min-role: operator
+      description: >-
+        Minimum role operator. Allowed for `manual` and `days` plans: `anchor_at` becomes
+        the current time and a new cycle starts with zero usage. 409 `conflict` for `monthly` plans,
+        404 `not_found` without a plan. No request body.
+      responses:
+        "200":
+          description: Plan and usage after the reset.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TrafficStatus" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/v1/devices/{id}/traffic/history:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [traffic]
+      operationId: listDeviceTrafficHistory
+      summary: Billing cycles of a device, newest first
+      x-min-role: viewer
+      description: >-
+        Minimum role viewer. The first item of the first page is the current cycle (with zero usage
+        when nothing was recorded in it yet), followed by the recorded past cycles.
+        Empty list when the device has no plan. 404 `not_found` for an unknown device.
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Cycles.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TrafficHistory" }
+        default: { $ref: "#/components/responses/Error" }
+
 components:
   securitySchemes:
     cookieAuth:
@@ -2614,3 +2736,132 @@ components:
           properties:
             push_token: { type: string, description: "Only for kind push: the heartbeat token, ovp_hb_ plus 43 characters. Returned once." }
             push_url: { type: string, description: "Only for kind push: the absolute URL to request, <hub address>/api/v1/push/<token>. Returned once." }
+
+    TrafficPlan:
+      type: object
+      required: [iface, cycle_kind, cycle_day, cycle_days, anchor_at, tz, quota_bytes, direction, price, updated_at]
+      properties:
+        iface:
+          type: string
+          description: Interface whose counters are billed; empty string means the total of all non-virtual interfaces.
+        cycle_kind:
+          type: string
+          enum: [monthly, days, manual]
+        cycle_day:
+          type: integer
+          minimum: 1
+          maximum: 31
+          description: "monthly: day of month the cycle starts on; clamped to the last day of shorter months."
+        cycle_days:
+          type: integer
+          minimum: 1
+          maximum: 366
+          description: "days: cycle length in days."
+        anchor_at:
+          type: integer
+          format: int64
+          description: "Unix ms. days: start of the first cycle; manual: start of the current cycle. Unused for monthly."
+        tz:
+          type: string
+          description: IANA time zone used for monthly cycle boundaries.
+          example: Asia/Shanghai
+        quota_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+          description: 0 means no quota.
+        direction:
+          type: string
+          enum: [both, rx, tx, max]
+          description: "How rx and tx are merged into used_bytes: both = rx + tx, max = the larger one."
+        expires_at:
+          type: integer
+          format: int64
+          description: Unix ms when the service expires. Absent when not set.
+        price:
+          type: string
+          maxLength: 64
+          description: Free-text note, e.g. "$5/mo".
+        updated_at:
+          type: integer
+          format: int64
+          description: Unix ms.
+
+    TrafficPlanInput:
+      type: object
+      additionalProperties: false
+      required: [cycle_kind]
+      properties:
+        iface: { type: string, maxLength: 128, default: "", description: "At most 128 bytes after cleaning." }
+        cycle_kind: { type: string, enum: [monthly, days, manual] }
+        cycle_day: { type: integer, minimum: 1, maximum: 31, default: 1 }
+        cycle_days: { type: integer, minimum: 1, maximum: 366, default: 30 }
+        anchor_at:
+          type: integer
+          format: int64
+          description: Unix ms, not in the future. Omit to keep the existing anchor (same cycle_kind) or use the current time.
+        tz: { type: string, default: UTC, description: "Canonical IANA zone name, at most 64 bytes; not Local." }
+        quota_bytes: { type: integer, format: int64, minimum: 0, maximum: 9007199254740992, default: 0 }
+        direction: { type: string, enum: [both, rx, tx, max], default: both }
+        expires_at:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Unix ms. Omit for no expiry.
+        price: { type: string, maxLength: 64, default: "", description: "At most 64 bytes after cleaning." }
+
+    TrafficCycle:
+      type: object
+      required: [cycle_start, rx_bytes, tx_bytes, adj_rx_bytes, adj_tx_bytes, used_bytes]
+      properties:
+        cycle_start: { type: integer, format: int64, description: "Unix ms." }
+        cycle_end:
+          type: integer
+          format: int64
+          description: >-
+            Unix ms, exclusive. For past cycles the start of the next recorded cycle; for the current cycle
+            its scheduled end. Absent for the current cycle of a manual plan.
+        rx_bytes: { type: integer, format: int64, description: "Measured received bytes, without adjustment." }
+        tx_bytes: { type: integer, format: int64, description: "Measured sent bytes, without adjustment." }
+        adj_rx_bytes: { type: integer, format: int64, description: "Calibration offset for rx; may be negative." }
+        adj_tx_bytes: { type: integer, format: int64, description: "Calibration offset for tx; may be negative." }
+        used_bytes: { type: integer, format: int64, minimum: 0, description: "Adjusted usage merged by the plan's direction." }
+
+    TrafficUsage:
+      allOf:
+        - $ref: "#/components/schemas/TrafficCycle"
+        - type: object
+          properties:
+            quota_pct:
+              type: number
+              description: used_bytes / quota_bytes x 100; may exceed 100. Absent when the plan has no quota.
+            days_left:
+              type: number
+              description: Fractional days until expires_at; negative once expired. Absent when the plan has no expiry.
+
+    TrafficStatus:
+      type: object
+      required: [configured]
+      properties:
+        configured: { type: boolean }
+        plan: { $ref: "#/components/schemas/TrafficPlan" }
+        usage: { $ref: "#/components/schemas/TrafficUsage" }
+
+    TrafficCalibrateInput:
+      type: object
+      additionalProperties: false
+      required: [used_bytes]
+      properties:
+        used_bytes: { type: integer, format: int64, minimum: 0, maximum: 9007199254740992 }
+
+    TrafficHistory:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/TrafficCycle" }
+        next_cursor:
+          type: string
+          nullable: true
+          description: Null on the last page.

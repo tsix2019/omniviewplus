@@ -964,6 +964,102 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/devices/{id}/traffic": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Traffic plan and current-cycle usage of a device
+         * @description Minimum role viewer. `configured` is false (and `plan` / `usage` are absent) when the device has no plan. 404 `not_found` for an unknown device.
+         */
+        get: operations["getDeviceTraffic"];
+        /**
+         * Create or replace the traffic plan of a device
+         * @description Minimum role operator. Full replacement: omitted fields take their defaults. When `anchor_at` is omitted or 0, an existing plan with the same `cycle_kind` keeps its anchor; otherwise the anchor is the current time. Changing `iface` drops the counter baseline (the next report is not counted). `iface` and `price` are stored without control or bidi characters and surrounding spaces; their limits are in bytes. 400 `bad_request` for an invalid value, 404 `not_found` for an unknown device.
+         */
+        put: operations["putDeviceTraffic"];
+        post?: never;
+        /**
+         * Delete the traffic plan and all recorded cycles of a device
+         * @description Minimum role operator. 404 `not_found` when the device does not exist or has no plan.
+         */
+        delete: operations["deleteDeviceTraffic"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/devices/{id}/traffic/calibrate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set the actual usage of the current cycle
+         * @description Minimum role operator. `used_bytes` is the total the provider reports for the current cycle, in the plan's `direction` semantics. The hub stores the difference as adjustments; traffic measured afterwards is added on top. 404 `not_found` without a plan.
+         */
+        post: operations["calibrateDeviceTraffic"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/devices/{id}/traffic/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start a new cycle now
+         * @description Minimum role operator. Allowed for `manual` and `days` plans: `anchor_at` becomes the current time and a new cycle starts with zero usage. 409 `conflict` for `monthly` plans, 404 `not_found` without a plan. No request body.
+         */
+        post: operations["resetDeviceTraffic"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/devices/{id}/traffic/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Billing cycles of a device, newest first
+         * @description Minimum role viewer. The first item of the first page is the current cycle (with zero usage when nothing was recorded in it yet), followed by the recorded past cycles. Empty list when the device has no plan. 404 `not_found` for an unknown device.
+         */
+        get: operations["listDeviceTrafficHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2067,6 +2163,148 @@ export interface components {
             push_token?: string;
             /** @description Only for kind push: the absolute URL to request, <hub address>/api/v1/push/<token>. Returned once. */
             push_url?: string;
+        };
+        TrafficPlan: {
+            /** @description Interface whose counters are billed; empty string means the total of all non-virtual interfaces. */
+            iface: string;
+            /** @enum {string} */
+            cycle_kind: "monthly" | "days" | "manual";
+            /** @description monthly: day of month the cycle starts on; clamped to the last day of shorter months. */
+            cycle_day: number;
+            /** @description days: cycle length in days. */
+            cycle_days: number;
+            /**
+             * Format: int64
+             * @description Unix ms. days: start of the first cycle; manual: start of the current cycle. Unused for monthly.
+             */
+            anchor_at: number;
+            /**
+             * @description IANA time zone used for monthly cycle boundaries.
+             * @example Asia/Shanghai
+             */
+            tz: string;
+            /**
+             * Format: int64
+             * @description 0 means no quota.
+             */
+            quota_bytes: number;
+            /**
+             * @description How rx and tx are merged into used_bytes: both = rx + tx, max = the larger one.
+             * @enum {string}
+             */
+            direction: "both" | "rx" | "tx" | "max";
+            /**
+             * Format: int64
+             * @description Unix ms when the service expires. Absent when not set.
+             */
+            expires_at?: number;
+            /** @description Free-text note, e.g. "$5/mo". */
+            price: string;
+            /**
+             * Format: int64
+             * @description Unix ms.
+             */
+            updated_at: number;
+        };
+        TrafficPlanInput: {
+            /**
+             * @description At most 128 bytes after cleaning.
+             * @default
+             */
+            iface: string;
+            /** @enum {string} */
+            cycle_kind: "monthly" | "days" | "manual";
+            /** @default 1 */
+            cycle_day: number;
+            /** @default 30 */
+            cycle_days: number;
+            /**
+             * Format: int64
+             * @description Unix ms, not in the future. Omit to keep the existing anchor (same cycle_kind) or use the current time.
+             */
+            anchor_at?: number;
+            /**
+             * @description Canonical IANA zone name, at most 64 bytes; not Local.
+             * @default UTC
+             */
+            tz: string;
+            /**
+             * Format: int64
+             * @default 0
+             */
+            quota_bytes: number;
+            /**
+             * @default both
+             * @enum {string}
+             */
+            direction: "both" | "rx" | "tx" | "max";
+            /**
+             * Format: int64
+             * @description Unix ms. Omit for no expiry.
+             */
+            expires_at?: number;
+            /**
+             * @description At most 64 bytes after cleaning.
+             * @default
+             */
+            price: string;
+        };
+        TrafficCycle: {
+            /**
+             * Format: int64
+             * @description Unix ms.
+             */
+            cycle_start: number;
+            /**
+             * Format: int64
+             * @description Unix ms, exclusive. For past cycles the start of the next recorded cycle; for the current cycle its scheduled end. Absent for the current cycle of a manual plan.
+             */
+            cycle_end?: number;
+            /**
+             * Format: int64
+             * @description Measured received bytes, without adjustment.
+             */
+            rx_bytes: number;
+            /**
+             * Format: int64
+             * @description Measured sent bytes, without adjustment.
+             */
+            tx_bytes: number;
+            /**
+             * Format: int64
+             * @description Calibration offset for rx; may be negative.
+             */
+            adj_rx_bytes: number;
+            /**
+             * Format: int64
+             * @description Calibration offset for tx; may be negative.
+             */
+            adj_tx_bytes: number;
+            /**
+             * Format: int64
+             * @description Adjusted usage merged by the plan's direction.
+             */
+            used_bytes: number;
+        };
+        TrafficUsage: components["schemas"]["TrafficCycle"] & {
+            /** @description used_bytes / quota_bytes x 100; may exceed 100. Absent when the plan has no quota. */
+            quota_pct?: number;
+            /** @description Fractional days until expires_at; negative once expired. Absent when the plan has no expiry. */
+            days_left?: number;
+        };
+        TrafficStatus: {
+            configured: boolean;
+            plan?: components["schemas"]["TrafficPlan"];
+            usage?: components["schemas"]["TrafficUsage"];
+        };
+        TrafficCalibrateInput: {
+            /** Format: int64 */
+            used_bytes: number;
+        };
+        TrafficHistory: {
+            items: components["schemas"]["TrafficCycle"][];
+            /** @description Null on the last page. */
+            next_cursor: string | null;
         };
     };
     responses: {
@@ -3985,6 +4223,154 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProbeCreated"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getDeviceTraffic: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Plan and usage. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrafficStatus"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putDeviceTraffic: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrafficPlanInput"];
+            };
+        };
+        responses: {
+            /** @description The saved plan and its current usage. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrafficStatus"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteDeviceTraffic: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    calibrateDeviceTraffic: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrafficCalibrateInput"];
+            };
+        };
+        responses: {
+            /** @description Plan and usage after calibration. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrafficStatus"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    resetDeviceTraffic: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Plan and usage after the reset. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrafficStatus"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listDeviceTrafficHistory: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                /** @description Value of `next_cursor` from the previous page. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cycles. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrafficHistory"];
                 };
             };
             default: components["responses"]["Error"];
