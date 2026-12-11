@@ -30,8 +30,9 @@
 #                    --uninstall only that binary is removed, and the service
 #                    and /opt/ovp-agent are left alone
 #   OVP_TEST_ROOT    with OVP_INSTALL_DIR and --uninstall: remove the service
-#                    files and /opt/ovp-agent below this absolute directory
-#                    (not /) instead of below /
+#                    files and /opt/ovp-agent below this existing absolute
+#                    directory (one that does not resolve to /) instead of
+#                    below /
 set -eu
 umask 022
 LC_ALL=C
@@ -539,11 +540,16 @@ uninstall_agent() {
       return 0
     fi
     case "$OVP_TEST_ROOT" in
-      /) die "OVP_TEST_ROOT must not be /" ;;
       /*) ;;
       *) die "OVP_TEST_ROOT must be an absolute path" ;;
     esac
-    root="$OVP_TEST_ROOT"
+    # Resolve it, so that //, /./, /tmp/.. or a symlink cannot stand for /.
+    root=$(cd -P -- "$OVP_TEST_ROOT" 2>/dev/null && pwd -P) ||
+      die "OVP_TEST_ROOT must be an existing directory"
+    case "$root" in
+      *[!/]*) ;;
+      *) die "OVP_TEST_ROOT must not be /" ;;
+    esac
     log "test hook OVP_TEST_ROOT: removing the service and the files below $root"
   fi
   remove_service "$root"
