@@ -44,17 +44,21 @@ func (s *Store) DeleteDevice(ctx context.Context, id int64) error {
 	})
 }
 
-// InventoryItem is one device_inventory row.
+// InventoryItem is one inventory document (a hardware or netinfo row of
+// device_inventory; the snapshot rows in that table are read by GetSnapshot).
 type InventoryItem struct {
 	Kind      string // hardware | netinfo
 	JSON      string
 	UpdatedAt int64
 }
 
-// GetInventory returns the stored inventory documents of a device; never nil.
+// GetInventory returns the stored hardware and netinfo documents of a
+// device; never nil. State snapshots (containers, smart, pools, services)
+// share the table but are not returned.
 func (s *Store) GetInventory(ctx context.Context, deviceID int64) ([]InventoryItem, error) {
 	rows, err := s.Reader().QueryContext(ctx,
-		`SELECT kind, json, updated_at FROM device_inventory WHERE device_id = ? ORDER BY kind`, deviceID)
+		`SELECT kind, json, updated_at FROM device_inventory
+		WHERE device_id = ? AND kind IN ('hardware', 'netinfo') ORDER BY kind`, deviceID)
 	if err != nil {
 		return nil, err
 	}

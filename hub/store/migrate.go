@@ -61,6 +61,13 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	if err != nil {
 		return err
 	}
+	return migrateTo(ctx, db, ms)
+}
+
+// migrateTo is migrate with the migrations this binary knows passed in, so
+// tests can play an older binary. It refuses a database whose schema is
+// newer than the last of ms.
+func migrateTo(ctx context.Context, db *sql.DB, ms []migration) error {
 	var cur int
 	if err := db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&cur); err != nil {
 		return fmt.Errorf("store: read schema version: %w", err)

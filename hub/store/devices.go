@@ -93,8 +93,9 @@ func (s *Store) ListDevices(ctx context.Context) ([]Device, error) {
 	return out, rows.Err()
 }
 
-// UpdateDeviceHello records what the agent reported in its Hello frame and
-// marks the device as seen now.
+// UpdateDeviceHello records what the agent reported in its Hello frame,
+// including its capability list (callers pass a validated Hello), and marks
+// the device as seen now.
 func (s *Store) UpdateDeviceHello(ctx context.Context, id int64, h *ovpv1.Hello, ip string) error {
 	unsupported := h.GetUnsupportedMetrics()
 	if unsupported == nil {
@@ -104,12 +105,22 @@ func (s *Store) UpdateDeviceHello(ctx context.Context, id int64, h *ovpv1.Hello,
 	if err != nil {
 		return err
 	}
+	// The capability list is written in the same statement, so a handshake
+	// that is refused afterwards leaves no trace of it either.
+	caps := h.GetCapabilities()
+	if caps == nil {
+		caps = []string{}
+	}
+	cj, err := json.Marshal(caps)
+	if err != nil {
+		return err
+	}
 	return s.Write(ctx, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, `UPDATE devices SET hostname = ?, os = ?, arch = ?, platform = ?, kernel = ?,
-			agent_version = ?, install_type = ?, unsupported = ?, last_seen = MAX(last_seen, ?), last_ip = ?
+			agent_version = ?, install_type = ?, unsupported = ?, capabilities = ?, last_seen = MAX(last_seen, ?), last_ip = ?
 			WHERE id = ?`,
 			h.GetHostname(), h.GetOs(), h.GetArch(), h.GetPlatform(), h.GetKernel(),
-			h.GetAgentVersion(), h.GetInstallType(), string(uj), s.nowMS(), ip, id)
+			h.GetAgentVersion(), h.GetInstallType(), string(uj), string(cj), s.nowMS(), ip, id)
 		if err != nil {
 			return err
 		}

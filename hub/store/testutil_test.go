@@ -49,3 +49,14 @@ func mustDevice(t *testing.T, st *Store, name string) int64 {
 	mustExec(t, st, `INSERT INTO devices(name, token_hash, created_at) VALUES(?, ?, ?)`, name, "hash-"+name, t0)
 	return queryInt(t, st, `SELECT id FROM devices WHERE name = ?`, name)
 }
+
+// latestVersion is the schema version Open migrates to: the number of
+// embedded migrations.
+func latestVersion(t *testing.T) int64 {
+	t.Helper()
+	ms, err := loadMigrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return int64(len(ms))
+}

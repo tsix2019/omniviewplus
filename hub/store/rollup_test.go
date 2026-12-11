@@ -201,7 +201,7 @@ func TestVacuumIntoIntegrityAndVersion(t *testing.T) {
 	if err != nil || len(problems) != 0 {
 		t.Fatalf("IntegrityCheck = %v, %v", problems, err)
 	}
-	if v, err := st.SchemaVersion(ctx); err != nil || v != 1 {
+	if v, err := st.SchemaVersion(ctx); err != nil || int64(v) != latestVersion(t) {
 		t.Fatalf("SchemaVersion = %d, %v", v, err)
 	}
 }

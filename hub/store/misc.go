@@ -6,8 +6,9 @@ import (
 	"errors"
 )
 
-// SaveInventory stores the latest hardware or netinfo document of a device.
-// It returns ErrNotFound if the device does not exist (for example because
+// SaveInventory stores the latest document of one kind for a device: a
+// hardware or netinfo inventory, or a containers, smart, pools or services
+// state snapshot (schema version 2). It returns ErrNotFound if the device does not exist (for example because
 // it was deleted while the document was on its way).
 func (s *Store) SaveInventory(ctx context.Context, deviceID int64, kind string, doc []byte) error {
 	return s.Write(ctx, func(tx *sql.Tx) error {

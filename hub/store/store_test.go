@@ -30,8 +30,8 @@ func TestOpenCreatesCompleteSchema(t *testing.T) {
 			t.Errorf("index %s missing", idx)
 		}
 	}
-	if v := queryInt(t, st, `PRAGMA user_version`); v != 1 {
-		t.Errorf("user_version = %d, want 1", v)
+	if v, want := queryInt(t, st, `PRAGMA user_version`), latestVersion(t); v != want {
+		t.Errorf("user_version = %d, want %d", v, want)
 	}
 }
 
@@ -78,7 +78,7 @@ func TestReopenKeepsDataAndVersion(t *testing.T) {
 	if queryInt(t, st, `SELECT COUNT(*) FROM settings WHERE key = 'k'`) != 1 {
 		t.Fatal("row lost after reopen")
 	}
-	if queryInt(t, st, `PRAGMA user_version`) != 1 {
+	if queryInt(t, st, `PRAGMA user_version`) != latestVersion(t) {
 		t.Fatal("user_version changed after reopen")
 	}
 }
