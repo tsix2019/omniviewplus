@@ -19,6 +19,7 @@ import (
 
 	"github.com/tsix2019/omniviewplus/agent/config"
 	"github.com/tsix2019/omniviewplus/internal/selfupdate"
+	"github.com/tsix2019/omniviewplus/internal/shellquote"
 	"github.com/tsix2019/omniviewplus/proto/meta"
 )
 
@@ -203,8 +204,12 @@ func (s *system) dedicatedUser() bool {
 }
 
 // advice says how to do cmd without running an untrusted binary as root.
-// Only the installed binary of a service user install is run as that user;
-// any other file is run by the account that owns it.
+// Only the installed binary of a service user install is run as that user,
+// who may read the config file; any other file is run by the account that
+// owns it, who may not, so diagnose (which needs no token) is pointed at an
+// empty configuration. Command lines name exe by its full path, because
+// sudo's secure_path may leave out /usr/local/bin, and are quoted for the
+// shell.
 func (s *system) advice(cmd, exe string) string {
 	asService := s.dedicatedUser() && within(filepath.Clean(exe), ownedBinDir)
 	switch cmd {
@@ -212,20 +217,22 @@ func (s *system) advice(cmd, exe string) string {
 		return `Remove the agent with "install.sh --uninstall" instead, which does not run the installed binary.`
 	case "update":
 		if asService {
-			return fmt.Sprintf(`Upgrade from the panel, or run the update as the service user instead: "%s", then restart the service.`, s.asServiceUser(exe+" update"))
+			return fmt.Sprintf(`Upgrade from the panel, or run the update as the service user instead: "%s", then restart the service.`, s.asServiceUser(shellquote.Join(exe, "update")))
 		}
 		return "Upgrade from the panel, or run the update without root, as the account that owns the file."
 	case "diagnose":
 		if asService {
-			return fmt.Sprintf(`Run it as the service user instead: "%s".`, s.asServiceUser(exe+" diagnose"))
+			return fmt.Sprintf(`Run it as the service user instead: "%s".`, s.asServiceUser(shellquote.Join(exe, "diagnose")))
 		}
-		return "Run it without root, or copy a verified binary to a directory only root can write and run that copy."
+		return fmt.Sprintf(`Run it without root, as the account that owns the file, with an empty configuration, since other accounts may not read the config file: "%s" (add --collectors if the config file sets them). `+
+			"Or copy a verified binary to a directory only root can write and run that copy.", shellquote.Join(exe, "diagnose", "--config", "/dev/null"))
 	}
 	return "Install with install.sh instead, which downloads and verifies a fresh copy, or copy a verified binary to a directory only root can write."
 }
 
-// asServiceUser returns a command line that runs cmd as the service user,
-// through sudo, else doas, else su (the service user has no login shell).
+// asServiceUser returns a command line that runs the shell command line cmd
+// as the service user: through sudo, else doas, else su, which runs it with
+// sh -c (the service user has no login shell).
 func (s *system) asServiceUser(cmd string) string {
 	switch {
 	case s.has("sudo"):
@@ -233,7 +240,7 @@ func (s *system) asServiceUser(cmd string) string {
 	case s.has("doas"):
 		return "doas -u " + serviceUser + " " + cmd
 	}
-	return "su -s /bin/sh " + serviceUser + " -c '" + cmd + "'"
+	return "su -s /bin/sh " + serviceUser + " -c " + shellquote.Quote(cmd)
 }
 
 // foreignWritable describes why another account than root may have changed

@@ -133,7 +133,11 @@ func windowsPreflight(exe, binDir string, elevated bool, c privCheck) (warning s
 	case "uninstall":
 		advice = `Remove the agent with "install.ps1 -Uninstall" instead, which does not run the installed binary.`
 	case "diagnose":
-		advice = "Run it from a prompt that is not elevated instead; it does not need administrator rights."
+		// Without elevation config.yaml cannot be read: only administrators
+		// and the service may. diagnose needs no token, so an empty
+		// configuration does.
+		advice = fmt.Sprintf(`Run it from a prompt that is not elevated instead, with an empty configuration, since only administrators may read config.yaml: "& '%s' diagnose --config NUL" in PowerShell (add --collectors if config.yaml sets them).`,
+			strings.ReplaceAll(exe, "'", "''"))
 	}
 	return "", fmt.Errorf("refusing to run %s as administrator: %s so that the agent can upgrade itself, "+
 		"so a compromised service may have replaced the file, and whatever it holds now would run with administrator rights. %s "+

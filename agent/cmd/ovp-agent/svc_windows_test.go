@@ -214,6 +214,12 @@ func TestWindowsPreflight(t *testing.T) {
 			}
 		}
 	}
+	// Without elevation config.yaml cannot be read (only administrators and
+	// the service may), so the advice points diagnose at an empty one.
+	_, err := windowsPreflight(installed, binDir, true, privCheck{cmd: "diagnose"})
+	if want := `"& '` + installed + `' diagnose --config NUL"`; err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("diagnose: err = %v, want the advice %s", err, want)
+	}
 	w, err := windowsPreflight(installed, binDir, true, privCheck{cmd: "uninstall", needAdmin: true, force: true})
 	if err != nil || !strings.HasPrefix(w, "warning: --force: ") || !strings.Contains(w, serviceAccount) {
 		t.Errorf("installed binary with --force: %q, %v; want a warning", w, err)

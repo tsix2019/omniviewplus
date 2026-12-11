@@ -774,7 +774,31 @@ func TestPreflightAdviceWithoutServiceUser(t *testing.T) {
 			if strings.Contains(msg, "sudo -u") {
 				t.Errorf("%s %s: the advice says sudo -u: %v", c.name, cmd, err)
 			}
+			// Without root the config file cannot be read, so diagnose is
+			// pointed at an empty one.
+			if want := `"` + c.exe + ` diagnose --config /dev/null"`; cmd == "diagnose" && !strings.Contains(msg, want) {
+				t.Errorf("%s diagnose: the advice lacks %s: %v", c.name, want, err)
+			}
 		}
+	}
+}
+
+// The advice quotes the binary's path for the shell, also inside su -c.
+func TestPreflightAdviceQuotesThePath(t *testing.T) {
+	s, rec := fakeSystem(t, "linux", []string{"sudo"}, "run/systemd/system")
+	const odd = "/home/me/my agent/ovp-agent"
+	rec.infos = map[string]pathInfo{s.path(odd): {uid: 501, gid: 20, mode: 0o755}}
+	if _, err := s.preflight(odd, privCheck{cmd: "diagnose"}); err == nil ||
+		!strings.Contains(err.Error(), `"'/home/me/my agent/ovp-agent' diagnose --config /dev/null"`) {
+		t.Errorf("err = %v, want the path quoted", err)
+	}
+
+	s, rec = fakeSystem(t, "linux", nil, "sbin/openrc-run")
+	const exe = "/opt/ovp-agent/ovp-agent"
+	rec.infos = map[string]pathInfo{s.path(exe): {uid: 999, gid: 999, mode: 0o755}}
+	if _, err := s.preflight(exe, privCheck{cmd: "update"}); err == nil ||
+		!strings.Contains(err.Error(), `"su -s /bin/sh ovp-agent -c '/opt/ovp-agent/ovp-agent update'", then restart the service`) {
+		t.Errorf("err = %v, want the su advice for update", err)
 	}
 }
 
