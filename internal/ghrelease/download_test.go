@@ -207,6 +207,9 @@ func TestDownloadRedirectCap(t *testing.T) {
 	n := 0
 	c.HTTP = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		n++
+		if n > 50 { // without a cap the loop would never end; fail fast instead
+			return nil, errors.New("transport: too many requests")
+		}
 		return &http.Response{StatusCode: http.StatusFound, Status: "302 Found", Request: r, Body: http.NoBody,
 			Header: http.Header{"Location": {fmt.Sprintf("https://hop%d.example/x", n)}}}, nil
 	})}

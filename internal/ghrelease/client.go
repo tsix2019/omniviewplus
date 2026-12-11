@@ -26,6 +26,8 @@ const (
 	maxSigBody  = 1 << 10 // SHA256SUMS.sig
 
 	maxRedirects = 10
+
+	minScrubLen = 4 // shorter URL pieces are not scrubbed from error text
 )
 
 // maxAssetBody bounds a downloaded release asset. A variable only so tests can
@@ -191,7 +193,9 @@ func (c *Client) downloadError(name, rawURL string, err error) error {
 
 // scrub replaces rawURL, the mirror and their credential-bearing parts
 // (userinfo, path, query) in text with "***". Without a mirror the download
-// URLs are public GitHub URLs and nothing is replaced.
+// URLs are public GitHub URLs and nothing is replaced. Pieces shorter than
+// minScrubLen are left alone so that messages such as "dial tcp 1.2.3.4" are
+// not garbled; dropping the *url.Error wrapper already removes the full URL.
 func (c *Client) scrub(text, rawURL string) string {
 	if c.Mirror == "" {
 		return text
@@ -215,7 +219,7 @@ func (c *Client) scrub(text, rawURL string) string {
 	sort.SliceStable(olds, func(i, j int) bool { return len(olds[i]) > len(olds[j]) })
 	pairs := make([]string, 0, 2*len(olds))
 	for _, o := range olds {
-		if strings.Trim(o, "/") != "" {
+		if len(strings.Trim(o, "/")) >= minScrubLen {
 			pairs = append(pairs, o, "***")
 		}
 	}
@@ -285,6 +289,11 @@ func (c *Client) fetchSmall(ctx context.Context, rel *Release, name string, limi
 // With Mirror set, the three downloads go to "<mirror>/<original URL>"; the
 // verification is unchanged. Redirects, also to other hosts, are followed (up
 // to 10), and errors never contain the mirror URL.
+//
+// Concurrent calls with the same dst are not supported: they share dst+".part"
+// and may remove or rename each other's partial file. Callers should download
+// into a private temporary directory (os.MkdirTemp) and move the result from
+// there.
 func (c *Client) Download(ctx context.Context, rel *Release, asset, dst string) error {
 	if !validName(asset) {
 		return fmt.Errorf("ghrelease: invalid asset name %q", asset)
