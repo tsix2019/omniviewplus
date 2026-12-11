@@ -25,10 +25,12 @@ services:
   #   container_name: ovp-agent
   #   restart: unless-stopped
   #   network_mode: host
+  #   # pid: host lets the agent see every process on the Docker host, and
+  #   # the read-only bind mounts below expose the host filesystem to it.
   #   pid: host
   #   environment:
   #     OVP_HUB: "http://127.0.0.1:4399"
-  #     OVP_ENROLL_TOKEN: "ovp_enr_..."
+  #     OVP_ENROLL_TOKEN: "${OVP_ENROLL_TOKEN}"  # set in a .env file next to this file
   #     HOST_PROC: /host/proc
   #     HOST_SYS: /host/sys
   #     HOST_ETC: /host/root/etc

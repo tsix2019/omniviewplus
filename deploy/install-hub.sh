@@ -33,7 +33,8 @@ Usage: install-hub.sh [options]
 
   --github-mirror URL   prefix for GitHub download URLs
   --uninstall           stop and remove the service and program files
-  --purge               with --uninstall: also delete the data directory
+  --purge               with --uninstall: also delete the data directory and env file
+                        (the ovp-hub user and group are left in place)
   --dry-run             print what would be done without changing anything
   -h, --help            show this help
 EOF
@@ -157,7 +158,7 @@ cp "$TMP/x/ovp-hub" "$PREFIX/ovp-hub.new"
 chmod 0755 "$PREFIX/ovp-hub.new"
 mv -f "$PREFIX/ovp-hub.new" "$PREFIX/ovp-hub"
 if [ -d "$TMP/x/agents" ]; then
-  cp "$TMP/x/agents/"* "$PREFIX/agents/"
+  cp -R "$TMP/x/agents/." "$PREFIX/agents/"
 fi
 chown -R ovp-hub:ovp-hub "$PREFIX"
 ln -sf "$PREFIX/ovp-hub" "$LINK"
@@ -185,9 +186,8 @@ fi
 cp "$TMP/x/deploy/ovp-hub.service" "$UNIT"
 chmod 0644 "$UNIT"
 systemctl daemon-reload
-systemctl enable ovp-hub.service >/dev/null 2>&1
-systemctl restart ovp-hub.service
+systemctl enable ovp-hub.service || die "systemctl enable ovp-hub.service failed"
+systemctl restart ovp-hub.service || die "systemctl restart ovp-hub.service failed (see: journalctl -u ovp-hub)"
 
-"$PREFIX/ovp-hub" version
 log "ovp-hub is running. Open http://<this-host>:4399 to create the administrator."
 log "Settings: $ENV_DIR/ovp-hub.env   Data: $DATA_DIR   Logs: journalctl -u ovp-hub"

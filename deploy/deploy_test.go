@@ -17,6 +17,17 @@ func read(t *testing.T, name string) string {
 	return string(b)
 }
 
+// active returns content with comment lines (starting with #) removed.
+func active(content string) string {
+	var out []string
+	for _, l := range strings.Split(content, "\n") {
+		if !strings.HasPrefix(strings.TrimSpace(l), "#") {
+			out = append(out, l)
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
 func wantAll(t *testing.T, file, content string, parts ...string) {
 	t.Helper()
 	for _, p := range parts {
@@ -100,5 +111,22 @@ func TestComposeAndNginxExamples(t *testing.T) {
 		"proxy_set_header Upgrade $http_upgrade",
 		"location /api/v1/stream",
 		"proxy_buffering off",
+	)
+}
+
+func TestRestartPolicyAndStateDir(t *testing.T) {
+	wantAll(t, "ovp-hub.service", active(read(t, "ovp-hub.service")),
+		"SuccessExitStatus=10 11",
+		"StateDirectoryMode=0700",
+		"StartLimitIntervalSec=",
+		"StartLimitBurst=",
+	)
+}
+
+func TestInstallHubScriptProtectsSecrets(t *testing.T) {
+	wantAll(t, "install-hub.sh", active(read(t, "install-hub.sh")),
+		"umask 077",
+		`if [ ! -e "$ENV_DIR/ovp-hub.env" ] && [ ! -L "$ENV_DIR/ovp-hub.env" ]; then`,
+		`chmod 0700 "$DATA_DIR"`,
 	)
 }
