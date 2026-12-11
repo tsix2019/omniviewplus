@@ -78,36 +78,45 @@ export function installGuards(router: Router): void {
 // before a hub upgrade: the new build has new hashed names.
 const STALE_CHUNK = /dynamically imported module|Importing a module script failed|Unable to preload CSS/i
 const CHUNK_RELOAD_KEY = 'ovp.chunkReload'
-const CHUNK_RELOAD_WINDOW_MS = 10_000
 
-function lastChunkReload(): { path?: unknown; at?: unknown } | null {
+function reloadedPath(): unknown {
   try {
-    return JSON.parse(sessionStorage.getItem(CHUNK_RELOAD_KEY) ?? 'null') as { path?: unknown; at?: unknown } | null
+    return (JSON.parse(sessionStorage.getItem(CHUNK_RELOAD_KEY) ?? 'null') as { path?: unknown } | null)?.path
   } catch {
-    return null
+    return undefined
   }
 }
 
 // installChunkReload loads the target page as a new document when its view
 // chunk is gone, so a long-lived tab picks up the new build instead of
-// silently not navigating. If the same page fails again within a few seconds
-// of such a reload, the cause is something else, so it stops and says so.
+// silently not navigating. A marker in sessionStorage allows one such reload
+// per page until a navigation works, however long the reload takes; if the
+// page fails again after its reload, the cause is something else, so it stops
+// and says so.
 export function installChunkReload(router: Router): void {
   router.onError((err: unknown, to) => {
     const text = err instanceof Error ? err.message : String(err)
     if (!STALE_CHUNK.test(text)) return
-    const now = Date.now()
-    const last = lastChunkReload()
-    if (last && last.path === to.fullPath && typeof last.at === 'number' && now - last.at < CHUNK_RELOAD_WINDOW_MS) {
+    if (reloadedPath() === to.fullPath) {
       pushToast({ kind: 'error', message: translate('errors.page_load') })
       return
     }
     try {
-      sessionStorage.setItem(CHUNK_RELOAD_KEY, JSON.stringify({ path: to.fullPath, at: now }))
+      sessionStorage.setItem(CHUNK_RELOAD_KEY, JSON.stringify({ path: to.fullPath }))
     } catch {
-      // storage disabled: reload anyway, the window check is a safety net
+      // Storage disabled: no marker means no reload either, or it could loop.
+      pushToast({ kind: 'error', message: translate('errors.page_load') })
+      return
     }
     hardNavigate(to.fullPath)
+  })
+  router.afterEach((_to, _from, failure) => {
+    if (failure) return
+    try {
+      sessionStorage.removeItem(CHUNK_RELOAD_KEY)
+    } catch {
+      // storage disabled
+    }
   })
 }
 

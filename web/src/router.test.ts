@@ -200,7 +200,7 @@ describe('stale chunks after a hub upgrade', () => {
     for (const t of [...toasts]) dismissToast(t.id)
   })
 
-  it('loads the page again as a new document, once, and says so if that did not help', async () => {
+  it('reloads a page at most once, however slow the reload, until a navigation works', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(1_790_000_000_000)
     try {
@@ -209,15 +209,21 @@ describe('stale chunks after a hub upgrade', () => {
       await router.push('/board?x=1').catch(() => {})
       expect(leave).toHaveBeenCalledWith('/board?x=1')
 
-      // After the reload the same page fails again right away: no reload loop.
+      // The reload took a minute and the same page fails again: no second
+      // reload, however much time passed.
       leave.mockClear()
+      vi.setSystemTime(1_790_000_000_000 + 60_000)
       await makeRouter().push('/board?x=1').catch(() => {})
       expect(leave).not.toHaveBeenCalled()
       expect(toasts.map((t) => t.message)).toEqual(['This page could not be loaded. Check your connection and reload the panel.'])
-
-      // Much later it is a new upgrade again.
-      vi.setSystemTime(1_790_000_000_000 + 60_000)
+      vi.setSystemTime(1_790_000_000_000 + 3_600_000)
       await makeRouter().push('/board?x=1').catch(() => {})
+      expect(leave).not.toHaveBeenCalled()
+
+      // A navigation that works clears the marker; the next upgrade may reload again.
+      const fresh = makeRouter()
+      await fresh.push('/')
+      await fresh.push('/board?x=1').catch(() => {})
       expect(leave).toHaveBeenCalledWith('/board?x=1')
     } finally {
       vi.useRealTimers()
