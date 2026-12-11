@@ -36,6 +36,7 @@ type poolInfo struct {
 	Members []poolMember `json:"members"`
 
 	hasUsed bool
+	seen    time.Time // when the data was last read successfully (zero until set by refresh)
 }
 
 type poolsSnapshot struct {
@@ -294,7 +295,7 @@ func (c *poolsCollector) refresh(ctx context.Context) {
 	zfs, btrfs, md := c.sources()
 	pools := []poolInfo{}
 	if zfs {
-		ps, err := readZFS(ctx, o.Runner, c.previous("zfs"))
+		ps, err := readZFS(ctx, o.Runner, c.previousAt("zfs", o.Clock.Now()))
 		if errors.Is(err, execx.ErrNotFound) {
 			c.mu.Lock()
 			c.zfs = false
@@ -303,7 +304,7 @@ func (c *poolsCollector) refresh(ctx context.Context) {
 		pools = append(pools, ps...)
 	}
 	if btrfs {
-		ps, err := readBtrfs(ctx, o.Runner, o.ProcRoot, hostRoot(runtime.GOOS, os.Getenv("HOST_ROOT")), c.previous("btrfs"))
+		ps, err := readBtrfs(ctx, o.Runner, o.ProcRoot, hostRoot(runtime.GOOS, os.Getenv("HOST_ROOT")), c.previousAt("btrfs", o.Clock.Now()))
 		if errors.Is(err, execx.ErrNotFound) {
 			c.mu.Lock()
 			c.btrfs = false
@@ -314,6 +315,12 @@ func (c *poolsCollector) refresh(ctx context.Context) {
 	if md {
 		if b, err := os.ReadFile(c.mdstatPath()); err == nil {
 			pools = append(pools, parseMdstat(b)...)
+		}
+	}
+	now := o.Clock.Now()
+	for i := range pools {
+		if pools[i].seen.IsZero() {
+			pools[i].seen = now // freshly read; kept-over entries retain their old time
 		}
 	}
 	c.mu.Lock()
@@ -344,6 +351,21 @@ func (c *poolsCollector) refresh(ctx context.Context) {
 		return
 	}
 	c.cache.set(samples, snap)
+}
+
+// poolsMaxStale bounds how long a failing tool's last good result is replayed.
+const poolsMaxStale = 3 * poolsInterval
+
+// previousAt returns the last good pools of one type, by name, dropping entries
+// older than poolsMaxStale so a failing tool cannot replay an old "ok" forever.
+func (c *poolsCollector) previousAt(typ string, now time.Time) map[string]poolInfo {
+	m := c.previous(typ)
+	for k, p := range m {
+		if now.Sub(p.seen) > poolsMaxStale {
+			delete(m, k)
+		}
+	}
+	return m
 }
 
 // previous returns the last good pools of one type, by name.

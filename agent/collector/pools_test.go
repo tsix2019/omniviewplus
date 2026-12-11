@@ -250,3 +250,29 @@ func TestPoolsKeepPreviousOnTransientFailure(t *testing.T) {
 		t.Fatal("snapshot lost")
 	}
 }
+
+func TestPoolsStaleDataExpires(t *testing.T) {
+	r := poolsFake(t)
+	clk := testClock()
+	c := newPools()
+	c.preset = &DeepOptions{Runner: r, Clock: clk, ProcRoot: filepath.Join("testdata", "proc", "pools"), Inline: true}
+	c.Collect(context.Background(), 0, nil)
+	r.Set("zpool list -Hp -o name,size,allocated,health", "", 1)
+	r.Set("btrfs filesystem usage -b /mnt/data", "", 1)
+
+	clk.Advance(poolsInterval + time.Second) // 1 failed interval: still replayed
+	out, _ := c.Collect(context.Background(), 0, nil)
+	if !hasSample(out, metrics.PoolHealth, "zfs:tank") {
+		t.Fatal("data dropped too early")
+	}
+	for i := 0; i < 3; i++ { // total age now beyond 3 intervals
+		clk.Advance(poolsInterval + time.Second)
+		out, _ = c.Collect(context.Background(), 0, nil)
+	}
+	if hasSample(out, metrics.PoolHealth, "zfs:tank") || hasSample(out, metrics.PoolHealth, "btrfs:/mnt/data") {
+		t.Fatalf("stale zfs/btrfs data still replayed: %v", out)
+	}
+	if !hasSample(out, metrics.PoolHealth, "md:md0") {
+		t.Fatal("md data must be unaffected")
+	}
+}
