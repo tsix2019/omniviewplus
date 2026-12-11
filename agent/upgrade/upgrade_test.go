@@ -33,6 +33,8 @@ type fixture struct {
 	replacedVersion string
 	replaceErr      error
 	pending         bool
+	notFound        string // a /dl/ path the hub answers 404 for
+	paths           []string
 	confirmed       atomic.Int32
 	rolledBack      atomic.Int32
 }
@@ -47,7 +49,8 @@ func newFixture(t *testing.T, mod func(o *Options)) *fixture {
 	}
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.hits.Add(1)
-		if !strings.HasPrefix(r.URL.Path, "/dl/ovp-agent_") {
+		f.paths = append(f.paths, r.URL.Path)
+		if !strings.HasPrefix(r.URL.Path, "/dl/ovp-agent_") || r.URL.Path == f.notFound {
 			http.NotFound(w, r)
 			return
 		}
@@ -170,6 +173,49 @@ func TestHandleAcceptsHubRelativeURL(t *testing.T) {
 	}
 }
 
+// The hub announces <public_url>/dl/<name> when public_url is set, but the
+// agent may reach the hub at another address (LAN, docker-compose). Only the
+// file name is taken from the URL: the download always goes to the hub the
+// agent is configured for.
+func TestHandleDownloadsFromTheConfiguredHubOnly(t *testing.T) {
+	for _, announced := range []string{
+		"https://mon.example.com/dl/ovp-agent_0.2.0_linux_amd64",
+		"https://mon.example.com:443/ovp/dl/ovp-agent_0.2.0_linux_amd64",
+		"https://evil.example.com/dl/ovp-agent_0.2.0_linux_amd64?x=1#y",
+	} {
+		f := newFixture(t, nil)
+		u := f.msg("0.2.0")
+		u.Url = announced
+		if res := f.g.Handle(context.Background(), u); res != nil {
+			t.Fatalf("%s: Handle = %v, want success", announced, res)
+		}
+		if strings.Join(f.paths, " ") != "/dl/ovp-agent_0.2.0_linux_amd64" || f.replacedData != string(f.payload) {
+			t.Errorf("%s: the hub got %v, want one request for /dl/ovp-agent_0.2.0_linux_amd64", announced, f.paths)
+		}
+	}
+}
+
+func TestHandleKeepsTheHubPathPrefix(t *testing.T) {
+	var got []string
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.URL.Path)
+		w.Write([]byte("pretend this is the new ovp-agent binary"))
+	}))
+	t.Cleanup(hub.Close)
+	f := newFixture(t, func(o *Options) { o.HubURL = hub.URL + "/ovp/" })
+	for _, announced := range []string{"/dl/ovp-agent_0.2.0_linux_amd64", "https://mon.example.com/ovp/dl/ovp-agent_0.2.0_linux_amd64"} {
+		got = nil
+		u := f.msg("0.2.0")
+		u.Url = announced
+		if res := f.g.Handle(context.Background(), u); res != nil {
+			t.Fatalf("%s: Handle = %v, want success", announced, res)
+		}
+		if strings.Join(got, " ") != "/ovp/dl/ovp-agent_0.2.0_linux_amd64" {
+			t.Errorf("%s: the hub got %v, want /ovp/dl/ovp-agent_0.2.0_linux_amd64", announced, got)
+		}
+	}
+}
+
 func TestHandleRefusesManagedInstalls(t *testing.T) {
 	for name, mod := range map[string]func(o *Options){
 		"docker":           func(o *Options) { o.InstallType = "docker" },
@@ -209,13 +255,27 @@ func TestHandleRejectsBadRequests(t *testing.T) {
 	invalid := f.msg("latest")
 	f.wantFailure(invalid, "version")
 
-	foreign := f.msg("0.2.0")
-	foreign.Url = "https://evil.example.com/dl/ovp-agent_0.2.0_linux_amd64"
-	f.wantFailure(foreign, "not on the hub")
-
 	elsewhere := f.msg("0.2.0")
 	elsewhere.Url = f.srv.URL + "/api/v1/devices"
 	f.wantFailure(elsewhere, "/dl/")
+
+	nested := f.msg("0.2.0")
+	nested.Url = f.srv.URL + "/dl/x/ovp-agent_0.2.0_linux_amd64"
+	f.wantFailure(nested, "/dl/")
+
+	notAgent := f.msg("0.2.0")
+	notAgent.Url = f.srv.URL + "/dl/install.sh"
+	f.wantFailure(notAgent, "file name")
+
+	otherVersion := f.msg("0.2.0")
+	otherVersion.Url = f.srv.URL + "/dl/ovp-agent_0.3.0_linux_amd64"
+	f.wantFailure(otherVersion, "file name")
+
+	for _, raw := range []string{"", "::", "/dl/", "/dl/%2e%2e"} {
+		bad := f.msg("0.2.0")
+		bad.Url = raw
+		f.wantFailure(bad, "URL")
+	}
 
 	badSum := f.msg("0.2.0")
 	badSum.Sha256 = "abc"
@@ -250,7 +310,8 @@ func TestHandleVerifiesTheDownload(t *testing.T) {
 	f.wantFailure(long, "size mismatch")
 
 	missing := f.msg("0.2.0")
-	missing.Url = f.srv.URL + "/dl/nothing-here"
+	missing.Url = f.srv.URL + "/dl/ovp-agent_0.2.0_linux_arm64"
+	f.notFound = "/dl/ovp-agent_0.2.0_linux_arm64"
 	f.wantFailure(missing, "404")
 
 	if f.replacedVersion != "" {
@@ -355,7 +416,7 @@ func TestHandleRefusesRedirectAwayFromHub(t *testing.T) {
 
 	f := newFixture(t, func(o *Options) { o.HubURL = hub.URL })
 	u := f.msg("0.2.0")
-	u.Url = hub.URL + "/dl/ovp-agent_0.2.0"
+	u.Url = hub.URL + "/dl/ovp-agent_0.2.0_linux_amd64"
 	f.wantFailure(u, "redirected away from the hub")
 	if otherHits.Load() != 0 {
 		t.Error("the redirect target must not be contacted")
@@ -380,7 +441,7 @@ func TestHandleRejectsConcurrentUpgrade(t *testing.T) {
 
 	f := newFixture(t, func(o *Options) { o.HubURL = hub.URL })
 	u := f.msg("0.2.0")
-	u.Url = hub.URL + "/dl/ovp-agent_0.2.0"
+	u.Url = hub.URL + "/dl/ovp-agent_0.2.0_linux_amd64"
 
 	first := make(chan *ovpv1.UpgradeResult, 1)
 	go func() { first <- f.g.Handle(context.Background(), u) }()

@@ -14,12 +14,14 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"time"
 
 	"github.com/tsix2019/omniviewplus/internal/clock"
+	"github.com/tsix2019/omniviewplus/internal/ghrelease"
 	"github.com/tsix2019/omniviewplus/internal/selfupdate"
 	"github.com/tsix2019/omniviewplus/internal/semver"
 	ovpv1 "github.com/tsix2019/omniviewplus/proto/ovp/v1"
@@ -158,7 +160,7 @@ func (g *Upgrader) apply(ctx context.Context, u *ovpv1.Upgrade) (bool, error) {
 	if size == 0 || size > maxBinaryBytes {
 		return false, fmt.Errorf("invalid size %d in the upgrade request", size)
 	}
-	src, err := g.resolve(u.GetUrl())
+	src, err := g.resolve(u.GetUrl(), want)
 	if err != nil {
 		return false, err
 	}
@@ -178,20 +180,28 @@ func (g *Upgrader) apply(ctx context.Context, u *ovpv1.Upgrade) (bool, error) {
 	return true, nil
 }
 
-// resolve turns Upgrade.url into an absolute address and insists that it
-// points below /dl/ on the hub this agent is configured for.
-func (g *Upgrader) resolve(raw string) (string, error) {
+// resolve turns Upgrade.url into the address to download from. Only the
+// file name is taken from the URL, which must be <anything>/dl/<name>: the
+// hub announces its public_url, which the agent may not be configured with
+// (a LAN address, docker-compose). The download always goes to <hub>/dl/<name>
+// on the hub this agent is configured for, and name must be the agent file
+// for the target version.
+func (g *Upgrader) resolve(raw, version string) (string, error) {
 	ref, err := url.Parse(raw)
 	if err != nil || raw == "" {
 		return "", errors.New("invalid download URL")
 	}
-	u := g.hub.ResolveReference(ref)
-	if u.Scheme != g.hub.Scheme || !strings.EqualFold(u.Host, g.hub.Host) {
-		return "", errors.New("download URL is not on the hub")
-	}
-	if !strings.Contains(u.Path, "/dl/") {
+	dir, name := path.Split(ref.Path)
+	if name == "" || (dir != "/dl/" && !strings.HasSuffix(dir, "/dl/")) {
 		return "", errors.New("download URL is not under /dl/")
 	}
+	v, _, _, ok := ghrelease.ParseAgentFileName(name)
+	if !ok || semver.Compare(v, version) != 0 {
+		return "", fmt.Errorf("download URL has no agent file name for %s", version)
+	}
+	u := *g.hub
+	u.Path = strings.TrimRight(u.Path, "/") + "/dl/" + name
+	u.RawPath, u.RawQuery, u.Fragment, u.ForceQuery = "", "", "", false
 	return u.String(), nil
 }
 
