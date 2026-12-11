@@ -14,10 +14,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tsix2019/omniviewplus/hub/alert"
 	"github.com/tsix2019/omniviewplus/hub/api"
 	"github.com/tsix2019/omniviewplus/hub/config"
 	"github.com/tsix2019/omniviewplus/hub/ingest"
 	"github.com/tsix2019/omniviewplus/hub/maintenance"
+	"github.com/tsix2019/omniviewplus/hub/notify"
 	"github.com/tsix2019/omniviewplus/hub/secret"
 	"github.com/tsix2019/omniviewplus/hub/store"
 	"github.com/tsix2019/omniviewplus/hub/stream"
@@ -182,6 +184,14 @@ func (a *app) serve(ctx context.Context) (err error) {
 
 	// wire:alert - plan 5 creates notify.NewDispatcher and alert.NewEngine
 	// here, calls RegisterRoutes and a.background(engine.Run).
+	disp := notify.NewDispatcher(a.st, a.box, a.clk)
+	defer disp.Close()
+	a.api.OnSecurity(disp.Security)
+
+	engine := alert.NewEngine(a.st, a.ing, disp, a.bus, a.clk, a.cfg.PublicURL)
+	engine.SetReportInterval(a.cfg.ReportInterval)
+	engine.RegisterRoutes(a.api)
+	a.background(engine.Run)
 
 	// wire:update - plan 7 adds the update checker, the /dl/ and installer
 	// routes and a.ing.OnUpgradeResult here.
