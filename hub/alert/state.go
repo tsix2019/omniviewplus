@@ -164,8 +164,9 @@ func (e *Engine) renotify(ctx context.Context, nowMS int64, s *state, in input) 
 	e.n.Send(in.rule.ChannelIDs, e.message(event, a, nowMS))
 }
 
-// message builds the notification for an alert. At is always "now", because
-// channel signatures are computed from it; the firing time goes into the body.
+// message builds the notification for an alert. At is the time of this
+// notification; the firing time goes into the body. (Signed channels sign
+// with the time of each delivery attempt, not with At.)
 func (e *Engine) message(event string, a *store.Alert, nowMS int64) notify.Message {
 	m := notify.Message{Event: event, Severity: a.Severity, Title: a.Title, Body: a.Detail, Device: a.DeviceName, At: time.UnixMilli(nowMS)}
 	switch event {

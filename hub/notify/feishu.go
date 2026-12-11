@@ -58,7 +58,7 @@ func (f feishu) Send(ctx context.Context, raw json.RawMessage, msg Message) erro
 	body.MsgType = "text"
 	body.Content.Text = truncateBytes(msg.Text(), 16000) // the request body limit is 20 KB
 	if c.Secret != "" {
-		ts := msg.At.Unix()
+		ts := msg.signTime().Unix()
 		body.Timestamp = strconv.FormatInt(ts, 10)
 		body.Sign = feishuSign(c.Secret, ts)
 	}

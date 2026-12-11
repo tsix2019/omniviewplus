@@ -61,7 +61,7 @@ func (dingtalk) Send(ctx context.Context, raw json.RawMessage, msg Message) erro
 		if err != nil {
 			return errors.New("dingtalk: invalid webhook")
 		}
-		ts := msg.At.UnixMilli()
+		ts := msg.signTime().UnixMilli()
 		q := u.Query()
 		q.Set("timestamp", strconv.FormatInt(ts, 10))
 		q.Set("sign", dingtalkSign(c.Secret, ts))

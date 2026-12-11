@@ -232,5 +232,6 @@ func (d *Dispatcher) sendOnce(ctx context.Context, channelID int64, msg Message,
 	}
 	ctx, cancel := context.WithTimeout(ctx, d.sendTimeout)
 	defer cancel()
+	msg.attemptAt = d.clk.Now() // signatures use the time of this attempt
 	return impl.Send(ctx, cfg, msg)
 }

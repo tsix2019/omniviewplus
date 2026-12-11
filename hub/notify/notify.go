@@ -27,6 +27,22 @@ type Message struct {
 	Device   string
 	URL      string // link into the panel; empty when public_url is empty
 	At       time.Time
+
+	// attemptAt is the time of the current delivery attempt, set by the
+	// dispatcher for each attempt. Channels that sign requests with a
+	// timestamp (Feishu, DingTalk) use it through signTime: their bots
+	// reject a timestamp more than an hour off, and At can be older than
+	// that when a message waited in a queue or between retries.
+	attemptAt time.Time
+}
+
+// signTime is the timestamp a signed request must carry: the attempt time,
+// or At when the message did not come through the dispatcher.
+func (m Message) signTime() time.Time {
+	if !m.attemptAt.IsZero() {
+		return m.attemptAt
+	}
+	return m.At
 }
 
 // Channel is one notification channel type. Implementations are stateless;
