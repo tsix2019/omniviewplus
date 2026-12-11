@@ -1852,27 +1852,27 @@ export interface components {
             tls: "starttls" | "tls" | "none";
         };
         ChannelConfigDiscord: {
-            /** @description Incoming webhook, https://discord.com/api/webhooks/<id>/<token>. The last path segment (the token) is masked, so the URL must end in the token: a trailing "/" and the Slack- or GitHub-compatible forms (.../slack, .../github, also percent-encoded) are rejected. */
+            /** @description Incoming webhook, https://discord.com/api/webhooks/<id>/<token>. The last path segment (the token) is masked, so the URL must end in the token: a trailing "/", a last segment of "." or "..", and the Slack- or GitHub-compatible forms (.../slack, .../github, also percent-encoded) are rejected. */
             webhook: string;
         };
         ChannelConfigSlack: {
-            /** @description Incoming webhook, https://hooks.slack.com/services/<T>/<B>/<secret>. The last path segment (the secret) is masked; a URL ending in "/" is rejected. */
+            /** @description Incoming webhook, https://hooks.slack.com/services/<T>/<B>/<secret>. The last path segment (the secret) is masked; a URL ending in "/", "." or ".." is rejected. */
             webhook: string;
         };
         ChannelConfigGotify: {
             /** @description Gotify server base URL, which may include a path prefix; messages go to <server>/message. Userinfo, query string and last path segment are masked. */
             server: string;
-            /** @description Application token (1-256 visible ASCII characters), sent in the X-Gotify-Key header. Masked. */
+            /** @description Application token (1-256 visible ASCII characters), sent in the X-Gotify-Key header. Shown as "********" in responses; sending that mask back keeps the stored token. */
             token: string;
             /** @description Optional fixed priority. When omitted it follows the severity: critical 8, warning 5, otherwise 2; resolved messages 2. */
             priority?: number;
         };
         ChannelConfigServerchan: {
-            /** @description ServerChan SendKey: a Turbo key (SCT...) is sent to https://sctapi.ftqq.com; a ServerChan³ (SC3) key (sctp<uid>t...) to https://<uid>.push.ft07.com. Masked. */
+            /** @description ServerChan SendKey of 1-128 letters, digits, "-" or "_": a Turbo key (SCT...) is sent to https://sctapi.ftqq.com; a ServerChan³ (SC3) key (sctp<uid>t...) to https://<uid>.push.ft07.com. Shown as "********" in responses; sending that mask back keeps the stored key. */
             sendkey: string;
         };
         ChannelConfigPushplus: {
-            /** @description User token. Masked. */
+            /** @description User token. Shown as "********" in responses; sending that mask back keeps the stored token. */
             token: string;
             /** @description Optional group code (at most 64 characters); empty sends only to the token owner. */
             topic?: string;
