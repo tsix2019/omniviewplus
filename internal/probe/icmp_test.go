@@ -113,3 +113,64 @@ func TestRealPingLoopback(t *testing.T) {
 	}
 	t.Logf("pinger %T: 2 replies, avg %v", p, avg)
 }
+
+// v4OnlyPinger is a fakePinger that, like the Windows pinger or a Unix host
+// without an ICMPv6 socket, cannot ping IPv6.
+type v4OnlyPinger struct{ fakePinger }
+
+func (*v4OnlyPinger) CanPing(ip net.IP) bool { return ip.To4() != nil }
+
+// A dual-stack name whose IPv6 address comes first is pinged over IPv4 when
+// the host cannot ping IPv6; only an IPv6-only target fails, with the reason.
+func TestICMPProbePicksAFamilyThePingerSupports(t *testing.T) {
+	p := &v4OnlyPinger{fakePinger{received: 4}}
+	r := newTestRunner(loopbackOnly)
+	r.Pinger = p
+	r.Resolver = staticResolver{"::1", "127.0.0.1"}
+	res := r.Run(context.Background(), icmpSpec("dual.test", 4))
+	if !res.OK || !p.gotIP.Equal(net.ParseIP("127.0.0.1")) {
+		t.Fatalf("Run() = %+v, pinged %v; want 127.0.0.1", res, p.gotIP)
+	}
+
+	const noV6 = "icmp: the target has no IPv4 address and this host cannot send IPv6 echo requests"
+	for _, tc := range []struct {
+		name   string
+		target string
+		res    Resolver
+	}{
+		{"IPv6-only name", "v6.test", staticResolver{"::1"}},
+		{"IPv6 literal", "::1", nil},
+	} {
+		p := &v4OnlyPinger{fakePinger{received: 4}}
+		r := newTestRunner(loopbackOnly)
+		r.Pinger = p
+		r.Resolver = tc.res
+		res := r.Run(context.Background(), icmpSpec(tc.target, 4))
+		if res.OK || res.HasValue || res.Detail != noV6 {
+			t.Errorf("%s: Run() = %+v, want %q", tc.name, res, noV6)
+		}
+		if p.gotIP != nil {
+			t.Errorf("%s: pinged %v", tc.name, p.gotIP)
+		}
+	}
+
+	// The allowlist still decides first: a refused IPv4 address is not
+	// pinged and an unusable IPv6 one does not turn a refusal into another
+	// error.
+	blocked := newTestRunner(denyEverything)
+	blocked.Pinger = &v4OnlyPinger{fakePinger{received: 4}}
+	blocked.Resolver = staticResolver{"::1", "127.0.0.1"}
+	if res := blocked.Run(context.Background(), icmpSpec("dual.test", 4)); res.Detail != "blocked by agent allowlist" {
+		t.Errorf("blocked: Run() = %+v", res)
+	}
+
+	// A Pinger without CanPing reaches both families: the first allowed
+	// address is used, as before.
+	both := &fakePinger{received: 4}
+	r = newTestRunner(loopbackOnly)
+	r.Pinger = both
+	r.Resolver = staticResolver{"::1", "127.0.0.1"}
+	if res := r.Run(context.Background(), icmpSpec("dual.test", 4)); !res.OK || !both.gotIP.Equal(net.ParseIP("::1")) {
+		t.Errorf("dual-stack pinger: Run() = %+v, pinged %v; want ::1", res, both.gotIP)
+	}
+}

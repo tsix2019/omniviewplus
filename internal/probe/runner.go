@@ -24,6 +24,15 @@ type Pinger interface {
 	Ping(ctx context.Context, ip net.IP, count int, per time.Duration) (received int, avg time.Duration, err error)
 }
 
+// FamilyPinger is a Pinger that cannot reach every address family (IPv6 on
+// Windows, or on a host where no ICMPv6 socket opens). The icmp probe then
+// pings the first allowed address it can reach. A Pinger without this method
+// is taken to reach both families.
+type FamilyPinger interface {
+	Pinger
+	CanPing(ip net.IP) bool
+}
+
 // ContainerInspector reports the state ("running", "exited", ...) and the
 // health ("", "healthy", "unhealthy", "starting") of a container.
 type ContainerInspector interface {
@@ -170,27 +179,46 @@ func (r *Runner) exec(ctx context.Context, fn execFunc, spec *ovpv1.ProbeSpec) (
 // guard: a host name listed in the allowlist is accepted by name, otherwise
 // every resolved address is checked.
 func (r *Runner) pin(ctx context.Context, kind, host string) (net.IP, error) {
+	return r.pinWhere(ctx, kind, host, nil)
+}
+
+// errNoUsableAddress means the allowlist accepted addresses of the target,
+// but none the caller can use (usable said no to each of them).
+var errNoUsableAddress = errors.New("no usable address")
+
+// pinWhere is pin restricted to addresses for which usable (nil: any)
+// returns true. The allowlist is applied first: when it refuses every
+// address the result is errBlocked, when it accepts some but none is usable
+// errNoUsableAddress.
+func (r *Runner) pinWhere(ctx context.Context, kind, host string, usable func(net.IP) bool) (net.IP, error) {
 	allow := r.allow()
+	var addrs []netip.Addr
+	byName := false
 	if addr, err := netip.ParseAddr(host); err == nil {
-		addr = addr.Unmap().WithZone("")
-		if !allow.Allowed(kind, addr.String()) {
-			return nil, errBlocked
+		addrs = []netip.Addr{addr}
+	} else {
+		addrs, err = r.resolver().LookupNetIP(ctx, "ip", host)
+		if err != nil {
+			return nil, err
 		}
-		return net.IP(addr.AsSlice()), nil
+		if len(addrs) == 0 {
+			return nil, fmt.Errorf("%w for %s", errNoAddresses, host)
+		}
+		byName = allow.Allowed(kind, host)
 	}
-	addrs, err := r.resolver().LookupNetIP(ctx, "ip", host)
-	if err != nil {
-		return nil, err
-	}
-	if len(addrs) == 0 {
-		return nil, fmt.Errorf("%w for %s", errNoAddresses, host)
-	}
-	byName := allow.Allowed(kind, host)
+	allowed := false
 	for _, a := range addrs {
 		a = a.Unmap().WithZone("")
-		if byName || allow.Allowed(kind, a.String()) {
-			return net.IP(a.AsSlice()), nil
+		if !byName && !allow.Allowed(kind, a.String()) {
+			continue
 		}
+		allowed = true
+		if ip := net.IP(a.AsSlice()); usable == nil || usable(ip) {
+			return ip, nil
+		}
+	}
+	if allowed {
+		return nil, errNoUsableAddress
 	}
 	return nil, errBlocked
 }

@@ -75,6 +75,14 @@ func socketError(err error) error {
 	return errICMPNotPermitted
 }
 
+// CanPing reports whether an ICMP endpoint of ip's family could be opened.
+func (p *sockPinger) CanPing(ip net.IP) bool {
+	if ip.To4() != nil {
+		return p.v4 != ""
+	}
+	return p.v6 != ""
+}
+
 func (p *sockPinger) Ping(ctx context.Context, ip net.IP, count int, per time.Duration) (int, time.Duration, error) {
 	network, listen, proto := p.v4, "0.0.0.0", protoICMPv4
 	var request, reply icmp.Type = ipv4.ICMPTypeEcho, ipv4.ICMPTypeEchoReply

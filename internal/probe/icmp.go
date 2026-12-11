@@ -2,7 +2,9 @@ package probe
 
 import (
 	"context"
+	"errors"
 	"math"
+	"net"
 	"strings"
 	"time"
 
@@ -28,7 +30,17 @@ func (r *Runner) runICMP(ctx context.Context, spec *ovpv1.ProbeSpec) Result {
 	if r.Pinger == nil {
 		return Result{Detail: "icmp: not available on this host"}
 	}
-	ip, err := r.pin(ctx, "icmp", strings.TrimSpace(spec.GetTarget()))
+	// A dual-stack name often resolves to IPv6 first; ping the first allowed
+	// address of a family this host can ping, and fail only when there is
+	// none (spec clarification 6: IPv6-only targets on Windows).
+	var usable func(net.IP) bool
+	if fp, ok := r.Pinger.(FamilyPinger); ok {
+		usable = fp.CanPing
+	}
+	ip, err := r.pinWhere(ctx, "icmp", strings.TrimSpace(spec.GetTarget()), usable)
+	if errors.Is(err, errNoUsableAddress) {
+		return Result{Detail: "icmp: the target has no IPv4 address and this host cannot send IPv6 echo requests"}
+	}
 	if err != nil {
 		return r.fail("icmp", err)
 	}

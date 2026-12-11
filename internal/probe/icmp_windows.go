@@ -52,6 +52,10 @@ func NewPinger() Pinger {
 	return winPinger{}
 }
 
+// CanPing reports whether ip is IPv4: IcmpSendEcho has no IPv6 (that would
+// be Icmp6SendEcho2, which this agent does not use).
+func (winPinger) CanPing(ip net.IP) bool { return ip.To4() != nil }
+
 func (winPinger) Ping(ctx context.Context, ip net.IP, count int, per time.Duration) (int, time.Duration, error) {
 	ip4 := ip.To4()
 	if ip4 == nil {
