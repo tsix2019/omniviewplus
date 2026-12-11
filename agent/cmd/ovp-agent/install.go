@@ -184,13 +184,12 @@ install also takes:
     	let smartctl read the disks (systemd: adds the disk group and
     	CAP_SYS_RAWIO, CAP_SYS_ADMIN). Makes the agent's service user
     	root-equivalent. Kept in the configuration file
+  -force
+    	run as root although another account may have modified this binary
 
 To take a grant back, re-run the install script with --disable-docker or
 --disable-smart (or --enable-docker=false, --enable-smart=false): it runs a
 fresh root-owned copy instead of the binary the service user may replace.
-
-  -force
-    	run as root although another account may have modified this binary
 `)
 }
 
