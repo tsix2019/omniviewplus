@@ -57,8 +57,9 @@ ENROLL="${OVP_ENROLL_TOKEN:-}"
 NAME=''
 MIRROR=''
 NO_SERVICE=0
-ENABLE_DOCKER=0
-ENABLE_SMART=0
+# '' = not given (the agent keeps the stored choice), 1 = grant, 0 = revoke.
+ENABLE_DOCKER=''
+ENABLE_SMART=''
 UNINSTALL=0
 DRY_RUN=0
 INSECURE=0
@@ -98,6 +99,8 @@ Usage: install.sh [options]
                         Both make the agent's service user root-equivalent.
                         The choice is kept in the configuration file, so a
                         later run without them keeps it.
+  --disable-docker      take the grant back (same as --enable-docker=false)
+  --disable-smart       take the grant back (same as --enable-smart=false)
   --uninstall           remove the service and the binary; the installed
                         binary is not run, and the configuration file, the
                         state directory and the service user are kept
@@ -121,6 +124,16 @@ In a root shell, export it and run "sh -s -- --hub <hub>" without sudo.
 EOF
 }
 
+# grant_value OPTION VALUE: sets GRANT to 1 or 0 for --enable-x=VALUE.
+GRANT=''
+grant_value() {
+  case "$2" in
+    true | 1) GRANT=1 ;;
+    false | 0) GRANT=0 ;;
+    *) die "$1 takes true or false" ;;
+  esac
+}
+
 need_value() {
   [ "$2" -ge 2 ] || die "$1 needs a value"
 }
@@ -139,7 +152,11 @@ while [ $# -gt 0 ]; do
     --github-mirror=*) MIRROR="${1#*=}"; shift ;;
     --no-service) NO_SERVICE=1; shift ;;
     --enable-docker) ENABLE_DOCKER=1; shift ;;
+    --enable-docker=*) grant_value --enable-docker "${1#*=}"; ENABLE_DOCKER=$GRANT; shift ;;
+    --disable-docker) ENABLE_DOCKER=0; shift ;;
     --enable-smart) ENABLE_SMART=1; shift ;;
+    --enable-smart=*) grant_value --enable-smart "${1#*=}"; ENABLE_SMART=$GRANT; shift ;;
+    --disable-smart) ENABLE_SMART=0; shift ;;
     --uninstall) UNINSTALL=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     --insecure-download) INSECURE=1; shift ;;
@@ -714,8 +731,11 @@ if [ "$DRY_RUN" -eq 1 ]; then
     log "[dry-run] copy the binary to $BIN, skip service registration (--no-service)"
   else
     log "[dry-run] run the downloaded binary: ovp-agent install --hub $HUB (token not shown), service manager: $INIT"
-    if [ "$ENABLE_DOCKER" -eq 1 ] || [ "$ENABLE_SMART" -eq 1 ]; then
+    if [ "$ENABLE_DOCKER" = 1 ] || [ "$ENABLE_SMART" = 1 ]; then
       log "[dry-run] grant the service the opted-in privileges (--enable-docker/--enable-smart; root-equivalent)"
+    fi
+    if [ "$ENABLE_DOCKER" = 0 ] || [ "$ENABLE_SMART" = 0 ]; then
+      log "[dry-run] take back the privileges named by --disable-docker/--disable-smart"
     fi
   fi
   exit 0
@@ -760,8 +780,16 @@ fi
 set -- install --hub "$HUB"
 [ -z "$NAME" ] || set -- "$@" --name "$NAME"
 [ -z "$MIRROR" ] || set -- "$@" --github-mirror "$MIRROR"
-[ "$ENABLE_DOCKER" -eq 0 ] || set -- "$@" --enable-docker
-[ "$ENABLE_SMART" -eq 0 ] || set -- "$@" --enable-smart
+# Revoking goes through here too: this fresh, root-owned download is the
+# trusted way to run "ovp-agent install" as root.
+case "$ENABLE_DOCKER" in
+  1) set -- "$@" --enable-docker ;;
+  0) set -- "$@" --enable-docker=false ;;
+esac
+case "$ENABLE_SMART" in
+  1) set -- "$@" --enable-smart ;;
+  0) set -- "$@" --enable-smart=false ;;
+esac
 OVP_TOKEN="$TOKEN" OVP_ENROLL_TOKEN="$ENROLL" "$TMP/ovp-agent" "$@" ||
   die "ovp-agent install failed"
 log "ovp-agent is registered with $INIT and will appear on the hub within 30 seconds"

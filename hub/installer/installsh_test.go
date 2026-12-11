@@ -260,8 +260,38 @@ func TestInstallShPassesPrivilegeFlags(t *testing.T) {
 		t.Errorf("exit %d; the flags were passed without being asked for:\n%s", r.code, r.log)
 	}
 	r = runInstallSh(t, hub.URL, "--help")
-	if r.code != 0 || !strings.Contains(r.out, "--enable-docker") || !strings.Contains(r.out, "--enable-smart") || !strings.Contains(r.out, "root-equivalent") {
-		t.Errorf("--help does not document the flags:\n%s", r.out)
+	for _, want := range []string{"--enable-docker", "--enable-smart", "--disable-docker", "--disable-smart", "root-equivalent"} {
+		if r.code != 0 || !strings.Contains(r.out, want) {
+			t.Errorf("--help does not document %s:\n%s", want, r.out)
+		}
+	}
+}
+
+// A grant is taken back through the script, which runs a fresh root-owned
+// download, instead of running the service-owned binary as root.
+func TestInstallShRevokesPrivileges(t *testing.T) {
+	hub, _ := agentHub(t)
+	for _, c := range []struct {
+		args []string
+		want []string
+	}{
+		{[]string{"--disable-docker", "--disable-smart"}, []string{"--enable-docker=false", "--enable-smart=false"}},
+		{[]string{"--enable-docker=false", "--enable-smart=0"}, []string{"--enable-docker=false", "--enable-smart=false"}},
+		{[]string{"--enable-docker=true", "--disable-smart"}, []string{"--enable-docker", "--enable-smart=false"}},
+		// The last word wins, as for the agent's own flags.
+		{[]string{"--enable-docker", "--disable-docker"}, []string{"--enable-docker=false"}},
+	} {
+		r := runInstallSh(t, hub.URL, append([]string{"--token", "tok"}, c.args...)...)
+		if r.code != 0 {
+			t.Fatalf("%q: exit %d\n%s", c.args, r.code, r.out)
+		}
+		if want := argv(append([]string{"install", "--hub", hub.URL}, c.want...)...); !strings.Contains(r.log, want) {
+			t.Errorf("%q: want line:\n%s\ngot:\n%s", c.args, want, r.log)
+		}
+	}
+	r := runInstallSh(t, hub.URL, "--token", "tok", "--enable-docker=maybe")
+	if r.code == 0 || !strings.Contains(r.out, "--enable-docker takes true or false") || r.log != "" {
+		t.Errorf("a bad value must stop the script before the agent runs: exit %d\n%s\nagent log: %s", r.code, r.out, r.log)
 	}
 }
 

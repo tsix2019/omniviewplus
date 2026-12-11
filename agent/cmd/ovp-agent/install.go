@@ -179,12 +179,16 @@ install also takes:
   -enable-docker
     	let the agent read the container runtime socket (systemd: adds the docker
     	group). Makes the agent's service user root-equivalent. Kept in the
-    	configuration file; --enable-docker=false turns it off again
+    	configuration file
   -enable-smart
     	let smartctl read the disks (systemd: adds the disk group and
     	CAP_SYS_RAWIO, CAP_SYS_ADMIN). Makes the agent's service user
-    	root-equivalent. Kept in the configuration file; --enable-smart=false
-    	turns it off again
+    	root-equivalent. Kept in the configuration file
+
+To take a grant back, re-run the install script with --disable-docker or
+--disable-smart (or --enable-docker=false, --enable-smart=false): it runs a
+fresh root-owned copy instead of the binary the service user may replace.
+
   -force
     	run as root although another account may have modified this binary
 `)

@@ -39,7 +39,7 @@
 | `OVP_SMARTCTL` | `--smartctl` | `smartctl` | 空（在 `PATH` 中查找 `smartctl`） | `smart` 采集器使用的 `smartctl` 可执行文件路径 |
 | `OVP_CONTAINER_LOGS` | `--container-logs` | `container_logs` | `true` | 设为 `false` 时采集端不提供容器日志，并拒绝服务端的日志请求 |
 
-`ovp-agent install` 还接受 `--enable-docker` 和 `--enable-smart`（安装脚本会原样传递）。在 systemd 下，`--enable-docker` 把服务加入 `docker` 组，`--enable-smart` 把服务加入 `disk` 组并授予 `CAP_SYS_RAWIO` 和 `CAP_SYS_ADMIN`，`containers` 和 `smart` 采集器才能读到数据。两者都会让采集端的服务用户等同于 root，默认关闭。选择会以 `enable_docker`、`enable_smart` 保存在配置文件里，之后重新安装会保留；用 `--enable-docker=false` 可以再关闭。它们没有对应的环境变量，只对 systemd 单元生效。
+`ovp-agent install` 还接受 `--enable-docker` 和 `--enable-smart`（安装脚本会原样传递）。在 systemd 下，`--enable-docker` 把服务加入 `docker` 组，`--enable-smart` 把服务加入 `disk` 组并授予 `CAP_SYS_RAWIO` 和 `CAP_SYS_ADMIN`，`containers` 和 `smart` 采集器才能读到数据。两者都会让采集端的服务用户等同于 root，默认关闭。选择会以 `enable_docker`、`enable_smart` 保存在配置文件里，之后重新安装会保留。要收回授权，请带 `--disable-docker` 或 `--disable-smart`（也可写成 `--enable-docker=false`、`--enable-smart=false`）重新运行安装脚本；脚本以 root 运行新下载的副本，服务用户无法改动它。它们没有对应的环境变量，只对 systemd 单元生效。
 
 表外还有两个开关。`--config` 只能用命令行参数设置（见上文）。`OVP_INSTALL_TYPE` 只能用环境变量设置：取值 `docker`、`package`，不设置表示直接使用二进制。Docker 镜像会把它设为 `docker`；取值为 `docker` 或 `package` 时，采集端不会替换自身的二进制，因为二进制归镜像或包管理器管理。通常不需要自己设置它。
 
