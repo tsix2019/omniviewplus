@@ -4,9 +4,11 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -14,10 +16,11 @@ import (
 )
 
 type sseEnv struct {
-	bus *Bus
-	sse *SSE
-	clk *clock.Fake
-	srv *httptest.Server
+	recheck func() error // passed to Serve; set before opening a stream
+	bus     *Bus
+	sse     *SSE
+	clk     *clock.Fake
+	srv     *httptest.Server
 }
 
 // newSSEEnv serves SSE at /?topics=... for user 1 (or the user in ?user=2).
@@ -35,7 +38,7 @@ func newSSEEnv(t *testing.T) *sseEnv {
 		if r.URL.Query().Get("user") == "2" {
 			user = 2
 		}
-		if err := e.sse.Serve(w, r, user, topics); errors.Is(err, ErrTooManyStreams) {
+		if err := e.sse.Serve(w, r, user, topics, e.recheck); errors.Is(err, ErrTooManyStreams) {
 			http.Error(w, "too many", http.StatusTooManyRequests)
 		}
 	}))
@@ -117,6 +120,34 @@ func TestSSEKeepAlive(t *testing.T) {
 	e.clk.Advance(KeepAliveInterval)
 	if got := c.frame(t); got != ": keep-alive" {
 		t.Fatalf("frame = %q; want \": keep-alive\"", got)
+	}
+}
+
+// A failing recheck on a keep-alive tick ends the stream and frees its
+// slot and subscription; a passing one keeps it open.
+func TestSSERecheckEndsStream(t *testing.T) {
+	e := newSSEEnv(t)
+	var revoked atomic.Bool
+	e.recheck = func() error {
+		if revoked.Load() {
+			return errors.New("revoked")
+		}
+		return nil
+	}
+	c := e.open(t, "topics=alerts")
+	c.frame(t)
+	e.clk.Advance(KeepAliveInterval)
+	if got := c.frame(t); got != ": keep-alive" {
+		t.Fatalf("frame = %q; want \": keep-alive\"", got)
+	}
+	revoked.Store(true)
+	e.clk.Advance(KeepAliveInterval)
+	if line, err := c.rd.ReadString('\n'); !errors.Is(err, io.EOF) || line != "" {
+		t.Fatalf("read after a failed recheck = %q, %v; want the stream to end", line, err)
+	}
+	eventually(t, "the slot to be released", func() bool { return e.sse.Active(1) == 0 })
+	if e.bus.HasSubscribers("alerts") {
+		t.Fatal("subscription leaked")
 	}
 }
 
@@ -270,7 +301,7 @@ func serveUntilReturn(t *testing.T, w *failWriter) {
 	s := NewSSE(bus, clock.NewFake(time.UnixMilli(1_790_000_000_000)))
 	req := httptest.NewRequest("GET", "/", nil)
 	done := make(chan error, 1)
-	go func() { done <- s.Serve(w, req, 1, []string{"overview"}) }()
+	go func() { done <- s.Serve(w, req, 1, []string{"overview"}, nil) }()
 	eventually(t, "the subscription", func() bool { return bus.HasSubscribers("overview") || len(done) > 0 })
 	bus.Publish("overview", "x", map[string]int{"a": 1})
 	eventually(t, "Serve to return", func() bool { return len(done) > 0 })

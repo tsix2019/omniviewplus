@@ -169,7 +169,11 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return badRequest(`topics must be a comma-separated list of "overview", "alerts" and "device:<id>" (at most 32)`)
 	}
-	err = s.sse.Serve(w, r, principal(r).UserID, topics)
+	// The stream outlives this request's authentication check, so it is
+	// rechecked on every keep-alive: logout, session revocation (password
+	// change, TOTP disable) and disabling the user end it.
+	uid := principal(r).UserID
+	err = s.sse.Serve(w, r, uid, topics, func() error { return s.auth.Recheck(r, uid) })
 	if errors.Is(err, stream.ErrTooManyStreams) {
 		return Error(http.StatusTooManyRequests, "too_many_streams", "at most 6 concurrent event streams per user")
 	}

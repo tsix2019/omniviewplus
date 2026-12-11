@@ -155,6 +155,10 @@ func (s *Service) CreateSession(ctx context.Context, userID int64, ip, userAgent
 // less than half of SessionTTL remains. Sessions that have expired or belong
 // to a disabled user are deleted.
 func (s *Service) AuthenticateSession(ctx context.Context, id string) (*Authenticated, error) {
+	return s.authSession(ctx, id, true)
+}
+
+func (s *Service) authSession(ctx context.Context, id string, renew bool) (*Authenticated, error) {
 	if id == "" {
 		return nil, ErrUnauthenticated
 	}
@@ -183,7 +187,7 @@ func (s *Service) AuthenticateSession(ctx context.Context, id string) (*Authenti
 		return nil, ErrUnauthenticated
 	}
 	a := &Authenticated{Principal: s.principalOf(u), User: u, SessionID: id}
-	if time.UnixMilli(se.ExpiresAt).Sub(now) < SessionTTL/2 {
+	if renew && time.UnixMilli(se.ExpiresAt).Sub(now) < SessionTTL/2 {
 		until := now.Add(SessionTTL)
 		if err := s.st.ExtendSession(ctx, hash, until.UnixMilli()); err != nil {
 			return nil, err
@@ -268,6 +272,37 @@ func (s *Service) Authenticate(r *http.Request) (*Authenticated, error) {
 		return nil, ErrUnauthenticated
 	}
 	return s.AuthenticateSession(r.Context(), c.Value)
+}
+
+// Recheck reports whether the credentials of r (API token or session
+// cookie, as for Authenticate) still sign in userID: the session or token
+// exists and has not expired, and the user is not disabled. Long-lived
+// requests such as event streams call it periodically so that logout,
+// session revocation and disabling the user end them. Unlike Authenticate
+// it never extends the session: the response that would carry the renewed
+// cookie has already been sent. It returns ErrUnauthenticated when the
+// credentials no longer belong to userID.
+func (s *Service) Recheck(r *http.Request, userID int64) error {
+	var (
+		a   *Authenticated
+		err error
+	)
+	if r.Header.Get("Authorization") != "" {
+		a, err = s.Authenticate(r)
+	} else {
+		c, cerr := r.Cookie(SessionCookie)
+		if cerr != nil {
+			return ErrUnauthenticated
+		}
+		a, err = s.authSession(r.Context(), c.Value, false)
+	}
+	if err != nil {
+		return err
+	}
+	if a.Principal.UserID != userID {
+		return ErrUnauthenticated
+	}
+	return nil
 }
 
 // ---------- login ----------

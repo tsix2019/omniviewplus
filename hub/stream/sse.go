@@ -94,16 +94,19 @@ func writeEvent(w io.Writer, ev Event) (int, error) {
 	return io.WriteString(w, b.String())
 }
 
-// Serve streams the events of topics to w until the client disconnects or
-// Shutdown is called.
-// topics must already be validated with ParseTopics. It returns
+// Serve streams the events of topics to w until the client disconnects,
+// Shutdown is called or recheck fails.
+// topics must already be validated with ParseTopics. recheck, when not nil,
+// runs on every keep-alive tick before the keep-alive is written; an error
+// ends the stream, so revoked credentials stop receiving events within one
+// KeepAliveInterval. It returns
 // ErrTooManyStreams before writing anything when the user is at the limit;
 // once the stream has started it always returns nil.
 //
 // Wire format: the stream opens with the comment ": ok", each event is
 // "event: <name>\ndata: <json>\n\n", and ": keep-alive" is sent every
 // KeepAliveInterval.
-func (s *SSE) Serve(w http.ResponseWriter, r *http.Request, userID int64, topics []string) error {
+func (s *SSE) Serve(w http.ResponseWriter, r *http.Request, userID int64, topics []string, recheck func() error) error {
 	if !s.acquire(userID) {
 		return ErrTooManyStreams
 	}
@@ -149,6 +152,9 @@ func (s *SSE) Serve(w http.ResponseWriter, r *http.Request, userID int64, topics
 				return nil
 			}
 		case <-ticker.C():
+			if recheck != nil && recheck() != nil {
+				return nil
+			}
 			arm()
 			if _, err := fmt.Fprint(w, ": keep-alive\n\n"); err != nil {
 				return nil
