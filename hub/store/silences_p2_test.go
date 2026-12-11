@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -82,4 +84,93 @@ func TestAlertWithoutDeviceConflict(t *testing.T) {
 	if _, err := st.InsertAlert(ctx, &a); !errors.Is(err, ErrConflict) {
 		t.Fatalf("second firing hub-probe alert: %v, want ErrConflict", err)
 	}
+}
+
+// probe and device ids are reused by SQLite after the row with the highest id
+// is deleted, so the silences scoped to a deleted probe or device go with it:
+// a recurring silence never ends and would mute the newcomer.
+func TestDeleteProbeDeletesItsSilences(t *testing.T) {
+	st, _ := openTest(t)
+	ctx := context.Background()
+	dev := mustDevice(t, st, "web-1")
+	newProbe := func() int64 {
+		t.Helper()
+		id, err := st.CreateProbe(ctx, Probe{DeviceID: dev, Name: "api", Kind: "tcp", Target: "127.0.0.1:80",
+			IntervalSec: 60, TimeoutSec: 5, Severity: "warning", Enabled: true}, t0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	id := newProbe()
+	other := newProbe()
+	for _, sl := range []Silence{
+		{ScopeType: "probe", ScopeValue: strconv.FormatInt(id, 10), Recur: "daily", StartMinute: 60, DurationMin: 60},
+		{ScopeType: "probe", ScopeValue: strconv.FormatInt(other, 10), Recur: "daily", StartMinute: 60, DurationMin: 60},
+		{ScopeType: "device", ScopeValue: strconv.FormatInt(id, 10), StartsAt: 1, EndsAt: 2},
+	} {
+		sl.CreatedBy, sl.CreatedAt = "alice", t0
+		if _, err := st.CreateSilence(ctx, &sl); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.DeleteProbe(ctx, other); err != nil {
+		t.Fatal(err)
+	}
+	if again := newProbe(); again != other {
+		t.Fatalf("new probe id = %d, want the reused id %d", again, other)
+	}
+	list, err := st.ListSilences(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := silenceScopes(list), "device:"+strconv.FormatInt(id, 10)+" probe:"+strconv.FormatInt(id, 10); got != want {
+		t.Fatalf("silences after deleting probe %d: %s, want %s", other, got, want)
+	}
+}
+
+func TestDeleteDeviceDeletesItsSilences(t *testing.T) {
+	st, _ := openTest(t)
+	ctx := context.Background()
+	keep := mustDevice(t, st, "db-1")
+	dev := mustDevice(t, st, "web-1")
+	probe, err := st.CreateProbe(ctx, Probe{DeviceID: dev, Name: "api", Kind: "tcp", Target: "127.0.0.1:80",
+		IntervalSec: 60, TimeoutSec: 5, Severity: "warning", Enabled: true}, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sl := range []Silence{
+		{ScopeType: "device", ScopeValue: strconv.FormatInt(dev, 10), Recur: "weekly", Weekdays: 1, StartMinute: 0, DurationMin: 60},
+		{ScopeType: "device", ScopeValue: strconv.FormatInt(keep, 10), Recur: "weekly", Weekdays: 1, StartMinute: 0, DurationMin: 60},
+		// The device's probes go with it (ON DELETE CASCADE), and so do their silences.
+		{ScopeType: "probe", ScopeValue: strconv.FormatInt(probe, 10), Recur: "daily", StartMinute: 0, DurationMin: 60},
+		{ScopeType: "group", ScopeValue: strconv.FormatInt(dev, 10), StartsAt: 1, EndsAt: 2},
+	} {
+		sl.CreatedBy, sl.CreatedAt = "alice", t0
+		if _, err := st.CreateSilence(ctx, &sl); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.DeleteDevice(ctx, dev); err != nil {
+		t.Fatal(err)
+	}
+	if again := mustDevice(t, st, "web-2"); again != dev {
+		t.Fatalf("new device id = %d, want the reused id %d", again, dev)
+	}
+	list, err := st.ListSilences(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := silenceScopes(list), "group:"+strconv.FormatInt(dev, 10)+" device:"+strconv.FormatInt(keep, 10); got != want {
+		t.Fatalf("silences after deleting device %d: %s, want %s", dev, got, want)
+	}
+}
+
+// silenceScopes lists the scopes of silences as "type:value", newest first.
+func silenceScopes(list []Silence) string {
+	out := make([]string, len(list))
+	for i, sl := range list {
+		out[i] = sl.ScopeType + ":" + sl.ScopeValue
+	}
+	return strings.Join(out, " ")
 }

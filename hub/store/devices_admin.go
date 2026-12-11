@@ -22,11 +22,13 @@ func (s *Store) SetDeviceTokenHash(ctx context.Context, id int64, tokenHash stri
 	})
 }
 
-// DeleteDevice removes the device together with its samples and probe
-// results. Series, probes, inventory and alerts follow through ON DELETE
-// CASCADE; the sample and probe-result tables have no foreign keys, so they
-// are cleared explicitly first. After it returns, callers must call
-// ForgetDevice and ingest.Disconnect.
+// DeleteDevice removes the device together with its samples, probe results
+// and the silences scoped to it or to its probes. Series, probes, inventory
+// and alerts follow through ON DELETE CASCADE; the sample and probe-result
+// tables have no foreign keys and silence scopes are text, so they are cleared
+// explicitly first. (SQLite reuses the id of the newest device or probe once
+// it is deleted, and a recurring silence never ends.) After it returns,
+// callers must call ForgetDevice and ingest.Disconnect.
 func (s *Store) DeleteDevice(ctx context.Context, id int64) error {
 	return s.Write(ctx, func(tx *sql.Tx) error {
 		for _, q := range []string{
@@ -35,6 +37,9 @@ func (s *Store) DeleteDevice(ctx context.Context, id int64) error {
 			`DELETE FROM samples_1h WHERE series_id IN (SELECT id FROM series WHERE device_id = ?)`,
 			`DELETE FROM probe_results_raw WHERE probe_id IN (SELECT id FROM probes WHERE device_id = ?)`,
 			`DELETE FROM probe_results_1h WHERE probe_id IN (SELECT id FROM probes WHERE device_id = ?)`,
+			`DELETE FROM silences WHERE scope_type = 'probe'
+			   AND scope_value IN (SELECT CAST(id AS TEXT) FROM probes WHERE device_id = ?)`,
+			`DELETE FROM silences WHERE scope_type = 'device' AND scope_value = CAST(? AS TEXT)`,
 		} {
 			if _, err := tx.ExecContext(ctx, q, id); err != nil {
 				return err
