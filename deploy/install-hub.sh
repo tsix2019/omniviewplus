@@ -19,6 +19,7 @@ UNINSTALL=0
 PURGE=0
 DRY_RUN=0
 TMP=''
+STAGE=''
 ARCH=''
 
 log() { printf 'ovp-install-hub: %s\n' "$*"; }
@@ -123,8 +124,12 @@ if [ "$DRY_RUN" -eq 1 ]; then
   exit 0
 fi
 
+cleanup() {
+  [ -z "$TMP" ] || rm -rf "$TMP"
+  [ -z "$STAGE" ] || rm -rf "$STAGE"
+}
 TMP=$(mktemp -d)
-trap 'rm -rf "$TMP"' EXIT
+trap cleanup EXIT
 trap 'exit 1' INT TERM
 
 fetch "$BASE/SHA256SUMS" "$TMP/sums" || die "could not download SHA256SUMS from $BASE"
@@ -151,16 +156,32 @@ if ! id ovp-hub >/dev/null 2>&1; then
   fi
 fi
 
-mkdir -p "$PREFIX/agents" "$ENV_DIR" "$DATA_DIR"
+mkdir -p "$PREFIX" "$ENV_DIR" "$DATA_DIR"
 chmod 0700 "$DATA_DIR"
 chown ovp-hub:ovp-hub "$DATA_DIR"
-cp "$TMP/x/ovp-hub" "$PREFIX/ovp-hub.new"
-chmod 0755 "$PREFIX/ovp-hub.new"
-mv -f "$PREFIX/ovp-hub.new" "$PREFIX/ovp-hub"
+
+# $PREFIX belongs to the service user (the hub updates itself in place), so
+# on a re-run nothing is written through a path in it: cp and chmod would
+# follow a symbolic link planted there. Files are prepared in a root-owned
+# directory on the same filesystem and moved in by rename(2), which replaces
+# a link instead of following it; -T keeps mv from moving into a directory
+# (or a link to one) that sits at the destination (spec 7.7).
+STAGE=$(mktemp -d "$(dirname "$PREFIX")/.ovp-hub-stage.XXXXXX")
+install -m 0755 -o ovp-hub -g ovp-hub "$TMP/x/ovp-hub" "$STAGE/ovp-hub"
 if [ -d "$TMP/x/agents" ]; then
-  cp -R "$TMP/x/agents/." "$PREFIX/agents/"
+  cp -R "$TMP/x/agents" "$STAGE/agents"
+  chown -R -h ovp-hub:ovp-hub "$STAGE/agents"
 fi
-chown -R ovp-hub:ovp-hub "$PREFIX"
+mv -fT "$STAGE/ovp-hub" "$PREFIX/ovp-hub"
+if [ -d "$STAGE/agents" ]; then
+  # The bundled agents of the previous release were imported into the data
+  # directory when that release started, so the directory is replaced.
+  rm -rf "$PREFIX/agents"
+  mv -T "$STAGE/agents" "$PREFIX/agents"
+fi
+rmdir "$STAGE"
+STAGE=''
+chown -h ovp-hub:ovp-hub "$PREFIX"
 ln -sf "$PREFIX/ovp-hub" "$LINK"
 
 if [ ! -e "$ENV_DIR/ovp-hub.env" ] && [ ! -L "$ENV_DIR/ovp-hub.env" ]; then

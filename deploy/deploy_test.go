@@ -134,3 +134,37 @@ func TestInstallHubScriptProtectsSecrets(t *testing.T) {
 		`chmod 0700 "$DATA_DIR"`,
 	)
 }
+
+// After the first install /opt/ovp-hub belongs to the service user, so a
+// re-run must never write through a path in it as root: cp and chmod follow
+// a planted symbolic link. Files are staged in a root-owned directory on the
+// same filesystem and moved in with rename(2) only (spec 7.7).
+func TestInstallHubScriptInstallsByRenameOnly(t *testing.T) {
+	script := active(read(t, "install-hub.sh"))
+	wantAll(t, "install-hub.sh", script,
+		`STAGE=$(mktemp -d "$(dirname "$PREFIX")/.ovp-hub-stage.XXXXXX")`,
+		`install -m 0755 -o ovp-hub -g ovp-hub "$TMP/x/ovp-hub" "$STAGE/ovp-hub"`,
+		`mv -fT "$STAGE/ovp-hub" "$PREFIX/ovp-hub"`,
+		`cp -R "$TMP/x/agents" "$STAGE/agents"`,
+		`chown -R -h ovp-hub:ovp-hub "$STAGE/agents"`,
+		`rm -rf "$PREFIX/agents"`,
+		`mv -T "$STAGE/agents" "$PREFIX/agents"`,
+		`chown -h ovp-hub:ovp-hub "$PREFIX"`,
+	)
+	for _, l := range strings.Split(script, "\n") {
+		l = strings.TrimSpace(l)
+		cmd, _, _ := strings.Cut(l, " ")
+		switch cmd {
+		case "cp", "chmod", "chown", "install", "tee", "touch", "mkdir":
+			if strings.Contains(l, `"$PREFIX/`) {
+				t.Errorf("install-hub.sh writes through a path in the service-owned $PREFIX: %s", l)
+			}
+		}
+		if strings.Contains(l, `>"$PREFIX`) || strings.Contains(l, `> "$PREFIX`) {
+			t.Errorf("install-hub.sh redirects into the service-owned $PREFIX: %s", l)
+		}
+		if cmd == "chown" && strings.Contains(l, "-R") && strings.Contains(l, `"$PREFIX"`) {
+			t.Errorf("install-hub.sh must not chown the service-owned $PREFIX recursively: %s", l)
+		}
+	}
+}
