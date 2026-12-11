@@ -22,6 +22,16 @@ func (e *Engine) RegisterRoutes(s *api.Server) {
 	s.Handle("POST /api/v1/rules", auth.RoleOperator, e.createRule(s))
 	s.Handle("PUT /api/v1/rules/{id}", auth.RoleOperator, e.updateRule(s))
 	s.Handle("DELETE /api/v1/rules/{id}", auth.RoleOperator, e.deleteRule(s))
+
+	s.Handle("GET /api/v1/channels", auth.RoleOperator, e.listChannels)
+	s.Handle("POST /api/v1/channels", auth.RoleOperator, e.createChannel(s))
+	s.Handle("PUT /api/v1/channels/{id}", auth.RoleOperator, e.updateChannel(s))
+	s.Handle("DELETE /api/v1/channels/{id}", auth.RoleOperator, e.deleteChannel(s))
+	s.Handle("POST /api/v1/channels/{id}/test", auth.RoleOperator, e.testChannel(s))
+
+	s.Handle("GET /api/v1/silences", auth.RoleViewer, e.listActiveSilences)
+	s.Handle("POST /api/v1/silences", auth.RoleOperator, e.createSilence(s))
+	s.Handle("DELETE /api/v1/silences/{id}", auth.RoleOperator, e.deleteSilence(s))
 }
 
 // listJSON is the list envelope of the REST API. A nil NextCursor encodes as
