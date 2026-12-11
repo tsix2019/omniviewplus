@@ -148,8 +148,9 @@ func TestInstallHubScriptInstallsByRenameOnly(t *testing.T) {
 		`mv -fT "$STAGE/ovp-hub" "$PREFIX/ovp-hub"`,
 		`cp -R "$TMP/x/agents" "$STAGE/agents"`,
 		`chown -R -h ovp-hub:ovp-hub "$STAGE/agents"`,
-		`rm -rf "$PREFIX/agents"`,
+		`mv -T "$PREFIX/agents" "$STAGE/old-agents"`,
 		`mv -T "$STAGE/agents" "$PREFIX/agents"`,
+		`rm -rf "$STAGE"`,
 		`chown -h ovp-hub:ovp-hub "$PREFIX"`,
 	)
 	for _, l := range strings.Split(script, "\n") {
@@ -163,6 +164,11 @@ func TestInstallHubScriptInstallsByRenameOnly(t *testing.T) {
 		}
 		if strings.Contains(l, `>"$PREFIX`) || strings.Contains(l, `> "$PREFIX`) {
 			t.Errorf("install-hub.sh redirects into the service-owned $PREFIX: %s", l)
+		}
+		// rm as root inside the service-owned tree: old files are moved into
+		// the root-owned stage and deleted there.
+		if cmd == "rm" && strings.Contains(l, `"$PREFIX/`) {
+			t.Errorf("install-hub.sh deletes inside the service-owned $PREFIX as root: %s", l)
 		}
 		if cmd == "chown" && strings.Contains(l, "-R") && strings.Contains(l, `"$PREFIX"`) {
 			t.Errorf("install-hub.sh must not chown the service-owned $PREFIX recursively: %s", l)

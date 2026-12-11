@@ -175,11 +175,15 @@ fi
 mv -fT "$STAGE/ovp-hub" "$PREFIX/ovp-hub"
 if [ -d "$STAGE/agents" ]; then
   # The bundled agents of the previous release were imported into the data
-  # directory when that release started, so the directory is replaced.
-  rm -rf "$PREFIX/agents"
+  # directory when that release started, so the directory is replaced. The
+  # old one is renamed into the stage first and deleted there, where the
+  # service user cannot swap paths under rm.
+  if [ -e "$PREFIX/agents" ] || [ -L "$PREFIX/agents" ]; then
+    mv -T "$PREFIX/agents" "$STAGE/old-agents"
+  fi
   mv -T "$STAGE/agents" "$PREFIX/agents"
 fi
-rmdir "$STAGE"
+rm -rf "$STAGE"
 STAGE=''
 chown -h ovp-hub:ovp-hub "$PREFIX"
 ln -sf "$PREFIX/ovp-hub" "$LINK"
