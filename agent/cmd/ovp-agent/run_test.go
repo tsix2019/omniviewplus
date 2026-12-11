@@ -21,6 +21,7 @@ import (
 	"github.com/tsix2019/omniviewplus/agent/state"
 	"github.com/tsix2019/omniviewplus/internal/clock"
 	"github.com/tsix2019/omniviewplus/internal/selfupdate"
+	"github.com/tsix2019/omniviewplus/proto/capability"
 	"github.com/tsix2019/omniviewplus/proto/meta"
 	ovpv1 "github.com/tsix2019/omniviewplus/proto/ovp/v1"
 )
@@ -128,6 +129,12 @@ func TestServeEnrollsReportsAndSavesState(t *testing.T) {
 	if hello.Protocol != 1 || hello.AgentVersion != meta.Version || hello.InstallType != "binary" ||
 		hello.Os != runtime.GOOS || hello.Arch != runtime.GOARCH || hello.NameHint != "test box" || hello.Hostname == "" {
 		t.Errorf("Hello = %v", hello)
+	}
+	// The probe kinds every agent can run are declared (Task 8, S2).
+	for _, c := range []string{capability.ProbeDNS, capability.ProbeTLS, capability.ProbeMultistep, capability.ProbeHTTPJSON} {
+		if !capability.Has(hello.GetCapabilities(), c) {
+			t.Errorf("Hello.Capabilities = %v, missing %s", hello.GetCapabilities(), c)
+		}
 	}
 	report := wait(t, hub.reports, "the first Report")
 	found := false

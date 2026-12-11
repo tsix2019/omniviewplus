@@ -1,10 +1,13 @@
 package probe
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"net"
 	"net/netip"
+	"strings"
 	"testing"
 	"time"
 
@@ -237,5 +240,19 @@ func TestRunnerRecoversExecutorPanic(t *testing.T) {
 	res := newTestRunner(loopbackOnly).Run(context.Background(), &ovpv1.ProbeSpec{Kind: "p2panic", TimeoutSec: 1})
 	if res.OK || res.Detail != "p2panic: internal error" {
 		t.Fatalf("Run() = %+v, want a failed result", res)
+	}
+
+	// With a logger the panic is logged, with the probe it belongs to.
+	var buf bytes.Buffer
+	r := newTestRunner(loopbackOnly)
+	r.Log = slog.New(slog.NewTextHandler(&buf, nil))
+	res = r.Run(context.Background(), &ovpv1.ProbeSpec{Id: 42, Kind: "p2panic", TimeoutSec: 1})
+	if res.OK || res.Detail != "p2panic: internal error" {
+		t.Fatalf("Run() with a logger = %+v, want a failed result", res)
+	}
+	for _, want := range []string{"level=ERROR", "probe executor panicked", "kind=p2panic", "probe_id=42", "panic=boom", "stack="} {
+		if !strings.Contains(buf.String(), want) {
+			t.Errorf("log lacks %q:\n%s", want, buf.String())
+		}
 	}
 }

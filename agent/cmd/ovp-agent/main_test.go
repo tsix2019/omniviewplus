@@ -93,6 +93,7 @@ func TestDiagnosePrintsSamplesAndInventory(t *testing.T) {
 		"collector status:",
 		"\n  sensors ", "\n  gpu ", "\n  smart ", "\n  pools ", "\n  containers ", "\n  services ",
 		"\ncapabilities: ",
+		"probe.dns", "probe.tls", // probe kinds, as in the Hello
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("diagnose output lacks %q:\n%s", want, out)

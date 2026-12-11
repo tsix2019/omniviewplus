@@ -129,7 +129,16 @@ func serve(ctx context.Context, cfg *config.Config, clk clock.Clock, exit func(i
 	if cfg.ProbeWrite {
 		log.Warn("probe_write is on: multistep probes may send POST, PUT and DELETE requests with bodies to allowed targets")
 	}
-	sched := probe.NewScheduler(&iprobe.Runner{Allow: allow, Clock: clk, RootCAs: roots, AllowWrite: cfg.ProbeWrite}, clk, log)
+	// The probe kinds this host can run are fixed at start-up and declared
+	// in the Hello: icmp only without extra privileges (D9), container only
+	// with Docker access (--enable-docker, D1).
+	probeRunner := probe.NewRunner(allow, clk, cfg.DockerHost, roots)
+	probeRunner.AllowWrite = cfg.ProbeWrite
+	probeRunner.Log = log
+	if probeRunner.Pinger == nil {
+		log.Info("icmp probes are not available: this process may not open an ICMP socket (see net.ipv4.ping_group_range)")
+	}
+	sched := probe.NewScheduler(probeRunner, clk, log)
 	// The extension sends snapshots and log chunks through client.Send, which
 	// never blocks and reports false while offline or after Run returned.
 	// client is set before anything can call the send function: the
@@ -139,7 +148,7 @@ func serve(ctx context.Context, cfg *config.Config, clk clock.Clock, exit func(i
 	ext := newExtension(ctx, ds, enabled, func(m *ovpv1.AgentMessage) bool {
 		return client != nil && client.Send(m)
 	}, clk, log)
-	hello, err := buildHello(ctx, cfg, runner.Unsupported(), ext.Capabilities())
+	hello, err := buildHello(ctx, cfg, runner.Unsupported(), append(ext.Capabilities(), probeRunner.Capabilities()...))
 	if err != nil {
 		return fail(err)
 	}

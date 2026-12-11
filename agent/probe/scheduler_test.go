@@ -260,3 +260,12 @@ func TestSchedulerCarriesProbeValue(t *testing.T) {
 		t.Fatalf("results = %v, want one result carrying value 12.5", got)
 	}
 }
+
+func mustAllowlist(t *testing.T, spec string) iprobe.Allowlist {
+	t.Helper()
+	a, err := iprobe.ParseAllowlist(spec)
+	if err != nil {
+		t.Fatalf("ParseAllowlist(%q): %v", spec, err)
+	}
+	return a
+}

@@ -19,6 +19,7 @@ import (
 	"github.com/tsix2019/omniviewplus/agent/collector"
 	"github.com/tsix2019/omniviewplus/agent/config"
 	"github.com/tsix2019/omniviewplus/agent/inventory"
+	"github.com/tsix2019/omniviewplus/agent/probe"
 	"github.com/tsix2019/omniviewplus/internal/clock"
 	"github.com/tsix2019/omniviewplus/internal/installtype"
 	"github.com/tsix2019/omniviewplus/proto/meta"
@@ -121,7 +122,10 @@ func diagnose(ctx context.Context, w io.Writer, cfg *config.Config, clk clock.Cl
 			printJSON(w, func() ([]byte, error) { return data, nil })
 		}
 	}
-	fmt.Fprintf(w, "\ncapabilities: %s\n", orNone(ext.Capabilities()))
+	// The same list as the Hello: the extension's and the probe kinds this
+	// host can run (no allowlist needed to know which).
+	probeRunner := probe.NewRunner(nil, clk, cfg.DockerHost, nil)
+	fmt.Fprintf(w, "\ncapabilities: %s\n", orNone(append(ext.Capabilities(), probeRunner.Capabilities()...)))
 	return 0
 }
 

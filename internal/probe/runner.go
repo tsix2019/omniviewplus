@@ -5,8 +5,10 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/netip"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -50,6 +52,10 @@ type Runner struct {
 	// BlockedBy names the runner in refusals of the write policy:
 	// "blocked by <BlockedBy>: ...". "" means "agent"; the hub sets "hub".
 	BlockedBy string
+
+	// Log receives what the result cannot carry, such as the stack of an
+	// executor that panicked. nil logs nothing.
+	Log *slog.Logger
 }
 
 // execFunc runs one probe kind. Executors register themselves in init().
@@ -146,8 +152,13 @@ func (r *Runner) Run(ctx context.Context, spec *ovpv1.ProbeSpec) Result {
 // probe cannot take the agent or the hub down.
 func (r *Runner) exec(ctx context.Context, fn execFunc, spec *ovpv1.ProbeSpec) (res Result) {
 	defer func() {
-		if recover() != nil {
-			res = Result{Detail: validate.CleanString(spec.GetKind(), 32) + ": internal error"}
+		if v := recover(); v != nil {
+			kind := validate.CleanString(spec.GetKind(), 32)
+			if r.Log != nil {
+				r.Log.Error("probe executor panicked", "kind", kind, "probe_id", spec.GetId(),
+					"panic", fmt.Sprint(v), "stack", string(debug.Stack()))
+			}
+			res = Result{Detail: kind + ": internal error"}
 		}
 	}()
 	return fn(r, ctx, spec)
