@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/tsix2019/omniviewplus/agent/config"
+	"github.com/tsix2019/omniviewplus/agent/deep"
 	"github.com/tsix2019/omniviewplus/internal/selfupdate"
 	"github.com/tsix2019/omniviewplus/internal/shellquote"
 	"github.com/tsix2019/omniviewplus/proto/meta"
@@ -71,6 +72,9 @@ type system struct {
 	euid int
 	run  func(name string, args ...string) error
 	has  func(name string) bool // is the command on PATH?
+	// groupExists reports whether a system group exists (the systemd unit
+	// may only name existing groups).
+	groupExists func(name string) bool
 	// chown sets owner and group of path without following a symlink there.
 	chown func(path, owner, group string) error
 	// fchown sets owner and group of an open file.
@@ -105,7 +109,8 @@ func hostSystem() *system {
 			_, err := exec.LookPath(name)
 			return err == nil
 		},
-		chown: lchown,
+		groupExists: deep.GroupExists,
+		chown:       lchown,
 		fchown: func(f *os.File, owner, group string) error {
 			uid, gid, err := lookupIDs(owner, group)
 			if err != nil {
@@ -394,9 +399,10 @@ func (s *system) install(cfg *config.Config, exe string) (string, error) {
 		}
 	}
 
+	priv := deep.Privileges{Docker: cfg.EnableDocker, Smart: cfg.EnableSmart}
 	switch mgr {
 	case mgrSystemd:
-		if err := s.write(systemdUnitPath, systemdUnitFile(exe, cfg.Path, cfg.StateDir), 0o644); err != nil {
+		if err := s.write(systemdUnitPath, systemdUnitFile(exe, cfg.Path, cfg.StateDir, priv, s.groupExists), 0o644); err != nil {
 			return "", err
 		}
 		for _, args := range [][]string{{"daemon-reload"}, {"enable", systemdUnit}, {"restart", systemdUnit}} {
@@ -434,7 +440,45 @@ func (s *system) install(cfg *config.Config, exe string) (string, error) {
 			return "", err
 		}
 	}
-	return fmt.Sprintf("ovp-agent is installed and started as a %s service; configuration: %s", mgr, cfg.Path), nil
+	note := fmt.Sprintf("ovp-agent is installed and started as a %s service; configuration: %s", mgr, cfg.Path)
+	for _, n := range s.privilegeNotes(mgr, priv) {
+		note += "\n" + n
+	}
+	return note, nil
+}
+
+// privilegeNotes explains what --enable-docker and --enable-smart did under
+// mgr. Only the systemd unit grants anything: OpenRC gets neither option (the
+// service user would have to join the groups system-wide, and capabilities
+// depend on how OpenRC was built), and procd and launchd run the agent as
+// root anyway.
+func (s *system) privilegeNotes(mgr string, p deep.Privileges) []string {
+	if !p.Docker && !p.Smart {
+		return nil
+	}
+	var flags []string
+	if p.Docker {
+		flags = append(flags, "--enable-docker")
+	}
+	if p.Smart {
+		flags = append(flags, "--enable-smart")
+	}
+	opts := strings.Join(flags, " and ")
+	switch mgr {
+	case mgrSystemd:
+	case mgrOpenRC:
+		return []string{"note: " + opts + " only apply to systemd; under OpenRC the agent runs without these grants, so containers and SMART are reported as unsupported"}
+	default:
+		return []string{"note: the agent runs as root under " + mgr + ", so " + opts + " change nothing"}
+	}
+	notes := []string{"warning: " + opts + " make the " + serviceUser + " service user root-equivalent"}
+	if p.Docker && !s.groupExists("docker") {
+		notes = append(notes, "note: the docker group does not exist, so containers stay unsupported; install Docker, then run the install script again")
+	}
+	if p.Smart && !s.groupExists("disk") {
+		notes = append(notes, "note: the disk group does not exist; smartctl gets its capabilities but may not open the disks")
+	}
+	return notes
 }
 
 // stateFiles are the files agent/state keeps in the state directory.
@@ -704,8 +748,11 @@ func (s *system) uninstall() (string, error) {
 // systemdUnitFile returns the hardened unit. The agent only needs to read
 // /proc and /sys, talk to the network, write its state directory and, for
 // the self-upgrade, its own install directory. The self-upgrade's exit codes
-// are planned restarts, so they are not logged as failures.
-func systemdUnitFile(exe, cfgPath, stateDir string) string {
+// are planned restarts, so they are not logged as failures. The capability
+// and group lines come from deep.SystemdLines: empty by default, extended
+// only by the opt-in privileges p. groupExists is passed in so that the
+// rendering stays pure.
+func systemdUnitFile(exe, cfgPath, stateDir string, p deep.Privileges, groupExists func(string) bool) string {
 	return `[Unit]
 Description=` + meta.Name + ` agent
 Documentation=` + meta.RepoURL + `
@@ -734,8 +781,7 @@ LockPersonality=yes
 MemoryDenyWriteExecute=yes
 SystemCallArchitectures=native
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
-CapabilityBoundingSet=
-AmbientCapabilities=
+` + strings.Join(deep.SystemdLines(p, groupExists), "\n") + `
 ReadWritePaths=` + ownedBinDir + ` ` + stateDir + `
 
 [Install]

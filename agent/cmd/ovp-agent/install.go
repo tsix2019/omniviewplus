@@ -4,7 +4,9 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -48,18 +50,29 @@ type privCheck struct {
 // dashes; anything else ("---force") is left for the configuration parser,
 // which rejects it.
 func takeForce(args []string) (rest []string, force bool, err error) {
+	rest, force, _, err = takeBool(args, "force")
+	return rest, force, err
+}
+
+// installFlags are the switches install takes besides the flags of the
+// configuration. They take no value, like --force.
+var installFlags = []string{"force", "enable-docker", "enable-smart"}
+
+// takeBool removes the boolean flag name (--name, -name, --name=<bool>) from
+// args, as takeForce describes; set reports whether it was given at all.
+func takeBool(args []string, flagName string) (rest []string, value, set bool, err error) {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if a == "--" {
 			rest = append(rest, args[i:]...)
 			break
 		}
-		name, value, hasValue, isFlag := parseFlag(a)
-		if isFlag && name == "force" {
-			force = true
+		name, v, hasValue, isFlag := parseFlag(a)
+		if isFlag && name == flagName {
+			value, set = true, true
 			if hasValue {
-				if force, err = strconv.ParseBool(value); err != nil {
-					return nil, false, fmt.Errorf("invalid value %q for --force", value)
+				if value, err = strconv.ParseBool(v); err != nil {
+					return nil, false, false, fmt.Errorf("invalid value %q for --%s", v, flagName)
 				}
 			}
 			continue
@@ -70,7 +83,7 @@ func takeForce(args []string) (rest []string, force bool, err error) {
 			rest = append(rest, args[i])
 		}
 	}
-	return rest, force, nil
+	return rest, value, set, nil
 }
 
 // parseFlag splits a flag argument ("-name", "--name", "--name=value") the
@@ -90,7 +103,7 @@ func parseFlag(a string) (name, value string, hasValue, isFlag bool) {
 
 // noValueFlag reports whether the configuration flag name takes no value.
 func noValueFlag(name string) bool {
-	return name == "help" || name == "h" || slices.Contains(config.BoolFlags(), name)
+	return name == "help" || name == "h" || slices.Contains(installFlags, name) || slices.Contains(config.BoolFlags(), name)
 }
 
 const errUnsupported = "ovp-agent: service installation is not supported on this platform"
@@ -103,14 +116,33 @@ func runInstall(args []string) int {
 		fmt.Fprintln(stderr, "ovp-agent:", err)
 		return 2
 	}
+	args, docker, dockerSet, err := takeBool(args, "enable-docker")
+	if err != nil {
+		fmt.Fprintln(stderr, "ovp-agent:", err)
+		return 2
+	}
+	args, smart, smartSet, err := takeBool(args, "enable-smart")
+	if err != nil {
+		fmt.Fprintln(stderr, "ovp-agent:", err)
+		return 2
+	}
 	cfg, err := config.Load(args, os.Getenv)
 	if errors.Is(err, flag.ErrHelp) {
 		config.Usage(stdout)
+		installUsage(stdout)
 		return 0
 	}
 	if err != nil {
 		fmt.Fprintln(stderr, "ovp-agent:", err)
 		return 2
+	}
+	// Without the flag the value from the configuration file stays, so a
+	// re-install keeps the earlier choice.
+	if dockerSet {
+		cfg.EnableDocker = docker
+	}
+	if smartSet {
+		cfg.EnableSmart = smart
 	}
 	if err := cfg.Validate(); err != nil {
 		fmt.Fprintln(stderr, "ovp-agent:", err)
@@ -134,7 +166,28 @@ func runInstall(args []string) int {
 		return 1
 	}
 	fmt.Fprintln(stdout, note)
+	if runtime.GOOS == "windows" && (cfg.EnableDocker || cfg.EnableSmart) {
+		fmt.Fprintln(stdout, "note: --enable-docker and --enable-smart only apply to systemd services; they change nothing on Windows")
+	}
 	return 0
+}
+
+// installUsage prints the switches only install takes.
+func installUsage(w io.Writer) {
+	fmt.Fprint(w, `
+install also takes:
+  -enable-docker
+    	let the agent read the container runtime socket (systemd: adds the docker
+    	group). Makes the agent's service user root-equivalent. Kept in the
+    	configuration file; --enable-docker=false turns it off again
+  -enable-smart
+    	let smartctl read the disks (systemd: adds the disk group and
+    	CAP_SYS_RAWIO, CAP_SYS_ADMIN). Makes the agent's service user
+    	root-equivalent. Kept in the configuration file; --enable-smart=false
+    	turns it off again
+  -force
+    	run as root although another account may have modified this binary
+`)
 }
 
 // preflight locates the running executable and runs checkPrivileges on it.

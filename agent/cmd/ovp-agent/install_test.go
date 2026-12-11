@@ -348,3 +348,84 @@ func TestDiagnoseChecksPrivileges(t *testing.T) {
 		t.Errorf("stderr = %q", errOut)
 	}
 }
+
+// --enable-docker and --enable-smart are install-only switches. They are
+// stored in the configuration file, so an install without them keeps the
+// previous choice; --enable-x=false turns a grant off again.
+func TestInstallPrivilegeFlags(t *testing.T) {
+	_, errOut := capture(t)
+	var got *config.Config
+	var gotForce bool
+	path := installEnv(t, func(c *config.Config, _ string, force bool) (string, error) {
+		got, gotForce = c, force
+		return "ok", nil
+	}, nil)
+	run := func(args ...string) {
+		t.Helper()
+		got = nil
+		if code := dispatch(append([]string{"install", "--config", path, "--token", "ovp_dev_x"}, args...)); code != 0 || got == nil {
+			t.Fatalf("install %q: exit code %d, stderr: %s", args, code, errOut)
+		}
+	}
+	run()
+	if got.EnableDocker || got.EnableSmart {
+		t.Errorf("privileges granted without the flags: %+v", got)
+	}
+	run("--enable-docker", "--force", "--enable-smart")
+	if !got.EnableDocker || !got.EnableSmart || !gotForce {
+		t.Errorf("flags lost: docker %v smart %v force %v", got.EnableDocker, got.EnableSmart, gotForce)
+	}
+	// What a re-install reads back from the file it wrote.
+	if err := os.WriteFile(path, []byte("hub: https://mon.example.com\nenable_docker: true\nenable_smart: true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run()
+	if !got.EnableDocker || !got.EnableSmart {
+		t.Errorf("a re-install without the flags dropped the stored choice: %+v", got)
+	}
+	run("--enable-smart=false")
+	if !got.EnableDocker || got.EnableSmart {
+		t.Errorf("--enable-smart=false: docker %v smart %v", got.EnableDocker, got.EnableSmart)
+	}
+	for _, bad := range [][]string{{"--enable-docker=maybe"}} {
+		if code := dispatch(append([]string{"install", "--config", path, "--token", "ovp_dev_x"}, bad...)); code != 2 {
+			t.Errorf("install %q: exit code %d, want 2", bad, code)
+		}
+	}
+	// They belong to install only.
+	if code := dispatch([]string{"diagnose", "--config", path, "--enable-docker"}); code != 2 {
+		t.Errorf("diagnose --enable-docker: exit code %d, want 2", code)
+	}
+}
+
+func TestInstallHelpListsInstallFlags(t *testing.T) {
+	out, _ := capture(t)
+	if code := dispatch([]string{"install", "--help"}); code != 0 {
+		t.Fatalf("exit code %d", code)
+	}
+	for _, want := range []string{"-enable-docker", "-enable-smart", "root-equivalent", "-force", "-hub"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("install --help lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestTakeBool(t *testing.T) {
+	for _, c := range []struct {
+		args, rest []string
+		value, set bool
+		ok         bool
+	}{
+		{[]string{"--enable-docker", "--hub", "h"}, []string{"--hub", "h"}, true, true, true},
+		{[]string{"--enable-docker=false"}, nil, false, true, true},
+		{[]string{"--hub", "h"}, []string{"--hub", "h"}, false, false, true},
+		{[]string{"--name", "--enable-docker"}, []string{"--name", "--enable-docker"}, false, false, true},
+		{[]string{"--enable-smart", "--enable-docker"}, []string{"--enable-smart"}, true, true, true},
+		{[]string{"--enable-docker=x"}, nil, false, false, false},
+	} {
+		rest, value, set, err := takeBool(c.args, "enable-docker")
+		if (err == nil) != c.ok || err == nil && (value != c.value || set != c.set || !slices.Equal(rest, c.rest)) {
+			t.Errorf("takeBool(%q) = %q, %v, %v, %v; want %q, %v, %v, ok %v", c.args, rest, value, set, err, c.rest, c.value, c.set, c.ok)
+		}
+	}
+}

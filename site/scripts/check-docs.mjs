@@ -58,8 +58,15 @@ const AGENT_KEYS = [
   'ca_file', 'public_ip_url', 'update_check', 'github_mirror', 'log_level',
 ]
 
-// Settings the code has but spec 7.2 does not list (agent/config/config.go).
-const AGENT_CODE_EXTRA = ['OVP_INSTALL_TYPE', '--config']
+// Settings the code has but spec 7.2 does not list (agent/config/config.go),
+// including the v0.2 collector settings and the install-only privilege switches.
+const AGENT_CODE_EXTRA = [
+  'OVP_INSTALL_TYPE', '--config',
+  'OVP_DOCKER_HOST', 'OVP_SMARTCTL', 'OVP_CONTAINER_LOGS',
+  '--docker-host', '--smartctl', '--container-logs',
+  'docker_host', 'smartctl', 'container_logs',
+  '--enable-docker', '--enable-smart', 'enable_docker', 'enable_smart',
+]
 
 // Phase 1 spec, section 9.3.
 const CHANNEL_TYPES = ['feishu', 'wecom', 'dingtalk', 'bark', 'webhook', 'email', 'telegram', 'ntfy']

@@ -35,6 +35,11 @@ Use the flag `--config <path>` to load a different file. A file named this way m
 | `OVP_UPDATE_CHECK` | `--update-check` | `update_check` | `true` | Allow upgrades pushed by the hub and local update checks. Write the flag as `--update-check=false` |
 | `OVP_GITHUB_MIRROR` | `--github-mirror` | `github_mirror` | empty | Mirror prefix for downloads from GitHub |
 | `OVP_LOG_LEVEL` | `--log-level` | `log_level` | `info` | `debug`, `info`, `warn` or `error` |
+| `OVP_DOCKER_HOST` | `--docker-host` | `docker_host` | `unix:///var/run/docker.sock` | Container runtime socket for the `containers` collector and container logs. For Podman use its compatible socket, such as `unix:///run/podman/podman.sock` |
+| `OVP_SMARTCTL` | `--smartctl` | `smartctl` | empty (look up `smartctl` in `PATH`) | Path of the `smartctl` executable for the `smart` collector |
+| `OVP_CONTAINER_LOGS` | `--container-logs` | `container_logs` | `true` | With `false` the agent does not offer container logs and refuses log requests from the hub |
+
+`ovp-agent install` also takes `--enable-docker` and `--enable-smart` (the install script passes them on). Under systemd, `--enable-docker` adds the service to the `docker` group, and `--enable-smart` adds it to the `disk` group and grants `CAP_SYS_RAWIO` and `CAP_SYS_ADMIN`, so that the `containers` and `smart` collectors can read their data. Both make the agent's service user root-equivalent; they are off by default. The choice is stored in the configuration file as `enable_docker` and `enable_smart`, so a later install keeps it; `--enable-docker=false` turns it off again. They have no environment variable and only affect systemd units.
 
 Two more switches exist that are not in the table. `--config` is a flag only (see above). `OVP_INSTALL_TYPE` is an environment variable only: `docker`, `package` or unset for a plain binary. The Docker image sets it to `docker`; for `docker` and `package` the agent never replaces its own binary, because the image or the package manager owns it. You normally never set it yourself.
 

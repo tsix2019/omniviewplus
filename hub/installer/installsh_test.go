@@ -244,6 +244,27 @@ func TestInstallShFromHub(t *testing.T) {
 	}
 }
 
+// --enable-docker and --enable-smart reach "ovp-agent install" unchanged;
+// without them nothing is passed, so the agent keeps the stored choice.
+func TestInstallShPassesPrivilegeFlags(t *testing.T) {
+	hub, _ := agentHub(t)
+	r := runInstallSh(t, hub.URL, "--token", "tok", "--enable-smart", "--enable-docker")
+	if r.code != 0 {
+		t.Fatalf("exit %d\n%s", r.code, r.out)
+	}
+	if want := argv("install", "--hub", hub.URL, "--enable-docker", "--enable-smart"); !strings.Contains(r.log, want) {
+		t.Errorf("want line:\n%s\ngot:\n%s", want, r.log)
+	}
+	r = runInstallSh(t, hub.URL, "--token", "tok")
+	if r.code != 0 || strings.Contains(r.log, "--enable-") {
+		t.Errorf("exit %d; the flags were passed without being asked for:\n%s", r.code, r.log)
+	}
+	r = runInstallSh(t, hub.URL, "--help")
+	if r.code != 0 || !strings.Contains(r.out, "--enable-docker") || !strings.Contains(r.out, "--enable-smart") || !strings.Contains(r.out, "root-equivalent") {
+		t.Errorf("--help does not document the flags:\n%s", r.out)
+	}
+}
+
 // The panel's command can hand the token over in the environment:
 // curl … | sudo OVP_TOKEN=… sh -s -- --hub …; --token still wins.
 func TestInstallShTokenFromEnvironment(t *testing.T) {

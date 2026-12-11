@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/tsix2019/omniviewplus/agent/config"
+	"github.com/tsix2019/omniviewplus/agent/deep"
 )
 
 // testExe is where the "running" binary sits before install copies it.
@@ -24,6 +25,7 @@ type recorder struct {
 	cmds       []string
 	userExists bool
 	infos      map[string]pathInfo // owner and mode by full path; missing means root:0 0755
+	groups     []string            // the system groups that "exist"; the real /etc/group is never read
 	inspected  []string
 }
 
@@ -58,7 +60,8 @@ func fakeSystem(t *testing.T, goos string, tools []string, markers ...string) (*
 			}
 			return nil
 		},
-		has: func(name string) bool { return slices.Contains(tools, name) },
+		has:         func(name string) bool { return slices.Contains(tools, name) },
+		groupExists: func(name string) bool { return slices.Contains(rec.groups, name) },
 		chown: func(path, owner, group string) error {
 			rec.cmds = append(rec.cmds, "lchown "+owner+":"+group+" "+path)
 			return nil
@@ -140,9 +143,22 @@ func TestInstallSystemd(t *testing.T) {
 		"NoNewPrivileges=yes",
 		"ProtectSystem=strict",
 		"ProtectHome=read-only",
-		"ReadWritePaths=/opt/ovp-agent /var/lib/ovp-agent",
+		"\nReadWritePaths=/opt/ovp-agent /var/lib/ovp-agent\n",
 		"WantedBy=multi-user.target",
+		// Without --enable-docker and --enable-smart the phase 1 hardening stays (D1).
+		"\nCapabilityBoundingSet=\n",
+		"\nAmbientCapabilities=\n",
 	)
+	unit := readFile(t, s, "/etc/systemd/system/ovp-agent.service")
+	if strings.Contains(unit, "SupplementaryGroups") || strings.Contains(unit, "CAP_") {
+		t.Errorf("the default unit grants privileges:\n%s", unit)
+	}
+	if problems := deep.CheckSystemdUnit(unit, deep.Privileges{}, s.groupExists); len(problems) != 0 {
+		t.Errorf("default unit: %v", problems)
+	}
+	if strings.Contains(note, "root-equivalent") {
+		t.Errorf("note = %q", note)
+	}
 	wantCmds(t, rec,
 		"id -u ovp-agent",
 		"useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin ovp-agent",
@@ -179,6 +195,109 @@ func TestInstallSystemd(t *testing.T) {
 	}
 	if info, err := os.Stat(s.path("/var/lib/ovp-agent")); err != nil || !info.IsDir() {
 		t.Errorf("state directory was not created: %v", err)
+	}
+}
+
+// --enable-docker and --enable-smart (kept in the configuration file) extend
+// the unit; a group is only named when it exists.
+func TestInstallSystemdPrivileges(t *testing.T) {
+	all := deep.Privileges{Docker: true, Smart: true}
+	cases := []struct {
+		name      string
+		p         deep.Privileges
+		groups    []string
+		want      []string
+		notWant   []string
+		noteParts []string
+	}{
+		{"both, groups exist", all, []string{"docker", "disk"},
+			[]string{"\nCapabilityBoundingSet=CAP_SYS_RAWIO CAP_SYS_ADMIN\n", "\nAmbientCapabilities=CAP_SYS_RAWIO CAP_SYS_ADMIN\n", "\nSupplementaryGroups=docker disk\n"},
+			nil, []string{"root-equivalent"}},
+		{"docker only", deep.Privileges{Docker: true}, []string{"docker", "disk"},
+			[]string{"\nCapabilityBoundingSet=\n", "\nAmbientCapabilities=\n", "\nSupplementaryGroups=docker\n"},
+			[]string{"CAP_", "disk"}, []string{"--enable-docker", "root-equivalent"}},
+		{"smart only", deep.Privileges{Smart: true}, []string{"docker", "disk"},
+			[]string{"\nAmbientCapabilities=CAP_SYS_RAWIO CAP_SYS_ADMIN\n", "\nSupplementaryGroups=disk\n"},
+			[]string{"docker"}, []string{"--enable-smart"}},
+		{"no groups yet", all, nil,
+			[]string{"\nAmbientCapabilities=CAP_SYS_RAWIO CAP_SYS_ADMIN\n"},
+			[]string{"SupplementaryGroups"}, []string{"docker group does not exist", "disk group does not exist"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s, rec := fakeSystem(t, "linux", []string{"useradd"}, "run/systemd/system")
+			rec.groups = tc.groups
+			cfg := testConfig()
+			cfg.EnableDocker, cfg.EnableSmart = tc.p.Docker, tc.p.Smart
+			note, err := s.install(cfg, testExe)
+			if err != nil {
+				t.Fatal(err)
+			}
+			unit := readFile(t, s, "/etc/systemd/system/ovp-agent.service")
+			wantLines(t, unit, tc.want...)
+			wantLines(t, unit, "\nReadWritePaths=/opt/ovp-agent /var/lib/ovp-agent\n", "NoNewPrivileges=yes")
+			for _, n := range tc.notWant {
+				if strings.Contains(unit, n) {
+					t.Errorf("unit contains %q:\n%s", n, unit)
+				}
+			}
+			if strings.Count(unit, "CapabilityBoundingSet=") != 1 || strings.Count(unit, "AmbientCapabilities=") != 1 {
+				t.Errorf("the capability lines must replace the defaults, not be added:\n%s", unit)
+			}
+			if problems := deep.CheckSystemdUnit(unit, tc.p, s.groupExists); len(problems) != 0 {
+				t.Errorf("unit breaks the opted-in collectors: %v\n%s", problems, unit)
+			}
+			wantLines(t, note, tc.noteParts...)
+			// The choice is kept in the configuration file for the next install.
+			saved, err := config.Load([]string{"--config", s.path(cfg.Path)}, func(string) string { return "" })
+			if err != nil {
+				t.Fatal(err)
+			}
+			if saved.EnableDocker != tc.p.Docker || saved.EnableSmart != tc.p.Smart {
+				t.Errorf("saved privileges = docker %v smart %v, want %+v", saved.EnableDocker, saved.EnableSmart, tc.p)
+			}
+		})
+	}
+}
+
+// The rendering never looks at the real system: groups come from the lookup
+// passed in.
+func TestSystemdUnitFileIsPure(t *testing.T) {
+	asked := []string{}
+	lookup := func(name string) bool { asked = append(asked, name); return true }
+	unit := systemdUnitFile("/opt/ovp-agent/ovp-agent", "/etc/ovp-agent/config.yaml", "/var/lib/ovp-agent", deep.Privileges{Docker: true, Smart: true}, lookup)
+	if !slices.Equal(asked, []string{"docker", "disk"}) || !strings.Contains(unit, "\nSupplementaryGroups=docker disk\n") {
+		t.Errorf("asked %v; unit:\n%s", asked, unit)
+	}
+	asked = asked[:0]
+	unit = systemdUnitFile("/opt/ovp-agent/ovp-agent", "/etc/ovp-agent/config.yaml", "/var/lib/ovp-agent", deep.Privileges{}, lookup)
+	if len(asked) != 0 || strings.Contains(unit, "SupplementaryGroups") {
+		t.Errorf("default unit asked %v; unit:\n%s", asked, unit)
+	}
+}
+
+func TestInstallPrivilegesOutsideSystemd(t *testing.T) {
+	for _, tc := range []struct {
+		marker, want string
+	}{
+		{"sbin/openrc-run", "only apply to systemd"},
+		{"etc/openwrt_release", "runs as root under procd"},
+	} {
+		s, rec := fakeSystem(t, "linux", nil, tc.marker)
+		rec.groups = []string{"docker", "disk"}
+		cfg := testConfig()
+		cfg.EnableDocker, cfg.EnableSmart = true, true
+		note, err := s.install(cfg, testExe)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(note, tc.want) {
+			t.Errorf("%s: note = %q, want %q", tc.marker, note, tc.want)
+		}
+		script := readFile(t, s, "/etc/init.d/ovp-agent")
+		if strings.Contains(script, "docker") || strings.Contains(strings.ToLower(script), "cap_") {
+			t.Errorf("%s: the init script grants privileges:\n%s", tc.marker, script)
+		}
 	}
 }
 

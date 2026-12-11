@@ -57,6 +57,8 @@ ENROLL="${OVP_ENROLL_TOKEN:-}"
 NAME=''
 MIRROR=''
 NO_SERVICE=0
+ENABLE_DOCKER=0
+ENABLE_SMART=0
 UNINSTALL=0
 DRY_RUN=0
 INSECURE=0
@@ -88,6 +90,14 @@ Usage: install.sh [options]
   --name NAME           display name used when the device first registers
   --github-mirror URL   prefix for GitHub downloads when the hub has no binary
   --no-service          install the binary only, do not register a service
+  --enable-docker       let the agent read the container runtime socket
+                        (systemd only: the service joins the docker group)
+  --enable-smart        let the agent read SMART data with smartctl
+                        (systemd only: the service joins the disk group and
+                        gets CAP_SYS_RAWIO and CAP_SYS_ADMIN)
+                        Both make the agent's service user root-equivalent.
+                        The choice is kept in the configuration file, so a
+                        later run without them keeps it.
   --uninstall           remove the service and the binary; the installed
                         binary is not run, and the configuration file, the
                         state directory and the service user are kept
@@ -128,6 +138,8 @@ while [ $# -gt 0 ]; do
     --github-mirror) need_value "$1" $#; MIRROR="$2"; shift 2 ;;
     --github-mirror=*) MIRROR="${1#*=}"; shift ;;
     --no-service) NO_SERVICE=1; shift ;;
+    --enable-docker) ENABLE_DOCKER=1; shift ;;
+    --enable-smart) ENABLE_SMART=1; shift ;;
     --uninstall) UNINSTALL=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     --insecure-download) INSECURE=1; shift ;;
@@ -702,6 +714,9 @@ if [ "$DRY_RUN" -eq 1 ]; then
     log "[dry-run] copy the binary to $BIN, skip service registration (--no-service)"
   else
     log "[dry-run] run the downloaded binary: ovp-agent install --hub $HUB (token not shown), service manager: $INIT"
+    if [ "$ENABLE_DOCKER" -eq 1 ] || [ "$ENABLE_SMART" -eq 1 ]; then
+      log "[dry-run] grant the service the opted-in privileges (--enable-docker/--enable-smart; root-equivalent)"
+    fi
   fi
   exit 0
 fi
@@ -745,6 +760,8 @@ fi
 set -- install --hub "$HUB"
 [ -z "$NAME" ] || set -- "$@" --name "$NAME"
 [ -z "$MIRROR" ] || set -- "$@" --github-mirror "$MIRROR"
+[ "$ENABLE_DOCKER" -eq 0 ] || set -- "$@" --enable-docker
+[ "$ENABLE_SMART" -eq 0 ] || set -- "$@" --enable-smart
 OVP_TOKEN="$TOKEN" OVP_ENROLL_TOKEN="$ENROLL" "$TMP/ovp-agent" "$@" ||
   die "ovp-agent install failed"
 log "ovp-agent is registered with $INIT and will appear on the hub within 30 seconds"
