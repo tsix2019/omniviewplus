@@ -60,9 +60,17 @@ func (s *Service) CheckSetupCode(ctx context.Context, given, want, ip string) er
 	if err := s.lockedErr(ctx, keys); err != nil {
 		return err
 	}
+	return s.verifySetupCode(ctx, keys, given, want)
+}
+
+// verifySetupCode is CheckSetupCode after the initial lockout check. Like
+// verifyLogin it re-checks the lock before confirming a right code: once
+// concurrent wrong codes have locked the address, an attempt in flight gets
+// *LockedError, never a verdict.
+func (s *Service) verifySetupCode(ctx context.Context, keys []string, given, want string) error {
 	g, w := NormalizeSetupCode(given), NormalizeSetupCode(want)
 	if w == "" || subtle.ConstantTimeCompare([]byte(g), []byte(w)) != 1 {
 		return s.fail(ctx, keys, ErrInvalidSetupCode)
 	}
-	return nil
+	return s.lockedErr(ctx, keys)
 }

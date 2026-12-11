@@ -91,6 +91,16 @@ func (s *Server) noteFreshLock(r *http.Request, userID *int64, name string) {
 		"User name: "+name+"\nAddress: "+clientIP(r)+"\nLocked for 15 minutes after 5 failed sign-in attempts.")
 }
 
+// noteSetupLock is noteFreshLock for the first-start setup: the wrong setup
+// code that has just locked the address is audited as "setup.locked" and
+// raises the security event. name is the cleaned user name the request
+// asked for.
+func (s *Server) noteSetupLock(r *http.Request, name string) {
+	s.auditAs(r, nil, name, "setup.locked", "setup", map[string]any{"minutes": int(auth.LoginLockout.Minutes())})
+	s.fireSecurity("Setup locked after repeated failures",
+		"Address: "+clientIP(r)+"\nLocked for 15 minutes after 5 wrong setup codes.")
+}
+
 func (s *Server) handleGetSetup(w http.ResponseWriter, r *http.Request) error {
 	done, err := s.isSetUp(r.Context())
 	if err != nil {
@@ -125,6 +135,10 @@ func (s *Server) handlePostSetup(w http.ResponseWriter, r *http.Request) error {
 	if errors.Is(err, auth.ErrInvalidSetupCode) {
 		s.auditAs(r, nil, cleanLoginName(req.Username), "setup.fail", "setup", map[string]any{"reason": "setup_code"})
 		return Error(http.StatusBadRequest, "invalid_setup_code", "wrong setup code; it is in the hub's log and in <data_dir>/setup-code")
+	}
+	var locked *auth.LockedError
+	if errors.As(err, &locked) && locked.JustLocked {
+		s.noteSetupLock(r, cleanLoginName(req.Username))
 	}
 	if err != nil {
 		return err // *auth.LockedError: 429 locked with Retry-After

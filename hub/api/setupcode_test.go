@@ -104,6 +104,8 @@ func TestSetupWithoutPreparedCodeIsRefused(t *testing.T) {
 // right code is refused with 429 until the lock ends.
 func TestSetupCodeGuessesAreRateLimited(t *testing.T) {
 	e := newBareEnv(t)
+	var events [][2]string
+	e.srv.OnSecurity(func(title, body string) { events = append(events, [2]string{title, body}) })
 	code := e.prepareSetup(t)
 	for i := 1; i < auth.LoginMaxFailures; i++ {
 		wantError(t, e.do(t, nil, "POST", "/api/v1/setup", setupBody("AAAA-AAAA-AAAA")), 400, "invalid_setup_code")
@@ -113,7 +115,17 @@ func TestSetupCodeGuessesAreRateLimited(t *testing.T) {
 	if rec.Header().Get("Retry-After") == "" {
 		t.Fatal("no Retry-After on the lockout")
 	}
+	// The guess that locked the address is recorded like a sign-in lockout:
+	// an audit entry and one security event.
+	e.wantAudit(t, "setup.locked", "setup", "root")
+	if len(events) != 1 || !strings.Contains(events[0][0], "Setup locked") || !strings.Contains(events[0][1], "setup code") {
+		t.Fatalf("security events = %+v", events)
+	}
+	audits := e.auditCount(t)
 	wantError(t, e.do(t, nil, "POST", "/api/v1/setup", setupBody(code)), 429, "locked")
+	if len(events) != 1 || e.auditCount(t) != audits {
+		t.Fatalf("a request while locked raised another event (%d) or audit entry", len(events))
+	}
 	if n, _ := e.st.CountUsers(context.Background()); n != 0 {
 		t.Fatalf("%d users created while locked out", n)
 	}
