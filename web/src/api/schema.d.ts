@@ -1142,7 +1142,7 @@ export interface components {
              * @description Null never expires.
              */
             expires_at: number | null;
-            /** @description 0 is unlimited. */
+            /** @description 0 is unlimited. Enrolling a new machine and re-binding a known one (same fingerprint) each take one use. */
             max_uses: number;
             uses: number;
             /** Format: int64 */

@@ -59,7 +59,7 @@ The token is displayed only once. If you lose it, click **New token** for that d
 For Windows the dialog gives you a PowerShell command instead. Details are on the [script install](/guide/install-script) page.
 
 ::: tip Many machines, one command
-Click **New enrollment token** under **Settings → Devices** and use the same command on every machine. Each machine registers itself on first contact and receives its own device token. Running the command again on the same machine does not create a duplicate.
+Click **New enrollment token** under **Settings → Devices** and use the same command on every machine. Each machine registers itself on first contact and receives its own device token. Running the command again on the same machine does not create a duplicate: the hub recognises the machine and gives its existing device a new device token. That needs a token that is still valid (not expired, uses left) and belongs to the device's group, and it takes one use of the token like a new machine does. Otherwise the agent is refused as with an invalid token.
 :::
 
 ## 4. Get notified

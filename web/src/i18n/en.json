@@ -440,7 +440,7 @@
       "days": "Valid for (days)",
       "daysHint": "0 never expires.",
       "maxUses": "Maximum uses",
-      "maxUsesHint": "0 is unlimited.",
+      "maxUsesHint": "0 is unlimited. Re-installing on a machine that is already a device also takes a use, and needs a token of that device's group.",
       "uses": "Used",
       "expires": "Expires",
       "empty": "No enrollment tokens.",

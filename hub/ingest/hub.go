@@ -138,7 +138,7 @@ func (h *Hub) authenticate(r *http.Request) (credential, error) {
 	switch {
 	case err == nil:
 		return credential{ok: true, enrollHash: hash, fingerprint: fp}, nil
-	case errors.Is(err, store.ErrNotFound), errors.Is(err, store.ErrEnrollExpired):
+	case errors.Is(err, store.ErrNotFound), errors.Is(err, store.ErrEnrollExpired), errors.Is(err, store.ErrEnrollExhausted):
 		return credential{}, nil
 	default:
 		return credential{}, err
@@ -250,9 +250,12 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // closeHandshake ends a handshake that failed with err: credential problems
-// close with 4003, anything else is an internal error (1011).
+// close with 4003, anything else is an internal error (1011). A re-bind
+// refused for the token's group gets the same 4003 as an unknown token, so
+// the answer does not tell whether the fingerprint is known.
 func (h *Hub) closeHandshake(ctx context.Context, conn *websocket.Conn, msg string, err error, args ...any) {
-	if errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrEnrollExpired) || errors.Is(err, store.ErrEnrollExhausted) {
+	if errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrEnrollExpired) || errors.Is(err, store.ErrEnrollExhausted) ||
+		errors.Is(err, store.ErrEnrollWrongGroup) {
 		conn.Close(ovpv1.CloseBadToken, "invalid token")
 		return
 	}
@@ -351,7 +354,8 @@ func readHello(ctx context.Context, conn *websocket.Conn) (*ovpv1.Hello, error) 
 }
 
 // resolveDevice maps the credential to a device id. For enroll-token auth it
-// creates the device (or re-binds a known fingerprint) and returns the new
+// creates the device (or re-binds a known fingerprint, which needs a usable
+// token of the device's group; see store.EnrollDevice) and returns the new
 // device token to hand out in Welcome. tokenHash is the hash of the device
 // token the session is bound to. ip is the agent's address, recorded in the
 // enrolment audit entry.

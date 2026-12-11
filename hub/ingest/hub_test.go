@@ -428,8 +428,8 @@ func TestEnrollSameMachineKeepsDevice(t *testing.T) {
 	}
 	wantClose(t, c1, ovpv1.CloseReplaced)
 	wantClose(t, e.dial(t, bearer(w1.GetIssuedToken())), ovpv1.CloseBadToken)
-	if n := e.count(t, `SELECT uses FROM enroll_tokens`); n != 1 {
-		t.Fatalf("uses = %d, want 1 (the same machine does not consume a use)", n)
+	if n := e.count(t, `SELECT uses FROM enroll_tokens`); n != 2 {
+		t.Fatalf("uses = %d, want 2 (a re-bind consumes a use)", n)
 	}
 
 	_, w3, _ := e.connect(t, enrollHeader(enr, fingerprint("machine-2")), helloMsg())
@@ -450,11 +450,43 @@ func TestEnrollMaxUses(t *testing.T) {
 	enr := e.addEnrollToken(t, "", 1, nil)
 	e.connect(t, enrollHeader(enr, fingerprint("machine-1")), helloMsg())
 
-	c := e.dial(t, enrollHeader(enr, fingerprint("machine-2")))
-	send(t, c, helloMsg())
-	wantClose(t, c, ovpv1.CloseBadToken)
+	// The handshake already refuses an exhausted token.
+	wantClose(t, e.dial(t, enrollHeader(enr, fingerprint("machine-2"))), ovpv1.CloseBadToken)
 	if n := e.count(t, `SELECT COUNT(*) FROM devices`); n != 1 {
 		t.Fatalf("devices = %d, want 1", n)
+	}
+}
+
+// A known machine re-binds to its device only with an enroll token that is
+// usable (not expired, not exhausted) and of the device's group; otherwise
+// it gets the invalid-token close and its device token keeps working.
+func TestRebindNeedsUsableTokenOfDeviceGroup(t *testing.T) {
+	e := newEnv(t)
+	lab := e.addEnrollToken(t, "lab", 2, nil)
+	prod := e.addEnrollToken(t, "prod", 0, nil)
+	fp := fingerprint("machine-1")
+	_, w, _ := e.connect(t, enrollHeader(lab, fp), helloMsg())
+
+	// Another group's token: refused after the Hello, when the device is known.
+	c := e.dial(t, enrollHeader(prod, fp))
+	send(t, c, helloMsg())
+	wantClose(t, c, ovpv1.CloseBadToken)
+
+	// The second use of the lab token re-binds; then it is exhausted, and
+	// even the same machine is refused.
+	_, w2, _ := e.connect(t, enrollHeader(lab, fp), helloMsg())
+	if w2.GetDeviceId() != w.GetDeviceId() || w2.GetIssuedToken() == "" {
+		t.Fatalf("re-bind = %+v; want device %d and a new token", w2, w.GetDeviceId())
+	}
+	wantClose(t, e.dial(t, enrollHeader(lab, fp)), ovpv1.CloseBadToken)
+
+	// The refusals left the device token of the last re-bind working.
+	e.connect(t, bearer(w2.GetIssuedToken()), helloMsg())
+	if n := e.count(t, `SELECT COUNT(*) FROM devices`); n != 1 {
+		t.Fatalf("devices = %d, want 1", n)
+	}
+	if n := e.count(t, `SELECT COUNT(*) FROM audit_log WHERE action = 'device.rebind'`); n != 1 {
+		t.Fatalf("device.rebind entries = %d, want 1 (refusals are not audited)", n)
 	}
 }
 

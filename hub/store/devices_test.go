@@ -91,7 +91,7 @@ func TestDeviceCRUD(t *testing.T) {
 func TestEnrollDevice(t *testing.T) {
 	st, clk := openTest(t)
 	ctx := context.Background()
-	mustExec(t, st, `INSERT INTO enroll_tokens(name, token_hash, grp, max_uses, created_at) VALUES('lab', 'enr-1', 'lab', 2, ?)`, t0)
+	mustExec(t, st, `INSERT INTO enroll_tokens(name, token_hash, grp, max_uses, created_at) VALUES('lab', 'enr-1', 'lab', 3, ?)`, t0)
 	mustExec(t, st, `INSERT INTO enroll_tokens(name, token_hash, expires_at, created_at) VALUES('old', 'enr-old', ?, ?)`, t0+1000, t0)
 
 	if err := st.EnrollTokenUsable(ctx, "enr-1"); err != nil {
@@ -114,7 +114,8 @@ func TestEnrollDevice(t *testing.T) {
 		t.Fatalf("enrolled device = %+v", d)
 	}
 
-	// Same machine again: same device, token rotated, use not counted.
+	// Same machine again: same device, token rotated, and the re-bind
+	// consumes a use of the token like an enrolment.
 	r2, err := st.EnrollDevice(ctx, EnrollParams{EnrollHash: "enr-1", Fingerprint: "fp-a", Name: "ignored", NewTokenHash: "dev-a2"})
 	if err != nil || r2.Created || r2.DeviceID != r1.DeviceID {
 		t.Fatalf("re-enroll = %+v, %v", r2, err)
@@ -125,19 +126,26 @@ func TestEnrollDevice(t *testing.T) {
 	if got, err := st.DeviceByTokenHash(ctx, "dev-a2"); err != nil || got.Name != "a" {
 		t.Fatalf("new token lookup = %+v, %v", got, err)
 	}
-	if n := queryInt(t, st, `SELECT uses FROM enroll_tokens WHERE token_hash = 'enr-1'`); n != 1 {
-		t.Fatalf("uses = %d, want 1", n)
+	if n := queryInt(t, st, `SELECT uses FROM enroll_tokens WHERE token_hash = 'enr-1'`); n != 2 {
+		t.Fatalf("uses = %d, want 2 (the re-bind counts)", n)
 	}
 
-	// Second machine uses the last slot; a third is refused, but known machines still work.
+	// Second machine uses the last slot; a third is refused, and so is a
+	// re-bind of a known machine: an exhausted token re-binds nothing.
 	if r, err := st.EnrollDevice(ctx, EnrollParams{EnrollHash: "enr-1", Fingerprint: "fp-b", Name: "b", NewTokenHash: "dev-b1"}); err != nil || !r.Created {
 		t.Fatalf("second machine = %+v, %v", r, err)
 	}
 	if _, err := st.EnrollDevice(ctx, EnrollParams{EnrollHash: "enr-1", Fingerprint: "fp-c", Name: "c", NewTokenHash: "dev-c1"}); !errors.Is(err, ErrEnrollExhausted) {
 		t.Fatalf("err = %v, want ErrEnrollExhausted", err)
 	}
-	if _, err := st.EnrollDevice(ctx, EnrollParams{EnrollHash: "enr-1", Fingerprint: "fp-b", Name: "b", NewTokenHash: "dev-b2"}); err != nil {
-		t.Fatalf("known machine with exhausted token: %v", err)
+	if _, err := st.EnrollDevice(ctx, EnrollParams{EnrollHash: "enr-1", Fingerprint: "fp-b", Name: "b", NewTokenHash: "dev-b2"}); !errors.Is(err, ErrEnrollExhausted) {
+		t.Fatalf("known machine with exhausted token: err = %v, want ErrEnrollExhausted", err)
+	}
+	if _, err := st.DeviceByTokenHash(ctx, "dev-b1"); err != nil {
+		t.Fatalf("a refused re-bind changed the device token: %v", err)
+	}
+	if err := st.EnrollTokenUsable(ctx, "enr-1"); !errors.Is(err, ErrEnrollExhausted) {
+		t.Fatalf("EnrollTokenUsable(exhausted) = %v, want ErrEnrollExhausted", err)
 	}
 	if n := queryInt(t, st, `SELECT COUNT(*) FROM devices`); n != 2 {
 		t.Fatalf("devices = %d, want 2", n)
@@ -153,6 +161,57 @@ func TestEnrollDevice(t *testing.T) {
 	}
 	if _, err := st.EnrollDevice(ctx, EnrollParams{EnrollHash: "missing", Fingerprint: "fp-z", Name: "z", NewTokenHash: "dev-z"}); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("err = %v, want ErrNotFound", err)
+	}
+}
+
+// Re-binding a known machine needs what enrolling a new one needs, and its
+// device's group: a token that is unknown, expired, exhausted or of another
+// group changes nothing.
+func TestEnrollRebindNeedsUsableTokenOfDeviceGroup(t *testing.T) {
+	st, clk := openTest(t)
+	ctx := context.Background()
+	mustExec(t, st, `INSERT INTO enroll_tokens(name, token_hash, grp, created_at) VALUES('lab', 'enr-lab', 'lab', ?)`, t0)
+	mustExec(t, st, `INSERT INTO enroll_tokens(name, token_hash, grp, created_at) VALUES('prod', 'enr-prod', 'prod', ?)`, t0)
+	mustExec(t, st, `INSERT INTO enroll_tokens(name, token_hash, grp, expires_at, created_at) VALUES('lab-old', 'enr-lab-old', 'lab', ?, ?)`, t0+1000, t0)
+	r, err := st.EnrollDevice(ctx, EnrollParams{EnrollHash: "enr-lab", Fingerprint: "fp-a", Name: "a", NewTokenHash: "dev-1"})
+	if err != nil || !r.Created {
+		t.Fatalf("enroll = %+v, %v", r, err)
+	}
+	clk.Advance(2 * time.Second) // enr-lab-old is expired from here on
+
+	for name, c := range map[string]struct {
+		hash string
+		want error
+	}{
+		"other group": {"enr-prod", ErrEnrollWrongGroup},
+		"expired":     {"enr-lab-old", ErrEnrollExpired},
+		"unknown":     {"enr-missing", ErrNotFound},
+	} {
+		if _, err := st.EnrollDevice(ctx, EnrollParams{EnrollHash: c.hash, Fingerprint: "fp-a", Name: "a", NewTokenHash: "dev-x"}); !errors.Is(err, c.want) {
+			t.Errorf("%s: err = %v, want %v", name, err, c.want)
+		}
+	}
+	if _, err := st.DeviceByTokenHash(ctx, "dev-1"); err != nil {
+		t.Fatalf("a refused re-bind changed the device token: %v", err)
+	}
+	if n := queryInt(t, st, `SELECT COALESCE(SUM(uses), 0) FROM enroll_tokens WHERE token_hash <> 'enr-lab'`); n != 0 {
+		t.Fatalf("refused re-binds consumed %d uses", n)
+	}
+	if n := queryInt(t, st, `SELECT COUNT(*) FROM audit_log WHERE action = 'device.rebind'`); n != 0 {
+		t.Fatalf("%d device.rebind entries for refused re-binds", n)
+	}
+
+	// The device's group is what counts, also after an administrator moved it.
+	mustExec(t, st, `UPDATE devices SET grp = 'prod' WHERE id = ?`, r.DeviceID)
+	if _, err := st.EnrollDevice(ctx, EnrollParams{EnrollHash: "enr-lab", Fingerprint: "fp-a", Name: "a", NewTokenHash: "dev-2"}); !errors.Is(err, ErrEnrollWrongGroup) {
+		t.Fatalf("lab token for a prod device: err = %v, want ErrEnrollWrongGroup", err)
+	}
+	r2, err := st.EnrollDevice(ctx, EnrollParams{EnrollHash: "enr-prod", Fingerprint: "fp-a", Name: "a", NewTokenHash: "dev-3"})
+	if err != nil || r2.Created || r2.DeviceID != r.DeviceID {
+		t.Fatalf("re-bind with the prod token = %+v, %v", r2, err)
+	}
+	if n := queryInt(t, st, `SELECT uses FROM enroll_tokens WHERE token_hash = 'enr-prod'`); n != 1 {
+		t.Fatalf("prod token uses = %d, want 1", n)
 	}
 }
 

@@ -125,6 +125,9 @@ func (s *Store) UpdateDeviceHello(ctx context.Context, id int64, h *ovpv1.Hello,
 var (
 	ErrEnrollExpired   = errors.New("store: enroll token expired")
 	ErrEnrollExhausted = errors.New("store: enroll token exhausted")
+	// ErrEnrollWrongGroup refuses re-binding a known machine with an enroll
+	// token of another group than its device's.
+	ErrEnrollWrongGroup = errors.New("store: enroll token is for another group")
 )
 
 type EnrollParams struct {
@@ -140,10 +143,14 @@ type EnrollResult struct {
 	Created  bool
 }
 
-// EnrollTokenUsable is the cheap pre-check done during the HTTP handshake.
+// EnrollTokenUsable is the cheap pre-check done during the HTTP handshake:
+// ErrNotFound, ErrEnrollExpired or ErrEnrollExhausted unless the token can
+// still enroll or re-bind a machine. EnrollDevice checks again.
 func (s *Store) EnrollTokenUsable(ctx context.Context, enrollHash string) error {
 	var expires sql.NullInt64
-	err := s.r.QueryRowContext(ctx, `SELECT expires_at FROM enroll_tokens WHERE token_hash = ?`, enrollHash).Scan(&expires)
+	var maxUses, uses int64
+	err := s.r.QueryRowContext(ctx, `SELECT expires_at, max_uses, uses FROM enroll_tokens WHERE token_hash = ?`, enrollHash).
+		Scan(&expires, &maxUses, &uses)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNotFound
 	}
@@ -153,15 +160,24 @@ func (s *Store) EnrollTokenUsable(ctx context.Context, enrollHash string) error 
 	if expires.Valid && expires.Int64 <= s.nowMS() {
 		return ErrEnrollExpired
 	}
+	if maxUses > 0 && uses >= maxUses {
+		return ErrEnrollExhausted
+	}
 	return nil
 }
 
 // EnrollDevice binds a machine fingerprint to a device using an enroll
-// token. A known fingerprint keeps its device and only gets a new token; an
-// unknown one creates a device and consumes one use of the enroll token.
+// token, which must exist (ErrNotFound), not be expired (ErrEnrollExpired)
+// and have a use left (ErrEnrollExhausted). An unknown fingerprint creates a
+// device in the token's group. A known one keeps its device and only gets a
+// new device token ("re-bind"), and only with a token of the device's
+// current group (ErrEnrollWrongGroup). Both consume one use of the enroll
+// token: a re-bind hands out a working device token just like an enrolment,
+// so max_uses bounds how many device tokens one enroll token can ever issue.
 // Both write an audit entry in the same transaction ("device.enroll" or
 // "device.rebind", target "device:<id>", the agent address p.IP and the
-// enroll token's id and name; never the fingerprint or a token).
+// enroll token's id and name; never the fingerprint or a token). A refusal
+// changes nothing and writes nothing.
 func (s *Store) EnrollDevice(ctx context.Context, p EnrollParams) (EnrollResult, error) {
 	if strings.TrimSpace(p.Fingerprint) == "" {
 		return EnrollResult{}, errors.New("store: empty fingerprint")
@@ -185,13 +201,23 @@ func (s *Store) EnrollDevice(ctx context.Context, p EnrollParams) (EnrollResult,
 		if expires.Valid && expires.Int64 <= now {
 			return ErrEnrollExpired
 		}
+		if maxUses > 0 && uses >= maxUses {
+			return ErrEnrollExhausted
+		}
 
 		var devID int64
+		var devGroup string
 		err = tx.QueryRowContext(ctx,
-			`SELECT id FROM devices WHERE fingerprint = ? AND fingerprint <> '' ORDER BY id LIMIT 1`, p.Fingerprint).Scan(&devID)
+			`SELECT id, grp FROM devices WHERE fingerprint = ? AND fingerprint <> '' ORDER BY id LIMIT 1`, p.Fingerprint).Scan(&devID, &devGroup)
 		switch {
 		case err == nil:
+			if devGroup != grp {
+				return ErrEnrollWrongGroup
+			}
 			if _, err := tx.ExecContext(ctx, `UPDATE devices SET token_hash = ? WHERE id = ?`, p.NewTokenHash, devID); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE enroll_tokens SET uses = uses + 1 WHERE id = ?`, tokenID); err != nil {
 				return err
 			}
 			if err := enrollAudit(ctx, tx, now, p.IP, "device.rebind", devID, enrollAuditDetail{TokenID: tokenID, TokenName: tokenName}); err != nil {
@@ -203,9 +229,6 @@ func (s *Store) EnrollDevice(ctx context.Context, p EnrollParams) (EnrollResult,
 			return err
 		}
 
-		if maxUses > 0 && uses >= maxUses {
-			return ErrEnrollExhausted
-		}
 		res, err := tx.ExecContext(ctx,
 			`INSERT INTO devices(name, grp, token_hash, fingerprint, created_at) VALUES(?, ?, ?, ?, ?)`,
 			p.Name, grp, p.NewTokenHash, p.Fingerprint, now)

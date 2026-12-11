@@ -1596,7 +1596,7 @@ components:
         name: { type: string }
         group: { type: string, description: Group that enrolled devices join. }
         expires_at: { type: integer, format: int64, nullable: true, description: Null never expires. }
-        max_uses: { type: integer, description: 0 is unlimited. }
+        max_uses: { type: integer, description: 0 is unlimited. Enrolling a new machine and re-binding a known one (same fingerprint) each take one use. }
         uses: { type: integer }
         created_at: { type: integer, format: int64 }
 
