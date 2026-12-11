@@ -1,9 +1,11 @@
 package update
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -321,15 +323,27 @@ func TestOpenRepoIgnoresStrayFilesAndCleansTempFiles(t *testing.T) {
 
 func TestFetchValidatesReleaseAndArchive(t *testing.T) {
 	gh := ghtest.New(t, testRepo)
+	good := ghtest.TarGz(map[string][]byte{"ovp-agent": []byte("binary")})
 	gh.Publish("0.3.0", map[string][]byte{
 		"ovp-agent_0.3.0_linux_amd64.tar.gz": ghtest.TarGz(map[string][]byte{"LICENSE": []byte("x")}),
 		"ovp-agent_0.3.0_linux_arm64.tar.gz": ghtest.TarGz(map[string][]byte{"sub/ovp-agent": []byte("nested")}),
 		"ovp-agent_0.3.0_linux_386.tar.gz":   ghtest.TarGz(map[string][]byte{"ovp-agent.exe": []byte("wrong name")}),
+		// Signed assets for targets the repository must refuse anyway, so a
+		// missing target guard would show up as a download.
+		"ovp-agent_0.3.0_windows_mips.zip":   ghtest.Zip(map[string][]byte{"ovp-agent.exe": []byte("binary")}),
+		"ovp-agent_0.3.0_plan9_amd64.tar.gz": good,
+		"ovp-agent_v0.3.0_linux_mips.tar.gz": good,
+		"ovp-agent_latest_linux_mips.tar.gz": good,
 	})
 	c := &ghrelease.Client{Repo: testRepo, HTTP: gh.Client()}
 	rel, err := c.Latest(context.Background())
 	if err != nil {
 		t.Fatal(err)
+	}
+	// Releases whose version is wrong but whose assets exist under that
+	// version, so a missing version guard would show up as a download.
+	withVersion := func(v string) *ghrelease.Release {
+		return &ghrelease.Release{Version: v, Assets: rel.Assets}
 	}
 	root := filepath.Join(t.TempDir(), "agents")
 	r, _ := OpenRepo(root)
@@ -338,17 +352,27 @@ func TestFetchValidatesReleaseAndArchive(t *testing.T) {
 		name       string
 		rel        *ghrelease.Release
 		goos, arch string
+		wantErr    string
+		preNetwork bool
 	}{
-		{"no binary in archive", rel, "linux", "amd64"},
-		{"binary not at the top level", rel, "linux", "arm64"},
-		{"binary with the wrong name", rel, "linux", "386"},
-		{"unsupported target", rel, "windows", "mips"},
-		{"unknown os", rel, "plan9", "amd64"},
-		{"invalid version", &ghrelease.Release{Version: "latest", Assets: rel.Assets}, "linux", "amd64"},
-		{"v-prefixed version", &ghrelease.Release{Version: "v0.3.0", Assets: rel.Assets}, "linux", "amd64"},
+		{"no binary in archive", rel, "linux", "amd64", "has no top-level ovp-agent", false},
+		{"binary not at the top level", rel, "linux", "arm64", "has no top-level ovp-agent", false},
+		{"binary with the wrong name", rel, "linux", "386", "has no top-level ovp-agent", false},
+		{"unsupported target", rel, "windows", "mips", "no agent build for windows/mips", true},
+		{"unknown os", rel, "plan9", "amd64", "no agent build for plan9/amd64", true},
+		{"invalid version", withVersion("latest"), "linux", "mips", "invalid version", true},
+		{"v-prefixed version", withVersion("v0.3.0"), "linux", "mips", "invalid version", true},
 	} {
-		if f, err := r.Fetch(context.Background(), c, tc.rel, tc.goos, tc.arch); err == nil {
+		before := len(gh.Requests())
+		f, err := r.Fetch(context.Background(), c, tc.rel, tc.goos, tc.arch)
+		switch {
+		case err == nil:
 			t.Errorf("%s: Fetch = %+v, want an error", tc.name, f)
+		case !strings.HasPrefix(err.Error(), "update: ") || !strings.Contains(err.Error(), tc.wantErr):
+			t.Errorf("%s: error %q, want it to start with \"update: \" and mention %q", tc.name, err, tc.wantErr)
+		}
+		if after := len(gh.Requests()); tc.preNetwork && after != before {
+			t.Errorf("%s: Fetch sent %d requests, want none", tc.name, after-before)
 		}
 	}
 	if got := r.List(""); len(got) != 0 {
@@ -441,5 +465,80 @@ func TestAddKeepsTheFileThatWonTheRace(t *testing.T) {
 	files, _ := os.ReadDir(filepath.Join(root, "0.2.0"))
 	if len(files) != 1 {
 		t.Errorf("version dir = %v, want only the binary", files)
+	}
+}
+
+func TestSumsMatchListAndParse(t *testing.T) {
+	r := openRepo(t, map[string]string{
+		"ovp-agent_0.2.0_linux_amd64":          "a",
+		"ovp-agent_0.2.0_windows_arm64.exe":    "b",
+		"ovp-agent_1.0.0-rc.1_linux_mips":      "c",
+		"ovp-agent_1.0.0+build.7_darwin_arm64": "d",
+	})
+	list := r.List("")
+	parsed := ghrelease.ParseSums(r.Sums(""))
+	if len(list) != 4 || len(parsed) != len(list) {
+		t.Fatalf("List has %d files, ParseSums found %d:\n%s", len(list), len(parsed), r.Sums(""))
+	}
+	for _, f := range list {
+		if parsed[f.Name] != f.SHA256 {
+			t.Errorf("ParseSums[%s] = %q, want %q", f.Name, parsed[f.Name], f.SHA256)
+		}
+	}
+}
+
+func TestPreReleasesSortBelowTheirRelease(t *testing.T) {
+	r := openRepo(t, map[string]string{
+		"ovp-agent_1.0.0_linux_amd64":      "release",
+		"ovp-agent_1.0.0-rc.1_linux_amd64": "rc",
+		"ovp-agent_0.9.0_linux_amd64":      "old",
+	})
+	var names []string
+	for _, f := range r.List("") {
+		names = append(names, f.Version)
+	}
+	if got := strings.Join(names, ","); got != "0.9.0,1.0.0-rc.1,1.0.0" {
+		t.Errorf(`List("") versions = %s`, got)
+	}
+	if got := r.List("1.0.0"); len(got) != 1 || got[0].Version != "1.0.0" {
+		t.Errorf(`List("1.0.0") = %+v, want only 1.0.0`, got)
+	}
+	if f, ok := r.Newest("linux", "amd64", ""); !ok || f.Version != "1.0.0" {
+		t.Errorf("Newest = %+v, %v; want 1.0.0", f, ok)
+	}
+}
+
+func TestOpenRepoSkipsUnreadableFiles(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "agents")
+	dir := filepath.Join(root, "0.2.0")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range map[string]string{
+		"ovp-agent_0.2.0_linux_amd64": "readable",
+		"ovp-agent_0.2.0_linux_arm64": "unreadable",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	makeUnreadable(t, filepath.Join(dir, "ovp-agent_0.2.0_linux_arm64"))
+
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	r, err := OpenRepo(root)
+	slog.SetDefault(prev)
+	if err != nil {
+		t.Fatalf("OpenRepo must not fail on an unreadable file: %v", err)
+	}
+	if !strings.Contains(logs.String(), "skipping unreadable agent file") || !strings.Contains(logs.String(), "ovp-agent_0.2.0_linux_arm64") {
+		t.Errorf("expected a warning about the unreadable file, got %q", logs.String())
+	}
+	if _, ok := r.Lookup("0.2.0", "linux", "amd64"); !ok {
+		t.Error("readable file missing from the index")
+	}
+	if _, ok := r.Lookup("0.2.0", "linux", "arm64"); ok {
+		t.Error("unreadable file must be left out of the index")
 	}
 }

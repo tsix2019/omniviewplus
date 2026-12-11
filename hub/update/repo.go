@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -78,7 +79,9 @@ type Repo struct {
 
 // OpenRepo opens (creating if needed) the repository at root and indexes it.
 // It runs at startup, so it also removes temporary files and download
-// directories that an interrupted Fetch or Import left behind.
+// directories that an interrupted Fetch or Import left behind. A stored file
+// that cannot be read is logged and left out of the index rather than failing
+// startup.
 func OpenRepo(root string) (*Repo, error) {
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return nil, err
@@ -111,7 +114,8 @@ func OpenRepo(root string) (*Repo, error) {
 			}
 			sum, size, err := hashFile(filepath.Join(root, v.Name(), e.Name()))
 			if err != nil {
-				return nil, err
+				slog.Warn("update: skipping unreadable agent file", "file", e.Name(), "err", err)
+				continue
 			}
 			r.files[e.Name()] = AgentFile{Name: e.Name(), Version: version, OS: goos, Arch: arch, SHA256: sum, Size: size}
 		}
@@ -156,9 +160,14 @@ func syncDir(dir string) {
 // Fetch or Import won the race), the copy is discarded and the existing entry
 // is returned with added == false.
 func (r *Repo) add(srcPath, name string) (f AgentFile, added bool, err error) {
+	defer func() {
+		if err != nil {
+			err = fmt.Errorf("update: store %s: %w", name, err)
+		}
+	}()
 	version, goos, arch, ok := ParseAgentFileName(name)
 	if !ok {
-		return AgentFile{}, false, fmt.Errorf("update: %q is not an agent file name", name)
+		return AgentFile{}, false, errors.New("not an agent file name")
 	}
 	src, err := os.Open(srcPath)
 	if err != nil {
@@ -168,7 +177,7 @@ func (r *Repo) add(srcPath, name string) (f AgentFile, added bool, err error) {
 	if fi, err := src.Stat(); err != nil {
 		return AgentFile{}, false, err
 	} else if !fi.Mode().IsRegular() {
-		return AgentFile{}, false, fmt.Errorf("update: %s is not a regular file", srcPath)
+		return AgentFile{}, false, fmt.Errorf("%s is not a regular file", srcPath)
 	}
 
 	dir := filepath.Join(r.root, version)
@@ -193,7 +202,7 @@ func (r *Repo) add(srcPath, name string) (f AgentFile, added bool, err error) {
 	}
 	if err != nil {
 		os.Remove(tmp.Name())
-		return AgentFile{}, false, fmt.Errorf("update: store %s: %w", name, err)
+		return AgentFile{}, false, err
 	}
 	f = AgentFile{Name: name, Version: version, OS: goos, Arch: arch, SHA256: hex.EncodeToString(h.Sum(nil)), Size: size}
 
@@ -205,7 +214,7 @@ func (r *Repo) add(srcPath, name string) (f AgentFile, added bool, err error) {
 	}
 	if err := os.Rename(tmp.Name(), filepath.Join(dir, name)); err != nil {
 		os.Remove(tmp.Name())
-		return AgentFile{}, false, fmt.Errorf("update: store %s: %w", name, err)
+		return AgentFile{}, false, err
 	}
 	syncDir(dir)
 	r.mu.Lock()
@@ -262,7 +271,9 @@ func (r *Repo) Path(f AgentFile) string {
 }
 
 // List returns the files whose version is at least minVersion, ordered by
-// ascending version and then name.
+// ascending semantic version and then name. An empty minVersion means no
+// minimum. Versions compare as in semver.Compare, so a pre-release such as
+// 1.0.0-rc.1 sorts below 1.0.0 and is excluded by a minimum of 1.0.0.
 func (r *Repo) List(minVersion string) []AgentFile {
 	r.mu.RLock()
 	out := make([]AgentFile, 0, len(r.files))
@@ -281,7 +292,8 @@ func (r *Repo) List(minVersion string) []AgentFile {
 	return out
 }
 
-// Newest returns the highest-version file for goos/arch that is at least minVersion.
+// Newest returns the highest-version file for goos/arch that is at least
+// minVersion ("" means no minimum). A release outranks its own pre-releases.
 func (r *Repo) Newest(goos, arch, minVersion string) (AgentFile, bool) {
 	var best AgentFile
 	found := false
@@ -323,23 +335,23 @@ func (r *Repo) Fetch(ctx context.Context, gh *ghrelease.Client, rel *ghrelease.R
 	}
 	tmp, err := os.MkdirTemp(r.root, fetchDirPrefix+"*")
 	if err != nil {
-		return AgentFile{}, err
+		return AgentFile{}, fmt.Errorf("update: fetch %s: %w", name, err)
 	}
 	defer os.RemoveAll(tmp)
 	asset := ghrelease.ArchiveName("ovp-agent", rel.Version, goos, arch)
 	archive := filepath.Join(tmp, asset)
 	if err := gh.Download(ctx, rel, asset, archive); err != nil {
-		return AgentFile{}, err
+		return AgentFile{}, fmt.Errorf("update: fetch %s: %w", name, err)
 	}
 	xdir := filepath.Join(tmp, "x")
 	names, err := ghrelease.Extract(archive, xdir)
 	if err != nil {
-		return AgentFile{}, err
+		return AgentFile{}, fmt.Errorf("update: fetch %s: %w", name, err)
 	}
 	bin := ghrelease.BinaryName("ovp-agent", goos)
 	if !slices.Contains(names, bin) { // other entries (LICENSE, ...) are ignored
-		return AgentFile{}, fmt.Errorf("update: %s has no top-level %s", asset, bin)
+		return AgentFile{}, fmt.Errorf("update: fetch %s: %s has no top-level %s", name, asset, bin)
 	}
-	f, _, err := r.add(filepath.Join(xdir, bin), name)
+	f, _, err := r.add(filepath.Join(xdir, bin), name) // errors carry "update: store <name>"
 	return f, err
 }
