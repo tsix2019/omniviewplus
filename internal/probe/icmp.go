@@ -21,6 +21,14 @@ func init() {
 	executors["icmp"] = (*Runner).runICMP
 }
 
+// lostError is returned by a Pinger when no reply arrived and it knows more
+// than "timed out": the last send error or ICMP status. The probe still
+// reports 100% packet loss, with the cause appended to the detail.
+type lostError struct{ cause error }
+
+func (e *lostError) Error() string { return e.cause.Error() }
+func (e *lostError) Unwrap() error { return e.cause }
+
 // runICMP sends count echo requests to the target's first allowed address.
 // The value is the packet loss in percent, the latency the average round
 // trip; the probe passes while at least one reply arrives. No privilege is
@@ -63,6 +71,10 @@ func (r *Runner) runICMP(ctx context.Context, spec *ovpv1.ProbeSpec) Result {
 	}
 
 	received, avg, err := r.Pinger.Ping(ctx, ip, count, per)
+	var lost *lostError
+	if errors.As(err, &lost) {
+		received, avg, err = 0, 0, nil
+	}
 	if err != nil {
 		return Result{Detail: "icmp: " + err.Error()}
 	}
@@ -73,6 +85,9 @@ func (r *Runner) runICMP(ctx context.Context, spec *ovpv1.ProbeSpec) Result {
 	}
 	if received == 0 {
 		res.Detail = "icmp: 100% packet loss"
+		if lost != nil {
+			res.Detail += " (" + lost.cause.Error() + ")"
+		}
 		return res
 	}
 	res.OK = true

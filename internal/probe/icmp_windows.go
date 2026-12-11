@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"syscall"
 	"time"
 	"unsafe"
 
@@ -84,8 +85,9 @@ func (winPinger) Ping(ctx context.Context, ip net.IP, count int, per time.Durati
 
 	received := 0
 	var total time.Duration
+	var cause error // the last failure other than a timeout
 	for i := 0; i < count && ctx.Err() == nil; i++ {
-		n, _, _ := procIcmpSendEcho.Call(
+		n, _, callErr := procIcmpSendEcho.Call(
 			h,
 			uintptr(dst),
 			uintptr(unsafe.Pointer(&payload[0])),
@@ -96,13 +98,75 @@ func (winPinger) Ping(ctx context.Context, ip net.IP, count int, per time.Durati
 			uintptr(timeoutMS),
 		)
 		if n == 0 || buf.reply.Status != 0 {
-			continue // timed out or unreachable: a lost packet
+			// Timed out or unreachable: a lost packet.
+			if c := echoFailure(n, callErr, buf.reply.Status); c != nil {
+				cause = c
+			}
+			continue
 		}
 		received++
 		total += time.Duration(buf.reply.RoundTripTime) * time.Millisecond
 	}
 	if received == 0 {
+		if cause != nil {
+			return 0, 0, &lostError{cause}
+		}
 		return 0, 0, nil
 	}
 	return received, total / time.Duration(received), nil
+}
+
+// IP_STATUS values of ICMP_ECHO_REPLY.Status and of GetLastError after a
+// failed IcmpSendEcho (ipexport.h).
+const (
+	ipSuccess      = 0
+	ipStatusBase   = 11000
+	ipReqTimedOut  = 11010
+	ipGeneralFault = 11050
+)
+
+var ipStatusTexts = map[uint32]string{
+	11001: "reply buffer too small",
+	11002: "destination network unreachable",
+	11003: "destination host unreachable",
+	11004: "destination protocol unreachable",
+	11005: "destination port unreachable",
+	11006: "no resources",
+	11007: "bad option",
+	11008: "hardware error",
+	11009: "packet too big",
+	11011: "bad request",
+	11012: "bad route",
+	11013: "TTL expired in transit",
+	11014: "TTL expired during reassembly",
+	11015: "parameter problem",
+	11016: "source quench",
+	11018: "bad destination",
+	11050: "general failure",
+}
+
+// echoFailure explains one unanswered IcmpSendEcho call: n is its return
+// value, callErr the GetLastError value when n is 0, status the reply's
+// Status otherwise. A timeout returns nil, because "100% packet loss" says
+// it already.
+func echoFailure(n uintptr, callErr error, status uint32) error {
+	code := status
+	if n == 0 {
+		errno, ok := callErr.(syscall.Errno)
+		if !ok || errno == 0 {
+			return nil
+		}
+		code = uint32(errno)
+		if code < ipStatusBase || code > ipGeneralFault {
+			return errno // a Windows error, e.g. ERROR_INVALID_PARAMETER
+		}
+	}
+	switch code {
+	case ipSuccess, ipReqTimedOut:
+		return nil
+	}
+	if text, ok := ipStatusTexts[code]; ok {
+		return errors.New(text)
+	}
+	return fmt.Errorf("IP status %d", code)
 }

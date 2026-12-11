@@ -118,6 +118,7 @@ func (p *sockPinger) Ping(ctx context.Context, ip net.IP, count int, per time.Du
 	buf := make([]byte, 1500)
 	received := 0
 	var total time.Duration
+	var sendErr error // the last failed send, reported when nothing came back
 	for seq := 1; seq <= count && ctx.Err() == nil; seq++ {
 		payload := append(append([]byte(nil), token...), byte(seq))
 		msg := icmp.Message{Type: request, Code: 0, Body: &icmp.Echo{ID: id, Seq: seq, Data: payload}}
@@ -127,6 +128,7 @@ func (p *sockPinger) Ping(ctx context.Context, ip net.IP, count int, per time.Du
 		}
 		start := time.Now()
 		if _, err := c.WriteTo(wb, dst); err != nil {
+			sendErr = sendError(err)
 			continue // counts as a lost packet
 		}
 		deadline := start.Add(per)
@@ -155,7 +157,21 @@ func (p *sockPinger) Ping(ctx context.Context, ip net.IP, count int, per time.Du
 		}
 	}
 	if received == 0 {
+		if sendErr != nil {
+			return 0, 0, &lostError{sendErr}
+		}
 		return 0, 0, nil
 	}
 	return received, total / time.Duration(received), nil
+}
+
+// sendError drops the addresses a *net.OpError adds ("write ip4
+// 0.0.0.0->192.0.2.1: ..."): what is left reads "sendto: network is
+// unreachable".
+func sendError(err error) error {
+	var op *net.OpError
+	if errors.As(err, &op) && op.Err != nil {
+		return op.Err
+	}
+	return err
 }

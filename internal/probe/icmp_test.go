@@ -174,3 +174,23 @@ func TestICMPProbePicksAFamilyThePingerSupports(t *testing.T) {
 		t.Errorf("dual-stack pinger: Run() = %+v, pinged %v; want ::1", res, both.gotIP)
 	}
 }
+
+// causePinger loses every packet and knows why.
+type causePinger struct{ fakePinger }
+
+func (p *causePinger) Ping(ctx context.Context, ip net.IP, count int, per time.Duration) (int, time.Duration, error) {
+	p.fakePinger.Ping(ctx, ip, count, per)
+	return 0, 0, &lostError{errors.New("sendto: network is unreachable")}
+}
+
+// When nothing came back the detail says why, if the pinger knows; the
+// value stays 100% loss.
+func TestICMPProbeReportsTheCauseOfTotalLoss(t *testing.T) {
+	r := newTestRunner(loopbackOnly)
+	r.Pinger = &causePinger{}
+	res := r.Run(context.Background(), icmpSpec("127.0.0.1", 4))
+	want := "icmp: 100% packet loss (sendto: network is unreachable)"
+	if res.OK || !res.HasValue || res.Value != 100 || res.Detail != want {
+		t.Fatalf("Run() = %+v, want value 100 and detail %q", res, want)
+	}
+}
