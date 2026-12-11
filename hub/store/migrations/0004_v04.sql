@@ -1,0 +1,41 @@
+-- Migration 4 (v0.4). This one file is shared by two plans and runs as a single
+-- transaction that moves PRAGMA user_version from 3 to 4:
+--   * plan p2-04 (below): dashboards, status_pages, status_incidents;
+--   * plan p2-05 (appended at the end of this file): users.oidc_subject and its
+--     users_oidc index.
+-- Migration 4 is not released before v0.4 ships, so both parts must be in this
+-- file before then; do not add a 0005 for either of them.
+
+-- dashboards and public status pages (phase-2 plan 4). Migration 4 is shared
+-- with phase-2 plan 5 (users.oidc_subject); the two parts touch different
+-- tables and do not depend on each other's order.
+CREATE TABLE dashboards (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  shared INTEGER NOT NULL DEFAULT 0,
+  layout TEXT NOT NULL,
+  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE status_pages (
+  id INTEGER PRIMARY KEY,
+  slug TEXT NOT NULL UNIQUE,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  domain TEXT NOT NULL DEFAULT '',
+  published INTEGER NOT NULL DEFAULT 0,
+  items TEXT NOT NULL DEFAULT '[]',
+  theme TEXT NOT NULL DEFAULT 'auto',
+  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX status_pages_domain ON status_pages(domain) WHERE domain <> '';
+
+CREATE TABLE status_incidents (
+  id INTEGER PRIMARY KEY,
+  page_id INTEGER NOT NULL REFERENCES status_pages(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('investigating','identified','monitoring','resolved')),
+  body TEXT NOT NULL,
+  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+);
