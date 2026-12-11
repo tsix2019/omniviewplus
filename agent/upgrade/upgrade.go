@@ -66,7 +66,8 @@ type Upgrader struct {
 	confirm    func() error
 	rollback   func() error
 
-	// The platform the file name must be for; New sets the running one.
+	// The platform the file name must be for, in release file name terms
+	// (arm is armv7); New sets the running one.
 	goos, goarch string
 }
 
@@ -110,7 +111,7 @@ func New(o Options) (*Upgrader, error) {
 		confirm:    selfupdate.Confirm,
 		rollback:   selfupdate.Rollback,
 		goos:       runtime.GOOS,
-		goarch:     runtime.GOARCH,
+		goarch:     ghrelease.ArchName(runtime.GOARCH),
 	}, nil
 }
 

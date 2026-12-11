@@ -10,12 +10,14 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/tsix2019/omniviewplus/internal/clock"
+	"github.com/tsix2019/omniviewplus/internal/ghrelease"
 	ovpv1 "github.com/tsix2019/omniviewplus/proto/ovp/v1"
 )
 
@@ -487,5 +489,30 @@ func TestHandleRefusesWhilePendingConfirmation(t *testing.T) {
 	f.wantFailure(f.msg("0.2.0"), "awaiting confirmation")
 	if f.hits.Load() != 0 {
 		t.Error("nothing may be downloaded while an upgrade awaits confirmation")
+	}
+}
+
+// Release file names say armv7 where GOARCH says arm, and end in .exe on Windows.
+func TestHandleMatchesReleaseFileNamesOfThePlatform(t *testing.T) {
+	g, err := New(Options{HubURL: "http://hub.example.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g.goos != runtime.GOOS || g.goarch != ghrelease.ArchName(runtime.GOARCH) {
+		t.Errorf("default platform %s/%s, want %s/%s", g.goos, g.goarch, runtime.GOOS, ghrelease.ArchName(runtime.GOARCH))
+	}
+	for _, c := range []struct{ goos, goarch, name string }{
+		{"linux", ghrelease.ArchName("arm"), "ovp-agent_0.2.0_linux_armv7"},
+		{"windows", "amd64", "ovp-agent_0.2.0_windows_amd64.exe"},
+	} {
+		g.goos, g.goarch = c.goos, c.goarch
+		got, err := g.resolve("/dl/"+c.name, "0.2.0")
+		if err != nil || !strings.HasSuffix(got, "/dl/"+c.name) {
+			t.Errorf("%s: got %q, %v", c.name, got, err)
+		}
+	}
+	g.goos, g.goarch = "linux", "armv7"
+	if _, err := g.resolve("/dl/ovp-agent_0.2.0_linux_amd64", "0.2.0"); err == nil {
+		t.Error("an amd64 file was accepted on armv7")
 	}
 }
