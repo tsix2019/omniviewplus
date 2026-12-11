@@ -44,6 +44,10 @@ const idleTimeout = 120 * time.Second
 // testOnListen, when set by a test, receives the listening address.
 var testOnListen func(net.Addr)
 
+// testOnBundledImport, when set by a test, is called when the import of the
+// bundled agents has finished (or was skipped).
+var testOnBundledImport func()
+
 // app is everything `ovp-hub serve` wires together. Later plans extend it at
 // the comments marked "app:fields" and "wire:...".
 type app struct {
@@ -78,13 +82,13 @@ type app struct {
 	onShutdown []func()
 
 	// onListen, if set, runs once the listener is bound and the HTTP server
-	// has been started.
-	onListen func()
+	// has been started. afterSettle is started only if it returns true.
+	onListen func() bool
 
-	// afterSettle, if set, runs on the serve goroutine once the listener is up
-	// and a pending self-update has been confirmed (or none was pending).
-	// While it runs, shutdown waits for it.
-	afterSettle func()
+	// afterSettle, if set, is started as a background task once onListen has
+	// confirmed a pending self-update (or none was pending). Its context is
+	// cancelled on shutdown and shutdown waits for it, like a.tasks.
+	afterSettle func(ctx context.Context)
 }
 
 // background registers a goroutine that runs while the hub serves. Its
@@ -121,18 +125,23 @@ func cmdServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	log := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: cfg.SlogLevel()}))
 	slog.SetDefault(log)
 	a := &app{cfg: cfg, clk: clock.Real(), log: log, mux: http.NewServeMux()}
-	// A pending self-update is settled exactly once: confirmed when the
+	// A pending self-update is settled at most once: confirmed when the
 	// listener is up, or rolled back when the hub fails before that.
 	settled := false
-	a.onListen = func() {
+	a.onListen = func() bool {
 		settled = true
-		if update.Settle(hubSelfUpdate, nil, log) == 0 && a.afterSettle != nil {
-			a.afterSettle()
-		}
+		return update.Settle(hubSelfUpdate, nil, log) == 0
 	}
 	if err := a.serve(ctx); err != nil {
 		log.Error("ovp-hub: stopped with an error", "err", err)
-		if !settled {
+		switch {
+		case settled:
+		case ctx.Err() != nil:
+			// Told to stop while starting: that is no verdict on this binary.
+			if hubSelfUpdate.Pending() {
+				log.Warn("ovp-hub: stopped before listening; the pending self-update is left for the next start to settle")
+			}
+		default:
 			// serve has returned, so everything it opened is closed again.
 			if code := update.Settle(hubSelfUpdate, err, log); code != 0 {
 				return code
@@ -250,16 +259,22 @@ func (a *app) serve(ctx context.Context) (err error) {
 	// agents in the repository for the rolled-back hub to serve. Until the
 	// import is done, /dl/ just does not list them. Agents newer than this
 	// hub are skipped too, as they remain next to a rolled-back binary.
-	a.afterSettle = func() {
+	a.afterSettle = func(ctx context.Context) {
+		if testOnBundledImport != nil {
+			defer testOnBundledImport()
+		}
 		dir, err := bundledAgentsDir()
 		if err != nil {
 			a.log.Warn("could not locate the executable; bundled agent binaries are not imported", "error", err)
 			return
 		}
-		n, err := agentRepo.ImportUpTo(dir, meta.Version)
-		if err != nil {
+		n, err := agentRepo.ImportUpTo(ctx, dir, meta.Version)
+		switch {
+		case ctx.Err() != nil:
+			a.log.Info("import of bundled agent binaries interrupted by shutdown", "count", n)
+		case err != nil:
 			a.log.Warn("could not import bundled agent binaries", "error", err)
-		} else if n > 0 {
+		case n > 0:
 			a.log.Info("imported bundled agent binaries", "count", n)
 		}
 	}
@@ -374,8 +389,12 @@ func (a *app) listenAndServe(ctx context.Context) error {
 	}()
 	a.log.Info("ovp-hub: listening", "addr", ln.Addr().String(), "version", meta.Version,
 		"tls", a.cfg.TLSCert != "", "data_dir", a.cfg.DataDir)
-	if a.onListen != nil {
-		a.onListen()
+	if (a.onListen == nil || a.onListen()) && a.afterSettle != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			a.afterSettle(taskCtx)
+		}()
 	}
 	if testOnListen != nil {
 		testOnListen(ln.Addr())

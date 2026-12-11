@@ -213,14 +213,18 @@ func (r *Repo) add(srcPath, name string) (f AgentFile, added bool, err error) {
 // directory shipped next to ovp-hub) that the repository does not have yet.
 // Only regular files with whitelisted names are considered; symbolic links
 // and everything else are skipped. It returns how many files were copied.
-func (r *Repo) Import(srcDir string) (int, error) { return r.ImportUpTo(srcDir, "") }
+func (r *Repo) Import(srcDir string) (int, error) {
+	return r.ImportUpTo(context.Background(), srcDir, "")
+}
 
 // ImportUpTo is Import restricted to agent versions no newer than
 // maxVersion. The hub passes its own version: when an updated hub fails to
 // start and is rolled back, the newer release's agents stay in agents/, and
 // the restored hub must not serve them. A maxVersion that is not a semantic
-// version ("", "dev") imports everything, like Import.
-func (r *Repo) ImportUpTo(srcDir, maxVersion string) (int, error) {
+// version ("", "dev") imports everything, like Import. ctx is checked before
+// each file is copied; when it is done, ImportUpTo returns what it copied so
+// far and ctx.Err().
+func (r *Repo) ImportUpTo(ctx context.Context, srcDir, maxVersion string) (int, error) {
 	limited := semver.Valid(maxVersion)
 	entries, err := os.ReadDir(srcDir)
 	if errors.Is(err, os.ErrNotExist) {
@@ -237,6 +241,9 @@ func (r *Repo) ImportUpTo(srcDir, maxVersion string) (int, error) {
 		}
 		if limited && semver.Compare(version, maxVersion) > 0 {
 			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return n, err
 		}
 		if _, have := r.Get(e.Name()); have {
 			continue

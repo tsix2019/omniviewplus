@@ -18,16 +18,16 @@ type SelfUpdate struct {
 // hub from starting. It returns the exit code the process must exit with,
 // or 0 when the process should carry on.
 //
-// Any error before the listener is up counts as a failed start, including
-// one caused by a shutdown signal (SIGTERM, Ctrl-C) arriving during startup:
-// a pending update is then rolled back, which errs on the safe side.
+// Do not call it when the start failed because the hub was told to stop
+// (a SIGTERM or Ctrl-C during startup): that says nothing about the new
+// binary, so the update is left pending and the next start settles it.
 func Settle(u SelfUpdate, startErr error, log *slog.Logger) int {
 	if !u.Pending() {
 		return 0
 	}
 	if startErr == nil {
 		if err := u.Confirm(); err != nil {
-			log.Warn("could not remove the previous binary after a successful update", "error", err)
+			log.Warn("could not remove the previous binary after a successful update; it remains as .bak, so a later failed start will roll back to it", "error", err)
 		} else {
 			log.Info("self-update confirmed")
 		}

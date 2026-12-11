@@ -29,7 +29,7 @@ func table() []command {
 		{"install", "write the configuration file and register the agent as a system service", runInstall},
 		{"uninstall", "remove the system service (configuration and state are kept)", runUninstall},
 		{"diagnose", "print one reading of every collector and what this platform lacks", runDiagnose},
-		{"update", "check GitHub for a newer release and upgrade this binary", runUpdate},
+		{"update", "check GitHub for a newer release and upgrade this binary: ovp-agent update [--check] [--github-mirror URL]", runUpdate},
 	}
 }
 

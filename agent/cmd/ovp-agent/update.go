@@ -16,6 +16,9 @@ import (
 	"github.com/tsix2019/omniviewplus/proto/meta"
 )
 
+// updateRun is updatecmd.Run; tests replace it.
+var updateRun = updatecmd.Run
+
 // runUpdate implements "ovp-agent update [--check] [--github-mirror URL]".
 func runUpdate(args []string) int {
 	fs := flag.NewFlagSet("ovp-agent update", flag.ContinueOnError)
@@ -39,7 +42,7 @@ func runUpdate(args []string) int {
 		fmt.Fprintln(stderr, "ovp-agent: cannot locate the running executable:", err)
 		return 1
 	}
-	return updatecmd.Run(context.Background(), updatecmd.Options{
+	return updateRun(context.Background(), updatecmd.Options{
 		Binary:      "ovp-agent",
 		Current:     meta.Version,
 		CheckOnly:   *check,

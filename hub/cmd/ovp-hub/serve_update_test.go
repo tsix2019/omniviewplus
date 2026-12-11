@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -8,23 +10,26 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/tsix2019/omniviewplus/hub/update"
 	"github.com/tsix2019/omniviewplus/internal/selfupdate"
 )
 
-// fakeSelfUpdate stands in for a hub that was just replaced by "ovp-hub
-// update" and has not been confirmed yet.
+// fakeSelfUpdate replaces the hub's self-update state. With pending set it
+// stands in for a hub that was just replaced by "ovp-hub update" and has not
+// been confirmed yet.
 type fakeSelfUpdate struct {
+	pending               bool
 	confirmed, rolledBack atomic.Int32
 }
 
-func pendingSelfUpdate(t *testing.T) *fakeSelfUpdate {
+func fakeUpdate(t *testing.T, pending bool) *fakeSelfUpdate {
 	t.Helper()
-	f := &fakeSelfUpdate{}
+	f := &fakeSelfUpdate{pending: pending}
 	old := hubSelfUpdate
 	hubSelfUpdate = update.SelfUpdate{
-		Pending:  func() bool { return true },
+		Pending:  func() bool { return f.pending },
 		Confirm:  func() error { f.confirmed.Add(1); return nil },
 		Rollback: func() error { f.rolledBack.Add(1); return nil },
 	}
@@ -32,19 +37,37 @@ func pendingSelfUpdate(t *testing.T) *fakeSelfUpdate {
 	return f
 }
 
+func (f *fakeSelfUpdate) want(t *testing.T, when string, confirmed, rolledBack int32) {
+	t.Helper()
+	if c, r := f.confirmed.Load(), f.rolledBack.Load(); c != confirmed || r != rolledBack {
+		t.Fatalf("%s: confirmed %d, rolled back %d; want %d, %d", when, c, r, confirmed, rolledBack)
+	}
+}
+
 const bundledAgent = "ovp-agent_0.0.1_linux_amd64"
 
 // withBundledAgents points the hub at an agents/ directory holding one agent
-// binary, as shipped next to ovp-hub in a release.
-func withBundledAgents(t *testing.T) {
+// binary, as shipped next to ovp-hub in a release, and returns a function
+// that waits until the hub's import of that directory has finished.
+func withBundledAgents(t *testing.T) (waitImport func()) {
 	t.Helper()
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, bundledAgent), []byte("agent"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	old := bundledAgentsDir
+	oldDir, oldHook := bundledAgentsDir, testOnBundledImport
+	done := make(chan struct{})
 	bundledAgentsDir = func() (string, error) { return dir, nil }
-	t.Cleanup(func() { bundledAgentsDir = old })
+	testOnBundledImport = func() { close(done) }
+	t.Cleanup(func() { bundledAgentsDir, testOnBundledImport = oldDir, oldHook })
+	return func() {
+		t.Helper()
+		select {
+		case <-done:
+		case <-time.After(waitTimeout):
+			t.Fatal("the bundled agents were not imported")
+		}
+	}
 }
 
 // storedAgents lists the agent files in the data directory's repository.
@@ -55,6 +78,18 @@ func storedAgents(t *testing.T, dataDir string) []update.AgentFile {
 		t.Fatal(err)
 	}
 	return r.List("")
+}
+
+// wantBundledAgentServed checks that the running hub serves the bundled agent
+// and stored it in its data directory.
+func wantBundledAgentServed(t *testing.T, s *server, dataDir string) {
+	t.Helper()
+	if code, _, body := httpGet(t, &http.Client{}, "http://"+s.addr+"/dl/"+bundledAgent); code != 200 || body != "agent" {
+		t.Fatalf("GET /dl/%s = %d %q, want 200 \"agent\"", bundledAgent, code, body)
+	}
+	if got := storedAgents(t, dataDir); len(got) != 1 || got[0].Name != bundledAgent {
+		t.Fatalf("stored agents = %+v, want only %s", got, bundledAgent)
+	}
 }
 
 // TestServeMountsUpdateAndInstaller checks the wiring added at "wire:update":
@@ -86,26 +121,43 @@ func TestServeMountsUpdateAndInstaller(t *testing.T) {
 	}
 }
 
+// Once listening, a pending update is confirmed and only then are the
+// bundled agents imported.
 func TestServeConfirmsPendingUpdateOnceListening(t *testing.T) {
-	f := pendingSelfUpdate(t)
-	s := startServe(t, filepath.Join(t.TempDir(), "data"))
+	f := fakeUpdate(t, true)
+	waitImport := withBundledAgents(t)
+	dataDir := filepath.Join(t.TempDir(), "data")
+	s := startServe(t, dataDir)
 	// startServe returns after testOnListen, which runs after the
-	// confirmation.
-	if c, r := f.confirmed.Load(), f.rolledBack.Load(); c != 1 || r != 0 {
-		t.Fatalf("after listening: confirmed %d, rolled back %d; want 1, 0", c, r)
-	}
+	// confirmation; the import runs in the background.
+	f.want(t, "after listening", 1, 0)
+	waitImport()
+	wantBundledAgentServed(t, s, dataDir)
 	if code := s.stop(t); code != 0 {
 		t.Fatalf("serve exited with code %d:\n%s", code, s.logs.String())
 	}
-	if c, r := f.confirmed.Load(), f.rolledBack.Load(); c != 1 || r != 0 {
-		t.Fatalf("after stopping: confirmed %d, rolled back %d; want 1, 0", c, r)
-	}
+	f.want(t, "after stopping", 1, 0)
 }
 
-// An updated hub that fails to start must not leave its bundled (newer)
-// agents in the data directory for the rolled-back hub to serve.
+// Without a pending update the bundled agents are imported after listening
+// too, and nothing is confirmed or rolled back.
+func TestServeImportsBundledAgentsWithoutPendingUpdate(t *testing.T) {
+	f := fakeUpdate(t, false)
+	waitImport := withBundledAgents(t)
+	dataDir := filepath.Join(t.TempDir(), "data")
+	s := startServe(t, dataDir)
+	waitImport()
+	wantBundledAgentServed(t, s, dataDir)
+	if code := s.stop(t); code != 0 {
+		t.Fatalf("serve exited with code %d:\n%s", code, s.logs.String())
+	}
+	f.want(t, "after stopping", 0, 0)
+}
+
+// An updated hub that fails to start is rolled back and must not leave its
+// bundled (newer) agents in the data directory for the restored hub to serve.
 func TestServeRollsBackPendingUpdateWhenStartFails(t *testing.T) {
-	f := pendingSelfUpdate(t)
+	f := fakeUpdate(t, true)
 	withBundledAgents(t)
 	dataDir := t.TempDir()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -117,10 +169,34 @@ func TestServeRollsBackPendingUpdateWhenStartFails(t *testing.T) {
 	if code != selfupdate.ExitRolledBack {
 		t.Fatalf("exit code %d, want %d; stderr:\n%s", code, selfupdate.ExitRolledBack, errOut)
 	}
-	if c, r := f.confirmed.Load(), f.rolledBack.Load(); c != 0 || r != 1 {
-		t.Fatalf("confirmed %d, rolled back %d; want 0, 1", c, r)
-	}
+	f.want(t, "after the failed start", 0, 1)
 	if got := storedAgents(t, dataDir); len(got) != 0 {
 		t.Fatalf("a failed start imported bundled agents: %+v", got)
+	}
+}
+
+// A hub told to stop while starting says nothing about the new binary: the
+// update stays pending for the next start to settle.
+func TestServeLeavesUpdatePendingWhenStoppedDuringStartup(t *testing.T) {
+	f := fakeUpdate(t, true)
+	withBundledAgents(t)
+	dataDir := t.TempDir()
+	// The taken port makes sure the start fails, whether or not an earlier
+	// step notices the cancelled context first.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	isolateEnv(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	code := run(ctx, []string{"serve", "--data-dir", dataDir, "--listen", ln.Addr().String(), "--backup-interval", "0"}, io.Discard, io.Discard)
+	if code != 1 {
+		t.Fatalf("exit code %d, want 1", code)
+	}
+	f.want(t, "after the interrupted start", 0, 0)
+	if got := storedAgents(t, dataDir); len(got) != 0 {
+		t.Fatalf("an interrupted start imported bundled agents: %+v", got)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -148,7 +149,7 @@ func TestImportUpToSkipsNewerVersions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		n, err := r.ImportUpTo(src, tc.max)
+		n, err := r.ImportUpTo(context.Background(), src, tc.max)
 		if err != nil || n != len(tc.want) {
 			t.Errorf("ImportUpTo(%q) = %d, %v; want %d files", tc.max, n, err, len(tc.want))
 		}
@@ -159,6 +160,25 @@ func TestImportUpToSkipsNewerVersions(t *testing.T) {
 		if !slices.Equal(got, tc.want) {
 			t.Errorf("ImportUpTo(%q) stored %v, want %v", tc.max, got, tc.want)
 		}
+	}
+}
+
+func TestImportUpToStopsWhenCancelled(t *testing.T) {
+	src := bundle(t, map[string]string{
+		"ovp-agent_0.2.0_linux_amd64": "a",
+		"ovp-agent_0.2.0_linux_arm64": "b",
+	})
+	r, err := OpenRepo(filepath.Join(t.TempDir(), "agents"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if n, err := r.ImportUpTo(ctx, src, ""); n != 0 || !errors.Is(err, context.Canceled) {
+		t.Fatalf("ImportUpTo with a cancelled context = %d, %v; want 0, context.Canceled", n, err)
+	}
+	if got := r.List(""); len(got) != 0 {
+		t.Fatalf("a cancelled import stored %+v", got)
 	}
 }
 
