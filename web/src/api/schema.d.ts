@@ -1732,10 +1732,10 @@ export interface components {
             enabled: boolean;
             /**
              * Format: int64
-             * @description Seconds an alert of this rule must keep firing unacknowledged before it is escalated once; 0 disables escalation. When omitted, POST stores 0 and PUT keeps the rule's current value.
+             * @description Seconds an alert of this rule must keep firing unacknowledged before it is escalated once; 0 disables escalation. When omitted or null, POST stores 0 and PUT keeps the rule's current value.
              */
             escalate_after_sec?: number;
-            /** @description Existing channel ids that receive the escalation message; empty means all enabled channels. Duplicates are removed. When omitted, POST stores [] and PUT keeps the rule's current list. */
+            /** @description Existing channel ids that receive the escalation message; empty means all enabled channels. Duplicates are removed. When omitted or null, POST stores [] and PUT keeps the rule's current list. */
             escalate_channel_ids?: number[];
         };
         RuleList: {

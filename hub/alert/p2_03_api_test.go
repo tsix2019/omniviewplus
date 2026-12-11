@@ -301,3 +301,28 @@ func TestEngineRunsEscalator(t *testing.T) {
 		t.Fatalf("escalated %d ms after firing, want at least 60000", at.Int64-firedAt)
 	}
 }
+
+// JSON null in a PUT counts as omitted: the stored escalation is kept.
+func TestRulePutNullEscalationKeepsStored(t *testing.T) {
+	env := newP2Env(t)
+	c1 := createChannel(t, env, "c1")
+	rule := baseRule("null-rule")
+	rule["escalate_after_sec"] = 900
+	rule["escalate_channel_ids"] = []int64{c1}
+	require2xx(t, "create rule", env.Do(auth.RoleOperator, "POST", "/api/v1/rules", rule))
+	id := int64(itemByName(t, env, "/api/v1/rules", "null-rule")["id"].(float64))
+
+	rule["escalate_after_sec"] = nil
+	rule["escalate_channel_ids"] = nil
+	rule["threshold"] = 70
+	r := env.Do(auth.RoleOperator, "PUT", fmt.Sprintf("/api/v1/rules/%d", id), rule)
+	require2xx(t, "update rule with null escalation fields", r)
+	var resp map[string]any
+	r.JSON(&resp)
+	assertEscalation(t, resp, 900, []any{float64(c1)})
+	got := itemByName(t, env, "/api/v1/rules", "null-rule")
+	assertEscalation(t, got, 900, []any{float64(c1)})
+	if got["threshold"] != 70.0 {
+		t.Errorf("threshold = %v, want 70: the rest of the PUT was not applied", got["threshold"])
+	}
+}

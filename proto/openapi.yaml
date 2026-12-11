@@ -2296,15 +2296,15 @@ components:
           maximum: 604800
           description: >-
             Seconds an alert of this rule must keep firing unacknowledged before it is
-            escalated once; 0 disables escalation. When omitted, POST stores 0 and PUT
-            keeps the rule's current value.
+            escalated once; 0 disables escalation. When omitted or null, POST stores 0
+            and PUT keeps the rule's current value.
         escalate_channel_ids:
           type: array
           maxItems: 20
           description: >-
             Existing channel ids that receive the escalation message; empty means all
-            enabled channels. Duplicates are removed. When omitted, POST stores [] and
-            PUT keeps the rule's current list.
+            enabled channels. Duplicates are removed. When omitted or null, POST stores
+            [] and PUT keeps the rule's current list.
           items: { type: integer, format: int64, minimum: 1 }
     RuleList:
       type: object
