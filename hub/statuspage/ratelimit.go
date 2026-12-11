@@ -15,6 +15,11 @@ import (
 // flood of fresh addresses into a 429 for every new visitor.
 const rateMaxKeys = 10000
 
+// rateFullSweepEvery spaces the extra sweeps a full table triggers: a
+// sweep scans up to rateMaxKeys entries, and a flood of new clients must
+// not run one per request.
+const rateFullSweepEvery = time.Second
+
 // rateLimiter is a fixed-window limiter: each key gets limit requests in
 // the window that starts with its first request.
 //
@@ -29,9 +34,10 @@ type rateLimiter struct {
 	limit  int
 	window time.Duration
 
-	mu      sync.Mutex
-	buckets map[string]*rateBucket
-	sweptAt time.Time
+	mu          sync.Mutex
+	buckets     map[string]*rateBucket
+	sweptAt     time.Time // last periodic sweep
+	fullSweptAt time.Time // last extra sweep of a full table
 }
 
 type rateBucket struct {
@@ -72,18 +78,22 @@ func (l *rateLimiter) allow(key string) (bool, time.Duration) {
 	now := l.clk.Now()
 
 	// Drop expired keys once per window. Together with rateMaxKeys this
-	// bounds the map, and the scan costs at most rateMaxKeys steps a window.
+	// bounds the map, and the scan costs at most rateMaxKeys steps a window
+	// (plus one extra scan a second while the table is full, below).
 	if now.Sub(l.sweptAt) >= l.window {
-		for k, b := range l.buckets {
-			if now.Sub(b.start) >= l.window {
-				delete(l.buckets, k)
-			}
-		}
+		l.sweep(now)
 		l.sweptAt = now
 	}
 
 	b := l.buckets[key]
 	if b == nil {
+		// A full table may hold keys whose windows ended after the last
+		// periodic sweep: sweep again, at most once per
+		// rateFullSweepEvery, before failing open.
+		if len(l.buckets) >= rateMaxKeys && now.Sub(l.fullSweptAt) >= rateFullSweepEvery {
+			l.sweep(now)
+			l.fullSweptAt = now
+		}
 		if len(l.buckets) >= rateMaxKeys {
 			return true, 0 // full: let the client through untracked
 		}
@@ -97,4 +107,13 @@ func (l *rateLimiter) allow(key string) (bool, time.Duration) {
 	}
 	b.n++
 	return true, 0
+}
+
+// sweep drops every key whose window has ended. l.mu must be held.
+func (l *rateLimiter) sweep(now time.Time) {
+	for k, b := range l.buckets {
+		if now.Sub(b.start) >= l.window {
+			delete(l.buckets, k)
+		}
+	}
 }

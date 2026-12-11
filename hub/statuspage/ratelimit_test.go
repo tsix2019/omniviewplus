@@ -168,6 +168,56 @@ func TestRateLimiterCapsKeys(t *testing.T) {
 	}
 }
 
+// TestRateLimiterSweepsWhenFull: the periodic sweep runs once per window,
+// so a full table can hold keys whose windows have already ended. A new
+// client then triggers an extra sweep, at most once a second, before it
+// is let through untracked.
+func TestRateLimiterSweepsWhenFull(t *testing.T) {
+	t0 := time.Date(2027, 3, 1, 12, 0, 0, 0, time.UTC)
+	clk := clock.NewFake(t0)
+	l := newRateLimiter(clk, 60, time.Minute)
+	limited := func(client string) bool {
+		t.Helper()
+		for i := 0; i < 60; i++ {
+			l.allow(client)
+		}
+		ok, _ := l.allow(client)
+		return !ok
+	}
+
+	l.allow("198.51.100.1") // t0: the periodic sweep runs and is next due at t0+60s
+	clk.Advance(30 * time.Second)
+	for i := 1; i < rateMaxKeys; i++ { // t0+30s: the table fills up
+		l.allow(fmt.Sprintf("2001:db8:%x:%x::1", i>>16, i&0xffff))
+	}
+	clk.Advance(30 * time.Second) // t0+60s: the periodic sweep drops the first key only
+	l.allow("198.51.100.2")
+	if n := len(l.buckets); n != rateMaxKeys {
+		t.Fatalf("limiter holds %d keys, want the cap %d", n, rateMaxKeys)
+	}
+
+	// t0+89.5s: nothing has expired yet; the extra sweep finds nothing.
+	clk.Advance(29*time.Second + 500*time.Millisecond)
+	if limited("203.0.113.1") {
+		t.Fatalf("a new client was limited while the table was full of live keys")
+	}
+	// t0+90s: 9,999 windows have ended, but the last extra sweep was only
+	// half a second ago.
+	clk.Advance(500 * time.Millisecond)
+	if limited("203.0.113.2") {
+		t.Fatalf("extra sweeps ran more than once a second")
+	}
+	// t0+90.5s: the extra sweep is due and frees the expired keys, so the
+	// new client is tracked and limited.
+	clk.Advance(500 * time.Millisecond)
+	if !limited("203.0.113.3") {
+		t.Fatalf("a new client was let through untracked although expired keys filled the table")
+	}
+	if n := len(l.buckets); n != 2 {
+		t.Errorf("after the extra sweep the limiter holds %d keys, want 2", n)
+	}
+}
+
 // TestRateLimiterConcurrent: the limiter is shared by every public request;
 // run with -race. Each key lets exactly limit requests through.
 func TestRateLimiterConcurrent(t *testing.T) {
