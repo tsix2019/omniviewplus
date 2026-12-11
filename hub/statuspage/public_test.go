@@ -1005,3 +1005,21 @@ func TestStatusPageShellErrorsCarrySecurityHeaders(t *testing.T) {
 	execSQL(t, env, `ALTER TABLE status_incidents RENAME TO status_incidents_gone`)
 	check("build failure", getOn(env, "", "/status/"+fxSlug), http.StatusInternalServerError)
 }
+
+// An asset path with a ".." segment is a 404 like any other unknown path,
+// even when it cleans to an existing file (http.ServeFileFS would
+// answer 400).
+func TestCustomDomainAssetDotDotIs404(t *testing.T) {
+	env, pub := publicEnv(t, true, testDomain)
+	env.Handler = pub.Wrap(panelStub(env))
+	for _, p := range []string{"/assets/../favicon.ico", "/x/../assets/app.js", "/assets/./../assets/app.js", "/..", "/assets/.."} {
+		if rec := getOn(env, testDomain, p); rec.Code != http.StatusNotFound {
+			t.Errorf("GET %s = %d, want 404", p, rec.Code)
+		}
+	}
+	for _, p := range []string{"/assets/app.js", "/favicon.ico"} {
+		if rec := getOn(env, testDomain, p); rec.Code != http.StatusOK {
+			t.Errorf("GET %s = %d, want 200", p, rec.Code)
+		}
+	}
+}

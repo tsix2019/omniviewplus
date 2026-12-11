@@ -10,6 +10,7 @@ import (
 	"math"
 	"net/http"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -534,6 +535,10 @@ func (p *Public) servePage(w http.ResponseWriter, r *http.Request, slug string) 
 // servePage.
 func (p *Public) serveAsset(w http.ResponseWriter, r *http.Request) bool {
 	if p.opts.WebFS == nil {
+		return false
+	}
+	// A ".." segment is refused here: http.ServeFileFS would answer 400.
+	if slices.Contains(strings.Split(r.URL.Path, "/"), "..") {
 		return false
 	}
 	name := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
