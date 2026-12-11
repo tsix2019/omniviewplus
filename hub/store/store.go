@@ -57,13 +57,14 @@ type Store struct {
 	beforeVacuum func()
 }
 
-// writeOp is one unit of work for the writer goroutine. Exactly one of fn
-// and flush is set.
+// writeOp is one unit of work for the writer goroutine. Exactly one of fn,
+// flush and checkpoint is set.
 type writeOp struct {
-	ctx   context.Context
-	fn    func(tx *sql.Tx) error // runs inside a transaction
-	flush bool                   // force-commit the buffered batch
-	res   chan error
+	ctx        context.Context
+	fn         func(tx *sql.Tx) error // runs inside a transaction
+	flush      bool                   // force-commit the buffered batch
+	checkpoint bool                   // PRAGMA wal_checkpoint(TRUNCATE), outside a transaction
+	res        chan error
 }
 
 // Open opens (creating and migrating if necessary) the database at path.
@@ -264,6 +265,8 @@ func (s *Store) handle(op writeOp) {
 	switch {
 	case op.flush:
 		op.res <- s.flush(true)
+	case op.checkpoint:
+		op.res <- s.truncateWAL(op.ctx)
 	default:
 		op.res <- s.runTx(op.ctx, op.fn)
 	}

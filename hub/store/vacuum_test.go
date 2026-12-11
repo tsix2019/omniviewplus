@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -82,4 +83,30 @@ func TestVacuumIntoAfterClose(t *testing.T) {
 	if err := st.VacuumInto(context.Background(), file); err == nil {
 		t.Fatal("VacuumInto on a closed store must fail")
 	}
+}
+
+// Writes that pile up while a backup snapshot holds its read transaction
+// grow the WAL; it must not stay at that high-water size afterwards.
+func TestVacuumIntoTruncatesWAL(t *testing.T) {
+	st, _ := openTest(t)
+	ctx := context.Background()
+	wal := st.path + "-wal"
+	blob := make([]byte, 64<<10)
+	st.beforeVacuum = func() {
+		for i := 0; i < 64; i++ { // about 4 MiB of WAL frames
+			mustExec(t, st, `INSERT INTO settings(key, value) VALUES(?, ?)`, "bulk"+string(rune('a'+i%26))+time.Duration(i).String(), string(blob))
+		}
+	}
+	if err := st.VacuumInto(ctx, filepath.Join(t.TempDir(), "snap.db")); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(wal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Size() > 1<<20 {
+		t.Fatalf("WAL is %d bytes after the backup; want it truncated", fi.Size())
+	}
+	// The store keeps working afterwards.
+	mustExec(t, st, `INSERT INTO settings(key, value) VALUES('after', 'x')`)
 }

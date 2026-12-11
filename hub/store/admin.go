@@ -59,6 +59,13 @@ func (s *Store) VacuumInto(ctx context.Context, file string) error {
 		_ = os.Remove(abs)
 		return fmt.Errorf("store: vacuum into: %w", err)
 	}
+	// While the snapshot held its read transaction, checkpoints could not
+	// get past it, so the WAL grew with every write meanwhile and would keep
+	// that high-water size on disk. Truncate it now. The snapshot is done
+	// either way: a checkpoint that fails (say, busy) is only logged.
+	if err := s.submit(context.WithoutCancel(ctx), writeOp{checkpoint: true}); err != nil {
+		s.log.Warn("store: could not truncate the WAL after a backup", "err", err)
+	}
 	return nil
 }
 
@@ -88,4 +95,19 @@ func (s *Store) SchemaVersion(ctx context.Context) (int, error) {
 	var v int
 	err := s.r.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&v)
 	return v, err
+}
+
+// truncateWAL checkpoints the whole WAL into the database and truncates the
+// WAL file to zero bytes. It runs on the writer goroutine, between
+// transactions, so none of the store's own writes competes with it; readers
+// are short, and busy_timeout bounds the wait for them.
+func (s *Store) truncateWAL(ctx context.Context) error {
+	var busy, logFrames, checkpointed int
+	if err := s.w.QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &logFrames, &checkpointed); err != nil {
+		return err
+	}
+	if busy != 0 {
+		return errors.New("wal checkpoint was blocked by a reader")
+	}
+	return nil
 }
