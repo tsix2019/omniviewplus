@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -391,11 +392,29 @@ func TestInstallValidatesBeforeTouchingTheService(t *testing.T) {
 	}
 }
 
+// recordOwners replaces setOwner with a recorder: only an elevated process
+// may make Administrators the owner. It returns the calls as "path owner".
+func recordOwners(t *testing.T) *[]string {
+	t.Helper()
+	var calls []string
+	orig := setOwner
+	setOwner = func(path string, owner *windows.SID) error {
+		calls = append(calls, path+" "+owner.String())
+		return nil
+	}
+	t.Cleanup(func() { setOwner = orig })
+	return &calls
+}
+
 func TestSecureStateDir(t *testing.T) {
+	calls := recordOwners(t)
 	base := t.TempDir()
 	for _, dir := range []string{filepath.Join(base, "new", "agent"), base} { // created, and existing
 		if err := secureStateDir(dir); err != nil {
 			t.Fatalf("%s: %v", dir, err)
+		}
+		if !slices.Contains(*calls, dir+" S-1-5-32-544") {
+			t.Errorf("%s: owner calls %q, want the directory given to Administrators", dir, *calls)
 		}
 		aces, protected := dacl(t, dir)
 		if !protected {
@@ -421,6 +440,7 @@ func TestSecureStateDir(t *testing.T) {
 // An existing file is replaced, not rewritten in place: a planted hard link
 // keeps its old content.
 func TestWriteConfig(t *testing.T) {
+	recordOwners(t)
 	base := t.TempDir()
 	stateDir := filepath.Join(base, "state")
 	if err := secureStateDir(stateDir); err != nil {
@@ -513,4 +533,68 @@ func sameACEs(got, want map[string]uint32) bool {
 		}
 	}
 	return true
+}
+
+// An earlier version ran the service as LocalService, which owns the state
+// files it wrote, the token included; the OWNER RIGHTS entry of the DACL
+// would give every LocalService service full control of them. install
+// makes Administrators the owner of the directory and of everything in it.
+func TestSecureStateDirGivesTheStateToAdministrators(t *testing.T) {
+	calls := recordOwners(t)
+	dir := filepath.Join(t.TempDir(), "state")
+	for _, rel := range []string{"state.json", "machine-id", `sub\left.tmp`} {
+		p := filepath.Join(dir, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := secureStateDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	var want []string
+	for _, rel := range []string{"", "machine-id", "state.json", "sub", `sub\left.tmp`} {
+		want = append(want, filepath.Join(dir, rel)+" S-1-5-32-544")
+	}
+	slices.Sort(*calls)
+	if !slices.Equal(*calls, want) {
+		t.Errorf("owner calls = %q, want %q", *calls, want)
+	}
+
+	// A failure stops install.
+	setOwner = func(string, *windows.SID) error { return windows.ERROR_INVALID_OWNER }
+	if err := secureStateDir(dir); err == nil || !strings.Contains(err.Error(), "owner") {
+		t.Errorf("err = %v, want the failure to set the owner", err)
+	}
+}
+
+// setOwnerNoFollow really sets the owner: the account running the test may
+// make itself the owner, but not SYSTEM, which needs a privilege.
+func TestSetOwnerNoFollow(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "state.json")
+	if err := os.WriteFile(file, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := setOwnerNoFollow(file, user.User.Sid); err != nil {
+		t.Fatalf("own account: %v", err)
+	}
+	if got, err := ownerOf(file); err != nil || !got.Equals(user.User.Sid) {
+		t.Errorf("owner = %v, %v; want %v", got, err, user.User.Sid)
+	}
+	system, err := windows.StringToSid("S-1-5-18")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := setOwnerNoFollow(file, system); err == nil {
+		t.Error("SYSTEM was accepted as the owner without the restore privilege")
+	}
+	if err := setOwnerNoFollow(filepath.Join(t.TempDir(), "missing"), user.User.Sid); err == nil {
+		t.Error("a missing file was accepted")
+	}
 }

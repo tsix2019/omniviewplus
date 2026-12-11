@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -77,11 +78,17 @@ func programDirACL(dir string) [][]string {
 	}
 }
 
-// Seams for tests: the service manager connection and the owner lookup.
+// Seams for tests: the service manager connection and the owner lookup and
+// change.
 var (
 	connectSCM = mgr.Connect
 	fileOwner  = ownerOf
+	setOwner   = setOwnerNoFollow
 )
+
+// administratorsSID is BUILTIN\Administrators, which install makes the owner
+// of the state directory and its files.
+const administratorsSID = "S-1-5-32-544"
 
 func init() {
 	installService = func(cfg *config.Config, exe string, _ bool) (string, error) { return installWindowsService(cfg, exe) }
@@ -266,7 +273,49 @@ func secureStateDir(dir string) error {
 	if err := checkOwners(dir, fileOwner); err != nil {
 		return err
 	}
+	if err := giveToAdministrators(dir); err != nil {
+		return err
+	}
 	return state.RestrictDir(dir)
+}
+
+// giveToAdministrators makes Administrators the owner of dir and of
+// everything in it. A service installed by an earlier version ran as
+// LocalService, which owns the files it wrote there, the token in
+// state.json included; through the OWNER RIGHTS entry of state.DirSDDL their
+// owner has full control, so every service running as LocalService would
+// keep it. The service account creates its files anew when it saves.
+func giveToAdministrators(dir string) error {
+	admins, err := windows.StringToSid(administratorsSID)
+	if err != nil {
+		return err
+	}
+	return filepath.WalkDir(dir, func(p string, _ fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if err := setOwner(p, admins); err != nil {
+			return fmt.Errorf("make Administrators the owner of %s: %w", p, err)
+		}
+		return nil
+	})
+}
+
+// setOwnerNoFollow sets the owner of path through a handle on path itself:
+// a symlink or junction there is changed, not what it points to.
+func setOwnerNoFollow(path string, owner *windows.SID) error {
+	p, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return err
+	}
+	h, err := windows.CreateFile(p, windows.WRITE_OWNER,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING,
+		windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if err != nil {
+		return err
+	}
+	defer windows.CloseHandle(h)
+	return windows.SetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION, owner, nil, nil, nil)
 }
 
 // writeConfig saves the configuration with the DACL of configSDDL. An
