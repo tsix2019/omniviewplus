@@ -18,6 +18,11 @@ import (
 const (
 	smartInterval = 30 * time.Minute
 	smartMaxDisks = 64
+	// smartProbeBudget bounds the synchronous probe that decides, before the
+	// Hello is built, whether smartctl can read disks at all.
+	smartProbeBudget = 8 * time.Second
+	// smartMaxSnapshot stays below the 256 KiB protocol limit.
+	smartMaxSnapshot = 240 << 10
 )
 
 // Snapshot structures (see the plan's "snapshot JSON" section).
@@ -42,7 +47,21 @@ type smartDisk struct {
 }
 
 type smartSnapshot struct {
-	Disks []smartDisk `json:"disks"`
+	Disks     []smartDisk `json:"disks"`
+	Truncated bool        `json:"truncated,omitempty"`
+}
+
+// marshalSmartSnapshot encodes the snapshot within smartMaxSnapshot bytes by
+// dropping attribute tables (last disk first) and flagging the result.
+func marshalSmartSnapshot(disks []smartDisk) ([]byte, error) {
+	snap := smartSnapshot{Disks: disks}
+	b, err := json.Marshal(snap)
+	for i := len(disks) - 1; err == nil && len(b) > smartMaxSnapshot && i >= 0; i-- {
+		snap.Truncated = true
+		disks[i].Attributes = []smartAttr{}
+		b, err = json.Marshal(snap)
+	}
+	return b, err
 }
 
 // Subset of `smartctl -a --json` that is read. serial_number and wwn are
@@ -186,7 +205,7 @@ func parseSmart(dev string, b []byte) (smartDisk, []Sample, error) {
 	} else {
 		add(metrics.SmartHealth, 0)
 	}
-	if in.Temperature != nil {
+	if in.Temperature != nil && in.Temperature.Current >= -50 && in.Temperature.Current <= 200 {
 		add(metrics.SmartTemp, in.Temperature.Current)
 	}
 	if in.PowerOnTime != nil {
@@ -257,8 +276,46 @@ func (c *smartCollector) available() bool {
 	c.detect.Do(func() {
 		o := c.opts()
 		c.present = o.Runner.Look(o.Smartctl)
+		if c.present && c.probeDenied(o) {
+			c.cache.kill()
+		}
 	})
 	return c.present && !c.cache.isDead()
+}
+
+// probeDenied runs a short synchronous check so that Unsupported() is right
+// when the Hello is built: scan, then identify the first device. It reports
+// true only when smartctl is missing or was denied access to that device;
+// any other failure is inconclusive and left to the background refresh.
+func (c *smartCollector) probeDenied(o DeepOptions) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), smartProbeBudget)
+	defer cancel()
+	res, err := o.Runner.Run(ctx, o.Smartctl, "--scan", "--json")
+	if errors.Is(err, execx.ErrNotFound) {
+		return true
+	}
+	if err != nil {
+		return false
+	}
+	var scan struct {
+		Devices []struct {
+			Name string `json:"name"`
+		} `json:"devices"`
+	}
+	if json.Unmarshal(res.Stdout, &scan) != nil {
+		return false
+	}
+	for _, dev := range scan.Devices {
+		if dev.Name == "" || strings.HasPrefix(dev.Name, "-") {
+			continue
+		}
+		r, err := o.Runner.Run(ctx, o.Smartctl, "-i", "--json", dev.Name)
+		if errors.Is(err, execx.ErrNotFound) {
+			return true
+		}
+		return err == nil && smartDenied(r.Stdout)
+	}
+	return false
 }
 
 func (c *smartCollector) Unsupported() []string {
@@ -337,7 +394,7 @@ func (c *smartCollector) refresh(ctx context.Context) {
 		return
 	}
 	sort.Slice(disks, func(i, j int) bool { return disks[i].Name < disks[j].Name })
-	snap, err := json.Marshal(smartSnapshot{Disks: disks})
+	snap, err := marshalSmartSnapshot(disks)
 	if err != nil {
 		return
 	}

@@ -227,3 +227,63 @@ func TestSmartCollectorPermissionDenied(t *testing.T) {
 		t.Fatal("smartctl was retried after permission was denied")
 	}
 }
+
+func TestSmartProbeDeniedBeforeHello(t *testing.T) {
+	r := execxtest.New()
+	r.Set("smartctl --scan --json", fixture(t, "smart-scan.json"), 0)
+	r.Set("smartctl -i --json /dev/sda", fixture(t, "smart-denied-i.json"), 2)
+	c := newTestSmart(r, testClock())
+	// No Collect has run yet: the very first Unsupported call must already know.
+	if u := c.Unsupported(); !reflect.DeepEqual(u, smartMetrics) {
+		t.Fatalf("Unsupported = %v, want all", u)
+	}
+	c.Collect(context.Background(), 0, nil)
+	if n := r.Count("smartctl -a"); n != 0 {
+		t.Fatalf("smartctl -a ran %d times after a denied probe", n)
+	}
+}
+
+func TestSmartProbeAllowedDoesNotRepeat(t *testing.T) {
+	r := smartFake(t)
+	r.Set("smartctl -i --json /dev/sda", fixture(t, "smart-sata.json"), 0)
+	c := newTestSmart(r, testClock())
+	if u := c.Unsupported(); len(u) != 0 {
+		t.Fatalf("Unsupported = %v", u)
+	}
+	c.Collect(context.Background(), 0, nil)
+	if n := r.Count("smartctl -i"); n != 1 {
+		t.Fatalf("probe ran %d times, want 1", n)
+	}
+}
+
+func TestSmartProbeMissingScanIsInconclusive(t *testing.T) {
+	r := execxtest.New()
+	r.Set("smartctl --version", "", 0) // smartctl exists, but the scan command is unknown to the fake
+	c := newTestSmart(r, testClock())
+	if u := c.Unsupported(); len(u) != 0 {
+		t.Fatalf("Unsupported = %v; an inconclusive probe must not disable the collector", u)
+	}
+}
+
+func TestSmartSnapshotCapAndTempRange(t *testing.T) {
+	disks := make([]smartDisk, 64)
+	for i := range disks {
+		attrs := make([]smartAttr, 300)
+		for j := range attrs {
+			attrs[j] = smartAttr{ID: j, Name: strings.Repeat("A", 40), Raw: strings.Repeat("9", 40)}
+		}
+		disks[i] = smartDisk{Name: "sd" + strings.Repeat("x", 3), Model: "m", Attributes: attrs}
+	}
+	b, err := marshalSmartSnapshot(disks)
+	if err != nil || len(b) > smartMaxSnapshot {
+		t.Fatalf("len = %d, err = %v", len(b), err)
+	}
+	var v smartSnapshot
+	if err := json.Unmarshal(b, &v); err != nil || !v.Truncated || len(v.Disks) != 64 {
+		t.Fatalf("truncated = %v, disks = %d, err = %v", v.Truncated, len(v.Disks), err)
+	}
+	_, ss, _ := parseSmart("/dev/sdb", []byte(`{"smart_status":{"passed":true},"temperature":{"current":900}}`))
+	if hasSample(ss, metrics.SmartTemp, "sdb") {
+		t.Error("absurd temperature must be dropped")
+	}
+}
