@@ -146,7 +146,7 @@ func install(ctx context.Context, o Options, rel *ghrelease.Release) (agentsErr,
 		return nil, err
 	}
 	unpacked := filepath.Join(tmp, "x")
-	names, err := ghrelease.Extract(archive, unpacked)
+	names, err := extractOwn(archive, unpacked)
 	if err != nil {
 		return nil, err
 	}

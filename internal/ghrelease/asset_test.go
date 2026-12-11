@@ -85,6 +85,43 @@ func TestExtractRejectsPathTraversal(t *testing.T) {
 	}
 }
 
+// ExtractZip and ExtractTarGz handle one format each, so that a binary can
+// link only the format its own release uses; the other one is refused by
+// name before the file is read.
+func TestExtractSingleFormat(t *testing.T) {
+	files := map[string][]byte{"ovp-agent": []byte("agent")}
+	dir := t.TempDir()
+	tgz := filepath.Join(dir, "a.tar.gz")
+	zp := filepath.Join(dir, "a.zip")
+	os.WriteFile(tgz, ghtest.TarGz(files), 0o644)
+	os.WriteFile(zp, ghtest.Zip(files), 0o644)
+
+	for _, tc := range []struct {
+		name    string
+		extract func(string, string) ([]string, error)
+		ok, bad string
+	}{
+		{"ExtractTarGz", ghrelease.ExtractTarGz, tgz, zp},
+		{"ExtractZip", ghrelease.ExtractZip, zp, tgz},
+	} {
+		out := filepath.Join(dir, tc.name)
+		got, err := tc.extract(tc.ok, out)
+		if err != nil || len(got) != 1 || got[0] != "ovp-agent" {
+			t.Errorf("%s(%s) = %v, %v", tc.name, filepath.Base(tc.ok), got, err)
+		}
+		if b, err := os.ReadFile(filepath.Join(out, "ovp-agent")); err != nil || string(b) != "agent" {
+			t.Errorf("%s: file = %q, %v", tc.name, b, err)
+		}
+		other := filepath.Join(dir, tc.name+"-other")
+		if _, err := tc.extract(tc.bad, other); err == nil || !strings.Contains(err.Error(), "unsupported archive format") {
+			t.Errorf("%s(%s) error = %v, want unsupported archive format", tc.name, filepath.Base(tc.bad), err)
+		}
+		if _, err := os.Stat(other); !os.IsNotExist(err) {
+			t.Errorf("%s created %s for a refused archive", tc.name, other)
+		}
+	}
+}
+
 func TestExtractUnknownFormat(t *testing.T) {
 	if _, err := ghrelease.Extract("thing.rar", t.TempDir()); err == nil {
 		t.Fatal("expected an error for an unsupported archive format")

@@ -111,16 +111,44 @@ var (
 // On error, everything this call created is removed again, including dstDir
 // if the call created it. Callers should still extract into a private
 // temporary directory.
+//
+// Extract links both formats into the binary. A program that only ever
+// unpacks its own OS's release (ArchiveName: .zip on Windows, .tar.gz
+// elsewhere) should call ExtractZip or ExtractTarGz instead, so that the
+// other format's code is left out; the hub, which fetches agents for every
+// OS, needs Extract.
 func Extract(archive, dstDir string) ([]string, error) {
-	var extract func(*extractor, string) error
 	switch {
 	case strings.HasSuffix(archive, ".tar.gz"):
-		extract = (*extractor).tarGz
+		return extract(archive, dstDir, (*extractor).tarGz)
 	case strings.HasSuffix(archive, ".zip"):
-		extract = (*extractor).zip
-	default:
-		return nil, fmt.Errorf("ghrelease: unsupported archive format: %s", filepath.Base(archive))
+		return extract(archive, dstDir, (*extractor).zip)
 	}
+	return nil, unsupportedFormat(archive)
+}
+
+// ExtractTarGz is Extract for .tar.gz archives only; other names are refused.
+func ExtractTarGz(archive, dstDir string) ([]string, error) {
+	if !strings.HasSuffix(archive, ".tar.gz") {
+		return nil, unsupportedFormat(archive)
+	}
+	return extract(archive, dstDir, (*extractor).tarGz)
+}
+
+// ExtractZip is Extract for .zip archives only; other names are refused.
+func ExtractZip(archive, dstDir string) ([]string, error) {
+	if !strings.HasSuffix(archive, ".zip") {
+		return nil, unsupportedFormat(archive)
+	}
+	return extract(archive, dstDir, (*extractor).zip)
+}
+
+func unsupportedFormat(archive string) error {
+	return fmt.Errorf("ghrelease: unsupported archive format: %s", filepath.Base(archive))
+}
+
+// extract runs one format's reader with the rules documented on Extract.
+func extract(archive, dstDir string, read func(*extractor, string) error) ([]string, error) {
 
 	_, statErr := os.Lstat(dstDir)
 	createdDst := errors.Is(statErr, fs.ErrNotExist)
@@ -135,7 +163,7 @@ func Extract(archive, dstDir string) ([]string, error) {
 		return nil, fmt.Errorf("ghrelease: open %s: %w", dstDir, err)
 	}
 	x := &extractor{dst: dstDir, root: root, seen: make(map[string]bool)}
-	err = extract(x, archive)
+	err = read(x, archive)
 	if err != nil {
 		x.cleanup()
 	}
