@@ -11,8 +11,11 @@ StartLimitBurst=5
 [Service]
 # Security note (spec 7.7): /opt/ovp-hub is owned by the service user because
 # self-update must replace the binary and settle the .bak file. The service
-# user can therefore replace its own binary, and root-run commands such as
-# "sudo ovp-hub update" execute a binary it can modify.
+# user can therefore replace its own binary, so run the hub's commands as that
+# user, not as root: "sudo -u ovp-hub ovp-hub update" (then restart the
+# service), "sudo -u ovp-hub ovp-hub user reset-password <name>", and likewise
+# backup and doctor. Run as root, those commands refuse this binary unless
+# given --force.
 Type=simple
 User=ovp-hub
 Group=ovp-hub

@@ -27,10 +27,12 @@ func commands() []command {
 	return []command{
 		{"serve", "start the hub (default command)", cmdServe},
 		{"version", "print version and contact information", cmdVersion},
-		{"backup", "back up the database now: ovp-hub backup [flags] <file>", cmdBackup},
-		{"doctor", "check data directory, database integrity and disk space", cmdDoctor},
-		{"user", "account rescue: ovp-hub user [flags] reset-password|disable-totp <name>", cmdUser},
-		{"update", "check GitHub for a newer release and upgrade this binary: ovp-hub update [--check] [flags]", runUpdate},
+		// Commands an administrator runs by hand refuse, as root, a binary
+		// that the service user may have replaced (rootcheck.go).
+		{"backup", "back up the database now: ovp-hub backup [flags] <file>", rootGuarded("backup", cmdBackup)},
+		{"doctor", "check data directory, database integrity and disk space", rootGuarded("doctor", cmdDoctor)},
+		{"user", "account rescue: ovp-hub user [flags] reset-password|disable-totp <name>", rootGuarded("user", cmdUser)},
+		{"update", "check GitHub for a newer release and upgrade this binary: ovp-hub update [--check] [flags]", rootGuarded("update", runUpdate)},
 		// cmd:extend - later plans append their subcommands here
 		// (plan 4: "user", plan 7: "update").
 	}
@@ -80,6 +82,10 @@ func usage(w io.Writer) {
 	for _, c := range commands() {
 		fmt.Fprintf(w, "  %-9s %s\n", c.name, c.summary)
 	}
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "Run as root, backup, doctor, user and update refuse a binary that another")
+	fmt.Fprintln(w, "account (such as the ovp-hub service user) may modify. Run them as that user")
+	fmt.Fprintln(w, "(sudo -u ovp-hub ovp-hub <command>), or add --force once you have checked the file.")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Flags (each can also be set by the environment variable in brackets")
 	fmt.Fprintln(w, "or in <data_dir>/config.yaml; flags win over environment over file):")
