@@ -1,0 +1,91 @@
+# FAQ
+
+## Is there a remote terminal, a file manager or a way to run commands on my machines?
+
+No, and there will not be. The agent reports metrics and runs the probes you configured; it does not execute commands sent by the hub. Similar tools that ship a remote shell have been flagged as remote-access trojans by security vendors. Leaving the feature out also keeps a compromised hub from becoming a way into every monitored machine.
+
+## Which ports do I have to open?
+
+Only the hub's port, `4399` by default. Agents connect out to the hub over WebSocket and do not listen on any port.
+
+## How do I run the hub behind a reverse proxy?
+
+Proxy everything to port `4399` and make sure the proxy passes WebSocket connections (`/ws/agent`) and does not buffer the event stream (`/api/v1/stream`). Then set:
+
+- `OVP_PUBLIC_URL` to the external address, for example `https://mon.example.com`
+- `OVP_TRUSTED_PROXIES` to the proxy's address range, so the hub trusts its `X-Forwarded-*` headers
+
+The repository's [`deploy/` directory](https://github.com/tsix2019/omniviewplus/tree/main/deploy) has an nginx example. The hub can also serve TLS itself with `OVP_TLS_CERT` and `OVP_TLS_KEY`. See [Hub configuration](/reference/hub-config) for the details.
+
+## My hub uses a self-signed certificate. How do I make the agent trust it?
+
+Point the agent at your CA certificate with `OVP_CA_FILE` (or `--ca-file`). The certificate is trusted in addition to the system's own. See [Agent configuration](/reference/agent-config).
+
+## A device stays offline after installing the agent. What do I check?
+
+1. On the machine, run `ovp-agent diagnose`. It prints one collection run, the metrics this platform cannot provide and the hardware inventory. It does not contact the hub, so it tells you whether collection works, not whether the connection does.
+2. Check the agent's log (`journalctl -u ovp-agent` with systemd). If the hub rejected the token, the agent logs it and tries again only every 5 minutes.
+3. Make sure the machine can reach the hub address given in `OVP_HUB`, and that the hub's certificate is trusted (see the previous question).
+4. If you rotated the device token or deleted the device, install again with a new token, or restart the agent after correcting its configuration.
+
+## Why does a metric show "Not supported" instead of a number?
+
+The agent tells the hub which metrics its platform cannot provide, and the panel shows those as not supported rather than as zero. Load averages are not available on Windows, and disk busy time is not available on Windows and macOS. `ovp-agent diagnose` lists what your machine cannot provide.
+
+## I forgot my password or lost my authenticator.
+
+Anyone who can run commands on the hub machine can reset it from the command line:
+
+```sh
+ovp-hub user reset-password <name>   # prints a one-time temporary password
+ovp-hub user disable-totp <name>     # turns off two-step verification for that user
+```
+
+The temporary password is shown once, all sessions of that user end, and a new password must be chosen at the next sign-in. The commands open the data directory directly, so run them with the same settings as the hub (for example `--data-dir`). With Docker, run them inside the container:
+
+```sh
+docker exec -it ovp-hub /opt/ovp-hub/ovp-hub user reset-password <name>
+```
+
+If you can still sign in, you can turn two-step verification off in the panel with your password and a current code or recovery code.
+
+## How long is data kept?
+
+By default raw samples are kept for 24 hours, 1-minute averages for 7 days and 1-hour averages for 1 year. Resolved alerts are kept for 90 days and the audit log for 180 days. All of it is configurable; see [Hub configuration](/reference/hub-config).
+
+## How do I back up and restore?
+
+The hub writes a snapshot of its database to the backup directory (`OVP_BACKUP_DIR`) every 24 hours (`OVP_BACKUP_INTERVAL`) and keeps the last 7 (`OVP_BACKUP_KEEP`). Administrators can also press **Back up now** and download a file under **Settings → System**, or run `ovp-hub backup <file>`.
+
+There is no restore command. A backup is a complete SQLite database file, so restoring is a file copy:
+
+1. Stop the hub.
+2. Copy the backup file over `ovp.db` in the data directory, and delete `ovp.db-wal` and `ovp.db-shm` next to it if they exist. Keep the file's owner and permissions the same as before.
+3. Make sure `master.key` is still in the data directory (or that `OVP_MASTER_KEY` is set).
+4. Start the hub. `ovp-hub doctor` checks the data directory, the key and the database.
+
+Back up `master.key` as well. It is deliberately not inside the database snapshots. If you restore a database without it, you have to enter notification channel secrets again and users have to set up two-step verification again.
+
+## What happens when the hub's disk is almost full?
+
+When free space drops below `OVP_MIN_FREE_MB` (200 MB by default) the hub stops writing metric samples and probe results, but keeps tracking which devices are online. It writes again once free space is back above the limit by a margin (a tenth of it, at least 50 MB). Setting it to `0` turns the guard off.
+
+## Can the hub run on my router?
+
+It is not meant to. A router's flash and memory are a poor fit for storing history. Run the hub on a server, NAS, mini PC or in Docker, and install only the agent on the router.
+
+## Does OmniViewPlus phone home?
+
+Apart from the notification channels you configure, the hub contacts only GitHub, and only when update checks are on: for the daily [update check](/guide/update-checks) and, when you upgrade, to download release files. Those requests carry no device or user information, and `OVP_UPDATE_CHECK=false` turns them off. Looking up a machine's public IP address is off unless you set `OVP_PUBLIC_IP_URL` on the agent.
+
+## Can I change how often agents report?
+
+Yes. `OVP_REPORT_INTERVAL` on the hub sets the base interval for all agents (5 to 300 seconds, default 30). While someone has a device page open, that device temporarily reports every second.
+
+## I used OmniView. Can I migrate?
+
+OmniViewPlus is a separate rewrite and does not reuse OmniView's code. Install the new agents on your machines; historical data from OmniView is not migrated.
+
+## Where is the list of planned features?
+
+In the [roadmap](https://github.com/tsix2019/omniviewplus/blob/main/docs/ROADMAP.md). This documentation only describes what the current release does.
