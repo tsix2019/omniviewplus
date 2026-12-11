@@ -51,8 +51,15 @@ import (
 //     from an earlier start of the same update.
 //   - Discard: once the listener is up, Settle confirms the update and the
 //     snapshot is deleted; the new binary's writes are kept from then on.
-//     Every start without a pending update also deletes any snapshot it
-//     finds, so none outlives its update and grows disk usage.
+//     That happens even when confirming fails and the .bak stays: the new
+//     binary has served, and restoring older data later would lose its
+//     writes (Settle logs that the database is then not restorable). A
+//     start without a pending update deletes every snapshot it finds, so
+//     none outlives its update and grows disk usage, but only when it could
+//     read the database's schema version and that version is not newer
+//     than this binary's. Otherwise (an unreadable or corrupt database, or
+//     an old binary started on a newer hub's database) it warns and leaves
+//     the snapshots in place for a binary that can open the database.
 type preUpdate struct {
 	db      string // the database file
 	version string // this binary's version, part of the snapshot name
