@@ -27,3 +27,8 @@ Thumbs.db
 
 # release tooling
 /build/
+site/node_modules/
+site/.vitepress/dist/
+site/.vitepress/cache/
+site/.vitepress/generated/
+_linkcheck/

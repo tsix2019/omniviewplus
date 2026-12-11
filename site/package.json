@@ -1,0 +1,29 @@
+{
+  "name": "omniviewplus-site",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.34.9",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "sync": "node scripts/sync-openapi.mjs",
+    "dev": "node scripts/sync-openapi.mjs && vitepress dev",
+    "build": "node scripts/sync-openapi.mjs && vitepress build",
+    "preview": "vitepress preview",
+    "check": "node scripts/check-meta.mjs && node scripts/check-docs.mjs",
+    "test": "node --test \"scripts/*.test.mjs\""
+  },
+  "devDependencies": {
+    "vitepress": "1.6.4",
+    "vitepress-openapi": "0.2.23",
+    "vue": "^3.5.13",
+    "yaml": "^2.9.1"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild"
+    ]
+  }
+}
