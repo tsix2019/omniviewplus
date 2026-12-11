@@ -249,6 +249,24 @@ func TestDashboardStrictPathID(t *testing.T) {
 	}
 }
 
+// TestDashboardAdminDeletesOthers checks that an admin may delete another
+// user's private dashboard, and that the entry is audited as the admin.
+func TestDashboardAdminDeletesOthers(t *testing.T) {
+	env := setup(t)
+	d := create(t, env, owner, "Private", false)
+	if rec := env.Do(auth.RoleAdmin, http.MethodDelete, path(d.ID), nil); rec.Status != http.StatusNoContent {
+		t.Fatalf("admin DELETE = %d %s", rec.Status, rec.Body)
+	}
+	if rec := env.Do(owner, http.MethodGet, path(d.ID), nil); rec.Status != http.StatusNotFound {
+		t.Fatalf("owner GET after admin delete = %d, want 404", rec.Status)
+	}
+	entries, err := env.Store.ListAudit(context.Background(), 0, 1)
+	if err != nil || len(entries) != 1 || entries[0].Action != "dashboard.delete" || entries[0].Username != "admin" ||
+		entries[0].Target != fmt.Sprint(d.ID) {
+		t.Fatalf("last audit entry: %+v, %v", entries, err)
+	}
+}
+
 func TestDashboardRequiresLogin(t *testing.T) {
 	env := setup(t)
 	d := create(t, env, owner, "Main", true)
