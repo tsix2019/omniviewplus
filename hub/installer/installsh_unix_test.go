@@ -9,8 +9,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/user"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -109,4 +111,83 @@ func TestInstallShNoServiceAsRoot(t *testing.T) {
 			t.Errorf("mode %v: installed into a directory others can write to", mode)
 		}
 	}
+}
+
+// Run as root, --uninstall deletes the contents of an /opt/ovp-agent that
+// belongs to the service user with that user's rights, and then removes the
+// empty directory: root never walks a tree that the service user could
+// rearrange while rm goes through it. A root-owned directory planted in it
+// stays, as the service user cannot delete it, and the script says so.
+// Needs root and an ovp-agent user (CI creates one in its container).
+func TestInstallShUninstallDeletesAsTheServiceUser(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("needs root")
+	}
+	u, err := user.Lookup("ovp-agent")
+	if err != nil {
+		t.Skip("needs an ovp-agent user")
+	}
+	uid, _ := strconv.Atoi(u.Uid)
+	gid, _ := strconv.Atoi(u.Gid)
+	lookSh(t)
+
+	setup := func(t *testing.T, pinned bool) (root, owned string) {
+		// The service user must be able to enter the temporary directories.
+		root = t.TempDir()
+		if err := os.Chmod(root, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		owned = filepath.Join(root, "opt", "ovp-agent")
+		for _, rel := range []string{"ovp-agent", ".ovp-update-1/ovp-agent", "..x"} {
+			p := filepath.Join(owned, rel)
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte("x"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := filepath.Walk(owned, func(p string, _ os.FileInfo, err error) error {
+			if err != nil {
+				return err
+			}
+			return os.Lchown(p, uid, gid)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if pinned {
+			// Owned by root: the service user cannot empty it, root's rm could.
+			if err := os.MkdirAll(filepath.Join(owned, "pinned"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(owned, "pinned", "keep"), []byte("keep"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return root, owned
+	}
+
+	t.Run("removed", func(t *testing.T) {
+		root, owned := setup(t, false)
+		out, err := uninstallIn(t, root)
+		if err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		if _, err := os.Lstat(owned); !os.IsNotExist(err) {
+			t.Errorf("%s is still there: %v\n%s", owned, err, out)
+		}
+	})
+	t.Run("root-owned leftover", func(t *testing.T) {
+		root, owned := setup(t, true)
+		out, err := uninstallIn(t, root)
+		if err == nil || !strings.Contains(out, "could not remove everything") || !strings.Contains(out, "pinned") {
+			t.Errorf("err = %v, want a report of the leftover\n%s", err, out)
+		}
+		if _, err := os.Stat(filepath.Join(owned, "pinned", "keep")); err != nil {
+			t.Errorf("root deleted inside the service user's directory: %v", err)
+		}
+		if _, err := os.Lstat(filepath.Join(owned, "ovp-agent")); !os.IsNotExist(err) {
+			t.Errorf("the service user's files were not removed: %v", err)
+		}
+	})
 }

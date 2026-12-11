@@ -23,6 +23,15 @@
 #   cannot be told from the outside), so for https it is used only when no
 #   curl, GNU wget or uclient-fetch exists and --insecure-download is given.
 #   Any wget whose --version does not say "GNU Wget" counts as BusyBox wget.
+#
+# Test hooks, for the repository's own tests only; never set them on a real
+# install. Each one logs a line when it changes what the script does.
+#   OVP_INSTALL_DIR  put the binary there and do not require root; with
+#                    --uninstall only that binary is removed, and the service
+#                    and /opt/ovp-agent are left alone
+#   OVP_TEST_ROOT    with OVP_INSTALL_DIR and --uninstall: remove the service
+#                    files and /opt/ovp-agent below this absolute directory
+#                    (not /) instead of below /
 set -eu
 umask 022
 LC_ALL=C
@@ -476,32 +485,66 @@ remove_service() {
   fi
 }
 
-# remove_owned_dir DIR: deletes DIR, the service user's install directory
-# (/opt/ovp-agent), with everything the self-upgrade left in it. The service
-# user owns it and could have put anything there, so root first takes it
-# over and closes it to every other account; nothing in it can then be
-# swapped for a symlink while rm walks it.
+# remove_owned_dir DIR: deletes DIR, the agent's install directory
+# (/opt/ovp-agent), with everything the self-upgrade left in it. Under
+# systemd and OpenRC it belongs to the service user, who could hold a
+# directory open inside it and swap an entry for a symlink while rm walks
+# the tree; rm, which goes by path, would then delete through the link with
+# root's rights. So root never walks it: the contents are deleted with the
+# rights of the service user, and root only removes the then empty DIR,
+# which cannot be swapped (its parent is root's). A directory owned by the
+# account running this script (root's under procd and launchd) is deleted
+# directly, but only if no account but that one can write anywhere in it.
 remove_owned_dir() {
   if [ -L "$1" ]; then
     die "$1 is a symlink, not the agent's directory; remove it by hand"
   fi
   [ -d "$1" ] || return 0
-  if [ "$(id -u)" -eq 0 ]; then
-    chown 0:0 "$1" || die "could not give $1 to root"
+  me=$(id -u)
+  mine=$(find "$1/." -prune -user "$me" -print) || die "could not check the owner of $1"
+  if [ -n "$mine" ]; then
+    foreign=$(find "$1" -type d \( ! -user "$me" -o -perm -0002 -o -perm -0020 \) -print) ||
+      die "could not check the directories in $1"
+    if [ -n "$foreign" ]; then
+      die "another account can write to $(printf '%s' "$foreign" | sed -n 1p) in $1; remove $1 by hand"
+    fi
+    rm -rf "$1" || die "could not remove $1"
+    return 0
   fi
-  chmod 0700 "$1" || die "could not make $1 private"
-  rm -rf "$1" || die "could not remove $1"
+  svc_uid=$(id -u ovp-agent 2>/dev/null) || svc_uid=''
+  if [ "$me" -ne 0 ] || [ -z "$svc_uid" ] || [ -z "$(find "$1/." -prune -user "$svc_uid" -print)" ]; then
+    die "$1 belongs neither to this account nor to the ovp-agent user; remove it by hand"
+  fi
+  command -v su >/dev/null 2>&1 || die "su is needed to remove $1 as the ovp-agent user; remove it by hand"
+  # The command is a fixed string: su runs it in DIR, the working directory
+  # it inherits from this subshell, so no path is put into it.
+  (cd "$1" && su -s /bin/sh -c 'rm -rf -- ./* ./.[!.]* ./..?*' ovp-agent) ||
+    log "removing the contents of $1 as the ovp-agent user reported an error"
+  if ! rmdir "$1" 2>/dev/null; then
+    left=$(find "$1/." ! -name . -prune -print 2>/dev/null | sed 's|.*/||' | sed 5q | tr '\n' ' ')
+    die "could not remove everything in $1 (left: $left); remove it by hand"
+  fi
 }
 
-# uninstall_agent: the --uninstall steps. With OVP_INSTALL_DIR (meant for
-# tests) only $BIN is removed, unless OVP_TEST_ROOT is set too, which puts
-# every system path below that directory.
+# uninstall_agent: the --uninstall steps. Test hooks (see the top of the
+# script): with OVP_INSTALL_DIR only $BIN is removed and the service is left
+# alone, unless OVP_TEST_ROOT is set too, which puts every system path below
+# that directory.
 uninstall_agent() {
   root=''
   if [ -n "${OVP_INSTALL_DIR:-}" ]; then
     remove_known "$BIN"
-    [ -n "${OVP_TEST_ROOT:-}" ] || return 0
+    if [ -z "${OVP_TEST_ROOT:-}" ]; then
+      log "test hook OVP_INSTALL_DIR: only $BIN was removed; the service and /opt/ovp-agent were left alone"
+      return 0
+    fi
+    case "$OVP_TEST_ROOT" in
+      /) die "OVP_TEST_ROOT must not be /" ;;
+      /*) ;;
+      *) die "OVP_TEST_ROOT must be an absolute path" ;;
+    esac
     root="$OVP_TEST_ROOT"
+    log "test hook OVP_TEST_ROOT: removing the service and the files below $root"
   fi
   remove_service "$root"
   # Only the agent's own files and symlinks, at fixed paths, are removed.
@@ -605,6 +648,7 @@ log "system: $OS/$ARCH, service manager: $INIT"
 
 if [ -n "${OVP_INSTALL_DIR:-}" ]; then
   INSTALL_DIR="$OVP_INSTALL_DIR"
+  log "test hook OVP_INSTALL_DIR: using $INSTALL_DIR, root is not required"
 elif [ "$INIT" = procd ]; then
   INSTALL_DIR=/usr/bin
 else

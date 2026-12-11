@@ -104,7 +104,7 @@ export OVP_TOKEN
 curl -fsSL https://mon.example.com/install.sh | sh -s -- --uninstall
 ```
 
-脚本通过服务管理器（`systemctl`、`rc-service` 和 `rc-update`、OpenWrt 上的 init 脚本，或 `launchctl`）停止并移除服务，然后删除二进制和 `/opt/ovp-agent`。它不运行已安装的 `ovp-agent`。删除 `/opt/ovp-agent` 之前，脚本先把该目录交给 root 并禁止其他用户访问，这样服务用户就无法在删除过程中改动其中的内容。
+脚本通过服务管理器（`systemctl`、`rc-service` 和 `rc-update`、OpenWrt 上的 init 脚本，或 `launchctl`）停止并移除服务，然后删除二进制和 `/opt/ovp-agent`。它不运行已安装的 `ovp-agent`。`/opt/ovp-agent` 属于服务用户，服务用户可能在删除过程中把其中的某个目录换成符号链接，所以 root 从不遍历这个目录。脚本改为以 `ovp-agent` 用户的身份（通过 `su`）删除其中的内容，这样即使链接被替换，能删到的也只是该用户本来就能删除的文件。随后 root 删除已经清空的目录。如果有剩余内容，例如服务用户无法删除的文件，脚本会列出它并停止，请手动删除。
 
 ## Windows 采集端
 

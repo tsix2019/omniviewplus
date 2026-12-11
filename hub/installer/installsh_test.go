@@ -752,6 +752,72 @@ func TestInstallShUninstallRefusesSymlinkedOwnedDir(t *testing.T) {
 	}
 }
 
+// uninstallIn runs install.sh --uninstall with the system paths below root
+// (OVP_TEST_ROOT) and returns its output and error.
+func uninstallIn(t *testing.T, root string) (string, error) {
+	t.Helper()
+	sh := lookSh(t)
+	script := filepath.Join(t.TempDir(), "install.sh")
+	if err := os.WriteFile(script, []byte(render(installSh, "")), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(sh, script, "--uninstall")
+	cmd.Env = append(os.Environ(), "OVP_INSTALL_DIR="+filepath.Join(t.TempDir(), "custom"), "OVP_TEST_ROOT="+root)
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+// OVP_TEST_ROOT must be an absolute directory other than /, and the hooks
+// say when they change what the script does.
+func TestInstallShUninstallTestHooks(t *testing.T) {
+	for _, root := range []string{"relative/dir", "/"} {
+		out, err := uninstallIn(t, root)
+		if err == nil || !strings.Contains(out, "OVP_TEST_ROOT must") {
+			t.Errorf("OVP_TEST_ROOT=%q: err = %v, want a refusal\n%s", root, err, out)
+		}
+	}
+	out, err := uninstallIn(t, t.TempDir())
+	if err != nil || !strings.Contains(out, "test hook OVP_TEST_ROOT") {
+		t.Errorf("err = %v, want a log line for OVP_TEST_ROOT\n%s", err, out)
+	}
+	sh := lookSh(t)
+	script := filepath.Join(t.TempDir(), "install.sh")
+	if err := os.WriteFile(script, []byte(render(installSh, "")), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(sh, script, "--uninstall")
+	cmd.Env = append(os.Environ(), "OVP_INSTALL_DIR="+filepath.Join(t.TempDir(), "custom"))
+	b, err := cmd.CombinedOutput()
+	if err != nil || !strings.Contains(string(b), "the service and /opt/ovp-agent were left alone") {
+		t.Errorf("err = %v, want a log line saying that the service removal is skipped\n%s", err, b)
+	}
+}
+
+// The script deletes a directory of its own account directly only if no
+// other account can write anywhere in it: a directory that others may
+// write to could be swapped for a symlink while rm walks it.
+func TestInstallShUninstallRefusesSharedDirInOwnedDir(t *testing.T) {
+	lookSh(t)
+	root := t.TempDir()
+	shared := filepath.Join(root, "opt", "ovp-agent", ".ovp-update-1")
+	if err := os.MkdirAll(shared, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(shared, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(shared, "keep"), []byte("keep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := uninstallIn(t, root)
+	if err == nil || !strings.Contains(out, "another account can write") {
+		t.Errorf("err = %v, want a refusal naming the shared directory\n%s", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(shared, "keep")); err != nil {
+		t.Errorf("the shared directory was emptied: %v", err)
+	}
+}
+
 // A symlink at the binary's path is replaced, never written through, and
 // --uninstall removes the link, not what it points to. A symlink left under
 // the temporary name next to it is removed, not followed.

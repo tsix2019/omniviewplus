@@ -104,7 +104,7 @@ The check runs inside the binary, so it cannot stop a binary that has already be
 curl -fsSL https://mon.example.com/install.sh | sh -s -- --uninstall
 ```
 
-The script stops and removes the service with the service manager (`systemctl`, `rc-service` and `rc-update`, the init script on OpenWrt, or `launchctl`), then deletes the binaries and `/opt/ovp-agent`. It does not run the installed `ovp-agent`. Before deleting `/opt/ovp-agent`, it gives that directory to root and closes it to other users, so the service user cannot change anything in it while it is deleted.
+The script stops and removes the service with the service manager (`systemctl`, `rc-service` and `rc-update`, the init script on OpenWrt, or `launchctl`), then deletes the binaries and `/opt/ovp-agent`. It does not run the installed `ovp-agent`. Root never walks through `/opt/ovp-agent`, because the service user owns it and could swap a directory in it for a symlink while it is being deleted. Instead, the script deletes the contents as the `ovp-agent` user (through `su`), so a swapped link can only reach files that user could delete anyway. Root then removes the empty directory. If anything is left, such as a file the service user cannot delete, the script names it and stops, and you remove it by hand.
 
 ## Agent on Windows
 
