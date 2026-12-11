@@ -1,14 +1,14 @@
 -- Migration 4 (v0.4). This one file is shared by two plans and runs as a single
 -- transaction that moves PRAGMA user_version from 3 to 4:
---   * plan p2-04 (below): dashboards, status_pages, status_incidents;
+--   * plan p2-04 (below): dashboards, status_pages, status_incidents and the
+--     display indexes on alerts;
 --   * plan p2-05 (appended at the end of this file): users.oidc_subject and its
 --     users_oidc index.
--- Migration 4 is not released before v0.4 ships, so both parts must be in this
--- file before then; do not add a 0005 for either of them.
+-- The two parts touch different tables and do not depend on each other's
+-- order. Migration 4 is not released before v0.4 ships, so both parts must be
+-- in this file before then; do not add a 0005 for either of them.
 
--- dashboards and public status pages (phase-2 plan 4). Migration 4 is shared
--- with phase-2 plan 5 (users.oidc_subject); the two parts touch different
--- tables and do not depend on each other's order.
+-- ===== plan p2-04: dashboards and public status pages =====
 CREATE TABLE dashboards (
   id INTEGER PRIMARY KEY,
   name TEXT NOT NULL,
