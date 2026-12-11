@@ -15,9 +15,11 @@ jobs:
   # Building the web panel runs code from hundreds of npm packages (pnpm
   # install, vite and its plugins). It happens here, in a job with no secrets
   # and a read-only token, and only the built files reach the release job, as
-  # an artifact. Nothing in the release job, which holds the signing key, runs
-  # npm, pnpm or vite, so build-time code cannot reach the key (for example by
-  # writing to $GITHUB_ENV or $GITHUB_PATH before the signing step).
+  # an artifact. The release job, which holds the signing key, runs no npm,
+  # pnpm or vite code and restores no Actions cache (jobs that run npm on main
+  # can save caches a tag run would restore). So npm code cannot write to its
+  # $GITHUB_ENV or $GITHUB_PATH or plant build-cache entries there. The built
+  # files themselves are still embedded in the hub as they come.
   web:
     runs-on: ubuntu-latest
     permissions:
@@ -57,9 +59,12 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # No cache: a GOCACHE or module cache restored from main could have
+      # been written by a job that ran npm code.
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+          cache: false
 
       # Fails early (and always, until the maintainer replaces the placeholder
       # public key) when the secret does not match the embedded public key.
