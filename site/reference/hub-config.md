@@ -123,7 +123,7 @@ Notification channel secrets and two-step verification secrets are encrypted wit
   openssl rand -base64 32
   ```
 
-- The key is never included in database backups. Store a copy of it separately. If it is lost, the database still opens, but channel secrets have to be entered again and users have to set up two-step verification again.
+- The key is never included in database backups. Store a copy of it separately. If it is lost, the database still opens, but channel secrets have to be entered again and users have to set up two-step verification again. Until then, users with two-step verification cannot sign in at all: an administrator first turns it off for each of them with `ovp-hub user disable-totp <name>`.
 
 ## Backups
 
@@ -140,6 +140,8 @@ ovp-hub user disable-totp <name>     turn off two-step verification for a user
 ovp-hub backup <file>                write a database backup to a file now
 ovp-hub doctor                       check the data directory, master key, database integrity, disk space and backups
 ```
+
+For a script install, run `update`, `user`, `backup` and `doctor` as the `ovp-hub` service user, for example `sudo -u ovp-hub ovp-hub user reset-password admin` or `sudo -u ovp-hub ovp-hub update`. The service user owns `/opt/ovp-hub` so that the hub can update itself, so it could have replaced the binary: run as root, these commands refuse a binary that is not owned by root or that its group or others can write to (or whose directory is), unless `--force` is given. `backup` run as the service user needs a target file in a directory that user can write, such as the backup directory. In Docker the container already runs as a non-root user, so nothing is checked there.
 
 The commands that read the configuration (`user`, `backup`, `doctor` and `update`) accept the flags of `serve`, so `--data-dir` and `--config` work there. `version` ignores its arguments. The `user`, `backup` and `doctor` commands open the data directory directly, so give them the same data directory as the running hub. In Docker that is already set; run, for example:
 

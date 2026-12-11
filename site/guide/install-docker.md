@@ -86,7 +86,7 @@ docker compose up -d
 
 ### Backups
 
-The hub writes a consistent snapshot of the database to `/data/backups` every 24 hours and keeps the last 7. The master key is **not** part of those snapshots. Keep a copy of `/data/master.key` together with your backups. Without it, a restored database works, but notification channel secrets and two-step verification have to be set up again.
+The hub writes a consistent snapshot of the database to `/data/backups` every 24 hours and keeps the last 7. The master key is **not** part of those snapshots. Keep a copy of `/data/master.key` together with your backups. Without it, a restored database works, but notification channel secrets and two-step verification have to be set up again. Until then, users with two-step verification cannot sign in at all: turn it off for each of them first with `docker exec -it ovp-hub /opt/ovp-hub/ovp-hub user disable-totp <name>`.
 
 ## Agent
 
