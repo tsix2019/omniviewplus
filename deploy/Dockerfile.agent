@@ -1,0 +1,21 @@
+# Built by GoReleaser (dockers_v2). The build context contains the prebuilt
+# binary at $TARGETPLATFORM/ovp-agent.
+FROM alpine:3
+
+ARG TARGETPLATFORM
+
+RUN addgroup -g 10001 ovp \
+ && adduser -D -H -u 10001 -G ovp ovp \
+ && mkdir -p /var/lib/ovp-agent \
+ && chown 10001:10001 /var/lib/ovp-agent
+
+COPY $TARGETPLATFORM/ovp-agent /usr/local/bin/ovp-agent
+
+ENV OVP_INSTALL_TYPE=docker \
+    OVP_STATE_DIR=/var/lib/ovp-agent
+
+USER 10001:10001
+VOLUME /var/lib/ovp-agent
+
+ENTRYPOINT ["/usr/local/bin/ovp-agent"]
+CMD ["run"]

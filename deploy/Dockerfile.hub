@@ -1,0 +1,27 @@
+# Built by GoReleaser (dockers_v2). The build context contains the prebuilt
+# binary at $TARGETPLATFORM/ovp-hub and the agent binaries in build/agents/.
+FROM alpine:3
+
+ARG TARGETPLATFORM
+
+RUN addgroup -g 10001 ovp \
+ && adduser -D -H -u 10001 -G ovp ovp \
+ && mkdir -p /data \
+ && chown 10001:10001 /data
+
+COPY $TARGETPLATFORM/ovp-hub /opt/ovp-hub/ovp-hub
+COPY build/agents/ /opt/ovp-hub/agents/
+
+ENV OVP_INSTALL_TYPE=docker \
+    OVP_DATA_DIR=/data \
+    OVP_LISTEN=:4399
+
+USER 10001:10001
+VOLUME /data
+EXPOSE 4399
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+  CMD ["wget", "-q", "-O", "/dev/null", "http://127.0.0.1:4399/healthz"]
+
+ENTRYPOINT ["/opt/ovp-hub/ovp-hub"]
+CMD ["serve"]

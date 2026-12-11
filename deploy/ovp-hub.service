@@ -1,0 +1,62 @@
+[Unit]
+Description=OmniViewPlus hub
+Documentation=https://tsix2019.github.io/omniviewplus/
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# Security note (spec 7.7): /opt/ovp-hub is owned by the service user because
+# self-update must replace the binary and settle the .bak file. The service
+# user can therefore replace its own binary, and root-run commands such as
+# "sudo ovp-hub update" execute a binary it can modify.
+Type=simple
+User=ovp-hub
+Group=ovp-hub
+Environment=OVP_DATA_DIR=/var/lib/ovp-hub
+EnvironmentFile=-/etc/ovp-hub/ovp-hub.env
+ExecStart=/opt/ovp-hub/ovp-hub serve
+Restart=always
+# Exit 10 (upgraded, restart wanted) and 11 (new binary failed, old one
+# restored) are expected outcomes of a self-update; Restart=always brings the
+# service back in both cases and neither should be reported as a failure.
+SuccessExitStatus=10 11
+RestartSec=3
+LimitNOFILE=65536
+UMask=0027
+
+# Filesystem
+StateDirectory=ovp-hub
+StateDirectoryMode=0700
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+# The data directory, plus the install directory so a self-update can be
+# confirmed or rolled back by the new process.
+ReadWritePaths=/var/lib/ovp-hub /opt/ovp-hub
+
+# Privileges
+NoNewPrivileges=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictRealtime=true
+RestrictNamespaces=true
+
+# Kernel
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+
+# Network and system calls
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

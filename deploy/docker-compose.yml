@@ -1,0 +1,43 @@
+# OmniViewPlus hub. Start with:  docker compose up -d
+# Then open http://<this-host>:4399 and create the administrator.
+services:
+  hub:
+    image: ghcr.io/tsix2019/omniviewplus-hub:latest
+    container_name: ovp-hub
+    restart: unless-stopped
+    ports:
+      - "4399:4399"
+    environment:
+      # Address users and agents reach the hub at. Used in install commands
+      # and notification links. Set it when the hub is behind a reverse proxy.
+      OVP_PUBLIC_URL: ""
+      # Comma-separated CIDRs of reverse proxies whose X-Forwarded-* headers are trusted.
+      OVP_TRUSTED_PROXIES: ""
+      # Set to "false" to never contact GitHub for update checks.
+      OVP_UPDATE_CHECK: "true"
+    volumes:
+      - ovp-hub-data:/data
+
+  # Optional: monitor the Docker host itself with the agent image.
+  # Create an enrollment token in the panel first, then uncomment.
+  # agent:
+  #   image: ghcr.io/tsix2019/omniviewplus-agent:latest
+  #   container_name: ovp-agent
+  #   restart: unless-stopped
+  #   network_mode: host
+  #   pid: host
+  #   environment:
+  #     OVP_HUB: "http://127.0.0.1:4399"
+  #     OVP_ENROLL_TOKEN: "ovp_enr_..."
+  #     HOST_PROC: /host/proc
+  #     HOST_SYS: /host/sys
+  #     HOST_ETC: /host/root/etc
+  #   volumes:
+  #     - /proc:/host/proc:ro
+  #     - /sys:/host/sys:ro
+  #     - /:/host/root:ro
+  #     - ovp-agent-state:/var/lib/ovp-agent
+
+volumes:
+  ovp-hub-data:
+  # ovp-agent-state:
