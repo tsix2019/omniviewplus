@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -81,9 +80,11 @@ func programDirACL(dir string) [][]string {
 // Seams for tests: the service manager connection and the owner lookup and
 // change.
 var (
-	connectSCM = mgr.Connect
-	fileOwner  = ownerOf
-	setOwner   = setOwnerNoFollow
+	connectSCM            = mgr.Connect
+	fileOwner             = ownerOf
+	setOwner              = setOwnerNoFollow
+	restrictStateDir      = state.RestrictDir
+	enableOwnerPrivileges = enablePrivileges
 )
 
 // administratorsSID is BUILTIN\Administrators, which install makes the owner
@@ -277,32 +278,106 @@ func secureStateDir(dir string) error {
 	if err := checkOwners(dir, fileOwner); err != nil {
 		return err
 	}
+	// The DACL comes first: an earlier version's DACL let LocalService
+	// add, rename and link entries in dir, and from here on it cannot,
+	// so the entries the owner change sees stay what they are. It is
+	// applied again once Administrators own the children, so that the
+	// inherited entries reach every one of them.
+	if err := restrictStateDir(dir); err != nil {
+		return err
+	}
 	if err := giveToAdministrators(dir); err != nil {
 		return err
 	}
-	return state.RestrictDir(dir)
+	return restrictStateDir(dir)
 }
 
-// giveToAdministrators makes Administrators the owner of dir and of
-// everything in it. A service installed by an earlier version ran as
+// giveToAdministrators makes Administrators the owner of dir and of its
+// direct children. A service installed by an earlier version ran as
 // LocalService, which owns the files it wrote there, the token in
 // state.json included; through the OWNER RIGHTS entry of state.DirSDDL their
 // owner has full control, so every service running as LocalService would
 // keep it. The service account creates its files anew when it saves.
+//
+// Nothing deeper is walked: the agent writes no subdirectories, and one
+// that LocalService owned could be rearranged (a directory swapped for a
+// junction) between a check and the descent. Each entry is changed through
+// a handle on the entry itself (setOwnerNoFollow), so a link is handed over,
+// never what it points to. An entry its owner deleted meanwhile is skipped.
+// The take-ownership and restore privileges are enabled for the change, so
+// that a child whose DACL denies Administrators can still be taken.
 func giveToAdministrators(dir string) error {
 	admins, err := windows.StringToSid(administratorsSID)
 	if err != nil {
 		return err
 	}
-	return filepath.WalkDir(dir, func(p string, _ fs.DirEntry, err error) error {
-		if err != nil {
-			return err
+	revert, err := enableOwnerPrivileges()
+	if err != nil {
+		return fmt.Errorf("enable the privileges to change owners: %w", err)
+	}
+	defer revert()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	paths := []string{dir}
+	for _, e := range entries {
+		paths = append(paths, filepath.Join(dir, e.Name()))
+	}
+	for i, p := range paths {
+		err := setOwner(p, admins)
+		if i > 0 && (errors.Is(err, windows.ERROR_FILE_NOT_FOUND) || errors.Is(err, windows.ERROR_PATH_NOT_FOUND)) {
+			continue
 		}
-		if err := setOwner(p, admins); err != nil {
+		if err != nil {
 			return fmt.Errorf("make Administrators the owner of %s: %w", p, err)
 		}
-		return nil
-	})
+	}
+	return nil
+}
+
+// enablePrivileges enables SeTakeOwnershipPrivilege and SeRestorePrivilege
+// in the process token, as far as the token holds them (an elevated
+// administrator's does), and returns a function that puts the previous
+// state back. A privilege the token lacks is no error: the owner change
+// then needs WRITE_OWNER from the DACL, as before.
+func enablePrivileges() (revert func(), err error) {
+	var token windows.Token
+	if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_ADJUST_PRIVILEGES|windows.TOKEN_QUERY, &token); err != nil {
+		return nil, err
+	}
+	var previous []windows.Tokenprivileges
+	revert = func() {
+		for i := len(previous) - 1; i >= 0; i-- {
+			windows.AdjustTokenPrivileges(token, false, &previous[i], 0, nil, nil)
+		}
+		token.Close()
+	}
+	for _, name := range []string{"SeTakeOwnershipPrivilege", "SeRestorePrivilege"} {
+		var luid windows.LUID
+		n, err := windows.UTF16PtrFromString(name)
+		if err == nil {
+			err = windows.LookupPrivilegeValue(nil, n, &luid)
+		}
+		if err != nil {
+			revert()
+			return nil, fmt.Errorf("%s: %w", name, err)
+		}
+		set := windows.Tokenprivileges{PrivilegeCount: 1}
+		set.Privileges[0] = windows.LUIDAndAttributes{Luid: luid, Attributes: windows.SE_PRIVILEGE_ENABLED}
+		var prev windows.Tokenprivileges
+		var size uint32
+		if err := windows.AdjustTokenPrivileges(token, false, &set, uint32(unsafe.Sizeof(prev)), &prev, &size); err != nil {
+			revert()
+			return nil, fmt.Errorf("%s: %w", name, err)
+		}
+		// prev lists the privilege only when it changed; nothing to undo
+		// otherwise (ERROR_NOT_ALL_ASSIGNED: the token lacks it).
+		if prev.PrivilegeCount > 0 {
+			previous = append(previous, prev)
+		}
+	}
+	return revert, nil
 }
 
 // setOwnerNoFollow sets the owner of path through a handle on path itself:

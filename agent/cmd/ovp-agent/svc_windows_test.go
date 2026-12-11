@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -560,8 +561,11 @@ func TestSecureStateDirGivesTheStateToAdministrators(t *testing.T) {
 	if err := secureStateDir(dir); err != nil {
 		t.Fatal(err)
 	}
+	// Only the directory and its direct children: the agent writes nothing
+	// deeper, and a subdirectory that LocalService controlled could be
+	// rearranged while it is walked.
 	var want []string
-	for _, rel := range []string{"", "machine-id", "state.json", "sub", `sub\left.tmp`} {
+	for _, rel := range []string{"", "machine-id", "state.json", "sub"} {
 		want = append(want, filepath.Join(dir, rel)+" S-1-5-32-544")
 	}
 	slices.Sort(*calls)
@@ -569,10 +573,92 @@ func TestSecureStateDirGivesTheStateToAdministrators(t *testing.T) {
 		t.Errorf("owner calls = %q, want %q", *calls, want)
 	}
 
+	// A child that disappears meanwhile (its owner may delete it) is skipped.
+	setOwner = func(p string, _ *windows.SID) error {
+		if filepath.Base(p) == "machine-id" {
+			return windows.ERROR_FILE_NOT_FOUND
+		}
+		return nil
+	}
+	if err := secureStateDir(dir); err != nil {
+		t.Errorf("a vanished child: %v; want it skipped", err)
+	}
+
 	// A failure stops install.
 	setOwner = func(string, *windows.SID) error { return windows.ERROR_INVALID_OWNER }
 	if err := secureStateDir(dir); err == nil || !strings.Contains(err.Error(), "owner") {
 		t.Errorf("err = %v, want the failure to set the owner", err)
+	}
+}
+
+// The state directory gets its DACL before any owner is changed, so that
+// LocalService can no longer add, rename or link entries in it while the
+// owners change; the owner change runs with the take-ownership and restore
+// privileges; and the DACL is applied again afterwards, when Administrators
+// own the children and the inherited entries reach them all.
+func TestSecureStateDirOrder(t *testing.T) {
+	var events []string
+	origRestrict, origPriv, origOwner := restrictStateDir, enableOwnerPrivileges, setOwner
+	t.Cleanup(func() { restrictStateDir, enableOwnerPrivileges, setOwner = origRestrict, origPriv, origOwner })
+	restrictStateDir = func(dir string) error {
+		events = append(events, "dacl "+filepath.Base(dir))
+		return origRestrict(dir)
+	}
+	enableOwnerPrivileges = func() (func(), error) {
+		events = append(events, "privileges on")
+		return func() { events = append(events, "privileges off") }, nil
+	}
+	setOwner = func(p string, _ *windows.SID) error {
+		events = append(events, "owner "+filepath.Base(p))
+		return nil
+	}
+	dir := filepath.Join(t.TempDir(), "state")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "state.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := secureStateDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"dacl state", "privileges on", "owner state", "owner state.json", "privileges off", "dacl state"}
+	if !slices.Equal(events, want) {
+		t.Errorf("events = %q, want %q", events, want)
+	}
+
+	// Without the first DACL nothing is handed over.
+	events = nil
+	restrictStateDir = func(string) error { return windows.ERROR_ACCESS_DENIED }
+	if err := secureStateDir(dir); err == nil || slices.ContainsFunc(events, func(e string) bool { return strings.HasPrefix(e, "owner") }) {
+		t.Errorf("err = %v, events %q; want a failure before any owner change", err, events)
+	}
+}
+
+// A junction (or symlink) in the state directory is handed over itself, not
+// followed: what it points to keeps its owner and is never walked.
+func TestGiveToAdministratorsDoesNotFollowLinks(t *testing.T) {
+	calls := recordOwners(t)
+	base := t.TempDir()
+	dir, target := filepath.Join(base, "state"), filepath.Join(base, "elsewhere")
+	for _, d := range []string{dir, target} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(target, "secret"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link")
+	if out, err := exec.Command("cmd", "/c", "mklink", "/J", link, target).CombinedOutput(); err != nil {
+		t.Skipf("mklink /J: %v: %s", err, out)
+	}
+	if err := giveToAdministrators(dir); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{dir + " S-1-5-32-544", link + " S-1-5-32-544"}
+	if !slices.Equal(*calls, want) {
+		t.Errorf("owner calls = %q, want %q (the junction itself, nothing behind it)", *calls, want)
 	}
 }
 
