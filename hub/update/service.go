@@ -1,0 +1,234 @@
+package update
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/url"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/tsix2019/omniviewplus/hub/store"
+	"github.com/tsix2019/omniviewplus/internal/clock"
+	"github.com/tsix2019/omniviewplus/internal/ghrelease"
+	"github.com/tsix2019/omniviewplus/internal/semver"
+	ovpv1 "github.com/tsix2019/omniviewplus/proto/ovp/v1"
+)
+
+const (
+	KeyLatest    = "update.latest"     // version without "v"
+	KeyCheckedAt = "update.checked_at" // decimal Unix milliseconds
+	KeyNotesURL  = "update.notes_url"
+
+	FirstCheckDelay = 5 * time.Minute
+	CheckInterval   = 24 * time.Hour
+
+	// ManualCheckCooldown is the minimum time between two manual CheckNow
+	// calls that reach GitHub; calls inside it get the cached result.
+	ManualCheckCooldown = 60 * time.Second
+)
+
+var ErrDisabled = errors.New("update: checks are disabled")
+
+// Settings is implemented by *store.Store.
+type Settings interface {
+	GetSetting(ctx context.Context, key string) (string, bool, error)
+	SetSetting(ctx context.Context, key, value string) error
+}
+
+// Devices is implemented by *store.Store.
+type Devices interface {
+	GetDevice(ctx context.Context, id int64) (*store.Device, error)
+}
+
+// Agents is implemented by *ingest.Hub.
+type Agents interface {
+	Online(deviceID int64) bool
+	SendUpgrade(deviceID int64, u *ovpv1.Upgrade) bool
+	OnUpgradeResult(fn func(deviceID int64, r *ovpv1.UpgradeResult))
+}
+
+type Options struct {
+	Settings  Settings
+	Devices   Devices
+	Agents    Agents
+	Clock     clock.Clock
+	GitHub    *ghrelease.Client
+	Repo      *Repo
+	Enabled   bool         // config key update.check / OVP_UPDATE_CHECK
+	Version   string       // meta.Version
+	PublicURL string       // config key public_url; may be empty
+	Logger    *slog.Logger // nil = slog.Default()
+}
+
+// Status is the "update" object of GET /api/v1/system/about and the response
+// of POST /api/v1/system/update-check.
+type Status struct {
+	Enabled   bool   `json:"enabled"`
+	CheckedAt int64  `json:"checked_at"` // Unix ms; 0 = never checked
+	Latest    string `json:"latest"`     // "" = unknown
+	Available bool   `json:"available"`
+	NotesURL  string `json:"notes_url"`
+}
+
+type Service struct {
+	settings  Settings
+	devices   Devices
+	agents    Agents
+	clk       clock.Clock
+	gh        *ghrelease.Client
+	repo      *Repo
+	enabled   bool
+	version   string
+	publicURL string
+	log       *slog.Logger
+
+	mu          sync.Mutex // serialises checks; guards the fields below
+	lastAttempt time.Time
+	attempted   bool
+	lastErr     error
+
+	afterCheck func() // test hook: called after every periodic check
+}
+
+func New(o Options) *Service {
+	log := o.Logger
+	if log == nil {
+		log = slog.Default()
+	}
+	s := &Service{
+		settings: o.Settings, devices: o.Devices, agents: o.Agents, clk: o.Clock,
+		gh: o.GitHub, repo: o.Repo, enabled: o.Enabled, version: o.Version,
+		publicURL: o.PublicURL, log: log,
+	}
+	if o.Agents != nil {
+		o.Agents.OnUpgradeResult(func(deviceID int64, r *ovpv1.UpgradeResult) {
+			if r.GetOk() {
+				s.log.Info("agent upgraded", "device_id", deviceID, "version", r.GetVersion())
+				return
+			}
+			s.log.Warn("agent upgrade failed", "device_id", deviceID, "version", r.GetVersion(), "error", r.GetError())
+		})
+	}
+	return s
+}
+
+// Run performs the first check FirstCheckDelay after start and then one
+// every CheckInterval until ctx is done. It returns at once when disabled.
+func (s *Service) Run(ctx context.Context) {
+	if !s.enabled {
+		return
+	}
+	select {
+	case <-ctx.Done():
+		return
+	case <-s.clk.After(FirstCheckDelay):
+	}
+	s.periodic(ctx)
+	t := s.clk.NewTicker(CheckInterval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C():
+			s.periodic(ctx)
+		}
+	}
+}
+
+func (s *Service) periodic(ctx context.Context) {
+	if _, err := s.check(ctx, false); err != nil {
+		s.log.Warn("update check failed", "error", err)
+	}
+	if s.afterCheck != nil {
+		s.afterCheck()
+	}
+}
+
+// CheckNow asks GitHub for the latest release and stores the answer. A
+// failed check leaves the stored result untouched. Checks are serialised, and
+// a call arriving within ManualCheckCooldown of the previous attempt (by the
+// injected clock) returns the cached status, or the previous error, without
+// contacting GitHub, so concurrent or repeated calls cannot hammer the API.
+func (s *Service) CheckNow(ctx context.Context) (Status, error) {
+	return s.check(ctx, true)
+}
+
+func (s *Service) check(ctx context.Context, throttle bool) (Status, error) {
+	if !s.enabled {
+		return Status{}, ErrDisabled
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.clk.Now()
+	if throttle && s.attempted && now.Sub(s.lastAttempt) < ManualCheckCooldown {
+		if s.lastErr != nil {
+			return Status{}, s.lastErr
+		}
+		return s.Status(ctx)
+	}
+	s.attempted, s.lastAttempt = true, now
+	st, err := s.fetchAndStore(ctx, now)
+	s.lastErr = err
+	return st, err
+}
+
+func (s *Service) fetchAndStore(ctx context.Context, now time.Time) (Status, error) {
+	rel, err := s.gh.Latest(ctx)
+	if err != nil {
+		return Status{}, err
+	}
+	for _, kv := range [][2]string{
+		{KeyLatest, rel.Version},
+		{KeyNotesURL, safeNotesURL(rel.NotesURL)},
+		{KeyCheckedAt, strconv.FormatInt(now.UnixMilli(), 10)},
+	} {
+		if err := s.settings.SetSetting(ctx, kv[0], kv[1]); err != nil {
+			return Status{}, err
+		}
+	}
+	return s.Status(ctx)
+}
+
+// Status reports the stored result of the last successful check.
+func (s *Service) Status(ctx context.Context) (Status, error) {
+	st := Status{Enabled: s.enabled}
+	latest, _, err := s.settings.GetSetting(ctx, KeyLatest)
+	if err != nil {
+		return st, err
+	}
+	notes, _, err := s.settings.GetSetting(ctx, KeyNotesURL)
+	if err != nil {
+		return st, err
+	}
+	checked, _, err := s.settings.GetSetting(ctx, KeyCheckedAt)
+	if err != nil {
+		return st, err
+	}
+	st.Latest, st.NotesURL = latest, notes
+	st.CheckedAt, _ = strconv.ParseInt(checked, 10, 64)
+	st.Available = latest != "" && semver.Valid(s.version) && semver.Compare(latest, s.version) > 0
+	return st, nil
+}
+
+// minVersion is the oldest agent version the hub serves: its own version, or
+// everything for development builds.
+func (s *Service) minVersion() string {
+	if semver.Valid(s.version) {
+		return s.version
+	}
+	return "0.0.0"
+}
+
+// safeNotesURL returns raw only if it is an https URL on github.com without
+// userinfo; the web panel renders it as a link, so anything else (javascript:,
+// data:, other hosts) is dropped.
+func safeNotesURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.Hostname() != "github.com" || u.Port() != "" || u.User != nil {
+		return ""
+	}
+	return raw
+}
