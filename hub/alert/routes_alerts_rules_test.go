@@ -365,7 +365,7 @@ func TestAlertTextsDropBidiControls(t *testing.T) {
 	}
 	now := e.clk.Now().UnixMilli()
 	sil := into[silenceJSON](t, e.call(auth.RoleOperator, "POST", "/api/v1/silences", map[string]any{
-		"scope_type": "global", "starts_at": now, "ends_at": now + 60_000, "reason": "deploy\u202D window"}), 201)
+		"scope_type": "global", "starts_at": now, "ends_at": now + 60_000, "reason": "deploy\u202D\x1b window\x00"}), 201)
 	if sil.Reason != "deploy window" {
 		t.Errorf("silence reason %q, want %q", sil.Reason, "deploy window")
 	}

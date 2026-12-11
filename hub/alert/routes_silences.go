@@ -66,7 +66,7 @@ func (e *Engine) createSilence(s *api.Server) api.HandlerFunc {
 		}
 		now := e.clk.Now().UnixMilli()
 		sl := store.Silence{
-			ScopeType: in.ScopeType, StartsAt: in.StartsAt, EndsAt: in.EndsAt, Reason: display.StripBidi(in.Reason),
+			ScopeType: in.ScopeType, StartsAt: in.StartsAt, EndsAt: in.EndsAt, Reason: display.Clean(in.Reason, 1024),
 			CreatedBy: username(r), CreatedAt: now,
 		}
 		scopeValue, err := e.checkScope(r.Context(), in.ScopeType, in.ScopeValue)
@@ -86,6 +86,8 @@ func (e *Engine) createSilence(s *api.Server) api.HandlerFunc {
 		if sl.EndsAt-sl.StartsAt > maxSilence.Milliseconds() {
 			return badRequest("a silence can last at most 366 days")
 		}
+		// The reason was cleaned of control and bidi characters above; the
+		// limit applies to what is stored.
 		if len(sl.Reason) > 200 {
 			return badRequest("reason must be at most 200 bytes")
 		}
