@@ -25,7 +25,7 @@ OmniViewPlus 通过 GitHub Releases 检查新版本。本页说明会发送什�
 
 | 安装方式 | 升级方法 |
 |---|---|
-| 二进制 | 执行 `ovp-hub update`：检查、下载对应系统的压缩包、校验并替换二进制，旧版本保留为 `.bak` 文件。命令本身不重启服务端：完成后请重启服务（systemd 服务执行 `sudo systemctl restart ovp-hub`）。如果新版本启动失败，会自动换回旧二进制并以退出码 11 退出。`ovp-hub update --check` 只报告是否有新版本 |
+| 二进制 | 执行 `ovp-hub update`，脚本安装时以服务用户执行（`sudo -u ovp-hub ovp-hub update`；以 root 运行时，它会拒绝运行服务用户可能替换过的二进制，除非加上 `--force`）：检查、下载对应系统的压缩包、校验并替换二进制，旧版本保留为 `.bak` 文件。命令本身不重启服务端：完成后请重启服务（systemd 服务执行 `sudo systemctl restart ovp-hub`）。新版本首次启动、迁移数据库之前，会把数据库复制为旁边的 `ovp.db.pre-update-<version>`，这需要能容纳一份同样大小副本的可用磁盘空间；空间不足时启动失败，并换回旧二进制。如果新版本启动失败，会自动换回旧二进制，用这份副本恢复数据库，并以退出码 11 退出。新版本正常运行后，副本会被删除。`ovp-hub update --check` 只报告是否有新版本 |
 | Docker | 拉取新镜像并重建容器。此时 `ovp-hub update` 只打印最新版本和应使用的 `docker pull` 命令 |
 
 压缩包里还带有全部架构的采集端二进制，新版服务端会用它们来响应面板中的采集端升级。
