@@ -542,3 +542,22 @@ func TestShortBurstIsNotDisconnected(t *testing.T) {
 		t.Fatalf("OnReport = %+v; the connection must survive a short burst", ev)
 	}
 }
+
+// Sample labels are shown in the panel, so they lose bidi controls on
+// ingest like every other agent-supplied text (decision D2).
+func TestReportLabelsLoseBidiControls(t *testing.T) {
+	e := newEnv(t)
+	id, tok := e.addDevice(t, "web-1")
+	c, _, _ := e.connect(t, bearer(tok), helloMsg())
+
+	send(t, c, reportMsg(0, sample("disk.usage", "/mnt/\u202egpj.exe", 40)))
+	e.waitFrames(t, 1)
+	ev := e.waitReport(t)
+	if len(ev.samples) != 1 || ev.samples[0].GetLabel() != "/mnt/gpj.exe" {
+		t.Fatalf("OnReport samples = %+v, want the label without U+202E", ev.samples)
+	}
+	e.flush(t)
+	if _, ok := e.st.LatestValue(id, "disk.usage", "/mnt/gpj.exe"); !ok {
+		t.Fatal("the cleaned label was not stored")
+	}
+}

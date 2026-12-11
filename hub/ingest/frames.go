@@ -64,26 +64,9 @@ func (s *session) handle(now time.Time, m *ovpv1.AgentMessage) (code int, reason
 // saveInventory stores an inventory document, waiting at most invTimeout.
 // On timeout the frame is dropped; the agent sends its inventory again later.
 func (s *session) saveInventory(kind string, doc []byte) {
-	ctx, cancel := context.WithTimeout(s.ctx, s.hub.invTimeout)
-	defer cancel()
-	// Once the store has queued a write it waits for the writer goroutine
-	// regardless of ctx, and the writer may be busy for minutes with a
-	// VACUUM INTO. So wait here instead. An abandoned write finds ctx done
-	// when the writer reaches it and is not applied unless it was already
-	// committing.
-	res := make(chan error, 1)
-	go func() { res <- s.hub.o.Store.SaveInventory(ctx, s.deviceID, kind, doc) }()
-	var err error
-	select {
-	case err = <-res:
-	case <-ctx.Done():
-		select {
-		case err = <-res: // finished at the same moment
-		default:
-			err = ctx.Err()
-		}
-	}
-
+	err := waitBounded(s.ctx, s.hub.invTimeout, func(ctx context.Context) error {
+		return s.hub.o.Store.SaveInventory(ctx, s.deviceID, kind, doc)
+	})
 	switch {
 	case err == nil:
 	case errors.Is(err, context.DeadlineExceeded):
@@ -94,6 +77,31 @@ func (s *session) saveInventory(kind string, doc []byte) {
 		s.hub.log.Debug("ingest: cannot save inventory", "device", s.deviceID, "kind", kind, "err", err)
 	default:
 		s.hub.log.Error("ingest: cannot save inventory", "device", s.deviceID, "kind", kind, "err", err)
+	}
+}
+
+// waitBounded runs fn in its own goroutine and waits at most d for it,
+// returning ctx.Err() of the bounded context on timeout. Once the store has
+// queued a write it waits for the writer goroutine regardless of ctx, and
+// the writer may be busy for minutes with a VACUUM INTO, while the read loop
+// that calls this must keep reading (pongs included). An abandoned write
+// finds ctx done when the writer reaches it and is not applied unless it
+// was already committing.
+func waitBounded(parent context.Context, d time.Duration, fn func(ctx context.Context) error) error {
+	ctx, cancel := context.WithTimeout(parent, d)
+	defer cancel()
+	res := make(chan error, 1)
+	go func() { res <- fn(ctx) }()
+	select {
+	case err := <-res:
+		return err
+	case <-ctx.Done():
+		select {
+		case err := <-res: // finished at the same moment
+			return err
+		default:
+			return ctx.Err()
+		}
 	}
 }
 
@@ -109,6 +117,11 @@ func (s *session) handleReport(now time.Time, r *ovpv1.Report) {
 	if err := validate.Report(r); err != nil {
 		h.log.Debug("ingest: invalid report", "device", s.deviceID, "err", err)
 		return
+	}
+	// Labels (sensor, GPU, container and pool names) are shown in the
+	// panel: they lose the bidi controls as well (decision D2).
+	for _, sm := range r.GetSamples() {
+		sm.Label = display.StripBidi(sm.Label)
 	}
 	age := r.GetAgeMs()
 	if age > maxAgeMS {
