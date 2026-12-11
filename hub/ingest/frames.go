@@ -69,8 +69,8 @@ func (s *session) handle(now time.Time, m *ovpv1.AgentMessage) (code int, reason
 // saveInventory stores an inventory document, waiting at most invTimeout.
 // On timeout the frame is dropped; the agent sends its inventory again later.
 func (s *session) saveInventory(kind string, doc []byte) {
-	err := waitBounded(s.ctx, s.hub.invTimeout, func(ctx context.Context) error {
-		return s.hub.o.Store.SaveInventory(ctx, s.deviceID, kind, doc)
+	_, err := waitBounded(s.ctx, s.hub.invTimeout, func(ctx context.Context) (struct{}, error) {
+		return struct{}{}, s.hub.o.Store.SaveInventory(ctx, s.deviceID, kind, doc)
 	})
 	switch {
 	case err == nil:
@@ -86,26 +86,36 @@ func (s *session) saveInventory(kind string, doc []byte) {
 }
 
 // waitBounded runs fn in its own goroutine and waits at most d for it,
-// returning ctx.Err() of the bounded context on timeout. Once the store has
+// returning ctx.Err() of the bounded context on timeout. fn hands its
+// result back only through its return values: on a timeout it keeps running
+// after waitBounded returned, so it must not write variables of the caller. Once the store has
 // queued a write it waits for the writer goroutine regardless of ctx, and
 // the writer may be busy for minutes with a VACUUM INTO, while the read loop
 // that calls this must keep reading (pongs included). An abandoned write
 // finds ctx done when the writer reaches it and is not applied unless it
 // was already committing.
-func waitBounded(parent context.Context, d time.Duration, fn func(ctx context.Context) error) error {
+func waitBounded[T any](parent context.Context, d time.Duration, fn func(ctx context.Context) (T, error)) (T, error) {
+	type result struct {
+		v   T
+		err error
+	}
 	ctx, cancel := context.WithTimeout(parent, d)
 	defer cancel()
-	res := make(chan error, 1)
-	go func() { res <- fn(ctx) }()
+	res := make(chan result, 1) // buffered: an abandoned fn never blocks
+	go func() {
+		v, err := fn(ctx)
+		res <- result{v, err}
+	}()
 	select {
-	case err := <-res:
-		return err
+	case r := <-res:
+		return r.v, r.err
 	case <-ctx.Done():
 		select {
-		case err := <-res: // finished at the same moment
-			return err
+		case r := <-res: // finished at the same moment
+			return r.v, r.err
 		default:
-			return ctx.Err()
+			var zero T
+			return zero, ctx.Err()
 		}
 	}
 }

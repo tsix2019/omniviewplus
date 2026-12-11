@@ -246,3 +246,41 @@ func TestSnapshotSinkWriteIsBounded(t *testing.T) {
 		t.Fatal("callback fired for a write that timed out")
 	}
 }
+
+// lateSnapStore finishes a write only after release is closed, whatever its
+// context says, as a write that was already committing does.
+type lateSnapStore struct {
+	started, release, read chan struct{}
+}
+
+func (l *lateSnapStore) SaveInventory(context.Context, int64, string, []byte) error {
+	close(l.started)
+	<-l.release
+	return nil
+}
+
+func (l *lateSnapStore) GetSnapshot(context.Context, int64, string) ([]byte, int64, error) {
+	defer close(l.read)
+	return []byte(`{}`), 1, nil
+}
+
+// A write that completes after the wait ended must not touch the caller's
+// variables (run with -race).
+func TestSnapshotSinkTimedOutWriteFinishingLate(t *testing.T) {
+	clk := clock.NewFake(time.UnixMilli(1790000000000))
+	st := &lateSnapStore{started: make(chan struct{}), release: make(chan struct{}), read: make(chan struct{})}
+	calls := 0
+	sink := &snapshotSink{
+		st: st, clk: clk, rate: newRateWindow(6, time.Minute), timeout: 20 * time.Millisecond,
+		on: func(int64, string, int64) { calls++ },
+	}
+	if sink.handle(context.Background(), 7, &ovpv1.Snapshot{Kind: "smart", Json: []byte(`{}`)}) {
+		t.Fatal("a timed-out write reported success")
+	}
+	<-st.started
+	close(st.release)
+	<-st.read
+	if calls != 0 {
+		t.Fatal("callback fired for a write that timed out")
+	}
+}

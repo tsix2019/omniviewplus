@@ -70,22 +70,30 @@ func (s *snapshotSink) handle(ctx context.Context, deviceID int64, snap *ovpv1.S
 		timeout = inventoryWriteTimeout
 	}
 	on := s.on
-	var at int64
-	err = waitBounded(ctx, timeout, func(ctx context.Context) error {
-		if err := s.st.SaveInventory(ctx, deviceID, kind, doc); err != nil {
-			return err
+	st, clk := s.st, s.clk
+	// The closure only uses its own variables and returns its result: after
+	// a timeout it may still be running.
+	at, err := waitBounded(ctx, timeout, func(ctx context.Context) (int64, error) {
+		if err := st.SaveInventory(ctx, deviceID, kind, doc); err != nil {
+			return 0, err
 		}
-		if on != nil {
-			// The stored time, so the callback and GET .../snapshots agree.
-			if _, at, err = s.st.GetSnapshot(ctx, deviceID, kind); err != nil {
-				at = s.clk.Now().UnixMilli()
-			}
+		if on == nil {
+			return 0, nil
 		}
-		return nil
+		// The stored time, so the callback and GET .../snapshots agree.
+		_, at, err := st.GetSnapshot(ctx, deviceID, kind)
+		if err != nil {
+			at = clk.Now().UnixMilli()
+		}
+		return at, nil
 	})
 	switch {
 	case err == nil:
 	case errors.Is(err, context.DeadlineExceeded):
+		// A write that was already committing when the wait ended is still
+		// applied: the snapshot is then stored but never announced. The
+		// agent's next snapshot (on change, at least every 10 minutes)
+		// announces it.
 		s.logger().Warn("ingest: snapshot write timed out, frame dropped", "device", deviceID, "kind", kind)
 		return false
 	case errors.Is(err, context.Canceled), errors.Is(err, store.ErrNotFound):
