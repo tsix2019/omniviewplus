@@ -1,5 +1,5 @@
 import { flushPromises, mount } from '@vue/test-utils'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, h, nextTick, ref } from 'vue'
 import { confirmAction, confirmState, settleConfirm } from '@/composables/useConfirm'
 import { mountOptions } from '@/test/mount'
@@ -276,6 +276,62 @@ describe('OneTimeSecretDialog dismissal', () => {
     expect(document.querySelector('.dialog__head button')).toBeNull()
     await w.find('.dialog__foot button').trigger('click')
     expect(w.emitted('update:open')).toEqual([[false]])
+    w.unmount()
+  })
+})
+
+describe('Dialog modal behaviour', () => {
+  it('counts open dialogs for the inert shell, stacked and on unmount', async () => {
+    const { openDialogCount } = await import('./modal')
+    const a = ref(true)
+    const b = ref(true)
+    const w = mount(
+      defineComponent({
+        setup: () => () =>
+          h('div', [
+            h(Dialog, { open: a.value, title: 'A' }, { default: () => h('input') }),
+            h(Dialog, { open: b.value, title: 'B' }, { default: () => h('input') }),
+          ]),
+      }),
+      { ...mountOptions(), attachTo: document.body },
+    )
+    await settle()
+    expect(openDialogCount.value).toBe(2)
+    a.value = false
+    await settle()
+    expect(openDialogCount.value).toBe(1)
+    w.unmount()
+    expect(openDialogCount.value).toBe(0)
+  })
+
+  it('ignores a key another handler already used', async () => {
+    const closed = vi.fn()
+    const w = mount(Dialog, { ...mountOptions(), props: { open: true, title: 'A', 'onUpdate:open': closed }, attachTo: document.body })
+    await settle()
+    const ev = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    ev.preventDefault()
+    document.dispatchEvent(ev)
+    expect(closed).not.toHaveBeenCalled()
+    key('Escape')
+    expect(closed).toHaveBeenCalledWith(false)
+    w.unmount()
+  })
+
+  it('does not pull focus back from a toast', async () => {
+    const w = mount(Dialog, { ...mountOptions(), props: { open: true, title: 'A' }, slots: { default: () => h('input', { id: 'in' }) }, attachTo: document.body })
+    await settle()
+    document.body.insertAdjacentHTML('beforeend', '<div class="toasts"><button id="toast-x">x</button></div>')
+    const btn = document.getElementById('toast-x') as HTMLElement
+    btn.focus()
+    expect(document.activeElement).toBe(btn)
+    w.unmount()
+  })
+
+  it('focuses Cancel first in the confirm dialog', async () => {
+    const w = mount(ConfirmHost, { ...mountOptions(), attachTo: document.body })
+    void confirmAction({ title: 'Delete', message: 'Sure?' })
+    await settle()
+    expect(document.activeElement?.textContent).toBe('Cancel')
     w.unmount()
   })
 })

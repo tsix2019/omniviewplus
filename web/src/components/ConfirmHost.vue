@@ -15,7 +15,7 @@ onBeforeUnmount(() => settleConfirm(false))
   <Dialog :open="open" :title="confirmState.current?.title ?? ''" size="sm" @update:open="(v) => !v && settleConfirm(false)">
     <p>{{ confirmState.current?.message }}</p>
     <template #footer>
-      <button type="button" class="btn" @click="settleConfirm(false)">{{ t('common.cancel') }}</button>
+      <button type="button" class="btn" data-autofocus @click="settleConfirm(false)">{{ t('common.cancel') }}</button>
       <button
         type="button"
         class="btn"

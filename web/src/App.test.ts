@@ -2,6 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { ApiError, apiFetch } from '@/api/client'
+import { confirmAction, settleConfirm } from '@/composables/useConfirm'
 import { dismissToast, toasts } from '@/components/toast'
 import { useAuthStore } from '@/stores/auth'
 import { mountOptions } from '@/test/mount'
@@ -40,6 +41,33 @@ beforeEach(() => {
 })
 
 describe('App shell', () => {
+  it('makes the shell inert while a dialog or confirm is open, and leaves toasts outside it', async () => {
+    const { w } = await render()
+    const root = w.get('.app-root').element
+    expect(root.hasAttribute('inert')).toBe(false)
+    void confirmAction({ title: 'T', message: 'M' })
+    await flushPromises()
+    expect(root.hasAttribute('inert')).toBe(true)
+    expect(root.contains(document.querySelector('.toasts'))).toBe(false)
+    expect(root.contains(document.querySelector('[role="dialog"]'))).toBe(false)
+    expect(document.activeElement?.textContent).toBe('Cancel')
+    settleConfirm(false)
+    await flushPromises()
+    expect(root.hasAttribute('inert')).toBe(false)
+    w.unmount()
+  })
+
+  it('clears inert when the app unmounts with a dialog open', async () => {
+    const { w } = await render()
+    const root = w.get('.app-root').element
+    void confirmAction({ title: 'T', message: 'M' })
+    await flushPromises()
+    expect(root.hasAttribute('inert')).toBe(true)
+    w.unmount()
+    const { openDialogCount } = await import('@/components/modal')
+    expect(openDialogCount.value).toBe(0)
+  })
+
   it('reports a failed load of the firing alerts once, and keeps the about load quiet', async () => {
     const { w } = await render()
     expect(toasts.map((t) => `${t.kind}: ${t.message}`)).toEqual(['error: The hub cannot be reached. Check your connection.'])

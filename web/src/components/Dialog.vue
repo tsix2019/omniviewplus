@@ -1,4 +1,6 @@
 <script lang="ts">
+import { openDialogCount } from './modal'
+
 // Module-level state shared by every open Dialog: the stack decides which one
 // handles keys, the counter keeps body scrolling locked until the last closes.
 interface Entry {
@@ -18,6 +20,8 @@ function focusables(root: HTMLElement | null): HTMLElement[] {
 }
 
 function onDocKeydown(e: KeyboardEvent): void {
+  // A handler deeper in the page (an open menu, a field) already used the key.
+  if (e.defaultPrevented) return
   const top = stack[stack.length - 1]
   if (!top) return
   if (e.key === 'Escape') {
@@ -53,6 +57,8 @@ function onDocKeydown(e: KeyboardEvent): void {
 function onDocFocusin(e: FocusEvent): void {
   const panel = stack[stack.length - 1]?.panel()
   if (!panel || !(e.target instanceof Node) || panel.contains(e.target)) return
+  // Toasts sit outside the inert shell and must stay reachable.
+  if (e.target instanceof Element && e.target.closest('.toasts')) return
   const target = focusables(panel)[0] ?? panel
   target.focus()
 }
@@ -63,6 +69,7 @@ function pushDialog(entry: Entry): void {
     document.addEventListener('focusin', onDocFocusin)
   }
   stack.push(entry)
+  openDialogCount.value = stack.length
   if (scrollLocks++ === 0) {
     savedOverflow = document.body.style.overflow
     document.body.style.overflow = 'hidden'
@@ -73,6 +80,7 @@ function popDialog(entry: Entry): void {
   const i = stack.indexOf(entry)
   if (i < 0) return
   stack.splice(i, 1)
+  openDialogCount.value = stack.length
   if (stack.length === 0) {
     document.removeEventListener('keydown', onDocKeydown)
     document.removeEventListener('focusin', onDocFocusin)
@@ -119,7 +127,8 @@ watch(
       register()
       previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
       await nextTick()
-      const target = focusables(body.value)[0] ?? focusables(panel.value)[0] ?? panel.value
+      const target =
+        panel.value?.querySelector<HTMLElement>('[data-autofocus]') ?? focusables(body.value)[0] ?? focusables(panel.value)[0] ?? panel.value
       target?.focus()
     } else {
       unregister()

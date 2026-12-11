@@ -7,6 +7,7 @@ import LiveBanner from '@/components/layout/LiveBanner.vue'
 import SideNav from '@/components/layout/SideNav.vue'
 import TabBar from '@/components/layout/TabBar.vue'
 import TopBar from '@/components/layout/TopBar.vue'
+import { openDialogCount } from '@/components/modal'
 import ToastHost from '@/components/ToastHost.vue'
 import { notifyError } from '@/composables/useErrorText'
 import { browserLanguages, pickLocale, setLocale } from '@/i18n'
@@ -56,22 +57,30 @@ watch(
 </script>
 
 <template>
-  <a class="skip" href="#main" @click.prevent="skipToMain">{{ t('a11y.skip') }}</a>
-  <RouterView v-if="bare" />
-  <div v-else class="shell">
-    <TopBar class="shell__top" />
-    <SideNav class="shell__side" />
-    <main id="main" class="shell__main" tabindex="-1">
-      <LiveBanner />
-      <RouterView />
-    </main>
-    <TabBar />
+  <!-- Inert while a modal dialog is open: the dialogs teleport to body, and the
+       toast and confirm hosts below stay outside this region. -->
+  <div class="app-root" :inert="openDialogCount > 0 ? true : undefined">
+    <a class="skip" href="#main" @click.prevent="skipToMain">{{ t('a11y.skip') }}</a>
+    <RouterView v-if="bare" />
+    <div v-else class="shell">
+      <TopBar class="shell__top" />
+      <SideNav class="shell__side" />
+      <main id="main" class="shell__main" tabindex="-1">
+        <LiveBanner />
+        <RouterView />
+      </main>
+      <TabBar />
+    </div>
   </div>
   <ToastHost />
   <ConfirmHost />
 </template>
 
 <style scoped>
+.app-root {
+  display: contents;
+}
+
 .skip {
   position: absolute;
   z-index: 100;
