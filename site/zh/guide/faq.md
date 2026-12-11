@@ -61,6 +61,8 @@ docker exec -it ovp-hub /opt/ovp-hub/ovp-hub user reset-password <name>
 
 `agent` 和 `system` 是保留名称。初始化向导和**设置 → 用户**都会拒绝它们。已经存在的用户不受影响。
 
+## 数据保留多久？
+
 默认原始样本保留 24 小时，1 分钟均值保留 7 天，1 小时均值保留 1 年；已恢复的告警保留 90 天，审计日志保留 180 天。全部可以配置，见[服务端配置](/zh/reference/hub-config)。
 
 ## 怎样备份和恢复？
