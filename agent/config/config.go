@@ -50,6 +50,13 @@ type Config struct {
 	EnableDocker bool `yaml:"enable_docker,omitempty"`
 	EnableSmart  bool `yaml:"enable_smart,omitempty"`
 
+	// ProbeWrite lets multistep probes send POST, PUT and DELETE requests
+	// and request bodies to the targets probe_allow permits. Off by
+	// default: the hub then gets GET and HEAD only, so it cannot make the
+	// agent write to services next to it. Left out of the file while off,
+	// so the file still loads in an older agent.
+	ProbeWrite bool `yaml:"probe_write,omitempty"`
+
 	// Path is the config file path in effect. It is never written to the file.
 	Path string `yaml:"-"`
 }
@@ -89,6 +96,7 @@ func (c *Config) boolOptions() []boolOption {
 	return []boolOption{
 		{"OVP_UPDATE_CHECK", "update-check", "allow hub-pushed upgrades and local update checks", true, &c.UpdateCheck},
 		{"OVP_CONTAINER_LOGS", "container-logs", "allow the hub to stream container logs on request", true, &c.ContainerLogs},
+		{"OVP_PROBE_WRITE", "probe-write", "let multistep probes send POST, PUT and DELETE requests and request bodies", false, &c.ProbeWrite},
 	}
 }
 

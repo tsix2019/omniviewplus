@@ -114,6 +114,16 @@ func TestLoadDeepSettings(t *testing.T) {
 			func(c *Config) bool { return c.ContainerLogs }},
 		{"privileges from file", "enable_docker: true\nenable_smart: true\n", nil, nil,
 			func(c *Config) bool { return c.EnableDocker && c.EnableSmart }},
+		{"probe writes off by default", "", nil, nil,
+			func(c *Config) bool { return !c.ProbeWrite }},
+		{"probe writes from file", "probe_write: true\n", nil, nil,
+			func(c *Config) bool { return c.ProbeWrite }},
+		{"probe writes from env", "", nil, map[string]string{"OVP_PROBE_WRITE": "true"},
+			func(c *Config) bool { return c.ProbeWrite }},
+		{"probe writes flag", "", []string{"--probe-write"}, nil,
+			func(c *Config) bool { return c.ProbeWrite }},
+		{"probe writes flag beats env", "", []string{"--probe-write=false"}, map[string]string{"OVP_PROBE_WRITE": "true"},
+			func(c *Config) bool { return !c.ProbeWrite }},
 	}
 	for _, tc := range cases {
 		c, err := Load(append([]string{"--config", writeFile(t, tc.file)}, tc.args...), env(tc.env))
@@ -133,7 +143,7 @@ func TestLoadAllEnvKeys(t *testing.T) {
 		"OVP_NAME": "n", "OVP_STATE_DIR": "sd", "OVP_COLLECTORS": "host", "OVP_PROBE_ALLOW": "any",
 		"OVP_CA_FILE": "ca", "OVP_PUBLIC_IP_URL": "https://ip", "OVP_GITHUB_MIRROR": "https://m",
 		"OVP_LOG_LEVEL": "debug", "OVP_DOCKER_HOST": "unix:///d.sock", "OVP_SMARTCTL": "/sbin/smartctl",
-		"OVP_CONTAINER_LOGS": "false",
+		"OVP_CONTAINER_LOGS": "false", "OVP_PROBE_WRITE": "true",
 	}
 	c, err := Load([]string{"--config", writeFile(t, "")}, env(e))
 	if err != nil {
@@ -143,7 +153,7 @@ func TestLoadAllEnvKeys(t *testing.T) {
 		Hub: "https://h", Token: "t", TokenFile: "tf", EnrollToken: "e", Name: "n", StateDir: "sd",
 		Collectors: "host", ProbeAllow: "any", CAFile: "ca", PublicIPURL: "https://ip",
 		UpdateCheck: true, GitHubMirror: "https://m", LogLevel: "debug", Path: c.Path,
-		DockerHost: "unix:///d.sock", Smartctl: "/sbin/smartctl", ContainerLogs: false,
+		DockerHost: "unix:///d.sock", Smartctl: "/sbin/smartctl", ContainerLogs: false, ProbeWrite: true,
 	}
 	if *c != want {
 		t.Errorf("got %+v\nwant %+v", *c, want)
@@ -160,6 +170,7 @@ func TestLoadErrors(t *testing.T) {
 		"unknown file key":      {args: []string{"--config", writeFile(t, "hubb: x\n")}},
 		"bad bool env":          {args: []string{"--config", writeFile(t, "")}, env: map[string]string{"OVP_UPDATE_CHECK": "maybe"}},
 		"bad container logs":    {args: []string{"--config", writeFile(t, "")}, env: map[string]string{"OVP_CONTAINER_LOGS": "maybe"}},
+		"bad probe write":       {args: []string{"--config", writeFile(t, "")}, env: map[string]string{"OVP_PROBE_WRITE": "maybe"}},
 		"bad enable_docker":     {args: []string{"--config", writeFile(t, "enable_docker: maybe\n")}},
 		"no enable-docker flag": {args: []string{"--config", writeFile(t, ""), "--enable-docker"}},
 		"stray argument":        {args: []string{"--config", writeFile(t, ""), "extra"}},
@@ -218,7 +229,7 @@ func TestStaticToken(t *testing.T) {
 func TestSaveRoundTrip(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sub", "config.yaml")
 	in := Config{Hub: "https://h", Token: "ovp_dev_x", StateDir: "/s", Collectors: "all", ProbeAllow: "local", LogLevel: "warn",
-		DockerHost: "unix:///d.sock", EnableDocker: true, EnableSmart: true}
+		DockerHost: "unix:///d.sock", EnableDocker: true, EnableSmart: true, ProbeWrite: true}
 	if err := in.Save(path); err != nil {
 		t.Fatal(err)
 	}
@@ -352,7 +363,7 @@ func TestSaveOmitsDefaultV02Settings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"docker_host", "container_logs", "smartctl", "enable_docker", "enable_smart"} {
+	for _, key := range []string{"docker_host", "container_logs", "smartctl", "enable_docker", "enable_smart", "probe_write"} {
 		if strings.Contains(string(data), key) {
 			t.Errorf("saved file names %s at its default:\n%s", key, data)
 		}

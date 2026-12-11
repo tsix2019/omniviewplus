@@ -1,0 +1,235 @@
+package probe
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
+
+	"github.com/tsix2019/omniviewplus/proto/meta"
+	ovpv1 "github.com/tsix2019/omniviewplus/proto/ovp/v1"
+)
+
+// maxSteps is the largest number of steps of a multistep probe. The body and
+// redirect limits (maxBodyBytes, maxRedirects) are the phase-1 constants in run.go.
+const maxSteps = 8
+
+var (
+	stepMethods = map[string]bool{"GET": true, "POST": true, "PUT": true, "DELETE": true, "HEAD": true}
+	readMethods = map[string]bool{"GET": true, "HEAD": true}
+	stepVar     = regexp.MustCompile(`\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}`)
+)
+
+func init() {
+	executors["http_json"] = (*Runner).runHTTPJSON
+	executors["multistep"] = (*Runner).runMultistep
+}
+
+// substitute replaces every {{name}} in s with vars[name].
+func substitute(s string, vars map[string]string) (string, error) {
+	missing := ""
+	out := stepVar.ReplaceAllStringFunc(s, func(m string) string {
+		name := stepVar.FindStringSubmatch(m)[1]
+		v, ok := vars[name]
+		if !ok {
+			if missing == "" {
+				missing = name
+			}
+			return m
+		}
+		return v
+	})
+	if missing != "" {
+		return "", fmt.Errorf("undefined variable {{%s}}", missing)
+	}
+	return out, nil
+}
+
+// httpClient returns a client whose every connection, including the ones made
+// for redirects, goes to an IP that passed the allowlist. Environment proxies
+// are not used because they would hide the real destination.
+func (r *Runner) httpClient(kind string) *http.Client {
+	dialer := &net.Dialer{}
+	tr := &http.Transport{
+		Proxy:             nil,
+		DisableKeepAlives: true,
+		TLSClientConfig:   &tls.Config{RootCAs: r.RootCAs, MinVersion: tls.VersionTLS12},
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			host, port, err := net.SplitHostPort(addr)
+			if err != nil {
+				return nil, err
+			}
+			ip, err := r.pin(ctx, kind, host)
+			if err != nil {
+				return nil, err
+			}
+			return dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+		},
+	}
+	return &http.Client{
+		Transport: tr,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) > maxRedirects {
+				return fmt.Errorf("stopped after %d redirects", maxRedirects)
+			}
+			return nil
+		},
+	}
+}
+
+func stepMethod(st *ovpv1.HttpStep) string {
+	if m := strings.ToUpper(st.GetMethod()); m != "" {
+		return m
+	}
+	return http.MethodGet
+}
+
+// checkStep applies the local write policy (D7) to one step before anything
+// is sent: without AllowWrite only GET and HEAD without a body may go out.
+func (r *Runner) checkStep(st *ovpv1.HttpStep) error {
+	method := stepMethod(st)
+	if !stepMethods[method] {
+		return fmt.Errorf("unsupported method %s", method)
+	}
+	if r.AllowWrite {
+		return nil
+	}
+	if !readMethods[method] {
+		return fmt.Errorf("blocked by agent: method %s not allowed (probe_write is off)", method)
+	}
+	if st.GetBody() != "" {
+		return errors.New("blocked by agent: request body not allowed (probe_write is off)")
+	}
+	return nil
+}
+
+// requestError strips what a failed request reports about the URL: the
+// URL can hold extracted values and a redirect target, both of which come
+// from a response.
+func requestError(err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		return ue.Err
+	}
+	return err
+}
+
+// doStep runs one HTTP step and stores extracted variables in vars. Its
+// errors report the status, the size and the expectation that failed, never
+// response content (D7): probe details travel to the hub and are shown to
+// every viewer.
+func (r *Runner) doStep(ctx context.Context, c *http.Client, st *ovpv1.HttpStep, vars map[string]string) error {
+	if err := r.checkStep(st); err != nil {
+		return err
+	}
+	method := stepMethod(st)
+	target, err := substitute(st.GetUrl(), vars)
+	if err != nil {
+		return err
+	}
+	u, err := url.Parse(target)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+		return errors.New("invalid url")
+	}
+	body, err := substitute(st.GetBody(), vars)
+	if err != nil {
+		return err
+	}
+	var rd io.Reader
+	if body != "" {
+		rd = strings.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, target, rd)
+	if err != nil {
+		return errors.New("invalid url")
+	}
+	req.Header.Set("User-Agent", meta.Name)
+	for k, v := range st.GetHeaders() {
+		sv, err := substitute(v, vars)
+		if err != nil {
+			return err
+		}
+		req.Header.Set(k, sv)
+	}
+
+	resp, err := c.Do(req)
+	if err != nil {
+		return requestError(err)
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
+	if err != nil {
+		return fmt.Errorf("read body: %w", requestError(err))
+	}
+
+	if want := int(st.GetExpectStatus()); want != 0 {
+		if resp.StatusCode != want {
+			return fmt.Errorf("status %d, want %d (%d bytes)", resp.StatusCode, want, len(data))
+		}
+	} else if resp.StatusCode < 200 || resp.StatusCode > 399 {
+		return fmt.Errorf("status %d (%d bytes)", resp.StatusCode, len(data))
+	}
+	mismatch := func(what string) error {
+		return fmt.Errorf("%s (status %d, %d bytes)", what, resp.StatusCode, len(data))
+	}
+	if kw := st.GetExpect(); kw != "" && !bytes.Contains(data, []byte(kw)) {
+		return mismatch("keyword not found")
+	}
+	if p := st.GetJsonPath(); p != "" {
+		if err := EvalJSON(data, p, st.GetJsonExpect()); err != nil {
+			return mismatch(err.Error()) // EvalJSON never quotes the body
+		}
+	}
+	for name, p := range st.GetExtract() {
+		v, err := ExtractJSON(data, p)
+		if err != nil {
+			return fmt.Errorf("extract %s: %w", name, err)
+		}
+		vars[name] = v
+	}
+	return nil
+}
+
+// runHTTPJSON runs an http probe that carries a JSON condition as one GET step.
+func (r *Runner) runHTTPJSON(ctx context.Context, spec *ovpv1.ProbeSpec) Result {
+	step := &ovpv1.HttpStep{
+		Method:       http.MethodGet,
+		Url:          spec.GetTarget(),
+		ExpectStatus: spec.GetExpectStatus(),
+		Expect:       spec.GetExpect(),
+		JsonPath:     spec.GetJsonPath(),
+		JsonExpect:   spec.GetJsonExpect(),
+	}
+	if err := r.doStep(ctx, r.httpClient("http"), step, map[string]string{}); err != nil {
+		return r.fail("http", err)
+	}
+	return Result{OK: true}
+}
+
+func (r *Runner) runMultistep(ctx context.Context, spec *ovpv1.ProbeSpec) Result {
+	steps := spec.GetSteps()
+	if len(steps) < 1 || len(steps) > maxSteps {
+		return Result{Detail: fmt.Sprintf("multistep: needs 1-%d steps, got %d", maxSteps, len(steps))}
+	}
+	// Check every step first: a probe with a refused step sends nothing.
+	for i, st := range steps {
+		if err := r.checkStep(st); err != nil {
+			return Result{Detail: fmt.Sprintf("step %d: %s", i+1, err)}
+		}
+	}
+	client := r.httpClient("multistep")
+	vars := map[string]string{}
+	for i, st := range steps {
+		if err := r.doStep(ctx, client, st, vars); err != nil {
+			return r.fail(fmt.Sprintf("step %d", i+1), err)
+		}
+	}
+	return Result{OK: true}
+}

@@ -124,8 +124,12 @@ func serve(ctx context.Context, cfg *config.Config, clk clock.Clock, exit func(i
 	// calls it, through Options.Collect.
 	runner := collector.NewRunner(enabled, clk, log)
 	// HTTPS probes trust the hub's private CA (OVP_CA_FILE) too; roots is
-	// nil without one, which means the system roots.
-	sched := probe.NewScheduler(&iprobe.Runner{Allow: allow, Clock: clk, RootCAs: roots}, clk, log)
+	// nil without one, which means the system roots. Multistep probes send
+	// write requests only with the local probe_write opt-in.
+	if cfg.ProbeWrite {
+		log.Warn("probe_write is on: multistep probes may send POST, PUT and DELETE requests with bodies to allowed targets")
+	}
+	sched := probe.NewScheduler(&iprobe.Runner{Allow: allow, Clock: clk, RootCAs: roots, AllowWrite: cfg.ProbeWrite}, clk, log)
 	// The extension sends snapshots and log chunks through client.Send, which
 	// never blocks and reports false while offline or after Run returned.
 	// client is set before anything can call the send function: the

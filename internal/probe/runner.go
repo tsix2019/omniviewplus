@@ -39,6 +39,13 @@ type Runner struct {
 	Containers    ContainerInspector // nil: container probes are not available
 	RootCAs       *x509.CertPool     // nil means the system roots
 	BlockedDetail string             // "" means "blocked by agent allowlist"
+
+	// AllowWrite lets multistep steps use POST, PUT and DELETE and send a
+	// request body. Without it only GET and HEAD without a body are sent
+	// and other steps fail before anything goes out. An agent sets it only
+	// when its owner opted in locally (probe_write), so that a hub cannot
+	// make agents write to services in their allowlist.
+	AllowWrite bool
 }
 
 // execFunc runs one probe kind. Executors register themselves in init().
