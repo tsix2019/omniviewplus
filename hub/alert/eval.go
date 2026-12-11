@@ -151,19 +151,23 @@ func (e *Engine) evalMetric(ctx context.Context, nowMS int64, dev *store.Device,
 }
 
 // evalOffline fires when the device has not reported for more than the rule's
-// threshold in seconds. Devices that never connected are ignored.
+// threshold in seconds, but never for a gap of three report intervals or
+// less: last_seen only moves on reports, so a threshold below that would
+// flap every device at a long (but allowed) report_interval. Devices that
+// never connected are ignored.
 func (e *Engine) evalOffline(ctx context.Context, nowMS int64, dev *store.Device, r *store.AlertRule, sil, inGrace bool, live map[string]bool) {
 	key := fmt.Sprintf("offline:dev:%d", dev.ID)
 	live[key] = true
 	if inGrace || dev.LastSeen == 0 {
 		return
 	}
+	threshold := max(r.Threshold, (3 * e.reportInterval).Seconds())
 	gapMS := nowMS - dev.LastSeen
-	offline := float64(gapMS) > r.Threshold*1000
+	offline := float64(gapMS) > threshold*1000
 	e.step(ctx, nowMS, input{
 		key: key, dev: dev, rule: r, kind: "offline", severity: r.Severity,
 		title:  r.Name + ": " + dev.Name,
-		detail: fmt.Sprintf("No report for %ds (threshold %ss)", gapMS/1000, fmtNum(r.Threshold)),
+		detail: fmt.Sprintf("No report for %ds (threshold %ss)", gapMS/1000, fmtNum(threshold)),
 		breach: offline, recovered: !offline, silenced: sil,
 	})
 }

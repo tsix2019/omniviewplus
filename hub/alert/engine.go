@@ -78,7 +78,8 @@ func NewEngine(st *store.Store, ing *ingest.Hub, n *notify.Dispatcher, bus *stre
 }
 
 // SetReportInterval sets the agent report interval used to detect missing data
-// (a series older than three intervals is ignored). Call it before Run.
+// (a series older than three intervals is ignored) and the floor of the
+// offline threshold (three intervals). Call it before Run.
 func (e *Engine) SetReportInterval(d time.Duration) {
 	if d > 0 {
 		e.reportInterval = d
