@@ -55,10 +55,10 @@ func TestSaveRestrictsACL(t *testing.T) {
 		t.Error("state directory DACL is not protected")
 	}
 	allowed := map[string]bool{
-		"S-1-5-18":     true, // SYSTEM
-		"S-1-5-32-544": true, // BUILTIN\Administrators
-		"S-1-5-19":     true, // LocalService
-		"S-1-3-4":      true, // OWNER RIGHTS
+		"S-1-5-18":                     true, // SYSTEM
+		"S-1-5-32-544":                 true, // BUILTIN\Administrators
+		ServiceSID(WindowsServiceName): true, // NT SERVICE\OmniViewPlusAgent
+		"S-1-3-4":                      true, // OWNER RIGHTS
 	}
 	forbidden := map[string]string{"S-1-1-0": "Everyone", "S-1-5-11": "Authenticated Users", "S-1-5-32-545": "Users"}
 	check := func(what string, sids []string) {

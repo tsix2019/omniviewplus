@@ -17,6 +17,7 @@ import (
 	"golang.org/x/sys/windows/svc/mgr"
 
 	"github.com/tsix2019/omniviewplus/agent/config"
+	"github.com/tsix2019/omniviewplus/agent/state"
 )
 
 type execResult struct {
@@ -130,6 +131,51 @@ func TestRunAsServiceIsNotHandledInteractively(t *testing.T) {
 
 // ---------- installation helpers ----------
 
+// The service runs as its own virtual account, not the shared LocalService,
+// and every ACL names that account's SID.
+func TestServiceAccount(t *testing.T) {
+	if serviceAccount != `NT SERVICE\OmniViewPlusAgent` || serviceName != "OmniViewPlusAgent" {
+		t.Errorf("service %q runs as %q", serviceName, serviceAccount)
+	}
+	if serviceSID != state.ServiceSID(serviceName) {
+		t.Errorf("serviceSID = %s", serviceSID)
+	}
+	// What install sets on a new service and on an existing one, whatever
+	// account and password the existing one had.
+	c := withServiceAccount(mgr.Config{ServiceStartName: `NT AUTHORITY\LocalService`, Password: "secret", DisplayName: "keep"})
+	if c.ServiceStartName != serviceAccount || c.Password != "" || c.SidType != windows.SERVICE_SID_TYPE_UNRESTRICTED || c.DisplayName != "keep" {
+		t.Errorf("service config = %+v", c)
+	}
+	sd, err := windows.SecurityDescriptorFromString(configSDDL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := sd.String(); !strings.Contains(s, "(A;;FR;;;"+serviceSID+")") || strings.Contains(s, ";LS)") {
+		t.Errorf("configSDDL = %s", s)
+	}
+}
+
+// The program directory: the service account gets Modify, inherited by the
+// files, so that the self-upgrade can rename and replace the binary; the
+// LocalService grant of earlier versions is removed. Well-known SIDs keep
+// icacls independent of the display language.
+func TestProgramDirACL(t *testing.T) {
+	dir := `C:\Program Files\OmniViewPlus\agent`
+	got := programDirACL(dir)
+	want := [][]string{
+		{dir, "/grant:r", "*" + serviceSID + ":(OI)(CI)M"},
+		{dir, "/remove:g", "*S-1-5-19"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("icacls calls = %q, want %q", got, want)
+	}
+	for i := range want {
+		if strings.Join(got[i], "|") != strings.Join(want[i], "|") {
+			t.Errorf("icacls call %d = %q, want %q", i, got[i], want[i])
+		}
+	}
+}
+
 // The service account may modify the program directory, so an administrator
 // running the binary from there is refused unless --force is given, like
 // root on Unix. Without elevation install and uninstall stop, and update is
@@ -226,7 +272,7 @@ func TestTrustedOwner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, s := range []string{"S-1-5-18", "S-1-5-32-544", "S-1-5-19", "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"} {
+	for _, s := range []string{"S-1-5-18", "S-1-5-32-544", serviceSID, "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"} {
 		if !trustedOwner(mustSID(t, s)) {
 			t.Errorf("%s is not trusted", s)
 		}
@@ -234,7 +280,7 @@ func TestTrustedOwner(t *testing.T) {
 	if !trustedOwner(user.User.Sid) {
 		t.Error("the user running install is not trusted")
 	}
-	for _, s := range []string{"S-1-5-32-545", "S-1-1-0", "S-1-5-11", "S-1-5-21-1-2-3-1001"} {
+	for _, s := range []string{"S-1-5-32-545", "S-1-1-0", "S-1-5-11", "S-1-5-21-1-2-3-1001", "S-1-5-19"} {
 		if trustedOwner(mustSID(t, s)) {
 			t.Errorf("%s is trusted", s)
 		}
@@ -348,7 +394,7 @@ func TestSecureStateDir(t *testing.T) {
 			t.Errorf("%s: DACL is not protected", dir)
 		}
 		want := map[string]uint32{"S-1-5-18": fileAllAccess, "S-1-5-32-544": fileAllAccess,
-			"S-1-5-19": fileAllAccess, "S-1-3-4": fileAllAccess}
+			serviceSID: fileAllAccess, "S-1-3-4": fileAllAccess}
 		if !sameACEs(aces, want) {
 			t.Errorf("%s: ACEs = %v, want %v", dir, aces, want)
 		}
@@ -399,7 +445,7 @@ func TestWriteConfig(t *testing.T) {
 			t.Errorf("%s: config DACL is not protected", dir)
 		}
 		want := map[string]uint32{"S-1-5-18": fileAllAccess, "S-1-5-32-544": fileAllAccess,
-			"S-1-5-19": windows.FILE_GENERIC_READ, "S-1-3-4": fileAllAccess}
+			serviceSID: windows.FILE_GENERIC_READ, "S-1-3-4": fileAllAccess}
 		if !sameACEs(aces, want) {
 			t.Errorf("%s: config ACEs = %v, want %v", dir, aces, want)
 		}

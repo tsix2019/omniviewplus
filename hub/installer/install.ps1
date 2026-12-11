@@ -601,7 +601,8 @@ param(
                 Write-Log "installed $Bin; skipping service registration (-NoService)"
             } else {
                 # "ovp-agent install" copies the binary to its final location,
-                # grants LocalService access to it and registers the service.
+                # grants the service's virtual account (NT SERVICE\OmniViewPlusAgent)
+                # access to it and registers the service.
                 $installArgs = @('install', '--hub', $Hub)
                 if ($Name) { $installArgs += @('--name', $Name) }
                 if ($GithubMirror) { $installArgs += @('--github-mirror', $GithubMirror) }

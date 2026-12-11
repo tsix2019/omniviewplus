@@ -23,24 +23,58 @@ import (
 )
 
 const (
-	binaryName     = "ovp-agent.exe"
-	serviceAccount = `NT AUTHORITY\LocalService`
+	binaryName = "ovp-agent.exe"
+	// serviceAccount is the service's virtual account (spec 7.7). Unlike
+	// LocalService, which many Windows services share, only this service
+	// runs as it, so the ACLs below grant nothing to any other service.
+	// Windows manages its password and grants it the right to log on as a
+	// service when the service is configured.
+	serviceAccount = `NT SERVICE\` + serviceName
 	restartDelay   = 5 * time.Second
 	failureReset   = 24 * 60 * 60 // seconds without a failure before the failure count resets
 	stopTimeout    = 30 * time.Second
 	stopPoll       = 300 * time.Millisecond
 
-	// Well-known SID, used so that icacls works on every display language.
+	// sidLocalService is the account of earlier versions; a reinstall
+	// removes its grant on the program directory. Well-known SIDs keep
+	// icacls independent of the display language.
 	sidLocalService = "*S-1-5-19"
-
-	// configSDDL protects the configuration file, which holds tokens: full
-	// control for SYSTEM, Administrators and the owner (the administrator who
-	// ran install), read-only for the service account, nothing for anyone else.
-	configSDDL = "D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FR;;;LS)(A;;FA;;;OW)"
 
 	// trustedInstallerSID is NT SERVICE\TrustedInstaller, owner of system folders.
 	trustedInstallerSID = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"
 )
+
+var (
+	// serviceSID is the SID of serviceAccount, derived from the service name,
+	// so it can be used before the service exists.
+	serviceSID = state.ServiceSID(serviceName)
+
+	// configSDDL protects the configuration file, which holds tokens: full
+	// control for SYSTEM, Administrators and the owner (the administrator who
+	// ran install), read-only for the service account, nothing for anyone else.
+	configSDDL = "D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FR;;;" + serviceSID + ")(A;;FA;;;OW)"
+)
+
+// withServiceAccount returns c set to run as serviceAccount. A virtual
+// account takes no password, and the unrestricted service SID type puts the
+// service SID in the service's token.
+func withServiceAccount(c mgr.Config) mgr.Config {
+	c.ServiceStartName = serviceAccount
+	c.Password = ""
+	c.SidType = windows.SERVICE_SID_TYPE_UNRESTRICTED
+	return c
+}
+
+// programDirACL returns the icacls calls (arguments without the program)
+// that let the service account modify dir, which the self-upgrade needs to
+// rename and replace the binary there, and that take away the LocalService
+// grant an earlier version made.
+func programDirACL(dir string) [][]string {
+	return [][]string{
+		{dir, "/grant:r", "*" + serviceSID + ":(OI)(CI)M"},
+		{dir, "/remove:g", sidLocalService},
+	}
+}
 
 // Seams for tests: the service manager connection and the owner lookup.
 var (
@@ -153,10 +187,11 @@ func ownerOf(path string) (*windows.SID, error) {
 }
 
 // trustedOwner reports whether sid is SYSTEM, Administrators,
-// TrustedInstaller, LocalService or the user running this process.
+// TrustedInstaller, the agent's service account or the user running this
+// process. LocalService is not trusted: other services run as it too.
 func trustedOwner(sid *windows.SID) bool {
 	switch sid.String() {
-	case "S-1-5-18", "S-1-5-32-544", "S-1-5-19", trustedInstallerSID:
+	case "S-1-5-18", "S-1-5-32-544", serviceSID, trustedInstallerSID:
 		return true
 	}
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
@@ -338,8 +373,10 @@ func installWindowsService(cfg *config.Config, exe string) (string, error) {
 	if err := placeBinary(exe, bin); err != nil {
 		return "", fmt.Errorf("install the binary to %s: %w", bin, err)
 	}
-	if err := icacls(filepath.Dir(bin), "/grant:r", sidLocalService+":(OI)(CI)M"); err != nil {
-		return "", err
+	for _, args := range programDirACL(filepath.Dir(bin)) {
+		if err := icacls(args[0], args[1:]...); err != nil {
+			return "", err
+		}
 	}
 
 	// The service account must write the state directory and read the
@@ -357,25 +394,24 @@ func installWindowsService(cfg *config.Config, exe string) (string, error) {
 
 	if openErr == nil {
 		// Reinstall: point the service at the installed binary and the
-		// current configuration.
+		// current configuration, and move an earlier LocalService install
+		// to the virtual account.
 		c, err := s.Config()
 		if err != nil {
 			return "", err
 		}
 		c.BinaryPathName = windows.ComposeCommandLine(append([]string{bin}, args...))
 		c.StartType = mgr.StartAutomatic
-		c.ServiceStartName = serviceAccount
 		c.DisplayName, c.Description = display, description
-		if err := s.UpdateConfig(c); err != nil {
+		if err := s.UpdateConfig(withServiceAccount(c)); err != nil {
 			return "", fmt.Errorf("update the service: %w", err)
 		}
 	} else {
-		s, err = m.CreateService(serviceName, bin, mgr.Config{
-			StartType:        mgr.StartAutomatic,
-			ServiceStartName: serviceAccount,
-			DisplayName:      display,
-			Description:      description,
-		}, args...)
+		s, err = m.CreateService(serviceName, bin, withServiceAccount(mgr.Config{
+			StartType:   mgr.StartAutomatic,
+			DisplayName: display,
+			Description: description,
+		}), args...)
 		if err != nil {
 			return "", fmt.Errorf("create the service: %w", err)
 		}

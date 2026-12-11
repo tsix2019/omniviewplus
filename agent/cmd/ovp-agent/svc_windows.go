@@ -6,10 +6,13 @@ import (
 	"context"
 
 	"golang.org/x/sys/windows/svc"
+
+	"github.com/tsix2019/omniviewplus/agent/state"
 )
 
-// serviceName is the Windows service name of spec section 7.7.
-const serviceName = "OmniViewPlusAgent"
+// serviceName is the Windows service name of spec section 7.7. agent/state
+// holds it because the state directory's DACL names the service's account.
+const serviceName = state.WindowsServiceName
 
 // stopWaitHint tells the service manager how long a stop may take before it
 // should consider the service hung, in milliseconds.
