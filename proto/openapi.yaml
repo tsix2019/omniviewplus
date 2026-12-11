@@ -38,6 +38,10 @@ tags:
   - name: users
   - name: stream
   - name: traffic
+  - name: attention
+  - name: dashboards
+  - name: status-pages
+  - name: public-status
 
 paths:
   /healthz:
@@ -1532,6 +1536,312 @@ paths:
               schema: { $ref: "#/components/schemas/TrafficHistory" }
         default: { $ref: "#/components/responses/Error" }
 
+  /api/v1/attention:
+    get:
+      tags: [attention]
+      operationId: listAttention
+      x-min-role: viewer
+      summary: Items that need attention, most severe first. Cached for 60 seconds.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AttentionList'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /api/v1/dashboards:
+    get:
+      tags: [dashboards]
+      operationId: listDashboards
+      x-min-role: viewer
+      summary: Dashboards visible to the caller (own and shared; admins see all). Not paginated; next_cursor is always null.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DashboardList'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      tags: [dashboards]
+      operationId: createDashboard
+      x-min-role: viewer
+      summary: Create a dashboard owned by the caller.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DashboardInput'
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Dashboard'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /api/v1/dashboards/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [dashboards]
+      operationId: getDashboard
+      x-min-role: viewer
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Dashboard'
+        default:
+          $ref: '#/components/responses/Error'
+    put:
+      tags: [dashboards]
+      operationId: updateDashboard
+      x-min-role: viewer
+      summary: Replace name, shared flag and layout. Owner or admin only.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DashboardInput'
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Dashboard'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      tags: [dashboards]
+      operationId: deleteDashboard
+      x-min-role: viewer
+      summary: Owner or admin only.
+      responses:
+        "204":
+          description: Deleted
+        default:
+          $ref: '#/components/responses/Error'
+
+  /api/v1/status-pages:
+    get:
+      tags: [status-pages]
+      operationId: listStatusPages
+      x-min-role: operator
+      summary: All status pages. Not paginated (at most 50 pages exist); next_cursor is always null.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatusPageList'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      tags: [status-pages]
+      operationId: createStatusPage
+      x-min-role: operator
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StatusPageInput'
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatusPage'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /api/v1/status-pages/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    put:
+      tags: [status-pages]
+      operationId: updateStatusPage
+      x-min-role: operator
+      summary: Replace every editable field of the page.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StatusPageInput'
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatusPage'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      tags: [status-pages]
+      operationId: deleteStatusPage
+      x-min-role: operator
+      summary: Deletes the page and its incidents.
+      responses:
+        "204":
+          description: Deleted
+        default:
+          $ref: '#/components/responses/Error'
+
+  /api/v1/status-pages/{id}/incidents:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [status-pages]
+      operationId: listStatusIncidents
+      x-min-role: operator
+      summary: Incidents of a page, newest first.
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatusIncidentList'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      tags: [status-pages]
+      operationId: createStatusIncident
+      x-min-role: operator
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StatusIncidentInput'
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatusIncident'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /api/v1/status-incidents/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    put:
+      tags: [status-pages]
+      operationId: updateStatusIncident
+      x-min-role: operator
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StatusIncidentInput'
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatusIncident'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      tags: [status-pages]
+      operationId: deleteStatusIncident
+      x-min-role: operator
+      responses:
+        "204":
+          description: Deleted
+        default:
+          $ref: '#/components/responses/Error'
+
+  /api/v1/public/status/{slug}:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        schema: { type: string, pattern: '^[a-z0-9-]{1,40}$' }
+    get:
+      tags: [public-status]
+      operationId: getPublicStatus
+      summary: >-
+        Public view of a published status page. No authentication. 404 unless
+        the page is published. Limited to 60 requests per minute per client (the client address as seen by the hub, so a hub behind a proxy or CDN needs OVP_TRUSTED_PROXIES; IPv6 clients are counted per /64; answers 429 rate_limited with Retry-After);
+        responses are cached for 30 seconds.
+      security: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicStatus'
+        "429":
+          description: "`rate_limited`: more than 60 requests in one minute from this client (IPv6 clients are counted per /64)."
+          headers:
+            Retry-After:
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        default:
+          $ref: '#/components/responses/Error'
+
+  /api/v1/public/status/{slug}/badge/{file}:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        schema: { type: string, pattern: '^[a-z0-9-]{1,40}$' }
+      - name: file
+        in: path
+        required: true
+        description: >-
+          "<index>.svg", where index is the zero-based position in the items
+          array of the public view. Headings have no badge.
+        schema: { type: string, pattern: '^[0-9]{1,4}\.svg$' }
+    get:
+      tags: [public-status]
+      operationId: getPublicStatusBadge
+      summary: Status badge of one item. Same publication, rate limit (60 requests per minute per client, IPv6 per /64, 429 rate_limited) and cache rules as the JSON view.
+      security: []
+      responses:
+        "200":
+          description: SVG image
+          content:
+            image/svg+xml: {}
+        "429":
+          description: "`rate_limited`: more than 60 requests in one minute from this client (IPv6 clients are counted per /64)."
+          headers:
+            Retry-After:
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        default:
+          $ref: '#/components/responses/Error'
+
 components:
   securitySchemes:
     cookieAuth:
@@ -2934,3 +3244,294 @@ components:
           type: string
           nullable: true
           description: Null on the last page.
+
+    AttentionItem:
+      type: object
+      additionalProperties: false
+      required: [kind, severity, device_id, title, detail, value, link]
+      properties:
+        kind:
+          type: string
+          enum: [disk_forecast, cert_expiring, domain_expiring, smart_warning, pool_degraded,
+                 agent_offline, agent_outdated, traffic_high, pkg_updates, firing_alert]
+        severity:
+          type: string
+          enum: [critical, warning, info]
+        device_id:
+          type: integer
+          format: int64
+          nullable: true
+          description: Null for items without a device (hub-run probes).
+        title:
+          type: string
+          description: >-
+            The subject, not a sentence: "<device name>", "<device name>: <label>",
+            the probe name, or the alert title. Clients localise by kind.
+        detail:
+          type: string
+          description: Short English explanation. Clients may replace it using kind and value.
+        value:
+          type: number
+          nullable: true
+          description: >-
+            disk_forecast, cert_expiring, domain_expiring: days left. agent_offline:
+            minutes offline. pool_degraded: pool.health (1 degraded, 2 faulted).
+            traffic_high: quota percent. pkg_updates: package count. firing_alert:
+            the alert value. smart_warning, agent_outdated: null.
+        link:
+          type: string
+          description: Web panel route, e.g. /devices/12, /probes, /alerts.
+    AttentionList:
+      type: object
+      additionalProperties: false
+      required: [items, generated_at]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AttentionItem'
+        generated_at:
+          type: integer
+          format: int64
+          description: Unix milliseconds at which the list was computed.
+
+    DashboardChartOptions:
+      type: object
+      additionalProperties: false
+      required: [devices, metric, label, range, stat]
+      properties:
+        devices:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items: { type: integer, format: int64, minimum: 1 }
+        metric: { type: string, pattern: '^[a-z][a-z0-9_.]{0,63}$' }
+        label: { type: string, maxLength: 128 }
+        range: { type: string, enum: [1h, 6h, 24h, 7d, 30d, 1y] }
+        stat: { type: string, enum: [avg, max] }
+    DashboardStatOptions:
+      type: object
+      additionalProperties: false
+      required: [device, metric, label]
+      properties:
+        device: { type: integer, format: int64, minimum: 1 }
+        metric: { type: string, pattern: '^[a-z][a-z0-9_.]{0,63}$' }
+        label: { type: string, maxLength: 128 }
+    DashboardStatusListOptions:
+      type: object
+      additionalProperties: false
+      required: [group, show]
+      properties:
+        group: { type: string, maxLength: 64, description: Device group name; empty means all groups. }
+        show: { type: string, enum: [devices, probes] }
+    DashboardAlertListOptions:
+      type: object
+      additionalProperties: false
+      required: [state, limit]
+      properties:
+        state: { type: string, enum: [firing, resolved, all] }
+        limit: { type: integer, minimum: 1, maximum: 50 }
+    DashboardTextOptions:
+      type: object
+      additionalProperties: false
+      required: [text]
+      properties:
+        text: { type: string, maxLength: 4000, description: Plain text. }
+    DashboardWidget:
+      type: object
+      additionalProperties: false
+      required: [id, x, y, w, h, type, title, options]
+      properties:
+        id: { type: string, pattern: '^[A-Za-z0-9_-]{1,32}$', description: Unique within the layout. }
+        x: { type: integer, minimum: 0 }
+        y: { type: integer, minimum: 0, maximum: 1000 }
+        w: { type: integer, minimum: 1 }
+        h: { type: integer, minimum: 1, maximum: 50 }
+        type: { type: string, enum: [chart, stat, status_list, alert_list, text] }
+        title: { type: string, maxLength: 100 }
+        options:
+          description: Shape depends on type (chart, stat, status_list, alert_list, text in that order).
+          oneOf:
+            - $ref: '#/components/schemas/DashboardChartOptions'
+            - $ref: '#/components/schemas/DashboardStatOptions'
+            - $ref: '#/components/schemas/DashboardStatusListOptions'
+            - $ref: '#/components/schemas/DashboardAlertListOptions'
+            - $ref: '#/components/schemas/DashboardTextOptions'
+    DashboardLayout:
+      type: object
+      additionalProperties: false
+      required: [cols, widgets]
+      properties:
+        cols: { type: integer, minimum: 1, maximum: 24, description: 'Grid columns; every widget satisfies x + w <= cols.' }
+        widgets:
+          type: array
+          maxItems: 40
+          items:
+            $ref: '#/components/schemas/DashboardWidget'
+    DashboardInput:
+      type: object
+      additionalProperties: false
+      required: [name, shared, layout]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 80 }
+        shared: { type: boolean }
+        layout:
+          $ref: '#/components/schemas/DashboardLayout'
+    Dashboard:
+      type: object
+      additionalProperties: false
+      required: [id, name, owner_id, owner_name, shared, can_edit, layout, created_at, updated_at]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        owner_id: { type: integer, format: int64 }
+        owner_name: { type: string }
+        shared: { type: boolean, description: Visible to every user; only the owner and admins can change it. }
+        can_edit: { type: boolean, description: True when the caller is the owner or an admin. }
+        layout:
+          $ref: '#/components/schemas/DashboardLayout'
+        created_at: { type: integer, format: int64 }
+        updated_at: { type: integer, format: int64 }
+    DashboardList:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Dashboard'
+        next_cursor: { type: string, nullable: true, description: Always null; the list is not paginated. }
+
+    StatusPageItem:
+      type: object
+      additionalProperties: false
+      required: [type, id, name]
+      properties:
+        type: { type: string, enum: [device, probe, heading] }
+        id: { type: integer, format: int64, description: Device or probe id; 0 for a heading. }
+        name: { type: string, minLength: 1, maxLength: 80, description: 'Public display name, or the heading text.' }
+    StatusPageInput:
+      type: object
+      additionalProperties: false
+      required: [slug, title]
+      properties:
+        slug: { type: string, pattern: '^[a-z0-9-]{1,40}$' }
+        title: { type: string, minLength: 1, maxLength: 100 }
+        description: { type: string, maxLength: 2000, default: '' }
+        domain: { type: string, maxLength: 253, default: '', description: 'Custom domain: host name only, lower case; empty for none. Not an IP literal and not the host of the hub public URL.' }
+        published: { type: boolean, default: false }
+        items:
+          type: array
+          maxItems: 100
+          default: []
+          items:
+            $ref: '#/components/schemas/StatusPageItem'
+        theme: { type: string, enum: [auto, light, dark], default: auto }
+    StatusPage:
+      type: object
+      additionalProperties: false
+      required: [id, slug, title, description, domain, published, items, theme, created_at, updated_at]
+      properties:
+        id: { type: integer, format: int64 }
+        slug: { type: string }
+        title: { type: string }
+        description: { type: string }
+        domain: { type: string }
+        published: { type: boolean }
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatusPageItem'
+        theme: { type: string, enum: [auto, light, dark] }
+        created_at: { type: integer, format: int64 }
+        updated_at: { type: integer, format: int64 }
+    StatusPageList:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatusPage'
+        next_cursor: { type: string, nullable: true, description: Always null; the list is not paginated. }
+    StatusIncidentInput:
+      type: object
+      additionalProperties: false
+      required: [title, status]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 200 }
+        status: { type: string, enum: [investigating, identified, monitoring, resolved] }
+        body: { type: string, maxLength: 10000, default: '', description: Plain text. }
+    StatusIncident:
+      type: object
+      additionalProperties: false
+      required: [id, page_id, title, status, body, created_at, updated_at]
+      properties:
+        id: { type: integer, format: int64 }
+        page_id: { type: integer, format: int64 }
+        title: { type: string }
+        status: { type: string, enum: [investigating, identified, monitoring, resolved] }
+        body: { type: string }
+        created_at: { type: integer, format: int64 }
+        updated_at: { type: integer, format: int64 }
+    StatusIncidentList:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatusIncident'
+        next_cursor: { type: string, nullable: true, description: Null on the last page. }
+
+    PublicStatusItem:
+      type: object
+      additionalProperties: false
+      required: [name, type, status, uptime_24h, uptime_7d, uptime_30d, history]
+      properties:
+        name: { type: string }
+        type: { type: string, enum: [device, probe, heading] }
+        status: { type: string, enum: [up, down, degraded, unknown], description: Always unknown for headings. }
+        uptime_24h: { type: number, nullable: true, minimum: 0, maximum: 100, description: Percent; null when there is no data. }
+        uptime_7d: { type: number, nullable: true, minimum: 0, maximum: 100 }
+        uptime_30d: { type: number, nullable: true, minimum: 0, maximum: 100 }
+        history:
+          type: array
+          maxItems: 30
+          description: >-
+            Daily uptime percent for the last 30 UTC days, oldest first; the last
+            entry is today so far. Null entries mean no data. Empty for headings.
+          items: { type: number, nullable: true, minimum: 0, maximum: 100 }
+    PublicStatusIncident:
+      type: object
+      additionalProperties: false
+      required: [title, status, body, created_at, updated_at]
+      properties:
+        title: { type: string }
+        status: { type: string, enum: [investigating, identified, monitoring, resolved] }
+        body: { type: string }
+        created_at: { type: integer, format: int64 }
+        updated_at: { type: integer, format: int64 }
+    PublicStatus:
+      type: object
+      additionalProperties: false
+      required: [title, description, theme, overall, items, incidents, generated_at]
+      properties:
+        title: { type: string }
+        description: { type: string }
+        theme: { type: string, enum: [auto, light, dark] }
+        overall: { type: string, enum: [up, down, degraded, unknown] }
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/PublicStatusItem'
+        incidents:
+          type: array
+          maxItems: 20
+          description: The 20 most recent incidents, newest first.
+          items:
+            $ref: '#/components/schemas/PublicStatusIncident'
+        generated_at: { type: integer, format: int64 }

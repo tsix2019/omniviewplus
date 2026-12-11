@@ -1060,6 +1060,175 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/attention": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Items that need attention, most severe first. Cached for 60 seconds. */
+        get: operations["listAttention"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/dashboards": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Dashboards visible to the caller (own and shared; admins see all). Not paginated; next_cursor is always null. */
+        get: operations["listDashboards"];
+        put?: never;
+        /** Create a dashboard owned by the caller. */
+        post: operations["createDashboard"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/dashboards/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get: operations["getDashboard"];
+        /** Replace name, shared flag and layout. Owner or admin only. */
+        put: operations["updateDashboard"];
+        post?: never;
+        /** Owner or admin only. */
+        delete: operations["deleteDashboard"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/status-pages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** All status pages. Not paginated (at most 50 pages exist); next_cursor is always null. */
+        get: operations["listStatusPages"];
+        put?: never;
+        post: operations["createStatusPage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/status-pages/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** Replace every editable field of the page. */
+        put: operations["updateStatusPage"];
+        post?: never;
+        /** Deletes the page and its incidents. */
+        delete: operations["deleteStatusPage"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/status-pages/{id}/incidents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /** Incidents of a page, newest first. */
+        get: operations["listStatusIncidents"];
+        put?: never;
+        post: operations["createStatusIncident"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/status-incidents/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["updateStatusIncident"];
+        post?: never;
+        delete: operations["deleteStatusIncident"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/status/{slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        /** Public view of a published status page. No authentication. 404 unless the page is published. Limited to 60 requests per minute per client (the client address as seen by the hub, so a hub behind a proxy or CDN needs OVP_TRUSTED_PROXIES; IPv6 clients are counted per /64; answers 429 rate_limited with Retry-After); responses are cached for 30 seconds. */
+        get: operations["getPublicStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/status/{slug}/badge/{file}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                /** @description "<index>.svg", where index is the zero-based position in the items array of the public view. Headings have no badge. */
+                file: string;
+            };
+            cookie?: never;
+        };
+        /** Status badge of one item. Same publication, rate limit (60 requests per minute per client, IPv6 per /64, 429 rate_limited) and cache rules as the JSON view. */
+        get: operations["getPublicStatusBadge"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2356,6 +2525,228 @@ export interface components {
             items: components["schemas"]["TrafficCycle"][];
             /** @description Null on the last page. */
             next_cursor: string | null;
+        };
+        AttentionItem: {
+            /** @enum {string} */
+            kind: "disk_forecast" | "cert_expiring" | "domain_expiring" | "smart_warning" | "pool_degraded" | "agent_offline" | "agent_outdated" | "traffic_high" | "pkg_updates" | "firing_alert";
+            /** @enum {string} */
+            severity: "critical" | "warning" | "info";
+            /**
+             * Format: int64
+             * @description Null for items without a device (hub-run probes).
+             */
+            device_id: number | null;
+            /** @description The subject, not a sentence: "<device name>", "<device name>: <label>", the probe name, or the alert title. Clients localise by kind. */
+            title: string;
+            /** @description Short English explanation. Clients may replace it using kind and value. */
+            detail: string;
+            /** @description disk_forecast, cert_expiring, domain_expiring: days left. agent_offline: minutes offline. pool_degraded: pool.health (1 degraded, 2 faulted). traffic_high: quota percent. pkg_updates: package count. firing_alert: the alert value. smart_warning, agent_outdated: null. */
+            value: number | null;
+            /** @description Web panel route, e.g. /devices/12, /probes, /alerts. */
+            link: string;
+        };
+        AttentionList: {
+            items: components["schemas"]["AttentionItem"][];
+            /**
+             * Format: int64
+             * @description Unix milliseconds at which the list was computed.
+             */
+            generated_at: number;
+        };
+        DashboardChartOptions: {
+            devices: number[];
+            metric: string;
+            label: string;
+            /** @enum {string} */
+            range: "1h" | "6h" | "24h" | "7d" | "30d" | "1y";
+            /** @enum {string} */
+            stat: "avg" | "max";
+        };
+        DashboardStatOptions: {
+            /** Format: int64 */
+            device: number;
+            metric: string;
+            label: string;
+        };
+        DashboardStatusListOptions: {
+            /** @description Device group name; empty means all groups. */
+            group: string;
+            /** @enum {string} */
+            show: "devices" | "probes";
+        };
+        DashboardAlertListOptions: {
+            /** @enum {string} */
+            state: "firing" | "resolved" | "all";
+            limit: number;
+        };
+        DashboardTextOptions: {
+            /** @description Plain text. */
+            text: string;
+        };
+        DashboardWidget: {
+            /** @description Unique within the layout. */
+            id: string;
+            x: number;
+            y: number;
+            w: number;
+            h: number;
+            /** @enum {string} */
+            type: "chart" | "stat" | "status_list" | "alert_list" | "text";
+            title: string;
+            /** @description Shape depends on type (chart, stat, status_list, alert_list, text in that order). */
+            options: components["schemas"]["DashboardChartOptions"] | components["schemas"]["DashboardStatOptions"] | components["schemas"]["DashboardStatusListOptions"] | components["schemas"]["DashboardAlertListOptions"] | components["schemas"]["DashboardTextOptions"];
+        };
+        DashboardLayout: {
+            /** @description Grid columns; every widget satisfies x + w <= cols. */
+            cols: number;
+            widgets: components["schemas"]["DashboardWidget"][];
+        };
+        DashboardInput: {
+            name: string;
+            shared: boolean;
+            layout: components["schemas"]["DashboardLayout"];
+        };
+        Dashboard: {
+            /** Format: int64 */
+            id: number;
+            name: string;
+            /** Format: int64 */
+            owner_id: number;
+            owner_name: string;
+            /** @description Visible to every user; only the owner and admins can change it. */
+            shared: boolean;
+            /** @description True when the caller is the owner or an admin. */
+            can_edit: boolean;
+            layout: components["schemas"]["DashboardLayout"];
+            /** Format: int64 */
+            created_at: number;
+            /** Format: int64 */
+            updated_at: number;
+        };
+        DashboardList: {
+            items: components["schemas"]["Dashboard"][];
+            /** @description Always null; the list is not paginated. */
+            next_cursor: string | null;
+        };
+        StatusPageItem: {
+            /** @enum {string} */
+            type: "device" | "probe" | "heading";
+            /**
+             * Format: int64
+             * @description Device or probe id; 0 for a heading.
+             */
+            id: number;
+            /** @description Public display name, or the heading text. */
+            name: string;
+        };
+        StatusPageInput: {
+            slug: string;
+            title: string;
+            /** @default  */
+            description: string;
+            /**
+             * @description Custom domain: host name only, lower case; empty for none. Not an IP literal and not the host of the hub public URL.
+             * @default
+             */
+            domain: string;
+            /** @default false */
+            published: boolean;
+            /** @default [] */
+            items: components["schemas"]["StatusPageItem"][];
+            /**
+             * @default auto
+             * @enum {string}
+             */
+            theme: "auto" | "light" | "dark";
+        };
+        StatusPage: {
+            /** Format: int64 */
+            id: number;
+            slug: string;
+            title: string;
+            description: string;
+            domain: string;
+            published: boolean;
+            items: components["schemas"]["StatusPageItem"][];
+            /** @enum {string} */
+            theme: "auto" | "light" | "dark";
+            /** Format: int64 */
+            created_at: number;
+            /** Format: int64 */
+            updated_at: number;
+        };
+        StatusPageList: {
+            items: components["schemas"]["StatusPage"][];
+            /** @description Always null; the list is not paginated. */
+            next_cursor: string | null;
+        };
+        StatusIncidentInput: {
+            title: string;
+            /** @enum {string} */
+            status: "investigating" | "identified" | "monitoring" | "resolved";
+            /**
+             * @description Plain text.
+             * @default
+             */
+            body: string;
+        };
+        StatusIncident: {
+            /** Format: int64 */
+            id: number;
+            /** Format: int64 */
+            page_id: number;
+            title: string;
+            /** @enum {string} */
+            status: "investigating" | "identified" | "monitoring" | "resolved";
+            body: string;
+            /** Format: int64 */
+            created_at: number;
+            /** Format: int64 */
+            updated_at: number;
+        };
+        StatusIncidentList: {
+            items: components["schemas"]["StatusIncident"][];
+            /** @description Null on the last page. */
+            next_cursor: string | null;
+        };
+        PublicStatusItem: {
+            name: string;
+            /** @enum {string} */
+            type: "device" | "probe" | "heading";
+            /**
+             * @description Always unknown for headings.
+             * @enum {string}
+             */
+            status: "up" | "down" | "degraded" | "unknown";
+            /** @description Percent; null when there is no data. */
+            uptime_24h: number | null;
+            uptime_7d: number | null;
+            uptime_30d: number | null;
+            /** @description Daily uptime percent for the last 30 UTC days, oldest first; the last entry is today so far. Null entries mean no data. Empty for headings. */
+            history: (number | null)[];
+        };
+        PublicStatusIncident: {
+            title: string;
+            /** @enum {string} */
+            status: "investigating" | "identified" | "monitoring" | "resolved";
+            body: string;
+            /** Format: int64 */
+            created_at: number;
+            /** Format: int64 */
+            updated_at: number;
+        };
+        PublicStatus: {
+            title: string;
+            description: string;
+            /** @enum {string} */
+            theme: "auto" | "light" | "dark";
+            /** @enum {string} */
+            overall: "up" | "down" | "degraded" | "unknown";
+            items: components["schemas"]["PublicStatusItem"][];
+            /** @description The 20 most recent incidents, newest first. */
+            incidents: components["schemas"]["PublicStatusIncident"][];
+            /** Format: int64 */
+            generated_at: number;
         };
     };
     responses: {
@@ -4422,6 +4813,408 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TrafficHistory"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listAttention: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AttentionList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listDashboards: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DashboardList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createDashboard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DashboardInput"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Dashboard"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getDashboard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Dashboard"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateDashboard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DashboardInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Dashboard"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteDashboard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listStatusPages: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatusPageList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createStatusPage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StatusPageInput"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatusPage"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateStatusPage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StatusPageInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatusPage"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteStatusPage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listStatusIncidents: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                /** @description Value of `next_cursor` from the previous page. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatusIncidentList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createStatusIncident: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StatusIncidentInput"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatusIncident"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateStatusIncident: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StatusIncidentInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatusIncident"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteStatusIncident: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getPublicStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicStatus"];
+                };
+            };
+            /** @description `rate_limited`: more than 60 requests in one minute from this client (IPv6 clients are counted per /64). */
+            429: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getPublicStatusBadge: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                /** @description "<index>.svg", where index is the zero-based position in the items array of the public view. Headings have no badge. */
+                file: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description SVG image */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/svg+xml": unknown;
+                };
+            };
+            /** @description `rate_limited`: more than 60 requests in one minute from this client (IPv6 clients are counted per /64). */
+            429: {
+                headers: {
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             default: components["responses"]["Error"];
