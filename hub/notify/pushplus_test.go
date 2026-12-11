@@ -99,17 +99,20 @@ func TestPushplusValidate(t *testing.T) {
 	if ch.Type() != "pushplus" {
 		t.Fatalf("Type = %q", ch.Type())
 	}
-	for _, raw := range []string{`{"token": "abc"}`, `{"token": "abc", "topic": "ops"}`, `{"token": "abc", "topic": ""}`} {
+	// The topic limit counts characters, like openapi's maxLength.
+	for _, raw := range []string{`{"token": "abc"}`, `{"token": "abc", "topic": "ops"}`, `{"token": "abc", "topic": ""}`,
+		`{"token": "abc", "topic": "` + strings.Repeat("组", 64) + `"}`} {
 		if err := ch.Validate(json.RawMessage(raw)); err != nil {
 			t.Errorf("%s rejected: %v", raw, err)
 		}
 	}
 	for name, raw := range map[string]string{
-		"missing token":    `{"topic": "ops"}`,
-		"topic too long":   `{"token": "abc", "topic": "` + strings.Repeat("x", 65) + `"}`,
-		"case variant key": `{"Token": "abc"}`,
-		"unknown field":    `{"token": "abc", "template": "html"}`,
-		"not json":         `nope`,
+		"missing token":        `{"topic": "ops"}`,
+		"topic too long":       `{"token": "abc", "topic": "` + strings.Repeat("x", 65) + `"}`,
+		"topic too long (CJK)": `{"token": "abc", "topic": "` + strings.Repeat("组", 65) + `"}`,
+		"case variant key":     `{"Token": "abc"}`,
+		"unknown field":        `{"token": "abc", "template": "html"}`,
+		"not json":             `nope`,
 	} {
 		if err := ch.Validate(json.RawMessage(raw)); err == nil {
 			t.Errorf("%s: accepted", name)

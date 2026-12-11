@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 )
 
 // PushPlus.
@@ -52,7 +53,7 @@ func (pushplusChannel) Validate(raw json.RawMessage) error {
 	if c.Token == "" {
 		return errors.New("token is required")
 	}
-	if len(c.Topic) > 64 {
+	if utf8.RuneCountInString(c.Topic) > 64 { // characters, like openapi's maxLength
 		return errors.New("topic must be at most 64 characters")
 	}
 	return nil
