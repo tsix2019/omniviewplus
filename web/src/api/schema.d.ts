@@ -2175,7 +2175,7 @@ export interface components {
             cycle_days: number;
             /**
              * Format: int64
-             * @description Unix ms. days: start of the first cycle; manual: start of the current cycle. Unused for monthly.
+             * @description Unix ms. days: start of the first cycle; manual: start of the current cycle. For every kind, reports stamped before it are not counted (they only move the counter baseline). For monthly plans it does not move the cycle boundaries; by default it is the time the plan was created or switched to monthly.
              */
             anchor_at: number;
             /**
@@ -2208,15 +2208,21 @@ export interface components {
         };
         TrafficPlanInput: {
             /**
-             * @description At most 128 bytes after cleaning.
+             * @description At most 128 bytes after cleaning; refused above 1024 bytes before cleaning.
              * @default
              */
             iface: string;
             /** @enum {string} */
             cycle_kind: "monthly" | "days" | "manual";
-            /** @default 1 */
+            /**
+             * @description 1-31; 0 or omitted means the default, 1.
+             * @default 1
+             */
             cycle_day: number;
-            /** @default 30 */
+            /**
+             * @description 1-366; 0 or omitted means the default, 30.
+             * @default 30
+             */
             cycle_days: number;
             /**
              * Format: int64
@@ -2244,7 +2250,7 @@ export interface components {
              */
             expires_at?: number;
             /**
-             * @description At most 64 bytes after cleaning.
+             * @description At most 64 bytes after cleaning; refused above 1024 bytes before cleaning.
              * @default
              */
             price: string;
@@ -2257,7 +2263,7 @@ export interface components {
             cycle_start: number;
             /**
              * Format: int64
-             * @description Unix ms, exclusive. For past cycles the start of the next recorded cycle; for the current cycle its scheduled end. Absent for the current cycle of a manual plan.
+             * @description Unix ms, exclusive. For past cycles the start of the next listed cycle; for the current cycle its scheduled end. Absent for the current cycle of a manual plan.
              */
             cycle_end?: number;
             /**

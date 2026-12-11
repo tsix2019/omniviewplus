@@ -2760,7 +2760,11 @@ components:
         anchor_at:
           type: integer
           format: int64
-          description: "Unix ms. days: start of the first cycle; manual: start of the current cycle. Unused for monthly."
+          description: >-
+            Unix ms. days: start of the first cycle; manual: start of the current cycle. For every kind,
+            reports stamped before it are not counted (they only move the counter baseline). For monthly
+            plans it does not move the cycle boundaries; by default it is the time the plan was created or
+            switched to monthly.
         tz:
           type: string
           description: IANA time zone used for monthly cycle boundaries.
@@ -2792,10 +2796,10 @@ components:
       additionalProperties: false
       required: [cycle_kind]
       properties:
-        iface: { type: string, maxLength: 128, default: "", description: "At most 128 bytes after cleaning." }
+        iface: { type: string, maxLength: 128, default: "", description: "At most 128 bytes after cleaning; refused above 1024 bytes before cleaning." }
         cycle_kind: { type: string, enum: [monthly, days, manual] }
-        cycle_day: { type: integer, minimum: 1, maximum: 31, default: 1 }
-        cycle_days: { type: integer, minimum: 1, maximum: 366, default: 30 }
+        cycle_day: { type: integer, minimum: 0, maximum: 31, default: 1, description: "1-31; 0 or omitted means the default, 1." }
+        cycle_days: { type: integer, minimum: 0, maximum: 366, default: 30, description: "1-366; 0 or omitted means the default, 30." }
         anchor_at:
           type: integer
           format: int64
@@ -2808,7 +2812,7 @@ components:
           format: int64
           minimum: 1
           description: Unix ms. Omit for no expiry.
-        price: { type: string, maxLength: 64, default: "", description: "At most 64 bytes after cleaning." }
+        price: { type: string, maxLength: 64, default: "", description: "At most 64 bytes after cleaning; refused above 1024 bytes before cleaning." }
 
     TrafficCycle:
       type: object
@@ -2819,7 +2823,7 @@ components:
           type: integer
           format: int64
           description: >-
-            Unix ms, exclusive. For past cycles the start of the next recorded cycle; for the current cycle
+            Unix ms, exclusive. For past cycles the start of the next listed cycle; for the current cycle
             its scheduled end. Absent for the current cycle of a manual plan.
         rx_bytes: { type: integer, format: int64, description: "Measured received bytes, without adjustment." }
         tx_bytes: { type: integer, format: int64, description: "Measured sent bytes, without adjustment." }
