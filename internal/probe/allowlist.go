@@ -109,7 +109,7 @@ func (l *list) Allowed(kind, target string) bool {
 	}
 	if a, err := netip.ParseAddr(target); err == nil {
 		a = a.Unmap().WithZone("")
-		if l.local && !cloudMetadataRange(a) && (a.IsLoopback() || a.IsPrivate() || a.IsLinkLocalUnicast()) {
+		if l.local && !CloudMetadata(a) && (a.IsLoopback() || a.IsPrivate() || a.IsLinkLocalUnicast()) {
 			return true
 		}
 		for _, p := range l.prefixes {
@@ -130,4 +130,10 @@ var (
 	awsV6Range  = netip.MustParsePrefix("fd00:ec2::/64")
 )
 
-func cloudMetadataRange(a netip.Addr) bool { return linkLocalV4.Contains(a) || awsV6Range.Contains(a) }
+// CloudMetadata reports whether a lies in a range that carries cloud
+// credential endpoints (169.254.0.0/16, fd00:ec2::/64). IPv4-mapped IPv6
+// addresses and zones are ignored. The hub's allowlist uses it too.
+func CloudMetadata(a netip.Addr) bool {
+	a = a.Unmap().WithZone("")
+	return linkLocalV4.Contains(a) || awsV6Range.Contains(a)
+}

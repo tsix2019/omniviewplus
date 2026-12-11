@@ -1,6 +1,9 @@
 package probe
 
-import "testing"
+import (
+	"net/netip"
+	"testing"
+)
 
 func mustAllow(t *testing.T, spec string) Allowlist {
 	t.Helper()
@@ -77,6 +80,24 @@ func TestAllowed(t *testing.T) {
 	for _, tc := range cases {
 		if got := mustAllow(t, tc.spec).Allowed(tc.kind, tc.target); got != tc.want {
 			t.Errorf("%q.Allowed(%s, %s) = %v, want %v", tc.spec, tc.kind, tc.target, got, tc.want)
+		}
+	}
+}
+
+func TestCloudMetadata(t *testing.T) {
+	for addr, want := range map[string]bool{
+		"169.254.169.254":        true,
+		"169.254.170.2":          true,
+		"::ffff:169.254.169.254": true,
+		"fd00:ec2::254":          true,
+		"fd00:ec2::23%eth0":      true,
+		"169.255.0.1":            false,
+		"10.0.0.1":               false,
+		"fe80::1":                false,
+		"fd00:ec3::1":            false,
+	} {
+		if got := CloudMetadata(netip.MustParseAddr(addr)); got != want {
+			t.Errorf("CloudMetadata(%s) = %v, want %v", addr, got, want)
 		}
 	}
 }

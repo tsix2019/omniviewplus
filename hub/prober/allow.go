@@ -7,19 +7,6 @@ import (
 	"github.com/tsix2019/omniviewplus/internal/probe"
 )
 
-// Ranges that carry cloud credential endpoints (169.254.169.254,
-// 169.254.170.2, fd00:ec2::254, ...). The agent's "local" never covers them;
-// on the hub "any" does not either (decision D8).
-var (
-	linkLocalV4 = netip.MustParsePrefix("169.254.0.0/16")
-	awsV6Range  = netip.MustParsePrefix("fd00:ec2::/64")
-)
-
-func cloudMetadata(a netip.Addr) bool {
-	a = a.Unmap().WithZone("")
-	return linkLocalV4.Contains(a) || awsV6Range.Contains(a)
-}
-
 // hubAllowlist is the OVP_HUB_PROBE_ALLOW list. It differs from the agent's
 // in one way: "any" accepts every address except the cloud-metadata ranges,
 // which only an explicit CIDR or address entry opens. Host names are always
@@ -64,7 +51,7 @@ func (h *hubAllowlist) Allowed(kind, target string) bool {
 		return h.list.Allowed(kind, target)
 	}
 	if a, err := netip.ParseAddr(target); err == nil {
-		if cloudMetadata(a) {
+		if probe.CloudMetadata(a) { // the ranges the agent's "local" leaves out (decision D8)
 			return h.explicit != nil && h.explicit.Allowed(kind, target)
 		}
 		return true
