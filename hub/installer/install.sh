@@ -22,6 +22,7 @@
 #   verify certificates (some builds hand TLS to a helper that does, but that
 #   cannot be told from the outside), so for https it is used only when no
 #   curl, GNU wget or uclient-fetch exists and --insecure-download is given.
+#   Any wget whose --version does not say "GNU Wget" counts as BusyBox wget.
 set -eu
 umask 022
 LC_ALL=C
@@ -78,15 +79,23 @@ Usage: install.sh [options]
   --github-mirror URL   prefix for GitHub downloads when the hub has no binary
   --no-service          install the binary only, do not register a service
   --uninstall           remove the service and the binary
-  --insecure-download   allow https downloads with BusyBox wget, which does
-                        not verify TLS certificates (not recommended)
+  --insecure-download   allow https downloads with BusyBox (non-GNU) wget,
+                        which does not verify TLS certificates (not
+                        recommended)
   --dry-run             print what would be done without changing anything
   -h, --help            show this help
 
-The tokens can also be given in the environment, which keeps them out of the
-process list:  curl -fsSL <hub>/install.sh | sudo OVP_TOKEN=<token> sh -s -- --hub <hub>
+Tokens can also come from the environment:
   OVP_TOKEN             device token, used when --token is not given
   OVP_ENROLL_TOKEN      enrollment token, used when --enroll-token is not given
+
+A token on any command line, "sudo OVP_TOKEN=<token> sh ..." included, can be
+seen in the process list while the install runs. To avoid that, put it in
+the environment first and let sudo pass it on (sudo 1.8.21 or later):
+  read -r OVP_TOKEN && export OVP_TOKEN
+  curl -fsSL <hub>/install.sh | sudo --preserve-env=OVP_TOKEN sh -s -- --hub <hub>
+In a root shell, export it and run "sh -s -- --hub <hub>" without sudo.
+"export OVP_TOKEN=<token>" also works but leaves the token in the shell history.
 EOF
 }
 
@@ -159,6 +168,9 @@ elf_endian() {
 # it is run. On MIPS its byte order must match the one detected.
 check_elf() {
   [ "$OS" = linux ] || return 0
+  if ! command -v od >/dev/null 2>&1 && ! command -v hexdump >/dev/null 2>&1; then
+    die "need od or hexdump to check the downloaded ovp-agent"
+  fi
   data=$(elf_data "$1") || data=''
   [ -n "$data" ] || die "the downloaded ovp-agent is not an ELF executable"
   case "$ARCH" in
@@ -215,11 +227,13 @@ pick_tools() {
     HAVE_CURL=1
   fi
   if command -v wget >/dev/null 2>&1; then
-    # BusyBox wget names itself in its help text, GNU Wget does not.
-    wget_help=$(wget --help 2>&1) || true
-    case "$wget_help" in
-      *BusyBox*) WGET_KIND=busybox ;;
-      *) WGET_KIND=gnu ;;
+    # Only a wget that reports itself as GNU Wget is trusted to verify TLS
+    # certificates; anything else (BusyBox, which may print nothing at all)
+    # is treated as not verifying.
+    wget_version=$(wget --version 2>&1) || true
+    case "$wget_version" in
+      *"GNU Wget"*) WGET_KIND=gnu ;;
+      *) WGET_KIND=busybox ;;
     esac
   fi
   if command -v uclient-fetch >/dev/null 2>&1; then
@@ -258,11 +272,11 @@ choose_fetch() {
         if [ "$INSECURE_WARNED" -eq 0 ]; then
           INSECURE_WARNED=1
           printf '%s\n' \
-            'ovp-install: WARNING: --insecure-download: BusyBox wget does not verify TLS certificates.' \
+            'ovp-install: WARNING: --insecure-download: this wget is not GNU Wget and does not verify TLS certificates.' \
             'ovp-install: WARNING: anyone on the network path can replace the agent, which then runs as root.' >&2
         fi
       else
-        die "BusyBox wget does not verify TLS certificates, so it cannot download over https safely. Install curl (or ca-certificates and uclient-fetch) and run this again, or pass --insecure-download to accept the risk"
+        die "this wget is not GNU Wget and, like BusyBox wget, does not verify TLS certificates, so it cannot download over https safely. Install curl (or ca-certificates and uclient-fetch) and run this again, or pass --insecure-download to accept the risk"
       fi
       ;;
     *)
@@ -478,18 +492,23 @@ place_binary() {
     gw=$(find "$INSTALL_DIR/." -prune -perm -0020 -print) ||
       die "could not check the permissions of $INSTALL_DIR"
     if [ -n "$gw" ]; then
-      log "warning: $INSTALL_DIR is group-writable; members of its group can replace $BIN"
+      # On macOS /usr/local/bin is often group-writable by "admin" (Homebrew),
+      # whose members can become root anyway; elsewhere it is refused.
+      if [ "$OS" = darwin ]; then
+        log "warning: $INSTALL_DIR is group-writable; members of its group can replace $BIN"
+      else
+        die "$INSTALL_DIR is writable by its group; refusing to put a root-owned binary there"
+      fi
     fi
   fi
   if [ -d "$BIN" ] && [ ! -L "$BIN" ]; then
     die "$BIN is a directory"
   fi
-  # $BIN.new is created exclusively (noclobber), so whatever already sits
-  # under that name, a planted symlink included, makes the install stop
+  # A leftover $BIN.new is removed first (rm unlinks a symlink without
+  # following it); the file is then created exclusively (noclobber), so
+  # anything that appears under that name in between stops the install
   # instead of being written through.
-  if [ -e "$BIN.new" ] || [ -L "$BIN.new" ]; then
-    die "$BIN.new already exists; remove it and run this again"
-  fi
+  rm -f "$BIN.new" || die "could not remove $BIN.new"
   (set -C && : >"$BIN.new") 2>/dev/null || die "could not create $BIN.new"
   if [ -L "$BIN.new" ] || [ ! -f "$BIN.new" ]; then
     die "$BIN.new is not a regular file"

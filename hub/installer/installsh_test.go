@@ -414,26 +414,15 @@ func TestInstallShNeedsHashTool(t *testing.T) {
 	}
 }
 
-// BusyBox wget does not verify TLS certificates. With nothing else to
-// download with, https is refused unless --insecure-download is given, and
-// then a warning is printed; plain http goes ahead.
+// Any wget that does not report itself as GNU Wget counts as BusyBox wget,
+// which does not verify TLS certificates. With nothing else to download
+// with, https is refused unless --insecure-download is given, and then a
+// warning is printed; plain http goes ahead.
 func TestInstallShBusyBoxWget(t *testing.T) {
-	agent := fakeAgent(t)
-	name := "ovp-agent_9.9.9_" + platform()
-	fixtures := t.TempDir()
-	for file, data := range map[string][]byte{"SHA256SUMS": []byte(hexSum(agent) + "  " + name + "\n"), name: agent} {
-		if err := os.WriteFile(filepath.Join(fixtures, file), data, 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	bin := toolDir(t, "curl", "wget", "uclient-fetch")
-	// The stub answers --help like BusyBox and otherwise serves the fixtures
-	// by the last path element of the URL.
-	stub := `#!/bin/sh
-case "$1" in
-  --help) echo 'BusyBox v1.36.1 (2024-01-01 00:00:00 UTC) multi-call binary.' >&2; echo 'Usage: wget [-cqS] [-O FILE] URL...' >&2; exit 1 ;;
-esac
-printf '%s\n' "$*" >> "$WGET_LOG"
+	// Both stubs serve the fixtures by the last path element of the URL.
+	// One answers --help and --version like BusyBox; the other prints
+	// nothing, like a BusyBox built without usage texts.
+	const serve = `printf '%s\n' "$*" >> "$WGET_LOG"
 out=''
 url=''
 while [ $# -gt 0 ]; do
@@ -445,6 +434,33 @@ while [ $# -gt 0 ]; do
 done
 cp "$FIXTURES/${url##*/}" "$out"
 `
+	stubs := map[string]string{
+		"banner": `#!/bin/sh
+case "$1" in
+  --help | --version) echo 'BusyBox v1.36.1 (2024-01-01 00:00:00 UTC) multi-call binary.' >&2; echo 'Usage: wget [-cqS] [-O FILE] URL...' >&2; exit 1 ;;
+esac
+` + serve,
+		"silent": `#!/bin/sh
+case "$1" in
+  --help | --version) exit 1 ;;
+esac
+` + serve,
+	}
+	for kind, stub := range stubs {
+		t.Run(kind, func(t *testing.T) { testNonGNUWget(t, stub) })
+	}
+}
+
+func testNonGNUWget(t *testing.T, stub string) {
+	agent := fakeAgent(t)
+	name := "ovp-agent_9.9.9_" + platform()
+	fixtures := t.TempDir()
+	for file, data := range map[string][]byte{"SHA256SUMS": []byte(hexSum(agent) + "  " + name + "\n"), name: agent} {
+		if err := os.WriteFile(filepath.Join(fixtures, file), data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bin := toolDir(t, "curl", "wget", "uclient-fetch")
 	if err := os.WriteFile(filepath.Join(bin, "wget"), []byte(stub), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -477,7 +493,7 @@ cp "$FIXTURES/${url##*/}" "$out"
 
 	r, _ = run("http://hub.example", "--no-service")
 	if r.code != 0 || strings.Contains(r.out, "WARNING") {
-		t.Fatalf("plain http with BusyBox wget: exit %d\n%s", r.code, r.out)
+		t.Fatalf("plain http with a non-GNU wget: exit %d\n%s", r.code, r.out)
 	}
 }
 
@@ -544,8 +560,8 @@ func TestInstallShUninstall(t *testing.T) {
 }
 
 // A symlink at the binary's path is replaced, never written through, and
-// --uninstall removes the link, not what it points to. A symlink planted
-// under the temporary name next to it stops the install.
+// --uninstall removes the link, not what it points to. A symlink left under
+// the temporary name next to it is removed, not followed.
 func TestInstallShSymlinkAtBinary(t *testing.T) {
 	hub, agent := agentHub(t)
 	outside := t.TempDir()
@@ -590,7 +606,7 @@ func TestInstallShSymlinkAtBinary(t *testing.T) {
 		unchanged()
 	}
 
-	// A planted ovp-agent.new symlink makes the exclusive create fail.
+	// A leftover ovp-agent.new symlink is removed, not written through.
 	dir := filepath.Join(t.TempDir(), "bin")
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		t.Fatal(err)
@@ -599,11 +615,14 @@ func TestInstallShSymlinkAtBinary(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := runInstallShWith(t, dir, nil, hub.URL, "--no-service")
-	if r.code == 0 || !strings.Contains(r.out, "ovp-agent.new") {
+	if r.code != 0 {
 		t.Fatalf("exit %d\n%s", r.code, r.out)
 	}
-	if _, err := os.Lstat(filepath.Join(dir, "ovp-agent")); !os.IsNotExist(err) {
-		t.Error("installed despite the planted symlink")
+	if b, _ := os.ReadFile(filepath.Join(dir, "ovp-agent")); string(b) != string(agent) {
+		t.Error("wrong binary installed")
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "ovp-agent.new")); !os.IsNotExist(err) {
+		t.Error("ovp-agent.new is still there")
 	}
 	unchanged()
 
