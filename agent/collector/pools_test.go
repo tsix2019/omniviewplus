@@ -67,8 +67,8 @@ func TestParseBtrfsUsage(t *testing.T) {
 }
 
 func TestBtrfsMounts(t *testing.T) {
-	got := btrfsMounts([]byte(fixture(t, "proc/pools/mounts") + "\n/dev/sdz /mnt/my\\040disk btrfs rw 0 0\n"))
-	if !reflect.DeepEqual(got, []string{"/mnt/data", "/mnt/my disk"}) {
+	got := btrfsMounts([]byte(fixture(t, "proc/pools/mounts") + "\n/dev/sdz /mnt/my\\040disk btrfs rw 0 0\n/dev/sdy /mnt/a\\011b\\134c btrfs rw 0 0\n"))
+	if !reflect.DeepEqual(got, []string{"/mnt/data", "/mnt/my disk", "/mnt/a\tb\\c"}) {
 		t.Fatalf("mounts = %q", got)
 	}
 }
@@ -188,7 +188,7 @@ func TestPoolsCollectorNothing(t *testing.T) {
 func TestReadBtrfsHostRoot(t *testing.T) {
 	r := execxtest.New()
 	r.Set("btrfs filesystem usage -b /host/root/mnt/data", fixture(t, "btrfs-usage.txt"), 0)
-	ps, err := readBtrfs(context.Background(), r, filepath.Join("testdata", "proc", "pools"), "/host/root")
+	ps, err := readBtrfs(context.Background(), r, filepath.Join("testdata", "proc", "pools"), "/host/root", nil)
 	if err != nil || len(ps) != 1 || ps[0].Name != "/mnt/data" {
 		t.Fatalf("pools = %+v, err = %v; the label must stay the host path", ps, err)
 	}
@@ -226,5 +226,27 @@ func TestFaultedZpoolsKeepHealth(t *testing.T) {
 	}
 	if len(out) != 5 {
 		t.Errorf("samples = %d, want 5 (3 health + used + total for tank): %v", len(out), out)
+	}
+}
+
+func TestPoolsKeepPreviousOnTransientFailure(t *testing.T) {
+	r := poolsFake(t)
+	clk := testClock()
+	c := newPools()
+	c.preset = &DeepOptions{Runner: r, Clock: clk, ProcRoot: filepath.Join("testdata", "proc", "pools"), Inline: true}
+	out, _ := c.Collect(context.Background(), 0, nil)
+	first := len(out)
+	if !hasSample(out, metrics.PoolHealth, "zfs:tank") || !hasSample(out, metrics.PoolHealth, "btrfs:/mnt/data") {
+		t.Fatalf("first collect incomplete: %v", out)
+	}
+	r.Set("zpool list -Hp -o name,size,allocated,health", "", 1)
+	r.Set("btrfs filesystem usage -b /mnt/data", "", 1)
+	clk.Advance(6 * time.Minute)
+	out, _ = c.Collect(context.Background(), 0, nil)
+	if len(out) != first || !hasSample(out, metrics.PoolHealth, "zfs:backup") || !hasSample(out, metrics.PoolHealth, "btrfs:/mnt/data") {
+		t.Fatalf("previous results were cleared by a transient failure: %d vs %d samples", len(out), first)
+	}
+	if got := len(c.Snapshot()); got == 0 {
+		t.Fatal("snapshot lost")
 	}
 }

@@ -106,6 +106,10 @@ func parseZpoolStatus(b []byte) []poolMember {
 	return out
 }
 
+// mountUnescape decodes the octal escapes /proc/mounts uses for space, tab,
+// newline and backslash.
+var mountUnescape = strings.NewReplacer(`\040`, " ", `\011`, "\t", `\012`, "\n", `\134`, `\`)
+
 // btrfsMounts returns one mount point per btrfs device from /proc/mounts.
 func btrfsMounts(b []byte) []string {
 	var out []string
@@ -115,7 +119,7 @@ func btrfsMounts(b []byte) []string {
 		if len(f) < 3 || f[2] != "btrfs" || seen[f[0]] {
 			continue
 		}
-		mp := strings.ReplaceAll(f[1], `\040`, " ")
+		mp := mountUnescape.Replace(f[1])
 		if !strings.HasPrefix(mp, "/") {
 			continue
 		}
@@ -231,6 +235,7 @@ type poolsCollector struct {
 	zfs    bool
 	btrfs  bool
 	md     bool
+	prev   map[string]poolInfo // last good result per "type:name", kept across transient tool failures
 }
 
 func newPools() *poolsCollector {
@@ -289,7 +294,7 @@ func (c *poolsCollector) refresh(ctx context.Context) {
 	zfs, btrfs, md := c.sources()
 	pools := []poolInfo{}
 	if zfs {
-		ps, err := readZFS(ctx, o.Runner)
+		ps, err := readZFS(ctx, o.Runner, c.previous("zfs"))
 		if errors.Is(err, execx.ErrNotFound) {
 			c.mu.Lock()
 			c.zfs = false
@@ -298,7 +303,7 @@ func (c *poolsCollector) refresh(ctx context.Context) {
 		pools = append(pools, ps...)
 	}
 	if btrfs {
-		ps, err := readBtrfs(ctx, o.Runner, o.ProcRoot, hostRoot(runtime.GOOS, os.Getenv("HOST_ROOT")))
+		ps, err := readBtrfs(ctx, o.Runner, o.ProcRoot, hostRoot(runtime.GOOS, os.Getenv("HOST_ROOT")), c.previous("btrfs"))
 		if errors.Is(err, execx.ErrNotFound) {
 			c.mu.Lock()
 			c.btrfs = false
@@ -311,6 +316,12 @@ func (c *poolsCollector) refresh(ctx context.Context) {
 			pools = append(pools, parseMdstat(b)...)
 		}
 	}
+	c.mu.Lock()
+	c.prev = map[string]poolInfo{}
+	for _, p := range pools {
+		c.prev[p.Type+":"+p.Name] = p
+	}
+	c.mu.Unlock()
 	sort.Slice(pools, func(i, j int) bool {
 		if pools[i].Type != pools[j].Type {
 			return pools[i].Type < pools[j].Type
@@ -335,13 +346,36 @@ func (c *poolsCollector) refresh(ctx context.Context) {
 	c.cache.set(samples, snap)
 }
 
-func readZFS(ctx context.Context, r execx.Runner) ([]poolInfo, error) {
+// previous returns the last good pools of one type, by name.
+func (c *poolsCollector) previous(typ string) map[string]poolInfo {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := map[string]poolInfo{}
+	for k, p := range c.prev {
+		if p.Type == typ {
+			out[k] = p
+		}
+	}
+	return out
+}
+
+func sortedPools(m map[string]poolInfo) []poolInfo {
+	out := make([]poolInfo, 0, len(m))
+	for _, p := range m {
+		out = append(out, p)
+	}
+	return out
+}
+
+// readZFS lists pools. When zpool fails transiently (timeout, non-zero exit)
+// the previous result is returned instead of an empty one.
+func readZFS(ctx context.Context, r execx.Runner, prev map[string]poolInfo) ([]poolInfo, error) {
 	res, err := r.Run(ctx, "zpool", "list", "-Hp", "-o", "name,size,allocated,health")
-	if err != nil {
+	if errors.Is(err, execx.ErrNotFound) {
 		return nil, err
 	}
-	if res.ExitCode != 0 {
-		return nil, nil // e.g. the zfs module is not loaded
+	if err != nil || res.ExitCode != 0 {
+		return sortedPools(prev), nil
 	}
 	pools := parseZpoolList(res.Stdout)
 	for i := range pools {
@@ -354,6 +388,8 @@ func readZFS(ctx context.Context, r execx.Runner) ([]poolInfo, error) {
 		}
 		if err == nil && st.ExitCode == 0 {
 			pools[i].Members = parseZpoolStatus(st.Stdout)
+		} else if old, ok := prev["zfs:"+pools[i].Name]; ok {
+			pools[i].Members = old.Members
 		}
 	}
 	return pools, nil
@@ -362,10 +398,10 @@ func readZFS(ctx context.Context, r execx.Runner) ([]poolInfo, error) {
 // readBtrfs lists btrfs mounts from procRoot/mounts. With HOST_ROOT set (Docker
 // install) those mount points are host paths, so the command runs on
 // root+mountpoint while the pool keeps the host path as its name.
-func readBtrfs(ctx context.Context, r execx.Runner, procRoot, root string) ([]poolInfo, error) {
+func readBtrfs(ctx context.Context, r execx.Runner, procRoot, root string, prev map[string]poolInfo) ([]poolInfo, error) {
 	mounts, err := os.ReadFile(filepath.Join(procRoot, "mounts"))
 	if err != nil {
-		return nil, nil
+		return sortedPools(prev), nil
 	}
 	var out []poolInfo
 	for _, mp := range btrfsMounts(mounts) {
@@ -373,11 +409,14 @@ func readBtrfs(ctx context.Context, r execx.Runner, procRoot, root string) ([]po
 		if errors.Is(err, execx.ErrNotFound) {
 			return nil, err
 		}
-		if err != nil || res.ExitCode != 0 {
-			continue
+		if err == nil && res.ExitCode == 0 {
+			if p, ok := parseBtrfsUsage(mp, res.Stdout); ok {
+				out = append(out, p)
+				continue
+			}
 		}
-		if p, ok := parseBtrfsUsage(mp, res.Stdout); ok {
-			out = append(out, p)
+		if old, ok := prev["btrfs:"+mp]; ok {
+			out = append(out, old) // transient failure: keep the last good result
 		}
 	}
 	return out, nil
