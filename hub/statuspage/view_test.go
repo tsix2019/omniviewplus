@@ -117,8 +117,8 @@ func TestBuildViewFromFixture(t *testing.T) {
 	if d.Name != "Public API" || d.Type != ItemDevice || d.Status != StatusUp {
 		t.Errorf("device: %+v", d)
 	}
-	if got := fmt.Sprintf("%s %s %s", show(d.Uptime24h), show(d.Uptime7d), show(d.Uptime30d)); got != "100 96.43 99.17" {
-		t.Errorf("device uptime = %s, want 100 96.43 99.17", got)
+	if got := fmt.Sprintf("%s %s %s", show(d.Uptime24h), show(d.Uptime7d), show(d.Uptime30d)); got != "100 96.42 99.16" {
+		t.Errorf("device uptime = %s, want 100 96.42 99.16", got)
 	}
 	if len(d.History) != historyDays {
 		t.Fatalf("device history has %d entries", len(d.History))
@@ -137,8 +137,8 @@ func TestBuildViewFromFixture(t *testing.T) {
 	if p.Name != "Website" || p.Type != ItemProbe || p.Status != StatusUp {
 		t.Errorf("probe: %+v", p)
 	}
-	if got := fmt.Sprintf("%s %s %s", show(p.Uptime24h), show(p.Uptime7d), show(p.Uptime30d)); got != "97.92 99.7 99.93" {
-		t.Errorf("probe uptime = %s, want 97.92 99.7 99.93", got)
+	if got := fmt.Sprintf("%s %s %s", show(p.Uptime24h), show(p.Uptime7d), show(p.Uptime30d)); got != "97.91 99.7 99.93" {
+		t.Errorf("probe uptime = %s, want 97.91 99.7 99.93", got)
 	}
 	if len(p.History) != historyDays {
 		t.Fatalf("probe history has %d entries", len(p.History))

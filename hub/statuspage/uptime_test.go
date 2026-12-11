@@ -33,7 +33,10 @@ func TestDeviceUptime(t *testing.T) {
 		{"window starts at device creation", []store.DownInterval{{From: 750, To: 1000}}, 500, 0, 1000, "50"},
 		{"device created after the window", nil, 2000, 0, 1000, "null"},
 		{"empty window", nil, 0, 1000, 1000, "null"},
-		{"rounded to two decimals", []store.DownInterval{{From: 0, To: 1}}, 0, 0, 3, "66.67"},
+		{"floored to two decimals", []store.DownInterval{{From: 0, To: 1}}, 0, 0, 3, "66.66"},
+		// 100 means no downtime at all: 99.995 and more is not rounded up.
+		{"99.995 is not shown as 100", []store.DownInterval{{From: 0, To: 5}}, 0, 0, 100_000, "99.99"},
+		{"one millisecond down in 100 seconds", []store.DownInterval{{From: 0, To: 1}}, 0, 0, 100_000, "99.99"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -58,6 +61,7 @@ func TestProbeUptime(t *testing.T) {
 		{"no buckets in the window", hours, 10_800_000, 14_400_000, "null"},
 		{"no data", nil, 0, 10_800_000, "null"},
 		{"buckets without checks", []store.ProbeHour{{TS: 0, OK: 0, Total: 0}}, 0, 3_600_000, "null"},
+		{"one failure in 20000 checks is not 100", []store.ProbeHour{{TS: 0, OK: 19_999, Total: 20_000}}, 0, 3_600_000, "99.99"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -65,6 +69,23 @@ func TestProbeUptime(t *testing.T) {
 				t.Fatalf("got %s, want %s", got, tc.want)
 			}
 		})
+	}
+}
+
+// TestPercentIsExact: flooring must not cut an exact percentage to the
+// value below it through floating-point error (0.29*10000 < 2900).
+func TestPercentIsExact(t *testing.T) {
+	for k := int64(0); k <= 10_000; k++ {
+		want := strconv.FormatFloat(float64(k)/100, 'f', -1, 64)
+		if got := show(percent(float64(k), 10_000)); got != want {
+			t.Fatalf("percent(%d, 10000) = %s, want %s", k, got, want)
+		}
+		if got := show(percent(float64(3*k), 30_000)); got != want {
+			t.Fatalf("percent(%d, 30000) = %s, want %s", 3*k, got, want)
+		}
+	}
+	if got := show(percent(1, 0)); got != "null" {
+		t.Fatalf("percent(1, 0) = %s", got)
 	}
 }
 

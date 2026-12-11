@@ -17,13 +17,17 @@ func floorHour(ms int64) int64 { return ms - ms%hourMS }
 // floorDay returns the start of the UTC day containing ms.
 func floorDay(ms int64) int64 { return ms - ms%dayMS }
 
-// percent returns part/whole as a percentage rounded to two decimals,
-// or nil when whole is not positive.
+// percent returns part/whole as a percentage floored to two decimals, or
+// nil when whole is not positive. Floored, not rounded: 100 means no
+// downtime at all, so 99.995 shows as 99.99. part*10000 is computed before
+// the division because part and whole are integral counts: an exact
+// result then stays exact, where part/whole*10000 may land just below it
+// (3/10000*10000 = 2.9999…) and floor a whole step down.
 func percent(part, whole float64) *float64 {
 	if whole <= 0 {
 		return nil
 	}
-	v := math.Round(part/whole*10000) / 100
+	v := math.Floor(part*10000/whole) / 100
 	return &v
 }
 
