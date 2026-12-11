@@ -214,3 +214,68 @@ func TestClockStepBackDoesNotRefire(t *testing.T) {
 		t.Fatalf("firing %+v, want cpu and load", f)
 	}
 }
+
+// A rule deleted and recreated with the same id inside one cycle is a new
+// rule: the old rule's state goes, and the new rule fires with its own title.
+func TestReusedRuleIDFiresANewAlert(t *testing.T) {
+	e := newEngEnv(t)
+	dev := e.device("web-1", "")
+	ruleID := e.rule(store.AlertRule{Name: "Old CPU", Kind: "metric", Metric: "cpu", Label: "", Threshold: 90, RepeatSec: 1,
+		ChannelIDs: []int64{4}, CreatedAt: e.clk.Now().UnixMilli()})
+	e.sample(dev, "cpu", "", 95)
+	e.tick()
+	old := e.firing()
+	if len(old) != 1 {
+		t.Fatalf("setup: firing %+v", old)
+	}
+	e.out.take()
+
+	e.clk.Advance(time.Second)
+	if err := e.st.DeleteAlertRule(context.Background(), ruleID); err != nil {
+		t.Fatal(err)
+	}
+	again := e.rule(store.AlertRule{Name: "New CPU", Kind: "metric", Metric: "cpu", Label: "", Threshold: 80, RepeatSec: 1,
+		ChannelIDs: []int64{4}, CreatedAt: e.clk.Now().UnixMilli()})
+	if again != ruleID {
+		t.Fatalf("recreated rule got id %d, want the reused id %d", again, ruleID)
+	}
+	e.clk.Advance(time.Second)
+	e.sample(dev, "cpu", "", 95)
+	e.tick()
+
+	firing := e.firing()
+	if len(firing) != 1 || firing[0].ID == old[0].ID || firing[0].Title != "New CPU: web-1" {
+		t.Fatalf("firing %+v, want one new row titled by the new rule (old row %d)", firing, old[0].ID)
+	}
+	sent := e.out.take()
+	if got := eventsOf(sent); !reflect.DeepEqual(got, []string{"fired"}) || sent[0].Msg.Title != "New CPU: web-1" {
+		t.Fatalf("sent %+v, want one [fired] for the new rule", sent)
+	}
+}
+
+// Editing a rule keeps its created_at, so its firing alert stays as it is.
+func TestEditedRuleKeepsItsAlert(t *testing.T) {
+	e := newEngEnv(t)
+	dev := e.device("web-1", "")
+	r := store.AlertRule{Name: "CPU", Kind: "metric", Metric: "cpu", Label: "", Threshold: 90, ChannelIDs: []int64{4},
+		ScopeType: "global", Op: ">", Severity: "warning", Enabled: true, CreatedAt: e.clk.Now().UnixMilli()}
+	r.ID = e.rule(r)
+	e.sample(dev, "cpu", "", 95)
+	e.tick()
+	first := e.firing()
+	e.out.take()
+
+	e.clk.Advance(10 * time.Second)
+	r.Threshold, r.CreatedAt = 80, 0 // UpdateAlertRule never writes created_at
+	if err := e.st.UpdateAlertRule(context.Background(), &r); err != nil {
+		t.Fatal(err)
+	}
+	e.sample(dev, "cpu", "", 95)
+	e.tick()
+	if again := e.firing(); len(first) != 1 || len(again) != 1 || again[0].ID != first[0].ID {
+		t.Fatalf("firing %+v, want the same row as %+v", again, first)
+	}
+	if got := eventsOf(e.out.take()); len(got) != 0 {
+		t.Fatalf("sent %v, want nothing", got)
+	}
+}

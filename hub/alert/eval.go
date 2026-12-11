@@ -135,7 +135,7 @@ func stricter(cur, r *store.AlertRule) *store.AlertRule {
 // evalMetric evaluates one metric rule on one device, once per label.
 func (e *Engine) evalMetric(ctx context.Context, nowMS int64, dev *store.Device, r *store.AlertRule, sil bool, live map[string]bool) {
 	prefix := fmt.Sprintf("rule:%d:dev:%d:", r.ID, dev.ID)
-	own := owner{obj: dev.CreatedAt}
+	own := owner{obj: dev.CreatedAt, rule: r.CreatedAt} // the key embeds both ids
 	var series []store.Latest
 	if r.Label == "*" {
 		series = e.st.LatestLabels(dev.ID, r.Metric)
