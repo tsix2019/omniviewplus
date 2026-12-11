@@ -8,9 +8,15 @@ export function isTooManySeries(err: unknown): boolean {
   return err instanceof ApiError && err.status === 400 && err.code === 'bad_request' && err.message.toLowerCase().includes('too many series')
 }
 
-// errorText turns any thrown value into a sentence for the user.
+// errorText turns any thrown value into a sentence for the user. Codes with
+// their own key keep the localized text. "bad_request" is the hub's generic
+// validation failure, so its message (English) is the only place that says
+// which value was refused; it is shown after the localized lead-in.
 export function errorText(err: unknown): string {
   if (isTooManySeries(err)) return translate('errors.too_many_series')
+  if (err instanceof ApiError && err.code === 'bad_request' && err.message.trim() !== '') {
+    return translate('errors.bad_request_detail', { detail: err.message.trim() })
+  }
   if (err instanceof ApiError) {
     const key = `errors.${err.code}`
     if (hasMessage(key)) {

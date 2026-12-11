@@ -45,6 +45,6 @@ describe('BoardView', () => {
 
   it('maps only the too-many-series refusal to the dedicated text', () => {
     expect(errorText(tooMany())).toBe('Too many series to show at once. Narrow the selection.')
-    expect(errorText(new ApiError(400, 'bad_request', 'invalid metric'))).toBe('The request was not accepted. Check the values you entered.')
+    expect(errorText(new ApiError(400, 'bad_request', 'invalid metric'))).toBe('The request was not accepted: invalid metric')
   })
 })

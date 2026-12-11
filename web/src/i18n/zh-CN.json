@@ -78,6 +78,7 @@
     "timeout": "服务端未及时响应，请检查网络后重试。",
     "internal": "服务端内部错误。",
     "bad_request": "请求未被接受，请检查填写的内容。",
+    "bad_request_detail": "请求未被接受：{detail}",
     "unauthorized": "登录已失效，请重新登录。",
     "forbidden": "你的角色无权执行此操作。",
     "read_only_token": "此 API 令牌只能读取。",
