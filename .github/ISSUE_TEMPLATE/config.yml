@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: "Documentation / 文档"
+    url: https://tsix2019.github.io/omniviewplus/
+    about: "Installation, configuration and FAQ. / 安装、配置与常见问题。"
+  - name: "Security vulnerability / 安全漏洞"
+    url: https://github.com/tsix2019/omniviewplus/blob/main/SECURITY.md
+    about: "Report vulnerabilities privately by email, not in an issue. / 请通过邮件私下报告漏洞，不要创建 Issue。"
+  - name: "Contact the author / 联系作者"
+    url: https://tsix2019.github.io/omniviewplus/contact.html
+    about: "Questions that are neither a bug nor a feature request. / 既不是缺陷也不是功能建议的问题。"
