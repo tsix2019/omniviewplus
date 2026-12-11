@@ -3,10 +3,12 @@ package store
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 )
 
 // VacuumInto writes a consistent snapshot of the database to file, which
@@ -61,10 +63,12 @@ func (s *Store) VacuumInto(ctx context.Context, file string) error {
 	}
 	// While the snapshot held its read transaction, checkpoints could not
 	// get past it, so the WAL grew with every write meanwhile and would keep
-	// that high-water size on disk. Truncate it now. The snapshot is done
-	// either way: a checkpoint that fails (say, busy) is only logged.
+	// that high-water size on disk. Truncate it now if no reader is in the
+	// way (truncateWAL never waits for one); otherwise journal_size_limit
+	// cuts it back later. The snapshot is done either way, so a checkpoint
+	// that fails is only logged.
 	if err := s.submit(context.WithoutCancel(ctx), writeOp{checkpoint: true}); err != nil {
-		s.log.Warn("store: could not truncate the WAL after a backup", "err", err)
+		s.log.Info("store: could not truncate the WAL after a backup", "err", err)
 	}
 	return nil
 }
@@ -97,17 +101,41 @@ func (s *Store) SchemaVersion(ctx context.Context) (int, error) {
 	return v, err
 }
 
-// truncateWAL checkpoints the whole WAL into the database and truncates the
-// WAL file to zero bytes. It runs on the writer goroutine, between
-// transactions, so none of the store's own writes competes with it; readers
-// are short, and busy_timeout bounds the wait for them.
-func (s *Store) truncateWAL(ctx context.Context) error {
+// truncateWAL checkpoints as much of the WAL as it can into the database
+// and, if no reader still needs any of it, truncates the WAL file to zero
+// bytes. It runs on the writer goroutine, between transactions, so none of
+// the store's own writes competes with it.
+//
+// It never waits for readers: the busy handler is off for the checkpoint,
+// so TRUNCATE does what PASSIVE does and then truncates only if that is
+// possible right away (it returns busy otherwise). Waiting would stall
+// every write behind the writer goroutine for up to busy_timeout. A WAL
+// left large is cut back later by the writer's journal_size_limit, the
+// next time the WAL restarts after a full checkpoint.
+func (s *Store) truncateWAL(ctx context.Context) (err error) {
+	conn, err := s.w.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		// The writer must get its busy timeout back: another process (an
+		// ovp-hub CLI command) may write to the same database. A
+		// connection that cannot be restored is discarded instead.
+		if _, rerr := conn.ExecContext(context.WithoutCancel(ctx), `PRAGMA busy_timeout = `+strconv.Itoa(busyTimeoutMS)); rerr != nil {
+			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+			err = errors.Join(err, rerr)
+		}
+		conn.Close()
+	}()
+	if _, err := conn.ExecContext(ctx, `PRAGMA busy_timeout = 0`); err != nil {
+		return err
+	}
 	var busy, logFrames, checkpointed int
-	if err := s.w.QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &logFrames, &checkpointed); err != nil {
+	if err := conn.QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &logFrames, &checkpointed); err != nil {
 		return err
 	}
 	if busy != 0 {
-		return errors.New("wal checkpoint was blocked by a reader")
+		return errors.New("wal checkpoint was blocked by a reader; the WAL is cut back once it restarts")
 	}
 	return nil
 }

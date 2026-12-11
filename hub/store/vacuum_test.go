@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -109,4 +110,59 @@ func TestVacuumIntoTruncatesWAL(t *testing.T) {
 	}
 	// The store keeps working afterwards.
 	mustExec(t, st, `INSERT INTO settings(key, value) VALUES('after', 'x')`)
+}
+
+// The post-backup checkpoint never makes the writer wait for readers: with
+// a read transaction open it gives up at once (the WAL stays as it is), and
+// the writer's journal_size_limit cuts the WAL back once the reader is gone
+// and later writes have checkpointed and restarted it.
+func TestTruncateWALDoesNotWaitForReaders(t *testing.T) {
+	st, _ := openTest(t)
+	ctx := context.Background()
+	wal := st.path + "-wal"
+	mustExec(t, st, `INSERT INTO settings(key, value) VALUES('seed', 'x')`)
+
+	reader, err := st.r.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	if _, err := reader.ExecContext(ctx, `BEGIN`); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := reader.QueryRowContext(ctx, `SELECT count(*) FROM settings`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	blob := make([]byte, 64<<10)
+	for i := 0; i < 128; i++ { // about 8 MiB of WAL frames the reader pins
+		mustExec(t, st, `INSERT INTO settings(key, value) VALUES(?, ?)`, fmt.Sprintf("bulk%03d", i), string(blob))
+	}
+
+	began := time.Now()
+	err = st.submit(ctx, writeOp{checkpoint: true})
+	if took := time.Since(began); took > time.Second {
+		t.Fatalf("the checkpoint held the writer for %v with a reader open (err %v); want it to give up at once", took, err)
+	}
+	if err == nil {
+		t.Fatal("the checkpoint reported success with a reader pinning the WAL")
+	}
+	var timeout int
+	if err := st.w.QueryRowContext(ctx, `PRAGMA busy_timeout`).Scan(&timeout); err != nil || timeout != busyTimeoutMS {
+		t.Fatalf("writer busy_timeout %d (err %v) after the checkpoint, want %d", timeout, err, busyTimeoutMS)
+	}
+
+	if _, err := reader.ExecContext(ctx, `COMMIT`); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 3; i++ {
+		mustExec(t, st, `INSERT INTO settings(key, value) VALUES(?, 'x')`, fmt.Sprintf("after%d", i))
+	}
+	fi, err := os.Stat(wal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Size() > walSizeLimit {
+		t.Fatalf("WAL is %d bytes after the reader ended and writes went on; want at most %d", fi.Size(), walSizeLimit)
+	}
 }

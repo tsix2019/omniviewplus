@@ -26,9 +26,17 @@ const (
 	batchMax      = 5000
 	readerConns   = 4
 
-	basePragmas = "_pragma=busy_timeout(5000)&_pragma=foreign_keys(ON)"
-	writerDSN   = basePragmas + "&_pragma=synchronous(NORMAL)&_txlock=immediate" // WAL: see enableWAL
-	readerDSN   = basePragmas + "&_pragma=query_only(1)"
+	// walSizeLimit is the writer's journal_size_limit: whenever the WAL is
+	// restarted after a full checkpoint, a file grown beyond this (while a
+	// backup or a long read held checkpoints back) is cut back to it. It
+	// is about the size the default auto-checkpoint (1000 pages) lets the
+	// WAL reach, so normal operation seldom truncates.
+	walSizeLimit = 4 << 20 // the journal_size_limit in writerDSN
+
+	busyTimeoutMS = 5000 // the busy_timeout in basePragmas
+	basePragmas   = "_pragma=busy_timeout(5000)&_pragma=foreign_keys(ON)"
+	writerDSN     = basePragmas + "&_pragma=synchronous(NORMAL)&_pragma=journal_size_limit(4194304)&_txlock=immediate" // WAL: see enableWAL
+	readerDSN     = basePragmas + "&_pragma=query_only(1)"
 )
 
 var (
@@ -63,7 +71,7 @@ type writeOp struct {
 	ctx        context.Context
 	fn         func(tx *sql.Tx) error // runs inside a transaction
 	flush      bool                   // force-commit the buffered batch
-	checkpoint bool                   // PRAGMA wal_checkpoint(TRUNCATE), outside a transaction
+	checkpoint bool                   // truncate the WAL if no reader needs it (truncateWAL), outside a transaction
 	res        chan error
 }
 
