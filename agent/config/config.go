@@ -17,6 +17,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/tsix2019/omniviewplus/internal/installtype"
 )
 
 // Config holds every agent setting from spec section 7.2.
@@ -247,10 +249,7 @@ func (c *Config) Save(path string) error {
 }
 
 // InstallType reports how this agent was installed: OVP_INSTALL_TYPE
-// (docker, package) or "binary".
+// (docker, package) or "binary". The rule lives in installtype.FromEnv.
 func InstallType(getenv func(string) string) string {
-	if v := strings.TrimSpace(getenv("OVP_INSTALL_TYPE")); v != "" {
-		return v
-	}
-	return "binary"
+	return installtype.FromEnv(getenv("OVP_INSTALL_TYPE"))
 }
