@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" role="img" aria-label="OmniViewPlus">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2f6feb"/>
+      <stop offset="1" stop-color="#14b8a6"/>
+    </linearGradient>
+  </defs>
+  <rect x="6" y="6" width="84" height="84" rx="22" fill="url(#g)"/>
+  <rect x="7.5" y="7.5" width="81" height="81" rx="20.5" fill="none" stroke="#ffffff" stroke-opacity="0.45" stroke-width="1.5"/>
+  <polyline points="18,56 32,56 40,34 50,66 58,46 64,56 78,56" fill="none" stroke="#ffffff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M70 22v14M63 29h14" stroke="#ffffff" stroke-width="5" stroke-linecap="round"/>
+</svg>
