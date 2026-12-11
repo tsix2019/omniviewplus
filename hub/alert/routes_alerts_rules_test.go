@@ -354,12 +354,12 @@ func TestRolesAlertsAndRules(t *testing.T) {
 func TestAlertTextsDropBidiControls(t *testing.T) {
 	e := newAPIEnv(t)
 	rule := into[ruleJSON](t, e.call(auth.RoleOperator, "POST", "/api/v1/rules", map[string]any{
-		"name": "CPU\u202E high", "scope_type": "global", "kind": "metric", "metric": "cpu.usage", "threshold": 90}), 201)
+		"name": "CPU\u202E\x07 high", "scope_type": "global", "kind": "metric", "metric": "cpu.usage", "threshold": 90}), 201)
 	if rule.Name != "CPU high" {
 		t.Errorf("rule name %q, want %q", rule.Name, "CPU high")
 	}
 	ch := into[channelBody](t, e.call(auth.RoleOperator, "POST", "/api/v1/channels", map[string]any{
-		"name": "\u2066ops\u2069", "type": "ntfy", "config": map[string]any{"server": "https://ntfy.example.com", "topic": "t"}}), 201)
+		"name": "\u2066ops\x1b\u2069", "type": "ntfy", "config": map[string]any{"server": "https://ntfy.example.com", "topic": "t"}}), 201)
 	if ch.Name != "ops" {
 		t.Errorf("channel name %q, want %q", ch.Name, "ops")
 	}

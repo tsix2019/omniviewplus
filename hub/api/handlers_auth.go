@@ -9,8 +9,8 @@ import (
 	"strings"
 
 	"github.com/tsix2019/omniviewplus/hub/auth"
+	"github.com/tsix2019/omniviewplus/hub/display"
 	"github.com/tsix2019/omniviewplus/hub/store"
-	"github.com/tsix2019/omniviewplus/proto/validate"
 )
 
 func init() { registrars = append(registrars, (*Server).registerAuthRoutes) }
@@ -38,6 +38,15 @@ func checkUsername(name string) error {
 		return badRequest(fmt.Sprintf("username %q is reserved", strings.ToLower(name)))
 	}
 	return nil
+}
+
+// cleanLoginName is the user name a visitor typed, as the audit log and the
+// lockout notification may show it: trimmed, without control or bidi
+// characters (which could disguise it there), at most 64 characters. Real
+// user names are plain ASCII (usernameRe), so the cleaning never changes
+// which account a sign-in attempt is for.
+func cleanLoginName(name string) string {
+	return strings.TrimSpace(display.Clean(strings.TrimSpace(name), 64))
 }
 
 // validLocale reports whether l is a locale the panel ships ("" follows the browser).
@@ -76,6 +85,7 @@ func passwordError(err error) error {
 // invoke it only for a *auth.LockedError with JustLocked set, so it runs once
 // per lockout. userID may be nil when the caller is not signed in.
 func (s *Server) noteFreshLock(r *http.Request, userID *int64, name string) {
+	name = display.StripBidi(name)
 	s.auditAs(r, userID, name, "login.locked", "user:"+name, map[string]any{"minutes": int(auth.LoginLockout.Minutes())})
 	s.fireSecurity("Login locked after repeated failures",
 		"User name: "+name+"\nAddress: "+clientIP(r)+"\nLocked for 15 minutes after 5 failed sign-in attempts.")
@@ -113,7 +123,7 @@ func (s *Server) handlePostSetup(w http.ResponseWriter, r *http.Request) error {
 	// hub cannot claim it. It is checked before anything else is validated.
 	err = s.auth.CheckSetupCode(r.Context(), req.SetupCode, s.currentSetupCode(), clientIP(r))
 	if errors.Is(err, auth.ErrInvalidSetupCode) {
-		s.auditAs(r, nil, validate.CleanString(strings.TrimSpace(req.Username), 64), "setup.fail", "setup", map[string]any{"reason": "setup_code"})
+		s.auditAs(r, nil, cleanLoginName(req.Username), "setup.fail", "setup", map[string]any{"reason": "setup_code"})
 		return Error(http.StatusBadRequest, "invalid_setup_code", "wrong setup code; it is in the hub's log and in <data_dir>/setup-code")
 	}
 	if err != nil {
@@ -159,7 +169,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) error {
 	if err := DecodeJSON(r, &req); err != nil {
 		return err
 	}
-	name := validate.CleanString(strings.TrimSpace(req.Username), 64)
+	name := cleanLoginName(req.Username)
 	u, err := s.auth.CheckLogin(r.Context(), name, req.Password, req.TOTP, clientIP(r))
 
 	var locked *auth.LockedError

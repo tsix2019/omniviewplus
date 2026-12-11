@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/tsix2019/omniviewplus/hub/display"
 	"github.com/tsix2019/omniviewplus/hub/store"
 	ovpv1 "github.com/tsix2019/omniviewplus/proto/ovp/v1"
 	"github.com/tsix2019/omniviewplus/proto/validate"
@@ -154,8 +155,8 @@ func (s *session) handleUpgradeResult(r *ovpv1.UpgradeResult) {
 	if r == nil {
 		return
 	}
-	r.Version = validate.CleanString(r.GetVersion(), 64)
-	r.Error = validate.CleanString(r.GetError(), 256)
+	r.Version = display.Clean(r.GetVersion(), 64)
+	r.Error = display.Clean(r.GetError(), 256)
 	s.hub.mu.Lock()
 	fn := s.hub.onUpgrade
 	s.hub.mu.Unlock()

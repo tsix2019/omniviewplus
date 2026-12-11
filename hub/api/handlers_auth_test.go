@@ -189,3 +189,32 @@ func TestLoginWithTOTP(t *testing.T) {
 	wantStatus(t, e.do(t, nil, "POST", "/api/v1/auth/login", login(recovery[0])), 200)
 	wantError(t, e.do(t, nil, "POST", "/api/v1/auth/login", login(recovery[0])), 401, "invalid_totp")
 }
+
+// hasBidi reports whether s holds a bidi control character.
+func hasBidi(s string) bool {
+	return strings.ContainsAny(s, "\u202A\u202B\u202C\u202D\u202E\u2066\u2067\u2068\u2069")
+}
+
+// The user name a visitor types reaches the audit log and the lockout
+// notification without bidi controls, which could disguise it there.
+func TestAttackerChosenNamesDropBidiControls(t *testing.T) {
+	e := newEnv(t)
+	var events [][2]string
+	e.srv.OnSecurity(func(title, body string) { events = append(events, [2]string{title, body}) })
+	bad := map[string]string{"username": "mal\u202Eory\x07", "password": "wrong-password"}
+
+	wantError(t, e.do(t, nil, "POST", "/api/v1/auth/login", bad), 401, "invalid_credentials")
+	e.wantAudit(t, "login.fail", "user:malory", "malory")
+	for i := 1; i < auth.LoginMaxFailures; i++ {
+		e.do(t, nil, "POST", "/api/v1/auth/login", bad)
+	}
+	e.wantAudit(t, "login.locked", "user:malory", "malory")
+	if len(events) != 1 || hasBidi(events[0][1]) || !strings.Contains(events[0][1], "User name: malory\n") {
+		t.Fatalf("security events = %q; want the name without bidi controls", events)
+	}
+
+	b := newBareEnv(t)
+	b.prepareSetup(t)
+	wantError(t, b.do(t, nil, "POST", "/api/v1/setup", map[string]string{"username": bad["username"], "password": testPassword, "setup_code": "wrong"}), 400, "invalid_setup_code")
+	b.wantAudit(t, "setup.fail", "setup", "malory")
+}

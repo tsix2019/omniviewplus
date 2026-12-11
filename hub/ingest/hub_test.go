@@ -403,6 +403,9 @@ func TestEnrollDropsBidiControlsFromNames(t *testing.T) {
 	h := helloMsg()
 	h.GetHello().NameHint = "edge\u202E-box"
 	h.GetHello().Hostname = "\u2067host-1\u2069"
+	h.GetHello().Platform = "Ubuntu\u202E 24.04"
+	h.GetHello().Kernel = "6.8\u202A.0"
+	h.GetHello().AgentVersion = "0.1\u2068.0"
 	_, w, _ := e.connect(t, enrollHeader(enr, fingerprint("machine-bidi")), h)
 	d, err := e.st.GetDevice(context.Background(), w.GetDeviceId())
 	if err != nil {
@@ -410,6 +413,9 @@ func TestEnrollDropsBidiControlsFromNames(t *testing.T) {
 	}
 	if d.Name != "edge-box" || d.Hostname != "host-1" {
 		t.Fatalf("device name %q, hostname %q; want the bidi controls removed", d.Name, d.Hostname)
+	}
+	if d.Platform != "Ubuntu 24.04" || d.Kernel != "6.8.0" || d.AgentVersion != "0.1.0" {
+		t.Fatalf("platform %q, kernel %q, agent version %q; want the bidi controls removed", d.Platform, d.Kernel, d.AgentVersion)
 	}
 }
 

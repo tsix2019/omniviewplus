@@ -11,7 +11,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/tsix2019/omniviewplus/hub/api"
-	"github.com/tsix2019/omniviewplus/hub/display"
 	"github.com/tsix2019/omniviewplus/hub/notify"
 	"github.com/tsix2019/omniviewplus/hub/store"
 )
@@ -113,7 +112,7 @@ func containsMask(v any) bool {
 // Validate accepted: masked values resolved against the stored config, then
 // checked strictly (canonical keys only), never the raw submission.
 func (e *Engine) buildChannel(in *channelInput, old *store.Channel) (store.Channel, error) {
-	c := store.Channel{Name: strings.TrimSpace(display.StripBidi(in.Name)), Type: in.Type, Enabled: true, MinSeverity: in.MinSeverity}
+	c := store.Channel{Name: cleanName(in.Name), Type: in.Type, Enabled: true, MinSeverity: in.MinSeverity}
 	if in.Enabled != nil {
 		c.Enabled = *in.Enabled
 	}

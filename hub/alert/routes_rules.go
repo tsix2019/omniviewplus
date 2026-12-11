@@ -65,6 +65,12 @@ func toRuleJSON(r *store.AlertRule) ruleJSON {
 	}
 }
 
+// cleanName is a rule or channel name as stored and shown: without control
+// or bidi characters, trimmed. The callers' byte limits apply afterwards;
+// the rune cap here only bounds the work on an oversized input, which the
+// limit then refuses.
+func cleanName(s string) string { return strings.TrimSpace(display.Clean(s, 1024)) }
+
 // finite reports whether f is neither NaN nor an infinity. JSON cannot carry
 // those values; the check guards every comparison below anyway.
 func finite(f float64) bool { return !math.IsNaN(f) && !math.IsInf(f, 0) }
@@ -72,7 +78,7 @@ func finite(f float64) bool { return !math.IsNaN(f) && !math.IsInf(f, 0) }
 // buildRule validates the input and returns the rule to store.
 func (e *Engine) buildRule(ctx context.Context, in *ruleInput) (store.AlertRule, error) {
 	r := store.AlertRule{
-		Name: strings.TrimSpace(display.StripBidi(in.Name)), ScopeType: in.ScopeType, Kind: in.Kind, Metric: in.Metric, Label: in.Label,
+		Name: cleanName(in.Name), ScopeType: in.ScopeType, Kind: in.Kind, Metric: in.Metric, Label: in.Label,
 		Op: in.Op, RecoverThreshold: in.RecoverThreshold, DurationSec: in.DurationSec,
 		Severity: in.Severity, RepeatSec: 1800, Enabled: true,
 	}

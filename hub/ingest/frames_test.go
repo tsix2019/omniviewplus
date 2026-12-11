@@ -463,14 +463,14 @@ func TestUpgradeResultCallback(t *testing.T) {
 	c, _, _ := e.connect(t, bearer(tok), helloMsg())
 
 	send(t, c, &ovpv1.AgentMessage{Body: &ovpv1.AgentMessage_UpgradeResult{UpgradeResult: &ovpv1.UpgradeResult{
-		Version: "0.2.0", Ok: false, Error: "checksum\x00 mismatch " + strings.Repeat("x", 400)}}})
+		Version: "0.2.\u202E0", Ok: false, Error: "checksum\x00 \u2066mismatch\u2069 " + strings.Repeat("x", 400)}}})
 	e.waitFrames(t, 1)
 	select {
 	case res := <-got:
 		if res.id != id || res.r.GetVersion() != "0.2.0" || res.r.GetOk() {
 			t.Fatalf("callback got %+v", res)
 		}
-		if msg := res.r.GetError(); strings.ContainsRune(msg, 0) || len([]rune(msg)) > 256 || !strings.HasPrefix(msg, "checksum") {
+		if msg := res.r.GetError(); strings.ContainsRune(msg, 0) || len([]rune(msg)) > 256 || !strings.HasPrefix(msg, "checksum mismatch") {
 			t.Fatalf("error text was not cleaned: %d runes", len([]rune(msg)))
 		}
 	default:

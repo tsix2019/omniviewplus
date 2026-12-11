@@ -346,10 +346,15 @@ func readHello(ctx context.Context, conn *websocket.Conn) (*ovpv1.Hello, error) 
 	if hello.GetProtocol() == 0 {
 		return nil, errors.New("protocol version missing")
 	}
-	// The host name and the name hint become the device's displayed name
-	// and host name: drop bidi controls, which validate keeps.
+	// These are shown in the panel (the host name and the name hint become
+	// the device's displayed name and host name): drop bidi controls, which
+	// validate keeps.
 	hello.Hostname = display.StripBidi(hello.Hostname)
 	hello.NameHint = display.StripBidi(hello.NameHint)
+	hello.Os = display.StripBidi(hello.Os)
+	hello.Platform = display.StripBidi(hello.Platform)
+	hello.Kernel = display.StripBidi(hello.Kernel)
+	hello.AgentVersion = display.StripBidi(hello.AgentVersion)
 	return hello, nil
 }
 
