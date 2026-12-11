@@ -89,8 +89,13 @@ type Service struct {
 	lastAttempt time.Time
 	attempted   bool
 	lastErr     error
+	lastRel     *ghrelease.Release // release seen by the last attempt; nil if it failed
 
-	afterCheck func() // test hook: called after every periodic check
+	flightMu sync.Mutex         // guards flights
+	flights  map[string]*flight // agent file name -> fetch in progress (see fetchOnce)
+
+	afterCheck  func() // test hook: called after every periodic check
+	joinedFetch func() // test hook: called when Upgrade waits for another caller's fetch
 }
 
 func New(o Options) *Service {
@@ -101,7 +106,7 @@ func New(o Options) *Service {
 	s := &Service{
 		settings: o.Settings, devices: o.Devices, agents: o.Agents, clk: o.Clock,
 		gh: o.GitHub, repo: o.Repo, enabled: o.Enabled, version: o.Version,
-		publicURL: o.PublicURL, log: log,
+		publicURL: o.PublicURL, log: log, flights: map[string]*flight{},
 	}
 	if o.Agents != nil {
 		// ingest.Hub keeps a single callback, so registering again replaces
@@ -165,27 +170,51 @@ func (s *Service) check(ctx context.Context, throttle bool) (Status, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if _, err := s.latestLocked(ctx, throttle); err != nil {
+		return Status{}, err
+	}
+	return s.Status(ctx)
+}
+
+// latestRelease returns GitHub's latest release for Upgrade. It goes through
+// the same lock and ManualCheckCooldown as CheckNow, so upgrades cannot hammer
+// the API either: inside the cooldown it returns the release (or error) of the
+// previous attempt, and a request that does reach GitHub is stored like any
+// other check. It returns ErrDisabled, without contacting GitHub, when checks
+// are disabled.
+func (s *Service) latestRelease(ctx context.Context) (*ghrelease.Release, error) {
+	if !s.enabled {
+		return nil, ErrDisabled
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.latestLocked(ctx, true)
+}
+
+// latestLocked performs a check, or with throttle returns the cached result
+// of one inside the cooldown. s.mu must be held.
+func (s *Service) latestLocked(ctx context.Context, throttle bool) (*ghrelease.Release, error) {
 	now := s.clk.Now()
 	if throttle && s.attempted && now.Sub(s.lastAttempt) < ManualCheckCooldown {
-		if s.lastErr != nil {
-			return Status{}, s.lastErr
-		}
-		return s.Status(ctx)
+		return s.lastRel, s.lastErr
 	}
-	st, err := s.fetchAndStore(ctx, now)
+	rel, err := s.fetchAndStore(ctx, now)
 	if err != nil && ctx.Err() != nil {
 		// The caller gave up; that says nothing about GitHub, so don't
 		// start a cooldown or cache the error.
-		return st, err
+		return nil, err
 	}
-	s.attempted, s.lastAttempt, s.lastErr = true, now, err
-	return st, err
+	if err != nil {
+		rel = nil
+	}
+	s.attempted, s.lastAttempt, s.lastErr, s.lastRel = true, now, err, rel
+	return rel, err
 }
 
-func (s *Service) fetchAndStore(ctx context.Context, now time.Time) (Status, error) {
+func (s *Service) fetchAndStore(ctx context.Context, now time.Time) (*ghrelease.Release, error) {
 	rel, err := s.gh.Latest(ctx)
 	if err != nil {
-		return Status{}, err
+		return nil, err
 	}
 	for _, kv := range [][2]string{
 		{KeyLatest, rel.Version},
@@ -193,10 +222,10 @@ func (s *Service) fetchAndStore(ctx context.Context, now time.Time) (Status, err
 		{KeyCheckedAt, strconv.FormatInt(now.UnixMilli(), 10)},
 	} {
 		if err := s.settings.SetSetting(ctx, kv[0], kv[1]); err != nil {
-			return Status{}, err
+			return nil, err
 		}
 	}
-	return s.Status(ctx)
+	return rel, nil
 }
 
 // Status reports the stored result of the last successful check.
