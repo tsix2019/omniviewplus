@@ -2,12 +2,12 @@ package probe
 
 import (
 	"context"
-	"crypto/x509"
 	"log/slog"
 	"sync"
 	"time"
 
 	"github.com/tsix2019/omniviewplus/internal/clock"
+	iprobe "github.com/tsix2019/omniviewplus/internal/probe"
 	ovpv1 "github.com/tsix2019/omniviewplus/proto/ovp/v1"
 	"github.com/tsix2019/omniviewplus/proto/validate"
 )
@@ -28,10 +28,10 @@ const (
 // with Drain through the mutex-guarded results buffer. Run does not return
 // until every worker it started has returned.
 type Scheduler struct {
-	allow Allowlist
-	clk   clock.Clock
-	log   *slog.Logger
-	run   func(ctx context.Context, spec *ovpv1.ProbeSpec, allow Allowlist) Result
+	clk      clock.Clock
+	log      *slog.Logger
+	run      func(ctx context.Context, spec *ovpv1.ProbeSpec) iprobe.Result
+	supports func(spec *ovpv1.ProbeSpec) bool
 
 	specsC chan []*ovpv1.ProbeSpec // capacity 1, latest wins
 	doneC  chan *entry
@@ -52,28 +52,20 @@ type entry struct {
 	running bool
 }
 
-// NewScheduler returns a scheduler that checks targets against allow.
-func NewScheduler(allow Allowlist, clk clock.Clock, log *slog.Logger) *Scheduler {
+// NewScheduler returns a scheduler that executes probes with runner. The
+// runner's allowlist and root CAs apply to every probe; probes the runner
+// does not support are ignored.
+func NewScheduler(runner *iprobe.Runner, clk clock.Clock, log *slog.Logger) *Scheduler {
 	return &Scheduler{
-		allow:  allow,
-		clk:    clk,
-		log:    log,
-		run:    Run,
-		specsC: make(chan []*ovpv1.ProbeSpec, 1),
-		doneC:  make(chan *entry),
-		syncC:  make(chan chan int),
-		sem:    make(chan struct{}, MaxConcurrent),
+		clk:      clk,
+		log:      log,
+		run:      runner.Run,
+		supports: runner.Supports,
+		specsC:   make(chan []*ovpv1.ProbeSpec, 1),
+		doneC:    make(chan *entry),
+		syncC:    make(chan chan int),
+		sem:      make(chan struct{}, MaxConcurrent),
 	}
-}
-
-// UseRootCAs makes HTTPS probes verify certificates against pool instead of
-// the system roots. The agent passes the system roots plus OVP_CA_FILE, so
-// internal services signed by the hub's private CA can be probed. Call it
-// before Run.
-func (s *Scheduler) UseRootCAs(pool *x509.CertPool) {
-	r := *std
-	r.roots = pool
-	s.run = r.run
 }
 
 // SetSpecs replaces the full set of probes. It is safe to call from any
@@ -179,9 +171,7 @@ func (s *Scheduler) merge(old map[int64]*entry, specs []*ovpv1.ProbeSpec, now ti
 		if sp == nil {
 			continue
 		}
-		switch sp.GetKind() {
-		case KindHTTP, KindTCP, KindProcess:
-		default:
+		if !s.supports(sp) {
 			s.log.Warn("ignoring probe of unsupported kind", "id", sp.GetId(), "kind", sp.GetKind())
 			continue
 		}
@@ -209,7 +199,7 @@ func (s *Scheduler) exec(ctx context.Context, id int64, e *entry, spec *ovpv1.Pr
 		return
 	}
 	at := s.clk.Now()
-	res := s.run(ctx, spec, s.allow)
+	res := s.run(ctx, spec)
 	<-s.sem
 	if ctx.Err() != nil {
 		return // cut short by shutdown: not a verdict on the target
@@ -221,6 +211,8 @@ func (s *Scheduler) exec(ctx context.Context, id int64, e *entry, spec *ovpv1.Pr
 		Ok:          res.OK,
 		LatencyMs:   res.LatencyMS,
 		Detail:      res.Detail,
+		Value:       res.Value,
+		HasValue:    res.HasValue,
 	})
 	select {
 	case s.doneC <- e:

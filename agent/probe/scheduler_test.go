@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/tsix2019/omniviewplus/internal/clock"
+	iprobe "github.com/tsix2019/omniviewplus/internal/probe"
 	ovpv1 "github.com/tsix2019/omniviewplus/proto/ovp/v1"
 )
 
@@ -22,10 +23,10 @@ type schedHarness struct {
 }
 
 // newSchedHarness starts a scheduler whose probes are executed by run.
-func newSchedHarness(t *testing.T, run func(ctx context.Context, spec *ovpv1.ProbeSpec) Result) *schedHarness {
+func newSchedHarness(t *testing.T, run func(ctx context.Context, spec *ovpv1.ProbeSpec) iprobe.Result) *schedHarness {
 	h := &schedHarness{t: t, clk: clock.NewFake(schedStart), results: make(chan struct{}, 1024)}
-	h.s = NewScheduler(mustAllow(t, "none"), h.clk, slog.New(slog.DiscardHandler))
-	h.s.run = func(ctx context.Context, spec *ovpv1.ProbeSpec, _ Allowlist) Result { return run(ctx, spec) }
+	h.s = NewScheduler(&iprobe.Runner{}, h.clk, slog.New(slog.DiscardHandler))
+	h.s.run = run
 	h.s.onResult = func() { h.results <- struct{}{} }
 	ctx, cancel := context.WithCancel(context.Background())
 	finished := make(chan struct{})
@@ -64,10 +65,12 @@ func (h *schedHarness) waitResults(n int) {
 }
 
 func tcpSpec(id int64, intervalSec uint32) *ovpv1.ProbeSpec {
-	return &ovpv1.ProbeSpec{Id: id, Kind: KindTCP, Target: "127.0.0.1:80", IntervalSec: intervalSec, TimeoutSec: 5}
+	return &ovpv1.ProbeSpec{Id: id, Kind: iprobe.KindTCP, Target: "127.0.0.1:80", IntervalSec: intervalSec, TimeoutSec: 5}
 }
 
-func okRun(context.Context, *ovpv1.ProbeSpec) Result { return Result{OK: true, LatencyMS: 7} }
+func okRun(context.Context, *ovpv1.ProbeSpec) iprobe.Result {
+	return iprobe.Result{OK: true, LatencyMS: 7}
+}
 
 func TestSchedulerRunsImmediatelyThenEveryInterval(t *testing.T) {
 	h := newSchedHarness(t, okRun)
@@ -141,12 +144,12 @@ func TestSchedulerClampsInterval(t *testing.T) {
 
 func TestSchedulerSkipsRoundWhileProbeStillRunning(t *testing.T) {
 	release := make(chan struct{})
-	h := newSchedHarness(t, func(ctx context.Context, _ *ovpv1.ProbeSpec) Result {
+	h := newSchedHarness(t, func(ctx context.Context, _ *ovpv1.ProbeSpec) iprobe.Result {
 		select {
 		case <-release:
 		case <-ctx.Done():
 		}
-		return Result{OK: true}
+		return iprobe.Result{OK: true}
 	})
 	h.s.SetSpecs([]*ovpv1.ProbeSpec{tcpSpec(1, 10)})
 	if n := h.sync(); n != 1 {
@@ -168,7 +171,7 @@ func TestSchedulerLimitsConcurrency(t *testing.T) {
 	started := make(chan struct{}, 64)
 	var inFlight, peak atomic.Int32
 	var mu sync.Mutex
-	h := newSchedHarness(t, func(ctx context.Context, _ *ovpv1.ProbeSpec) Result {
+	h := newSchedHarness(t, func(ctx context.Context, _ *ovpv1.ProbeSpec) iprobe.Result {
 		n := inFlight.Add(1)
 		mu.Lock()
 		if n > peak.Load() {
@@ -181,7 +184,7 @@ func TestSchedulerLimitsConcurrency(t *testing.T) {
 		case <-ctx.Done():
 		}
 		inFlight.Add(-1)
-		return Result{OK: true}
+		return iprobe.Result{OK: true}
 	})
 	var specs []*ovpv1.ProbeSpec
 	for id := int64(1); id <= 20; id++ {
@@ -206,12 +209,12 @@ func TestSchedulerLimitsConcurrency(t *testing.T) {
 }
 
 func TestSchedulerDropsResultsOfCancelledRuns(t *testing.T) {
-	s := NewScheduler(mustAllow(t, "none"), clock.NewFake(schedStart), slog.New(slog.DiscardHandler))
+	s := NewScheduler(&iprobe.Runner{}, clock.NewFake(schedStart), slog.New(slog.DiscardHandler))
 	started := make(chan struct{})
-	s.run = func(ctx context.Context, _ *ovpv1.ProbeSpec, _ Allowlist) Result {
+	s.run = func(ctx context.Context, _ *ovpv1.ProbeSpec) iprobe.Result {
 		close(started) // the fake clock never advances, so this probe runs once
 		<-ctx.Done()
-		return Result{OK: false, Detail: "context canceled"}
+		return iprobe.Result{OK: false, Detail: "context canceled"}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	finished := make(chan struct{})
@@ -235,12 +238,25 @@ func TestSchedulerDropsResultsOfCancelledRuns(t *testing.T) {
 }
 
 func TestSchedulerKeepsNewest500Results(t *testing.T) {
-	s := NewScheduler(mustAllow(t, "none"), clock.NewFake(schedStart), slog.New(slog.DiscardHandler))
+	s := NewScheduler(&iprobe.Runner{}, clock.NewFake(schedStart), slog.New(slog.DiscardHandler))
 	for i := int64(0); i < 600; i++ {
 		s.record(&ovpv1.ProbeResult{ProbeId: i})
 	}
 	got := s.Drain()
 	if len(got) != 500 || got[0].ProbeId != 100 || got[499].ProbeId != 599 {
 		t.Errorf("kept %d results, first id %d, last id %d; want 500, 100, 599", len(got), got[0].ProbeId, got[len(got)-1].ProbeId)
+	}
+}
+
+func TestSchedulerCarriesProbeValue(t *testing.T) {
+	h := newSchedHarness(t, func(context.Context, *ovpv1.ProbeSpec) iprobe.Result {
+		return iprobe.Result{OK: true, LatencyMS: 3, Value: 12.5, HasValue: true}
+	})
+	h.s.SetSpecs([]*ovpv1.ProbeSpec{tcpSpec(1, 10)})
+	h.sync()
+	h.waitResults(1)
+	got := h.s.Drain()
+	if len(got) != 1 || !got[0].HasValue || got[0].Value != 12.5 {
+		t.Fatalf("results = %v, want one result carrying value 12.5", got)
 	}
 }

@@ -34,6 +34,8 @@ type Result struct {
 	OK        bool
 	LatencyMS uint32
 	Detail    string
+	Value     float64 // optional number (days left, packet loss %); see HasValue
+	HasValue  bool
 }
 
 type runner struct {
@@ -53,10 +55,10 @@ var std = &runner{
 	goos:  runtime.GOOS,
 }
 
-// Run executes one probe. A target refused by the allowlist yields
-// Result{OK: false, Detail: "blocked by agent allowlist"}.
+// Run executes one probe with the default Runner settings. A target refused
+// by the allowlist yields Result{OK: false, Detail: "blocked by agent allowlist"}.
 func Run(ctx context.Context, spec *ovpv1.ProbeSpec, allow Allowlist) Result {
-	return std.run(ctx, spec, allow)
+	return (&Runner{Allow: allow}).Run(ctx, spec)
 }
 
 func (r *runner) run(ctx context.Context, spec *ovpv1.ProbeSpec, allow Allowlist) Result {

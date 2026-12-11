@@ -24,6 +24,7 @@ import (
 	"github.com/tsix2019/omniviewplus/agent/transport"
 	"github.com/tsix2019/omniviewplus/agent/upgrade"
 	"github.com/tsix2019/omniviewplus/internal/clock"
+	iprobe "github.com/tsix2019/omniviewplus/internal/probe"
 	"github.com/tsix2019/omniviewplus/proto/meta"
 	ovpv1 "github.com/tsix2019/omniviewplus/proto/ovp/v1"
 	"github.com/tsix2019/omniviewplus/proto/validate"
@@ -107,7 +108,7 @@ func serve(ctx context.Context, cfg *config.Config, clk clock.Clock, exit func(i
 		return fail(err)
 	}
 	hubClient := hubHTTPClient(roots)
-	allow, err := probe.ParseAllowlist(cfg.ProbeAllow)
+	allow, err := iprobe.ParseAllowlist(cfg.ProbeAllow)
 	if err != nil {
 		return fail(err)
 	}
@@ -122,10 +123,9 @@ func serve(ctx context.Context, cfg *config.Config, clk clock.Clock, exit func(i
 	// The runner is not safe for concurrent use: only the transport loop
 	// calls it, through Options.Collect.
 	runner := collector.NewRunner(enabled, clk, log)
-	sched := probe.NewScheduler(allow, clk, log)
-	if roots != nil {
-		sched.UseRootCAs(roots) // HTTPS probes trust the hub's private CA too
-	}
+	// HTTPS probes trust the hub's private CA (OVP_CA_FILE) too; roots is
+	// nil without one, which means the system roots.
+	sched := probe.NewScheduler(&iprobe.Runner{Allow: allow, Clock: clk, RootCAs: roots}, clk, log)
 	// The extension sends snapshots and log chunks through client.Send, which
 	// never blocks and reports false while offline or after Run returned.
 	// client is set before anything can call the send function: the

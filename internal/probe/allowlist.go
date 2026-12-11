@@ -1,5 +1,7 @@
-// Package probe runs the availability checks the hub asks for, restricted by
-// a local allowlist so that a compromised hub cannot use the agent to scan
+// Package probe executes availability checks for the agent and the hub. Its
+// entry point is Runner. Every network target is checked against an
+// Allowlist after DNS resolution and the connection goes to the checked
+// address only, so that a compromised hub cannot use an agent to scan
 // arbitrary targets.
 package probe
 

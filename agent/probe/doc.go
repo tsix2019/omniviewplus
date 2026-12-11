@@ -1,2 +1,3 @@
-// Package probe runs probes and enforces the probe target allowlist.
+// Package probe schedules the probes the hub sends to this agent and runs
+// them with an internal/probe Runner, which enforces the target allowlist.
 package probe

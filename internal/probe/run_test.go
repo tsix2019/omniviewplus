@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/x509"
 	"fmt"
-	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -208,11 +207,12 @@ func TestRunHTTPSUsesTheConfiguredRootCAs(t *testing.T) {
 		t.Errorf("without the private CA: %+v, want a certificate error", res)
 	}
 
+	if res := (&Runner{Allow: local}).Run(ctx, httpSpec(srv.URL)); res.OK || !strings.Contains(res.Detail, "certificate") {
+		t.Errorf("Runner without RootCAs: %+v, want a certificate error", res)
+	}
 	pool := x509.NewCertPool()
 	pool.AddCert(srv.Certificate())
-	s := NewScheduler(local, clock.Real(), slog.New(slog.DiscardHandler))
-	s.UseRootCAs(pool)
-	if res := s.run(ctx, httpSpec(srv.URL), local); !res.OK {
-		t.Errorf("with the private CA: %+v, want success", res)
+	if res := (&Runner{Allow: local, RootCAs: pool}).Run(ctx, httpSpec(srv.URL)); !res.OK {
+		t.Errorf("Runner with the private CA: %+v, want success", res)
 	}
 }
