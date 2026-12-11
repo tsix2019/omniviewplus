@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
@@ -874,5 +875,100 @@ func TestPrimeDomains(t *testing.T) {
 	}
 	if rec := getOn(env, testDomain, "/login"); rec.Code != http.StatusNotFound {
 		t.Fatalf("after PrimeDomains = %d, want 404", rec.Code)
+	}
+}
+
+// captureLog sends pub's log to a buffer and returns a counter of the
+// lines that contain msg.
+func captureLog(pub *Public) (count func(msg string) int) {
+	var mu sync.Mutex
+	var buf strings.Builder
+	pub.log = slog.New(slog.NewTextHandler(writerFunc(func(b []byte) (int, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return buf.Write(b)
+	}), nil))
+	return func(msg string) int {
+		mu.Lock()
+		defer mu.Unlock()
+		return strings.Count(buf.String(), msg)
+	}
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(b []byte) (int, error) { return f(b) }
+
+// A failing domain-table reload is retried at most once a second, with
+// one log line per retry; requests in between use the current table.
+func TestDomainReloadBacksOff(t *testing.T) {
+	env, pub := publicEnv(t, true, testDomain)
+	env.Handler = pub.Wrap(panelStub(env))
+	logged := captureLog(pub)
+	const msg = "load custom domains"
+	login := func() int { return getOn(env, testDomain, "/login").Code }
+
+	if c := login(); c != http.StatusNotFound {
+		t.Fatalf("bound host = %d, want 404", c)
+	}
+	restore := breakStatusPages(t, env)
+	pub.Invalidate()
+	for i := 0; i < 5; i++ {
+		if c := login(); c != http.StatusNotFound {
+			t.Fatalf("request %d = %d, want 404", i+1, c)
+		}
+	}
+	if n := logged(msg); n != 1 {
+		t.Fatalf("5 requests in the same instant logged %d failed loads, want 1", n)
+	}
+	env.Clock.Advance(999 * time.Millisecond)
+	login()
+	if n := logged(msg); n != 1 {
+		t.Fatalf("a retry within the second: %d failed loads logged, want 1", n)
+	}
+	env.Clock.Advance(time.Millisecond)
+	login()
+	if n := logged(msg); n != 2 {
+		t.Fatalf("after a second: %d failed loads logged, want 2", n)
+	}
+
+	// Recovery: the unbinding is picked up by the first retry that is due.
+	restore()
+	execSQL(t, env, `UPDATE status_pages SET domain = '' WHERE slug = ?`, fxSlug)
+	env.Clock.Advance(999 * time.Millisecond)
+	if c := login(); c != http.StatusNotFound {
+		t.Fatalf("within the back-off = %d, want 404 from the stale table", c)
+	}
+	env.Clock.Advance(time.Millisecond)
+	if c := login(); c != http.StatusTeapot {
+		t.Fatalf("after the back-off = %d, want pass-through (domain unbound)", c)
+	}
+	if n := logged(msg); n != 2 {
+		t.Fatalf("%d failed loads logged, want 2", n)
+	}
+}
+
+// A view that keeps failing to build is logged at most once a second.
+func TestBuildErrorsAreLoggedOncePerSecond(t *testing.T) {
+	env, pub := publicEnv(t, true, "")
+	logged := captureLog(pub)
+	const msg = "build public view"
+	execSQL(t, env, `ALTER TABLE status_incidents RENAME TO status_incidents_gone`)
+
+	for _, p := range []string{jsonPath, jsonPath, badgePath + "1.svg", "/status/" + fxSlug, "/status/" + fxSlug} {
+		if rec := getOn(env, "", p); rec.Code != http.StatusInternalServerError {
+			t.Fatalf("GET %s = %d, want 500", p, rec.Code)
+		}
+	}
+	if n := logged(msg); n != 1 {
+		t.Fatalf("5 failures in the same instant logged %d times, want 1", n)
+	}
+	env.Clock.Advance(time.Second)
+	getOn(env, "", jsonPath)
+	if n := logged(msg); n != 2 {
+		t.Fatalf("after a second: logged %d times, want 2", n)
+	}
+	if n := logged("suppressed=4"); n != 1 {
+		t.Errorf("the second line does not count the 4 suppressed failures")
 	}
 }

@@ -29,6 +29,10 @@ const (
 	publicRateLimit  = 60
 	publicRateWindow = time.Minute
 
+	// errorRetryEvery spaces retries of a failing domain-table load and
+	// repeated error log lines.
+	errorRetryEvery = time.Second
+
 	slugMetaName = "ovp-status-slug"
 	// Same policy the panel sends (phase 1 spec, section 10).
 	shellCSP = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self'"
@@ -87,6 +91,9 @@ type Public struct {
 	clientIP func(*http.Request) string
 	limiter  *rateLimiter
 
+	// log receives the hub's error logs; nil means slog.Default().
+	log *slog.Logger
+
 	// afterBuild, when set (tests only), runs when a view has been built,
 	// before it is cached.
 	afterBuild func(slug string)
@@ -96,8 +103,33 @@ type Public struct {
 	views   map[string]*cachedView
 	flights map[string]*flight
 
-	domMu   sync.Mutex // serialises reloads of domains and Invalidate
-	domains atomic.Pointer[domainTable]
+	domMu       sync.Mutex // serialises reloads of domains and Invalidate
+	domains     atomic.Pointer[domainTable]
+	domFailedAt time.Time // last failed reload, zero after a success; guarded by domMu
+
+	buildErrs errorLog
+}
+
+// errorLog lets a repeating error through to the log at most once per
+// errorRetryEvery and counts the ones it held back.
+type errorLog struct {
+	mu         sync.Mutex
+	at         time.Time
+	suppressed int
+}
+
+// allow reports whether to log now and how many were held back since the
+// last line.
+func (e *errorLog) allow(now time.Time) (bool, int) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !e.at.IsZero() && now.Sub(e.at) < errorRetryEvery {
+		e.suppressed++
+		return false, 0
+	}
+	n := e.suppressed
+	e.at, e.suppressed = now, 0
+	return true, n
 }
 
 func NewPublic(o PublicOptions) *Public {
@@ -129,11 +161,14 @@ func (p *Public) Invalidate() {
 	p.flights = map[string]*flight{}
 	p.mu.Unlock()
 	// Waits for a reload in progress, so that it cannot store a table
-	// read before the change. A zero "at" makes the next request reload.
+	// read before the change. A zero "at" makes the next request reload,
+	// and so does clearing the back-off: the change was just written, so
+	// the store is likely reachable again.
 	p.domMu.Lock()
 	if t := p.domains.Load(); t != nil {
 		p.domains.Store(&domainTable{byHost: t.byHost})
 	}
+	p.domFailedAt = time.Time{}
 	p.domMu.Unlock()
 }
 
@@ -182,17 +217,29 @@ func (p *Public) domainFor(ctx context.Context, host string) (store.StatusDomain
 // loadDomains reloads the domain table unless another request just did.
 // When the store fails it keeps the previous table, stale or not, so the
 // last known domains stay isolated; only before the first successful load
-// is no host treated as a custom domain (see PrimeDomains).
+// is no host treated as a custom domain (see PrimeDomains). A failed load
+// is retried at most once per errorRetryEvery, and while another request
+// reloads, requests that have a table use it instead of waiting.
 func (p *Public) loadDomains(ctx context.Context) *domainTable {
-	p.domMu.Lock()
+	if cur := p.domains.Load(); cur != nil {
+		if !p.domMu.TryLock() {
+			return cur
+		}
+	} else {
+		p.domMu.Lock()
+	}
 	defer p.domMu.Unlock()
 	now := p.clk.Now()
 	if t := p.domains.Load(); t != nil && now.Sub(t.at) < viewTTL {
 		return t
 	}
+	if !p.domFailedAt.IsZero() && now.Sub(p.domFailedAt) < errorRetryEvery {
+		return p.domains.Load()
+	}
 	t, err := p.reloadDomainsLocked(ctx, now)
 	if err != nil {
-		slog.Error("statuspage: load custom domains", "err", err)
+		p.domFailedAt = now
+		p.logger().Error("statuspage: load custom domains", "err", err)
 		return p.domains.Load()
 	}
 	return t
@@ -220,6 +267,7 @@ func (p *Public) reloadDomainsLocked(ctx context.Context, now time.Time) (*domai
 		t.byHost[hostOnly(d.Domain)] = d
 	}
 	p.domains.Store(t)
+	p.domFailedAt = time.Time{}
 	return t, nil
 }
 
@@ -369,9 +417,7 @@ func (p *Public) lookup(w http.ResponseWriter, r *http.Request) (*cachedView, bo
 		return nil, false
 	}
 	if err != nil {
-		if r.Context().Err() == nil {
-			slog.Error("statuspage: build public view", "err", err)
-		}
+		p.logBuildError(r, err)
 		writeError(w, http.StatusInternalServerError, "internal", "internal error")
 		return nil, false
 	}
@@ -448,9 +494,7 @@ func (p *Public) servePage(w http.ResponseWriter, r *http.Request, slug string) 
 	}
 	if _, err := p.view(r.Context(), slug); err != nil {
 		if !errors.Is(err, errNotPublished) {
-			if r.Context().Err() == nil {
-				slog.Error("statuspage: build public view", "err", err)
-			}
+			p.logBuildError(r, err)
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
 		}
@@ -468,7 +512,7 @@ func (p *Public) servePage(w http.ResponseWriter, r *http.Request, slug string) 
 	}
 	// Without the meta tag the app would start as the full panel.
 	if !bytes.Contains(index, []byte("</head>")) {
-		slog.Error("statuspage: index.html of the web build has no </head>")
+		p.logger().Error("statuspage: index.html of the web build has no </head>")
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
@@ -521,4 +565,24 @@ func writePageNotFound(w http.ResponseWriter) {
 
 func writeError(w http.ResponseWriter, status int, code, message string) {
 	api.WriteJSON(w, status, map[string]any{"error": map[string]string{"code": code, "message": message}})
+}
+
+func (p *Public) logger() *slog.Logger {
+	if p.log != nil {
+		return p.log
+	}
+	return slog.Default()
+}
+
+// logBuildError logs a failed view build, at most once per
+// errorRetryEvery; a build that fails for every request would otherwise
+// write a line per request. Requests whose client went away are not
+// logged.
+func (p *Public) logBuildError(r *http.Request, err error) {
+	if r.Context().Err() != nil {
+		return
+	}
+	if ok, suppressed := p.buildErrs.allow(p.clk.Now()); ok {
+		p.logger().Error("statuspage: build public view", "err", err, "suppressed", suppressed)
+	}
 }
