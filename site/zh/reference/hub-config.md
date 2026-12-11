@@ -28,7 +28,7 @@
 
 | 环境变量 | 文件键 | 参数 | 默认值 | 说明 |
 |---|---|---|---|---|
-| `OVP_DATA_DIR` | `data_dir` | `--data-dir` | Linux 为 `/var/lib/ovp-hub`，Docker 为 `/data`，macOS 为 `/usr/local/var/ovp-hub`，Windows 为 `%ProgramData%\OmniViewPlus\hub` | 存放数据库、主密钥、备份和采集端二进制的目录 |
+| `OVP_DATA_DIR` | `data_dir` | `--data-dir` | Linux 为 `/var/lib/ovp-hub`，Docker 为 `/data`，macOS 为 `/usr/local/var/ovp-hub`，Windows 为 `%ProgramData%\OmniViewPlus\hub` | 存放数据库、主密钥、备份和采集端二进制的目录；创建首个管理员之前还存放一次性安装码 |
 | `OVP_RETENTION_RAW` | `retention.raw` | `--retention-raw` | `24h` | 原始样本和原始探测结果的保留时间，不得短于 `2h` |
 | `OVP_RETENTION_1M` | `retention.m1` | `--retention-1m` | `168h` | 1 分钟均值的保留时间，不得短于 `48h` |
 | `OVP_RETENTION_1H` | `retention.h1` | `--retention-1h` | `8760h` | 1 小时均值的保留时间，不得短于 `retention.m1` |

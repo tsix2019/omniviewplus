@@ -57,6 +57,10 @@ Five failed sign-ins within 15 minutes lock that user name for 15 minutes, and t
 
 A two-step verification code can be used only once. After you sign in with a code, the same code is refused until the authenticator shows the next one (up to 30 seconds). Wait for the new code and try again. Recovery codes are one-time as well.
 
+## Where do I find the setup code?
+
+The setup wizard asks for a one-time code so that only someone with access to the hub's machine can create the first administrator. While no administrator exists, the hub logs the code at startup (a warning that contains `setup_code=`) and writes it to `setup-code` in its data directory: `docker logs ovp-hub` or `docker exec ovp-hub cat /data/setup-code` with Docker, `journalctl -u ovp-hub` or `sudo cat /var/lib/ovp-hub/setup-code` for a script install. Each restart makes a new code, so use the newest one. If the wizard says your address is locked, too many wrong codes were tried: wait 15 minutes. See the [quick start](/guide/quick-start).
+
 ## Which user names cannot be used?
 
 `agent`, `system` and `cli` are reserved names: the audit log uses them for enrolling agents, the hub itself and the `ovp-hub` command line. The setup wizard and **Settings → Users** refuse them. Users that already exist are not affected.

@@ -100,12 +100,24 @@ func (s *Server) handlePostSetup(w http.ResponseWriter, r *http.Request) error {
 		return alreadyDone
 	}
 	var req struct {
-		Username string `json:"username"`
-		Password string `json:"password"`
-		Locale   string `json:"locale"`
+		Username  string `json:"username"`
+		Password  string `json:"password"`
+		Locale    string `json:"locale"`
+		SetupCode string `json:"setup_code"`
 	}
 	if err := DecodeJSON(r, &req); err != nil {
 		return err
+	}
+	// The one-time code from the hub's log or <data_dir>/setup-code proves
+	// access to the hub's host, so the first visitor of a freshly started
+	// hub cannot claim it. It is checked before anything else is validated.
+	err = s.auth.CheckSetupCode(r.Context(), req.SetupCode, s.currentSetupCode(), clientIP(r))
+	if errors.Is(err, auth.ErrInvalidSetupCode) {
+		s.auditAs(r, nil, validate.CleanString(strings.TrimSpace(req.Username), 64), "setup.fail", "setup", map[string]any{"reason": "setup_code"})
+		return Error(http.StatusBadRequest, "invalid_setup_code", "wrong setup code; it is in the hub's log and in <data_dir>/setup-code")
+	}
+	if err != nil {
+		return err // *auth.LockedError: 429 locked with Retry-After
 	}
 	if err := checkUsername(req.Username); err != nil {
 		return err
@@ -125,6 +137,7 @@ func (s *Server) handlePostSetup(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	s.setupDone.Store(true)
+	s.dropSetupCode()
 	if err := s.StartSession(w, r, id); err != nil {
 		return err
 	}

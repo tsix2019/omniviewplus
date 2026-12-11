@@ -29,6 +29,15 @@ docker run -d --name ovp-hub --restart unless-stopped \
 
 用浏览器打开 `http://<服务端地址>:4399`。全新安装时面板会进入初始化向导，创建第一个管理员。密码至少 10 个字符。用户名 `agent`、`system` 和 `cli` 是保留名称，不能使用。
 
+向导还会要求输入一次性**安装码**，确保只有能访问服务端所在机器的人才能创建管理员。在还没有管理员时，服务端每次启动都会把安装码打印到日志中（一条包含 `setup_code=` 的警告），并写入数据目录下的 `setup-code` 文件。按上面的 Docker 命令启动时：
+
+```sh
+docker logs ovp-hub
+docker exec ovp-hub cat /data/setup-code
+```
+
+用脚本安装的服务端，执行 `journalctl -u ovp-hub` 或 `sudo cat /var/lib/ovp-hub/setup-code`。在 Windows 上，文件位于 `%ProgramData%\OmniViewPlus\hub\setup-code`。输入时不区分大小写，也可以省略连字符。服务端每次重启都会生成新的安装码；管理员创建成功后，该文件会被删除。输错安装码按你的 IP 地址的登录失败计数：15 分钟内错 5 次，该地址会被锁定 15 分钟。
+
 向导只在还没有任何用户时可用。之后的用户由管理员在**设置 → 用户**中创建。
 
 ## 3. 添加设备

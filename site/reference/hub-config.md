@@ -28,7 +28,7 @@ Durations use Go syntax such as `30s`, `15m` or `24h`. There is no day unit: 7 d
 
 | Environment variable | File key | Flag | Default | Description |
 |---|---|---|---|---|
-| `OVP_DATA_DIR` | `data_dir` | `--data-dir` | `/var/lib/ovp-hub` on Linux, `/data` in Docker, `/usr/local/var/ovp-hub` on macOS, `%ProgramData%\OmniViewPlus\hub` on Windows | Directory for the database, the master key, backups and agent binaries |
+| `OVP_DATA_DIR` | `data_dir` | `--data-dir` | `/var/lib/ovp-hub` on Linux, `/data` in Docker, `/usr/local/var/ovp-hub` on macOS, `%ProgramData%\OmniViewPlus\hub` on Windows | Directory for the database, the master key, backups and agent binaries, and the one-time setup code until the first administrator exists |
 | `OVP_RETENTION_RAW` | `retention.raw` | `--retention-raw` | `24h` | How long raw samples and raw probe results are kept. At least `2h` |
 | `OVP_RETENTION_1M` | `retention.m1` | `--retention-1m` | `168h` | How long 1-minute averages are kept. At least `48h` |
 | `OVP_RETENTION_1H` | `retention.h1` | `--retention-1h` | `8760h` | How long 1-hour averages are kept. Not shorter than `retention.m1` |

@@ -13,17 +13,18 @@ const { t, locale } = useI18n()
 const auth = useAuthStore()
 const router = useRouter()
 const step = ref<1 | 2>(1)
-const form = reactive({ username: 'admin', password: '', confirm: '' })
+const form = reactive({ code: '', username: 'admin', password: '', confirm: '' })
 const tried = ref(false)
 const error = ref('')
 const busy = ref(false)
 
 const errors = computed(() => ({
+  code: form.code.trim() !== '' ? '' : t('setup.codeRequired'),
   username: USERNAME.test(form.username) ? '' : t('setup.usernameInvalid'),
   password: form.password.length >= 10 ? '' : t('validation.passwordLength'),
   confirm: form.confirm === form.password ? '' : t('validation.passwordMismatch'),
 }))
-const shown = computed(() => (tried.value ? errors.value : { username: '', password: '', confirm: '' }))
+const shown = computed(() => (tried.value ? errors.value : { code: '', username: '', password: '', confirm: '' }))
 
 async function submit(): Promise<void> {
   tried.value = true
@@ -31,7 +32,12 @@ async function submit(): Promise<void> {
   if (Object.values(errors.value).some((e) => e !== '')) return
   busy.value = true
   try {
-    await auth.setup({ username: form.username, password: form.password, locale: locale.value === 'zh-CN' ? 'zh-CN' : 'en' })
+    await auth.setup({
+      username: form.username,
+      password: form.password,
+      locale: locale.value === 'zh-CN' ? 'zh-CN' : 'en',
+      setup_code: form.code.trim(),
+    })
     await router.replace({ name: 'overview' })
   } catch (e) {
     error.value = errorText(e)
@@ -49,6 +55,20 @@ async function submit(): Promise<void> {
       <button type="button" class="btn btn--primary" @click="step = 2">{{ t('common.next') }}</button>
     </div>
     <form v-else class="stack" novalidate @submit.prevent="submit">
+      <FormField v-slot="f" :label="t('setup.code')" :hint="t('setup.codeHint')" :error="shown.code" required>
+        <input
+          :id="f.id"
+          v-model="form.code"
+          class="input setup__code"
+          name="setup_code"
+          autocomplete="off"
+          autocapitalize="characters"
+          spellcheck="false"
+          placeholder="XXXX-XXXX-XXXX"
+          :aria-describedby="f.describedby"
+          :aria-invalid="f.invalid"
+        />
+      </FormField>
       <FormField v-slot="f" :label="t('setup.username')" :error="shown.username" required>
         <input
           :id="f.id"
@@ -95,5 +115,9 @@ async function submit(): Promise<void> {
 <style scoped>
 .setup__actions {
   justify-content: space-between;
+}
+
+.setup__code {
+  font-family: var(--ovp-font-mono);
 }
 </style>

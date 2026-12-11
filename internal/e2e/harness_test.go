@@ -32,7 +32,7 @@ import (
 
 // Request bodies defined by proto/openapi.yaml (written by the API plan).
 const (
-	setupBody       = `{"username":"admin","password":"e2e-correct-horse-battery"}`
+	setupBody       = `{"username":"admin","password":"e2e-correct-horse-battery","setup_code":%q}`
 	loginBody       = `{"username":"admin","password":"e2e-correct-horse-battery"}`
 	enrollTokenBody = `{"name":"e2e"}`
 )
@@ -336,11 +336,27 @@ func (h *Hub) post(path, body string) (int, []byte) {
 	return resp.StatusCode, b
 }
 
-// Setup creates the administrator and signs in.
+// setupCodeFile is the file in the data directory that holds the one-time
+// setup code while no administrator exists (api.SetupCodeFile).
+const setupCodeFile = "setup-code"
+
+// Setup creates the administrator with the one-time setup code the hub
+// wrote to <data_dir>/setup-code, and signs in. A setup without the code is
+// refused first.
 func (h *Hub) Setup() {
 	h.t.Helper()
-	if code, body := h.post("/api/v1/setup", setupBody); code/100 != 2 {
+	raw, err := os.ReadFile(filepath.Join(h.DataDir, setupCodeFile))
+	if err != nil {
+		h.t.Fatalf("setup: read the setup code: %v", err)
+	}
+	if code, body := h.post("/api/v1/setup", fmt.Sprintf(setupBody, "")); code != http.StatusBadRequest || !bytes.Contains(body, []byte("invalid_setup_code")) {
+		h.t.Fatalf("setup without the setup code: %d %s; want 400 invalid_setup_code", code, body)
+	}
+	if code, body := h.post("/api/v1/setup", fmt.Sprintf(setupBody, strings.TrimSpace(string(raw)))); code/100 != 2 {
 		h.t.Fatalf("setup: %d %s", code, body)
+	}
+	if _, err := os.Stat(filepath.Join(h.DataDir, setupCodeFile)); !errors.Is(err, os.ErrNotExist) {
+		h.t.Fatalf("setup: the setup-code file is still there after setup: %v", err)
 	}
 	if code, body := h.post("/api/v1/auth/login", loginBody); code/100 != 2 {
 		h.t.Fatalf("login: %d %s", code, body)

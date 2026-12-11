@@ -34,12 +34,12 @@ volumes:
 docker compose up -d
 ```
 
-然后用浏览器打开 `4399` 端口，从[快速开始](/zh/guide/quick-start)的第 2 步继续。仓库里的 [`deploy/docker-compose.yml`](https://github.com/tsix2019/omniviewplus/blob/main/deploy/docker-compose.yml) 是同一份配置，并附带可取消注释的采集端服务。
+然后用浏览器打开 `4399` 端口，从[快速开始](/zh/guide/quick-start)的第 2 步继续。初始化向导会要求输入一次性安装码，可以用 `docker logs ovp-hub`（包含 `setup_code=` 的那条警告）或 `docker exec ovp-hub cat /data/setup-code` 查看。仓库里的 [`deploy/docker-compose.yml`](https://github.com/tsix2019/omniviewplus/blob/main/deploy/docker-compose.yml) 是同一份配置，并附带可取消注释的采集端服务。
 
 ### 镜像的行为
 
 - 服务端以非特权用户 `10001` 运行。
-- 全部状态都在 `/data` 下：数据库、主密钥文件 `master.key`、`/data/backups` 中的备份，以及（如果你创建了的话）`config.yaml`。
+- 全部状态都在 `/data` 下：数据库、主密钥文件 `master.key`、`/data/backups` 中的备份，以及（如果你创建了的话）`config.yaml`。在创建首个管理员之前，这里还有 `setup-code`，即初始化向导要求输入的一次性安装码。
 - 容器自带健康检查，访问 `/healthz`。
 - 镜像内置了全部受支持架构的采集端二进制，安装脚本可以直接从你的服务端下载采集端，而不必访问 GitHub。
 

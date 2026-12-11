@@ -60,6 +60,8 @@ type Server struct {
 	ing  ingestAPI
 
 	setupDone atomic.Bool
+	setupMu   sync.Mutex
+	setupCode string // the one-time setup code; "" when none (see PrepareSetup)
 
 	mu         sync.Mutex
 	routes     []Route
@@ -230,7 +232,8 @@ func isMutating(method string) bool {
 	return method != http.MethodGet && method != http.MethodHead && method != http.MethodOptions
 }
 
-// isSetUp reports whether at least one user exists. Once true it stays true.
+// isSetUp reports whether at least one user exists. Once true it stays true,
+// and the setup code is dropped.
 func (s *Server) isSetUp(ctx context.Context) (bool, error) {
 	if s.setupDone.Load() {
 		return true, nil
@@ -241,6 +244,7 @@ func (s *Server) isSetUp(ctx context.Context) (bool, error) {
 	}
 	if n > 0 {
 		s.setupDone.Store(true)
+		s.dropSetupCode()
 	}
 	return n > 0, nil
 }

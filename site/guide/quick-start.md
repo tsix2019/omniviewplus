@@ -29,6 +29,15 @@ All data lives in the `/data` volume. For a Compose file and the available setti
 
 Open `http://<hub address>:4399` in a browser. On a fresh installation the panel shows a setup wizard that creates the first administrator. Passwords need at least 10 characters. The user names `agent`, `system` and `cli` are reserved and cannot be used.
 
+The wizard also asks for a one-time **setup code**, so that only someone with access to the hub's machine can create the administrator. While no administrator exists, the hub prints the code to its log when it starts (a warning that contains `setup_code=`) and writes it to the file `setup-code` in its data directory. With the Docker command above:
+
+```sh
+docker logs ovp-hub
+docker exec ovp-hub cat /data/setup-code
+```
+
+For a hub installed with the script, run `journalctl -u ovp-hub` or `sudo cat /var/lib/ovp-hub/setup-code`. On Windows the file is `%ProgramData%\OmniViewPlus\hub\setup-code`. The code may be typed in lower case and without the dashes. Every restart of the hub makes a new code, and the file is deleted once the administrator exists. Wrong codes count as failed sign-ins of your IP address: after five within 15 minutes, the address is locked for 15 minutes.
+
 The wizard is available only while no user exists. After that, more users are created by an administrator under **Settings → Users**.
 
 ## 3. Add a device

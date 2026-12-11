@@ -13,6 +13,8 @@ func (s *Server) backupDir() string {
 	return filepath.Join(s.d.Config.DataDir, "backups")
 }
 
+func (s *Server) setupCodePath() string { return filepath.Join(s.d.Config.DataDir, SetupCodeFile) }
+
 func (s *Server) backupKeep() int { return s.d.Config.Backup.Keep }
 
 func (s *Server) updateCheckEnabled() bool { return s.d.Config.Update.Check }

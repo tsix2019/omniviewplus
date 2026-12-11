@@ -3,17 +3,82 @@ package main
 import (
 	"bufio"
 	"context"
+	"errors"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/tsix2019/omniviewplus/hub/api"
 )
+
+// setupJSON is a POST /api/v1/setup body with the setup code the hub
+// serving from dir wrote to <dir>/setup-code.
+func setupJSON(t *testing.T, dir string) string {
+	t.Helper()
+	code, err := os.ReadFile(filepath.Join(dir, api.SetupCodeFile))
+	if err != nil {
+		t.Fatalf("read the setup code: %v", err)
+	}
+	return `{"username":"root","password":"correct horse battery","setup_code":"` + strings.TrimSpace(string(code)) + `"}`
+}
+
+// While no administrator exists, serve logs the one-time setup code at WARN
+// level, next to the file that holds it, before it listens; the code only
+// works until setup is done, and a hub that is set up generates none.
+func TestServeLogsSetupCode(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "data")
+	s := startServe(t, dir)
+	raw, err := os.ReadFile(filepath.Join(dir, api.SetupCodeFile))
+	if err != nil {
+		t.Fatalf("no setup-code file: %v", err)
+	}
+	code := strings.TrimSpace(string(raw))
+	var warn string
+	for _, line := range strings.Split(s.logs.String(), "\n") {
+		if strings.Contains(line, code) {
+			warn = line
+		}
+	}
+	if !strings.Contains(warn, "level=WARN") || !strings.Contains(warn, api.SetupCodeFile) {
+		t.Fatalf("setup code not logged at WARN with the file name; logs:\n%s", s.logs.String())
+	}
+
+	jar, _ := cookiejar.New(nil)
+	c := &http.Client{Jar: jar}
+	resp, err := c.Post("http://"+s.addr+"/api/v1/setup", "application/json", strings.NewReader(setupJSON(t, dir)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 201 {
+		t.Fatalf("POST /api/v1/setup = %d", resp.StatusCode)
+	}
+	if _, err := os.Stat(filepath.Join(dir, api.SetupCodeFile)); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("setup-code file after setup: %v; want it deleted", err)
+	}
+	if code := s.stop(t); code != 0 {
+		t.Fatalf("serve exited with code %d:\n%s", code, s.logs.String())
+	}
+
+	// Restarted after setup: no code, no file, nothing logged about it.
+	s = startServe(t, dir)
+	if _, err := os.Stat(filepath.Join(dir, api.SetupCodeFile)); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("setup-code file after a restart past setup: %v", err)
+	}
+	if strings.Contains(s.logs.String(), "setup code") {
+		t.Fatalf("a set-up hub logged a setup code:\n%s", s.logs.String())
+	}
+	if code := s.stop(t); code != 0 {
+		t.Fatalf("serve exited with code %d:\n%s", code, s.logs.String())
+	}
+}
 
 func httpGet(t *testing.T, c *http.Client, url string) (int, http.Header, string) {
 	t.Helper()
@@ -30,7 +95,8 @@ func httpGet(t *testing.T, c *http.Client, url string) (int, http.Header, string
 // "wire:api": the REST API, the event stream and the web panel are reachable
 // through the hub's root mux, next to /healthz and /ws/agent.
 func TestServeMountsAPIStreamAndPanel(t *testing.T) {
-	s := startServe(t, filepath.Join(t.TempDir(), "data"))
+	dir := filepath.Join(t.TempDir(), "data")
+	s := startServe(t, dir)
 	base := "http://" + s.addr
 	jar, _ := cookiejar.New(nil)
 	c := &http.Client{Jar: jar}
@@ -60,8 +126,7 @@ func TestServeMountsAPIStreamAndPanel(t *testing.T) {
 	}
 
 	// Create the administrator; the response sets the session cookie.
-	resp, err := c.Post(base+"/api/v1/setup", "application/json",
-		strings.NewReader(`{"username":"root","password":"correct horse battery"}`))
+	resp, err := c.Post(base+"/api/v1/setup", "application/json", strings.NewReader(setupJSON(t, dir)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,12 +165,12 @@ func TestServeMountsAPIStreamAndPanel(t *testing.T) {
 // An event stream left open does not hold up a graceful shutdown: the hub
 // ends it when shutdown begins instead of waiting out shutdownGrace.
 func TestServeShutdownEndsEventStreams(t *testing.T) {
-	s := startServe(t, filepath.Join(t.TempDir(), "data"))
+	dir := filepath.Join(t.TempDir(), "data")
+	s := startServe(t, dir)
 	base := "http://" + s.addr
 	jar, _ := cookiejar.New(nil)
 	c := &http.Client{Jar: jar}
-	resp, err := c.Post(base+"/api/v1/setup", "application/json",
-		strings.NewReader(`{"username":"root","password":"correct horse battery"}`))
+	resp, err := c.Post(base+"/api/v1/setup", "application/json", strings.NewReader(setupJSON(t, dir)))
 	if err != nil {
 		t.Fatal(err)
 	}

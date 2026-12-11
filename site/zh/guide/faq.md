@@ -57,6 +57,10 @@ docker exec -it ovp-hub /opt/ovp-hub/ovp-hub user reset-password <name>
 
 两步验证的验证码只能使用一次。用某个验证码登录之后，同一个验证码会被拒绝，直到验证器显示下一个（最长 30 秒）。请等待新的验证码再试。恢复码同样只能使用一次。
 
+## 安装码在哪里？
+
+初始化向导要求输入一次性安装码，确保只有能访问服务端所在机器的人才能创建首个管理员。在还没有管理员时，服务端启动时会把安装码写入日志（一条包含 `setup_code=` 的警告），并写入数据目录下的 `setup-code` 文件：Docker 安装用 `docker logs ovp-hub` 或 `docker exec ovp-hub cat /data/setup-code`，脚本安装用 `journalctl -u ovp-hub` 或 `sudo cat /var/lib/ovp-hub/setup-code`。每次重启都会生成新的安装码，请使用最新的那个。如果向导提示你的地址已被锁定，说明输错的次数太多，请等待 15 分钟。见[快速开始](/zh/guide/quick-start)。
+
 ## 哪些用户名不能使用？
 
 `agent`、`system` 和 `cli` 是保留名称：审计日志用它们表示登记的采集端、服务端自身和 `ovp-hub` 命令行。初始化向导和**设置 → 用户**都会拒绝它们。已经存在的用户不受影响。

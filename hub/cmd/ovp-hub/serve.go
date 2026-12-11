@@ -238,6 +238,17 @@ func (a *app) serve(ctx context.Context) (err error) {
 	bridge.SetBooster(a.ing.Boost)
 	a.background(bridge.Run)
 	a.api = api.New(api.Deps{Store: st, Ingest: a.ing, Bus: a.bus, Secret: box, Clock: a.clk, Config: cfg})
+	// Until the first administrator exists, creating one needs a one-time
+	// code that only someone with access to this host can read.
+	code, err := a.api.PrepareSetup(ctx)
+	if err != nil {
+		return err
+	}
+	if code != "" {
+		a.log.Warn("ovp-hub: no administrator yet. Open the panel and enter this one-time setup code in the setup wizard. "+
+			"It is also in the file below, and a new one is generated at every start until setup is done.",
+			"setup_code", code, "file", filepath.Join(cfg.DataDir, api.SetupCodeFile))
+	}
 	// Precompute the unknown-user login hash without delaying startup; the
 	// task returns as soon as it is done.
 	a.background(func(context.Context) { a.api.WarmAuth() })

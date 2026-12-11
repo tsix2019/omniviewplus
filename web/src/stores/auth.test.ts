@@ -57,7 +57,7 @@ describe('auth store', () => {
     const auth = useAuthStore()
     auth.markSetupRequired()
     api.mockResolvedValueOnce(user)
-    await auth.setup({ username: 'admin', password: 'long-enough-pw', locale: 'en' })
+    await auth.setup({ username: 'admin', password: 'long-enough-pw', locale: 'en', setup_code: 'K7QM-2XRD-VB4N' })
     expect(auth.setupRequired).toBe(false)
     expect(auth.user?.username).toBe('admin')
     api.mockResolvedValueOnce(undefined)

@@ -31,7 +31,7 @@ export interface paths {
         put?: never;
         /**
          * Create the first administrator and sign in
-         * @description Only works while no user exists; afterwards it answers `409 already_initialized`. The usernames `agent`, `system` and `cli` (in any case) are reserved for the audit log and answer `400 bad_request`.
+         * @description Only works while no user exists; afterwards it answers `409 already_initialized`. The usernames `agent`, `system` and `cli` (in any case) are reserved for the audit log and answer `400 bad_request`. `setup_code` must be the one-time setup code the hub generated at startup (logged at WARN level and written to `<data_dir>/setup-code`; a new one at every start until setup is done; case, dashes and spaces are ignored). A missing or wrong code answers `400 invalid_setup_code` and counts as a failed sign-in of the client address, so repeated wrong codes answer `429 locked` with `Retry-After`. The code is checked before the other fields.
          */
         post: operations["postSetup"];
         delete?: never;
@@ -900,6 +900,8 @@ export interface components {
             password: string;
             /** @enum {string} */
             locale?: "" | "en" | "zh-CN";
+            /** @description One-time setup code from the hub log or `<data_dir>/setup-code`, such as `K7QM-2XRD-VB4N`. */
+            setup_code: string;
         };
         LoginRequest: {
             username: string;

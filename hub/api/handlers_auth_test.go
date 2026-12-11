@@ -16,6 +16,7 @@ var tlsState = tls.ConnectionState{}
 
 func TestSetupFlow(t *testing.T) {
 	e := newBareEnv(t)
+	code := e.prepareSetup(t)
 
 	rec := e.do(t, nil, "GET", "/api/v1/setup", nil)
 	wantStatus(t, rec, 200)
@@ -25,10 +26,10 @@ func TestSetupFlow(t *testing.T) {
 	wantError(t, e.do(t, nil, "POST", "/api/v1/auth/login", map[string]string{"username": "a", "password": "b"}), 409, "setup_required")
 
 	for name, body := range map[string]map[string]string{
-		"short password": {"username": "root", "password": "too-short"},
-		"bad username":   {"username": "no spaces", "password": testPassword},
-		"empty username": {"username": "", "password": testPassword},
-		"bad locale":     {"username": "root", "password": testPassword, "locale": "fr"},
+		"short password": {"username": "root", "password": "too-short", "setup_code": code},
+		"bad username":   {"username": "no spaces", "password": testPassword, "setup_code": code},
+		"empty username": {"username": "", "password": testPassword, "setup_code": code},
+		"bad locale":     {"username": "root", "password": testPassword, "locale": "fr", "setup_code": code},
 	} {
 		if rec := e.do(t, nil, "POST", "/api/v1/setup", body); rec.Code != 400 {
 			t.Errorf("%s: status = %d; want 400", name, rec.Code)
@@ -36,10 +37,10 @@ func TestSetupFlow(t *testing.T) {
 	}
 	// The audit log names the hub, its agents and the CLI "system", "agent" and "cli".
 	for _, name := range []string{"agent", "system", "cli", "System", "AGENT", "Cli"} {
-		wantError(t, e.do(t, nil, "POST", "/api/v1/setup", map[string]string{"username": name, "password": testPassword}), 400, "bad_request")
+		wantError(t, e.do(t, nil, "POST", "/api/v1/setup", map[string]string{"username": name, "password": testPassword, "setup_code": code}), 400, "bad_request")
 	}
 
-	rec = e.do(t, nil, "POST", "/api/v1/setup", map[string]string{"username": "root", "password": testPassword, "locale": "zh-CN"})
+	rec = e.do(t, nil, "POST", "/api/v1/setup", map[string]string{"username": "root", "password": testPassword, "locale": "zh-CN", "setup_code": code})
 	wantStatus(t, rec, 201)
 	u := decode[userJSON](t, rec)
 	if u.Username != "root" || u.Role != "admin" || u.Locale != "zh-CN" || u.TOTPEnabled || u.MustChangePassword || u.Disabled || u.CreatedAt != e.clk.Now().UnixMilli() {
@@ -65,7 +66,7 @@ func TestSetupFlow(t *testing.T) {
 	if decode[map[string]bool](t, rec)["required"] {
 		t.Fatal("required = true after setup")
 	}
-	wantError(t, e.do(t, nil, "POST", "/api/v1/setup", map[string]string{"username": "evil", "password": testPassword}), 409, "already_initialized")
+	wantError(t, e.do(t, nil, "POST", "/api/v1/setup", map[string]string{"username": "evil", "password": testPassword, "setup_code": code}), 409, "already_initialized")
 	if n, _ := e.st.CountUsers(context.Background()); n != 1 {
 		t.Fatalf("%d users after a second setup attempt", n)
 	}

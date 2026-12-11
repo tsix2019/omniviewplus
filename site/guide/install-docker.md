@@ -34,12 +34,12 @@ volumes:
 docker compose up -d
 ```
 
-Then open port `4399` in a browser and follow the [quick start](/guide/quick-start) from step 2. The repository also contains this file as [`deploy/docker-compose.yml`](https://github.com/tsix2019/omniviewplus/blob/main/deploy/docker-compose.yml), with the agent service ready to uncomment.
+Then open port `4399` in a browser and follow the [quick start](/guide/quick-start) from step 2. The setup wizard asks for a one-time setup code; read it with `docker logs ovp-hub` (the warning that contains `setup_code=`) or `docker exec ovp-hub cat /data/setup-code`. The repository also contains this file as [`deploy/docker-compose.yml`](https://github.com/tsix2019/omniviewplus/blob/main/deploy/docker-compose.yml), with the agent service ready to uncomment.
 
 ### What the image does
 
 - The hub runs as the unprivileged user `10001`.
-- All state is under `/data`: the database, the master key file `master.key`, backups in `/data/backups` and, if you create one, `config.yaml`.
+- All state is under `/data`: the database, the master key file `master.key`, backups in `/data/backups` and, if you create one, `config.yaml`. Until the first administrator exists it also holds `setup-code`, the one-time code the setup wizard asks for.
 - The container has a health check that calls `/healthz`.
 - The image contains the agent binaries for every supported architecture, so install scripts can download the agent from your hub instead of from GitHub.
 
