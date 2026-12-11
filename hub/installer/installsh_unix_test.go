@@ -3,6 +3,11 @@
 package installer
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -10,6 +15,57 @@ import (
 	"syscall"
 	"testing"
 )
+
+func init() {
+	fileOwner = func(path string) string {
+		info, err := os.Stat(path)
+		if err != nil {
+			return err.Error()
+		}
+		st := info.Sys().(*syscall.Stat_t)
+		return fmt.Sprintf("uid=%d gid=%d mode=%04o", st.Uid, st.Gid, info.Mode().Perm())
+	}
+}
+
+// "ovp-agent install", run as root, refuses a binary that root does not own
+// or that others can write. tar, run as root, keeps the owner and mode
+// recorded in the archive, so the binary unpacked from a GitHub archive is
+// handed to root and made 0755 before it is run.
+func TestInstallShRunsARootOwnedBinary(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("needs root")
+	}
+	agent := fakeAgent(t)
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	if err := tw.WriteHeader(&tar.Header{Name: "ovp-agent", Mode: 0o775, Size: int64(len(agent)), Uid: 4321, Gid: 4321, Typeflag: tar.TypeReg}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Write(agent); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(tw.Close(), gz.Close()); err != nil {
+		t.Fatal(err)
+	}
+	archive := buf.Bytes()
+	archiveName := "ovp-agent_9.9.9_" + platform() + ".tar.gz"
+	mirror := githubMirror(t, map[string][]byte{"SHA256SUMS": []byte(hexSum(archive) + "  " + archiveName + "\n"), archiveName: archive})
+	hub := fakeHub(t, nil)
+
+	ownerLog := filepath.Join(t.TempDir(), "owner.log")
+	r := runInstallShWith(t, "", []string{"OVP_FAKE_OWNER_LOG=" + ownerLog}, hub.URL, "--token", "tok", "--github-mirror", mirror.URL+"/")
+	if r.code != 0 {
+		t.Fatalf("exit %d\n%s", r.code, r.out)
+	}
+	b, err := os.ReadFile(ownerLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "install uid=0 gid=0 mode=0755\n"; !strings.Contains(string(b), want) {
+		t.Errorf("the binary run for install: %q, want a line %q", b, want)
+	}
+}
 
 // Run as root, --no-service leaves a root-owned binary that no one else can
 // write, and refuses an install directory that others can write to (on

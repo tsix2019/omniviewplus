@@ -38,9 +38,22 @@ func fakeAgentMain() {
 		}
 		f.Close()
 	}
+	// OVP_FAKE_OWNER_LOG: also note who owns the running file (see
+	// fileOwner), as "ovp-agent install" checks that before it goes on.
+	if p := os.Getenv("OVP_FAKE_OWNER_LOG"); p != "" && fileOwner != nil {
+		if exe, err := os.Executable(); err == nil {
+			if f, err := os.OpenFile(p, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
+				fmt.Fprintf(f, "%s %s\n", strings.Join(os.Args[1:2], ""), fileOwner(exe))
+				f.Close()
+			}
+		}
+	}
 	fmt.Println("ovp-agent 9.9.9")
 	os.Exit(0)
 }
+
+// fileOwner describes the owner and mode of a file; set on Unix only.
+var fileOwner func(path string) string
 
 // argv returns the log line of the fake agent for a call with args. Every
 // argument is quoted, so argument boundaries are part of the comparison.

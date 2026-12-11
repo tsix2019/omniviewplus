@@ -667,6 +667,11 @@ fi
 
 check_elf "$TMP/ovp-agent"
 chmod 0755 "$TMP/ovp-agent"
+# tar run as root keeps the owner recorded in the archive, and "ovp-agent
+# install" run as root refuses a binary that root does not own.
+if [ "$(id -u)" -eq 0 ]; then
+  chown 0:0 "$TMP/ovp-agent" || die "could not give the downloaded binary to root"
+fi
 OVP_TOKEN='' OVP_ENROLL_TOKEN='' "$TMP/ovp-agent" version >/dev/null 2>&1 ||
   die "the downloaded binary does not run here ($OS/$ARCH); if $TMP is mounted noexec, set TMPDIR to another directory"
 
