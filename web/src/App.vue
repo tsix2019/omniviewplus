@@ -1,7 +1,119 @@
 <script setup lang="ts">
-const name = 'OmniViewPlus'
+import { computed, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { useRoute } from 'vue-router'
+import ConfirmHost from '@/components/ConfirmHost.vue'
+import LiveBanner from '@/components/layout/LiveBanner.vue'
+import SideNav from '@/components/layout/SideNav.vue'
+import TabBar from '@/components/layout/TabBar.vue'
+import TopBar from '@/components/layout/TopBar.vue'
+import ToastHost from '@/components/ToastHost.vue'
+import { browserLanguages, pickLocale, setLocale } from '@/i18n'
+import { useAboutStore } from '@/stores/about'
+import { useAlertsStore } from '@/stores/alerts'
+import { useAuthStore } from '@/stores/auth'
+
+const { t } = useI18n()
+const route = useRoute()
+const auth = useAuthStore()
+const about = useAboutStore()
+const alerts = useAlertsStore()
+const bare = computed(() => route.meta.bare === true || auth.user === null)
+
+watch(
+  () => auth.user?.id ?? null,
+  (id, old) => {
+    if (id !== null && id !== old) {
+      about.load().catch(() => {})
+      alerts.loadFiring().catch(() => {})
+      alerts.startLive()
+    } else if (id === null && old !== null && old !== undefined) {
+      alerts.stopLive()
+    }
+  },
+  { immediate: true },
+)
+
+watch(
+  () => auth.user?.locale,
+  (locale) => {
+    if (auth.user) setLocale(pickLocale(locale, browserLanguages()))
+  },
+  { immediate: true },
+)
 </script>
 
 <template>
-  <main>{{ name }}</main>
+  <a class="skip" href="#main">{{ t('a11y.skip') }}</a>
+  <RouterView v-if="bare" />
+  <div v-else class="shell">
+    <TopBar class="shell__top" />
+    <SideNav class="shell__side" />
+    <main id="main" class="shell__main" tabindex="-1">
+      <LiveBanner />
+      <RouterView />
+    </main>
+    <TabBar />
+  </div>
+  <ToastHost />
+  <ConfirmHost />
 </template>
+
+<style scoped>
+.skip {
+  position: absolute;
+  z-index: 100;
+  top: var(--ovp-space-2);
+  left: var(--ovp-space-2);
+  padding: var(--ovp-space-2) var(--ovp-space-3);
+  border-radius: var(--ovp-radius-sm);
+  background: var(--ovp-accent);
+  color: var(--ovp-accent-contrast);
+  transform: translateY(-200%);
+}
+
+.skip:focus {
+  transform: none;
+}
+
+.shell {
+  display: grid;
+  grid-template-areas:
+    'top top'
+    'side main';
+  grid-template-columns: var(--ovp-sidebar-w) minmax(0, 1fr);
+  grid-template-rows: var(--ovp-topbar-h) 1fr;
+  min-height: 100vh;
+}
+
+.shell__top {
+  grid-area: top;
+}
+
+.shell__side {
+  grid-area: side;
+}
+
+.shell__main {
+  grid-area: main;
+  min-width: 0;
+  outline: none;
+}
+
+@media (max-width: 719.98px) {
+  .shell {
+    grid-template-areas:
+      'top'
+      'main';
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .shell__side {
+    display: none;
+  }
+
+  .shell__main {
+    padding-bottom: calc(var(--ovp-tabbar-h) + env(safe-area-inset-bottom));
+  }
+}
+</style>

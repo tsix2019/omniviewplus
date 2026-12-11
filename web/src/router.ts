@@ -1,0 +1,70 @@
+import { createRouter, createWebHistory, type RouteRecordRaw, type Router, type RouterHistory } from 'vue-router'
+import type { Role } from '@/api/types'
+import { pushToast } from '@/components/toast'
+import { errorText } from '@/composables/useErrorText'
+import { translate } from '@/i18n'
+import { decideRoute } from '@/models/guard'
+import { useAuthStore } from '@/stores/auth'
+
+declare module 'vue-router' {
+  interface RouteMeta {
+    public?: boolean
+    bare?: boolean
+    minRole?: Role
+    titleKey?: string
+  }
+}
+
+export const routes: RouteRecordRaw[] = [
+  { path: '/setup', name: 'setup', component: () => import('./views/SetupView.vue'), meta: { public: true, bare: true, titleKey: 'setup.welcomeTitle' } },
+  { path: '/login', name: 'login', component: () => import('./views/LoginView.vue'), meta: { public: true, bare: true, titleKey: 'login.title' } },
+  { path: '/', name: 'overview', component: () => import('./views/OverviewView.vue'), meta: { minRole: 'viewer', titleKey: 'nav.overview' } },
+  { path: '/devices/:id(\\d+)', name: 'device', component: () => import('./views/DeviceDetailView.vue'), meta: { minRole: 'viewer', titleKey: 'device.title' } },
+  { path: '/board', name: 'board', component: () => import('./views/BoardView.vue'), meta: { minRole: 'viewer', titleKey: 'nav.board' } },
+  { path: '/alerts', name: 'alerts', component: () => import('./views/AlertsView.vue'), meta: { minRole: 'viewer', titleKey: 'nav.alerts' } },
+  {
+    path: '/settings',
+    name: 'settings',
+    component: () => import('./views/SettingsLayout.vue'),
+    redirect: { name: 'settings-devices' },
+    meta: { minRole: 'operator', titleKey: 'nav.settings' },
+    children: [
+      { path: 'devices', name: 'settings-devices', component: () => import('./views/SettingsDevicesView.vue'), meta: { minRole: 'operator', titleKey: 'settings.nav.devices' } },
+      { path: 'rules', name: 'settings-rules', component: () => import('./views/SettingsRulesView.vue'), meta: { minRole: 'operator', titleKey: 'settings.nav.rules' } },
+      { path: 'channels', name: 'settings-channels', component: () => import('./views/SettingsChannelsView.vue'), meta: { minRole: 'operator', titleKey: 'settings.nav.channels' } },
+      { path: 'silences', name: 'settings-silences', component: () => import('./views/SettingsSilencesView.vue'), meta: { minRole: 'operator', titleKey: 'settings.nav.silences' } },
+      { path: 'users', name: 'settings-users', component: () => import('./views/SettingsUsersView.vue'), meta: { minRole: 'admin', titleKey: 'settings.nav.users' } },
+      { path: 'audit', name: 'settings-audit', component: () => import('./views/SettingsAuditView.vue'), meta: { minRole: 'admin', titleKey: 'settings.nav.audit' } },
+      { path: 'system', name: 'settings-system', component: () => import('./views/SettingsSystemView.vue'), meta: { minRole: 'admin', titleKey: 'settings.nav.system' } },
+    ],
+  },
+  { path: '/account', name: 'account', component: () => import('./views/AccountView.vue'), meta: { minRole: 'viewer', titleKey: 'nav.account' } },
+  { path: '/about', name: 'about', component: () => import('./views/AboutView.vue'), meta: { minRole: 'viewer', titleKey: 'nav.about' } },
+  { path: '/:pathMatch(.*)*', name: 'not-found', component: () => import('./views/NotFoundView.vue'), meta: { minRole: 'viewer', titleKey: 'notFound.title' } },
+]
+
+export function installGuards(router: Router): void {
+  router.beforeEach(async (to) => {
+    const auth = useAuthStore()
+    try {
+      await auth.ensureLoaded()
+    } catch (e) {
+      pushToast({ kind: 'error', message: errorText(e) })
+      return to.meta.public ? true : { name: 'login' }
+    }
+    const result = decideRoute({ name: to.name, fullPath: to.fullPath, meta: to.meta }, { setupRequired: auth.setupRequired, user: auth.user })
+    if (result === true) return true
+    if (result.reason === 'forbidden') pushToast({ kind: 'error', message: translate('errors.forbidden') })
+    return result.to
+  })
+  router.afterEach((to) => {
+    const key = to.meta.titleKey
+    document.title = key ? `${translate(key)} · OmniViewPlus` : 'OmniViewPlus'
+  })
+}
+
+export function createAppRouter(history: RouterHistory = createWebHistory()): Router {
+  const router = createRouter({ history, routes, scrollBehavior: () => ({ top: 0 }) })
+  installGuards(router)
+  return router
+}
