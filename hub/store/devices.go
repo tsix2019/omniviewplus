@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 
 	ovpv1 "github.com/tsix2019/omniviewplus/proto/ovp/v1"
@@ -131,6 +132,7 @@ type EnrollParams struct {
 	Fingerprint  string
 	Name         string // display name for a newly created device
 	NewTokenHash string // hash of the device token that will be issued
+	IP           string // agent address, recorded in the audit entry
 }
 
 type EnrollResult struct {
@@ -157,6 +159,9 @@ func (s *Store) EnrollTokenUsable(ctx context.Context, enrollHash string) error 
 // EnrollDevice binds a machine fingerprint to a device using an enroll
 // token. A known fingerprint keeps its device and only gets a new token; an
 // unknown one creates a device and consumes one use of the enroll token.
+// Both write an audit entry in the same transaction ("device.enroll" or
+// "device.rebind", target "device:<id>", the agent address p.IP and the
+// enroll token's id and name; never the fingerprint or a token).
 func (s *Store) EnrollDevice(ctx context.Context, p EnrollParams) (EnrollResult, error) {
 	if strings.TrimSpace(p.Fingerprint) == "" {
 		return EnrollResult{}, errors.New("store: empty fingerprint")
@@ -166,11 +171,11 @@ func (s *Store) EnrollDevice(ctx context.Context, p EnrollParams) (EnrollResult,
 		out = EnrollResult{}
 		now := s.nowMS()
 		var tokenID, maxUses, uses int64
-		var grp string
+		var tokenName, grp string
 		var expires sql.NullInt64
 		err := tx.QueryRowContext(ctx,
-			`SELECT id, grp, expires_at, max_uses, uses FROM enroll_tokens WHERE token_hash = ?`, p.EnrollHash).
-			Scan(&tokenID, &grp, &expires, &maxUses, &uses)
+			`SELECT id, name, grp, expires_at, max_uses, uses FROM enroll_tokens WHERE token_hash = ?`, p.EnrollHash).
+			Scan(&tokenID, &tokenName, &grp, &expires, &maxUses, &uses)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -187,6 +192,9 @@ func (s *Store) EnrollDevice(ctx context.Context, p EnrollParams) (EnrollResult,
 		switch {
 		case err == nil:
 			if _, err := tx.ExecContext(ctx, `UPDATE devices SET token_hash = ? WHERE id = ?`, p.NewTokenHash, devID); err != nil {
+				return err
+			}
+			if err := enrollAudit(ctx, tx, now, p.IP, "device.rebind", devID, enrollAuditDetail{TokenID: tokenID, TokenName: tokenName}); err != nil {
 				return err
 			}
 			out = EnrollResult{DeviceID: devID}
@@ -211,6 +219,10 @@ func (s *Store) EnrollDevice(ctx context.Context, p EnrollParams) (EnrollResult,
 		if _, err := tx.ExecContext(ctx, `UPDATE enroll_tokens SET uses = uses + 1 WHERE id = ?`, tokenID); err != nil {
 			return err
 		}
+		name, group := p.Name, grp
+		if err := enrollAudit(ctx, tx, now, p.IP, "device.enroll", id, enrollAuditDetail{TokenID: tokenID, TokenName: tokenName, Name: &name, Group: &group}); err != nil {
+			return err
+		}
 		out = EnrollResult{DeviceID: id, Created: true}
 		return nil
 	})
@@ -218,4 +230,27 @@ func (s *Store) EnrollDevice(ctx context.Context, p EnrollParams) (EnrollResult,
 		return EnrollResult{}, err
 	}
 	return out, nil
+}
+
+// enrollAuditDetail is the detail of the enrolment audit entries. It must
+// never carry the fingerprint or a token.
+type enrollAuditDetail struct {
+	TokenID   int64   `json:"enroll_token_id"`
+	TokenName string  `json:"enroll_token"`
+	Name      *string `json:"name,omitempty"`
+	Group     *string `json:"group,omitempty"`
+}
+
+// enrollAudit writes an enrolment audit entry inside the enrolment's
+// transaction. The actor is the agent, not a user: user_id is NULL and the
+// username is "agent".
+func enrollAudit(ctx context.Context, tx *sql.Tx, atMS int64, ip, action string, deviceID int64, d enrollAuditDetail) error {
+	b, err := json.Marshal(d)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx,
+		`INSERT INTO audit_log(at,user_id,username,ip,action,target,detail) VALUES(?,NULL,'agent',?,?,?,?)`,
+		atMS, ip, action, "device:"+strconv.FormatInt(deviceID, 10), string(b))
+	return err
 }

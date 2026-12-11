@@ -203,7 +203,7 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	deviceID, issued, tokenHash, err := h.resolveDevice(ctx, cred, hello)
+	deviceID, issued, tokenHash, err := h.resolveDevice(ctx, cred, hello, remoteIP(r))
 	if err != nil {
 		h.closeHandshake(ctx, conn, "ingest: enrollment failed", err)
 		return
@@ -348,8 +348,9 @@ func readHello(ctx context.Context, conn *websocket.Conn) (*ovpv1.Hello, error) 
 // resolveDevice maps the credential to a device id. For enroll-token auth it
 // creates the device (or re-binds a known fingerprint) and returns the new
 // device token to hand out in Welcome. tokenHash is the hash of the device
-// token the session is bound to.
-func (h *Hub) resolveDevice(ctx context.Context, cred credential, hello *ovpv1.Hello) (deviceID int64, issued, tokenHash string, err error) {
+// token the session is bound to. ip is the agent's address, recorded in the
+// enrolment audit entry.
+func (h *Hub) resolveDevice(ctx context.Context, cred credential, hello *ovpv1.Hello, ip string) (deviceID int64, issued, tokenHash string, err error) {
 	if cred.device != nil {
 		return cred.device.ID, "", cred.tokenHash, nil
 	}
@@ -362,7 +363,7 @@ func (h *Hub) resolveDevice(ctx context.Context, cred credential, hello *ovpv1.H
 		name = "device-" + cred.fingerprint[:8]
 	}
 	res, err := h.o.Store.EnrollDevice(ctx, store.EnrollParams{
-		EnrollHash: cred.enrollHash, Fingerprint: cred.fingerprint, Name: name, NewTokenHash: hash,
+		EnrollHash: cred.enrollHash, Fingerprint: cred.fingerprint, Name: name, NewTokenHash: hash, IP: ip,
 	})
 	if err != nil {
 		return 0, "", "", err
