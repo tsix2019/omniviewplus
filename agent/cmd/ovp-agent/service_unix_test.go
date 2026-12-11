@@ -10,7 +10,9 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/tsix2019/omniviewplus/agent/config"
 )
@@ -827,5 +829,45 @@ func TestInstallChecksTheOpenedBinary(t *testing.T) {
 	}
 	if b, err := os.ReadFile(s.path(ownedBinPath)); err != nil || string(b) != "agent binary" {
 		t.Errorf("installed binary = %q, %v", b, err)
+	}
+}
+
+// A FIFO planted where the binary should be is refused at once: opening it
+// for reading would otherwise wait for a writer forever.
+func TestInstallDoesNotHangOnAFIFO(t *testing.T) {
+	s, _ := fakeSystem(t, "linux", nil, "run/systemd/system")
+	s.inspectFile = func(f *os.File) (pathInfo, error) {
+		fi, err := f.Stat()
+		if err != nil {
+			return pathInfo{}, err
+		}
+		return pathInfo{mode: fi.Mode()}, nil
+	}
+	fifo := s.path(testExe)
+	if err := os.Remove(fifo); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(fifo, 0o755); err != nil {
+		t.Skipf("mkfifo: %v", err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		f, err := s.openSource(testExe)
+		if f != nil {
+			f.Close()
+		}
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "not a regular file") {
+			t.Errorf("err = %v, want a refusal of a FIFO", err)
+		}
+	case <-time.After(5 * time.Second):
+		// Unblock the open so the goroutine ends.
+		if w, err := os.OpenFile(fifo, os.O_WRONLY, 0); err == nil {
+			w.Close()
+		}
+		t.Fatal("openSource hung on a FIFO")
 	}
 }

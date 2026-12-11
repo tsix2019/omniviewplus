@@ -529,8 +529,11 @@ func (s *system) placeBinary(exe, dst, owner string) error {
 // found there may have changed since, through a directory further up that
 // another account can write; so, run as root without --force, the open file
 // itself must be a regular file that root owns and only root can write.
+// It is opened with O_NONBLOCK, so that a FIFO planted there is refused at
+// once instead of blocking the open until someone writes to it; for the
+// regular file that is then required the flag changes nothing.
 func (s *system) openSource(exe string) (*os.File, error) {
-	f, err := os.Open(s.path(exe))
+	f, err := os.OpenFile(s.path(exe), os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}
