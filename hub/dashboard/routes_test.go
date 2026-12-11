@@ -221,6 +221,34 @@ func TestDashboardUnknownID(t *testing.T) {
 	}
 }
 
+// TestDashboardStrictPathID checks that only the canonical decimal form of
+// a positive id names a dashboard, like hub/api's pathID; every other
+// spelling is 404.
+func TestDashboardStrictPathID(t *testing.T) {
+	env := setup(t)
+	d := create(t, env, owner, "Main", true)
+	if d.ID != 1 {
+		t.Fatalf("id = %d, want 1", d.ID)
+	}
+	if rec := env.Do(owner, http.MethodGet, "/api/v1/dashboards/1", nil); rec.Status != http.StatusOK {
+		t.Fatalf("GET /1 = %d", rec.Status)
+	}
+	for _, id := range []string{"+1", "01", "001", "0", "-1", "1.0", "1e0", "0x1", "9223372036854775808"} {
+		for _, method := range []string{http.MethodGet, http.MethodPut, http.MethodDelete} {
+			var body any
+			if method == http.MethodPut {
+				body = input("x", false, validLayout)
+			}
+			if rec := env.DoRaw(owner, method, "/api/v1/dashboards/"+id, body); rec.Status != http.StatusNotFound {
+				t.Errorf("%s /api/v1/dashboards/%s = %d, want 404", method, id, rec.Status)
+			}
+		}
+	}
+	if rec := env.Do(owner, http.MethodGet, "/api/v1/dashboards/1", nil); rec.Status != http.StatusOK || decode[dash](t, rec).Name != "Main" {
+		t.Fatalf("dashboard changed through a non-canonical id: %d %s", rec.Status, rec.Body)
+	}
+}
+
 func TestDashboardRequiresLogin(t *testing.T) {
 	env := setup(t)
 	d := create(t, env, owner, "Main", true)
