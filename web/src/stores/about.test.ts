@@ -27,7 +27,8 @@ describe('about store', () => {
     expect(store.updateAvailable).toBe(false)
     api.mockResolvedValueOnce({ enabled: true, checked_at: 5, latest: '0.2.0', available: true, notes_url: 'https://x/notes' })
     await store.checkNow()
-    expect(api).toHaveBeenLastCalledWith('POST', '/api/v1/system/update-check')
+    // The hub's GitHub client may take minutes.
+    expect(api).toHaveBeenLastCalledWith('POST', '/api/v1/system/update-check', undefined, { timeoutMs: 300_000 })
     expect(store.about?.update).toEqual({ enabled: true, checked_at: 5, latest: '0.2.0', available: true, notes_url: 'https://x/notes' })
     expect(store.updateAvailable).toBe(true)
     expect(store.checking).toBe(false)

@@ -58,6 +58,13 @@ describe('settings store', () => {
     expect(s.auditCursor).toBe('')
   })
 
+  it('gives a device deletion time to remove a year of samples', async () => {
+    const s = useSettingsStore()
+    api.mockResolvedValueOnce(undefined)
+    await s.deleteDevice(4)
+    expect(api).toHaveBeenLastCalledWith('DELETE', '/api/v1/devices/4', undefined, { timeoutMs: 300_000 })
+  })
+
   it('keeps lists of tokens, users and backups in sync', async () => {
     const s = useSettingsStore()
     api.mockResolvedValueOnce({ enroll_token: { id: 5, name: 'a', group: '', expires_at: null, max_uses: 0, uses: 0, created_at: 1 }, token: 't', install: { sh: '', ps1: '' } })
@@ -65,7 +72,8 @@ describe('settings store', () => {
     expect(s.enrollTokens.map((e) => e.id)).toEqual([5])
     api.mockResolvedValueOnce({ name: 'ovp-20270115-030000.db', size: 1, created_at: 2 })
     await s.createBackup()
-    expect(api).toHaveBeenLastCalledWith('POST', '/api/v1/system/backups')
+    // VACUUM INTO on a large database can run for minutes.
+    expect(api).toHaveBeenLastCalledWith('POST', '/api/v1/system/backups', undefined, { timeoutMs: 600_000 })
     expect(s.backups).toHaveLength(1)
     api.mockResolvedValueOnce({ id: 2, username: 'bob', role: 'viewer', locale: '', totp_enabled: false, must_change_password: true, disabled: false, created_at: 1 })
     await s.createUser({ username: 'bob', password: 'long-enough-pw', role: 'viewer' })

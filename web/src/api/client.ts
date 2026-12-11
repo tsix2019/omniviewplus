@@ -18,6 +18,9 @@ export interface RequestOptions {
   signal?: AbortSignal
   // silent skips the global error hook; the caller handles the error itself.
   silent?: boolean
+  // timeoutMs replaces REQUEST_TIMEOUT_MS for calls the hub answers only
+  // after slow work; 0 means no timeout.
+  timeoutMs?: number
 }
 
 type ErrorHook = (err: ApiError) => void
@@ -57,7 +60,7 @@ const isAbort = (e: unknown) => (e as { name?: unknown } | null)?.name === 'Abor
 // apiFetch sends one JSON request to the hub. Every state-changing request
 // carries Content-Type: application/json, even without a body, because the
 // hub's CSRF check requires it for cookie sessions. A request that takes
-// longer than REQUEST_TIMEOUT_MS fails with code "timeout"; an abort by the
+// longer than REQUEST_TIMEOUT_MS (or opts.timeoutMs) fails with code "timeout"; an abort by the
 // caller's own signal is rethrown as is and never reported.
 export async function apiFetch<T>(method: HttpMethod, path: string, body?: unknown, opts: RequestOptions = {}): Promise<T> {
   const headers: Record<string, string> = { Accept: 'application/json' }
@@ -66,10 +69,13 @@ export async function apiFetch<T>(method: HttpMethod, path: string, body?: unkno
   // follows the page's (and the tests' fake) timers.
   const ctrl = new AbortController()
   let timedOut = false
-  const timer = setTimeout(() => {
-    timedOut = true
-    ctrl.abort()
-  }, REQUEST_TIMEOUT_MS)
+  const ms = opts.timeoutMs ?? REQUEST_TIMEOUT_MS
+  const timer = ms > 0
+    ? setTimeout(() => {
+      timedOut = true
+      ctrl.abort()
+    }, ms)
+    : null
   const outer = opts.signal
   const forward = () => ctrl.abort()
   if (outer?.aborted) ctrl.abort()
@@ -99,7 +105,7 @@ export async function apiFetch<T>(method: HttpMethod, path: string, body?: unkno
     if (res.ok) return (text === '' ? undefined : JSON.parse(text)) as T
     throw report(parseError(res, text), opts)
   } finally {
-    clearTimeout(timer)
+    if (timer !== null) clearTimeout(timer)
     outer?.removeEventListener('abort', forward)
   }
 }

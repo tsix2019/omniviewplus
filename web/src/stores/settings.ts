@@ -29,7 +29,8 @@ export const useSettingsStore = defineStore('settings', () => {
   // Devices (the list itself comes from the overview store)
   const createDevice = (req: Schemas['CreateDeviceRequest']) => apiFetch<Schemas['DeviceCreated']>('POST', '/api/v1/devices', req)
   const patchDevice = (id: number, req: Schemas['PatchDeviceRequest']) => apiFetch<Device>('PATCH', `/api/v1/devices/${id}`, req)
-  const deleteDevice = (id: number) => apiFetch<void>('DELETE', `/api/v1/devices/${id}`)
+  // The hub deletes every sample of the device before it answers.
+  const deleteDevice = (id: number) => apiFetch<void>('DELETE', `/api/v1/devices/${id}`, undefined, { timeoutMs: 5 * 60_000 })
   const rotateDeviceToken = (id: number) => apiFetch<Schemas['DeviceToken']>('POST', `/api/v1/devices/${id}/rotate-token`)
 
   // Enrollment tokens
@@ -121,7 +122,8 @@ export const useSettingsStore = defineStore('settings', () => {
     backups.value = (await apiFetch<Page<Backup>>('GET', '/api/v1/system/backups')).items
   }
   async function createBackup(): Promise<Backup> {
-    const b = await apiFetch<Backup>('POST', '/api/v1/system/backups')
+    // The hub answers after VACUUM INTO, which can take minutes on a large database.
+    const b = await apiFetch<Backup>('POST', '/api/v1/system/backups', undefined, { timeoutMs: 10 * 60_000 })
     backups.value = [b, ...backups.value.filter((x) => x.name !== b.name)]
     return b
   }

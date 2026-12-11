@@ -45,7 +45,7 @@ describe('AboutView', () => {
     api.mockResolvedValueOnce({ enabled: true, checked_at: 1_790_000_100_000, latest: '0.2.1', available: true, notes_url: 'https://x/n' })
     await w.find('button.about__check').trigger('click')
     await flushPromises()
-    expect(api).toHaveBeenLastCalledWith('POST', '/api/v1/system/update-check')
+    expect(api).toHaveBeenLastCalledWith('POST', '/api/v1/system/update-check', undefined, { timeoutMs: 300_000 })
     expect(w.text()).toContain('0.2.1')
   })
 

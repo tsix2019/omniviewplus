@@ -27,7 +27,8 @@ export const useAboutStore = defineStore('about', () => {
   async function checkNow(): Promise<void> {
     checking.value = true
     try {
-      const status = await apiFetch<UpdateStatus>('POST', '/api/v1/system/update-check')
+      // The hub asks GitHub before it answers, and its client may take minutes.
+      const status = await apiFetch<UpdateStatus>('POST', '/api/v1/system/update-check', undefined, { timeoutMs: 5 * 60_000 })
       if (about.value) about.value = { ...about.value, update: fromStatus(status) }
     } finally {
       checking.value = false

@@ -129,6 +129,25 @@ describe('apiFetch timeout', () => {
     expect(await p).toMatchObject({ code: 'timeout' })
   })
 
+  it('lets one call wait longer, or without limit when timeoutMs is 0', async () => {
+    vi.useFakeTimers()
+    stubHangingFetch()
+    const long = apiFetch('POST', '/api/v1/system/backups', undefined, { timeoutMs: 600_000 }).catch((e: unknown) => e)
+    let settled = false
+    void long.then(() => (settled = true))
+    await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS * 2)
+    expect(settled).toBe(false)
+    await vi.advanceTimersByTimeAsync(600_000 - REQUEST_TIMEOUT_MS * 2)
+    expect(await long).toMatchObject({ code: 'timeout' })
+
+    const ctrl = new AbortController()
+    const endless = apiFetch('GET', '/api/v1/overview', undefined, { timeoutMs: 0, signal: ctrl.signal }).catch((e: unknown) => e)
+    expect(vi.getTimerCount()).toBe(0)
+    await vi.advanceTimersByTimeAsync(24 * 3_600_000)
+    ctrl.abort()
+    expect(await endless).toMatchObject({ name: 'AbortError' })
+  })
+
   it('still rethrows an abort by the caller, unreported, and leaves no timer behind', async () => {
     vi.useFakeTimers()
     stubHangingFetch()
