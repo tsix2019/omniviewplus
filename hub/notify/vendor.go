@@ -12,7 +12,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/tsix2019/omniviewplus/hub/display"
-	"github.com/tsix2019/omniviewplus/proto/validate"
 )
 
 // Helpers shared by the phase-2 vendor channels (discord, slack, gotify,
@@ -83,7 +82,7 @@ func vendorEventTag(event string) string {
 // (D2). Alert text is already cleaned where it is produced; this is defence
 // in depth for the channels that render markup.
 func vendorClean(s string) string {
-	return display.StripBidi(validate.CleanString(s, len(s)))
+	return display.Clean(s, len(s)) // len(s) bytes >= runes: never truncates
 }
 
 // vendorTitle returns "[FIRING] <title>" on one cleaned line.
