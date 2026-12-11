@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"strconv"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -121,6 +122,9 @@ func (s *snapshotSink) logger() *slog.Logger {
 	return slog.Default()
 }
 
+// snapshotSpaces maps the whitespace control characters to a space.
+var snapshotSpaces = strings.NewReplacer("\n", " ", "\r", " ", "\t", " ")
+
 // cleanSnapshotJSON passes every string of a valid JSON document, object
 // keys included, through display.Clean: control characters, invalid UTF-8
 // and bidi controls are removed (decision D2), as for every other text an
@@ -168,7 +172,9 @@ func cleanSnapshotJSON(doc []byte) ([]byte, error) {
 			out = append(out, byte(v))
 			stack = append(stack, level{object: v == '{'})
 		case string:
-			c := display.Clean(v, len(v))
+			// Line breaks and tabs become spaces first, so the words of a
+			// multi-line field stay apart once control characters go.
+			c := display.Clean(snapshotSpaces.Replace(v), len(v))
 			if c != v {
 				changed = true
 			}

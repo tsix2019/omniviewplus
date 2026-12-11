@@ -105,9 +105,12 @@ func (b *logBroker) open(deviceID int64, name string, tail uint32, follow bool) 
 	ended := s.ended
 	b.mu.Unlock()
 	if ended {
-		// Ended while the request was on its way (the agent reconnected, or
-		// the hub is shutting down): the agent may have started the stream,
-		// so stop it. The caller reads the final event from C.
+		// Ended while the request was on its way: dropDevice (the agent
+		// reconnected) or shutdown ran, or the agent already answered with
+		// EOF. In the first two cases the agent may have started the stream,
+		// so stop it; in the last the LogCancel is an extra one the agent
+		// ignores (it no longer knows the id), as it is when it reaches a
+		// closing connection. The caller reads the final event from C.
 		b.sendCancel(s)
 		return s, nil
 	}
@@ -203,8 +206,11 @@ func (b *logBroker) dropDevice(deviceID int64, reason string) {
 	}
 }
 
-// shutdown ends every stream with reason and refuses new ones. No LogCancel
-// is sent: the agent connections are closing as well.
+// shutdown ends every stream with reason and refuses new ones. It sends no
+// LogCancel: the hub is closing the agent connections, and an agent ends
+// its log streams when its connection goes. (An open that races with
+// shutdown may still send one LogCancel for its own stream; see open. It is
+// harmless.)
 func (b *logBroker) shutdown(reason string) {
 	b.mu.Lock()
 	b.closed = true
