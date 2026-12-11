@@ -20,8 +20,10 @@ const ready = ref(false)
 type Instance = ReturnType<typeof echarts.init>
 let chart: Instance | null = null
 let observer: ResizeObserver | null = null
+let frame: number | null = null
 
 function render(): void {
+  frame = null
   if (!el.value || !hasData.value || props.unsupported) {
     chart?.dispose()
     chart = null
@@ -34,17 +36,28 @@ function render(): void {
 onMounted(() => {
   ready.value = true
   render()
-  if (typeof ResizeObserver !== 'undefined' && el.value) {
-    observer = new ResizeObserver(() => chart?.resize())
-    observer.observe(el.value)
-  }
 })
 
+// The canvas exists only while there is data, and every chart starts empty,
+// so the observer follows the element instead of the first mount.
+watch(
+  el,
+  (node, old) => {
+    if (typeof ResizeObserver === 'undefined') return
+    observer ??= new ResizeObserver(() => chart?.resize())
+    if (old) observer.unobserve(old)
+    if (node) observer.observe(node)
+  },
+  { flush: 'post', immediate: true },
+)
+
 watch([() => props.series, () => props.unit, () => props.yMax, () => props.unsupported, resolvedTheme, locale], () => {
-  if (ready.value) requestAnimationFrame(render)
+  if (ready.value && frame === null) frame = requestAnimationFrame(render)
 }, { deep: true })
 
 onBeforeUnmount(() => {
+  if (frame !== null) cancelAnimationFrame(frame)
+  frame = null
   observer?.disconnect()
   chart?.dispose()
   chart = null

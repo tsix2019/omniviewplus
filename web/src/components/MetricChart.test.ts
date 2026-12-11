@@ -1,4 +1,5 @@
 import { mount } from '@vue/test-utils'
+import { nextTick } from 'vue'
 import { describe, expect, it, vi } from 'vitest'
 import { mountOptions } from '@/test/mount'
 
@@ -32,5 +33,51 @@ describe('MetricChart', () => {
   it('shows the empty state without points', () => {
     const w = mount(MetricChart, { ...mountOptions(), props: { title: 'Load', unit: 'number', series: [{ name: 'a', points: [] }] } })
     expect(w.text()).toContain('No data')
+  })
+
+  it('watches the size of a chart that starts empty and gets data later', async () => {
+    const observed: Element[] = []
+    const unobserved: Element[] = []
+    let onResize: (() => void) | null = null
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(cb: () => void) {
+          onResize = cb
+        }
+        observe(el: Element) {
+          observed.push(el)
+        }
+        unobserve(el: Element) {
+          unobserved.push(el)
+        }
+        disconnect() {}
+      },
+    )
+    const frames: FrameRequestCallback[] = []
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => frames.push(cb))
+    const cancel = vi.fn()
+    vi.stubGlobal('cancelAnimationFrame', cancel)
+
+    const w = mount(MetricChart, { ...mountOptions(), props: { title: 'CPU', unit: 'percent', series: [] } })
+    expect(observed).toHaveLength(0)
+    await w.setProps({ series: [{ name: 'cpu', points: [[1_790_000_000_000, 1]] }] })
+    await nextTick()
+    const canvas = w.get('[role="img"]').element
+    expect(observed).toEqual([canvas])
+    for (const f of frames.splice(0)) f(0)
+    instance.resize.mockClear()
+    onResize!()
+    expect(instance.resize).toHaveBeenCalledTimes(1)
+
+    // Back to empty: the old canvas is no longer watched.
+    await w.setProps({ series: [] })
+    await nextTick()
+    expect(unobserved).toEqual([canvas])
+
+    // A render still waiting for its frame is cancelled on unmount.
+    await w.setProps({ series: [{ name: 'cpu', points: [[1_790_000_000_000, 2]] }] })
+    w.unmount()
+    expect(cancel).toHaveBeenCalled()
   })
 })
