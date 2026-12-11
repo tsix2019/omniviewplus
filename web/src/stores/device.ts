@@ -142,7 +142,7 @@ export const useDeviceStore = defineStore('device', () => {
     if (name === 'metrics') {
       const ev = data as StreamMetrics
       detail.value = { device: { ...d.device, last_seen: ev.ts }, latest: applySamples(d.latest, ev) }
-      if (range.value === '1h' && history.value) history.value = appendLive(history.value, ev, d.device.id, RANGE_MS['1h'])
+      if (range.value === '1h' && history.value) history.value = appendLive(history.value, ev, d.device.id, RANGE_MS['1h'], historyTooMany.value)
     } else if (name === 'probe') {
       const ev = data as StreamProbe
       probes.value = probes.value.map((p) => (p.id === ev.id ? { ...p, last_ok: ev.ok, last_checked_at: ev.checked_at } : p))

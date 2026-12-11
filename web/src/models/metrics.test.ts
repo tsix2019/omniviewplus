@@ -59,6 +59,15 @@ describe('appendLive', () => {
   })
 })
 
+describe('appendLive with refused groups', () => {
+  it('leaves out metrics whose history the hub refused as too many series', () => {
+    const base = { from: 0, to: 0, series: [] }
+    const ev = { ts: 10, samples: [{ metric: 'cpu.core.usage', label: '0', value: 5 }, { metric: 'cpu.usage', label: '', value: 7 }] }
+    const next = appendLive(base, ev, 1, 1_000_000, ['cpu.core.usage'])
+    expect(next.series.map((s) => s.metric)).toEqual(['cpu.usage'])
+  })
+})
+
 describe('buildHistoryCharts', () => {
   it('builds fixed and per-label charts and marks unsupported ones', () => {
     const charts = buildHistoryCharts(resp, ['load.1', 'diskio.busy'], name)

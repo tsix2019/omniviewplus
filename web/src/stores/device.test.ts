@@ -109,6 +109,19 @@ describe('device store', () => {
     expect(Number(from)).toBe(NOW + 600_000 - 3_600_000)
   })
 
+  it('does not draw live points for a group the hub refused as too many series', async () => {
+    const store = useDeviceStore()
+    api.mockImplementation(async (method, path) => {
+      if (path.includes('metric=cpu.core.usage')) throw new ApiError(400, 'bad_request', 'too many series (412 > 300)')
+      return route(method, path) as never
+    })
+    await store.open(4)
+    store.onEvent('metrics', { ts: NOW + 1000, samples: [{ metric: 'cpu.core.usage', label: '0', value: 9 }, { metric: 'cpu.usage', label: '', value: 3 }] })
+    expect(store.history!.series.map((s) => s.metric)).toEqual(['cpu.usage'])
+    // The live value cards still get the sample.
+    expect(store.detail!.latest.some((v) => v.metric === 'cpu.core.usage')).toBe(true)
+  })
+
   it('closes the stream', async () => {
     const store = useDeviceStore()
     await store.open(4)

@@ -57,12 +57,15 @@ export function applySamples(latest: LatestValue[], ev: StreamMetrics): LatestVa
 }
 
 // appendLive adds one live report to a raw-resolution history and keeps only
-// the last windowMs.
-export function appendLive(resp: MetricsResponse, ev: StreamMetrics, deviceId: number, windowMs: number): MetricsResponse {
+// the last windowMs. Metrics in skip (groups the hub refused as too many
+// series) stay out, so their charts keep the notice instead of a partial line.
+export function appendLive(
+  resp: MetricsResponse, ev: StreamMetrics, deviceId: number, windowMs: number, skip: readonly string[] = [],
+): MetricsResponse {
   const cutoff = ev.ts - windowMs
   const series = resp.series.map((s) => ({ ...s, points: s.points.slice() }))
   for (const sample of ev.samples) {
-    if (!HISTORY_METRICS.includes(sample.metric)) continue
+    if (!HISTORY_METRICS.includes(sample.metric) || skip.includes(sample.metric)) continue
     let s = series.find((x) => x.metric === sample.metric && x.label === sample.label)
     if (!s) {
       s = { device_id: deviceId, metric: sample.metric, label: sample.label, points: [] }
