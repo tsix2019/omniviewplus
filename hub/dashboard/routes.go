@@ -65,22 +65,22 @@ type inputJSON struct {
 	Layout json.RawMessage `json:"layout"`
 }
 
-// fullAdmin reports whether p sees and may change every dashboard. A
-// read-scope token gets no more than a viewer (decision D3), so an admin's
-// read token sees only the admin's own and the shared dashboards.
-func fullAdmin(p *auth.Principal) bool {
-	return p.Role == auth.RoleAdmin && !p.ReadOnly
+// isAdmin reports whether p sees every dashboard. A read-scope token keeps
+// its user's role for reads (phase-1 token semantics), so an admin's read
+// token sees every dashboard too, as it sees users, audit and backups.
+func isAdmin(p *auth.Principal) bool {
+	return p.Role == auth.RoleAdmin
 }
 
-// canSee: the owner, a full admin, or anyone for a shared dashboard.
+// canSee: the owner, an admin, or anyone for a shared dashboard.
 func canSee(p *auth.Principal, d *store.Dashboard) bool {
-	return d.Shared || d.OwnerID == p.UserID || fullAdmin(p)
+	return d.Shared || d.OwnerID == p.UserID || isAdmin(p)
 }
 
-// canEdit: the owner or a full admin. A read-scope token edits nothing;
-// the server refuses its writes before any handler runs.
+// canEdit: the owner or an admin, never through a read-scope token (the
+// server refuses that token's writes before any handler runs).
 func canEdit(p *auth.Principal, d *store.Dashboard) bool {
-	return !p.ReadOnly && (d.OwnerID == p.UserID || fullAdmin(p))
+	return !p.ReadOnly && (d.OwnerID == p.UserID || isAdmin(p))
 }
 
 func toJSON(d *store.Dashboard, p *auth.Principal) dashboardJSON {
@@ -163,7 +163,7 @@ func (h *handler) list(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	ds, err := h.st.ListDashboards(r.Context(), p.UserID, fullAdmin(p))
+	ds, err := h.st.ListDashboards(r.Context(), p.UserID, isAdmin(p))
 	if err != nil {
 		return err
 	}

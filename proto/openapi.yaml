@@ -3387,7 +3387,7 @@ components:
         owner_id: { type: integer, format: int64 }
         owner_name: { type: string }
         shared: { type: boolean, description: Visible to every user; only the owner and admins can change it. }
-        can_edit: { type: boolean, description: True when the caller is the owner or an admin. }
+        can_edit: { type: boolean, description: 'True when the caller is the owner or an admin; always false for a read-scope API token.' }
         layout:
           $ref: '#/components/schemas/DashboardLayout'
         created_at: { type: integer, format: int64 }

@@ -2615,7 +2615,7 @@ export interface components {
             owner_name: string;
             /** @description Visible to every user; only the owner and admins can change it. */
             shared: boolean;
-            /** @description True when the caller is the owner or an admin. */
+            /** @description True when the caller is the owner or an admin; always false for a read-scope API token. */
             can_edit: boolean;
             layout: components["schemas"]["DashboardLayout"];
             /** Format: int64 */

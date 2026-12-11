@@ -321,10 +321,10 @@ func TestDashboardViewerCannotEditOthers(t *testing.T) {
 	}
 }
 
-// TestDashboardReadOnlyToken covers decision D3: a read-scope token gets
-// no more than a viewer. hubtest's read token belongs to the admin, yet it
-// sees only the admin's own and shared dashboards, may edit none of them,
-// and every write is refused before the handler runs.
+// TestDashboardReadOnlyToken covers read-scope tokens (phase-1 token
+// semantics): a read token keeps its user's role for reads, so the admin's
+// read token sees every dashboard, but can_edit is always false and every
+// write is refused before the handler runs.
 func TestDashboardReadOnlyToken(t *testing.T) {
 	env := setup(t)
 	private := create(t, env, owner, "Viewer private", false)
@@ -333,22 +333,19 @@ func TestDashboardReadOnlyToken(t *testing.T) {
 
 	rec := env.Do(hubtest.ReadOnly, http.MethodGet, "/api/v1/dashboards", nil)
 	list := decode[dashList](t, rec)
-	if rec.Status != http.StatusOK || len(list.Items) != 2 {
+	if rec.Status != http.StatusOK || len(list.Items) != 3 {
 		t.Fatalf("read token list: %d %s", rec.Status, rec.Body)
 	}
 	for _, d := range list.Items {
-		if d.ID == private.ID || d.CanEdit {
-			t.Errorf("read token lists %+v", d)
+		if d.CanEdit {
+			t.Errorf("read token may edit %+v", d)
 		}
 	}
-	for _, d := range []dash{shared, own} {
+	for _, d := range []dash{private, shared, own} {
 		rec := env.Do(hubtest.ReadOnly, http.MethodGet, path(d.ID), nil)
 		if rec.Status != http.StatusOK || decode[dash](t, rec).CanEdit {
 			t.Errorf("read token GET %s: %d %s", d.Name, rec.Status, rec.Body)
 		}
-	}
-	if rec := env.Do(hubtest.ReadOnly, http.MethodGet, path(private.ID), nil); rec.Status != http.StatusNotFound {
-		t.Errorf("read token GET of another user's private dashboard = %d, want 404", rec.Status)
 	}
 
 	calls := []struct {
