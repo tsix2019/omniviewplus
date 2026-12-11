@@ -18,7 +18,7 @@ const Mask = "********"
 //
 // The ntfy topic is deliberately not masked: admins need it to subscribe.
 var (
-	secretKeys = []string{"secret", "password", "key", "bot_token", "token"}
+	secretKeys = []string{"secret", "password", "key", "bot_token", "token", "sendkey"}
 	urlKeys    = []string{"webhook", "url", "server", "api_base"}
 	// destKeys decide where a channel sends to. A restored secret must not be
 	// combined with a changed destination.
