@@ -9,3 +9,11 @@ func SetMaxAssetBodyForTesting(tb testing.TB, n int64) {
 	maxAssetBody = n
 	tb.Cleanup(func() { maxAssetBody = old })
 }
+
+// SetExtractLimitsForTesting lowers the Extract bounds (total uncompressed
+// bytes, bytes per file, number of entries) for the duration of a test.
+func SetExtractLimitsForTesting(tb testing.TB, total, file int64, entries int) {
+	oldTotal, oldFile, oldEntries := maxExtractTotal, maxExtractFile, maxExtractEntries
+	maxExtractTotal, maxExtractFile, maxExtractEntries = total, file, entries
+	tb.Cleanup(func() { maxExtractTotal, maxExtractFile, maxExtractEntries = oldTotal, oldFile, oldEntries })
+}
