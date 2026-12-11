@@ -139,6 +139,9 @@ func (s *Server) handlePatchUser(w http.ResponseWriter, r *http.Request) error {
 		if err := s.auth.SetPassword(r.Context(), id, *req.Password, true); err != nil {
 			return passwordError(err)
 		}
+		// Like "ovp-hub user reset-password": the user can sign in with
+		// the new password at once. The per-address lock stays.
+		s.auth.LiftLockout(r.Context(), u.Username)
 		changed["password"] = "reset"
 		if u.Role == string(auth.RoleAdmin) {
 			s.fireSecurity("Administrator password was reset",

@@ -423,14 +423,29 @@ const unlockKeyPrefix = "login_unlock:"
 // process of their own, leave the time of the rescue in the settings table.
 // The serving hub consults it only for a locked user key, and lifts a lock
 // that began at or before that time; a later lockout stays.
+//
+// A record is removed once it has done its work or can no longer do any:
+// when it lifts a lock, when a lock that began after it is seen, and when
+// the user next signs in successfully.
 func (s *Service) ClearLockout(ctx context.Context, username string) error {
 	key := loginKeys(username, "")[1]
 	s.Limiter.Reset(key)
 	return s.st.SetSetting(ctx, unlockKeyPrefix+key, strconv.FormatInt(s.clk.Now().UnixMilli(), 10))
 }
 
+// LiftLockout lifts the sign-in lockout of username in this process. The
+// serving hub uses it (an administrator's password reset in the panel):
+// the limiter is its own, so no record for another process is needed, and
+// any record a CLI rescue left is removed.
+func (s *Service) LiftLockout(ctx context.Context, username string) {
+	key := loginKeys(username, "")[1]
+	s.Limiter.Reset(key)
+	s.dropUnlockRecord(ctx, key)
+}
+
 // unlockedSince reports whether ClearLockout ran for the user key k at or
-// after lockedAt, and then removes the record. Any error counts as no.
+// after lockedAt. The record is removed either way: one that predates the
+// lock can lift no lock now or later. Any error counts as no.
 func (s *Service) unlockedSince(ctx context.Context, k string, lockedAt time.Time) bool {
 	if !strings.HasPrefix(k, "user:") {
 		return false
@@ -439,12 +454,18 @@ func (s *Service) unlockedSince(ctx context.Context, k string, lockedAt time.Tim
 	if err != nil || !ok {
 		return false
 	}
-	at, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil || at < lockedAt.UnixMilli() {
-		return false
-	}
 	_ = s.st.DeleteSetting(context.WithoutCancel(ctx), unlockKeyPrefix+k)
-	return true
+	at, err := strconv.ParseInt(raw, 10, 64)
+	return err == nil && at >= lockedAt.UnixMilli()
+}
+
+// dropUnlockRecord removes the ClearLockout record of the user key k, if
+// there is one. It reads first, so a sign-in without a record costs no
+// write.
+func (s *Service) dropUnlockRecord(ctx context.Context, k string) {
+	if _, ok, err := s.st.GetSetting(ctx, unlockKeyPrefix+k); err == nil && ok {
+		_ = s.st.DeleteSetting(context.WithoutCancel(ctx), unlockKeyPrefix+k)
+	}
 }
 
 // fail records a wrong password or code against every key. It returns a
@@ -510,6 +531,9 @@ func (s *Service) verifyLogin(ctx context.Context, keys []string, username, pass
 		}
 	}
 	s.Limiter.Reset(keys[1])
+	// Any lock a CLI rescue record could still lift would begin after now,
+	// so the record has no work left.
+	s.dropUnlockRecord(ctx, keys[1])
 	return u, nil
 }
 

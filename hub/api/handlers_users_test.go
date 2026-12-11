@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"fmt"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -219,5 +220,28 @@ func TestAuditDetailAlwaysJSONObject(t *testing.T) {
 		if string(it.Detail) != "{}" {
 			t.Errorf("detail = %s; want {}", it.Detail)
 		}
+	}
+}
+
+// An administrator's password reset in the panel lifts the user's sign-in
+// lockout at once, like "ovp-hub user reset-password" does.
+func TestAdminPasswordResetLiftsLockout(t *testing.T) {
+	e := newEnv(t)
+	admin, viewer := e.actor(t, auth.RoleAdmin), e.actor(t, auth.RoleViewer)
+	login := func(password, ip string) *httptest.ResponseRecorder {
+		req := e.newReq(t, nil, "POST", "/api/v1/auth/login", map[string]string{"username": viewer.name, "password": password})
+		req.RemoteAddr = ip + ":5555"
+		return e.send(t, req)
+	}
+	// Failures from different addresses lock the user name, not an address.
+	for i := 0; i < auth.LoginMaxFailures; i++ {
+		login("wrong-password", fmt.Sprintf("198.51.100.%d", i+1))
+	}
+	wantError(t, login("wrong-password", "198.51.100.50"), 429, "locked")
+
+	wantStatus(t, e.do(t, admin, "PATCH", fmt.Sprintf("/api/v1/users/%d", viewer.id), map[string]any{"password": "admin-chose-this-1"}), 200)
+	wantStatus(t, login("admin-chose-this-1", "198.51.100.51"), 200)
+	if _, ok, err := e.st.GetSetting(context.Background(), "login_unlock:user:"+viewer.name); err != nil || ok {
+		t.Fatalf("unlock record left behind (ok %v, err %v)", ok, err)
 	}
 }

@@ -290,5 +290,31 @@ func TestUserCommandsClearLockout(t *testing.T) {
 		if _, err := e.svc.Login(ctx, "root", "anything", "", "10.66.2.3", ""); !isLocked(err) {
 			t.Fatalf("err = %v; want the later lockout to stay", err)
 		}
+		// That record can never lift a lock again, so it is gone.
+		wantNoUnlockRecord(t, e, "root")
 	})
+
+	t.Run("a rescue record no lock consumed goes with the next sign-in", func(t *testing.T) {
+		e := newUserCmdEnv(t)
+		var out bytes.Buffer
+		if err := runUser(ctx, []string{"reset-password", "root"}, e.st, e.clk, &out); err != nil {
+			t.Fatal(err)
+		}
+		temp := regexp.MustCompile(`: ([a-z2-7-]{23})
+`).FindStringSubmatch(out.String())
+		if temp == nil {
+			t.Fatalf("output = %q", out.String())
+		}
+		if _, err := e.svc.Login(ctx, "root", temp[1], "", "10.66.2.4", ""); err != nil {
+			t.Fatal(err)
+		}
+		wantNoUnlockRecord(t, e, "root")
+	})
+}
+
+func wantNoUnlockRecord(t *testing.T, e *userCmdEnv, name string) {
+	t.Helper()
+	if _, ok, err := e.st.GetSetting(context.Background(), "login_unlock:user:"+name); err != nil || ok {
+		t.Fatalf("unlock record for %s left behind (ok %v, err %v)", name, ok, err)
+	}
 }

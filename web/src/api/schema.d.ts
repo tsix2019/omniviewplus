@@ -525,7 +525,7 @@ export interface paths {
         head?: never;
         /**
          * Change a user's role, disabled flag or password
-         * @description Setting `password` forces a change at next sign-in and ends the user's sessions.
+         * @description Setting `password` forces a change at next sign-in, ends the user's sessions and lifts the sign-in lockout of the user name (a per-address lock stays).
          *     `409 last_admin` when the change would leave no enabled administrator.
          */
         patch: operations["patchUser"];
