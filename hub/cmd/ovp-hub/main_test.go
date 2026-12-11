@@ -122,6 +122,12 @@ type server struct {
 // until it listens.
 func startServe(t *testing.T, dir string) *server {
 	t.Helper()
+	return startServeArgs(t, dir)
+}
+
+// startServeArgs is startServe with extra command-line flags.
+func startServeArgs(t *testing.T, dir string, extra ...string) *server {
+	t.Helper()
 	isolateEnv(t)
 	addrc := make(chan net.Addr, 1)
 	testOnListen = func(a net.Addr) { addrc <- a }
@@ -132,7 +138,8 @@ func startServe(t *testing.T, dir string) *server {
 	t.Cleanup(cancel)
 	go func() {
 		// No explicit "serve": it is the default command.
-		s.done <- run(ctx, []string{"--data-dir", dir, "--listen", "127.0.0.1:0", "--backup-interval", "0"}, io.Discard, s.logs)
+		args := append([]string{"--data-dir", dir, "--listen", "127.0.0.1:0", "--backup-interval", "0"}, extra...)
+		s.done <- run(ctx, args, io.Discard, s.logs)
 	}()
 	select {
 	case a := <-addrc:

@@ -17,7 +17,9 @@ import (
 
 	"github.com/tsix2019/omniviewplus/hub/alert"
 	"github.com/tsix2019/omniviewplus/hub/api"
+	"github.com/tsix2019/omniviewplus/hub/attention"
 	"github.com/tsix2019/omniviewplus/hub/config"
+	"github.com/tsix2019/omniviewplus/hub/dashboard"
 	"github.com/tsix2019/omniviewplus/hub/deep"
 	"github.com/tsix2019/omniviewplus/hub/ingest"
 	"github.com/tsix2019/omniviewplus/hub/installer"
@@ -25,6 +27,7 @@ import (
 	"github.com/tsix2019/omniviewplus/hub/notify"
 	"github.com/tsix2019/omniviewplus/hub/prober"
 	"github.com/tsix2019/omniviewplus/hub/secret"
+	"github.com/tsix2019/omniviewplus/hub/statuspage"
 	"github.com/tsix2019/omniviewplus/hub/store"
 	"github.com/tsix2019/omniviewplus/hub/stream"
 	"github.com/tsix2019/omniviewplus/hub/traffic"
@@ -54,15 +57,16 @@ var testOnBundledImport func()
 // app is everything `ovp-hub serve` wires together. Later plans extend it at
 // the comments marked "app:fields" and "wire:...".
 type app struct {
-	cfg *config.Config
-	clk clock.Clock
-	log *slog.Logger
-	box *secret.Box
-	st  *store.Store
-	ing *ingest.Hub
-	mux *http.ServeMux
-	bus *stream.Bus
-	api *api.Server
+	cfg          *config.Config
+	clk          clock.Clock
+	log          *slog.Logger
+	box          *secret.Box
+	st           *store.Store
+	ing          *ingest.Hub
+	mux          *http.ServeMux
+	bus          *stream.Bus
+	api          *api.Server
+	statusPublic *statuspage.Public // phase-2 plan 4: wraps the root handler
 	// app:fields - later plans add their components here
 	// (plan 4: bus *stream.Bus, api *api.Server; plan 5: alerts *alert.Engine).
 
@@ -316,6 +320,30 @@ func (a *app) serve(ctx context.Context) (err error) {
 	})
 	ledger.RegisterRoutes(a.api)
 
+	// v0.4 display features (phase-2 plan 4): needs-attention list,
+	// dashboards, status pages. A device counts as online while its agent is
+	// connected, not only by last_seen.
+	attention.New(a.st, a.clk, meta.Version, a.ing.Online).RegisterRoutes(a.api)
+	dashboard.RegisterRoutes(a.api, a.st, a.clk)
+	a.statusPublic = statuspage.NewPublic(statuspage.PublicOptions{
+		Store:  a.st,
+		Clock:  a.clk,
+		WebFS:  webui.FS(),
+		Online: a.ing.Online,
+		// ClientIP stays nil, which means api.ClientIP: realIP (the root
+		// middleware, outside Wrap) has already put the real client address
+		// into r.RemoteAddr, honouring OVP_TRUSTED_PROXIES.
+	})
+	a.statusPublic.RegisterRoutes(a.api) // public JSON and badges, via HandlePublic
+	// Management routes (operator). public_url's host may not be bound as a
+	// custom domain: agents, installers and push probes use it.
+	statuspage.RegisterRoutes(a.api, a.st, a.clk, a.statusPublic, cfg.PublicURL)
+	// Load the custom domains now, so they are isolated from the first
+	// request on. A failure is not fatal: the first request retries.
+	if err := a.statusPublic.PrimeDomains(ctx); err != nil {
+		a.log.Error("statuspage: could not load the custom domains; retrying on the first request", "err", err)
+	}
+
 	// wire:update - plan 7 adds the update checker, the /dl/ and installer
 	// routes and a.ing.OnUpgradeResult here.
 	//
@@ -415,10 +443,19 @@ func realIP(next http.Handler, trusted []netip.Prefix) http.Handler {
 // refused and in-flight requests finish, agents are told to go away,
 // background tasks stop. serve's deferred st.Close then flushes the store.
 func (a *app) listenAndServe(ctx context.Context) error {
+	// The status-page wrapper must sit outside every route: on a status-page
+	// domain it lets through only that page's shell and public API. realIP
+	// makes no routing decision, so it stays outermost and every handler
+	// behind it, the public rate limit included, reads the real client
+	// address from RemoteAddr.
+	var root http.Handler = a.mux
+	if a.statusPublic != nil {
+		root = a.statusPublic.Wrap(root)
+	}
 	// No ReadTimeout or WriteTimeout: they would cut long-lived streams
 	// (WebSocket, server-sent events).
 	srv := &http.Server{
-		Handler:           realIP(a.mux, a.cfg.TrustedProxies),
+		Handler:           realIP(root, a.cfg.TrustedProxies),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       idleTimeout,
 		ErrorLog:          slog.NewLogLogger(a.log.Handler(), slog.LevelWarn),
