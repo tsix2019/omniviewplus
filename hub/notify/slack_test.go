@@ -40,6 +40,15 @@ func TestSlackErrors(t *testing.T) {
 		t.Fatalf("error leaks the webhook secret: %v", err)
 	}
 
+	// A Slack-compatible host (e.g. Mattermost, lowercase alphanumeric hook
+	// ids) may answer with the hook id itself: it is scrubbed like any secret.
+	srv, _ = vendorServer(t, 400, "x7kq3hook9secret")
+	conf = cfg(t, map[string]string{"webhook": srv.URL + "/hooks/x7kq3hook9secret"})
+	err = (slackChannel{}).Send(context.Background(), conf, vendorMsg)
+	if err == nil || err.Error() != "slack: http 400: ***" {
+		t.Fatalf("err = %v, want %q", err, "slack: http 400: ***")
+	}
+
 	// A11-4: only a Slack error identifier is echoed, never another body.
 	for _, resp := range []string{"<html>internal admin page</html>", "Invalid token hook-secret", strings.Repeat("a", 65)} {
 		srv, _ := vendorServer(t, 400, resp)
