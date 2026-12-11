@@ -50,10 +50,12 @@ func vendorCheckWebhook(field, raw string) error {
 		return err
 	}
 	u, _ := url.Parse(raw) // parsed by vendorCheckURL
-	p := u.EscapedPath()
-	last := p[strings.LastIndexByte(p, '/')+1:]
-	if last == "" || strings.EqualFold(last, "slack") || strings.EqualFold(last, "github") {
-		return fmt.Errorf("%s must be the plain webhook URL, ending in its token (not in \"/\", /slack or /github)", field)
+	// Check the segment as written and decoded: the vendor routes on the
+	// decoded path, so "sl%61ck" is the Slack form and "tok%2F" ends in "/".
+	for _, last := range []string{lastSegment(u.EscapedPath()), lastSegment(u.Path)} {
+		if last == "" || strings.EqualFold(last, "slack") || strings.EqualFold(last, "github") {
+			return fmt.Errorf("%s must be the plain webhook URL, ending in its token (not in \"/\", /slack or /github)", field)
+		}
 	}
 	return nil
 }
@@ -140,9 +142,10 @@ func vendorMarkdown(s string) string { return vendorMarkdownEscaper.Replace(s) }
 
 // vendorErrMsg makes a vendor-supplied error message safe to return: one
 // cleaned line, at most 200 bytes, with the secret parts of endpoint (the
-// whole URL, its path, query, query values, fragment and userinfo) and the
-// given secrets replaced by "***". Callers pass a webhook token (the last path
-// segment) explicitly, so a fixed segment such as Gotify's "message" stays
+// whole URL, its path, query, query values, fragment and userinfo, the latter
+// also as decoded user name and password) and the given secrets replaced by
+// "***". Callers pass a webhook token (the last path segment, escaped and
+// decoded) explicitly, so a fixed segment such as Gotify's "message" stays
 // readable. It is only used for a field parsed out of a response, never for a
 // raw response body (A11-4).
 func vendorErrMsg(s, endpoint string, secrets ...string) string {
@@ -162,9 +165,7 @@ func vendorErrMsg(s, endpoint string, secrets ...string) string {
 			for _, vs := range u.Query() {
 				olds = append(olds, vs...)
 			}
-			if u.User != nil {
-				olds = append(olds, u.User.String())
-			}
+			olds = append(olds, vendorUserinfoParts(endpoint, u)...)
 		}
 	}
 	// One replacer, longest first: at any position the longest secret wins,
@@ -189,12 +190,46 @@ func errVendorStatus(name string, status int) error {
 	return fmt.Errorf("%s: http %d", name, status)
 }
 
-// vendorWebhookToken is the last path segment of a webhook URL: the token of a
-// Discord or Slack webhook, which error text must never repeat.
-func vendorWebhookToken(raw string) string {
+// vendorUserinfoParts lists the forms in which a URL's userinfo may be
+// repeated: as written, as re-encoded by net/url, and decoded, each whole and
+// split into user name and password.
+func vendorUserinfoParts(raw string, u *url.URL) []string {
+	if u.User == nil {
+		return nil
+	}
+	parts := []string{u.User.Username()}
+	if p, ok := u.User.Password(); ok {
+		parts = append(parts, p)
+	}
+	written := []string{u.User.String()}
+	if _, rest, ok := strings.Cut(raw, "://"); ok {
+		authority := rest
+		if i := strings.IndexAny(rest, "/?#"); i >= 0 {
+			authority = rest[:i]
+		}
+		if at := strings.LastIndexByte(authority, '@'); at >= 0 {
+			written = append(written, authority[:at])
+		}
+	}
+	for _, w := range written {
+		name, pass, _ := strings.Cut(w, ":")
+		parts = append(parts, w, name, pass)
+	}
+	return parts
+}
+
+// vendorWebhookTokens returns the last path segment of a webhook URL, as
+// written (escaped) and decoded: the token of a Discord or Slack webhook,
+// which error text must never repeat in either form.
+func vendorWebhookTokens(raw string) []string {
 	u, err := url.Parse(raw)
 	if err != nil {
-		return ""
+		return nil
 	}
-	return u.Path[strings.LastIndexByte(u.Path, '/')+1:]
+	return []string{lastSegment(u.EscapedPath()), lastSegment(u.Path)}
+}
+
+// lastSegment is the part of a path after its last "/".
+func lastSegment(p string) string {
+	return p[strings.LastIndexByte(p, '/')+1:]
 }

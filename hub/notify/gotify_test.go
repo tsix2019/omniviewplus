@@ -106,6 +106,20 @@ func TestGotifyErrors(t *testing.T) {
 		t.Fatalf("err = %v, want the vendor description intact", err)
 	}
 
+	// The server's userinfo and query are secrets too: a description that
+	// repeats them is scrubbed, escaped or decoded.
+	srv, _ = vendorServer(t, 400, `{"error": "Bad Request", "errorDescription": "user gotify-admin pass pw!secret raw pw%21secret query qv-secret"}`)
+	server := "http://gotify-admin:pw%21secret@" + strings.TrimPrefix(srv.URL, "http://") + "/?k=qv-secret"
+	err = (gotifyChannel{}).Send(context.Background(), cfg(t, map[string]any{"server": server, "token": "x"}), vendorMsg)
+	if err == nil || !strings.Contains(err.Error(), "400") {
+		t.Fatalf("err = %v, want HTTP 400", err)
+	}
+	for _, leak := range []string{"gotify-admin", "pw!secret", "pw%21secret", "qv-secret"} {
+		if strings.Contains(err.Error(), leak) {
+			t.Errorf("error leaks %q: %v", leak, err)
+		}
+	}
+
 	// A11-4: other bodies are never echoed; a message repeating the token is scrubbed.
 	for _, resp := range []string{"internal page app-token-secret 10.0.0.5", `{"error": "Bad", "errorDescription": "token app-token-secret"}`} {
 		srv, _ := vendorServer(t, 500, resp)

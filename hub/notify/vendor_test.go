@@ -146,7 +146,7 @@ func TestVendorMarkdownEscape(t *testing.T) {
 func TestVendorErrMsg(t *testing.T) {
 	endpoint := "https://h.example/api/webhooks/42/tok-secret?x=qsecret"
 	got := vendorErrMsg("bad\nwebhook /api/webhooks/42/tok-secret \u202eand tok-secret, qsecret, key-1",
-		endpoint, vendorWebhookToken(endpoint), "key-1", "")
+		endpoint, append(vendorWebhookTokens(endpoint), "key-1", "")...)
 	for _, leak := range []string{"tok-secret", "qsecret", "key-1", "\n", "\u202e"} {
 		if strings.Contains(got, leak) {
 			t.Errorf("vendorErrMsg = %q contains %q", got, leak)
@@ -170,8 +170,19 @@ func TestVendorErrMsg(t *testing.T) {
 	if got := vendorErrMsg("field message is required", "https://g.example.com", "tok"); got != "field message is required" {
 		t.Errorf("non-secret text scrubbed: %q", got)
 	}
-	if got := vendorWebhookToken("https://discord.com/api/webhooks/1/tok?wait=true"); got != "tok" {
-		t.Errorf("vendorWebhookToken = %q", got)
+	if got := vendorWebhookTokens("https://discord.com/api/webhooks/1/tok?wait=true"); !reflect.DeepEqual(got, []string{"tok", "tok"}) {
+		t.Errorf("vendorWebhookTokens = %q", got)
+	}
+	// A token with escapes is scrubbed in both its escaped and decoded form.
+	escaped := "https://h.example/api/webhooks/42/tok%2Dsecret"
+	if got := vendorErrMsg("bad tok%2Dsecret, tok-secret", escaped, vendorWebhookTokens(escaped)...); got != "bad ***, ***" {
+		t.Errorf("escaped token = %q, want %q", got, "bad ***, ***")
+	}
+	// The userinfo is scrubbed as a whole and as its decoded user name and
+	// password.
+	withUser := "https://alice-ops:pw%21secret@h.example/x"
+	if got := vendorErrMsg("user alice-ops, password pw!secret, raw pw%21secret", withUser); got != "user ***, password ***, raw ***" {
+		t.Errorf("userinfo = %q, want %q", got, "user ***, password ***, raw ***")
 	}
 	if got := vendorErrMsg(strings.Repeat("x", 500), ""); len(got) > 200 {
 		t.Errorf("message has %d bytes, want at most 200", len(got))
@@ -207,6 +218,10 @@ func TestVendorCheckWebhook(t *testing.T) {
 		// which masking would hide instead of the token.
 		"https://discord.com/api/webhooks/1/tok/slack", "https://discord.com/api/webhooks/1/tok/github",
 		"https://discord.com/api/webhooks/1/tok/Slack", "https://discord.com/api/webhooks/1/tok/GITHUB?wait=true",
+		// The vendor routes on the decoded path, so an escaped fixed word is
+		// the same form, and an escaped trailing "/" is a trailing "/".
+		"https://discord.com/api/webhooks/1/tok/sl%61ck", "https://discord.com/api/webhooks/1/tok/%67ithub",
+		"https://discord.com/api/webhooks/1/tok%2Fslack", "https://discord.com/api/webhooks/1/tok%2F",
 	} {
 		if err := vendorCheckWebhook("webhook", bad); err == nil {
 			t.Errorf("%q accepted", bad)

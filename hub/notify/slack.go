@@ -75,7 +75,7 @@ func (slackChannel) Send(ctx context.Context, raw json.RawMessage, msg Message) 
 	}
 	if id := strings.TrimSpace(string(resp)); slackErrorID.MatchString(id) {
 		// A Slack-compatible host may echo its hook id, which is the secret.
-		return fmt.Errorf("slack: http %d: %s", status, vendorErrMsg(id, c.Webhook, vendorWebhookToken(c.Webhook)))
+		return fmt.Errorf("slack: http %d: %s", status, vendorErrMsg(id, c.Webhook, vendorWebhookTokens(c.Webhook)...))
 	}
 	return errVendorStatus("slack", status)
 }
