@@ -49,7 +49,11 @@ type Engine struct {
 
 	mu     sync.Mutex
 	loaded bool
-	states map[string]*state // keyed by the alert dedup key; absent = ok
+
+	// seededV2 is set once SeedRulesV2 has succeeded. Only the goroutine
+	// that runs tick reads or writes it.
+	seededV2 bool
+	states   map[string]*state // keyed by the alert dedup key; absent = ok
 
 	// lastRules is the last rule set ListAlertRules returned successfully.
 	// One corrupt row fails the whole list; evaluation then goes on with
@@ -91,6 +95,8 @@ func (e *Engine) SetReportInterval(d time.Duration) {
 func (e *Engine) Run(ctx context.Context) {
 	if err := e.load(ctx); err != nil {
 		slog.Error("alert: startup load failed, will retry", "err", err)
+	} else {
+		e.trySeedV2(ctx)
 	}
 	t := e.clk.NewTicker(evalInterval)
 	defer t.Stop()
@@ -104,16 +110,13 @@ func (e *Engine) Run(ctx context.Context) {
 	}
 }
 
-// load writes the default rules (first start only), then the v0.3 default
-// rules (once), and rebuilds the firing states from the unresolved rows of the
-// alerts table. The v0.3 seed runs after the phase-1 one, which only seeds an
-// empty rule table. A failure is returned so the next tick retries; both seeds
-// are idempotent.
+// load writes the default rules (first start only) and rebuilds the firing
+// states from the unresolved rows of the alerts table: both are needed before
+// the first evaluation. A failure is returned so the next tick retries; the
+// seed is idempotent. The v0.3 default rules are not written here but by
+// seedV2, so a seed that keeps failing cannot stop evaluation.
 func (e *Engine) load(ctx context.Context) error {
 	if err := seedDefaultRules(ctx, e.st, e.clk.Now().UnixMilli()); err != nil {
-		return err
-	}
-	if err := SeedRulesV2(ctx, e.st, e.clk); err != nil {
 		return err
 	}
 	firing, err := e.st.ListFiringAlerts(ctx)
@@ -140,7 +143,28 @@ func (e *Engine) tick(ctx context.Context) {
 			return
 		}
 	}
+	e.trySeedV2(ctx)
 	if err := e.evalOnce(ctx); err != nil {
 		slog.Error("alert: evaluation failed", "err", err)
 	}
+}
+
+// trySeedV2 runs seedV2 and only logs a failure: the seed is retried on the
+// next pass, and evaluation goes on without the v0.3 rules meanwhile.
+func (e *Engine) trySeedV2(ctx context.Context) {
+	if err := e.seedV2(ctx); err != nil {
+		slog.Error("alert: writing the v0.3 default rules failed, will retry", "err", err)
+	}
+}
+
+// seedV2 writes the v0.3 default rules unless an earlier pass already did.
+func (e *Engine) seedV2(ctx context.Context) error {
+	if e.seededV2 {
+		return nil
+	}
+	if err := SeedRulesV2(ctx, e.st, e.clk); err != nil {
+		return err
+	}
+	e.seededV2 = true
+	return nil
 }

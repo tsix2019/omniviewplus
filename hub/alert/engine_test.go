@@ -229,12 +229,8 @@ func TestRestartRecovery(t *testing.T) {
 
 func TestLoadSeedsDefaultRulesOnce(t *testing.T) {
 	e := newEngEnv(t)
-	if err := e.eng.load(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if err := e.eng.load(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	e.eng.tick(context.Background())
+	e.eng.tick(context.Background())
 	rules, _ := e.st.ListAlertRules(context.Background())
 	// The phase-1 defaults plus the v0.3 defaults, each set written once.
 	if want := 5 + len(seedRulesV2()); len(rules) != want {

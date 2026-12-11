@@ -8,6 +8,7 @@ import (
 
 	"github.com/tsix2019/omniviewplus/hub/store"
 	"github.com/tsix2019/omniviewplus/internal/clock"
+	"github.com/tsix2019/omniviewplus/proto/metrics"
 )
 
 // seedRulesV2Key marks that the v0.3 default rules were offered to this database.
@@ -27,13 +28,13 @@ type seedRule struct {
 func seedRulesV2() []seedRule {
 	tempRecover := 80.0
 	return []seedRule{
-		{"Traffic quota above 80%", "traffic.quota_pct", ">", 80, nil, 0, "warning"},
-		{"Traffic quota above 95%", "traffic.quota_pct", ">", 95, nil, 0, "critical"},
-		{"Service expires within 7 days", "traffic.days_left", "<", 7, nil, 0, "warning"},
-		{"Disk SMART health failed", "smart.health", "<", 1, nil, 0, "critical"},
-		{"Storage pool degraded", "pool.health", ">", 0, nil, 0, "critical"},
-		{"Failed system services", "svc.failed", ">", 0, nil, 300, "warning"},
-		{"Temperature high", "temp.celsius", ">", 85, &tempRecover, 300, "warning"},
+		{"Traffic quota above 80%", metrics.TrafficQuotaPct, ">", 80, nil, 0, "warning"},
+		{"Traffic quota above 95%", metrics.TrafficQuotaPct, ">", 95, nil, 0, "critical"},
+		{"Service expires within 7 days", metrics.TrafficDaysLeft, "<", 7, nil, 0, "warning"},
+		{"Disk SMART health failed", metrics.SmartHealth, "<", 1, nil, 0, "critical"},
+		{"Storage pool degraded", metrics.PoolHealth, ">", 0, nil, 0, "critical"},
+		{"Failed system services", metrics.SvcFailed, ">", 0, nil, 300, "warning"},
+		{"Temperature high", metrics.TempCelsius, ">", 85, &tempRecover, 300, "warning"},
 	}
 }
 

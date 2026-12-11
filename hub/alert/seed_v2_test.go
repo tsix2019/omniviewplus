@@ -210,11 +210,8 @@ var phase1Defaults = []string{
 func TestUpgradedPhase1DatabaseGetsV2RulesOnce(t *testing.T) {
 	ctx := context.Background()
 	st, clk := openPhase1DB(t, phase1Defaults...)
-	eng := NewEngine(st, nil, nil, nil, clk, "")
-	for i := 0; i < 2; i++ {
-		if err := eng.load(ctx); err != nil {
-			t.Fatal(err)
-		}
+	for i := 0; i < 2; i++ { // two starts of the hub
+		NewEngine(st, nil, nil, nil, clk, "").tick(ctx)
 	}
 
 	rules, err := st.ListAlertRules(ctx)
@@ -253,9 +250,7 @@ func TestUpgradedPhase1DatabaseGetsV2RulesOnce(t *testing.T) {
 func TestUpgradedPhase1DatabaseWithoutRulesGetsOnlyV2Rules(t *testing.T) {
 	ctx := context.Background()
 	st, clk := openPhase1DB(t, `INSERT INTO settings (key, value) VALUES ('alert.defaults_seeded', '1')`)
-	if err := NewEngine(st, nil, nil, nil, clk, "").load(ctx); err != nil {
-		t.Fatal(err)
-	}
+	NewEngine(st, nil, nil, nil, clk, "").tick(ctx)
 	rules, err := st.ListAlertRules(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -265,8 +260,9 @@ func TestUpgradedPhase1DatabaseWithoutRulesGetsOnlyV2Rules(t *testing.T) {
 	}
 }
 
-// A failing v0.3 seed leaves nothing behind (one transaction, no marker) and
-// fails load, so the engine stays unloaded and the next tick retries it.
+// A failing v0.3 seed leaves nothing behind (one transaction, no marker).
+// It does not fail load: the engine is loaded and the seed is retried on
+// later passes until it succeeds.
 func TestLoadRetriesAFailedV2Seed(t *testing.T) {
 	ctx := context.Background()
 	st, clk := newP2Store(t)
@@ -274,11 +270,17 @@ func TestLoadRetriesAFailedV2Seed(t *testing.T) {
 		WHEN NEW.metric = 'smart.health' BEGIN SELECT RAISE(ABORT, 'disk busy'); END`)
 	eng := NewEngine(st, nil, nil, nil, clk, "")
 
-	if err := eng.load(ctx); err == nil {
-		t.Fatal("load succeeded although the v0.3 seed failed")
+	if err := eng.load(ctx); err != nil {
+		t.Fatalf("load failed because of the v0.3 seed: %v", err)
 	}
-	if eng.loaded {
-		t.Fatal("engine marked loaded after a failed seed")
+	if !eng.loaded {
+		t.Fatal("engine not marked loaded")
+	}
+	if err := eng.seedV2(ctx); err == nil {
+		t.Fatal("seedV2 succeeded although the v0.3 seed failed")
+	}
+	if eng.seededV2 {
+		t.Fatal("engine marked seeded after a failed seed")
 	}
 	if n := countV2Rules(t, st, ""); n != 0 {
 		t.Fatalf("%d v0.3 rules left by the failed seed, want 0", n)
@@ -288,10 +290,55 @@ func TestLoadRetriesAFailedV2Seed(t *testing.T) {
 	}
 
 	p2ExecSQL(t, st, `DROP TRIGGER fail_seed`)
-	if err := eng.load(ctx); err != nil {
+	if err := eng.seedV2(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if n := countV2Rules(t, st, ""); n != len(seedRulesV2()) {
 		t.Fatalf("%d v0.3 rules after the retry, want %d", n, len(seedRulesV2()))
+	}
+}
+
+// A v0.3 seed that keeps failing must not stop alerting: offline and metric
+// alerts still fire on every pass. Once the cause is gone, the seed lands on
+// a later pass, exactly once.
+func TestFailingV2SeedDoesNotStopEvaluation(t *testing.T) {
+	ctx := context.Background()
+	e := newEngEnv(t)
+	e.exec(`CREATE TRIGGER fail_seed BEFORE INSERT ON alert_rules
+		WHEN NEW.metric = 'smart.health' BEGIN SELECT RAISE(ABORT, 'disk busy'); END`)
+	dev := e.device("web-1", "")
+	e.rule(store.AlertRule{Name: "Device offline", Kind: "offline", Label: "*", Threshold: 60})
+	e.rule(store.AlertRule{Name: "High CPU usage", Kind: "metric", Metric: "cpu.usage", Threshold: 90})
+	cpuDev := e.device("web-2", "")
+
+	e.clk.Advance(startupGrace + time.Minute)
+	e.setLastSeen(dev, e.clk.Now().Add(-10*time.Minute).UnixMilli())
+	e.setLastSeen(cpuDev, e.clk.Now().UnixMilli())
+	e.sample(cpuDev, "cpu.usage", "", 97)
+	e.eng.tick(ctx)
+
+	kinds := map[string]int64{}
+	for _, a := range e.firing() {
+		kinds[a.Kind] = a.DeviceID
+	}
+	if kinds["offline"] != dev || kinds["metric"] != cpuDev {
+		t.Fatalf("firing alerts by kind = %v, want offline on %d and metric on %d", kinds, dev, cpuDev)
+	}
+	if n := countV2Rules(t, e.st, ""); n != 0 {
+		t.Fatalf("%d v0.3 rules while the seed fails, want 0", n)
+	}
+
+	e.exec(`DROP TRIGGER fail_seed`)
+	e.clk.Advance(evalInterval)
+	e.eng.tick(ctx)
+	if n := countV2Rules(t, e.st, ""); n != len(seedRulesV2()) {
+		t.Fatalf("%d v0.3 rules once the seed can succeed, want %d", n, len(seedRulesV2()))
+	}
+	// Exactly once: later passes neither seed again nor restore deleted rules.
+	e.exec(`DELETE FROM alert_rules WHERE metric = 'smart.health'`)
+	e.clk.Advance(evalInterval)
+	e.eng.tick(ctx)
+	if n := countV2Rules(t, e.st, ""); n != len(seedRulesV2())-1 {
+		t.Fatalf("%d v0.3 rules after a later pass, want %d", n, len(seedRulesV2())-1)
 	}
 }
