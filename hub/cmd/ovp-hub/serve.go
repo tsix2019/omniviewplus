@@ -27,6 +27,7 @@ import (
 	"github.com/tsix2019/omniviewplus/hub/secret"
 	"github.com/tsix2019/omniviewplus/hub/store"
 	"github.com/tsix2019/omniviewplus/hub/stream"
+	"github.com/tsix2019/omniviewplus/hub/traffic"
 	"github.com/tsix2019/omniviewplus/hub/update"
 	"github.com/tsix2019/omniviewplus/hub/webui"
 	"github.com/tsix2019/omniviewplus/internal/clock"
@@ -299,6 +300,21 @@ func (a *app) serve(ctx context.Context) (err error) {
 	hubProber := prober.New(prober.Options{Store: a.st, Clock: a.clk, Runner: probeRunner, Log: a.log})
 	hubProber.RegisterRoutes(a.api)
 	a.background(hubProber.Run)
+
+	// Traffic ledger (phase-2 plan 3): counts every report, writes derived
+	// traffic.* metrics periodically. The report sink only queues counter
+	// values; the recorder task writes them, so a busy store writer never
+	// holds an agent's read loop.
+	ledger, err := traffic.NewLedger(ctx, a.st, a.clk)
+	if err != nil {
+		return fmt.Errorf("traffic ledger: %w", err)
+	}
+	a.reportSinks = append(a.reportSinks, ledger.Observe)
+	a.background(ledger.RunRecorder)
+	a.background(func(ctx context.Context) {
+		ledger.Run(ctx, traffic.DeriveInterval(a.cfg.ReportInterval))
+	})
+	// traffic:routes - Task 7 registers the traffic routes here.
 
 	// wire:update - plan 7 adds the update checker, the /dl/ and installer
 	// routes and a.ing.OnUpgradeResult here.
