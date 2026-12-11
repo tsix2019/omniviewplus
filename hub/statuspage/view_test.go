@@ -340,3 +340,21 @@ func TestBuildViewCleansStoredText(t *testing.T) {
 		t.Fatalf("view text not cleaned: %+v", v)
 	}
 }
+
+// TestBuildViewTheme: the public theme is always one of the schema's
+// values; anything else stored becomes "auto".
+func TestBuildViewTheme(t *testing.T) {
+	env := newEnv(t)
+	for stored, want := range map[string]string{
+		"auto": "auto", "light": "light", "dark": "dark", "": "auto", "neon": "auto", "Dark": "auto", "dark ": "auto",
+	} {
+		page := &store.StatusPage{ID: 1, Title: "T", Theme: stored, Published: true, Items: "[]"}
+		v, err := buildView(context.Background(), env.Store, page, env.Clock.Now(), nil)
+		if err != nil {
+			t.Fatalf("buildView: %v", err)
+		}
+		if v.Theme != want {
+			t.Errorf("stored theme %q: public theme %q, want %q", stored, v.Theme, want)
+		}
+	}
+}

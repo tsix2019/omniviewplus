@@ -3,6 +3,7 @@ package statuspage
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/tsix2019/omniviewplus/hub/store"
@@ -89,7 +90,7 @@ func buildView(ctx context.Context, src viewSource, page *store.StatusPage, now 
 	v := &PublicView{
 		Title:       cleanLine(page.Title, maxTitle),
 		Description: cleanText(page.Description, maxDescription),
-		Theme:       page.Theme,
+		Theme:       publicTheme(page.Theme),
 		Items:       make([]PublicItem, 0, len(items)),
 		Incidents:   []PublicIncident{},
 		GeneratedAt: nowMS,
@@ -126,6 +127,15 @@ func buildView(ctx context.Context, src viewSource, page *store.StatusPage, now 
 		})
 	}
 	return v, nil
+}
+
+// publicTheme returns theme if it is one of the schema's values, else
+// "auto".
+func publicTheme(theme string) string {
+	if slices.Contains(themes, theme) {
+		return theme
+	}
+	return "auto"
 }
 
 // dayWindow returns the i-th of the last historyDays UTC days, oldest
