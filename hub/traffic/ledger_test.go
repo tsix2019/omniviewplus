@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -487,6 +488,23 @@ func TestObserveDoesNotWaitForTheWriter(t *testing.T) {
 	}()
 	<-entered // the writer is now busy
 
+	// An operator saving a plan now waits for the writer too, while holding
+	// the ledger's plan lock; Observe must not wait behind it either.
+	setDone := make(chan error, 1)
+	go func() {
+		setDone <- e.l.SetPlan(context.Background(), store.TrafficPlan{DeviceID: e.dev, CycleKind: "manual", CycleDay: 1,
+			CycleDays: 30, AnchorAt: t0.UnixMilli(), TZ: "UTC", Direction: "both", QuotaBytes: 5000})
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for e.l.mu.TryRLock() { // until SetPlan holds (or waits for) the lock
+		e.l.mu.RUnlock()
+		if time.Now().After(deadline) {
+			close(release)
+			t.Fatal("SetPlan did not take the plan lock")
+		}
+		runtime.Gosched()
+	}
+
 	returned := make(chan struct{})
 	go func() {
 		e.l.Observe(e.dev, t0.UnixMilli()+1000, counters("", 1000, 1000))
@@ -502,6 +520,9 @@ func TestObserveDoesNotWaitForTheWriter(t *testing.T) {
 
 	close(release)
 	if err := <-writeDone; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-setDone; err != nil {
 		t.Fatal(err)
 	}
 	// flush waits for a drain the recorder may have in progress, then records the rest.

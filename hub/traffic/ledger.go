@@ -41,11 +41,16 @@ type Ledger struct {
 	st  *store.Store
 	clk clock.Clock
 
-	// mu serializes plan mutations and cache reloads. Observe only takes the
-	// read lock to look up the cached plan; the write transaction re-reads
-	// the plan, so a stale cache can never corrupt data.
+	// mu serializes plan mutations and cache reloads, and is held across
+	// their store writes. plans is changed only with mu held, so a holder of
+	// mu may read it freely. The recorder re-reads the plan in its write
+	// transaction, so a stale cache can never corrupt data.
 	mu    sync.RWMutex
 	plans map[int64]store.TrafficPlan
+	// cacheMu guards plans for Observe, which must not wait behind mu: a plan
+	// edit holds mu while the store's writer may be busy for minutes.
+	// Changes of plans take it too, briefly, and never across I/O.
+	cacheMu sync.RWMutex
 
 	// pending holds, per device, the newest counter values Observe queued
 	// and the recorder has not written yet. wake (capacity 1) tells the
@@ -89,7 +94,9 @@ func (l *Ledger) reloadLocked(ctx context.Context) error {
 	for _, p := range list {
 		m[p.DeviceID] = p
 	}
+	l.cacheMu.Lock()
 	l.plans = m
+	l.cacheMu.Unlock()
 	return nil
 }
 
@@ -167,9 +174,9 @@ func currentUsageTx(ctx context.Context, tx *sql.Tx, p *store.TrafficPlan, tsMS 
 // loses nothing, because the counters are cumulative and the next recorded
 // delta contains the skipped reports' bytes.
 func (l *Ledger) Observe(deviceID int64, tsMS int64, samples []*ovpv1.Sample) {
-	l.mu.RLock()
+	l.cacheMu.RLock()
 	p, ok := l.plans[deviceID]
-	l.mu.RUnlock()
+	l.cacheMu.RUnlock()
 	if !ok {
 		return
 	}
@@ -281,7 +288,9 @@ func (l *Ledger) SetPlan(ctx context.Context, p store.TrafficPlan) error {
 	if err != nil {
 		return err
 	}
+	l.cacheMu.Lock()
 	l.plans[p.DeviceID] = p
+	l.cacheMu.Unlock()
 	return nil
 }
 
@@ -297,7 +306,9 @@ func (l *Ledger) DeletePlan(ctx context.Context, deviceID int64) (existed bool, 
 	if err != nil {
 		return false, err
 	}
+	l.cacheMu.Lock()
 	delete(l.plans, deviceID)
+	l.cacheMu.Unlock()
 	return existed, nil
 }
 
@@ -352,7 +363,9 @@ func (l *Ledger) Reset(ctx context.Context, deviceID int64) error {
 	if err != nil {
 		return err
 	}
+	l.cacheMu.Lock()
 	l.plans[deviceID] = updated
+	l.cacheMu.Unlock()
 	return nil
 }
 
