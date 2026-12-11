@@ -1,0 +1,44 @@
+import { describe, expect, it } from 'vitest'
+import type { Rule } from '@/api/types'
+import { emptyRuleForm, formToRuleInput, metricLabelKey, ruleCondition, ruleToForm, validateRuleForm } from './rules'
+
+const rule: Rule = {
+  id: 1, name: 'disk', scope_type: 'group', scope_value: 'home', kind: 'metric', metric: 'disk.usage', label: '*', op: '>', threshold: 90,
+  recover_threshold: 85, duration_sec: 300, severity: 'critical', repeat_sec: 3600, channel_ids: [2], enabled: true, created_at: 1,
+}
+
+describe('rule form', () => {
+  it('round-trips a metric rule', () => {
+    expect(formToRuleInput(ruleToForm(rule))).toEqual({
+      name: 'disk', scope_type: 'group', scope_value: 'home', kind: 'metric', metric: 'disk.usage', label: '*', op: '>', threshold: 90,
+      recover_threshold: 85, duration_sec: 300, severity: 'critical', repeat_sec: 3600, channel_ids: [2], enabled: true,
+    })
+  })
+
+  it('clears fields that do not apply', () => {
+    const f = { ...emptyRuleForm(), name: 'down', kind: 'offline' as const, threshold: '120', scope_type: 'global' as const, scope_value: 'x', recover: '' }
+    expect(formToRuleInput(f)).toMatchObject({ kind: 'offline', metric: '', label: '', op: '>', scope_value: '', recover_threshold: null, threshold: 120 })
+  })
+
+  it('validates by kind and scope', () => {
+    expect(validateRuleForm({ ...emptyRuleForm(), name: '', scope_type: 'device', scope_value: '' })).toMatchObject({
+      name: { key: 'validation.required' },
+      scope_value: { key: 'validation.required' },
+    })
+    expect(validateRuleForm({ ...emptyRuleForm(), name: 'p', kind: 'probe', threshold: '0' }).threshold).toEqual({ key: 'validation.intRange', params: { min: 1, max: 100 } })
+    expect(validateRuleForm({ ...emptyRuleForm(), name: 'm', threshold: 'abc', recover: 'x' })).toMatchObject({
+      threshold: { key: 'validation.number' },
+      recover: { key: 'validation.number' },
+    })
+    expect(validateRuleForm({ ...emptyRuleForm(), name: 'ok' })).toEqual({})
+  })
+})
+
+describe('ruleCondition', () => {
+  it('describes each kind', () => {
+    expect(ruleCondition(rule)).toEqual({ key: 'rules.cond.metric', params: { metric: 'metricName.disk_usage', label: '*', op: '>', threshold: '90.0%', duration: '5m' } })
+    expect(ruleCondition({ ...rule, kind: 'offline', threshold: 120 })).toEqual({ key: 'rules.cond.offline', params: { threshold: '2m', duration: '5m' } })
+    expect(ruleCondition({ ...rule, kind: 'probe', threshold: 3 })).toEqual({ key: 'rules.cond.probe', params: { threshold: '3', duration: '5m' } })
+    expect(metricLabelKey('net.rx_bps')).toBe('metricName.net_rx_bps')
+  })
+})
