@@ -125,3 +125,50 @@ func TestHelloCleansCapabilities(t *testing.T) {
 		t.Fatalf("capabilities = %v", h.Capabilities)
 	}
 }
+
+func TestSnapshotRejectsUnicodeWhitespace(t *testing.T) {
+	for _, tail := range []string{"\u00a0", "\u2003", "\x00"} {
+		if err := Snapshot(&ovpv1.Snapshot{Kind: "smart", Json: []byte(`{"a":1}` + tail)}); err == nil {
+			t.Errorf("trailing %q accepted", tail)
+		}
+		if err := Snapshot(&ovpv1.Snapshot{Kind: "smart", Json: []byte(tail + `{"a":1}`)}); err == nil {
+			t.Errorf("leading %q accepted", tail)
+		}
+	}
+	if err := Snapshot(&ovpv1.Snapshot{Kind: "smart", Json: []byte(" \r\n\t{\"a\":1}\n")}); err != nil {
+		t.Errorf("JSON whitespace rejected: %v", err)
+	}
+}
+
+func TestSizeAndRangeBoundaries(t *testing.T) {
+	pad := func(n int) []byte { // a valid object of exactly n bytes
+		b := []byte(`{"a":"` + strings.Repeat("x", n-8) + `"}`)
+		if len(b) != n {
+			t.Fatalf("helper built %d bytes, want %d", len(b), n)
+		}
+		return b
+	}
+	if err := Snapshot(&ovpv1.Snapshot{Kind: "smart", Json: pad(MaxSnapshotBytes)}); err != nil {
+		t.Errorf("snapshot of exactly the limit rejected: %v", err)
+	}
+	if err := Snapshot(&ovpv1.Snapshot{Kind: "smart", Json: pad(MaxSnapshotBytes + 1)}); err == nil {
+		t.Error("snapshot one byte over the limit accepted")
+	}
+	if err := LogChunk(&ovpv1.LogChunk{StreamId: 1, Data: bytes.Repeat([]byte("x"), MaxLogChunkBytes)}); err != nil {
+		t.Errorf("chunk of exactly the limit rejected: %v", err)
+	}
+	for _, tail := range []uint32{0, 1, MaxLogTail, MaxLogTail + 1} {
+		r := &ovpv1.LogRequest{StreamId: 1, Source: LogSourceContainer, Name: "web", Tail: tail}
+		if err := LogRequest(r); err != nil {
+			t.Fatalf("tail %d rejected: %v", tail, err)
+		}
+		if want := min(tail, MaxLogTail); r.Tail != want {
+			t.Errorf("tail %d clamped to %d, want %d", tail, r.Tail, want)
+		}
+	}
+	for _, n := range []string{"a\n", "a\r", "%2e", "a%2fb", "a\x00", "é"} {
+		if ContainerName(n) {
+			t.Errorf("ContainerName(%q) = true", n)
+		}
+	}
+}

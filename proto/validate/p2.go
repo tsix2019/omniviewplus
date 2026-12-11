@@ -9,6 +9,9 @@ import (
 	ovpv1 "github.com/tsix2019/omniviewplus/proto/ovp/v1"
 )
 
+// LogSourceContainer is the only LogRequest.Source value.
+const LogSourceContainer = "container"
+
 const (
 	MaxSnapshotBytes = 256 << 10
 	MaxLogChunkBytes = 64 << 10
@@ -64,8 +67,9 @@ func Snapshot(s *ovpv1.Snapshot) error {
 	if len(s.Json) == 0 || len(s.Json) > MaxSnapshotBytes {
 		return invalid("snapshot size out of range")
 	}
-	trimmed := bytes.TrimSpace(s.Json)
-	if len(trimmed) == 0 || trimmed[0] != '{' || !json.Valid(trimmed) {
+	// Validate the exact bytes that will be stored. Only JSON whitespace may
+	// precede the opening brace (bytes.TrimSpace would also skip Unicode spaces).
+	if first := bytes.TrimLeft(s.Json, " \t\n\r"); len(first) == 0 || first[0] != '{' || !json.Valid(s.Json) {
 		return invalid("snapshot is not a JSON object")
 	}
 	return nil
@@ -94,7 +98,7 @@ func LogRequest(r *ovpv1.LogRequest) error {
 	if r.StreamId == 0 {
 		return invalid("log request without stream id")
 	}
-	if r.Source != "container" {
+	if r.Source != LogSourceContainer {
 		return invalid("unsupported log source")
 	}
 	if !ContainerName(r.Name) {
