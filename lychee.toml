@@ -1,0 +1,24 @@
+# Link checker configuration, used by .github/workflows/site.yml.
+# Reference: https://lychee.cli.rs/guides/config/
+
+no_progress = true
+max_retries = 3
+timeout = 20
+accept = ["200..=299", "429"]
+
+# A link to a directory is valid only if that directory has an index.html.
+index_files = ["index.html"]
+
+exclude = [
+  '^mailto:',
+  # Our own site and repository. They do not exist before the first deploy and
+  # the first release, and their addresses are verified by site/scripts/check-meta.mjs.
+  '^https://tsix2019\.github\.io/omniviewplus',
+  '^https://github\.com/tsix2019/omniviewplus',
+  '^https://raw\.githubusercontent\.com/tsix2019/omniviewplus',
+  # Example addresses used in the documentation.
+  'example\.(com|org|net)',
+  '^https?://localhost',
+]
+
+exclude_path = ['_linkcheck/omniviewplus/404\.html']
