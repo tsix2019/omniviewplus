@@ -1,10 +1,13 @@
 package alert
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"fmt"
+	"log/slog"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -469,6 +472,13 @@ func TestEngineEscalationHonoursSilences(t *testing.T) {
 // list would mean "every channel", so reading it as empty would broadcast.
 // Its alert stays unmarked; the other rules escalate as usual.
 func TestCorruptEscalationListNeverBroadcasts(t *testing.T) {
+	// The corrupt rule is logged as an error; capture it, so the test output
+	// stays clean and the rate limit (once per hour per rule) is checked.
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
 	e := newEscEnv(t)
 	badRule := e.rule("global", "", "metric", 60, "not json")
 	bad := e.alert(badRule, "metric")
@@ -484,6 +494,10 @@ func TestCorruptEscalationListNeverBroadcasts(t *testing.T) {
 	}
 	if _, ok := e.escalatedAt(good); !ok {
 		t.Error("alert of the valid rule not marked as escalated")
+	}
+	want := fmt.Sprintf("level=ERROR msg=\"alert: rule has a corrupt escalate_channel_ids, not escalating its alerts\" rule=%d", badRule)
+	if n := strings.Count(logs.String(), want); n != 1 {
+		t.Errorf("corrupt rule logged %d times over two ticks, want once (%q):\n%s", n, want, logs.String())
 	}
 
 	// Once the list is repaired, the held alert escalates to the repaired
