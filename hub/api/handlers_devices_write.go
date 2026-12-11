@@ -50,12 +50,21 @@ type installJSON struct {
 	Ps1 string `json:"ps1"`
 }
 
-// baseURL is the address agents should use: public_url when configured,
-// otherwise the scheme and host of the current request.
+// safeBaseRe is the character whitelist for a hub address that is written
+// into install commands and install scripts.
 var safeBaseRe = regexp.MustCompile(`^https?://[A-Za-z0-9.\-:\[\]]+(/[A-Za-z0-9._~\-/%]*)?$`)
 
-func (s *Server) baseURL(r *http.Request) (string, error) {
-	base := strings.TrimRight(s.publicURL(), "/")
+// SafeBaseURL reports whether s may be written into an install command or
+// install script: http(s), then only host, port and path characters.
+func SafeBaseURL(s string) bool { return safeBaseRe.MatchString(s) }
+
+// BaseURL is the address agents should use: publicURL (the public_url
+// setting) without trailing slashes when set, otherwise the scheme from
+// IsHTTPS and the request's Host. X-Forwarded-Host is never consulted. It
+// returns "" when the result fails SafeBaseURL. The panel's install commands
+// and the served install scripts both use it, so they always agree.
+func BaseURL(r *http.Request, publicURL string) string {
+	base := strings.TrimRight(publicURL, "/")
 	if base == "" {
 		scheme := "http://"
 		if IsHTTPS(r) {
@@ -64,7 +73,15 @@ func (s *Server) baseURL(r *http.Request) (string, error) {
 		base = scheme + r.Host
 	}
 	// The base ends up inside a shell command, whatever its source.
-	if !safeBaseRe.MatchString(base) {
+	if !SafeBaseURL(base) {
+		return ""
+	}
+	return base
+}
+
+func (s *Server) baseURL(r *http.Request) (string, error) {
+	base := BaseURL(r, s.publicURL())
+	if base == "" {
 		return "", badRequest("cannot derive a safe hub address; set public_url")
 	}
 	return base, nil

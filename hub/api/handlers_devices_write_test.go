@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http/httptest"
+	"net/netip"
 	"reflect"
 	"strings"
 	"testing"
@@ -279,4 +281,40 @@ func TestCreateDeviceDuplicateNamesAndRoles(t *testing.T) {
 	}
 	read := e.tokenActor(t, auth.RoleOperator, "read")
 	wantError(t, e.do(t, read, "POST", "/api/v1/devices", map[string]string{"name": "x"}), 403, "read_only_token")
+}
+
+func TestBaseURL(t *testing.T) {
+	trusted := []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}
+	for _, c := range []struct {
+		name, publicURL, host, peer, xfp string
+		want                             string
+	}{
+		{name: "host", host: "hub.lan:4399", want: "http://hub.lan:4399"},
+		{name: "ipv6 host", host: "[fd00::1]:4399", want: "http://[fd00::1]:4399"},
+		{name: "public_url wins", publicURL: "https://mon.example.com//", host: "hub.lan", want: "https://mon.example.com"},
+		{name: "public_url path", publicURL: "https://mon.example.com/ovp%20x/", host: "hub.lan", want: "https://mon.example.com/ovp%20x"},
+		{name: "trusted proxy https", host: "hub.lan", peer: "10.0.0.1:1", xfp: "https", want: "https://hub.lan"},
+		{name: "untrusted proxy https", host: "hub.lan", peer: "192.0.2.1:1", xfp: "https", want: "http://hub.lan"},
+		{name: "unsafe host", host: "evil;id", want: ""},
+		{name: "quote in host", host: `a"b`, want: ""},
+		{name: "space in host", host: "a b", want: ""},
+		{name: "unsafe public_url", publicURL: "https://x/$(id)", host: "hub.lan", want: ""},
+		{name: "not http", publicURL: "ftp://x", host: "hub.lan", want: ""},
+	} {
+		req := httptest.NewRequest("GET", "/", nil)
+		req.Host = c.host
+		if c.peer != "" {
+			req.RemoteAddr = c.peer
+		}
+		if c.xfp != "" {
+			req.Header.Set("X-Forwarded-Proto", c.xfp)
+		}
+		req.Header.Set("X-Forwarded-Host", "forwarded.example")
+		if got := BaseURL(NoteForwardedProto(req, trusted), c.publicURL); got != c.want {
+			t.Errorf("%s: BaseURL = %q; want %q", c.name, got, c.want)
+		}
+		if got := SafeBaseURL(c.want); got != (c.want != "") {
+			t.Errorf("%s: SafeBaseURL(%q) = %v", c.name, c.want, got)
+		}
+	}
 }
