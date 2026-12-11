@@ -1,7 +1,6 @@
 package statuspage
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,12 +26,23 @@ type manager struct {
 	// Agents (/ws/agent), the installer and push probes reach the hub
 	// there, so it must never become a status-only custom domain.
 	publicHost string
+	// beforeWrite, when set (tests only), runs after a page request has
+	// been validated and just before the store write.
+	beforeWrite func()
 }
 
 // RegisterRoutes adds the status page management routes. inv may be nil.
 // publicURL is the hub's configured public_url (may be empty).
 func RegisterRoutes(srv *api.Server, st *store.Store, clk clock.Clock, inv Invalidator, publicURL string) {
-	m := &manager{srv: srv, st: st, clk: clk, inv: inv, publicHost: publicURLHost(publicURL)}
+	newManager(srv, st, clk, inv, publicURL).register()
+}
+
+func newManager(srv *api.Server, st *store.Store, clk clock.Clock, inv Invalidator, publicURL string) *manager {
+	return &manager{srv: srv, st: st, clk: clk, inv: inv, publicHost: publicURLHost(publicURL)}
+}
+
+func (m *manager) register() {
+	srv := m.srv
 	srv.Handle("GET /api/v1/status-pages", auth.RoleOperator, m.listPages)
 	srv.Handle("POST /api/v1/status-pages", auth.RoleOperator, m.createPage)
 	srv.Handle("PUT /api/v1/status-pages/{id}", auth.RoleOperator, m.updatePage)
@@ -128,29 +138,11 @@ func (m *manager) invalidate() {
 	}
 }
 
-// checkItems rejects items that point at a device or probe that does not
-// exist. Hub-run probes (no device) are valid items.
-func (m *manager) checkItems(ctx context.Context, items []Item) error {
-	for i, it := range items {
-		var err error
-		switch it.Type {
-		case ItemDevice:
-			_, err = m.st.StatusDeviceState(ctx, it.ID)
-		case ItemProbe:
-			_, err = m.st.StatusProbeState(ctx, it.ID)
-		}
-		if errors.Is(err, store.ErrNotFound) {
-			return badRequest(fmt.Sprintf("items[%d]: %s %d does not exist", i, it.Type, it.ID))
-		}
-		if err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // readPage decodes and validates a page body into a store row (without
-// id and timestamps).
+// id and timestamps). That referenced devices and probes exist is checked
+// by the store inside the write transaction (CreateStatusPageWithin,
+// UpdateStatusPageChecked): a delete committing between a check here and
+// the write could otherwise leave an item on a freed id (D19).
 func (m *manager) readPage(r *http.Request) (*store.StatusPage, error) {
 	var in PageInput
 	if err := api.DecodeJSON(r, &in); err != nil {
@@ -171,9 +163,6 @@ func (m *manager) readPage(r *http.Request) (*store.StatusPage, error) {
 			return nil, badRequest("domain: must differ from the host of the hub's public URL")
 		}
 	}
-	if err := m.checkItems(r.Context(), in.Items); err != nil {
-		return nil, err
-	}
 	items, err := json.Marshal(in.Items)
 	if err != nil {
 		return nil, err
@@ -184,8 +173,14 @@ func (m *manager) readPage(r *http.Request) (*store.StatusPage, error) {
 	}, nil
 }
 
+// conflict maps store errors of page writes and reads to API errors.
 func conflict(err error) error {
+	var missing *store.StatusItemMissingError
 	switch {
+	case errors.As(err, &missing):
+		return badRequest(fmt.Sprintf("items[%d]: %s %d does not exist", missing.Index, missing.Type, missing.ID))
+	case errors.Is(err, store.ErrStatusPageLimit):
+		return api.Error(http.StatusConflict, "limit_reached", fmt.Sprintf("at most %d status pages", MaxPages))
 	case errors.Is(err, store.ErrStatusSlugTaken):
 		return api.Error(http.StatusConflict, "conflict", "slug is already in use")
 	case errors.Is(err, store.ErrStatusDomainTaken):
@@ -231,15 +226,10 @@ func (m *manager) createPage(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	ctx := r.Context()
-	n, err := m.st.CountStatusPages(ctx)
-	if err != nil {
-		return err
+	if m.beforeWrite != nil {
+		m.beforeWrite()
 	}
-	if n >= MaxPages {
-		return api.Error(http.StatusConflict, "limit_reached", fmt.Sprintf("at most %d status pages", MaxPages))
-	}
-	id, err := m.st.CreateStatusPage(ctx, p, m.clk.Now().UnixMilli())
+	id, err := m.st.CreateStatusPageWithin(r.Context(), p, MaxPages, m.clk.Now().UnixMilli())
 	if err != nil {
 		return conflict(err)
 	}
@@ -259,7 +249,10 @@ func (m *manager) updatePage(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	p.ID = id
-	if err := m.st.UpdateStatusPage(r.Context(), p, m.clk.Now().UnixMilli()); err != nil {
+	if m.beforeWrite != nil {
+		m.beforeWrite()
+	}
+	if err := m.st.UpdateStatusPageChecked(r.Context(), p, m.clk.Now().UnixMilli()); err != nil {
 		return conflict(err)
 	}
 	m.invalidate()

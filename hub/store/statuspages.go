@@ -6,12 +6,32 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 )
 
 var (
 	ErrStatusSlugTaken   = errors.New("store: status page slug already in use")
 	ErrStatusDomainTaken = errors.New("store: status page domain already in use")
+	// ErrStatusPageLimit is returned by CreateStatusPageWithin when the
+	// maximum number of status pages exists.
+	ErrStatusPageLimit = errors.New("store: status page limit reached")
+	// ErrStatusItemMissing is matched (errors.Is) by *StatusItemMissingError.
+	ErrStatusItemMissing = errors.New("store: status page item refers to a missing device or probe")
 )
+
+// StatusItemMissingError names the first status page item whose device
+// or probe does not exist at write time.
+type StatusItemMissingError struct {
+	Index int    // position in the items array
+	Type  string // "device" or "probe"
+	ID    int64
+}
+
+func (e *StatusItemMissingError) Error() string {
+	return fmt.Sprintf("store: status page items[%d]: %s %d does not exist", e.Index, e.Type, e.ID)
+}
+
+func (e *StatusItemMissingError) Is(target error) bool { return target == ErrStatusItemMissing }
 
 // StatusPage is one row of status_pages. Items is JSON text validated by
 // hub/statuspage.
@@ -78,11 +98,41 @@ func statusPageConflict(ctx context.Context, tx *sql.Tx, slug, domain string, se
 	return nil
 }
 
+// CreateStatusPage inserts p without a page limit and without checking
+// that its items refer to existing devices and probes.
 func (s *Store) CreateStatusPage(ctx context.Context, p *StatusPage, nowMS int64) (int64, error) {
+	return s.createStatusPage(ctx, p, 0, false, nowMS)
+}
+
+// CreateStatusPageWithin inserts p unless an item names a missing device
+// or probe (ErrStatusItemMissing), the slug or domain is taken, or
+// maxPages pages already exist (ErrStatusPageLimit; maxPages <= 0 means
+// no limit). The checks and the insert run in one write transaction, so
+// concurrent creates cannot overshoot the limit, and a device or probe
+// deleted after the caller validated p cannot end up on the page.
+func (s *Store) CreateStatusPageWithin(ctx context.Context, p *StatusPage, maxPages int, nowMS int64) (int64, error) {
+	return s.createStatusPage(ctx, p, maxPages, true, nowMS)
+}
+
+func (s *Store) createStatusPage(ctx context.Context, p *StatusPage, maxPages int, checkRefs bool, nowMS int64) (int64, error) {
 	var id int64
 	err := s.Write(ctx, func(tx *sql.Tx) error {
+		if checkRefs {
+			if err := checkStatusItemRefs(ctx, tx, p.Items); err != nil {
+				return err
+			}
+		}
 		if err := statusPageConflict(ctx, tx, p.Slug, p.Domain, 0); err != nil {
 			return err
+		}
+		if maxPages > 0 {
+			var n int
+			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM status_pages`).Scan(&n); err != nil {
+				return err
+			}
+			if n >= maxPages {
+				return ErrStatusPageLimit
+			}
 		}
 		res, err := tx.ExecContext(ctx,
 			`INSERT INTO status_pages(slug, title, description, domain, published, items, theme, created_at, updated_at)
@@ -97,8 +147,25 @@ func (s *Store) CreateStatusPage(ctx context.Context, p *StatusPage, nowMS int64
 	return id, err
 }
 
+// UpdateStatusPage rewrites page p.ID without checking its items.
 func (s *Store) UpdateStatusPage(ctx context.Context, p *StatusPage, nowMS int64) error {
+	return s.updateStatusPage(ctx, p, false, nowMS)
+}
+
+// UpdateStatusPageChecked is UpdateStatusPage that also refuses items
+// naming a missing device or probe (ErrStatusItemMissing), checked in the
+// same write transaction as the update.
+func (s *Store) UpdateStatusPageChecked(ctx context.Context, p *StatusPage, nowMS int64) error {
+	return s.updateStatusPage(ctx, p, true, nowMS)
+}
+
+func (s *Store) updateStatusPage(ctx context.Context, p *StatusPage, checkRefs bool, nowMS int64) error {
 	return s.Write(ctx, func(tx *sql.Tx) error {
+		if checkRefs {
+			if err := checkStatusItemRefs(ctx, tx, p.Items); err != nil {
+				return err
+			}
+		}
 		if err := statusPageConflict(ctx, tx, p.Slug, p.Domain, p.ID); err != nil {
 			return err
 		}
@@ -107,6 +174,35 @@ func (s *Store) UpdateStatusPage(ctx context.Context, p *StatusPage, nowMS int64
 			 WHERE id = ?`,
 			p.Slug, p.Title, p.Description, p.Domain, flag01(p.Published), p.Items, p.Theme, nowMS, p.ID))
 	})
+}
+
+// checkStatusItemRefs returns a *StatusItemMissingError for the first
+// device or probe item whose object does not exist. Headings and other
+// types are not checked.
+func checkStatusItemRefs(ctx context.Context, tx *sql.Tx, items string) error {
+	var refs []statusItemRef
+	if err := json.Unmarshal([]byte(items), &refs); err != nil {
+		return fmt.Errorf("store: decode status page items: %w", err)
+	}
+	for i, ref := range refs {
+		var query string
+		switch ref.Type {
+		case "device":
+			query = `SELECT EXISTS(SELECT 1 FROM devices WHERE id = ?)`
+		case "probe":
+			query = `SELECT EXISTS(SELECT 1 FROM probes WHERE id = ?)`
+		default:
+			continue
+		}
+		var ok bool
+		if err := tx.QueryRowContext(ctx, query, ref.ID).Scan(&ok); err != nil {
+			return err
+		}
+		if !ok {
+			return &StatusItemMissingError{Index: i, Type: ref.Type, ID: ref.ID}
+		}
+	}
+	return nil
 }
 
 func (s *Store) DeleteStatusPage(ctx context.Context, id int64) error {

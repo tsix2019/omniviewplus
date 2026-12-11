@@ -7,11 +7,13 @@ import (
 	"net/http"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/tsix2019/omniviewplus/hub/auth"
 	"github.com/tsix2019/omniviewplus/hub/hubtest"
+	"github.com/tsix2019/omniviewplus/hub/store"
 )
 
 // fxNow is where the status page tests put the clock: noon UTC, so that
@@ -470,5 +472,108 @@ func TestStatusPageLimit(t *testing.T) {
 	}
 	if rec := env.Do(auth.RoleOperator, http.MethodPost, "/api/v1/status-pages", map[string]any{"slug": "one-too-many", "title": "P"}); rec.Status != http.StatusConflict {
 		t.Fatalf("51st page = %d, want 409", rec.Status)
+	}
+}
+
+// writeRaceEnv is manageEnv with a hook that runs between the route's
+// validation and its store write.
+func writeRaceEnv(t *testing.T, hook func(env *hubtest.Env)) *hubtest.Env {
+	t.Helper()
+	env := newEnv(t)
+	execSQL(t, env, `INSERT INTO devices(id, name, token_hash, created_at) VALUES (5, 'internal-device', 'h5', 1)`)
+	m := newManager(env.Server, env.Store, env.Clock, nil, testPublicURL)
+	m.beforeWrite = func() { hook(env) }
+	m.register()
+	return env
+}
+
+// TestStatusPageItemDeletedBeforeWrite: a device deleted after the
+// request was validated (its prune already committed, D19) must not end
+// up on the page, where a new device reusing the id would appear.
+func TestStatusPageItemDeletedBeforeWrite(t *testing.T) {
+	deleted := false
+	env := writeRaceEnv(t, func(env *hubtest.Env) {
+		if !deleted {
+			deleted = true
+			if err := env.Store.DeleteDevice(context.Background(), 5); err != nil {
+				t.Errorf("DeleteDevice: %v", err)
+			}
+		}
+	})
+	body := map[string]any{"slug": "main", "title": "Main", "items": []Item{{Type: ItemDevice, ID: 5, Name: "Public API"}}}
+	rec := env.Do(auth.RoleOperator, http.MethodPost, "/api/v1/status-pages", body)
+	if rec.Status != http.StatusBadRequest || rec.ErrorCode() != "bad_request" || !strings.Contains(string(rec.Body), "items[0]") {
+		t.Fatalf("create = %d %s, want 400 naming items[0]", rec.Status, rec.Body)
+	}
+
+	execSQL(t, env, `INSERT INTO devices(id, name, token_hash, created_at) VALUES (5, 'internal-device', 'h5', 1)`)
+	p := createPage(t, env, map[string]any{"slug": "main", "title": "Main"})
+	deleted = false
+	rec = env.Do(auth.RoleOperator, http.MethodPut, fmt.Sprintf("/api/v1/status-pages/%d", p.ID), body)
+	if rec.Status != http.StatusBadRequest || !strings.Contains(string(rec.Body), "items[0]") {
+		t.Fatalf("update = %d %s, want 400 naming items[0]", rec.Status, rec.Body)
+	}
+	stored, err := env.Store.GetStatusPage(context.Background(), p.ID)
+	if err != nil || stored.Items != "[]" {
+		t.Fatalf("stored page: %+v, %v", stored, err)
+	}
+}
+
+// TestStatusPageLimitRace: a page created by someone else between the
+// route's checks and its write still counts against MaxPages.
+func TestStatusPageLimitRace(t *testing.T) {
+	armed := false
+	env := writeRaceEnv(t, func(env *hubtest.Env) {
+		if !armed {
+			return
+		}
+		armed = false
+		if _, err := env.Store.CreateStatusPage(context.Background(),
+			&store.StatusPage{Slug: "concurrent", Title: "C", Items: "[]", Theme: "auto"}, nowMS(env)); err != nil {
+			t.Errorf("concurrent create: %v", err)
+		}
+	})
+	for i := 0; i < MaxPages-1; i++ {
+		createPage(t, env, map[string]any{"slug": fmt.Sprintf("p%d", i), "title": "P"})
+	}
+	armed = true // the hook takes the last free slot after the route's checks
+	rec := env.Do(auth.RoleOperator, http.MethodPost, "/api/v1/status-pages", map[string]any{"slug": "last", "title": "P"})
+	if rec.Status != http.StatusConflict || rec.ErrorCode() != "limit_reached" {
+		t.Fatalf("create = %d %s, want 409 limit_reached", rec.Status, rec.Body)
+	}
+	if n, _ := env.Store.CountStatusPages(context.Background()); n != MaxPages {
+		t.Fatalf("pages = %d, want %d", n, MaxPages)
+	}
+}
+
+// TestStatusPageConcurrentCreatesKeepTheCap: concurrent POSTs never
+// leave more than MaxPages pages.
+func TestStatusPageConcurrentCreatesKeepTheCap(t *testing.T) {
+	env, _ := manageEnv(t)
+	for i := 0; i < MaxPages-5; i++ {
+		createPage(t, env, map[string]any{"slug": fmt.Sprintf("p%d", i), "title": "P"})
+	}
+	const workers = 20
+	statuses := make([]int, workers)
+	var wg sync.WaitGroup
+	for i := range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			statuses[i] = env.Do(auth.RoleOperator, http.MethodPost, "/api/v1/status-pages",
+				map[string]any{"slug": fmt.Sprintf("c%d", i), "title": "C"}).Status
+		}()
+	}
+	wg.Wait()
+	created := 0
+	for _, s := range statuses {
+		if s == http.StatusCreated {
+			created++
+		} else if s != http.StatusConflict {
+			t.Errorf("status %d", s)
+		}
+	}
+	if n, _ := env.Store.CountStatusPages(context.Background()); created != 5 || n != MaxPages {
+		t.Fatalf("created %d, pages %d; want 5, %d", created, n, MaxPages)
 	}
 }
