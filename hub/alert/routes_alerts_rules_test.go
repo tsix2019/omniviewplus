@@ -281,9 +281,15 @@ func TestAlertsAPILimitAndReack(t *testing.T) {
 		INSERT INTO alerts(device_id,"key",kind,severity,title,detail,fired_at,resolved_at)
 		SELECT ?, 'offline:dev:' || i, 'offline', 'warning', 't', 'd', 1, 2 FROM n`, dev)
 
-	page := into[listJSON[alertJSON]](t, e.call(auth.RoleViewer, "GET", "/api/v1/alerts?limit=500", nil), 200)
+	// Like every list endpoint (hub/api pageParams): over the maximum is a
+	// 400, not a silent clamp.
+	if rec := e.call(auth.RoleViewer, "GET", "/api/v1/alerts?limit=201", nil); rec.Status != 400 ||
+		!strings.Contains(string(rec.Body), `"bad_request"`) || !strings.Contains(string(rec.Body), "limit must be between 1 and 200") {
+		t.Fatalf("limit=201: %d %s; want 400 bad_request", rec.Status, rec.Body)
+	}
+	page := into[listJSON[alertJSON]](t, e.call(auth.RoleViewer, "GET", "/api/v1/alerts?limit=200", nil), 200)
 	if len(page.Items) != 200 || page.NextCursor == nil {
-		t.Fatalf("limit=500 returned %d items, next_cursor %v; want 200 and a next page", len(page.Items), page.NextCursor)
+		t.Fatalf("limit=200 returned %d items, next_cursor %v; want 200 and a next page", len(page.Items), page.NextCursor)
 	}
 	def := into[listJSON[alertJSON]](t, e.call(auth.RoleViewer, "GET", "/api/v1/alerts", nil), 200)
 	if len(def.Items) != 50 {

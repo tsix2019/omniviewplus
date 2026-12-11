@@ -9,6 +9,10 @@ import (
 	"github.com/tsix2019/omniviewplus/hub/store"
 )
 
+// maxListLimit is the largest ?limit= of the alert list, as for every list
+// endpoint (components/parameters/Limit in proto/openapi.yaml).
+const maxListLimit = 200
+
 func (e *Engine) listAlerts(w http.ResponseWriter, r *http.Request) error {
 	q := r.URL.Query()
 	f := store.AlertFilter{State: q.Get("state"), Limit: 50}
@@ -27,11 +31,13 @@ func (e *Engine) listAlerts(w http.ResponseWriter, r *http.Request) error {
 		f.DeviceID = id
 	}
 	if v := q.Get("limit"); v != "" {
+		// The same rule and message as hub/api's list endpoints: a limit
+		// over the maximum is refused, not clamped.
 		n, err := strconv.Atoi(v)
-		if err != nil || n < 1 {
-			return badRequest("limit must be a positive integer")
+		if err != nil || n < 1 || n > maxListLimit {
+			return badRequest("limit must be between 1 and 200")
 		}
-		f.Limit = min(n, 200)
+		f.Limit = n
 	}
 	if v := q.Get("cursor"); v != "" {
 		id, err := strconv.ParseInt(v, 10, 64)
