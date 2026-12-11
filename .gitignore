@@ -24,3 +24,6 @@ master.key
 .vscode/
 .DS_Store
 Thumbs.db
+
+# release tooling
+/build/

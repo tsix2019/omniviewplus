@@ -1,0 +1,219 @@
+# yaml-language-server: $schema=https://goreleaser.com/static/schema.json
+# GoReleaser v2. Checked with: goreleaser check
+version: 2
+project_name: omniviewplus
+
+before:
+  hooks:
+    # Start every run with an empty agent bundle.
+    - go run ./scripts/bundleagent clean -out build/agents
+
+builds:
+  - id: agent
+    main: ./agent/cmd/ovp-agent
+    binary: ovp-agent
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w
+      - -X github.com/tsix2019/omniviewplus/proto/meta.Version={{ .Version }}
+      - -X github.com/tsix2019/omniviewplus/proto/meta.Commit={{ .ShortCommit }}
+      - -X github.com/tsix2019/omniviewplus/proto/meta.Date={{ time "2006-01-02" }}
+    goos:
+      - linux
+      - windows
+      - darwin
+    goarch:
+      - amd64
+      - arm64
+      - arm
+      - "386"
+      - riscv64
+      - mipsle
+      - mips
+    goarm:
+      - "7"
+    gomips:
+      - softfloat
+    ignore:
+      - goos: windows
+        goarch: arm
+      - goos: windows
+        goarch: "386"
+      - goos: windows
+        goarch: riscv64
+      - goos: windows
+        goarch: mipsle
+      - goos: windows
+        goarch: mips
+      - goos: darwin
+        goarch: arm
+      - goos: darwin
+        goarch: "386"
+      - goos: darwin
+        goarch: riscv64
+      - goos: darwin
+        goarch: mipsle
+      - goos: darwin
+        goarch: mips
+    hooks:
+      post:
+        # Copy each agent to build/agents/ovp-agent_<version>_<os>_<arch>[.exe]
+        # so the hub archive and image can bundle it. GOOS/GOARCH are reset so
+        # that "go run" builds the helper for the build machine, not the target.
+        - cmd: go run ./scripts/bundleagent add -path "{{ .Path }}" -target "{{ .Target }}" -version "{{ .Version }}" -out build/agents
+          env:
+            - GOOS={{ .Runtime.Goos }}
+            - GOARCH={{ .Runtime.Goarch }}
+
+  - id: hub
+    main: ./hub/cmd/ovp-hub
+    binary: ovp-hub
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w
+      - -X github.com/tsix2019/omniviewplus/proto/meta.Version={{ .Version }}
+      - -X github.com/tsix2019/omniviewplus/proto/meta.Commit={{ .ShortCommit }}
+      - -X github.com/tsix2019/omniviewplus/proto/meta.Date={{ time "2006-01-02" }}
+    goos:
+      - linux
+      - windows
+      - darwin
+    goarch:
+      - amd64
+      - arm64
+      - arm
+    goarm:
+      - "7"
+    ignore:
+      - goos: windows
+        goarch: arm64
+      - goos: windows
+        goarch: arm
+      - goos: darwin
+        goarch: arm
+
+archives:
+  - id: agent
+    ids:
+      - agent
+    name_template: "ovp-agent_{{ .Version }}_{{ .Os }}_{{ .Arch }}{{ if .Arm }}v{{ .Arm }}{{ end }}"
+    formats:
+      - tar.gz
+    format_overrides:
+      - goos: windows
+        formats:
+          - zip
+    files:
+      - LICENSE*
+      - NOTICE*
+
+  - id: hub
+    ids:
+      - hub
+    name_template: "ovp-hub_{{ .Version }}_{{ .Os }}_{{ .Arch }}{{ if .Arm }}v{{ .Arm }}{{ end }}"
+    formats:
+      - tar.gz
+    format_overrides:
+      - goos: windows
+        formats:
+          - zip
+    files:
+      - LICENSE*
+      - NOTICE*
+      - deploy/ovp-hub.service
+      # Every agent binary, served by the hub under /dl/.
+      - src: build/agents/*
+        dst: agents
+        strip_parent: true
+
+checksum:
+  name_template: SHA256SUMS
+  algorithm: sha256
+
+signs:
+  # Signs SHA256SUMS with the Ed25519 key in $OVP_RELEASE_SIGNING_KEY and
+  # uploads the result as SHA256SUMS.sig. relsign reads the key from the
+  # environment GoReleaser inherits; never pass it in args or an env template,
+  # which GoReleaser may log.
+  - id: sha256sums
+    cmd: go
+    args:
+      - run
+      - ./internal/ghrelease/cmd/relsign
+      - sign
+      - -in
+      - "${artifact}"
+      - -out
+      - "${signature}"
+    artifacts: checksum
+    signature: "${artifact}.sig"
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-dev"
+
+changelog:
+  # Release notes are written by release-please.
+  disable: true
+
+release:
+  github:
+    owner: tsix2019
+    name: omniviewplus
+  # The release already exists (created by release-please); keep its notes.
+  mode: keep-existing
+  replace_existing_artifacts: true
+
+dockers_v2:
+  - id: hub
+    ids:
+      - hub
+    dockerfile: deploy/Dockerfile.hub
+    images:
+      - ghcr.io/tsix2019/omniviewplus-hub
+    tags:
+      - "{{ .Version }}"
+      - latest
+    platforms:
+      - linux/amd64
+      - linux/arm64
+      - linux/arm/v7
+    extra_files:
+      - build/agents
+    sbom: false
+    labels:
+      org.opencontainers.image.title: OmniViewPlus hub
+      org.opencontainers.image.source: https://github.com/tsix2019/omniviewplus
+      org.opencontainers.image.url: https://tsix2019.github.io/omniviewplus/
+      org.opencontainers.image.licenses: Apache-2.0
+      org.opencontainers.image.version: "{{ .Version }}"
+      org.opencontainers.image.revision: "{{ .FullCommit }}"
+
+  - id: agent
+    ids:
+      - agent
+    dockerfile: deploy/Dockerfile.agent
+    images:
+      - ghcr.io/tsix2019/omniviewplus-agent
+    tags:
+      - "{{ .Version }}"
+      - latest
+    platforms:
+      - linux/amd64
+      - linux/arm64
+      - linux/arm/v7
+      - linux/386
+      - linux/riscv64
+    sbom: false
+    labels:
+      org.opencontainers.image.title: OmniViewPlus agent
+      org.opencontainers.image.source: https://github.com/tsix2019/omniviewplus
+      org.opencontainers.image.url: https://tsix2019.github.io/omniviewplus/
+      org.opencontainers.image.licenses: Apache-2.0
+      org.opencontainers.image.version: "{{ .Version }}"
+      org.opencontainers.image.revision: "{{ .FullCommit }}"
