@@ -38,19 +38,23 @@ type DeepOptions struct {
 var (
 	deepMu   sync.RWMutex
 	deepOpts DeepOptions
+	deepGen  uint64 // bumped by every SetDeepOptions call; guarded by deepMu
 )
 
-// SetDeepOptions must be called once at start-up, before any collector runs.
+// SetDeepOptions is called at start-up, before any collector runs. Collectors
+// re-resolve their options when it is called again (tests, diagnose), so the
+// process-wide registry singletons never stay locked to stale options.
 func SetDeepOptions(o DeepOptions) {
 	deepMu.Lock()
 	deepOpts = o
+	deepGen++
 	deepMu.Unlock()
 }
 
-func currentDeepOptions() DeepOptions {
+func currentDeepOptions() (DeepOptions, uint64) {
 	deepMu.RLock()
 	defer deepMu.RUnlock()
-	return deepOpts.withDefaults()
+	return deepOpts.withDefaults(), deepGen
 }
 
 func envOr(key, def string) string {
@@ -83,21 +87,33 @@ func (o DeepOptions) withDefaults() DeepOptions {
 }
 
 // deepBase resolves options lazily so collectors can be registered in init()
-// before the configuration is known. Tests set preset.
+// before the configuration is known. Tests set preset. The resolved options
+// are cached until SetDeepOptions is called again.
 type deepBase struct {
 	preset *DeepOptions
-	once   sync.Once
-	o      DeepOptions
+
+	mu   sync.Mutex
+	o    DeepOptions
+	gen  uint64
+	have bool
 }
 
 func (b *deepBase) opts() DeepOptions {
-	b.once.Do(func() {
-		if b.preset != nil {
-			b.o = b.preset.withDefaults()
-		} else {
-			b.o = currentDeepOptions()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.preset != nil {
+		if !b.have {
+			b.o, b.have = b.preset.withDefaults(), true
 		}
-	})
+		return b.o
+	}
+	deepMu.RLock()
+	gen := deepGen
+	deepMu.RUnlock()
+	if !b.have || b.gen != gen {
+		b.o, b.gen = currentDeepOptions()
+		b.have = true
+	}
 	return b.o
 }
 
@@ -128,12 +144,15 @@ func (r *refresher) kick(clk clock.Clock, inline bool, fn func(ctx context.Conte
 	r.mu.Unlock()
 
 	run := func() {
+		// The reset is deferred so a panicking fn cannot wedge the refresher.
+		defer func() {
+			r.mu.Lock()
+			r.running = false
+			r.mu.Unlock()
+		}()
 		ctx, cancel := context.WithTimeout(context.Background(), refreshBudget)
 		defer cancel()
 		fn(ctx)
-		r.mu.Lock()
-		r.running = false
-		r.mu.Unlock()
 	}
 	if inline {
 		run()
@@ -142,7 +161,10 @@ func (r *refresher) kick(clk clock.Clock, inline bool, fn func(ctx context.Conte
 	go run()
 }
 
-// sampleCache holds the result of the latest refresh.
+// sampleCache holds the result of the latest refresh. The slices handed to
+// set are owned by the cache from then on and must not be modified by the
+// caller; appendTo copies the samples out and snapshot returns the stored
+// slice, which readers must treat as read-only.
 type sampleCache struct {
 	mu      sync.Mutex
 	samples []Sample

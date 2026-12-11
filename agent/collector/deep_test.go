@@ -155,3 +155,36 @@ func TestClipLabel(t *testing.T) {
 		t.Fatal("short labels must be unchanged")
 	}
 }
+
+func TestDeepBaseReresolvesAfterSetDeepOptions(t *testing.T) {
+	t.Cleanup(func() { SetDeepOptions(DeepOptions{}) })
+	var b deepBase
+	SetDeepOptions(DeepOptions{SysRoot: "/first", Inline: true})
+	if o := b.opts(); o.SysRoot != "/first" || !o.Inline {
+		t.Fatalf("opts = %+v", o)
+	}
+	SetDeepOptions(DeepOptions{SysRoot: "/second"})
+	if o := b.opts(); o.SysRoot != "/second" || o.Inline {
+		t.Fatalf("opts did not follow SetDeepOptions: %+v", o)
+	}
+	preset := &DeepOptions{SysRoot: "/preset"}
+	p := deepBase{preset: preset}
+	SetDeepOptions(DeepOptions{SysRoot: "/third"})
+	if o := p.opts(); o.SysRoot != "/preset" {
+		t.Fatalf("preset overridden: %+v", o)
+	}
+}
+
+func TestRefresherRecoversFromPanic(t *testing.T) {
+	clk := testClock()
+	r := &refresher{}
+	func() {
+		defer func() { _ = recover() }()
+		r.kick(clk, true, func(context.Context) { panic("boom") })
+	}()
+	ran := false
+	r.kick(clk, true, func(context.Context) { ran = true })
+	if !ran {
+		t.Fatal("refresher stayed wedged after a panicking refresh")
+	}
+}
