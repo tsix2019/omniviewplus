@@ -1,3 +1,86 @@
+<script lang="ts">
+// Module-level state shared by every open Dialog: the stack decides which one
+// handles keys, the counter keeps body scrolling locked until the last closes.
+interface Entry {
+  panel: () => HTMLElement | null
+  close: () => void
+}
+
+const stack: Entry[] = []
+let scrollLocks = 0
+let savedOverflow = ''
+
+const FOCUSABLE =
+  'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+
+function focusables(root: HTMLElement | null): HTMLElement[] {
+  return root ? Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE)) : []
+}
+
+function onDocKeydown(e: KeyboardEvent): void {
+  const top = stack[stack.length - 1]
+  if (!top) return
+  if (e.key === 'Escape') {
+    e.stopPropagation()
+    top.close()
+    return
+  }
+  if (e.key !== 'Tab') return
+  const panel = top.panel()
+  if (!panel) return
+  const items = focusables(panel)
+  if (items.length === 0) {
+    e.preventDefault()
+    panel.focus()
+    return
+  }
+  const first = items[0]!
+  const last = items[items.length - 1]!
+  const active = document.activeElement
+  const outside = !(active instanceof Node) || !panel.contains(active) || active === panel
+  if (outside) {
+    e.preventDefault()
+    ;(e.shiftKey ? last : first).focus()
+  } else if (e.shiftKey && active === first) {
+    e.preventDefault()
+    last.focus()
+  } else if (!e.shiftKey && active === last) {
+    e.preventDefault()
+    first.focus()
+  }
+}
+
+function onDocFocusin(e: FocusEvent): void {
+  const panel = stack[stack.length - 1]?.panel()
+  if (!panel || !(e.target instanceof Node) || panel.contains(e.target)) return
+  const target = focusables(panel)[0] ?? panel
+  target.focus()
+}
+
+function pushDialog(entry: Entry): void {
+  if (stack.length === 0) {
+    document.addEventListener('keydown', onDocKeydown)
+    document.addEventListener('focusin', onDocFocusin)
+  }
+  stack.push(entry)
+  if (scrollLocks++ === 0) {
+    savedOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+  }
+}
+
+function popDialog(entry: Entry): void {
+  const i = stack.indexOf(entry)
+  if (i < 0) return
+  stack.splice(i, 1)
+  if (stack.length === 0) {
+    document.removeEventListener('keydown', onDocKeydown)
+    document.removeEventListener('focusin', onDocFocusin)
+  }
+  if (--scrollLocks === 0) document.body.style.overflow = savedOverflow
+}
+</script>
+
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, useId, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -14,61 +97,50 @@ const titleId = useId()
 const closeId = `${titleId}-close`
 let previous: HTMLElement | null = null
 
-const FOCUSABLE =
-  'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+const entry: Entry = { panel: () => panel.value, close }
+let registered = false
 
-function focusables(root: HTMLElement | null): HTMLElement[] {
-  return root ? Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE)) : []
+function register(): void {
+  if (registered) return
+  registered = true
+  pushDialog(entry)
+}
+
+function unregister(): void {
+  if (!registered) return
+  registered = false
+  popDialog(entry)
 }
 
 watch(
   () => props.open,
   async (open) => {
     if (open) {
+      register()
       previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
       await nextTick()
       const target = focusables(body.value)[0] ?? focusables(panel.value)[0] ?? panel.value
       target?.focus()
-    } else if (previous) {
-      const back = previous
-      previous = null
-      await nextTick()
-      back.focus()
+    } else {
+      unregister()
+      if (previous) {
+        const back = previous
+        previous = null
+        await nextTick()
+        back.focus()
+      }
     }
   },
   { immediate: true },
 )
 
 onBeforeUnmount(() => {
+  unregister()
   previous?.focus()
 })
 
 function close(): void {
   if (props.dismissible) emit('update:open', false)
-}
-
-function onKeydown(e: KeyboardEvent): void {
-  if (e.key === 'Escape') {
-    e.stopPropagation()
-    close()
-    return
-  }
-  if (e.key !== 'Tab') return
-  const items = focusables(panel.value)
-  if (items.length === 0) {
-    e.preventDefault()
-    panel.value?.focus()
-    return
-  }
-  const first = items[0]!
-  const last = items[items.length - 1]!
-  if (e.shiftKey && document.activeElement === first) {
-    e.preventDefault()
-    last.focus()
-  } else if (!e.shiftKey && document.activeElement === last) {
-    e.preventDefault()
-    first.focus()
-  }
 }
 </script>
 
@@ -83,7 +155,6 @@ function onKeydown(e: KeyboardEvent): void {
         aria-modal="true"
         :aria-labelledby="titleId"
         tabindex="-1"
-        @keydown="onKeydown"
       >
         <header class="dialog__head">
           <h2 :id="titleId" class="dialog__title">{{ title }}</h2>

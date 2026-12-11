@@ -13,7 +13,7 @@ const { t } = useI18n()
 </script>
 
 <template>
-  <Dialog :open="open" :title="title" size="lg" @update:open="(v) => emit('update:open', v)">
+  <Dialog :open="open" :title="title" size="lg" :dismissible="false" @update:open="(v) => emit('update:open', v)">
     <p class="notice notice--warn">{{ t('secret.onceWarning') }}</p>
     <p v-if="note" class="muted">{{ note }}</p>
     <CopyField :value="secret" :label="secretLabel" />

@@ -3,12 +3,24 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { defineComponent, h, nextTick, ref } from 'vue'
 import { confirmAction, confirmState, settleConfirm } from '@/composables/useConfirm'
 import { mountOptions } from '@/test/mount'
+import ConfirmHost from './ConfirmHost.vue'
 import Dialog from './Dialog.vue'
 import OneTimeSecretDialog from './OneTimeSecretDialog.vue'
 
 afterEach(() => {
   document.body.innerHTML = ''
+  document.body.style.overflow = ''
+  settleConfirm(false)
 })
+
+function key(k: string, shiftKey = false): void {
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: k, shiftKey, bubbles: true, cancelable: true }))
+}
+
+async function settle(): Promise<void> {
+  await flushPromises()
+  await nextTick()
+}
 
 const Host = defineComponent({
   setup() {
@@ -78,6 +90,192 @@ describe('OneTimeSecretDialog', () => {
     const values = w.findAll('input, textarea').map((e) => (e.element as HTMLInputElement).value)
     expect(values).toEqual(['ovp_dev_abc', 'curl sh', 'iwr ps1'])
     expect(w.text()).toContain('shown only once')
+    w.unmount()
+  })
+})
+
+describe('Dialog scroll lock', () => {
+  it('locks while open and restores the previous value', async () => {
+    document.body.style.overflow = 'scroll'
+    const open = ref(false)
+    const w = mount(
+      defineComponent({ setup: () => () => h(Dialog, { open: open.value, title: 'A' }, { default: () => h('input') }) }),
+      { ...mountOptions(), attachTo: document.body },
+    )
+    expect(document.body.style.overflow).toBe('scroll')
+    open.value = true
+    await settle()
+    expect(document.body.style.overflow).toBe('hidden')
+    open.value = false
+    await settle()
+    expect(document.body.style.overflow).toBe('scroll')
+    w.unmount()
+  })
+
+  it('keeps the lock until the last of two stacked dialogs closes', async () => {
+    const a = ref(true)
+    const b = ref(true)
+    const w = mount(
+      defineComponent({
+        setup: () => () =>
+          h('div', [
+            h(Dialog, { open: a.value, title: 'A' }, { default: () => h('input', { id: 'a1' }) }),
+            h(Dialog, { open: b.value, title: 'B' }, { default: () => h('input', { id: 'b1' }) }),
+          ]),
+      }),
+      { ...mountOptions(), attachTo: document.body },
+    )
+    await settle()
+    expect(document.body.style.overflow).toBe('hidden')
+    a.value = false
+    await settle()
+    expect(document.body.style.overflow).toBe('hidden')
+    b.value = false
+    await settle()
+    expect(document.body.style.overflow).toBe('')
+    w.unmount()
+  })
+
+  it('unlocks when unmounted while open', async () => {
+    const w = mount(Dialog, { ...mountOptions(), props: { open: true, title: 'A' }, attachTo: document.body })
+    await settle()
+    expect(document.body.style.overflow).toBe('hidden')
+    w.unmount()
+    expect(document.body.style.overflow).toBe('')
+  })
+})
+
+describe('Dialog focus trap', () => {
+  it('wraps Shift+Tab from the focused panel to the last element', async () => {
+    const w = mount(Host, { ...mountOptions(), attachTo: document.body })
+    await w.find('#trigger').trigger('click')
+    await settle()
+    ;(w.find('[role="dialog"]').element as HTMLElement).focus()
+    key('Tab', true)
+    expect(document.activeElement?.id).toBe('last')
+    ;(w.find('[role="dialog"]').element as HTMLElement).focus()
+    key('Tab')
+    expect(document.activeElement?.id).not.toBe('last')
+    expect(w.find('[role="dialog"]').element.contains(document.activeElement)).toBe(true)
+    w.unmount()
+  })
+
+  it('pulls focus back when it lands on body or outside', async () => {
+    const outside = document.createElement('button')
+    outside.id = 'outside'
+    document.body.appendChild(outside)
+    const w = mount(Host, { ...mountOptions(), attachTo: document.body })
+    await w.find('#trigger').trigger('click')
+    await settle()
+    const dialog = w.find('[role="dialog"]').element
+    ;(document.activeElement as HTMLElement).blur()
+    expect(document.activeElement).toBe(document.body)
+    key('Tab')
+    expect(dialog.contains(document.activeElement)).toBe(true)
+    outside.focus()
+    expect(dialog.contains(document.activeElement)).toBe(true)
+    w.unmount()
+  })
+
+  it('lets only the top-most dialog handle Escape', async () => {
+    const a = ref(true)
+    const b = ref(true)
+    const w = mount(
+      defineComponent({
+        setup: () => () =>
+          h('div', [
+            h(Dialog, { open: a.value, title: 'A', 'onUpdate:open': (v: boolean) => (a.value = v) }, { default: () => h('input') }),
+            h(Dialog, { open: b.value, title: 'B', 'onUpdate:open': (v: boolean) => (b.value = v) }, { default: () => h('input') }),
+          ]),
+      }),
+      { ...mountOptions(), attachTo: document.body },
+    )
+    await settle()
+    key('Escape')
+    await settle()
+    expect(b.value).toBe(false)
+    expect(a.value).toBe(true)
+    key('Escape')
+    await settle()
+    expect(a.value).toBe(false)
+    w.unmount()
+  })
+
+  it('ignores Escape when not dismissible', async () => {
+    const w = mount(Dialog, { ...mountOptions(), props: { open: true, title: 'A', dismissible: false }, attachTo: document.body })
+    await settle()
+    key('Escape')
+    expect(w.emitted('update:open')).toBeUndefined()
+    w.unmount()
+  })
+})
+
+describe('ConfirmHost', () => {
+  function buttons(): HTMLButtonElement[] {
+    return Array.from(document.querySelectorAll<HTMLButtonElement>('.dialog__foot button'))
+  }
+
+  it('resolves true on confirm and false on cancel', async () => {
+    const w = mount(ConfirmHost, { ...mountOptions(), attachTo: document.body })
+    const p1 = confirmAction({ title: 'Delete', message: 'Sure?', confirmLabel: 'Yes' })
+    await settle()
+    expect(w.text()).toContain('Sure?')
+    expect(buttons()[1]!.textContent).toBe('Yes')
+    buttons()[1]!.click()
+    await expect(p1).resolves.toBe(true)
+    await settle()
+    const p2 = confirmAction({ title: 'Delete', message: 'Sure?' })
+    await settle()
+    buttons()[0]!.click()
+    await expect(p2).resolves.toBe(false)
+    w.unmount()
+  })
+
+  it('resolves false on Escape', async () => {
+    const w = mount(ConfirmHost, { ...mountOptions(), attachTo: document.body })
+    const p = confirmAction({ title: 'Delete', message: 'Sure?' })
+    await settle()
+    key('Escape')
+    await expect(p).resolves.toBe(false)
+    w.unmount()
+  })
+
+  it('resolves the first request false when a second arrives', async () => {
+    const w = mount(ConfirmHost, { ...mountOptions(), attachTo: document.body })
+    const p1 = confirmAction({ title: 'A', message: 'one' })
+    const p2 = confirmAction({ title: 'B', message: 'two' })
+    await expect(p1).resolves.toBe(false)
+    await settle()
+    expect(w.text()).toContain('two')
+    settleConfirm(true)
+    await expect(p2).resolves.toBe(true)
+    w.unmount()
+  })
+
+  it('settles a pending request false on unmount', async () => {
+    const w = mount(ConfirmHost, { ...mountOptions(), attachTo: document.body })
+    const p = confirmAction({ title: 'A', message: 'one' })
+    await settle()
+    w.unmount()
+    await expect(p).resolves.toBe(false)
+    expect(confirmState.current).toBeNull()
+  })
+})
+
+describe('OneTimeSecretDialog dismissal', () => {
+  it('ignores Escape and backdrop, closes only through Done', async () => {
+    const w = mount(OneTimeSecretDialog, {
+      ...mountOptions(),
+      props: { open: true, title: 'Token', secret: 's', secretLabel: 'Secret' },
+      attachTo: document.body,
+    })
+    await settle()
+    key('Escape')
+    await w.find('.dialog-backdrop').trigger('mousedown')
+    expect(w.emitted('update:open')).toBeUndefined()
+    expect(document.querySelector('.dialog__head button')).toBeNull()
+    await w.find('.dialog__foot button').trigger('click')
+    expect(w.emitted('update:open')).toEqual([[false]])
     w.unmount()
   })
 })

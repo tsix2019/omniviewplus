@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onBeforeUnmount, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import FormField from './FormField.vue'
 import { pushToast } from './toast'
@@ -21,8 +21,19 @@ function legacyCopy(): boolean {
     return document.execCommand('copy')
   } catch {
     return false
+  } finally {
+    window.getSelection()?.removeAllRanges()
   }
 }
+
+let timer: ReturnType<typeof setTimeout> | undefined
+
+function clearTimer(): void {
+  if (timer !== undefined) clearTimeout(timer)
+  timer = undefined
+}
+
+onBeforeUnmount(clearTimer)
 
 async function copy(): Promise<void> {
   let ok = false
@@ -41,8 +52,10 @@ async function copy(): Promise<void> {
     return
   }
   copied.value = true
-  setTimeout(() => {
+  clearTimer()
+  timer = setTimeout(() => {
     copied.value = false
+    timer = undefined
   }, 2000)
 }
 </script>

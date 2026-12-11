@@ -118,6 +118,74 @@ describe('CopyField', () => {
   })
 })
 
+describe('CopyField fallbacks', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('uses execCommand without the clipboard API, clears the selection and the timer', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('navigator', { ...navigator, clipboard: undefined })
+    const exec = vi.fn(() => true)
+    ;(document as unknown as { execCommand: unknown }).execCommand = exec
+    const clear = vi.spyOn(window.getSelection()!, 'removeAllRanges')
+    const w = mount(CopyField, { ...mountOptions(), props: { value: 'x', label: 'Token' }, attachTo: document.body })
+    await w.find('button').trigger('click')
+    expect(exec).toHaveBeenCalledWith('copy')
+    expect(clear).toHaveBeenCalled()
+    expect(w.find('button').text()).toBe('Copied')
+    vi.advanceTimersByTime(2000)
+    await w.vm.$nextTick()
+    expect(w.find('button').text()).toBe('Copy')
+    w.unmount()
+  })
+
+  it('restarts the timer on repeated clicks and clears it on unmount', async () => {
+    vi.useFakeTimers()
+    const writeText = vi.fn(async () => {})
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+    const w = mount(CopyField, { ...mountOptions(), props: { value: 'x', label: 'Token' } })
+    await w.find('button').trigger('click')
+    vi.advanceTimersByTime(1500)
+    await w.find('button').trigger('click')
+    vi.advanceTimersByTime(1500)
+    await w.vm.$nextTick()
+    expect(w.find('button').text()).toBe('Copied')
+    vi.advanceTimersByTime(500)
+    await w.vm.$nextTick()
+    expect(w.find('button').text()).toBe('Copy')
+    await w.find('button').trigger('click')
+    w.unmount()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('shows the failure toast when writeText rejects and the fallback fails', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: vi.fn(() => Promise.reject(new Error('denied'))) } })
+    ;(document as unknown as { execCommand: unknown }).execCommand = vi.fn(() => false)
+    const w = mount(CopyField, { ...mountOptions(), props: { value: 'x', label: 'Token' } })
+    await w.find('button').trigger('click')
+    await Promise.resolve()
+    expect(toasts.map((t) => t.kind)).toEqual(['error'])
+    expect(w.find('button').text()).toBe('Copy')
+    w.unmount()
+  })
+})
+
+describe('toast limits', () => {
+  it('keeps at most five and drops the oldest', () => {
+    vi.useFakeTimers()
+    for (let i = 1; i <= 7; i++) pushToast({ kind: 'info', message: `m${i}` })
+    expect(toasts.map((t) => t.message)).toEqual(['m3', 'm4', 'm5', 'm6', 'm7'])
+  })
+
+  it('clears the timer of a manually dismissed toast', () => {
+    vi.useFakeTimers()
+    const id = pushToast({ kind: 'info', message: 'x' })
+    expect(vi.getTimerCount()).toBe(1)
+    dismissToast(id)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+})
+
 describe('toast', () => {
   it('queues and expires messages', () => {
     vi.useFakeTimers()
