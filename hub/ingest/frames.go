@@ -191,6 +191,10 @@ func (s *session) handleReport(now time.Time, r *ovpv1.Report) {
 	var results []*ovpv1.ProbeResult
 	for _, pr := range r.GetProbeResults() {
 		if s.knownProbe(pr.GetProbeId()) {
+			// A failure reason can quote the probed service (an error
+			// message, a certificate name): drop bidi controls as for
+			// every other agent-supplied text shown in the UI.
+			pr.Detail = display.Clean(pr.GetDetail(), maxProbeDetail)
 			results = append(results, pr)
 		}
 	}

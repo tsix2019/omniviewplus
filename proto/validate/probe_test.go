@@ -44,7 +44,7 @@ func TestProbeSpec(t *testing.T) {
 		{"process with windows path", spec("process", `C:\nginx\nginx.exe`), false},
 		{"process name too long", spec("process", strings.Repeat("n", 256)), false},
 
-		{"unknown kind", spec("icmp", "192.168.1.1"), false},
+		{"unknown kind", spec("ftp", "192.168.1.1"), false},
 		{"empty kind", spec("", "192.168.1.1:22"), false},
 		{"empty target", spec("tcp", ""), false},
 		{"target of control characters only", spec("tcp", "\n\t"), false},

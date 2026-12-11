@@ -47,6 +47,8 @@ message ProbeResult {
   bool ok = 3;
   uint32 latency_ms = 4;
   string detail = 5;                // failure reason, at most 256 characters
+  double value = 6;                 // optional number: days left for tls/domain, packet loss % for icmp
+  bool has_value = 7;
 }
 
 message Report {
@@ -84,14 +86,33 @@ message Welcome {
   string hub_version = 3;
 }
 
+message HttpStep {
+  string method = 1;                // GET | POST | PUT | DELETE | HEAD
+  string url = 2;                   // may contain {{name}} variables
+  map<string, string> headers = 3;
+  string body = 4;
+  uint32 expect_status = 5;
+  string expect = 6;                // response body keyword
+  string json_path = 7;
+  string json_expect = 8;
+  map<string, string> extract = 9;  // variable name -> json_path, for later steps
+}
+
 message ProbeSpec {
   int64 id = 1;
-  string kind = 2;                  // http | tcp | process
+  string kind = 2;                  // http | tcp | process | icmp | dns | tls | container | multistep
   string target = 3;
   uint32 interval_sec = 4;          // 10-3600
   uint32 timeout_sec = 5;           // 1-30
-  string expect = 6;                // http: keyword expected in the response body, may be empty
+  string expect = 6;                // http: response body keyword; dns: text the answer must contain
   uint32 expect_status = 7;         // http: expected status code, 0 means 200-399
+  string json_path = 8;             // http: value to take from the response JSON
+  string json_expect = 9;           // http: condition on that value
+  repeated HttpStep steps = 10;     // kind=multistep
+  uint32 min_days = 11;             // tls: fail when fewer days are left
+  uint32 count = 12;                // icmp: echo requests per run, default 4
+  string dns_type = 13;             // dns: A | AAAA | CNAME | MX | TXT | NS
+  string dns_server = 14;           // dns: empty means the system resolver
 }
 
 message Config {

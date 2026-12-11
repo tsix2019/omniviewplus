@@ -131,6 +131,7 @@ func Report(r *ovpv1.Report) error {
 			continue
 		}
 		p.Detail = CleanString(p.Detail, maxDetail)
+		ProbeResultValue(p)
 		results = append(results, p)
 	}
 	clear(r.ProbeResults[len(results):])

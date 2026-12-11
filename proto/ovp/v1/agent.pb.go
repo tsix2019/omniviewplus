@@ -375,6 +375,8 @@ type ProbeResult struct {
 	Ok            bool                   `protobuf:"varint,3,opt,name=ok,proto3" json:"ok,omitempty"`
 	LatencyMs     uint32                 `protobuf:"varint,4,opt,name=latency_ms,json=latencyMs,proto3" json:"latency_ms,omitempty"`
 	Detail        string                 `protobuf:"bytes,5,opt,name=detail,proto3" json:"detail,omitempty"` // failure reason, at most 256 characters
+	Value         float64                `protobuf:"fixed64,6,opt,name=value,proto3" json:"value,omitempty"` // optional number: days left for tls/domain, packet loss % for icmp
+	HasValue      bool                   `protobuf:"varint,7,opt,name=has_value,json=hasValue,proto3" json:"has_value,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -442,6 +444,20 @@ func (x *ProbeResult) GetDetail() string {
 		return x.Detail
 	}
 	return ""
+}
+
+func (x *ProbeResult) GetValue() float64 {
+	if x != nil {
+		return x.Value
+	}
+	return 0
+}
+
+func (x *ProbeResult) GetHasValue() bool {
+	if x != nil {
+		return x.HasValue
+	}
+	return false
 }
 
 type Report struct {
@@ -883,22 +899,137 @@ func (x *Welcome) GetHubVersion() string {
 	return ""
 }
 
+type HttpStep struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Method        string                 `protobuf:"bytes,1,opt,name=method,proto3" json:"method,omitempty"` // GET | POST | PUT | DELETE | HEAD
+	Url           string                 `protobuf:"bytes,2,opt,name=url,proto3" json:"url,omitempty"`       // may contain {{name}} variables
+	Headers       map[string]string      `protobuf:"bytes,3,rep,name=headers,proto3" json:"headers,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	Body          string                 `protobuf:"bytes,4,opt,name=body,proto3" json:"body,omitempty"`
+	ExpectStatus  uint32                 `protobuf:"varint,5,opt,name=expect_status,json=expectStatus,proto3" json:"expect_status,omitempty"`
+	Expect        string                 `protobuf:"bytes,6,opt,name=expect,proto3" json:"expect,omitempty"` // response body keyword
+	JsonPath      string                 `protobuf:"bytes,7,opt,name=json_path,json=jsonPath,proto3" json:"json_path,omitempty"`
+	JsonExpect    string                 `protobuf:"bytes,8,opt,name=json_expect,json=jsonExpect,proto3" json:"json_expect,omitempty"`
+	Extract       map[string]string      `protobuf:"bytes,9,rep,name=extract,proto3" json:"extract,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"` // variable name -> json_path, for later steps
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *HttpStep) Reset() {
+	*x = HttpStep{}
+	mi := &file_ovp_v1_agent_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *HttpStep) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*HttpStep) ProtoMessage() {}
+
+func (x *HttpStep) ProtoReflect() protoreflect.Message {
+	mi := &file_ovp_v1_agent_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use HttpStep.ProtoReflect.Descriptor instead.
+func (*HttpStep) Descriptor() ([]byte, []int) {
+	return file_ovp_v1_agent_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *HttpStep) GetMethod() string {
+	if x != nil {
+		return x.Method
+	}
+	return ""
+}
+
+func (x *HttpStep) GetUrl() string {
+	if x != nil {
+		return x.Url
+	}
+	return ""
+}
+
+func (x *HttpStep) GetHeaders() map[string]string {
+	if x != nil {
+		return x.Headers
+	}
+	return nil
+}
+
+func (x *HttpStep) GetBody() string {
+	if x != nil {
+		return x.Body
+	}
+	return ""
+}
+
+func (x *HttpStep) GetExpectStatus() uint32 {
+	if x != nil {
+		return x.ExpectStatus
+	}
+	return 0
+}
+
+func (x *HttpStep) GetExpect() string {
+	if x != nil {
+		return x.Expect
+	}
+	return ""
+}
+
+func (x *HttpStep) GetJsonPath() string {
+	if x != nil {
+		return x.JsonPath
+	}
+	return ""
+}
+
+func (x *HttpStep) GetJsonExpect() string {
+	if x != nil {
+		return x.JsonExpect
+	}
+	return ""
+}
+
+func (x *HttpStep) GetExtract() map[string]string {
+	if x != nil {
+		return x.Extract
+	}
+	return nil
+}
+
 type ProbeSpec struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            int64                  `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
-	Kind          string                 `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"` // http | tcp | process
+	Kind          string                 `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"` // http | tcp | process | icmp | dns | tls | container | multistep
 	Target        string                 `protobuf:"bytes,3,opt,name=target,proto3" json:"target,omitempty"`
 	IntervalSec   uint32                 `protobuf:"varint,4,opt,name=interval_sec,json=intervalSec,proto3" json:"interval_sec,omitempty"`    // 10-3600
 	TimeoutSec    uint32                 `protobuf:"varint,5,opt,name=timeout_sec,json=timeoutSec,proto3" json:"timeout_sec,omitempty"`       // 1-30
-	Expect        string                 `protobuf:"bytes,6,opt,name=expect,proto3" json:"expect,omitempty"`                                  // http: keyword expected in the response body, may be empty
+	Expect        string                 `protobuf:"bytes,6,opt,name=expect,proto3" json:"expect,omitempty"`                                  // http: response body keyword; dns: text the answer must contain
 	ExpectStatus  uint32                 `protobuf:"varint,7,opt,name=expect_status,json=expectStatus,proto3" json:"expect_status,omitempty"` // http: expected status code, 0 means 200-399
+	JsonPath      string                 `protobuf:"bytes,8,opt,name=json_path,json=jsonPath,proto3" json:"json_path,omitempty"`              // http: value to take from the response JSON
+	JsonExpect    string                 `protobuf:"bytes,9,opt,name=json_expect,json=jsonExpect,proto3" json:"json_expect,omitempty"`        // http: condition on that value
+	Steps         []*HttpStep            `protobuf:"bytes,10,rep,name=steps,proto3" json:"steps,omitempty"`                                   // kind=multistep
+	MinDays       uint32                 `protobuf:"varint,11,opt,name=min_days,json=minDays,proto3" json:"min_days,omitempty"`               // tls: fail when fewer days are left
+	Count         uint32                 `protobuf:"varint,12,opt,name=count,proto3" json:"count,omitempty"`                                  // icmp: echo requests per run, default 4
+	DnsType       string                 `protobuf:"bytes,13,opt,name=dns_type,json=dnsType,proto3" json:"dns_type,omitempty"`                // dns: A | AAAA | CNAME | MX | TXT | NS
+	DnsServer     string                 `protobuf:"bytes,14,opt,name=dns_server,json=dnsServer,proto3" json:"dns_server,omitempty"`          // dns: empty means the system resolver
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ProbeSpec) Reset() {
 	*x = ProbeSpec{}
-	mi := &file_ovp_v1_agent_proto_msgTypes[10]
+	mi := &file_ovp_v1_agent_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -910,7 +1041,7 @@ func (x *ProbeSpec) String() string {
 func (*ProbeSpec) ProtoMessage() {}
 
 func (x *ProbeSpec) ProtoReflect() protoreflect.Message {
-	mi := &file_ovp_v1_agent_proto_msgTypes[10]
+	mi := &file_ovp_v1_agent_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -923,7 +1054,7 @@ func (x *ProbeSpec) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProbeSpec.ProtoReflect.Descriptor instead.
 func (*ProbeSpec) Descriptor() ([]byte, []int) {
-	return file_ovp_v1_agent_proto_rawDescGZIP(), []int{10}
+	return file_ovp_v1_agent_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *ProbeSpec) GetId() int64 {
@@ -975,6 +1106,55 @@ func (x *ProbeSpec) GetExpectStatus() uint32 {
 	return 0
 }
 
+func (x *ProbeSpec) GetJsonPath() string {
+	if x != nil {
+		return x.JsonPath
+	}
+	return ""
+}
+
+func (x *ProbeSpec) GetJsonExpect() string {
+	if x != nil {
+		return x.JsonExpect
+	}
+	return ""
+}
+
+func (x *ProbeSpec) GetSteps() []*HttpStep {
+	if x != nil {
+		return x.Steps
+	}
+	return nil
+}
+
+func (x *ProbeSpec) GetMinDays() uint32 {
+	if x != nil {
+		return x.MinDays
+	}
+	return 0
+}
+
+func (x *ProbeSpec) GetCount() uint32 {
+	if x != nil {
+		return x.Count
+	}
+	return 0
+}
+
+func (x *ProbeSpec) GetDnsType() string {
+	if x != nil {
+		return x.DnsType
+	}
+	return ""
+}
+
+func (x *ProbeSpec) GetDnsServer() string {
+	if x != nil {
+		return x.DnsServer
+	}
+	return ""
+}
+
 type Config struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	IntervalSec   uint32                 `protobuf:"varint,1,opt,name=interval_sec,json=intervalSec,proto3" json:"interval_sec,omitempty"` // base report interval, default 30
@@ -985,7 +1165,7 @@ type Config struct {
 
 func (x *Config) Reset() {
 	*x = Config{}
-	mi := &file_ovp_v1_agent_proto_msgTypes[11]
+	mi := &file_ovp_v1_agent_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -997,7 +1177,7 @@ func (x *Config) String() string {
 func (*Config) ProtoMessage() {}
 
 func (x *Config) ProtoReflect() protoreflect.Message {
-	mi := &file_ovp_v1_agent_proto_msgTypes[11]
+	mi := &file_ovp_v1_agent_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1010,7 +1190,7 @@ func (x *Config) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Config.ProtoReflect.Descriptor instead.
 func (*Config) Descriptor() ([]byte, []int) {
-	return file_ovp_v1_agent_proto_rawDescGZIP(), []int{11}
+	return file_ovp_v1_agent_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *Config) GetIntervalSec() uint32 {
@@ -1037,7 +1217,7 @@ type SetRate struct {
 
 func (x *SetRate) Reset() {
 	*x = SetRate{}
-	mi := &file_ovp_v1_agent_proto_msgTypes[12]
+	mi := &file_ovp_v1_agent_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1049,7 +1229,7 @@ func (x *SetRate) String() string {
 func (*SetRate) ProtoMessage() {}
 
 func (x *SetRate) ProtoReflect() protoreflect.Message {
-	mi := &file_ovp_v1_agent_proto_msgTypes[12]
+	mi := &file_ovp_v1_agent_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1062,7 +1242,7 @@ func (x *SetRate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetRate.ProtoReflect.Descriptor instead.
 func (*SetRate) Descriptor() ([]byte, []int) {
-	return file_ovp_v1_agent_proto_rawDescGZIP(), []int{12}
+	return file_ovp_v1_agent_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *SetRate) GetIntervalSec() uint32 {
@@ -1087,7 +1267,7 @@ type RefreshHardware struct {
 
 func (x *RefreshHardware) Reset() {
 	*x = RefreshHardware{}
-	mi := &file_ovp_v1_agent_proto_msgTypes[13]
+	mi := &file_ovp_v1_agent_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1099,7 +1279,7 @@ func (x *RefreshHardware) String() string {
 func (*RefreshHardware) ProtoMessage() {}
 
 func (x *RefreshHardware) ProtoReflect() protoreflect.Message {
-	mi := &file_ovp_v1_agent_proto_msgTypes[13]
+	mi := &file_ovp_v1_agent_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1112,7 +1292,7 @@ func (x *RefreshHardware) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RefreshHardware.ProtoReflect.Descriptor instead.
 func (*RefreshHardware) Descriptor() ([]byte, []int) {
-	return file_ovp_v1_agent_proto_rawDescGZIP(), []int{13}
+	return file_ovp_v1_agent_proto_rawDescGZIP(), []int{14}
 }
 
 type Upgrade struct {
@@ -1127,7 +1307,7 @@ type Upgrade struct {
 
 func (x *Upgrade) Reset() {
 	*x = Upgrade{}
-	mi := &file_ovp_v1_agent_proto_msgTypes[14]
+	mi := &file_ovp_v1_agent_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1139,7 +1319,7 @@ func (x *Upgrade) String() string {
 func (*Upgrade) ProtoMessage() {}
 
 func (x *Upgrade) ProtoReflect() protoreflect.Message {
-	mi := &file_ovp_v1_agent_proto_msgTypes[14]
+	mi := &file_ovp_v1_agent_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1152,7 +1332,7 @@ func (x *Upgrade) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Upgrade.ProtoReflect.Descriptor instead.
 func (*Upgrade) Descriptor() ([]byte, []int) {
-	return file_ovp_v1_agent_proto_rawDescGZIP(), []int{14}
+	return file_ovp_v1_agent_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *Upgrade) GetVersion() string {
@@ -1194,7 +1374,7 @@ type Snapshot struct {
 
 func (x *Snapshot) Reset() {
 	*x = Snapshot{}
-	mi := &file_ovp_v1_agent_proto_msgTypes[15]
+	mi := &file_ovp_v1_agent_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1206,7 +1386,7 @@ func (x *Snapshot) String() string {
 func (*Snapshot) ProtoMessage() {}
 
 func (x *Snapshot) ProtoReflect() protoreflect.Message {
-	mi := &file_ovp_v1_agent_proto_msgTypes[15]
+	mi := &file_ovp_v1_agent_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1219,7 +1399,7 @@ func (x *Snapshot) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Snapshot.ProtoReflect.Descriptor instead.
 func (*Snapshot) Descriptor() ([]byte, []int) {
-	return file_ovp_v1_agent_proto_rawDescGZIP(), []int{15}
+	return file_ovp_v1_agent_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *Snapshot) GetKind() string {
@@ -1249,7 +1429,7 @@ type LogChunk struct {
 
 func (x *LogChunk) Reset() {
 	*x = LogChunk{}
-	mi := &file_ovp_v1_agent_proto_msgTypes[16]
+	mi := &file_ovp_v1_agent_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1261,7 +1441,7 @@ func (x *LogChunk) String() string {
 func (*LogChunk) ProtoMessage() {}
 
 func (x *LogChunk) ProtoReflect() protoreflect.Message {
-	mi := &file_ovp_v1_agent_proto_msgTypes[16]
+	mi := &file_ovp_v1_agent_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1274,7 +1454,7 @@ func (x *LogChunk) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LogChunk.ProtoReflect.Descriptor instead.
 func (*LogChunk) Descriptor() ([]byte, []int) {
-	return file_ovp_v1_agent_proto_rawDescGZIP(), []int{16}
+	return file_ovp_v1_agent_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *LogChunk) GetStreamId() uint64 {
@@ -1319,7 +1499,7 @@ type LogRequest struct {
 
 func (x *LogRequest) Reset() {
 	*x = LogRequest{}
-	mi := &file_ovp_v1_agent_proto_msgTypes[17]
+	mi := &file_ovp_v1_agent_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1331,7 +1511,7 @@ func (x *LogRequest) String() string {
 func (*LogRequest) ProtoMessage() {}
 
 func (x *LogRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ovp_v1_agent_proto_msgTypes[17]
+	mi := &file_ovp_v1_agent_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1344,7 +1524,7 @@ func (x *LogRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LogRequest.ProtoReflect.Descriptor instead.
 func (*LogRequest) Descriptor() ([]byte, []int) {
-	return file_ovp_v1_agent_proto_rawDescGZIP(), []int{17}
+	return file_ovp_v1_agent_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *LogRequest) GetStreamId() uint64 {
@@ -1392,7 +1572,7 @@ type LogCancel struct {
 
 func (x *LogCancel) Reset() {
 	*x = LogCancel{}
-	mi := &file_ovp_v1_agent_proto_msgTypes[18]
+	mi := &file_ovp_v1_agent_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1404,7 +1584,7 @@ func (x *LogCancel) String() string {
 func (*LogCancel) ProtoMessage() {}
 
 func (x *LogCancel) ProtoReflect() protoreflect.Message {
-	mi := &file_ovp_v1_agent_proto_msgTypes[18]
+	mi := &file_ovp_v1_agent_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1417,7 +1597,7 @@ func (x *LogCancel) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LogCancel.ProtoReflect.Descriptor instead.
 func (*LogCancel) Descriptor() ([]byte, []int) {
-	return file_ovp_v1_agent_proto_rawDescGZIP(), []int{18}
+	return file_ovp_v1_agent_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *LogCancel) GetStreamId() uint64 {
@@ -1457,14 +1637,16 @@ const file_ovp_v1_agent_proto_rawDesc = "" +
 	"\x06Sample\x12\x16\n" +
 	"\x06metric\x18\x01 \x01(\tR\x06metric\x12\x14\n" +
 	"\x05label\x18\x02 \x01(\tR\x05label\x12\x14\n" +
-	"\x05value\x18\x03 \x01(\x01R\x05value\"\x93\x01\n" +
+	"\x05value\x18\x03 \x01(\x01R\x05value\"\xc6\x01\n" +
 	"\vProbeResult\x12\x19\n" +
 	"\bprobe_id\x18\x01 \x01(\x03R\aprobeId\x12\"\n" +
 	"\rchecked_at_ms\x18\x02 \x01(\x03R\vcheckedAtMs\x12\x0e\n" +
 	"\x02ok\x18\x03 \x01(\bR\x02ok\x12\x1d\n" +
 	"\n" +
 	"latency_ms\x18\x04 \x01(\rR\tlatencyMs\x12\x16\n" +
-	"\x06detail\x18\x05 \x01(\tR\x06detail\"\xab\x01\n" +
+	"\x06detail\x18\x05 \x01(\tR\x06detail\x12\x14\n" +
+	"\x05value\x18\x06 \x01(\x01R\x05value\x12\x1b\n" +
+	"\thas_value\x18\a \x01(\bR\bhasValue\"\xab\x01\n" +
 	"\x06Report\x12&\n" +
 	"\x0fcollected_at_ms\x18\x01 \x01(\x03R\rcollectedAtMs\x12\x15\n" +
 	"\x06age_ms\x18\x02 \x01(\rR\x05ageMs\x12(\n" +
@@ -1494,7 +1676,24 @@ const file_ovp_v1_agent_proto_rawDesc = "" +
 	"\tdevice_id\x18\x01 \x01(\x03R\bdeviceId\x12!\n" +
 	"\fissued_token\x18\x02 \x01(\tR\vissuedToken\x12\x1f\n" +
 	"\vhub_version\x18\x03 \x01(\tR\n" +
-	"hubVersion\"\xc8\x01\n" +
+	"hubVersion\"\xad\x03\n" +
+	"\bHttpStep\x12\x16\n" +
+	"\x06method\x18\x01 \x01(\tR\x06method\x12\x10\n" +
+	"\x03url\x18\x02 \x01(\tR\x03url\x127\n" +
+	"\aheaders\x18\x03 \x03(\v2\x1d.ovp.v1.HttpStep.HeadersEntryR\aheaders\x12\x12\n" +
+	"\x04body\x18\x04 \x01(\tR\x04body\x12#\n" +
+	"\rexpect_status\x18\x05 \x01(\rR\fexpectStatus\x12\x16\n" +
+	"\x06expect\x18\x06 \x01(\tR\x06expect\x12\x1b\n" +
+	"\tjson_path\x18\a \x01(\tR\bjsonPath\x12\x1f\n" +
+	"\vjson_expect\x18\b \x01(\tR\n" +
+	"jsonExpect\x127\n" +
+	"\aextract\x18\t \x03(\v2\x1d.ovp.v1.HttpStep.ExtractEntryR\aextract\x1a:\n" +
+	"\fHeadersEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a:\n" +
+	"\fExtractEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x99\x03\n" +
 	"\tProbeSpec\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x03R\x02id\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x16\n" +
@@ -1503,7 +1702,17 @@ const file_ovp_v1_agent_proto_rawDesc = "" +
 	"\vtimeout_sec\x18\x05 \x01(\rR\n" +
 	"timeoutSec\x12\x16\n" +
 	"\x06expect\x18\x06 \x01(\tR\x06expect\x12#\n" +
-	"\rexpect_status\x18\a \x01(\rR\fexpectStatus\"V\n" +
+	"\rexpect_status\x18\a \x01(\rR\fexpectStatus\x12\x1b\n" +
+	"\tjson_path\x18\b \x01(\tR\bjsonPath\x12\x1f\n" +
+	"\vjson_expect\x18\t \x01(\tR\n" +
+	"jsonExpect\x12&\n" +
+	"\x05steps\x18\n" +
+	" \x03(\v2\x10.ovp.v1.HttpStepR\x05steps\x12\x19\n" +
+	"\bmin_days\x18\v \x01(\rR\aminDays\x12\x14\n" +
+	"\x05count\x18\f \x01(\rR\x05count\x12\x19\n" +
+	"\bdns_type\x18\r \x01(\tR\adnsType\x12\x1d\n" +
+	"\n" +
+	"dns_server\x18\x0e \x01(\tR\tdnsServer\"V\n" +
 	"\x06Config\x12!\n" +
 	"\finterval_sec\x18\x01 \x01(\rR\vintervalSec\x12)\n" +
 	"\x06probes\x18\x02 \x03(\v2\x11.ovp.v1.ProbeSpecR\x06probes\"E\n" +
@@ -1546,7 +1755,7 @@ func file_ovp_v1_agent_proto_rawDescGZIP() []byte {
 	return file_ovp_v1_agent_proto_rawDescData
 }
 
-var file_ovp_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 19)
+var file_ovp_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 22)
 var file_ovp_v1_agent_proto_goTypes = []any{
 	(*AgentMessage)(nil),    // 0: ovp.v1.AgentMessage
 	(*Hello)(nil),           // 1: ovp.v1.Hello
@@ -1558,15 +1767,18 @@ var file_ovp_v1_agent_proto_goTypes = []any{
 	(*UpgradeResult)(nil),   // 7: ovp.v1.UpgradeResult
 	(*HubMessage)(nil),      // 8: ovp.v1.HubMessage
 	(*Welcome)(nil),         // 9: ovp.v1.Welcome
-	(*ProbeSpec)(nil),       // 10: ovp.v1.ProbeSpec
-	(*Config)(nil),          // 11: ovp.v1.Config
-	(*SetRate)(nil),         // 12: ovp.v1.SetRate
-	(*RefreshHardware)(nil), // 13: ovp.v1.RefreshHardware
-	(*Upgrade)(nil),         // 14: ovp.v1.Upgrade
-	(*Snapshot)(nil),        // 15: ovp.v1.Snapshot
-	(*LogChunk)(nil),        // 16: ovp.v1.LogChunk
-	(*LogRequest)(nil),      // 17: ovp.v1.LogRequest
-	(*LogCancel)(nil),       // 18: ovp.v1.LogCancel
+	(*HttpStep)(nil),        // 10: ovp.v1.HttpStep
+	(*ProbeSpec)(nil),       // 11: ovp.v1.ProbeSpec
+	(*Config)(nil),          // 12: ovp.v1.Config
+	(*SetRate)(nil),         // 13: ovp.v1.SetRate
+	(*RefreshHardware)(nil), // 14: ovp.v1.RefreshHardware
+	(*Upgrade)(nil),         // 15: ovp.v1.Upgrade
+	(*Snapshot)(nil),        // 16: ovp.v1.Snapshot
+	(*LogChunk)(nil),        // 17: ovp.v1.LogChunk
+	(*LogRequest)(nil),      // 18: ovp.v1.LogRequest
+	(*LogCancel)(nil),       // 19: ovp.v1.LogCancel
+	nil,                     // 20: ovp.v1.HttpStep.HeadersEntry
+	nil,                     // 21: ovp.v1.HttpStep.ExtractEntry
 }
 var file_ovp_v1_agent_proto_depIdxs = []int32{
 	1,  // 0: ovp.v1.AgentMessage.hello:type_name -> ovp.v1.Hello
@@ -1574,23 +1786,26 @@ var file_ovp_v1_agent_proto_depIdxs = []int32{
 	5,  // 2: ovp.v1.AgentMessage.hardware:type_name -> ovp.v1.Hardware
 	6,  // 3: ovp.v1.AgentMessage.net_info:type_name -> ovp.v1.NetInfo
 	7,  // 4: ovp.v1.AgentMessage.upgrade_result:type_name -> ovp.v1.UpgradeResult
-	15, // 5: ovp.v1.AgentMessage.snapshot:type_name -> ovp.v1.Snapshot
-	16, // 6: ovp.v1.AgentMessage.log_chunk:type_name -> ovp.v1.LogChunk
+	16, // 5: ovp.v1.AgentMessage.snapshot:type_name -> ovp.v1.Snapshot
+	17, // 6: ovp.v1.AgentMessage.log_chunk:type_name -> ovp.v1.LogChunk
 	2,  // 7: ovp.v1.Report.samples:type_name -> ovp.v1.Sample
 	3,  // 8: ovp.v1.Report.probe_results:type_name -> ovp.v1.ProbeResult
 	9,  // 9: ovp.v1.HubMessage.welcome:type_name -> ovp.v1.Welcome
-	11, // 10: ovp.v1.HubMessage.config:type_name -> ovp.v1.Config
-	12, // 11: ovp.v1.HubMessage.set_rate:type_name -> ovp.v1.SetRate
-	13, // 12: ovp.v1.HubMessage.refresh_hardware:type_name -> ovp.v1.RefreshHardware
-	14, // 13: ovp.v1.HubMessage.upgrade:type_name -> ovp.v1.Upgrade
-	17, // 14: ovp.v1.HubMessage.log_request:type_name -> ovp.v1.LogRequest
-	18, // 15: ovp.v1.HubMessage.log_cancel:type_name -> ovp.v1.LogCancel
-	10, // 16: ovp.v1.Config.probes:type_name -> ovp.v1.ProbeSpec
-	17, // [17:17] is the sub-list for method output_type
-	17, // [17:17] is the sub-list for method input_type
-	17, // [17:17] is the sub-list for extension type_name
-	17, // [17:17] is the sub-list for extension extendee
-	0,  // [0:17] is the sub-list for field type_name
+	12, // 10: ovp.v1.HubMessage.config:type_name -> ovp.v1.Config
+	13, // 11: ovp.v1.HubMessage.set_rate:type_name -> ovp.v1.SetRate
+	14, // 12: ovp.v1.HubMessage.refresh_hardware:type_name -> ovp.v1.RefreshHardware
+	15, // 13: ovp.v1.HubMessage.upgrade:type_name -> ovp.v1.Upgrade
+	18, // 14: ovp.v1.HubMessage.log_request:type_name -> ovp.v1.LogRequest
+	19, // 15: ovp.v1.HubMessage.log_cancel:type_name -> ovp.v1.LogCancel
+	20, // 16: ovp.v1.HttpStep.headers:type_name -> ovp.v1.HttpStep.HeadersEntry
+	21, // 17: ovp.v1.HttpStep.extract:type_name -> ovp.v1.HttpStep.ExtractEntry
+	10, // 18: ovp.v1.ProbeSpec.steps:type_name -> ovp.v1.HttpStep
+	11, // 19: ovp.v1.Config.probes:type_name -> ovp.v1.ProbeSpec
+	20, // [20:20] is the sub-list for method output_type
+	20, // [20:20] is the sub-list for method input_type
+	20, // [20:20] is the sub-list for extension type_name
+	20, // [20:20] is the sub-list for extension extendee
+	0,  // [0:20] is the sub-list for field type_name
 }
 
 func init() { file_ovp_v1_agent_proto_init() }
@@ -1622,7 +1837,7 @@ func file_ovp_v1_agent_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_ovp_v1_agent_proto_rawDesc), len(file_ovp_v1_agent_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   19,
+			NumMessages:   22,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

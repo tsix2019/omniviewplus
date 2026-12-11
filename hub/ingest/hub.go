@@ -32,6 +32,14 @@ const (
 	inventoryWriteTimeout = 5 * time.Second
 
 	maxAgeMS = 3_600_000 // reports older than one hour are dropped
+
+	maxProbeDetail = 256 // characters of ProbeResult.detail kept
+
+	// configBudget is the largest encoded Config the hub sends. An agent
+	// drops a connection whose frame exceeds validate.MaxFrameBytes, so an
+	// oversized Config would make it reconnect and receive the same Config
+	// again, forever. The margin covers the HubMessage envelope.
+	configBudget = validate.MaxFrameBytes - 4<<10
 )
 
 // Options configures a Hub.
@@ -448,20 +456,48 @@ func (h *Hub) sendConfig(s *session) bool {
 		return false
 	}
 	cfg := &ovpv1.Config{IntervalSec: uint32(h.o.ReportInterval / time.Second)}
-	var ids []int64
 	for _, p := range probes {
 		if !p.Enabled || p.DeviceID != s.deviceID {
 			continue
 		}
-		ids = append(ids, p.ID)
 		cfg.Probes = append(cfg.Probes, &ovpv1.ProbeSpec{
 			Id: p.ID, Kind: p.Kind, Target: p.Target,
 			IntervalSec: uint32(p.IntervalSec), TimeoutSec: uint32(p.TimeoutSec),
 			Expect: p.Expect, ExpectStatus: uint32(p.ExpectStatus),
 		})
 	}
+	if dropped := fitConfig(cfg, configBudget); len(dropped) > 0 {
+		h.log.Warn("ingest: probes left out of the Config, it would not fit in one frame",
+			"device", s.deviceID, "probes", dropped)
+	}
+	ids := make([]int64, 0, len(cfg.Probes))
+	for _, p := range cfg.Probes {
+		ids = append(ids, p.GetId())
+	}
 	s.setProbes(ids)
 	return s.send(&ovpv1.HubMessage{Body: &ovpv1.HubMessage_Config{Config: cfg}})
+}
+
+// fitConfig removes probes from cfg until its encoded size is at most
+// budget bytes, keeping the order of the probes that fit, and returns the ids
+// of the removed ones.
+func fitConfig(cfg *ovpv1.Config, budget int) (dropped []int64) {
+	size := proto.Size(&ovpv1.Config{IntervalSec: cfg.GetIntervalSec()})
+	kept := cfg.Probes[:0]
+	for _, p := range cfg.Probes {
+		// The size of a one-probe Config is exactly what the probe adds:
+		// its field tag, length prefix and message.
+		n := proto.Size(&ovpv1.Config{Probes: []*ovpv1.ProbeSpec{p}})
+		if size+n > budget {
+			dropped = append(dropped, p.GetId())
+			continue
+		}
+		size += n
+		kept = append(kept, p)
+	}
+	clear(cfg.Probes[len(kept):])
+	cfg.Probes = kept
+	return dropped
 }
 
 // Online reports whether the device has a live connection.
