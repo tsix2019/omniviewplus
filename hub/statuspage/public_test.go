@@ -972,3 +972,36 @@ func TestBuildErrorsAreLoggedOncePerSecond(t *testing.T) {
 		t.Errorf("the second line does not count the 4 suppressed failures")
 	}
 }
+
+// The shell's error answers on the panel host carry the same security
+// headers as its 200 and as the custom-domain 404s.
+func TestStatusPageShellErrorsCarrySecurityHeaders(t *testing.T) {
+	env, _ := publicEnv(t, true, "")
+	check := func(name string, rec *httptest.ResponseRecorder, wantCode int) {
+		t.Helper()
+		if rec.Code != wantCode {
+			t.Errorf("%s = %d, want %d", name, rec.Code, wantCode)
+		}
+		for header, want := range map[string]string{
+			"Content-Security-Policy": shellCSP,
+			"X-Frame-Options":         "DENY",
+			"X-Content-Type-Options":  "nosniff",
+			"Referrer-Policy":         "no-referrer",
+		} {
+			if got := rec.Header().Get(header); got != want {
+				t.Errorf("%s: %s = %q, want %q", name, header, got, want)
+			}
+		}
+	}
+	check("missing slug", getOn(env, "", "/status/nope"), http.StatusNotFound)
+	check("malformed slug", getOn(env, "", "/status/Not%20A%20Slug"), http.StatusNotFound)
+	check("POST", serve(env, newReq(http.MethodPost, "", "/status/"+fxSlug, nil)), http.StatusNotFound)
+
+	noWeb := newEnv(t)
+	seedFixture(t, noWeb, true, "")
+	noWeb.Handler = NewPublic(PublicOptions{Store: noWeb.Store, Clock: noWeb.Clock}).Wrap(panelStub(noWeb))
+	check("no web build", getOn(noWeb, "", "/status/"+fxSlug), http.StatusNotFound)
+
+	execSQL(t, env, `ALTER TABLE status_incidents RENAME TO status_incidents_gone`)
+	check("build failure", getOn(env, "", "/status/"+fxSlug), http.StatusInternalServerError)
+}

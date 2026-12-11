@@ -488,6 +488,9 @@ func badgeIndex(file string) (int, bool) {
 // indexed lookup (slugs are checked against slugRe first) and a known
 // one is served from the view cache.
 func (p *Public) servePage(w http.ResponseWriter, r *http.Request, slug string) {
+	// Every answer, errors included, carries the security headers.
+	h := w.Header()
+	setSecurityHeaders(h)
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		http.NotFound(w, r)
 		return
@@ -520,8 +523,6 @@ func (p *Public) servePage(w http.ResponseWriter, r *http.Request, slug string) 
 	meta := `<meta name="` + slugMetaName + `" content="` + slug + `">`
 	index = bytes.Replace(index, []byte("</head>"), []byte(meta+"</head>"), 1)
 
-	h := w.Header()
-	setSecurityHeaders(h)
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Cache-Control", "no-cache")
 	w.WriteHeader(http.StatusOK)
