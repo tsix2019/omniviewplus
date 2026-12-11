@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/cookiejar"
+	"net/url"
 	"sort"
 	"strings"
 	"testing"
@@ -154,5 +156,90 @@ func TestLatestBoundsResponseBody(t *testing.T) {
 	})}}
 	if _, err := c.Latest(context.Background()); err == nil {
 		t.Error("expected an error for an oversized response")
+	}
+}
+
+func TestLatestRejectsDoubleVTag(t *testing.T) {
+	for _, tag := range []string{"vv1.2.3", "vV1.2.3"} {
+		c := &ghrelease.Client{Repo: repo, HTTP: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return jsonResp(r, `{"tag_name":"`+tag+`"}`), nil
+		})}}
+		if _, err := c.Latest(context.Background()); err == nil {
+			t.Errorf("tag %q: expected an error", tag)
+		}
+	}
+}
+
+func TestLatestIgnoresCallerCookieJar(t *testing.T) {
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, _ := url.Parse("https://api.github.com/")
+	jar.SetCookies(u, []*http.Cookie{{Name: "session", Value: "secret", Path: "/"}})
+	var got http.Header
+	c := &ghrelease.Client{Repo: repo, HTTP: &http.Client{Jar: jar, Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		got = r.Header.Clone()
+		return jsonResp(r, `{"tag_name":"v1.0.0"}`), nil
+	})}}
+	if _, err := c.Latest(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if v := got.Get("Cookie"); v != "" {
+		t.Errorf("Cookie header sent: %q", v)
+	}
+}
+
+func TestLatestStatusErrors(t *testing.T) {
+	cases := []struct {
+		name   string
+		status int
+		hdr    http.Header
+		rate   bool
+	}{
+		{"403 remaining 0", 403, http.Header{"X-Ratelimit-Remaining": {"0"}}, true},
+		{"429 retry-after", 429, http.Header{"Retry-After": {"60"}}, true},
+		{"429 plain", 429, http.Header{}, false},
+		{"403 plain", 403, http.Header{}, false},
+	}
+	for _, tc := range cases {
+		c := &ghrelease.Client{Repo: repo, HTTP: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: tc.status, Status: "x", Request: r, Header: tc.hdr,
+				Body: io.NopCloser(strings.NewReader("SECRET-BODY"))}, nil
+		})}}
+		_, err := c.Latest(context.Background())
+		if err == nil || errors.Is(err, ghrelease.ErrNoRelease) {
+			t.Fatalf("%s: got %v", tc.name, err)
+		}
+		if got := strings.Contains(err.Error(), "rate limit"); got != tc.rate {
+			t.Errorf("%s: rate-limit message = %v, err %q", tc.name, got, err)
+		}
+		if strings.Contains(err.Error(), "SECRET-BODY") {
+			t.Errorf("%s: error echoes the body", tc.name)
+		}
+	}
+}
+
+func TestLatestNonJSONBody(t *testing.T) {
+	c := &ghrelease.Client{Repo: repo, HTTP: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return jsonResp(r, "<html>captive portal</html>"), nil
+	})}}
+	if _, err := c.Latest(context.Background()); err == nil {
+		t.Error("expected an error for a non-JSON body")
+	}
+}
+
+func TestLatestSameHostRedirectCap(t *testing.T) {
+	n := 0
+	c := &ghrelease.Client{Repo: repo, HTTP: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		n++
+		return &http.Response{StatusCode: 302, Status: "302 Found", Request: r, Body: http.NoBody,
+			Header: http.Header{"Location": {"https://api.github.com/loop"}}}, nil
+	})}}
+	if _, err := c.Latest(context.Background()); err == nil {
+		t.Fatal("expected an error after too many redirects")
+	}
+	if n > 11 {
+		t.Errorf("made %d requests, cap not applied", n)
 	}
 }

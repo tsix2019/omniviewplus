@@ -41,6 +41,9 @@ func (c *Client) client() *http.Client {
 
 // get sends a GET that carries nothing but a fixed User-Agent. Redirects to
 // another host are refused: the API answer must come from the API host.
+// Same-host redirects are capped at 10, unless the caller's client has its own
+// CheckRedirect, which then replaces that cap (the host check still applies).
+// The caller's cookie jar is never used.
 func (c *Client) get(ctx context.Context, url string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -48,6 +51,7 @@ func (c *Client) get(ctx context.Context, url string) (*http.Response, error) {
 	}
 	req.Header.Set("User-Agent", userAgent)
 	hc := *c.client() // shallow copy so the caller's client is untouched
+	hc.Jar = nil
 	prev := hc.CheckRedirect
 	hc.CheckRedirect = func(r *http.Request, via []*http.Request) error {
 		if r.URL.Host != via[0].URL.Host {
@@ -75,6 +79,9 @@ func (c *Client) Latest(ctx context.Context) (*Release, error) {
 	switch {
 	case resp.StatusCode == http.StatusNotFound:
 		return nil, ErrNoRelease
+	case (resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests) &&
+		(resp.Header.Get("X-RateLimit-Remaining") == "0" || resp.Header.Get("Retry-After") != ""):
+		return nil, fmt.Errorf("ghrelease: GitHub API rate limit (status %d)", resp.StatusCode)
 	case resp.StatusCode != http.StatusOK:
 		return nil, fmt.Errorf("ghrelease: GitHub API returned %s", resp.Status)
 	}
@@ -90,7 +97,7 @@ func (c *Client) Latest(ctx context.Context) (*Release, error) {
 		return nil, fmt.Errorf("ghrelease: decode latest release: %w", err)
 	}
 	version := strings.TrimPrefix(body.TagName, "v")
-	if !semver.Valid(version) {
+	if strings.HasPrefix(version, "v") || strings.HasPrefix(version, "V") || !semver.Valid(version) {
 		return nil, fmt.Errorf("ghrelease: latest release has an invalid tag %q", body.TagName)
 	}
 	rel := &Release{Version: version, NotesURL: body.HTMLURL, Assets: make(map[string]string, len(body.Assets))}
