@@ -30,6 +30,7 @@ func commands() []command {
 		{"backup", "back up the database now: ovp-hub backup [flags] <file>", cmdBackup},
 		{"doctor", "check data directory, database integrity and disk space", cmdDoctor},
 		{"user", "account rescue: ovp-hub user [flags] reset-password|disable-totp <name>", cmdUser},
+		{"update", "check GitHub for a newer release and upgrade this binary", runUpdate},
 		// cmd:extend - later plans append their subcommands here
 		// (plan 4: "user", plan 7: "update").
 	}

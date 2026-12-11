@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -119,6 +120,45 @@ func TestImportMissingDirIsNotAnError(t *testing.T) {
 	r, _ := OpenRepo(filepath.Join(t.TempDir(), "agents"))
 	if n, err := r.Import(filepath.Join(t.TempDir(), "does-not-exist")); n != 0 || err != nil {
 		t.Fatalf("Import = %d, %v", n, err)
+	}
+}
+
+// A hub that was rolled back after a failed self-update finds the newer
+// release's agents next to it; it must not take in agents newer than itself.
+func TestImportUpToSkipsNewerVersions(t *testing.T) {
+	src := bundle(t, map[string]string{
+		"ovp-agent_0.2.0_linux_amd64":       "same",
+		"ovp-agent_0.1.0_linux_amd64":       "older",
+		"ovp-agent_0.3.0-rc.1_linux_amd64":  "newer pre-release",
+		"ovp-agent_0.3.0_linux_amd64":       "newer",
+		"ovp-agent_0.3.0_windows_amd64.exe": "newer windows",
+	})
+	for _, tc := range []struct {
+		max  string
+		want []string
+	}{
+		{"0.2.0", []string{"ovp-agent_0.1.0_linux_amd64", "ovp-agent_0.2.0_linux_amd64"}},
+		// Development builds and unparsable versions take everything.
+		{"dev", []string{"ovp-agent_0.1.0_linux_amd64", "ovp-agent_0.2.0_linux_amd64",
+			"ovp-agent_0.3.0-rc.1_linux_amd64", "ovp-agent_0.3.0_linux_amd64", "ovp-agent_0.3.0_windows_amd64.exe"}},
+		{"", []string{"ovp-agent_0.1.0_linux_amd64", "ovp-agent_0.2.0_linux_amd64",
+			"ovp-agent_0.3.0-rc.1_linux_amd64", "ovp-agent_0.3.0_linux_amd64", "ovp-agent_0.3.0_windows_amd64.exe"}},
+	} {
+		r, err := OpenRepo(filepath.Join(t.TempDir(), "agents"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		n, err := r.ImportUpTo(src, tc.max)
+		if err != nil || n != len(tc.want) {
+			t.Errorf("ImportUpTo(%q) = %d, %v; want %d files", tc.max, n, err, len(tc.want))
+		}
+		var got []string
+		for _, f := range r.List("") {
+			got = append(got, f.Name)
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("ImportUpTo(%q) stored %v, want %v", tc.max, got, tc.want)
+		}
 	}
 }
 

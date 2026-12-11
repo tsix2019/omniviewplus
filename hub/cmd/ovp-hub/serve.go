@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -18,13 +19,17 @@ import (
 	"github.com/tsix2019/omniviewplus/hub/api"
 	"github.com/tsix2019/omniviewplus/hub/config"
 	"github.com/tsix2019/omniviewplus/hub/ingest"
+	"github.com/tsix2019/omniviewplus/hub/installer"
 	"github.com/tsix2019/omniviewplus/hub/maintenance"
 	"github.com/tsix2019/omniviewplus/hub/notify"
 	"github.com/tsix2019/omniviewplus/hub/secret"
 	"github.com/tsix2019/omniviewplus/hub/store"
 	"github.com/tsix2019/omniviewplus/hub/stream"
+	"github.com/tsix2019/omniviewplus/hub/update"
 	"github.com/tsix2019/omniviewplus/hub/webui"
 	"github.com/tsix2019/omniviewplus/internal/clock"
+	"github.com/tsix2019/omniviewplus/internal/ghrelease"
+	"github.com/tsix2019/omniviewplus/internal/selfupdate"
 	"github.com/tsix2019/omniviewplus/proto/meta"
 	ovpv1 "github.com/tsix2019/omniviewplus/proto/ovp/v1"
 )
@@ -71,6 +76,10 @@ type app struct {
 	// it waits for in-flight requests: end long-lived responses here. Later
 	// plans may append to it; append only before listenAndServe starts.
 	onShutdown []func()
+
+	// onListen, if set, runs once the listener is bound and the HTTP server
+	// has been started.
+	onListen func()
 }
 
 // background registers a goroutine that runs while the hub serves. Its
@@ -107,12 +116,28 @@ func cmdServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	log := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: cfg.SlogLevel()}))
 	slog.SetDefault(log)
 	a := &app{cfg: cfg, clk: clock.Real(), log: log, mux: http.NewServeMux()}
+	// A pending self-update is settled exactly once: confirmed when the
+	// listener is up, or rolled back when the hub fails before that.
+	settled := false
+	a.onListen = func() {
+		settled = true
+		update.Settle(hubSelfUpdate, nil, log)
+	}
 	if err := a.serve(ctx); err != nil {
 		log.Error("ovp-hub: stopped with an error", "err", err)
+		if !settled {
+			// serve has returned, so everything it opened is closed again.
+			if code := update.Settle(hubSelfUpdate, err, log); code != 0 {
+				return code
+			}
+		}
 		return 1
 	}
 	return 0
 }
+
+// hubSelfUpdate is the self-update state cmdServe settles; tests replace it.
+var hubSelfUpdate = update.SelfUpdate{Pending: selfupdate.Pending, Confirm: selfupdate.Confirm, Rollback: selfupdate.Rollback}
 
 // serve builds the components in dependency order and blocks until ctx ends
 // or the HTTP server fails.
@@ -195,6 +220,45 @@ func (a *app) serve(ctx context.Context) (err error) {
 
 	// wire:update - plan 7 adds the update checker, the /dl/ and installer
 	// routes and a.ing.OnUpgradeResult here.
+	//
+	// The installer's /dl/ route needs the repository, so a repository that
+	// cannot be opened fails the start.
+	agentRepo, err := update.OpenRepo(filepath.Join(cfg.DataDir, "agents"))
+	if err != nil {
+		return fmt.Errorf("open agent repository: %w", err)
+	}
+	// Releases and Docker images ship an agents/ directory next to ovp-hub.
+	// selfupdate.Executable resolves symbolic links, so this is the directory
+	// "ovp-hub update" fills. Agents newer than this hub are left out: they
+	// remain there when an updated hub failed to start and was rolled back.
+	if exe, err := selfupdate.Executable(); err != nil {
+		a.log.Warn("could not locate the executable; bundled agent binaries are not imported", "error", err)
+	} else {
+		n, err := agentRepo.ImportUpTo(filepath.Join(filepath.Dir(exe), "agents"), meta.Version)
+		if err != nil {
+			a.log.Warn("could not import bundled agent binaries", "error", err)
+		} else if n > 0 {
+			a.log.Info("imported bundled agent binaries", "count", n)
+		}
+	}
+	// update.New registers the hub's only OnUpgradeResult handler.
+	updater := update.New(update.Options{
+		Settings:  a.st,
+		Devices:   a.st,
+		Agents:    a.ing,
+		Clock:     a.clk,
+		GitHub:    &ghrelease.Client{Repo: meta.Repo, Mirror: cfg.Update.GitHubMirror, HTTP: &http.Client{Timeout: 15 * time.Minute}},
+		Repo:      agentRepo,
+		Enabled:   cfg.Update.Check,
+		Version:   meta.Version,
+		PublicURL: cfg.PublicURL,
+		Logger:    a.log,
+	})
+	updater.RegisterRoutes(a.api)
+	a.background(updater.Run)
+	// Public routes, mounted on the root mux (behind realIP), never through
+	// a.api.Handle; their patterns are more specific than "/".
+	installer.New(installer.Options{Repo: agentRepo, PublicURL: cfg.PublicURL, Version: meta.Version}).Register(a.mux)
 
 	m := maintenance.New(maintenance.Options{
 		Store:           st,
@@ -288,6 +352,9 @@ func (a *app) listenAndServe(ctx context.Context) error {
 	}()
 	a.log.Info("ovp-hub: listening", "addr", ln.Addr().String(), "version", meta.Version,
 		"tls", a.cfg.TLSCert != "", "data_dir", a.cfg.DataDir)
+	if a.onListen != nil {
+		a.onListen()
+	}
 	if testOnListen != nil {
 		testOnListen(ln.Addr())
 	}

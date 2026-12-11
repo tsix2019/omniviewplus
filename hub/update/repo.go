@@ -213,7 +213,15 @@ func (r *Repo) add(srcPath, name string) (f AgentFile, added bool, err error) {
 // directory shipped next to ovp-hub) that the repository does not have yet.
 // Only regular files with whitelisted names are considered; symbolic links
 // and everything else are skipped. It returns how many files were copied.
-func (r *Repo) Import(srcDir string) (int, error) {
+func (r *Repo) Import(srcDir string) (int, error) { return r.ImportUpTo(srcDir, "") }
+
+// ImportUpTo is Import restricted to agent versions no newer than
+// maxVersion. The hub passes its own version: when an updated hub fails to
+// start and is rolled back, the newer release's agents stay in agents/, and
+// the restored hub must not serve them. A maxVersion that is not a semantic
+// version ("", "dev") imports everything, like Import.
+func (r *Repo) ImportUpTo(srcDir, maxVersion string) (int, error) {
+	limited := semver.Valid(maxVersion)
 	entries, err := os.ReadDir(srcDir)
 	if errors.Is(err, os.ErrNotExist) {
 		return 0, nil
@@ -223,7 +231,11 @@ func (r *Repo) Import(srcDir string) (int, error) {
 	}
 	n := 0
 	for _, e := range entries {
-		if _, _, _, ok := ParseAgentFileName(e.Name()); !ok || !e.Type().IsRegular() {
+		version, _, _, ok := ParseAgentFileName(e.Name())
+		if !ok || !e.Type().IsRegular() {
+			continue
+		}
+		if limited && semver.Compare(version, maxVersion) > 0 {
 			continue
 		}
 		if _, have := r.Get(e.Name()); have {

@@ -1,0 +1,55 @@
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"net/http"
+	"os"
+	"runtime"
+	"time"
+
+	"github.com/tsix2019/omniviewplus/internal/ghrelease"
+	"github.com/tsix2019/omniviewplus/internal/installtype"
+	"github.com/tsix2019/omniviewplus/internal/selfupdate"
+	"github.com/tsix2019/omniviewplus/internal/updatecmd"
+	"github.com/tsix2019/omniviewplus/proto/meta"
+)
+
+// runUpdate implements "ovp-agent update [--check] [--github-mirror URL]".
+func runUpdate(args []string) int {
+	fs := flag.NewFlagSet("ovp-agent update", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	check := fs.Bool("check", false, "only check whether a newer release exists")
+	mirror := fs.String("github-mirror", os.Getenv("OVP_GITHUB_MIRROR"), "prefix for GitHub download URLs")
+	if err := fs.Parse(args); err != nil {
+		if err == flag.ErrHelp {
+			return 0
+		}
+		return 2
+	}
+	if fs.NArg() > 0 {
+		fmt.Fprintf(stderr, "ovp-agent update: unexpected argument %q\n", fs.Arg(0))
+		return 2
+	}
+	// selfupdate.Executable resolves the /usr/local/bin symlink to the real
+	// file in /opt/ovp-agent, which is the one that must be replaced.
+	exe, err := selfupdate.Executable()
+	if err != nil {
+		fmt.Fprintln(stderr, "ovp-agent: cannot locate the running executable:", err)
+		return 1
+	}
+	return updatecmd.Run(context.Background(), updatecmd.Options{
+		Binary:      "ovp-agent",
+		Current:     meta.Version,
+		CheckOnly:   *check,
+		Enabled:     updatecmd.EnabledFromEnv(os.Getenv("OVP_UPDATE_CHECK")),
+		InstallType: installtype.Detect(),
+		GitHub:      &ghrelease.Client{Repo: meta.Repo, Mirror: *mirror, HTTP: &http.Client{Timeout: 15 * time.Minute}},
+		ExePath:     exe,
+		GOOS:        runtime.GOOS,
+		GOARCH:      runtime.GOARCH,
+		Out:         stdout,
+		Replace:     selfupdate.Replace,
+	})
+}
