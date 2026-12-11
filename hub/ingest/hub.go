@@ -457,6 +457,11 @@ func (h *Hub) sendConfig(s *session) bool {
 		return false
 	}
 	caps, err := h.o.Store.DeviceCapabilities(s.ctx, s.deviceID)
+	if errors.Is(err, store.ErrNotFound) {
+		// Deleted while connected: no probes and no capabilities; the
+		// agent gets an empty Config, as in phase 1.
+		caps, err = nil, nil
+	}
 	if err != nil {
 		h.logFailure(s.ctx, "ingest: cannot load capabilities", "device", s.deviceID, "err", err)
 		return false

@@ -1,6 +1,9 @@
 package ingest
 
 import (
+	"bytes"
+	"log/slog"
+	"sync"
 	"testing"
 	"time"
 
@@ -95,5 +98,46 @@ func TestConfigFollowsDeclaredCapabilities(t *testing.T) {
 	}
 	if got := (<-e.probes).r.GetProbeId(); got != tlsP {
 		t.Fatalf("accepted result for probe %d, want %d", got, tlsP)
+	}
+}
+
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.b.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.b.String()
+}
+
+// A device deleted while its agent is connected has no capabilities any
+// more: the agent gets an empty Config, as in phase 1, not a 1011 close.
+func TestConfigForDeletedDeviceIsEmpty(t *testing.T) {
+	e := newEnv(t)
+	var logs syncBuffer
+	e.hub.log = slog.New(slog.NewTextHandler(&logs, nil))
+	id, tok := e.addDevice(t, "web-1")
+	e.addProbe(t, id, "web", "http", true)
+	c, _, cfg := e.connect(t, bearer(tok), helloMsg())
+	if len(cfg.GetProbes()) != 1 {
+		t.Fatalf("config probes = %v, want 1", cfg.GetProbes())
+	}
+
+	e.exec(t, `DELETE FROM devices WHERE id = ?`, id)
+	e.hub.PushConfig(id)
+	cfg = recv(t, c).GetConfig()
+	if cfg == nil || len(cfg.GetProbes()) != 0 || cfg.GetIntervalSec() != 30 {
+		t.Fatalf("pushed config = %v, want an empty Config", cfg)
+	}
+	if out := logs.String(); bytes.Contains([]byte(out), []byte("level=ERROR")) {
+		t.Fatalf("unexpected error log: %s", out)
 	}
 }
