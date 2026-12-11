@@ -802,7 +802,7 @@ paths:
       tags: [alerts]
       operationId: ackAlert
       summary: Acknowledge an alert (stops repeat notifications)
-      description: 'No request body. Cookie-session clients must still send Content-Type: application/json (CSRF rule).'
+      description: 'No request body. Cookie-session clients must still send Content-Type: application/json (CSRF rule). An alert acknowledged while it is silenced also gets no catch-up "fired" notification when the silence ends.'
       x-min-role: operator
       parameters:
         - { name: id, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }

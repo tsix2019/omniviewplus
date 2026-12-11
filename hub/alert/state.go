@@ -139,7 +139,9 @@ func (e *Engine) resolve(ctx context.Context, nowMS int64, key string, s *state,
 }
 
 // renotify handles a firing alert that is still firing: the catch-up after a
-// silence and the periodic repeat.
+// silence and the periodic repeat. An acknowledged alert gets neither: a
+// user acknowledged it, so it has been seen, even if that happened while
+// it was silenced and nothing was ever sent.
 func (e *Engine) renotify(ctx context.Context, nowMS int64, s *state, in input) {
 	if in.silenced {
 		return
@@ -147,10 +149,10 @@ func (e *Engine) renotify(ctx context.Context, nowMS int64, s *state, in input) 
 	a := s.alert
 	var event string
 	switch {
+	case a.AckedAt != nil:
+		return // acknowledged: no catch-up and no repeat
 	case a.LastNotifiedAt == 0:
 		event = notify.EventFired // fired inside a silence: tell the user once now
-	case a.AckedAt != nil:
-		return // acknowledged alerts are not repeated
 	case in.rule.RepeatSec > 0 && nowMS-a.LastNotifiedAt >= int64(in.rule.RepeatSec)*1000:
 		event = notify.EventRepeat
 	default:

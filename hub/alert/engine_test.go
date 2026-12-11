@@ -289,6 +289,51 @@ func TestSilenceSuppressesAndCatchesUp(t *testing.T) {
 	}
 }
 
+// An alert acknowledged while it was silenced gets no catch-up "fired" when
+// the silence ends: the user has seen it already. Nor is it repeated.
+func TestAckedDuringSilenceGetsNoCatchUp(t *testing.T) {
+	e := newEngEnv(t)
+	ctx := context.Background()
+	dev := e.device("web-1", "edge")
+	e.rule(store.AlertRule{Name: "High CPU usage", Kind: "metric", Metric: "cpu.usage", Label: "", Threshold: 90, RepeatSec: 60})
+	now := e.clk.Now().UnixMilli()
+	if _, err := e.st.CreateSilence(ctx, &store.Silence{ScopeType: "global", StartsAt: now, EndsAt: now + 600_000, CreatedBy: "alice", CreatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	e.sample(dev, "cpu.usage", "", 95)
+	e.tick()
+	firing := e.firing()
+	if len(firing) != 1 || firing[0].LastNotifiedAt != 0 {
+		t.Fatalf("firing = %+v", firing)
+	}
+
+	// Acknowledge it as the ack route does: the row and the engine's copy.
+	ackAt := e.clk.Now().UnixMilli()
+	if err := e.st.AckAlert(ctx, firing[0].ID, "bob", ackAt); err != nil {
+		t.Fatal(err)
+	}
+	e.eng.mu.Lock()
+	for _, st := range e.eng.states {
+		if st.alert != nil && st.alert.ID == firing[0].ID {
+			st.alert.AckedBy, st.alert.AckedAt = "bob", &ackAt
+		}
+	}
+	e.eng.mu.Unlock()
+
+	e.clk.Advance(600 * time.Second) // the silence has ended; the alert is still firing
+	e.sample(dev, "cpu.usage", "", 95)
+	e.tick()
+	if sent := e.out.take(); len(sent) != 0 {
+		t.Fatalf("catch-up sent for an alert acknowledged during the silence: %+v", sent)
+	}
+	e.clk.Advance(120 * time.Second)
+	e.sample(dev, "cpu.usage", "", 95)
+	e.tick()
+	if sent := e.out.take(); len(sent) != 0 {
+		t.Fatalf("acknowledged alert notified later: %+v", sent)
+	}
+}
+
 func TestFiredAndResolvedInsideSilenceStaysQuiet(t *testing.T) {
 	e := newEngEnv(t)
 	dev := e.device("web-1", "")

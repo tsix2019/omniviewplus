@@ -659,7 +659,7 @@ export interface paths {
         put?: never;
         /**
          * Acknowledge an alert (stops repeat notifications)
-         * @description No request body. Cookie-session clients must still send Content-Type: application/json (CSRF rule).
+         * @description No request body. Cookie-session clients must still send Content-Type: application/json (CSRF rule). An alert acknowledged while it is silenced also gets no catch-up "fired" notification when the silence ends.
          */
         post: operations["ackAlert"];
         delete?: never;
