@@ -123,9 +123,10 @@ func cleanText(field, s string, max int) (string, error) {
 	return s, nil
 }
 
-// normalizePlan applies defaults and validates a PUT body. old is the existing
-// plan of the device, or nil.
-func normalizePlan(in planInput, deviceID, nowMS int64, old *store.TrafficPlan) (store.TrafficPlan, error) {
+// normalizePlan applies defaults and validates a PUT body. anchor_at 0 is
+// left for SetPlan, which resolves it against the stored plan inside its
+// transaction and refuses a negative or future anchor.
+func normalizePlan(in planInput, deviceID, nowMS int64) (store.TrafficPlan, error) {
 	p := store.TrafficPlan{
 		DeviceID: deviceID, CycleKind: in.CycleKind, CycleDay: in.CycleDay, CycleDays: in.CycleDays,
 		AnchorAt: in.AnchorAt, TZ: in.TZ, QuotaBytes: in.QuotaBytes, Direction: in.Direction,
@@ -176,16 +177,6 @@ func normalizePlan(in planInput, deviceID, nowMS int64, old *store.TrafficPlan) 
 	if p.ExpiresAt != nil && *p.ExpiresAt <= 0 {
 		return p, errors.New("expires_at must be a positive Unix millisecond timestamp")
 	}
-	if p.AnchorAt == 0 {
-		if old != nil && old.CycleKind == p.CycleKind {
-			p.AnchorAt = old.AnchorAt
-		} else {
-			p.AnchorAt = nowMS
-		}
-	}
-	if p.AnchorAt < 0 || p.AnchorAt > nowMS {
-		return p, errors.New("anchor_at must not be negative or in the future")
-	}
 	return p, nil
 }
 
@@ -221,15 +212,14 @@ func (l *Ledger) RegisterRoutes(s *api.Server) {
 		if err := api.DecodeJSON(r, &in); err != nil {
 			return err
 		}
-		old, err := l.st.GetTrafficPlan(r.Context(), id)
-		if err != nil && !errors.Is(err, store.ErrNotFound) {
-			return err
-		}
-		p, err := normalizePlan(in, id, l.clk.Now().UnixMilli(), old)
+		p, err := normalizePlan(in, id, l.clk.Now().UnixMilli())
 		if err != nil {
 			return badRequest(err.Error())
 		}
 		if err := l.SetPlan(r.Context(), p); err != nil {
+			if errors.Is(err, ErrInvalidAnchor) {
+				return badRequest("anchor_at must not be negative or in the future")
+			}
 			return err
 		}
 		audit(r, "traffic.update", id, map[string]any{

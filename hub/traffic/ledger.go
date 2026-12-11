@@ -37,6 +37,9 @@ const (
 	recordTimeout = time.Minute
 )
 
+// ErrInvalidAnchor is returned by SetPlan for a negative anchor or one in the future.
+var ErrInvalidAnchor = errors.New("traffic: anchor_at must not be negative or in the future")
+
 // ErrNotResettable is returned by Reset for monthly plans, whose cycles follow the calendar.
 var ErrNotResettable = errors.New("traffic: monthly cycles cannot be reset manually")
 
@@ -358,13 +361,28 @@ func (l *Ledger) writeAfterQueued(ctx context.Context, deviceID int64, fn func(t
 
 // SetPlan creates or replaces the plan of a device. Changing the interface drops
 // the counter baseline, because the old interface's counters are unrelated.
+//
+// AnchorAt 0 is resolved against the plan as stored when the transaction
+// runs: an existing plan of the same cycle kind keeps its anchor, otherwise
+// the anchor is the current time. A negative or future anchor is
+// ErrInvalidAnchor.
 func (l *Ledger) SetPlan(ctx context.Context, p store.TrafficPlan) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	err := l.writeAfterQueued(ctx, p.DeviceID, func(tx *sql.Tx, _ int64) error {
+	err := l.writeAfterQueued(ctx, p.DeviceID, func(tx *sql.Tx, now int64) error {
 		old, err := store.GetTrafficPlanTx(ctx, tx, p.DeviceID)
 		if err != nil {
 			return err
+		}
+		if p.AnchorAt == 0 {
+			if old != nil && old.CycleKind == p.CycleKind {
+				p.AnchorAt = old.AnchorAt
+			} else {
+				p.AnchorAt = now
+			}
+		}
+		if p.AnchorAt < 0 || p.AnchorAt > now {
+			return ErrInvalidAnchor
 		}
 		if err := store.UpsertTrafficPlanTx(ctx, tx, &p); err != nil {
 			return err

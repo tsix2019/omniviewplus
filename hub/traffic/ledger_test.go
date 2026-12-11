@@ -183,6 +183,8 @@ func TestObserveFiltersByInterfaceAndPlan(t *testing.T) {
 }
 
 func TestCycleRollover(t *testing.T) {
+	// Every plan exists since before its reports: reports stamped before the
+	// anchor would only move the baseline.
 	anchor := mustMS(t, "2027-01-01T00:00:00Z")
 	cases := []struct {
 		name          string
@@ -191,11 +193,11 @@ func TestCycleRollover(t *testing.T) {
 		oldStart      string
 		newStart      string
 	}{
-		{"utc month", store.TrafficPlan{CycleKind: "monthly", CycleDay: 1, TZ: "UTC"},
+		{"utc month", store.TrafficPlan{CycleKind: "monthly", CycleDay: 1, TZ: "UTC", AnchorAt: anchor},
 			"2027-02-28T23:59:30Z", "2027-03-01T00:00:30Z", "2027-02-01T00:00:00Z", "2027-03-01T00:00:00Z"},
-		{"timezone: shanghai month starts at 16:00Z", store.TrafficPlan{CycleKind: "monthly", CycleDay: 1, TZ: "Asia/Shanghai"},
+		{"timezone: shanghai month starts at 16:00Z", store.TrafficPlan{CycleKind: "monthly", CycleDay: 1, TZ: "Asia/Shanghai", AnchorAt: anchor},
 			"2027-02-28T15:59:30Z", "2027-02-28T16:00:30Z", "2027-01-31T16:00:00Z", "2027-02-28T16:00:00Z"},
-		{"month end: day 31 clamps to feb 28", store.TrafficPlan{CycleKind: "monthly", CycleDay: 31, TZ: "UTC"},
+		{"month end: day 31 clamps to feb 28", store.TrafficPlan{CycleKind: "monthly", CycleDay: 31, TZ: "UTC", AnchorAt: anchor},
 			"2027-02-27T23:59:30Z", "2027-02-28T00:00:30Z", "2027-01-31T00:00:00Z", "2027-02-28T00:00:00Z"},
 		{"fixed days", store.TrafficPlan{CycleKind: "days", CycleDays: 30, AnchorAt: anchor},
 			"2027-01-30T23:59:30Z", "2027-01-31T00:00:30Z", "2027-01-01T00:00:00Z", "2027-01-31T00:00:00Z"},
@@ -393,7 +395,10 @@ func TestStatus(t *testing.T) {
 	}
 
 	expires := t0.Add(10 * 24 * time.Hour).UnixMilli()
-	e.setPlan(t, store.TrafficPlan{CycleKind: "monthly", CycleDay: 1, QuotaBytes: 1000, ExpiresAt: &expires})
+	// The plan exists since January: reports stamped before its anchor
+	// would only move the baseline.
+	since := mustMS(t, "2027-01-01T00:00:00Z")
+	e.setPlan(t, store.TrafficPlan{CycleKind: "monthly", CycleDay: 1, QuotaBytes: 1000, ExpiresAt: &expires, AnchorAt: since})
 
 	// Nothing recorded yet: a zero row for the cycle that contains "now".
 	s := e.status(t)
@@ -760,5 +765,39 @@ func TestFailedResetKeepsTheQueuedReport(t *testing.T) {
 	}
 	if rows := e.rows(t); len(rows) != 1 || rows[0].RX != 600 || rows[0].TX != 300 {
 		t.Fatalf("rows = %+v, want the queued report recorded (600/300)", rows)
+	}
+}
+
+// SetPlan resolves anchor_at in its own transaction, against the plan it
+// re-reads there: 0 keeps the stored anchor when the cycle kind stays the
+// same and is the current time otherwise; a negative or future anchor is refused.
+func TestSetPlanResolvesTheAnchor(t *testing.T) {
+	ctx := context.Background()
+	e := newLedgerEnv(t)
+	plan := func(kind string, anchor int64) store.TrafficPlan {
+		return store.TrafficPlan{DeviceID: e.dev, CycleKind: kind, CycleDay: 1, CycleDays: 30, AnchorAt: anchor,
+			TZ: "UTC", Direction: "both", UpdatedAt: e.clk.Now().UnixMilli()}
+	}
+	anchor := func() int64 { return e.status(t).Plan.AnchorAt }
+
+	created := e.clk.Now().UnixMilli()
+	if err := e.l.SetPlan(ctx, plan("manual", 0)); err != nil || anchor() != created {
+		t.Fatalf("new plan: err %v, anchor %d, want %d", err, anchor(), created)
+	}
+	e.clk.Advance(time.Hour)
+	if err := e.l.SetPlan(ctx, plan("manual", 0)); err != nil || anchor() != created {
+		t.Fatalf("same kind: err %v, anchor %d, want %d", err, anchor(), created)
+	}
+	now := e.clk.Now().UnixMilli()
+	if err := e.l.SetPlan(ctx, plan("days", 0)); err != nil || anchor() != now {
+		t.Fatalf("new kind: err %v, anchor %d, want %d", err, anchor(), now)
+	}
+	for _, bad := range []int64{-1, now + 1} {
+		if err := e.l.SetPlan(ctx, plan("days", bad)); !errors.Is(err, ErrInvalidAnchor) {
+			t.Errorf("anchor %d: err = %v, want ErrInvalidAnchor", bad, err)
+		}
+	}
+	if anchor() != now {
+		t.Fatalf("a refused plan changed the anchor to %d", anchor())
 	}
 }
