@@ -151,7 +151,7 @@ func (e *Engine) evalMetric(ctx context.Context, nowMS int64, dev *store.Device,
 			series = []store.Latest{l}
 		}
 	}
-	staleMS := (3 * e.reportInterval).Milliseconds()
+	staleMS := noDataWindow(e.reportInterval, r.Metric).Milliseconds()
 	for _, l := range series {
 		key := prefix + l.Label
 		live[key] = true

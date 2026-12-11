@@ -236,8 +236,9 @@ func TestLoadSeedsDefaultRulesOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	rules, _ := e.st.ListAlertRules(context.Background())
-	if len(rules) != 5 {
-		t.Fatalf("%d rules after two loads, want 5", len(rules))
+	// The phase-1 defaults plus the v0.3 defaults, each set written once.
+	if want := 5 + len(seedRulesV2()); len(rules) != want {
+		t.Fatalf("%d rules after two loads, want %d", len(rules), want)
 	}
 }
 

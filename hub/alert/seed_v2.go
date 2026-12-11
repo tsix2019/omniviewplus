@@ -1,0 +1,95 @@
+package alert
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"strconv"
+
+	"github.com/tsix2019/omniviewplus/hub/store"
+	"github.com/tsix2019/omniviewplus/internal/clock"
+)
+
+// seedRulesV2Key marks that the v0.3 default rules were offered to this database.
+// Later seed sets must use a new key (seed.rules.v3, ...) and never reuse this one.
+const seedRulesV2Key = "seed.rules.v2"
+
+type seedRule struct {
+	name        string
+	metric      string
+	op          string
+	threshold   float64
+	recoverAt   *float64 // nil = same as threshold
+	durationSec int
+	severity    string
+}
+
+func seedRulesV2() []seedRule {
+	tempRecover := 80.0
+	return []seedRule{
+		{"Traffic quota above 80%", "traffic.quota_pct", ">", 80, nil, 0, "warning"},
+		{"Traffic quota above 95%", "traffic.quota_pct", ">", 95, nil, 0, "critical"},
+		{"Service expires within 7 days", "traffic.days_left", "<", 7, nil, 0, "warning"},
+		{"Disk SMART health failed", "smart.health", "<", 1, nil, 0, "critical"},
+		{"Storage pool degraded", "pool.health", ">", 0, nil, 0, "critical"},
+		{"Failed system services", "svc.failed", ">", 0, nil, 300, "warning"},
+		{"Temperature high", "temp.celsius", ">", 85, &tempRecover, 300, "warning"},
+	}
+}
+
+// SeedRulesV2 inserts the v0.3 default global rules exactly once per database.
+// Once the marker is written, rules the user edits or deletes are never restored.
+// A metric that already has a global rule (created by the user before the
+// upgrade) is skipped, so no duplicate thresholds appear.
+func SeedRulesV2(ctx context.Context, st *store.Store, clk clock.Clock) error {
+	now := clk.Now().UnixMilli()
+	return st.Write(ctx, func(tx *sql.Tx) error {
+		var marker string
+		err := tx.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, seedRulesV2Key).Scan(&marker)
+		if err == nil {
+			return nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+
+		covered := map[string]bool{}
+		rows, err := tx.QueryContext(ctx, `SELECT DISTINCT metric FROM alert_rules WHERE scope_type = 'global' AND kind = 'metric'`)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var m string
+			if err := rows.Scan(&m); err != nil {
+				rows.Close()
+				return err
+			}
+			covered[m] = true
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+
+		for _, r := range seedRulesV2() {
+			if covered[r.metric] {
+				continue
+			}
+			var recoverAt any
+			if r.recoverAt != nil {
+				recoverAt = *r.recoverAt
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO alert_rules
+				(name, scope_type, scope_value, kind, metric, label, op, threshold, recover_threshold,
+				 duration_sec, severity, repeat_sec, channel_ids, enabled, created_at)
+				VALUES (?, 'global', '', 'metric', ?, '*', ?, ?, ?, ?, ?, 1800, '[]', 1, ?)`,
+				r.name, r.metric, r.op, r.threshold, recoverAt, r.durationSec, r.severity, now); err != nil {
+				return err
+			}
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO settings (key, value) VALUES (?, ?)`,
+			seedRulesV2Key, strconv.FormatInt(now, 10))
+		return err
+	})
+}

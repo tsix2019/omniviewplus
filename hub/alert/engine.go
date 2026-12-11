@@ -104,10 +104,16 @@ func (e *Engine) Run(ctx context.Context) {
 	}
 }
 
-// load writes the default rules (first start only) and rebuilds the firing
-// states from the unresolved rows of the alerts table.
+// load writes the default rules (first start only), then the v0.3 default
+// rules (once), and rebuilds the firing states from the unresolved rows of the
+// alerts table. The v0.3 seed runs after the phase-1 one, which only seeds an
+// empty rule table. A failure is returned so the next tick retries; both seeds
+// are idempotent.
 func (e *Engine) load(ctx context.Context) error {
 	if err := seedDefaultRules(ctx, e.st, e.clk.Now().UnixMilli()); err != nil {
+		return err
+	}
+	if err := SeedRulesV2(ctx, e.st, e.clk); err != nil {
 		return err
 	}
 	firing, err := e.st.ListFiringAlerts(ctx)
