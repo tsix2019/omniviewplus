@@ -29,6 +29,10 @@ export const pwaOptions: Partial<VitePWAOptions> = {
     navigateFallbackDenylist: [/^\/api\//, /^\/ws\//, /^\/dl\//, /^\/install\.(sh|ps1)$/, /^\/healthz$/, /^\/metrics$/],
     runtimeCaching: [],
     cleanupOutdatedCaches: true,
+    // injectRegister 'script' means the plugin does not add these itself, so a new
+    // service worker would wait until every tab closes. Activate it immediately.
+    skipWaiting: true,
+    clientsClaim: true,
   },
   devOptions: { enabled: false },
 }

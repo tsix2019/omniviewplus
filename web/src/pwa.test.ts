@@ -15,6 +15,11 @@ describe('PWA configuration', () => {
     expect(pwaOptions.workbox?.globPatterns).toEqual(['**/*.{js,css,html,svg,png,webmanifest}'])
   })
 
+  it('activates a new service worker immediately', () => {
+    expect(pwaOptions.workbox?.skipWaiting).toBe(true)
+    expect(pwaOptions.workbox?.clientsClaim).toBe(true)
+  })
+
   it('does not answer hub paths with the app shell', () => {
     for (const p of ['/api/v1/overview', '/api/v1/stream', '/ws/agent', '/dl/SHA256SUMS', '/install.sh', '/install.ps1', '/healthz', '/metrics']) {
       expect(denied(p), p).toBe(true)

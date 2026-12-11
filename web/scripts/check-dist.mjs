@@ -26,6 +26,9 @@ if (problems.length === 0) {
   for (const s of ['NetworkFirst', 'CacheFirst', 'StaleWhileRevalidate', 'NetworkOnly']) {
     if (sw.includes(s)) problems.push(`sw.js uses the runtime caching strategy ${s}`)
   }
+  // A new worker must take over at once, not wait for every tab to close.
+  if (!/[;,]\s*self\.skipWaiting\(\)\s*[,;]/.test(sw)) problems.push('sw.js never calls skipWaiting() outside a message handler')
+  if (!/\.clientsClaim\(\)/.test(sw)) problems.push('sw.js never calls clientsClaim()')
   if (problems.length === 0) console.log(`check-dist: OK (${urls.length} precached files)`)
 }
 
