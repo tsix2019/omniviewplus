@@ -82,6 +82,12 @@ type Options struct {
 	NetInfo     func(ctx context.Context) ([]byte, error)
 	OnWelcome   func(w *ovpv1.Welcome)
 	OnUpgrade   func(u *ovpv1.Upgrade)
+
+	// v0.2 extension hooks, all optional. They run on the loop goroutine and
+	// must not block. HandleHub returns true when it consumed the message.
+	OnConnected    func()
+	OnDisconnected func()
+	HandleHub      func(m *ovpv1.HubMessage) bool
 }
 
 type eventKind int
@@ -162,6 +168,8 @@ type Client struct {
 
 	hookDisconnect func(code websocket.StatusCode) // test hook
 	hookPong       func()                          // test hook
+
+	online atomic.Bool // mirrors ready for Send; written only by the loop
 }
 
 // New validates the options and returns a Client.
@@ -621,6 +629,9 @@ func (c *Client) handleEvent(ctx context.Context, now time.Time, ev event) {
 	case evResult:
 		c.pendingResult = ev.out
 		c.sendPendingResult(ctx, now)
+
+	case evExtSend:
+		c.handleExtSend(ctx, now, ev.out)
 	}
 }
 
@@ -636,6 +647,9 @@ func (c *Client) sendPendingResult(ctx context.Context, now time.Time) {
 }
 
 func (c *Client) handleHub(ctx context.Context, now time.Time, m *ovpv1.HubMessage) {
+	if c.o.HandleHub != nil && c.o.HandleHub(m) {
+		return
+	}
 	switch b := m.GetBody().(type) {
 	case *ovpv1.HubMessage_Welcome:
 		w := b.Welcome
@@ -649,6 +663,10 @@ func (c *Client) handleHub(ctx context.Context, now time.Time, m *ovpv1.HubMessa
 		c.log.Info("connected to hub", "device_id", w.GetDeviceId(), "hub_version", w.GetHubVersion())
 		if c.o.OnWelcome != nil {
 			c.o.OnWelcome(w)
+		}
+		c.online.Store(true)
+		if c.o.OnConnected != nil {
+			c.o.OnConnected()
 		}
 		c.sendAsync(ctx, c.buildHardware, c.buildNetInfo)
 		c.nextNetInfo = now.Add(netInfoInterval)
@@ -692,6 +710,10 @@ func (c *Client) disconnect(now time.Time, code websocket.StatusCode, err error)
 // afterFailure resets per-connection state and schedules the next dial.
 func (c *Client) afterFailure(now time.Time, code websocket.StatusCode, err error) {
 	c.ready = false
+	c.online.Store(false)
+	if c.o.OnDisconnected != nil {
+		c.o.OnDisconnected()
+	}
 	c.gen++
 	c.nextFlush, c.nextNetInfo = time.Time{}, time.Time{}
 	c.welcomeDue, c.nextPing, c.pongDue = time.Time{}, time.Time{}, time.Time{}
