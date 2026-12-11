@@ -24,7 +24,7 @@ curl -fsSL https://mon.example.com/install.sh | sh -s -- --hub https://mon.examp
 ### 校验和能防什么
 
 - 从你的服务端下载时，脚本用服务端的 `/dl/SHA256SUMS` 校验文件。这份清单由服务端自己生成，没有签名，所以它只能防止下载损坏，并且信任服务端。请给服务端配置 `https` 地址（`OVP_PUBLIC_URL`），否则网络路径上的任何人都能把文件和清单一起替换。
-- 从 GitHub 下载时，脚本用发布版本的 `SHA256SUMS` 校验。脚本不检查签名文件 `SHA256SUMS.sig`，所以通过 `--github-mirror` 指定的镜像必须是你信任的。采集端自己升级时会检查签名。
+- 从 GitHub 下载时，脚本用发布版本的 `SHA256SUMS` 校验。脚本不检查签名文件 `SHA256SUMS.sig`，所以通过 `--github-mirror` 指定的镜像必须是你信任的。`ovp-agent update` 会检查签名；从面板推送的升级只按服务端公布的校验和检查。
 - 对 `https` 地址，脚本使用会校验证书的 `curl`、GNU `wget` 或 `uclient-fetch`。除非加上 `--insecure-download`（接受连接未经验证的风险），否则脚本拒绝使用 BusyBox `wget`。
 
 ### 脚本参数
@@ -154,7 +154,7 @@ sudo sh install-hub.sh
 
 压缩包里还有一个 `agents/` 目录，包含全部架构的采集端。服务端启动时会导入它，安装脚本就可以从服务端下载采集端。
 
-发布版本里还有 `SHA256SUMS.sig`，它是对 `SHA256SUMS` 的 Ed25519 签名。`ovp-hub update` 和采集端的自升级会校验它；安装脚本不校验。
+发布版本里还有 `SHA256SUMS.sig`，它是对 `SHA256SUMS` 的 Ed25519 签名。`ovp-hub update` 和 `ovp-agent update` 会校验它；安装脚本和服务端推送的升级不校验。
 
 服务端默认监听 `:4399`，在 Linux 上把数据保存在 `/var/lib/ovp-hub`。修改方法见[服务端配置](/zh/reference/hub-config)；仓库的 [`deploy/` 目录](https://github.com/tsix2019/omniviewplus/tree/main/deploy)中有 systemd 单元和 nginx 反向代理示例。
 

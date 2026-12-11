@@ -15,7 +15,7 @@ OmniViewPlus 通过 GitHub Releases 检查新版本。本页说明会发送什�
 
 ## 下载校验
 
-每个发布都包含 `SHA256SUMS` 及其 Ed25519 签名 `SHA256SUMS.sig`。公钥内置在 `ovp-hub` 和 `ovp-agent` 中。没有内置发布公钥的构建，会拒绝安装任何下载的文件。
+每个发布都包含 `SHA256SUMS` 及其 Ed25519 签名 `SHA256SUMS.sig`。公钥内置在 `ovp-hub` 和 `ovp-agent` 中。没有内置发布公钥的构建，会拒绝安装任何从 GitHub 下载的文件。
 
 服务端或采集端每次从 GitHub 下载时（`ovp-hub update`、`ovp-agent update`，以及服务端为推送升级获取采集端二进制），都会先用内置公钥验证 `SHA256SUMS` 的签名，再把文件的 SHA-256 与清单比对。任何一步不通过，文件都会被拒绝。
 
@@ -58,7 +58,7 @@ OmniViewPlus 通过 GitHub Releases 检查新版本。本页说明会发送什�
 | 组件 | 配置 |
 |---|---|
 | 服务端 | `OVP_GITHUB_MIRROR`、`--github-mirror`，或配置文件中的 `update.github_mirror` |
-| 采集端 | `OVP_GITHUB_MIRROR`、`--github-mirror`，或配置文件中的 `github_mirror`；`ovp-agent update` 也接受 `--github-mirror` |
+| 采集端（`ovp-agent update`） | `OVP_GITHUB_MIRROR` 或 `--github-mirror`（该命令不读取配置文件） |
 | 安装脚本 | `--github-mirror <prefix>`（脚本不验证签名，见[脚本安装](/zh/guide/install-script)） |
 
 前缀会加在原始下载地址之前：`<镜像>/<原始地址>`。只有下载走镜像，版本查询仍然访问 `api.github.com`。对 `ovp-hub update`、`ovp-agent update` 和服务端下载采集端来说，签名和校验和的验证规则不变，镜像无法替换成被修改过的文件。

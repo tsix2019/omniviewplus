@@ -24,7 +24,7 @@ Run it as root. The script:
 ### What the checksum protects against
 
 - From your hub, the script checks the file against the hub's `/dl/SHA256SUMS`. The hub generates that list itself and does not sign it, so this guards against damaged downloads but trusts the hub. Give the hub an `https` address (`OVP_PUBLIC_URL`), otherwise anyone on the network path can swap both files.
-- From GitHub, the script checks the release's `SHA256SUMS`. The signature file `SHA256SUMS.sig` is not checked by the script, so a download mirror you pass with `--github-mirror` has to be one you trust. The agent does check the signature when it upgrades itself.
+- From GitHub, the script checks the release's `SHA256SUMS`. The signature file `SHA256SUMS.sig` is not checked by the script, so a download mirror you pass with `--github-mirror` has to be one you trust. `ovp-agent update` does check the signature. An upgrade pushed from the panel is checked only against the checksum the hub announces.
 - For `https`, the script uses `curl`, GNU `wget` or `uclient-fetch`, which verify certificates. It refuses BusyBox `wget` unless you pass `--insecure-download`, which accepts the risk of an unverified connection.
 
 ### Script options
@@ -154,7 +154,7 @@ It downloads the latest release and checks the archive against the release's `SH
 
 The archive also contains an `agents/` directory with the agent for every architecture. The hub imports it on start so install scripts can download agents from the hub.
 
-The release also contains `SHA256SUMS.sig`, an Ed25519 signature of `SHA256SUMS`. `ovp-hub update` and the agent's own upgrades verify it; the install scripts do not.
+The release also contains `SHA256SUMS.sig`, an Ed25519 signature of `SHA256SUMS`. `ovp-hub update` and `ovp-agent update` verify it. The install scripts and upgrades pushed by the hub do not.
 
 By default the hub listens on `:4399` and keeps its data in `/var/lib/ovp-hub` on Linux. See [Hub configuration](/reference/hub-config) to change that, and the [`deploy/` directory](https://github.com/tsix2019/omniviewplus/tree/main/deploy) of the repository for a systemd unit and an nginx reverse-proxy example.
 

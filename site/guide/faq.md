@@ -2,7 +2,7 @@
 
 ## Is there a remote terminal, a file manager or a way to run commands on my machines?
 
-No, and there will not be. The agent reports metrics and runs the probes you configured; it does not execute commands sent by the hub. Similar tools that ship a remote shell have been flagged as remote-access trojans by security vendors. Leaving the feature out also keeps a compromised hub from becoming a way into every monitored machine.
+No, and there will not be. The agent reports metrics and runs the probes you configured; it does not execute commands sent by the hub. A remote shell in a monitoring agent is exactly what attackers look for, and tools that include one have been abused as remote-access trojans. Leaving the feature out also keeps a compromised hub from becoming a way into every monitored machine.
 
 ## Which ports do I have to open?
 
@@ -64,11 +64,13 @@ There is no restore command. A backup is a complete SQLite database file, so res
 3. Make sure `master.key` is still in the data directory (or that `OVP_MASTER_KEY` is set).
 4. Start the hub. `ovp-hub doctor` checks the data directory, the key and the database.
 
+Restore a backup into the same or a newer hub version only: a hub upgrades the database when it starts, but an older hub cannot read a database written by a newer one.
+
 Back up `master.key` as well. It is deliberately not inside the database snapshots. If you restore a database without it, you have to enter notification channel secrets again and users have to set up two-step verification again.
 
 ## What happens when the hub's disk is almost full?
 
-When free space drops below `OVP_MIN_FREE_MB` (200 MB by default) the hub stops writing metric samples and probe results, but keeps tracking which devices are online. It writes again once free space is back above the limit by a margin (a tenth of it, at least 50 MB). Setting it to `0` turns the guard off.
+When free space drops below `OVP_MIN_FREE_MB` (200 MB by default) the hub stops writing metric samples and probe results, but keeps tracking which devices are online. It writes again once free space is back above the limit by a margin (a tenth of it, at least 50 MB). Scheduled backups are skipped while writes are paused. Setting it to `0` turns the guard off.
 
 ## Can the hub run on my router?
 

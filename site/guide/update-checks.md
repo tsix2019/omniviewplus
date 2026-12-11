@@ -15,7 +15,7 @@ The check is a single ordinary HTTPS request to GitHub. The only identifying hea
 
 ## Verified downloads
 
-Every release contains `SHA256SUMS` and its Ed25519 signature `SHA256SUMS.sig`. The public key is compiled into `ovp-hub` and `ovp-agent`. A build that has no release key embedded refuses to install anything it downloads.
+Every release contains `SHA256SUMS` and its Ed25519 signature `SHA256SUMS.sig`. The public key is compiled into `ovp-hub` and `ovp-agent`. A build that has no release key embedded refuses to install anything it downloads from GitHub.
 
 Whenever the hub or an agent downloads from GitHub (`ovp-hub update`, `ovp-agent update`, and the hub fetching an agent binary for a push upgrade), the signature of `SHA256SUMS` is verified with the built-in key and the file's SHA-256 checksum is compared with the list. A file that fails either check is rejected.
 
@@ -58,7 +58,7 @@ If GitHub downloads are slow or blocked on your network, set a mirror prefix:
 | Component | Setting |
 |---|---|
 | Hub | `OVP_GITHUB_MIRROR`, `--github-mirror` or `update.github_mirror` in the configuration file |
-| Agent | `OVP_GITHUB_MIRROR`, `--github-mirror` or `github_mirror` in the configuration file; `ovp-agent update` also takes `--github-mirror` |
+| Agent (`ovp-agent update`) | `OVP_GITHUB_MIRROR` or `--github-mirror` (the configuration file is not read by this command) |
 | Install script | `--github-mirror <prefix>` (the script does not verify the signature, see [Install with the script](/guide/install-script)) |
 
 The prefix is put in front of the original download address: `<mirror>/<original address>`. Only downloads use the mirror; the version lookup still goes to `api.github.com`. For `ovp-hub update`, `ovp-agent update` and the hub's agent downloads, the signature and checksum checks are unchanged, so a mirror cannot substitute a modified file.
