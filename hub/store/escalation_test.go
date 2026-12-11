@@ -163,3 +163,27 @@ func TestAlertRuleEscalationColumns(t *testing.T) {
 		t.Fatal("corrupt escalate_channel_ids read back without an error")
 	}
 }
+
+// A corrupt escalate_channel_ids is reported, never read as "all channels";
+// the other rules are listed as usual.
+func TestEscalationRulesWithCorruptChannelList(t *testing.T) {
+	ctx := context.Background()
+	st, _ := newTrafficStore(t)
+	escExec(t, st, `DELETE FROM alert_rules`)
+	bad := escExec(t, st, `INSERT INTO alert_rules (name, scope_type, kind, escalate_after_sec, escalate_channel_ids, created_at)
+		VALUES ('bad', 'global', 'offline', 60, 'not json', 1)`)
+	good := escExec(t, st, `INSERT INTO alert_rules (name, scope_type, kind, escalate_after_sec, escalate_channel_ids, created_at)
+		VALUES ('good', 'global', 'probe', 60, '[3]', 1)`)
+
+	rules, err := st.ListEscalationRules(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []store.EscalationRule{
+		{ID: bad, ScopeType: "global", Kind: "offline", AfterSec: 60, ChannelIDs: []int64{}, BadChannelIDs: true},
+		{ID: good, ScopeType: "global", Kind: "probe", AfterSec: 60, ChannelIDs: []int64{3}},
+	}
+	if !reflect.DeepEqual(rules, want) {
+		t.Fatalf("rules = %+v\nwant   %+v", rules, want)
+	}
+}

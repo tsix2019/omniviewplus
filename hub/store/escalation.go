@@ -31,17 +31,10 @@ type EscalationRule struct {
 	Threshold  float64 // picks one probe rule of several, as the engine does
 	AfterSec   int64   // escalate_after_sec; 0 = never escalate
 	ChannelIDs []int64 // escalate_channel_ids; never nil
-}
-
-// decodeIDList parses a JSON array of ids. Anything unparsable yields an
-// empty list, which sends an escalation to every enabled channel rather than
-// to none.
-func decodeIDList(raw string) []int64 {
-	ids := []int64{}
-	if err := json.Unmarshal([]byte(raw), &ids); err != nil || ids == nil {
-		return []int64{}
-	}
-	return ids
+	// BadChannelIDs is set when escalate_channel_ids cannot be decoded.
+	// ChannelIDs is then empty, which would mean "every channel": a rule
+	// with this flag must not escalate.
+	BadChannelIDs bool
 }
 
 // ListEscalationCandidates returns firing, unacknowledged, not yet escalated alerts ordered by id.
@@ -84,7 +77,15 @@ func (s *Store) ListEscalationRules(ctx context.Context) ([]EscalationRule, erro
 		if err := rows.Scan(&r.ID, &r.ScopeType, &r.ScopeValue, &r.Kind, &r.Metric, &r.Threshold, &r.AfterSec, &ids); err != nil {
 			return nil, err
 		}
-		r.ChannelIDs = decodeIDList(ids)
+		// A corrupt list is flagged, not read as empty (= every channel),
+		// and does not fail the other rules. "null" reads as empty, as in
+		// scanAlertRule.
+		if err := json.Unmarshal([]byte(ids), &r.ChannelIDs); err != nil {
+			r.ChannelIDs, r.BadChannelIDs = nil, true
+		}
+		if r.ChannelIDs == nil {
+			r.ChannelIDs = []int64{}
+		}
 		out = append(out, r)
 	}
 	return out, rows.Err()

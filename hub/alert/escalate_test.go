@@ -410,3 +410,24 @@ func TestEngineEscalationHonoursSilences(t *testing.T) {
 		t.Fatalf("escalated after the silences: %v, want [m-quiet m-grouped probe:7 probe:41]", got)
 	}
 }
+
+// A rule whose escalation channel list is corrupt never escalates: an empty
+// list would mean "every channel", so reading it as empty would broadcast.
+// Its alert stays unmarked; the other rules escalate as usual.
+func TestCorruptEscalationListNeverBroadcasts(t *testing.T) {
+	e := newEscEnv(t)
+	bad := e.alert(e.rule("global", "", "metric", 60, "not json"), "metric")
+	good := e.alert(e.rule("global", "", "offline", 60, "[7]"), "offline")
+	e.clk.Advance(time.Hour)
+	e.tick()
+	e.tick()
+	if len(e.sender.sent) != 1 || !reflect.DeepEqual(e.sender.sent[0].channels, []int64{7}) {
+		t.Fatalf("sent %+v, want only the escalation of the valid rule to [7]", e.sender.sent)
+	}
+	if _, ok := e.escalatedAt(bad); ok {
+		t.Error("alert of the corrupt rule marked as escalated")
+	}
+	if _, ok := e.escalatedAt(good); !ok {
+		t.Error("alert of the valid rule not marked as escalated")
+	}
+}

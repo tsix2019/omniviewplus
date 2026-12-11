@@ -3,6 +3,7 @@ package alert
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"strings"
 	"time"
@@ -34,10 +35,18 @@ type escalator struct {
 	// deviceID 0 means "alert without a device": device and group silences
 	// cannot apply. probeID is 0 unless the alert is a probe alert.
 	silenced func(ctx context.Context, deviceID, probeID int64) bool
+
+	// badListLogged rate-limits the log of a rule whose escalation channel
+	// list is corrupt: rule id -> when it was last logged.
+	badListLogged map[int64]time.Time
 }
 
+// badListLogEvery is how often a rule with a corrupt escalation channel list
+// is logged while one of its alerts waits for escalation.
+const badListLogEvery = time.Hour
+
 func newEscalator(st *store.Store, n escalationSender, clk clock.Clock, publicURL string) *escalator {
-	return &escalator{st: st, n: n, clk: clk, publicURL: publicURL}
+	return &escalator{st: st, n: n, clk: clk, publicURL: publicURL, badListLogged: map[int64]time.Time{}}
 }
 
 // tick performs one escalation pass.
@@ -59,6 +68,11 @@ func (x *escalator) tick(ctx context.Context) error {
 		if now.UnixMilli()-c.FiredAt < r.AfterSec*1000 {
 			continue
 		}
+		if r.BadChannelIDs {
+			// Fail closed: the empty list would reach every channel.
+			x.logBadList(r.ID, now)
+			continue
+		}
 		// DeviceID is 0 for an alert without a device; then only a global
 		// silence or one for the alert's probe can be in effect.
 		if x.silenced != nil && x.silenced(ctx, c.DeviceID, candidateProbeID(c)) {
@@ -75,6 +89,16 @@ func (x *escalator) tick(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// logBadList logs a rule with a corrupt escalation channel list, at most once
+// per badListLogEvery per rule.
+func (x *escalator) logBadList(ruleID int64, now time.Time) {
+	if last, ok := x.badListLogged[ruleID]; ok && now.Sub(last) < badListLogEvery {
+		return
+	}
+	x.badListLogged[ruleID] = now
+	slog.Error("alert: rule has a corrupt escalate_channel_ids, not escalating its alerts", "rule", ruleID)
 }
 
 // escalationRuleFor finds the rule that governs an alert. An alert with a
