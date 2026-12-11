@@ -104,11 +104,12 @@ func (x *escalator) logBadList(ruleID int64, now time.Time) {
 // escalationRuleFor finds the rule that governs an alert. An alert with a
 // rule id uses that rule (none if it was disabled or deleted). Only probe
 // alerts are fired without a rule id; for them it picks the rule the engine
-// fired them with: among the enabled rules of the same kind (and an empty
-// metric) at the most specific level, the one with the lowest threshold, and
-// of equal thresholds the lowest id (see stricter in eval.go). For an alert
-// without a device (DeviceID 0, empty group) only global rules can match,
-// as in the engine.
+// fired them with, by the engine's own rules: of the enabled rules of the
+// same kind (and an empty metric, as probe rules have) at the most specific
+// scope level (scopeSpecificity), the one with the lowest threshold, and of
+// equal thresholds the lowest id (stricter in eval.go). An alert without a
+// device is resolved against the engine's stand-in for the hub: ID 0 and no
+// group.
 func escalationRuleFor(c store.EscalationCandidate, rules []store.EscalationRule) (store.EscalationRule, bool) {
 	if c.RuleID != 0 {
 		for _, r := range rules {
@@ -118,25 +119,22 @@ func escalationRuleFor(c store.EscalationCandidate, rules []store.EscalationRule
 		}
 		return store.EscalationRule{}, false
 	}
-	var sameKind []store.EscalationRule
-	for _, r := range rules {
-		if r.Kind == c.Kind && r.Metric == "" {
-			sameKind = append(sameKind, r)
+	dev := &store.Device{ID: c.DeviceID, Group: c.DeviceGroup}
+	var best store.EscalationRule
+	top := 0
+	for _, r := range rules { // ordered by id
+		if r.Kind != c.Kind || r.Metric != "" {
+			continue
 		}
-	}
-	picked := pickMostSpecific(sameKind, func(r store.EscalationRule) (string, string) {
-		return r.ScopeType, r.ScopeValue
-	}, c.DeviceID, c.DeviceGroup)
-	if len(picked) == 0 {
-		return store.EscalationRule{}, false
-	}
-	best := picked[0] // rules are ordered by id
-	for _, r := range picked[1:] {
-		if r.Threshold < best.Threshold {
+		switch s := scopeSpecificity(r.ScopeType, r.ScopeValue, dev); {
+		case s == 0 || s < top:
+		case s > top:
+			best, top = r, s
+		case r.Threshold < best.Threshold:
 			best = r
 		}
 	}
-	return best, true
+	return best, top > 0
 }
 
 // candidateProbeID returns the probe a probe alert belongs to, or 0 for any

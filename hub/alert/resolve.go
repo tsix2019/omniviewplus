@@ -13,13 +13,19 @@ type ruleKey struct{ kind, metric string }
 // specificity ranks how specifically a rule targets a device: 3 device, 2 group,
 // 1 global, 0 does not apply.
 func specificity(r *store.AlertRule, dev *store.Device) int {
-	switch r.ScopeType {
+	return scopeSpecificity(r.ScopeType, r.ScopeValue, dev)
+}
+
+// scopeSpecificity is specificity for a bare rule scope. The escalator uses
+// it too, so that both resolve rules the same way.
+func scopeSpecificity(scopeType, scopeValue string, dev *store.Device) int {
+	switch scopeType {
 	case "device":
-		if r.ScopeValue == strconv.FormatInt(dev.ID, 10) {
+		if scopeValue == strconv.FormatInt(dev.ID, 10) {
 			return 3
 		}
 	case "group":
-		if dev.Group != "" && r.ScopeValue == dev.Group {
+		if dev.Group != "" && scopeValue == dev.Group {
 			return 2
 		}
 	case "global":

@@ -231,9 +231,11 @@ func TestEscalationWaitsForSilenceToEnd(t *testing.T) {
 // alert), and for rule-less alerts only global rules can match.
 func TestEscalatesAlertWithoutDevice(t *testing.T) {
 	e := newEscEnv(t)
-	e.rule("device", "0", "probe", 60, "[9]") // must not match "no device"
-	e.rule("group", "", "probe", 60, "[8]")   // must not match "no group"
-	e.rule("global", "", "probe", 60, "[2]")  // the only rule that applies
+	// Rules for the test device and its group: they must not match an alert
+	// without a device.
+	e.rule("device", fmt.Sprint(e.dev), "probe", 60, "[9]")
+	e.rule("group", "edge", "probe", 60, "[8]")
+	e.rule("global", "", "probe", 60, "[2]") // the only rule that applies
 	byRule := e.rule("global", "", "metric", 60, "[3]")
 	insert := func(key string, ruleID any, kind string) int64 {
 		return p2ExecSQL(t, e.st, `INSERT INTO alerts (rule_id, device_id, key, kind, severity, title, detail, fired_at)
@@ -429,5 +431,54 @@ func TestCorruptEscalationListNeverBroadcasts(t *testing.T) {
 	}
 	if _, ok := e.escalatedAt(good); !ok {
 		t.Error("alert of the valid rule not marked as escalated")
+	}
+}
+
+// The escalator resolves the rule of a rule-less (probe) alert exactly as the
+// engine picks the probe rule it fires with (effectiveRules, then stricter),
+// for devices, groups and the hub's own probes (device ID 0, no group), on
+// any rule set, including scopes the API refuses (device "0", group "").
+func TestEscalationRuleMatchesEngine(t *testing.T) {
+	ctx := context.Background()
+	st, _ := newP2Store(t)
+	p2ExecSQL(t, st, `DELETE FROM alert_rules`)
+	rules := []struct {
+		scopeType, scopeValue string
+		threshold             float64
+		enabled               bool
+	}{
+		{"global", "", 3, true}, {"global", "", 2, true}, {"global", "", 1, false},
+		{"group", "edge", 5, true}, {"group", "edge", 4, true}, {"group", "", 1, true},
+		{"device", "7", 9, true}, {"device", "7", 9, true}, {"device", "0", 1, true}, {"device", "8", 1, false},
+	}
+	for _, r := range rules {
+		p2ExecSQL(t, st, `INSERT INTO alert_rules (name, scope_type, scope_value, kind, threshold, enabled, created_at)
+			VALUES ('r', ?, ?, 'probe', ?, ?, 1)`, r.scopeType, r.scopeValue, r.threshold, r.enabled)
+	}
+	all, err := st.ListAlertRules(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	esc, err := st.ListEscalationRules(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dev := range []store.Device{
+		{ID: 7, Group: "edge"}, {ID: 8, Group: "edge"}, {ID: 8, Group: "core"}, {ID: 9}, {Name: hubDeviceName},
+	} {
+		var engine *store.AlertRule
+		eff := effectiveRules(all, &dev)
+		for i := range eff {
+			if eff[i].Kind == "probe" {
+				engine = stricter(engine, &eff[i])
+			}
+		}
+		got, ok := escalationRuleFor(store.EscalationCandidate{Kind: "probe", DeviceID: dev.ID, DeviceGroup: dev.Group}, esc)
+		switch {
+		case engine == nil && ok:
+			t.Errorf("device %d group %q: escalator picked rule %d, engine none", dev.ID, dev.Group, got.ID)
+		case engine != nil && (!ok || got.ID != engine.ID):
+			t.Errorf("device %d group %q: escalator picked rule %d (%v), engine %d", dev.ID, dev.Group, got.ID, ok, engine.ID)
+		}
 	}
 }
