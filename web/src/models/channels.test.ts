@@ -1,0 +1,38 @@
+import { describe, expect, it } from 'vitest'
+import { CHANNEL_FIELDS, CHANNEL_TYPES, configToForm, emptyChannelForm, formToConfig, isMasked, MASK, validateChannelForm } from './channels'
+
+describe('channel forms', () => {
+  it('covers the eight channel types', () => {
+    expect(CHANNEL_TYPES).toEqual(['feishu', 'wecom', 'dingtalk', 'bark', 'telegram', 'ntfy', 'webhook', 'email'])
+    expect(CHANNEL_FIELDS.email.map((f) => f.key)).toEqual(['host', 'port', 'tls', 'username', 'password', 'from', 'to'])
+  })
+
+  it('converts email settings both ways', () => {
+    const form = configToForm('email', { host: 'smtp.example.com', port: 587, tls: 'starttls', username: 'u', password: MASK, from: 'a@example.com', to: ['b@example.com', 'c@example.com'] })
+    expect(form.to).toBe('b@example.com\nc@example.com')
+    expect(form.port).toBe('587')
+    expect(formToConfig('email', { ...form, username: '', to: 'b@example.com, c@example.com\n' })).toEqual({
+      host: 'smtp.example.com', port: 587, tls: 'starttls', password: MASK, from: 'a@example.com', to: ['b@example.com', 'c@example.com'],
+    })
+  })
+
+  it('keeps masked values and drops empty optional fields', () => {
+    const form = configToForm('feishu', { webhook: `https://open.feishu.cn/open-apis/bot/v2/hook/${MASK}`, secret: '' })
+    expect(isMasked(form.webhook!)).toBe(true)
+    expect(formToConfig('feishu', form)).toEqual({ webhook: `https://open.feishu.cn/open-apis/bot/v2/hook/${MASK}` })
+  })
+
+  it('validates required fields, urls, ports and addresses', () => {
+    expect(validateChannelForm('telegram', '', emptyChannelForm('telegram'))).toMatchObject({
+      name: { key: 'validation.required' },
+      bot_token: { key: 'validation.required' },
+      chat_id: { key: 'validation.required' },
+    })
+    expect(validateChannelForm('webhook', 'w', { url: 'ftp://x', secret: '' }).url).toEqual({ key: 'validation.url' })
+    expect(validateChannelForm('email', 'm', { ...emptyChannelForm('email'), host: 'h', port: '0', from: 'a@b', to: 'nobody' })).toMatchObject({
+      port: { key: 'validation.intRange', params: { min: 1, max: 65535 } },
+      to: { key: 'validation.email' },
+    })
+    expect(validateChannelForm('ntfy', 'n', { ...emptyChannelForm('ntfy'), topic: 'alerts' })).toEqual({})
+  })
+})

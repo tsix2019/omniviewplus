@@ -1,0 +1,40 @@
+// @vitest-environment node
+import { describe, expect, it } from 'vitest'
+import { BOARD_METRICS } from '@/models/board'
+import { CHANNEL_FIELDS, CHANNEL_TYPES } from '@/models/channels'
+import { SORT_KEYS } from '@/models/overview'
+import { PROBE_KINDS } from '@/models/probes'
+import { metricLabelKey, RULE_KINDS, RULE_METRICS, SCOPE_TYPES } from '@/models/rules'
+import en from './en.json'
+
+type Tree = { [k: string]: string | Tree }
+
+function keys(tree: Tree, prefix = ''): string[] {
+  return Object.entries(tree).flatMap(([k, v]) => (typeof v === 'string' ? [`${prefix}${k}`] : keys(v, `${prefix}${k}.`)))
+}
+
+const EN = new Set(keys(en as Tree))
+
+describe('keys built at run time', () => {
+  it('exist for every key built at run time', () => {
+    const need = [
+      ...['online', 'offline', 'never'].map((s) => `status.${s}`),
+      ...['info', 'warning', 'critical'].map((s) => `severity.${s}`),
+      ...['viewer', 'operator', 'admin'].map((r) => `roles.${r}`),
+      ...['system', 'light', 'dark'].map((v) => `theme.${v}`),
+      ...['binary', 'docker', 'package'].map((v) => `about.install.${v}`),
+      ...['read', 'write'].map((v) => `account.scope.${v}`),
+      ...['active', 'scheduled'].map((v) => `silences.state.${v}`),
+      ...['d1h', 'd4h', 'd24h', 'd7d', 'custom'].map((v) => `silences.durations.${v}`),
+      ...['ok', 'fail', 'pending', 'disabled'].map((v) => `probes.state.${v}`),
+      ...PROBE_KINDS.flatMap((k) => [`probes.kind.${k}`, `probes.targetHint.${k}`]),
+      ...RULE_KINDS.map((k) => `rules.kind.${k}`),
+      ...SCOPE_TYPES.map((s) => `rules.scope.${s}`),
+      ...RULE_METRICS.flatMap((m) => [metricLabelKey(m.metric), `rules.unit.${m.unit}`]),
+      ...SORT_KEYS.map((k) => `overview.sort.${k}`),
+      ...BOARD_METRICS.map((m) => `board.metric.${m.key}`),
+      ...CHANNEL_TYPES.flatMap((c) => [`channels.type.${c}`, `channels.help.${c}`, ...CHANNEL_FIELDS[c].map((f) => `channels.field.${f.key}`)]),
+    ]
+    expect(need.filter((k) => !EN.has(k))).toEqual([])
+  })
+})
