@@ -1,6 +1,6 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { apiFetch } from '@/api/client'
+import { ApiError, apiFetch } from '@/api/client'
 import { openStream } from '@/api/sse'
 import type { DeviceDetail, MetricsResponse } from '@/api/types'
 import { useDeviceStore } from './device'
@@ -86,5 +86,107 @@ describe('device store', () => {
     store.close()
     expect(cancel).toHaveBeenCalled()
     expect(store.detail).toBeNull()
+  })
+
+  function deferred<T>() {
+    let resolve!: (v: T) => void
+    let reject!: (e: unknown) => void
+    const promise = new Promise<T>((res, rej) => {
+      resolve = res
+      reject = rej
+    })
+    return { promise, resolve, reject }
+  }
+
+  it('lets only the latest range request write history and clear the loading flag', async () => {
+    const store = useDeviceStore()
+    await store.open(4)
+    const slow = deferred<MetricsResponse>()
+    const fast = deferred<MetricsResponse>()
+    api.mockReset()
+    api.mockReturnValueOnce(slow.promise as never).mockReturnValueOnce(fast.promise as never)
+    const a = store.setRange('7d')
+    const b = store.setRange('1h')
+    const marker = (n: number): MetricsResponse => ({ from: n, to: n, series: [] })
+    fast.resolve(marker(2))
+    await b
+    expect(store.history).toEqual(marker(2))
+    expect(store.historyLoading).toBe(false)
+    slow.resolve(marker(1))
+    await a
+    expect(store.history).toEqual(marker(2))
+    expect(store.historyLoading).toBe(false)
+  })
+
+  it('keeps loading true while only a superseded request has finished', async () => {
+    const store = useDeviceStore()
+    await store.open(4)
+    const first = deferred<MetricsResponse>()
+    const second = deferred<MetricsResponse>()
+    api.mockReset()
+    api.mockReturnValueOnce(first.promise as never).mockReturnValueOnce(second.promise as never)
+    const a = store.setRange('7d')
+    const b = store.setRange('30d')
+    first.resolve({ from: 1, to: 1, series: [] })
+    await a
+    expect(store.historyLoading).toBe(true)
+    second.resolve({ from: 2, to: 2, series: [] })
+    await b
+    expect(store.historyLoading).toBe(false)
+  })
+
+  it('drops a probe history that was requested before a range change', async () => {
+    const store = useDeviceStore()
+    await store.open(4)
+    const old = deferred<unknown>()
+    api.mockReset()
+    api.mockReturnValueOnce(old.promise as never)
+    const p = store.loadProbeHistory(9)
+    api.mockResolvedValueOnce({ from: 0, to: 0, series: [] } as never)
+    await store.setRange('7d')
+    old.resolve({ probe_id: 9, points: [{ ts: 1 }] })
+    await p
+    expect(store.probeHistory).toEqual({})
+  })
+
+  it('ignores a stale 404 after switching devices', async () => {
+    const store = useDeviceStore()
+    const slow404 = deferred<unknown>()
+    api.mockImplementation(async (method, path) => {
+      if (path === '/api/v1/devices/7') return slow404.promise as never
+      if (path.startsWith('/api/v1/devices/7/') || path.includes('device=7')) return { items: [], next_cursor: null } as never
+      return route(method, path) as never
+    })
+    const a = store.open(7).catch(() => {})
+    await store.open(4)
+    slow404.reject(new ApiError(404, 'not_found', 'nope'))
+    await a
+    expect(store.notFound).toBe(false)
+    expect(store.detail?.device.id).toBe(4)
+  })
+
+  it('does not touch probes when the device changed during save or delete', async () => {
+    const store = useDeviceStore()
+    await store.open(4)
+    const pending = deferred<unknown>()
+    api.mockReset()
+    api.mockReturnValueOnce(pending.promise as never)
+    const save = store.saveProbe({ name: 'x', kind: 'tcp', target: 'a:1', interval_sec: 60, timeout_sec: 10, expect: '', expect_status: 0, severity: 'warning', enabled: true })
+    store.close()
+    pending.resolve({ id: 20, device_id: 4, name: 'x', kind: 'tcp', target: 'a:1', interval_sec: 60, timeout_sec: 10, expect: '', expect_status: 0, severity: 'warning', enabled: true, last_ok: null, last_checked_at: 0 })
+    await save
+    expect(store.probes).toEqual([])
+
+    api.mockImplementation(async (method, path) => route(method, path) as never)
+    await store.open(4)
+    const del = deferred<unknown>()
+    api.mockReset()
+    api.mockReturnValueOnce(del.promise as never)
+    const removal = store.deleteProbe(9)
+    store.close()
+    store.probes = [{ id: 9 } as never]
+    del.resolve(undefined)
+    await removal
+    expect(store.probes).toHaveLength(1)
   })
 })

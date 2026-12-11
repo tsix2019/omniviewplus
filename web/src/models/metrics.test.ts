@@ -49,6 +49,14 @@ describe('appendLive', () => {
     expect(next.series.some((s) => s.metric === 'uptime')).toBe(false)
     expect(next.to).toBe(5000)
   })
+
+  it('skips a sample that is not newer than the last point', () => {
+    const last = resp.series.find((s) => s.metric === 'cpu.usage')!.points.at(-1)!
+    const next = appendLive(resp, { ts: last.ts, samples: [{ metric: 'cpu.usage', label: '', value: 99 }] }, 1, 1_000_000)
+    expect(next.series.find((s) => s.metric === 'cpu.usage')!.points.at(-1)).toEqual(last)
+    const older = appendLive(resp, { ts: last.ts - 1, samples: [{ metric: 'cpu.usage', label: '', value: 99 }] }, 1, 1_000_000)
+    expect(older.series.find((s) => s.metric === 'cpu.usage')!.points).toEqual(resp.series.find((s) => s.metric === 'cpu.usage')!.points)
+  })
 })
 
 describe('buildHistoryCharts', () => {

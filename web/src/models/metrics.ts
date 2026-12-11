@@ -58,6 +58,8 @@ export function appendLive(resp: MetricsResponse, ev: StreamMetrics, deviceId: n
       s = { device_id: deviceId, metric: sample.metric, label: sample.label, points: [] }
       series.push(s)
     }
+    const last = s.points[s.points.length - 1]
+    if (last && ev.ts <= last.ts) continue
     s.points.push({ ts: ev.ts, avg: sample.value, max: sample.value })
   }
   for (const s of series) s.points = s.points.filter((p) => p.ts >= cutoff)

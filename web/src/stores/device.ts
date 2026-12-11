@@ -22,17 +22,29 @@ export const useDeviceStore = defineStore('device', () => {
   const historyLoading = ref(false)
   const probeHistory = ref<Record<number, ProbeHistory>>({})
   let generation = 0
+  // historyToken and probeEpoch order requests inside one device: only the
+  // latest history request and the current range's probe histories may write.
+  let historyToken = 0
+  let probeEpoch = 0
   let cancel: (() => void) | null = null
 
   function base(): string {
     return `/api/v1/devices/${id.value}`
   }
 
-  // guard drops answers that arrive after the user moved to another device.
-  async function guard<T>(p: Promise<T>, apply: (v: T) => void): Promise<void> {
+  // guard drops answers, and errors, that arrive after the user moved to
+  // another device or after a newer request replaced this one.
+  async function guard<T>(p: Promise<T>, apply: (v: T) => void, current: () => boolean = () => true): Promise<void> {
     const gen = generation
-    const v = await p
-    if (gen === generation) apply(v)
+    const fresh = () => gen === generation && current()
+    let v: T
+    try {
+      v = await p
+    } catch (e) {
+      if (fresh()) throw e
+      return
+    }
+    if (fresh()) apply(v)
   }
 
   async function loadDetail(): Promise<void> {
@@ -41,6 +53,7 @@ export const useDeviceStore = defineStore('device', () => {
         detail.value = v
       })
     } catch (e) {
+      // guard only rethrows errors of the current device.
       if (e instanceof ApiError && e.status === 404) notFound.value = true
       else throw e
     }
@@ -66,25 +79,37 @@ export const useDeviceStore = defineStore('device', () => {
 
   async function loadHistory(): Promise<void> {
     const { from, to } = rangeWindow(range.value, Date.now())
+    const token = ++historyToken
+    const gen = generation
     historyLoading.value = true
     try {
-      await guard(apiFetch<MetricsResponse>('GET', withQuery(`${base()}/metrics`, { metric: [...HISTORY_METRICS], from, to })), (v) => {
-        history.value = v
-      })
+      await guard(
+        apiFetch<MetricsResponse>('GET', withQuery(`${base()}/metrics`, { metric: [...HISTORY_METRICS], from, to })),
+        (v) => {
+          history.value = v
+        },
+        () => token === historyToken,
+      )
     } finally {
-      historyLoading.value = false
+      if (token === historyToken && gen === generation) historyLoading.value = false
     }
   }
 
   async function loadProbeHistory(probeId: number): Promise<void> {
     const { from, to } = rangeWindow(range.value, Date.now())
-    await guard(apiFetch<ProbeHistory>('GET', withQuery(`/api/v1/probes/${probeId}/history`, { from, to })), (v) => {
-      probeHistory.value = { ...probeHistory.value, [probeId]: v }
-    })
+    const epoch = probeEpoch
+    await guard(
+      apiFetch<ProbeHistory>('GET', withQuery(`/api/v1/probes/${probeId}/history`, { from, to })),
+      (v) => {
+        probeHistory.value = { ...probeHistory.value, [probeId]: v }
+      },
+      () => epoch === probeEpoch,
+    )
   }
 
   async function setRange(r: RangeKey): Promise<void> {
     range.value = r
+    probeEpoch++
     probeHistory.value = {}
     await loadHistory()
   }
@@ -109,6 +134,9 @@ export const useDeviceStore = defineStore('device', () => {
 
   function close(): void {
     generation++
+    historyToken++
+    probeEpoch++
+    historyLoading.value = false
     cancel?.()
     cancel = null
     id.value = null
@@ -143,16 +171,20 @@ export const useDeviceStore = defineStore('device', () => {
   }
 
   async function saveProbe(input: ProbeInput, probeId?: number): Promise<Probe> {
+    const gen = generation
     const saved = probeId
       ? await apiFetch<Probe>('PUT', `/api/v1/probes/${probeId}`, input)
       : await apiFetch<Probe>('POST', `${base()}/probes`, input)
+    if (gen !== generation) return saved
     const others = probes.value.filter((p) => p.id !== saved.id)
     probes.value = [...others, saved].sort((a, b) => a.name.localeCompare(b.name))
     return saved
   }
 
   async function deleteProbe(probeId: number): Promise<void> {
+    const gen = generation
     await apiFetch<void>('DELETE', `/api/v1/probes/${probeId}`)
+    if (gen !== generation) return
     probes.value = probes.value.filter((p) => p.id !== probeId)
   }
 

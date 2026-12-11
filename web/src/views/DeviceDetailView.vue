@@ -26,16 +26,26 @@ const store = useDeviceStore()
 const auth = useAuthStore()
 const now = useNow()
 const refreshing = ref(false)
+let inventoryTimer: ReturnType<typeof setTimeout> | null = null
+
+function clearInventoryTimer(): void {
+  if (inventoryTimer !== null) clearTimeout(inventoryTimer)
+  inventoryTimer = null
+}
 
 const deviceId = computed(() => Number(route.params.id))
 watch(
   deviceId,
   (id) => {
+    clearInventoryTimer()
     if (Number.isInteger(id) && id > 0) store.open(id).catch(notifyError)
   },
   { immediate: true },
 )
-onBeforeUnmount(() => store.close())
+onBeforeUnmount(() => {
+  clearInventoryTimer()
+  store.close()
+})
 
 const device = computed(() => store.detail?.device ?? null)
 const canOperate = computed(() => auth.atLeast('operator'))
@@ -81,7 +91,13 @@ async function refreshInventory(): Promise<void> {
   try {
     const sent = await store.refreshInventory()
     pushToast({ kind: sent ? 'info' : 'error', message: sent ? t('device.inventoryRequested') : t('device.inventoryOffline') })
-    if (sent) setTimeout(() => void store.loadInventory().catch(() => {}), 3000)
+    if (sent) {
+      clearInventoryTimer()
+      inventoryTimer = setTimeout(() => {
+        inventoryTimer = null
+        void store.loadInventory().catch(() => {})
+      }, 3000)
+    }
   } catch (e) {
     notifyError(e)
   } finally {
