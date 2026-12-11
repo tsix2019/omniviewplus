@@ -776,3 +776,18 @@ func TestHandOverNoFollow(t *testing.T) {
 		t.Error("a missing file was accepted")
 	}
 }
+
+// PowerShell ends a single-quoted string at any of ' and U+2018 to U+201B,
+// so each of them is doubled inside one.
+func TestPSQuote(t *testing.T) {
+	for in, want := range map[string]string{
+		`C:\Program Files\OmniViewPlus\agent\ovp-agent.exe`: `'C:\Program Files\OmniViewPlus\agent\ovp-agent.exe'`,
+		`C:\it's`:         `'C:\it''s'`,
+		"a\u2018b\u2019c": "'a\u2018\u2018b\u2019\u2019c'",
+		"\u201Ax\u201By":  "'\u201A\u201Ax\u201B\u201By'",
+	} {
+		if got := psQuote(in); got != want {
+			t.Errorf("psQuote(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

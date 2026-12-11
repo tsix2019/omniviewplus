@@ -139,8 +139,8 @@ func windowsPreflight(exe, binDir string, elevated bool, c privCheck) (warning s
 		// Without elevation config.yaml cannot be read: only administrators
 		// and the service may. diagnose needs no token, so an empty
 		// configuration does.
-		advice = fmt.Sprintf(`Run it from a prompt that is not elevated instead, with an empty configuration, since only administrators may read config.yaml: "& '%s' diagnose --config NUL" in PowerShell (add --collectors if config.yaml sets them).`,
-			strings.ReplaceAll(exe, "'", "''"))
+		advice = fmt.Sprintf(`Run it from a prompt that is not elevated instead, with an empty configuration, since only administrators may read config.yaml: "& %s diagnose --config NUL" in PowerShell (add --collectors if config.yaml sets them).`,
+			psQuote(exe))
 	}
 	return "", fmt.Errorf("refusing to run %s as administrator: %s so that the agent can upgrade itself, "+
 		"so a compromised service may have replaced the file, and whatever it holds now would run with administrator rights. %s "+
@@ -662,4 +662,20 @@ func icacls(path string, args ...string) error {
 		return fmt.Errorf("icacls %s: %w: %s", path, err, strings.TrimSpace(string(out)))
 	}
 	return nil
+}
+
+// psQuote returns s as a PowerShell single-quoted string. PowerShell ends
+// such a string at ' and also at the typographic single quotes U+2018 to
+// U+201B, so each of them is doubled.
+func psQuote(s string) string {
+	var b strings.Builder
+	b.WriteByte('\'')
+	for _, r := range s {
+		if r == '\'' || r >= 0x2018 && r <= 0x201B {
+			b.WriteRune(r)
+		}
+		b.WriteRune(r)
+	}
+	b.WriteByte('\'')
+	return b.String()
 }
