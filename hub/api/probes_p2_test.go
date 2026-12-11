@@ -652,3 +652,43 @@ func TestReadOnlyTokenCannotChangeProbes(t *testing.T) {
 		}
 	}
 }
+
+// Numbers are range-checked before the uint32 conversion of the wire form:
+// 2^32+60 must not wrap to 60 and pass.
+func TestProbeNumbersDoNotWrap(t *testing.T) {
+	e := newProbeEnv(t)
+	dev := e.Device("web-1", "probe.icmp", "probe.tls", "probe.multistep")
+	const wrap = int64(1) << 32
+	device := fmt.Sprintf("/api/v1/devices/%d/probes", dev)
+	cases := []struct {
+		name, path string
+		body       map[string]any
+	}{
+		{"interval_sec", device, map[string]any{"name": "x", "kind": "tcp", "target": "h:1", "interval_sec": wrap + 60}},
+		{"hub interval_sec", "/api/v1/probes", map[string]any{"name": "x", "kind": "tcp", "target": "h:1", "interval_sec": wrap + 60}},
+		{"push interval_sec", "/api/v1/probes", map[string]any{"name": "x", "kind": "push", "interval_sec": wrap + 60}},
+		{"timeout_sec", device, map[string]any{"name": "x", "kind": "tcp", "target": "h:1", "timeout_sec": wrap + 10}},
+		{"domain timeout_sec", "/api/v1/probes", map[string]any{"name": "x", "kind": "domain", "target": "example.com", "timeout_sec": wrap + 10}},
+		{"expect_status", device, map[string]any{"name": "x", "kind": "http", "target": "http://h/", "expect_status": wrap + 200}},
+		{"count", device, map[string]any{"name": "x", "kind": "icmp", "target": "h", "params": map[string]any{"count": wrap + 4}}},
+		{"min_days", device, map[string]any{"name": "x", "kind": "tls", "target": "h:443", "params": map[string]any{"min_days": wrap + 14}}},
+		{"step expect_status", device, map[string]any{"name": "x", "kind": "multistep", "params": map[string]any{"steps": []map[string]any{
+			{"url": "http://h/", "expect_status": wrap + 200}}}}},
+		{"step expect_status below 100", device, map[string]any{"name": "x", "kind": "multistep", "params": map[string]any{"steps": []map[string]any{
+			{"url": "http://h/", "expect_status": 99}}}}},
+	}
+	for _, c := range cases {
+		if rec := e.Do(auth.RoleOperator, "POST", c.path, c.body); rec.Status != 400 || rec.ErrorCode() != "bad_request" {
+			t.Errorf("%s = 2^32+n: status %d, body %s; want 400", c.name, rec.Status, string(rec.Body))
+		}
+	}
+	id := decode[probeBody](t, e.Do(auth.RoleOperator, "POST", device, map[string]any{"name": "x", "kind": "tcp", "target": "h:1"}), 201).ID
+	if rec := e.Do(auth.RoleOperator, "PUT", fmt.Sprintf("/api/v1/probes/%d", id),
+		map[string]any{"name": "x", "target": "h:1", "interval_sec": wrap + 60}); rec.Status != 400 {
+		t.Errorf("update with interval_sec 2^32+60: status %d, want 400", rec.Status)
+	}
+	all := decode[probeList](t, e.Do(auth.RoleViewer, "GET", "/api/v1/probes?runner=all", nil), 200)
+	if len(all.Items) != 1 || all.Items[0].IntervalSec != 60 {
+		t.Errorf("probes after the refused requests: %+v", all.Items)
+	}
+}

@@ -25,6 +25,8 @@ const (
 	maxProbeTargetLen      = 512     // characters, as in phase 1
 	maxProbeExpectLen      = 256
 	pushTokenPrefix        = "ovp_hb_"
+	minExpectStatus        = 100
+	maxExpectStatus        = 599
 
 	// probeSecretMask replaces multistep header values and bodies for
 	// callers that may not see them (decision D10). Sent back on update it
@@ -345,6 +347,11 @@ func (a *probeAPI) update(w http.ResponseWriter, r *http.Request) error {
 
 var domainName = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
+// validExpectStatus reports whether code is 0 (any 2xx/3xx) or an HTTP status.
+func validExpectStatus(code int) bool {
+	return code == 0 || (code >= minExpectStatus && code <= maxExpectStatus)
+}
+
 // buildProbe validates the input and returns the probe to store. deviceID 0
 // means a hub probe. old is the stored probe on update (nil on create); its
 // multistep header values and bodies replace masked ones. Every error is a 400.
@@ -381,8 +388,24 @@ func buildProbe(in *probeInput, deviceID int64, kind string, old *store.Probe) (
 	default:
 		return p, probeBadRequest("severity must be info, warning or critical")
 	}
-	if p.IntervalSec < 0 || p.TimeoutSec < 0 || p.ExpectStatus < 0 {
-		return p, probeBadRequest("interval_sec, timeout_sec and expect_status must not be negative")
+	// Ranges are checked on the int values: p.Spec() converts to uint32,
+	// which would wrap 2^32+60 to 60 and let it pass validate.ProbeSpec.
+	switch kind {
+	case "domain": // ignored: the hub checks every 12 hours
+	case "push":
+		if p.IntervalSec < validate.MinProbeIntervalSec || p.IntervalSec > maxPushIntervalSec {
+			return p, probeBadRequest("interval_sec of a push probe must be %d-%d", validate.MinProbeIntervalSec, maxPushIntervalSec)
+		}
+	default:
+		if p.IntervalSec < validate.MinProbeIntervalSec || p.IntervalSec > validate.MaxProbeIntervalSec {
+			return p, probeBadRequest("interval_sec must be %d-%d", validate.MinProbeIntervalSec, validate.MaxProbeIntervalSec)
+		}
+	}
+	if p.TimeoutSec < validate.MinProbeTimeoutSec || p.TimeoutSec > validate.MaxProbeTimeoutSec {
+		return p, probeBadRequest("timeout_sec must be %d-%d", validate.MinProbeTimeoutSec, validate.MaxProbeTimeoutSec)
+	}
+	if !validExpectStatus(p.ExpectStatus) {
+		return p, probeBadRequest("expect_status must be 0 or %d-%d", minExpectStatus, maxExpectStatus)
 	}
 	// Fields that do not belong to the kind are refused, as in phase 1.
 	if p.Expect != "" && kind != "http" && kind != "dns" {
@@ -404,8 +427,8 @@ func buildProbe(in *probeInput, deviceID int64, kind string, old *store.Probe) (
 		return p, probeBadRequest("grace_sec must be 0-%d", maxPushGraceSec)
 	}
 	for i := range prm.Steps {
-		if prm.Steps[i].ExpectStatus < 0 {
-			return p, probeBadRequest("step %d: expect_status must not be negative", i+1)
+		if !validExpectStatus(prm.Steps[i].ExpectStatus) {
+			return p, probeBadRequest("step %d: expect_status must be 0 or %d-%d", i+1, minExpectStatus, maxExpectStatus)
 		}
 	}
 
@@ -445,17 +468,11 @@ func buildProbe(in *probeInput, deviceID int64, kind string, old *store.Probe) (
 		if len(p.Target) > 253 || !domainName.MatchString(p.Target) {
 			return p, probeBadRequest("target must be a domain name such as example.com")
 		}
-		if p.TimeoutSec < validate.MinProbeTimeoutSec || p.TimeoutSec > validate.MaxProbeTimeoutSec {
-			return p, probeBadRequest("timeout_sec must be %d-%d", validate.MinProbeTimeoutSec, validate.MaxProbeTimeoutSec)
-		}
 		p.IntervalSec = domainProbeIntervalSec
 		return p, nil
 	case "push":
 		if !hub {
 			return p, probeBadRequest("push probes are judged by the hub: create them with POST /api/v1/probes")
-		}
-		if p.IntervalSec < validate.MinProbeIntervalSec || p.IntervalSec > maxPushIntervalSec {
-			return p, probeBadRequest("interval_sec of a push probe must be %d-%d", validate.MinProbeIntervalSec, maxPushIntervalSec)
 		}
 		p.Target, p.TimeoutSec = "", 10
 		return p, nil
