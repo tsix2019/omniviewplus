@@ -38,7 +38,9 @@ type snapshotSink struct {
 	rate *rateWindow
 	on   func(deviceID int64, kind string, updatedAtMS int64) // may be nil
 	// timeout bounds the wait for the store, as for inventory documents
-	// (see session.saveInventory); 0 means inventoryWriteTimeout.
+	// (see session.saveInventory); 0 means inventoryWriteTimeout. initP2
+	// copies it and log from the Hub once, in New: a test that changes
+	// Hub.invTimeout or Hub.log afterwards must set these fields as well.
 	timeout time.Duration
 	log     *slog.Logger // nil means slog.Default()
 }

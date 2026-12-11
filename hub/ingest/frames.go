@@ -68,9 +68,12 @@ func (s *session) handle(now time.Time, m *ovpv1.AgentMessage) (code int, reason
 }
 
 // saveInventory stores an inventory document, waiting at most invTimeout.
-// On timeout the frame is dropped; the agent sends its inventory again later.
-// While an earlier write of this session is still pending the frame is
-// dropped at once (see writeGate).
+// On timeout the frame is dropped. While an earlier write of this session is
+// still pending the frame is dropped at once (see writeGate). The agent
+// sends netinfo again on its own schedule, but hardware only after its next
+// Welcome or a RefreshHardware, so a dropped hardware document stays stale
+// until the agent reconnects or an operator asks for it again
+// (POST /api/v1/devices/{id}/inventory/refresh).
 func (s *session) saveInventory(kind string, doc []byte) {
 	_, err := waitBounded(s.ctx, &s.writes, s.hub.invTimeout, func(ctx context.Context) (struct{}, error) {
 		return struct{}{}, s.hub.o.Store.SaveInventory(ctx, s.deviceID, kind, doc)
@@ -100,18 +103,19 @@ var errWritePending = errors.New("ingest: an earlier store write is still pendin
 // for each in turn while the store is stuck (a VACUUM INTO) would keep the
 // read loop from the pongs past ovpv1.PingTimeout. With the gate only the
 // first frame waits; the others are dropped at once until the abandoned
-// write returns. Agents resend both kinds of document later.
+// write returns. Snapshots and netinfo come again on the agent's schedule;
+// hardware does not (see saveInventory).
 type writeGate struct{ busy atomic.Bool }
 
 // waitBounded runs fn in its own goroutine and waits at most d for it,
 // returning ctx.Err() of the bounded context on timeout. fn hands its
-// result back only through its return values: on a timeout it keeps running
-// after waitBounded returned, so it must not write variables of the caller. Once the store has
-// queued a write it waits for the writer goroutine regardless of ctx, and
-// the writer may be busy for minutes with a VACUUM INTO, while the read loop
-// that calls this must keep reading (pongs included). An abandoned write
-// finds ctx done when the writer reaches it and is not applied unless it
-// was already committing.
+// result back only through its return values: on a timeout it keeps
+// running after waitBounded returned, so it must not write variables of the
+// caller. Once the store has queued a write it waits for the writer
+// goroutine regardless of ctx, and the writer may be busy for minutes with a
+// VACUUM INTO, while the read loop that calls this must keep reading (pongs
+// included). An abandoned write finds ctx done when the writer reaches it
+// and is not applied unless it was already committing.
 //
 // gate, when not nil, is held from the start of fn until fn returns, even
 // after waitBounded gave up on it; while it is held, waitBounded returns

@@ -515,9 +515,10 @@ func (h *Hub) OnUpgradeResult(fn func(deviceID int64, r *ovpv1.UpgradeResult)) {
 
 // Close shuts the hub down: every connection, registered or still in its
 // handshake, is closed with 1001 (going away), every log stream ends and
-// new connections and log streams are refused. Close returns after the handlers it admitted have finished, so
-// their final OnStatus calls have been made. It may be called more than
-// once, but not from an Options callback.
+// new connections and log streams are refused. Close returns after the
+// handlers it admitted have finished, so their final OnStatus calls have
+// been made. It may be called more than once, but not from an Options
+// callback.
 func (h *Hub) Close() {
 	h.mu.Lock()
 	h.closed = true
