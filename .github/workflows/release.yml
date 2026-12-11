@@ -12,19 +12,20 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
+  # Building the web panel runs code from hundreds of npm packages (pnpm
+  # install, vite and its plugins). It happens here, in a job with no secrets
+  # and a read-only token, and only the built files reach the release job, as
+  # an artifact. Nothing in the release job, which holds the signing key, runs
+  # npm, pnpm or vite, so build-time code cannot reach the key (for example by
+  # writing to $GITHUB_ENV or $GITHUB_PATH before the signing step).
+  web:
     runs-on: ubuntu-latest
     permissions:
-      contents: write
-      packages: write
+      contents: read
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0
-
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
+          persist-credentials: false
 
       - uses: pnpm/action-setup@v6
         with:
@@ -34,6 +35,32 @@ jobs:
         with:
           node-version: 22
 
+      - name: Build the web panel
+        run: sh scripts/embed-web.sh
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: web-dist
+          path: hub/webui/dist
+          if-no-files-found: error
+          retention-days: 1
+
+  release:
+    needs: web
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
       # Fails early (and always, until the maintainer replaces the placeholder
       # public key) when the secret does not match the embedded public key.
       - name: Check that the signing key matches the embedded public key
@@ -41,8 +68,14 @@ jobs:
           OVP_RELEASE_SIGNING_KEY: ${{ secrets.OVP_RELEASE_SIGNING_KEY }}
         run: go run ./internal/ghrelease/cmd/relsign check
 
-      - name: Build and embed the web panel
-        run: sh scripts/embed-web.sh
+      # The web panel built by the web job; this job only embeds the files.
+      - uses: actions/download-artifact@v8
+        with:
+          name: web-dist
+          path: hub/webui/dist
+
+      - name: Check the downloaded web panel
+        run: test -f hub/webui/dist/index.html
 
       - uses: docker/setup-qemu-action@v4
 
