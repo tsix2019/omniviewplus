@@ -110,6 +110,25 @@ describe('role-based route guards', () => {
   })
 })
 
+describe('view stubs of this file', () => {
+  // The vi.mock list at the top must name every view router.ts loads lazily;
+  // a view left out would be imported for real and could time out again.
+  it('cover every lazily imported view of the router', async () => {
+    const router = createAppRouter(createMemoryHistory())
+    const real: string[] = []
+    let lazy = 0
+    for (const r of router.getRoutes()) {
+      const load = r.components?.default
+      if (typeof load !== 'function') continue
+      lazy++
+      const mod = (await (load as () => Promise<{ default: object }>)()).default
+      if (Object.keys(mod).join() !== 'render') real.push(String(r.name ?? r.path))
+    }
+    expect(lazy).toBeGreaterThan(10)
+    expect(real).toEqual([])
+  })
+})
+
 describe('route names used in the source', () => {
   const sources = import.meta.glob(['./**/*.vue', './**/*.ts', '!./**/*.test.ts', '!./test/**'], { eager: true, query: '?raw', import: 'default' }) as Record<string, string>
 
