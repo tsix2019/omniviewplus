@@ -1048,6 +1048,120 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
 
+  /api/v1/system/update-check:
+    post:
+      operationId: checkForUpdate
+      tags: [system]
+      summary: Check GitHub for a newer release now
+      description: >
+        Admin only. Sends one plain HTTPS request to the GitHub Releases API
+        (no device or user information), stores the result and returns it.
+        The same object is exposed as `update` in `GET /api/v1/system/about`.
+        There is no request body.
+      x-min-role: admin
+      responses:
+        "200":
+          description: Result of the check
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpdateStatus"
+        "401":
+          description: Not signed in
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: Requires the admin role
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "`update_disabled`: update checks are turned off (`OVP_UPDATE_CHECK=false`)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "502":
+          description: "`update_check_failed`: GitHub could not be reached"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/v1/devices/{id}/upgrade:
+    post:
+      operationId: upgradeDeviceAgent
+      tags: [devices]
+      summary: Tell a device's agent to upgrade itself
+      description: >
+        Operator or admin. Works only for online agents installed as a plain
+        binary. The agent downloads the new version from this hub, verifies
+        it, restarts, and rolls back by itself if it cannot reconnect within
+        60 seconds. The call returns as soon as the instruction is sent; the
+        device's `agent_version` changes once the upgraded agent reconnects.
+      x-min-role: operator
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DeviceUpgradeRequest"
+      responses:
+        "202":
+          description: Upgrade instruction sent to the agent
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeviceUpgradeResponse"
+        "400":
+          description: "`invalid_version`: not a version, or older than this hub"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: Not signed in
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: Requires the operator role
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "`not_found`: no such device. `agent_unavailable`: the hub has no agent binary for that version and platform"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "`device_offline`, `managed_install` (Docker or package install) or `already_up_to_date`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "502":
+          description: "`download_failed`: fetching or verifying the agent from GitHub failed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default: { $ref: "#/components/responses/Error" }
+
 components:
   securitySchemes:
     cookieAuth:
@@ -1918,3 +2032,52 @@ components:
           type: array
           items: { $ref: '#/components/schemas/Silence' }
         next_cursor: { type: string, nullable: true, description: Always null; the list is not paginated. }
+    UpdateStatus:
+      type: object
+      additionalProperties: false
+      required: [enabled, checked_at, latest, available, notes_url]
+      properties:
+        enabled:
+          type: boolean
+          description: False when update checks are turned off in the hub configuration.
+        checked_at:
+          type: integer
+          format: int64
+          description: Unix milliseconds of the last successful check; 0 if never checked.
+        latest:
+          type: string
+          description: Latest released version without a "v" prefix; empty if unknown.
+          example: "0.2.0"
+        available:
+          type: boolean
+          description: True when `latest` is newer than the running hub.
+        notes_url:
+          type: string
+          description: Release notes page of `latest`; empty if unknown.
+          example: "https://github.com/tsix2019/omniviewplus/releases/tag/v0.2.0"
+    DeviceUpgradeRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        version:
+          type: string
+          description: >
+            Target agent version, with or without a "v" prefix. Omit or leave
+            empty for the newest version this hub can provide.
+          example: "0.2.0"
+    DeviceUpgradeResponse:
+      type: object
+      additionalProperties: false
+      required: [device_id, from_version, version]
+      properties:
+        device_id:
+          type: integer
+          format: int64
+        from_version:
+          type: string
+          description: Agent version before the upgrade.
+          example: "0.1.0"
+        version:
+          type: string
+          description: Version the agent was told to install.
+          example: "0.2.0"
