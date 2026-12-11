@@ -931,7 +931,7 @@ export interface paths {
         };
         /**
          * Record a heartbeat for a push probe (public)
-         * @description The token in the path is the only credential. An unknown token and a disabled probe get the same 404.
+         * @description The token in the path is the only credential. An unknown token and a disabled probe get the same 404. HEAD gets 405 method_not_allowed and records no heartbeat.
          */
         get: operations["pushHeartbeatGet"];
         put?: never;
