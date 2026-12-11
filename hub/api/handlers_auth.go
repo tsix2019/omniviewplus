@@ -2,6 +2,7 @@ package api
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -22,6 +23,21 @@ func (s *Server) registerAuthRoutes() {
 }
 
 var usernameRe = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
+
+// checkUsername validates the name of a new user: the character set, and
+// none of the names the audit log uses for actors that are not users
+// ("agent" for enrolments, "system" for the hub itself), in any case,
+// so no user can pass for them. Existing users keep their names.
+func checkUsername(name string) error {
+	if !usernameRe.MatchString(name) {
+		return badRequest("username must be 1 to 64 characters of A-Z a-z 0-9 _ . -")
+	}
+	switch strings.ToLower(name) {
+	case "agent", "system":
+		return badRequest(fmt.Sprintf("username %q is reserved", strings.ToLower(name)))
+	}
+	return nil
+}
 
 // validLocale reports whether l is a locale the panel ships ("" follows the browser).
 func validLocale(l string) bool { return l == "" || l == "en" || l == "zh-CN" }
@@ -90,8 +106,8 @@ func (s *Server) handlePostSetup(w http.ResponseWriter, r *http.Request) error {
 	if err := DecodeJSON(r, &req); err != nil {
 		return err
 	}
-	if !usernameRe.MatchString(req.Username) {
-		return badRequest("username must be 1 to 64 characters of A-Z a-z 0-9 _ . -")
+	if err := checkUsername(req.Username); err != nil {
+		return err
 	}
 	if !validLocale(req.Locale) {
 		return badRequest(`locale must be "", "en" or "zh-CN"`)

@@ -43,8 +43,8 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) error 
 	if err := DecodeJSON(r, &req); err != nil {
 		return err
 	}
-	if !usernameRe.MatchString(req.Username) {
-		return badRequest("username must be 1 to 64 characters of A-Z a-z 0-9 _ . -")
+	if err := checkUsername(req.Username); err != nil {
+		return err
 	}
 	if !auth.Role(req.Role).Valid() {
 		return badRequest(`role must be "viewer", "operator" or "admin"`)
