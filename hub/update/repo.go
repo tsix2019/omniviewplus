@@ -11,7 +11,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"sort"
@@ -32,16 +31,6 @@ type AgentFile struct {
 	Size    int64
 }
 
-var agentFileRe = regexp.MustCompile(`^ovp-agent_([0-9A-Za-z.+-]+)_(linux|windows|darwin)_(amd64|arm64|armv7|386|riscv64|mipsle|mips)(\.exe)?$`)
-
-// agentTargets are the os/arch pairs the release builds the agent for.
-var agentTargets = map[string]bool{
-	"linux/amd64": true, "linux/arm64": true, "linux/armv7": true, "linux/386": true,
-	"linux/riscv64": true, "linux/mipsle": true, "linux/mips": true,
-	"windows/amd64": true, "windows/arm64": true,
-	"darwin/amd64": true, "darwin/arm64": true,
-}
-
 // Temporary names inside the repository. Both start with "." so they can never
 // pass ParseAgentFileName and are never indexed.
 const (
@@ -57,13 +46,10 @@ func AgentFileName(version, goos, arch string) string {
 // ParseAgentFileName is the whitelist for agent file names: anything it
 // rejects is never stored or served. The version must be a semantic version
 // without a "v" prefix and the os/arch pair must be a released agent target.
+// The rule lives in ghrelease so that the update command applies the same one
+// to the agents/ directory of a hub release.
 func ParseAgentFileName(name string) (version, goos, arch string, ok bool) {
-	m := agentFileRe.FindStringSubmatch(name)
-	if m == nil || !semver.Valid(m[1]) || strings.HasPrefix(m[1], "v") ||
-		!agentTargets[m[2]+"/"+m[3]] || (m[2] == "windows") != (m[4] == ".exe") {
-		return "", "", "", false
-	}
-	return m[1], m[2], m[3], true
+	return ghrelease.ParseAgentFileName(name)
 }
 
 // Repo stores agent binaries under <root>/<version>/<name>. Its methods are

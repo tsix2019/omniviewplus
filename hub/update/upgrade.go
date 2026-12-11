@@ -113,7 +113,7 @@ func (s *Service) Upgrade(ctx context.Context, deviceID int64, version string) (
 // agent target; ok is false for anything else.
 func agentPlatform(goos, goarch string) (string, string, bool) {
 	arch := ghrelease.ArchName(goarch)
-	if !agentTargets[goos+"/"+arch] { // keys hold exactly one "/", so no other split can match
+	if !ghrelease.IsAgentTarget(goos, arch) {
 		return "", "", false
 	}
 	return goos, arch, true

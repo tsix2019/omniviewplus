@@ -11,7 +11,10 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
+
+	"github.com/tsix2019/omniviewplus/internal/semver"
 )
 
 // ArchName maps a GOARCH value to the <arch> used in release file names.
@@ -39,6 +42,37 @@ func ArchiveName(binary, version, goos, arch string) string {
 		ext = ".zip"
 	}
 	return binary + "_" + version + "_" + goos + "_" + arch + ext
+}
+
+var agentFileRe = regexp.MustCompile(`^ovp-agent_([0-9A-Za-z.+-]+)_(linux|windows|darwin)_(amd64|arm64|armv7|386|riscv64|mipsle|mips)(\.exe)?$`)
+
+// agentTargets are the os/arch pairs the release builds the agent for.
+var agentTargets = map[string]bool{
+	"linux/amd64": true, "linux/arm64": true, "linux/armv7": true, "linux/386": true,
+	"linux/riscv64": true, "linux/mipsle": true, "linux/mips": true,
+	"windows/amd64": true, "windows/arm64": true,
+	"darwin/amd64": true, "darwin/arm64": true,
+}
+
+// IsAgentTarget reports whether the release builds the agent for goos and
+// the release arch name arch (see ArchName).
+func IsAgentTarget(goos, arch string) bool {
+	return agentTargets[goos+"/"+arch] // keys hold exactly one "/", so no other split can match
+}
+
+// ParseAgentFileName is the whitelist for uncompressed agent file names,
+// ovp-agent_<version>_<os>_<arch>[.exe], as stored by the hub and bundled in
+// the agents/ directory of a hub release. The version must be a semantic
+// version without a "v" prefix, the os/arch pair a released agent target, and
+// the ".exe" suffix present exactly for Windows. Accepted names also pass the
+// SHA256SUMS name rule.
+func ParseAgentFileName(name string) (version, goos, arch string, ok bool) {
+	m := agentFileRe.FindStringSubmatch(name)
+	if m == nil || !validName(name) || !semver.Valid(m[1]) || strings.HasPrefix(m[1], "v") ||
+		!IsAgentTarget(m[2], m[3]) || (m[2] == "windows") != (m[4] == ".exe") {
+		return "", "", "", false
+	}
+	return m[1], m[2], m[3], true
 }
 
 // Bounds for Extract, counted while streaming rather than taken from entry

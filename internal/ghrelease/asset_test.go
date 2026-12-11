@@ -451,3 +451,24 @@ func TestExtractFileModes(t *testing.T) {
 		}
 	}
 }
+
+// The full whitelist is exercised through hub/update.ParseAgentFileName; this
+// pins the shared rule here as well.
+func TestParseAgentFileName(t *testing.T) {
+	v, goos, arch, ok := ghrelease.ParseAgentFileName("ovp-agent_1.0.0-rc.1+b.2_windows_arm64.exe")
+	if !ok || v != "1.0.0-rc.1+b.2" || goos != "windows" || arch != "arm64" {
+		t.Errorf("parse = %q %q %q %v", v, goos, arch, ok)
+	}
+	for _, bad := range []string{
+		"", "ovp-agent", "agents/ovp-agent_0.2.0_linux_amd64", "ovp-agent_0.2.0_linux_amd64.exe",
+		"ovp-agent_0.2.0_windows_amd64", "ovp-agent_v0.2.0_linux_amd64", "ovp-agent_0.2..0_linux_amd64",
+		"ovp-agent_0.2.0_windows_386.exe", "ovp-agent_0.2.0_linux_amd64 ", "ovp-hub_0.2.0_linux_amd64",
+	} {
+		if _, _, _, ok := ghrelease.ParseAgentFileName(bad); ok {
+			t.Errorf("ParseAgentFileName(%q) accepted a bad name", bad)
+		}
+	}
+	if !ghrelease.IsAgentTarget("linux", "armv7") || ghrelease.IsAgentTarget("linux", "arm") || ghrelease.IsAgentTarget("windows", "mips") {
+		t.Error("IsAgentTarget disagrees with the released targets")
+	}
+}
