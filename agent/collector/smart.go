@@ -18,6 +18,8 @@ import (
 const (
 	smartInterval = 30 * time.Minute
 	smartMaxDisks = 64
+	// smartProbeDevices is how many devices the probe tries (all must be denied).
+	smartProbeDevices = 3
 	// smartProbeBudget bounds the synchronous probe that decides, before the
 	// Hello is built, whether smartctl can read disks at all.
 	smartProbeBudget = 8 * time.Second
@@ -241,7 +243,8 @@ func smartDenied(b []byte) bool {
 	var in struct {
 		Smartctl struct {
 			Messages []struct {
-				String string `json:"string"`
+				String   string `json:"string"`
+				Severity string `json:"severity"`
 			} `json:"messages"`
 		} `json:"smartctl"`
 	}
@@ -249,8 +252,13 @@ func smartDenied(b []byte) bool {
 		return false
 	}
 	for _, m := range in.Smartctl.Messages {
+		if m.Severity != "error" {
+			continue // warnings and informational messages never mean "denied"
+		}
 		l := strings.ToLower(m.String)
-		if strings.Contains(l, "permission denied") || strings.Contains(l, "operation not permitted") {
+		// The shape is "Smartctl open device: /dev/sda failed: Permission denied".
+		if strings.Contains(l, "open device") && strings.Contains(l, "failed") &&
+			(strings.Contains(l, "permission denied") || strings.Contains(l, "operation not permitted")) {
 			return true
 		}
 	}
@@ -305,17 +313,26 @@ func (c *smartCollector) probeDenied(o DeepOptions) bool {
 	if json.Unmarshal(res.Stdout, &scan) != nil {
 		return false
 	}
+	// One odd device (USB bridge, NVMe under a partial grant) must not
+	// disable SMART for every disk: only "every probed device denied" counts.
+	probed := 0
 	for _, dev := range scan.Devices {
+		if probed == smartProbeDevices {
+			break
+		}
 		if dev.Name == "" || strings.HasPrefix(dev.Name, "-") {
 			continue
 		}
+		probed++
 		r, err := o.Runner.Run(ctx, o.Smartctl, "-i", "--json", dev.Name)
 		if errors.Is(err, execx.ErrNotFound) {
 			return true
 		}
-		return err == nil && smartDenied(r.Stdout)
+		if err != nil || !smartDenied(r.Stdout) {
+			return false
+		}
 	}
-	return false
+	return probed > 0
 }
 
 func (c *smartCollector) Unsupported() []string {

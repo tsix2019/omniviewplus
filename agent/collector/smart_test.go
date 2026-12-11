@@ -231,7 +231,9 @@ func TestSmartCollectorPermissionDenied(t *testing.T) {
 func TestSmartProbeDeniedBeforeHello(t *testing.T) {
 	r := execxtest.New()
 	r.Set("smartctl --scan --json", fixture(t, "smart-scan.json"), 0)
-	r.Set("smartctl -i --json /dev/sda", fixture(t, "smart-denied-i.json"), 2)
+	for _, d := range []string{"/dev/sda", "/dev/sdc", "/dev/nvme0"} {
+		r.Set("smartctl -i --json "+d, fixture(t, "smart-denied-i.json"), 2)
+	}
 	c := newTestSmart(r, testClock())
 	// No Collect has run yet: the very first Unsupported call must already know.
 	if u := c.Unsupported(); !reflect.DeepEqual(u, smartMetrics) {
@@ -285,5 +287,29 @@ func TestSmartSnapshotCapAndTempRange(t *testing.T) {
 	_, ss, _ := parseSmart("/dev/sdb", []byte(`{"smart_status":{"passed":true},"temperature":{"current":900}}`))
 	if hasSample(ss, metrics.SmartTemp, "sdb") {
 		t.Error("absurd temperature must be dropped")
+	}
+}
+
+func TestSmartProbeOneDeniedOneReadableStaysSupported(t *testing.T) {
+	r := smartFake(t)
+	r.Set("smartctl -i --json /dev/sda", fixture(t, "smart-denied-i.json"), 2)
+	r.Set("smartctl -i --json /dev/sdc", fixture(t, "smart-sata.json"), 0)
+	c := newTestSmart(r, testClock())
+	if u := c.Unsupported(); len(u) != 0 {
+		t.Fatalf("Unsupported = %v; one denied device must not disable SMART", u)
+	}
+	if out, _ := c.Collect(context.Background(), 0, nil); len(out) == 0 {
+		t.Fatal("collector produced nothing")
+	}
+}
+
+func TestSmartDeniedOnlyCountsErrorOpenFailures(t *testing.T) {
+	warn := `{"smartctl":{"messages":[{"string":"Smartctl open device: /dev/sda failed: Permission denied","severity":"warning"}]}}`
+	other := `{"smartctl":{"messages":[{"string":"Permission denied reading log","severity":"error"}]}}`
+	if smartDenied([]byte(warn)) || smartDenied([]byte(other)) {
+		t.Error("only error-severity open-device failures may count as denied")
+	}
+	if !smartDenied([]byte(fixture(t, "smart-denied-i.json"))) {
+		t.Error("real denial not recognised")
 	}
 }
