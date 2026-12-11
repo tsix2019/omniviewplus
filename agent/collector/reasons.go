@@ -17,6 +17,13 @@ type Explainer interface {
 	UnsupportedReason() string
 }
 
+// Denier is implemented by collectors whose data needs rights the agent may
+// not have. AccessDenied reports whether a permission error is why the
+// collector is unsupported, so that diagnose can say what would grant them.
+type Denier interface {
+	AccessDenied() bool
+}
+
 var (
 	_ Explainer = unsupportedOnly{}
 	_ Explainer = (*sensorsCollector)(nil)
@@ -25,6 +32,9 @@ var (
 	_ Explainer = (*poolsCollector)(nil)
 	_ Explainer = (*containersCollector)(nil)
 	_ Explainer = (*servicesCollector)(nil)
+
+	_ Denier = (*smartCollector)(nil)
+	_ Denier = (*containersCollector)(nil)
 )
 
 func (u unsupportedOnly) UnsupportedReason() string {
@@ -73,8 +83,10 @@ func (c *smartCollector) UnsupportedReason() string {
 	if !c.present {
 		return fmt.Sprintf("%s not found; install smartmontools or set OVP_SMARTCTL", c.opts().Smartctl)
 	}
-	return "smartctl may not open the disks; re-run the installer with --enable-smart (makes the agent root-equivalent)"
+	return "smartctl may not open the disks (permission denied)"
 }
+
+func (c *smartCollector) AccessDenied() bool { return !c.available() && c.present }
 
 func (c *poolsCollector) UnsupportedReason() string {
 	zfs, btrfs, md := c.sources()
@@ -95,12 +107,14 @@ func (c *containersCollector) UnsupportedReason() string {
 	case c.cli == nil:
 		return fmt.Sprintf("docker_host %q is not a unix://, tcp:// or http:// address", c.opts().DockerHost)
 	case c.denied.Load():
-		return fmt.Sprintf("permission denied on %s; re-run the installer with --enable-docker (makes the agent root-equivalent)", c.cli.SocketPath())
+		return fmt.Sprintf("permission denied on %s", c.cli.SocketPath())
 	case c.cli.SocketPath() != "":
 		return fmt.Sprintf("no container runtime socket at %s (set OVP_DOCKER_HOST for Podman)", c.cli.SocketPath())
 	}
 	return "the container runtime cannot be reached"
 }
+
+func (c *containersCollector) AccessDenied() bool { return !c.ok() && c.cli != nil && c.denied.Load() }
 
 func (c *servicesCollector) UnsupportedReason() string {
 	units, pm := c.sources()

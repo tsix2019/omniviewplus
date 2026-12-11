@@ -42,7 +42,14 @@ func TestUnsupportedReasons(t *testing.T) {
 	for _, d := range []string{"/dev/sda", "/dev/sdc", "/dev/nvme0"} {
 		denied.Set("smartctl -i --json "+d, fixture(t, "smart-denied-i.json"), 2)
 	}
-	wantReason(t, "smart denied", newTestSmart(denied, testClock()), "--enable-smart")
+	sd := newTestSmart(denied, testClock())
+	wantReason(t, "smart denied", sd, "permission denied")
+	if !sd.AccessDenied() {
+		t.Error("smart: AccessDenied = false for denied disks")
+	}
+	if m := newTestSmart(execxtest.New(), testClock()); m.AccessDenied() {
+		t.Error("smart: a missing smartctl is not a permission problem")
+	}
 	ok := smartFake(t)
 	ok.Set("smartctl -i --json /dev/sda", fixture(t, "smart-sata.json"), 0)
 	wantReason(t, "smart readable", newTestSmart(ok, testClock()))
@@ -69,8 +76,11 @@ func TestUnsupportedReasons(t *testing.T) {
 	wantReason(t, "services bare", newTestServices(execxtest.New(), testClock(), false), "systemd", "package manager")
 
 	// Containers: no socket.
-	wantReason(t, "containers missing", newTestContainers("unix:///nonexistent/ovp-test/docker.sock", testClock()),
-		"/nonexistent/ovp-test/docker.sock")
+	cm := newTestContainers("unix:///nonexistent/ovp-test/docker.sock", testClock())
+	wantReason(t, "containers missing", cm, "/nonexistent/ovp-test/docker.sock")
+	if cm.AccessDenied() {
+		t.Error("containers: a missing socket is not a permission problem")
+	}
 	wantReason(t, "containers bad host", newTestContainers("ftp://x", testClock()), "docker_host")
 
 	// Sensors: an empty sysfs.
