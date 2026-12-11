@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -34,6 +36,26 @@ func TestMain(m *testing.M) {
 		time.Sleep(time.Hour) // helper process only; the test kills it
 	case "ovpenv":
 		fmt.Print(os.Getenv("OVP_TOKEN") + "|" + os.Getenv("OVP_ENROLL_TOKEN") + "|" + os.Getenv("KEEP_ME"))
+		os.Exit(0)
+	case "spawner":
+		// Starts a grandchild that keeps heartbeating, shares our stdout and
+		// outlives us unless the whole tree is killed.
+		child := exec.Command(os.Args[0])
+		child.Env = append(os.Environ(), "EXECX_HELPER=heartbeat")
+		child.Stdout = os.Stdout
+		if err := child.Start(); err != nil {
+			os.Exit(4)
+		}
+		fmt.Println("tick")
+		os.Stdout.Sync()
+		time.Sleep(time.Hour)
+	case "heartbeat":
+		// Rewrites the heartbeat file until killed (or 60 s, so a failing
+		// test cannot leave an orphan behind).
+		for i := 0; i < 3000; i++ {
+			os.WriteFile(os.Getenv("EXECX_BEAT"), []byte(fmt.Sprint(i)), 0o600)
+			time.Sleep(20 * time.Millisecond)
+		}
 		os.Exit(0)
 	case "locale":
 		fmt.Print(os.Getenv("LC_ALL"))
@@ -103,7 +125,7 @@ func TestRunTimesOut(t *testing.T) {
 
 func TestSampleReturnsPartialOutput(t *testing.T) {
 	t.Setenv("EXECX_HELPER", "hang")
-	res, err := OS{}.Sample(context.Background(), 500*time.Millisecond, self())
+	res, err := OS{}.Sample(context.Background(), 3*time.Second, self()) // generous: "tick" must be captured first
 	if err != nil {
 		t.Fatalf("Sample must not fail when it kills the command: %v", err)
 	}
@@ -136,5 +158,53 @@ func TestRunScrubsOVPEnvironment(t *testing.T) {
 	}
 	if got := string(res.Stdout); got != "||yes" {
 		t.Fatalf("child saw %q, want OVP_* removed and other variables kept", got)
+	}
+}
+
+func beat(path string) string {
+	b, _ := os.ReadFile(path)
+	return string(b)
+}
+
+// A timed-out command must not leave grandchildren running.
+func TestTimeoutKillsGrandchildren(t *testing.T) {
+	beatFile := filepath.Join(t.TempDir(), "beat")
+	t.Setenv("EXECX_HELPER", "spawner")
+	t.Setenv("EXECX_BEAT", beatFile)
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := OS{Timeout: 3 * time.Second}.Run(context.Background(), self())
+		done <- err
+	}()
+	// The grandchild must be alive before the timeout fires.
+	deadline := time.Now().Add(2500 * time.Millisecond)
+	for beat(beatFile) == "" {
+		if time.Now().After(deadline) {
+			t.Fatal("grandchild never started")
+		}
+		<-time.After(10 * time.Millisecond)
+	}
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("err = %v, want deadline exceeded", err)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("Run did not return")
+	}
+
+	// After Run returned the heartbeat must stop: the value stays the same
+	// for 500 ms of wall time.
+	stop := time.Now().Add(20 * time.Second)
+	last, since := beat(beatFile), time.Now()
+	for time.Since(since) < 500*time.Millisecond {
+		if time.Now().After(stop) {
+			t.Fatal("grandchild is still running after the timeout")
+		}
+		if cur := beat(beatFile); cur != last {
+			last, since = cur, time.Now()
+		}
+		<-time.After(10 * time.Millisecond)
 	}
 }

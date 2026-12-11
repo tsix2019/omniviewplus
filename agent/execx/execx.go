@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"strings"
@@ -65,13 +66,26 @@ func (o OS) Run(ctx context.Context, name string, args ...string) (Result, error
 }
 
 func (o OS) Sample(ctx context.Context, d time.Duration, name string, args ...string) (Result, error) {
+	limit := o.Timeout
+	if limit <= 0 {
+		limit = DefaultTimeout
+	}
+	if d > limit {
+		d = limit
+	}
 	return o.run(ctx, d, true, name, args)
 }
 
 func (o OS) run(parent context.Context, limit time.Duration, killOK bool, name string, args []string) (Result, error) {
 	path, err := exec.LookPath(name)
 	if err != nil {
-		return Result{}, ErrNotFound
+		// Only a genuinely missing command is cached by collectors as
+		// "unsupported"; ErrDot, permission errors and the like are returned
+		// as they are.
+		if errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist) {
+			return Result{}, ErrNotFound
+		}
+		return Result{}, fmt.Errorf("execx: %s: %w", name, err)
 	}
 	max := o.MaxOutput
 	if max <= 0 {
@@ -85,7 +99,13 @@ func (o OS) run(parent context.Context, limit time.Duration, killOK bool, name s
 	cmd.Env = childEnv(os.Environ())
 	cmd.Stdout = out
 	cmd.WaitDelay = 2 * time.Second
-	runErr := cmd.Run()
+	afterStart, cleanup := setupTree(cmd)
+	defer cleanup()
+	runErr := cmd.Start()
+	if runErr == nil {
+		afterStart()
+		runErr = cmd.Wait()
+	}
 
 	res := Result{Stdout: out.buf.Bytes(), Truncated: out.truncated}
 	if runErr == nil {
