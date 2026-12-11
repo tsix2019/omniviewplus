@@ -1,0 +1,35 @@
+// Post-build checks run by `pnpm run build`:
+//  - the files of the PWA exist;
+//  - index.html has no inline script and loads nothing from other hosts (CSP);
+//  - the service worker precaches only the static shell and has no runtime caching.
+import { existsSync, readFileSync } from 'node:fs'
+
+const dist = new URL('../dist/', import.meta.url)
+const problems = []
+const read = (p) => readFileSync(new URL(p, dist), 'utf8')
+
+for (const f of ['index.html', 'registerSW.js', 'sw.js', 'manifest.webmanifest', 'favicon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png']) {
+  if (!existsSync(new URL(f, dist))) problems.push(`missing dist/${f}`)
+}
+
+if (problems.length === 0) {
+  const html = read('index.html')
+  for (const m of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)) {
+    if (!/\bsrc=/.test(m[1]) || m[2].trim() !== '') problems.push('index.html contains an inline <script>, which the CSP blocks')
+  }
+  for (const m of html.matchAll(/\b(?:src|href)="(https?:)?\/\/[^"]*"/g)) problems.push(`index.html loads an external resource: ${m[0]}`)
+
+  const sw = read('sw.js')
+  const urls = [...sw.matchAll(/url:"([^"]+)"/g)].map((m) => m[1])
+  if (urls.length === 0) problems.push('sw.js has no precache manifest')
+  for (const u of urls) if (/^\/?(api|ws|dl)\//.test(u)) problems.push(`sw.js precaches a hub path: ${u}`)
+  for (const s of ['NetworkFirst', 'CacheFirst', 'StaleWhileRevalidate', 'NetworkOnly']) {
+    if (sw.includes(s)) problems.push(`sw.js uses the runtime caching strategy ${s}`)
+  }
+  if (problems.length === 0) console.log(`check-dist: OK (${urls.length} precached files)`)
+}
+
+if (problems.length > 0) {
+  for (const p of problems) console.error(`check-dist: ${p}`)
+  process.exit(1)
+}
