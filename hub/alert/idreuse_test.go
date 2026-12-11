@@ -184,3 +184,33 @@ func TestUnchangedProbeAlertIsNotDisturbed(t *testing.T) {
 		t.Fatalf("sent %v, want [repeat]", got)
 	}
 }
+
+// A wall clock that steps backward after a device was created leaves now
+// before the device's created_at. The guard must not treat that as a new
+// device: one breach is one "fired", and a duration rule still fires.
+func TestClockStepBackDoesNotRefire(t *testing.T) {
+	e := newEngEnv(t)
+	e.rule(store.AlertRule{Name: "CPU", Kind: "metric", Metric: "cpu", Label: "", Threshold: 90, ChannelIDs: []int64{4}})
+	e.rule(store.AlertRule{Name: "Load", Kind: "metric", Metric: "load", Label: "", Threshold: 5, DurationSec: 30, ChannelIDs: []int64{4}})
+	dev := e.device("web-1", "")
+	// The clock stepped back an hour after the device was created.
+	e.exec(`UPDATE devices SET created_at=? WHERE id=?`, e.clk.Now().Add(time.Hour).UnixMilli(), dev)
+
+	var sent []string
+	for i := 0; i < 5; i++ {
+		e.sample(dev, "cpu", "", 95)
+		e.sample(dev, "load", "", 9)
+		e.tick()
+		sent = append(sent, eventsOf(e.out.take())...)
+		e.clk.Advance(10 * time.Second)
+	}
+	if !reflect.DeepEqual(sent, []string{"fired", "fired"}) {
+		t.Fatalf("sent %v, want one [fired] each for cpu and load", sent)
+	}
+	if all := e.all(); len(all) != 2 {
+		t.Fatalf("alerts %+v, want one row per rule", all)
+	}
+	if f := e.firing(); len(f) != 2 {
+		t.Fatalf("firing %+v, want cpu and load", f)
+	}
+}

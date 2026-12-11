@@ -135,6 +135,7 @@ func stricter(cur, r *store.AlertRule) *store.AlertRule {
 // evalMetric evaluates one metric rule on one device, once per label.
 func (e *Engine) evalMetric(ctx context.Context, nowMS int64, dev *store.Device, r *store.AlertRule, sil bool, live map[string]bool) {
 	prefix := fmt.Sprintf("rule:%d:dev:%d:", r.ID, dev.ID)
+	own := owner{obj: dev.CreatedAt}
 	var series []store.Latest
 	if r.Label == "*" {
 		series = e.st.LatestLabels(dev.ID, r.Metric)
@@ -143,12 +144,12 @@ func (e *Engine) evalMetric(ctx context.Context, nowMS int64, dev *store.Device,
 		for key := range e.states {
 			if strings.HasPrefix(key, prefix) {
 				live[key] = true
-				e.dropReused(ctx, nowMS, key, dev.CreatedAt)
+				e.dropReused(ctx, nowMS, key, own)
 			}
 		}
 	} else {
 		live[prefix+r.Label] = true
-		e.dropReused(ctx, nowMS, prefix+r.Label, dev.CreatedAt)
+		e.dropReused(ctx, nowMS, prefix+r.Label, own)
 		if l, ok := e.st.LatestValue(dev.ID, r.Metric, r.Label); ok {
 			series = []store.Latest{l}
 		}
@@ -162,7 +163,7 @@ func (e *Engine) evalMetric(ctx context.Context, nowMS int64, dev *store.Device,
 		}
 		v := l.Value
 		e.step(ctx, nowMS, input{
-			key: key, dev: dev, rule: r, kind: "metric", severity: r.Severity,
+			key: key, owner: own, dev: dev, rule: r, kind: "metric", severity: r.Severity,
 			title: metricTitle(r, dev, l.Label), detail: metricDetail(r, l.Label, v), value: &v,
 			breach: breached(r, v), recovered: recoveredValue(r, v), silenced: sil,
 		})
@@ -176,8 +177,9 @@ func (e *Engine) evalMetric(ctx context.Context, nowMS int64, dev *store.Device,
 // never connected are ignored.
 func (e *Engine) evalOffline(ctx context.Context, nowMS int64, dev *store.Device, r *store.AlertRule, sil, inGrace bool, live map[string]bool) {
 	key := fmt.Sprintf("offline:dev:%d", dev.ID)
+	own := owner{obj: dev.CreatedAt}
 	live[key] = true
-	e.dropReused(ctx, nowMS, key, dev.CreatedAt)
+	e.dropReused(ctx, nowMS, key, own)
 	if inGrace || dev.LastSeen == 0 {
 		return
 	}
@@ -185,7 +187,7 @@ func (e *Engine) evalOffline(ctx context.Context, nowMS int64, dev *store.Device
 	gapMS := nowMS - dev.LastSeen
 	offline := float64(gapMS) > threshold*1000
 	e.step(ctx, nowMS, input{
-		key: key, dev: dev, rule: r, kind: "offline", severity: r.Severity,
+		key: key, owner: own, dev: dev, rule: r, kind: "offline", severity: r.Severity,
 		title:  r.Name + ": " + dev.Name,
 		detail: fmt.Sprintf("No report for %ds (threshold %ss)", gapMS/1000, fmtNum(threshold)),
 		breach: offline, recovered: !offline, silenced: sil,
@@ -224,10 +226,9 @@ func (e *Engine) evalProbes(ctx context.Context, now time.Time, dev *store.Devic
 		key := fmt.Sprintf("probe:%d", p.ID)
 		// Marked live before the read: a probe whose results cannot be read
 		// keeps its alert as it is rather than being swept.
+		own := owner{obj: p.CreatedAt} // a probe never changes device
 		live[key] = true
-		// The probe was created after its device; the device's time counts
-		// too in case the probe row is older. Hub probes have a zero device.
-		e.dropReused(ctx, nowMS, key, max(p.CreatedAt, dev.CreatedAt))
+		e.dropReused(ctx, nowMS, key, own)
 		recent, err := e.recentProbeOK(ctx, p.ID, need)
 		if err != nil {
 			slog.Error("alert: reading probe results failed", "probe", p.ID, "err", err)
@@ -248,7 +249,7 @@ func (e *Engine) evalProbes(ctx context.Context, now time.Time, dev *store.Devic
 			value = &v
 		}
 		e.step(ctx, nowMS, input{
-			key: key, dev: dev, rule: r, kind: "probe", severity: p.Severity,
+			key: key, owner: own, dev: dev, rule: r, kind: "probe", severity: p.Severity,
 			title:  r.Name + ": " + p.Name + " @ " + dev.Name,
 			detail: probeDetail(p, need),
 			value:  value,
@@ -280,21 +281,27 @@ func probeDetail(p *store.Probe, need int) string {
 	return d
 }
 
-// dropReused ends the state of key when the owner of the key (a probe or a
-// device, created at createdAt) is newer than the state. SQLite reuses the
-// id of the newest row once it is deleted, so a probe or device recreated
-// before the sweep saw the key go would otherwise inherit the deleted one's
-// state: its failures would only renotify an alert whose row is already
-// resolved or gone, and its first success would announce that alert's
-// recovery. A firing alert is resolved without a notification, a pending
-// state is dropped; the new owner then starts from ok. The caller holds e.mu.
-func (e *Engine) dropReused(ctx context.Context, nowMS int64, key string, createdAt int64) {
+// dropReused ends the state of key when it was started for other objects
+// than own, the key's current owner. SQLite reuses the id of the newest row
+// once it is deleted, so a probe, device or rule recreated before the sweep
+// saw the key go would otherwise inherit the deleted one's state: its
+// failures would only renotify an alert whose row is already resolved or
+// gone, and its first success would announce that alert's recovery. A firing
+// alert is resolved without a notification, a pending state is dropped; the
+// new owner then starts from ok. Created_at is compared for identity, never
+// against the clock, so a wall clock stepping backward changes nothing. A
+// state without a stamp (restored by load or adopt) takes own. The caller
+// holds e.mu.
+func (e *Engine) dropReused(ctx context.Context, nowMS int64, key string, own owner) {
 	s := e.states[key]
 	switch {
 	case s == nil:
-	case s.phase == phaseFiring && createdAt > s.alert.FiredAt:
+	case !s.stamped:
+		s.owner, s.stamped = own, true
+	case s.owner == own:
+	case s.phase == phaseFiring:
 		e.resolve(ctx, nowMS, key, s, nil, false)
-	case s.phase == phasePending && createdAt > s.since:
+	default:
 		delete(e.states, key)
 	}
 }

@@ -26,11 +26,23 @@ type state struct {
 	phase phase
 	since int64        // pending: when the condition first held, Unix ms
 	alert *store.Alert // firing: the unresolved row
+	// owner identifies the objects the key belongs to, so that a new object
+	// that reuses a deleted one's id is told apart. States restored by load
+	// or adopt have none until the next cycle stamps them (stamped false).
+	owner   owner
+	stamped bool
 }
+
+// owner is the identity of the objects behind a dedup key: their created_at,
+// which never changes while they exist. Obj is the device (offline, metric)
+// or the probe (probe keys); rule is the metric rule, whose id the key
+// embeds, and 0 for keys without a rule id.
+type owner struct{ obj, rule int64 }
 
 // input is one observation of one key in one evaluation cycle.
 type input struct {
 	key       string
+	owner     owner // stamped on a state the key starts
 	dev       *store.Device
 	rule      *store.AlertRule // supplies duration, repeat and channels
 	kind      string
@@ -55,7 +67,7 @@ func (e *Engine) step(ctx context.Context, nowMS int64, in input) {
 			e.fire(ctx, nowMS, in)
 			return
 		}
-		e.states[in.key] = &state{phase: phasePending, since: nowMS}
+		e.states[in.key] = &state{phase: phasePending, since: nowMS, owner: in.owner, stamped: true}
 	case s.phase == phasePending:
 		if !in.breach {
 			delete(e.states, in.key)
@@ -95,7 +107,7 @@ func (e *Engine) fire(ctx context.Context, nowMS int64, in input) {
 		return
 	}
 	a.ID = id
-	e.states[in.key] = &state{phase: phaseFiring, alert: a}
+	e.states[in.key] = &state{phase: phaseFiring, alert: a, owner: in.owner, stamped: true}
 	e.bus.Publish(stream.TopicAlerts, "alert.fired", toAlertJSON(a))
 	if !in.silenced {
 		e.n.Send(in.rule.ChannelIDs, e.message(notify.EventFired, a, nowMS))
