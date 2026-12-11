@@ -56,6 +56,10 @@ type Options struct {
 	// OnStatus is called when a device comes online or goes offline. Calls
 	// are serialized across devices. See the callback rules above.
 	OnStatus func(deviceID int64, online bool)
+	// OnSnapshot is called once for every state snapshot (v0.2) that was
+	// stored, with the stored updated_at. May be nil. See the callback rules
+	// above.
+	OnSnapshot func(deviceID int64, kind string, updatedAtMS int64)
 }
 
 // Hub accepts agent connections and keeps the registry of live sessions.
@@ -74,6 +78,8 @@ type Hub struct {
 
 	frameDone  func()        // test hook: called after each agent frame was handled
 	invTimeout time.Duration // inventoryWriteTimeout; tests shorten it
+
+	p2 p2State // v0.2: snapshots and container logs
 }
 
 func New(o Options) *Hub {
@@ -83,10 +89,12 @@ func New(o Options) *Hub {
 	if o.ReportInterval <= 0 {
 		o.ReportInterval = 30 * time.Second
 	}
-	return &Hub{
+	h := &Hub{
 		o: o, log: slog.Default(), lim: defaultLimits(), invTimeout: inventoryWriteTimeout,
 		sessions: make(map[int64]*session), conns: make(map[*websocket.Conn]struct{}),
 	}
+	h.initP2(o)
+	return h
 }
 
 // errNewerProtocol means the agent speaks a protocol version newer than this hub.
@@ -230,6 +238,8 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.closeHandshake(ctx, conn, "ingest: handshake failed", err, "device", deviceID)
 		return
 	}
+	// v0.2: end the log streams of the previous connection before Welcome.
+	h.onHelloP2(deviceID)
 
 	welcome := &ovpv1.Welcome{DeviceId: deviceID, IssuedToken: issued, HubVersion: h.o.HubVersion}
 	if !s.send(&ovpv1.HubMessage{Body: &ovpv1.HubMessage_Welcome{Welcome: welcome}}) {
@@ -504,8 +514,8 @@ func (h *Hub) OnUpgradeResult(fn func(deviceID int64, r *ovpv1.UpgradeResult)) {
 }
 
 // Close shuts the hub down: every connection, registered or still in its
-// handshake, is closed with 1001 (going away) and new connections are
-// refused. Close returns after the handlers it admitted have finished, so
+// handshake, is closed with 1001 (going away), every log stream ends and
+// new connections and log streams are refused. Close returns after the handlers it admitted have finished, so
 // their final OnStatus calls have been made. It may be called more than
 // once, but not from an Options callback.
 func (h *Hub) Close() {
@@ -516,6 +526,9 @@ func (h *Hub) Close() {
 		list = append(list, c)
 	}
 	h.mu.Unlock()
+	// v0.2: end the open log streams, so their watchers stop now instead of
+	// at the time limit, and refuse new ones.
+	h.p2.logs.shutdown("hub shutting down")
 	var wg sync.WaitGroup
 	for _, c := range list {
 		wg.Add(1)

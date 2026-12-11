@@ -14,6 +14,11 @@ import (
 // handle processes one frame from the agent. A non-zero code asks the read
 // loop to close the connection with that code and reason.
 func (s *session) handle(now time.Time, m *ovpv1.AgentMessage) (code int, reason string) {
+	// v0.2 frames (Snapshot, LogChunk) are rate limited by the p2 sinks themselves.
+	if s.hub.handleP2(s.ctx, s.deviceID, m) {
+		return 0, ""
+	}
+
 	var kind frameKind
 	switch m.GetBody().(type) {
 	case *ovpv1.AgentMessage_Report:
