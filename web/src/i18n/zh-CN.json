@@ -486,7 +486,7 @@
       "seconds": "秒",
       "ms": "毫秒"
     },
-    "offlineThreshold": "离线多少秒后告警",
+    "offlineThreshold": "离线多少秒后告警（不少于 3 个上报间隔）",
     "probeThreshold": "连续失败次数",
     "probeSeverityHint": "探测告警使用探测自身设置的级别。",
     "probeSeverity": "取自探测",

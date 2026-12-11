@@ -486,7 +486,7 @@
       "seconds": "Seconds",
       "ms": "Milliseconds"
     },
-    "offlineThreshold": "Alert after offline for (seconds)",
+    "offlineThreshold": "Alert after offline for (seconds; at least 3 report intervals)",
     "probeThreshold": "Consecutive failures",
     "probeSeverityHint": "Probe alerts use the severity of the probe itself.",
     "probeSeverity": "From probe",
