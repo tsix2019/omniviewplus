@@ -23,6 +23,7 @@ import (
 	"github.com/tsix2019/omniviewplus/hub/installer"
 	"github.com/tsix2019/omniviewplus/hub/maintenance"
 	"github.com/tsix2019/omniviewplus/hub/notify"
+	"github.com/tsix2019/omniviewplus/hub/prober"
 	"github.com/tsix2019/omniviewplus/hub/secret"
 	"github.com/tsix2019/omniviewplus/hub/store"
 	"github.com/tsix2019/omniviewplus/hub/stream"
@@ -287,6 +288,17 @@ func (a *app) serve(ctx context.Context) (err error) {
 	engine.SetReportInterval(a.cfg.ReportInterval)
 	engine.RegisterRoutes(a.api)
 	a.background(engine.Run)
+
+	// Probes the hub runs itself (runner=hub), and the heartbeat endpoint
+	// of push probes. A bad OVP_HUB_PROBE_ALLOW was already refused by
+	// config.Load; NewRunner fails only on a spec it cannot parse.
+	probeRunner, err := prober.NewRunner(a.cfg.HubProbeAllow, a.cfg.ProbeWrite, a.clk, a.log)
+	if err != nil {
+		return fmt.Errorf("OVP_HUB_PROBE_ALLOW: %w", err)
+	}
+	hubProber := prober.New(prober.Options{Store: a.st, Clock: a.clk, Runner: probeRunner, Log: a.log})
+	hubProber.RegisterRoutes(a.api)
+	a.background(hubProber.Run)
 
 	// wire:update - plan 7 adds the update checker, the /dl/ and installer
 	// routes and a.ing.OnUpgradeResult here.
