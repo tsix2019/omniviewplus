@@ -115,7 +115,7 @@
 
 `multistep` 探测按顺序执行最多 8 个 HTTP 步骤，例如先登录、再访问受保护的页面。每一步有 `method`、`url`，可选的 `headers` 和 `body`，与 `http` 探测相同的检查项（`expect_status`、`expect`、`json_path`、`json_expect`），以及 `extract`：把 JSON 响应中的值存成变量，供后面的步骤使用。
 
-默认情况下，步骤只能是不带请求体的 `GET` 或 `HEAD` 请求，不能使用 `extract` 和变量。写方法（`POST`、`PUT`、`DELETE`）、请求体和变量需要在本地开启 `probe_write`：采集端设置 `OVP_PROBE_WRITE=true`（或在安装脚本中加 `--probe-write`），服务端设置 `OVP_HUB_PROBE_WRITE=true`。未开启时，这样的步骤会失败，详情类似 `blocked by agent: method POST not allowed (probe_write is off)`，并且不会发出任何请求。这样服务端就不能借采集端向它旁边的服务写入数据，也不能把从一个服务读到的值带给另一个服务。
+默认情况下，步骤只能是不带请求体的 `GET` 或 `HEAD` 请求，不能使用 `extract` 和变量。写方法（`POST`、`PUT`、`DELETE`）、请求体和变量需要在本地开启 `probe_write`：采集端设置 `OVP_PROBE_WRITE=true`（或在安装脚本中加 `--probe-write`），服务端设置 `OVP_HUB_PROBE_WRITE=true`。未开启时，这样的步骤会失败，详情类似 `blocked by agent: method POST not allowed (probe_write is off)`，并且不会发出任何请求。这样服务端就不能借采集端向它旁边的服务写入数据，也不能把从一个服务读到的值带给另一个服务。在服务端上，`OVP_HUB_PROBE_WRITE=true` 让任何操作员都能向 `OVP_HUB_PROBE_ALLOW` 允许的一切目标发送写请求，默认的 `any` 包括服务端主机本机回环地址上无需认证的管理接口：只要开启它，就请把 `OVP_HUB_PROBE_ALLOW` 收窄到这些探测需要的目标。
 
 开启 `probe_write` 后，变量写作 `{{name}}`，可以出现在 URL 的路径和查询串、请求头的值和请求体中，但永远不能出现在 URL 的协议或主机部分，所以步骤不能在运行时决定访问哪里：`{{base}}/health` 这样的 URL 会被拒绝。`Host`、`Connection`、`Transfer-Encoding`、`Content-Length` 以及其他逐跳请求头、`Proxy-*` 请求头和改写请求方法的请求头都不能设置。
 

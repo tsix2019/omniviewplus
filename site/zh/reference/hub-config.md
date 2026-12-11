@@ -49,7 +49,7 @@
 | 环境变量 | 文件键 | 参数 | 默认值 | 说明 |
 |---|---|---|---|---|
 | `OVP_HUB_PROBE_ALLOW` | `hub_probe_allow` | `--hub-probe-allow` | `any` | 服务端自己可以探测的目标：`any`、`local`、`none`，或逗号分隔的 CIDR、IP 地址和主机名，写法与采集端的 `OVP_PROBE_ALLOW` 相同。在服务端上，`any` 不包含云元数据网段 `169.254.0.0/16` 和 `fd00:ec2::/64`，要探测它们必须以 CIDR 或 IP 地址明确列出。列出主机名不能打开它们：在 `any` 下，每个主机名都按它解析出的地址检查 |
-| `OVP_HUB_PROBE_WRITE` | `probe_write` | `--probe-write` | `false` | 允许服务端执行的多步骤探测发送 `POST`、`PUT`、`DELETE`、请求体以及从前面步骤提取的值。关闭时只发送不带请求体的 `GET` 和 `HEAD` |
+| `OVP_HUB_PROBE_WRITE` | `probe_write` | `--probe-write` | `false` | 允许服务端执行的多步骤探测发送 `POST`、`PUT`、`DELETE`、请求体以及从前面步骤提取的值。关闭时只发送不带请求体的 `GET` 和 `HEAD`。开启后，任何操作员都能让服务端向 `OVP_HUB_PROBE_ALLOW` 允许的一切目标发送写请求，在 `any` 下包括服务端主机本机回环地址上无需认证的管理接口（例如 `127.0.0.1:2375` 上的 Docker 接口，等同于主机的 root）：只要开启它，就请把 `OVP_HUB_PROBE_ALLOW` 收窄到这些探测需要的目标 |
 
 这类探测由操作员通过接口创建（`POST /api/v1/probes`），见[探测](/zh/guide/alerts#探测)。在默认的 `any` 下，服务端探测可以访问服务端自己能访问的一切：服务端本机回环地址上的服务（例如 `127.0.0.1` 上它自己的接口）以及它所在的局域网，只排除云元数据网段。探测结果、延迟和简短的失败详情对所有用户可见，如果不希望操作员借此探查服务端所在的网络，请设为 `local`、一个列表或 `none`。`domain` 和 `push` 探测不受 `OVP_HUB_PROBE_ALLOW` 约束：`domain` 探测只通过 HTTPS 访问公网地址上的 RDAP 服务器，`push` 探测不发起任何连接。
 
