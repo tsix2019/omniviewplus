@@ -516,15 +516,21 @@ remove_owned_dir() {
   if [ "$me" -ne 0 ] || [ -z "$svc_uid" ] || [ -z "$(find "$1/." -prune -user "$svc_uid" -print)" ]; then
     die "$1 belongs neither to this account nor to the ovp-agent user; remove it by hand"
   fi
-  command -v su >/dev/null 2>&1 || die "su is needed to remove $1 as the ovp-agent user; remove it by hand"
+  command -v su >/dev/null 2>&1 || die "su is needed to remove $1 as the ovp-agent user. $(by_hand_hint "$1")"
   # The command is a fixed string: su runs it in DIR, the working directory
   # it inherits from this subshell, so no path is put into it.
   (cd "$1" && su -s /bin/sh -c 'rm -rf -- ./* ./.[!.]* ./..?*' ovp-agent) ||
     log "removing the contents of $1 as the ovp-agent user reported an error"
   if ! rmdir "$1" 2>/dev/null; then
     left=$(find "$1/." ! -name . -prune -print 2>/dev/null | sed 's|.*/||' | sed 5q | tr '\n' ' ')
-    die "could not remove everything in $1 (left: $left); remove it by hand"
+    die "could not remove everything in $1 (left: $left). $(by_hand_hint "$1")"
   fi
+}
+
+# by_hand_hint DIR: how to remove a directory of the ovp-agent user by hand
+# without the race that remove_owned_dir avoids.
+by_hand_hint() {
+  printf '%s' "Remove it by hand, either as the ovp-agent user, or as root only after stopping every process of that user (pkill -u ovp-agent), not with a plain rm -rf as root while they may run: they could swap a directory in $1 for a symlink, and rm would then delete files outside it."
 }
 
 # uninstall_agent: the --uninstall steps. Test hooks (see the top of the

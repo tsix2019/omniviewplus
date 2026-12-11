@@ -107,7 +107,7 @@ export OVP_TOKEN
 curl -fsSL https://mon.example.com/install.sh | sh -s -- --uninstall
 ```
 
-脚本通过服务管理器（`systemctl`、`rc-service` 和 `rc-update`、OpenWrt 上的 init 脚本，或 `launchctl`）停止并移除服务，然后删除二进制和 `/opt/ovp-agent`。它不运行已安装的 `ovp-agent`。`/opt/ovp-agent` 属于服务用户，服务用户可能在删除过程中把其中的某个目录换成符号链接，所以 root 从不遍历这个目录。脚本改为以 `ovp-agent` 用户的身份（通过 `su`）删除其中的内容，这样即使链接被替换，能删到的也只是该用户本来就能删除的文件。随后 root 删除已经清空的目录。如果有剩余内容，例如服务用户无法删除的文件，脚本会列出它并停止，请手动删除。
+脚本通过服务管理器（`systemctl`、`rc-service` 和 `rc-update`、OpenWrt 上的 init 脚本，或 `launchctl`）停止并移除服务，然后删除二进制和 `/opt/ovp-agent`。它不运行已安装的 `ovp-agent`。`/opt/ovp-agent` 属于服务用户，服务用户可能在删除过程中把其中的某个目录换成符号链接，所以 root 从不遍历这个目录。脚本改为以 `ovp-agent` 用户的身份（通过 `su`）删除其中的内容，这样即使链接被替换，能删到的也只是该用户本来就能删除的文件。随后 root 删除已经清空的目录。如果有剩余内容，例如服务用户无法删除的文件，脚本会列出它并停止，请手动删除。缺少 `su` 时，脚本也会这样停止。手动删除时，要么以 `ovp-agent` 用户的身份删除，要么先停止该用户的所有进程（`pkill -u ovp-agent`），再以 root 身份删除。在这些进程可能仍在运行时，不要直接执行 `sudo rm -rf /opt/ovp-agent`，否则符号链接的竞争问题又会出现。
 
 ## Windows 采集端
 
