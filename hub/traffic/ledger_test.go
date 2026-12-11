@@ -596,9 +596,9 @@ func TestApplyCounterSaturates(t *testing.T) {
 	}
 }
 
-// A report queued before a Reset and recorded after it carries bytes from
-// before the reset. They must not appear in the new cycle, and its counter
-// values become the baseline, so the next report counts only what follows.
+// A report queued before a Reset carries bytes from before the reset. Reset
+// records it first, so its bytes count in the old cycle, never in the new
+// one, and its counter values become the new cycle's baseline.
 func TestReportQueuedBeforeResetIsNotCountedInTheNewCycle(t *testing.T) {
 	for _, kind := range []string{"manual", "days"} {
 		t.Run(kind, func(t *testing.T) {
@@ -620,6 +620,9 @@ func TestReportQueuedBeforeResetIsNotCountedInTheNewCycle(t *testing.T) {
 			rows := e.rows(t)
 			if len(rows) != 2 || rows[0].CycleStart != now {
 				t.Fatalf("rows after reset = %+v", rows)
+			}
+			if old := rows[1]; old.RX != 600 || old.TX != 300 {
+				t.Fatalf("old cycle = %d/%d, want 600/300 (the queued report's bytes)", old.RX, old.TX)
 			}
 			cur := rows[0]
 			if cur.RX != 0 || cur.TX != 0 || cur.LastRXTotal == nil || *cur.LastRXTotal != 1600 ||
@@ -685,4 +688,77 @@ func TestReportQueuedBeforeDeletePlanLeavesNothing(t *testing.T) {
 			t.Fatalf("rows of the new plan = %+v, want one row with only the baseline 1700", rows)
 		}
 	})
+}
+
+// Observe merges queued reports, newest values and newest time winning. A
+// report A queued before a Reset and a report B queued after it must not be
+// merged into one report stamped after the reset: the new cycle would then
+// count A's pre-reset bytes. It counts only B - A; A's bytes stay in the old cycle.
+func TestReportsQueuedAcrossResetAreNotMerged(t *testing.T) {
+	for _, kind := range []string{"manual", "days"} {
+		t.Run(kind, func(t *testing.T) {
+			ctx := context.Background()
+			e := newLedgerEnv(t)
+			e.setPlan(t, store.TrafficPlan{CycleKind: kind, AnchorAt: t0.UnixMilli()})
+			e.observe(t, e.dev, t0.UnixMilli()+1000, counters("", 1000, 1000))
+
+			e.l.Observe(e.dev, t0.UnixMilli()+2000, counters("", 1600, 1300)) // A
+			e.clk.Advance(time.Hour)
+			now := e.clk.Now().UnixMilli()
+			if err := e.l.Reset(ctx, e.dev); err != nil {
+				t.Fatal(err)
+			}
+			e.l.Observe(e.dev, now+1000, counters("", 1800, 1400)) // B
+			if err := e.l.flush(ctx); err != nil {
+				t.Fatal(err)
+			}
+			rows := e.rows(t)
+			if len(rows) != 2 || rows[0].CycleStart != now {
+				t.Fatalf("rows = %+v", rows)
+			}
+			if cur := rows[0]; cur.RX != 200 || cur.TX != 100 {
+				t.Errorf("new cycle = %d/%d, want 200/100 (B - A)", cur.RX, cur.TX)
+			}
+			if old := rows[1]; old.RX != 600 || old.TX != 300 {
+				t.Errorf("old cycle = %d/%d, want 600/300 (A - baseline)", old.RX, old.TX)
+			}
+		})
+	}
+}
+
+// A queued report is recorded before Calibrate, so its bytes are inside the
+// provider's figure instead of being added on top of it afterwards.
+func TestReportQueuedBeforeCalibrateIsNotAddedOnTop(t *testing.T) {
+	ctx := context.Background()
+	e := newLedgerEnv(t)
+	e.setPlan(t, store.TrafficPlan{CycleKind: "manual", AnchorAt: t0.UnixMilli()})
+	e.observe(t, e.dev, t0.UnixMilli()+1000, counters("", 1000, 1000))
+	e.l.Observe(e.dev, t0.UnixMilli()+2000, counters("", 1600, 1300))
+	if err := e.l.Calibrate(ctx, e.dev, 5000); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.l.flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if s := e.status(t); s.Used != 5000 {
+		t.Fatalf("used after calibrating to 5000 = %d", s.Used)
+	}
+}
+
+// A failed plan change puts the report it took from the queue back.
+func TestFailedResetKeepsTheQueuedReport(t *testing.T) {
+	ctx := context.Background()
+	e := newLedgerEnv(t)
+	e.setPlan(t, store.TrafficPlan{CycleKind: "monthly", AnchorAt: t0.UnixMilli()})
+	e.observe(t, e.dev, t0.UnixMilli()+1000, counters("", 1000, 1000))
+	e.l.Observe(e.dev, t0.UnixMilli()+2000, counters("", 1600, 1300))
+	if err := e.l.Reset(ctx, e.dev); !errors.Is(err, ErrNotResettable) {
+		t.Fatalf("err = %v, want ErrNotResettable", err)
+	}
+	if err := e.l.flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if rows := e.rows(t); len(rows) != 1 || rows[0].RX != 600 || rows[0].TX != 300 {
+		t.Fatalf("rows = %+v, want the queued report recorded (600/300)", rows)
+	}
 }

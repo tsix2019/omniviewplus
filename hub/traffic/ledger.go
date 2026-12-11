@@ -263,9 +263,11 @@ func recordTx(ctx context.Context, tx *sql.Tx, deviceID int64, r pendingReport) 
 		return nil
 	}
 	if r.tsMS < p.AnchorAt {
-		// The report predates the plan's current start: it was queued
-		// before a Reset, or before the plan was deleted and created again.
-		// Its growth belongs to no cycle of this plan. It only moves the
+		// The report predates the plan's current start. Plan changes record
+		// the queued report first (writeAfterQueued), so this is a backstop
+		// for a report stamped before the change but queued after it began
+		// (or an agent's buffered report). Its growth belongs to no cycle of
+		// this plan. It only moves the
 		// baseline of an existing cycle, so that the next report counts
 		// from here, and it starts no cycle of its own.
 		u, err := store.LatestTrafficUsageTx(ctx, tx, deviceID)
@@ -291,12 +293,75 @@ func recordTx(ctx context.Context, tx *sql.Tx, deviceID int64, r pendingReport) 
 	return store.SaveTrafficUsageTx(ctx, tx, u)
 }
 
+// takePending removes and returns the queued report of one device. The
+// caller holds drainMu, so no flush is writing an older report of the
+// device at the same time.
+func (l *Ledger) takePending(deviceID int64) (pendingReport, bool) {
+	l.pmu.Lock()
+	defer l.pmu.Unlock()
+	r, ok := l.pending[deviceID]
+	delete(l.pending, deviceID)
+	return r, ok
+}
+
+// requeue puts back a report taken by takePending whose write failed. A
+// report queued since then is newer and wins; it only borrows the missing
+// counters of the same interface.
+func (l *Ledger) requeue(deviceID int64, r pendingReport) {
+	l.pmu.Lock()
+	if newer, ok := l.pending[deviceID]; ok {
+		if newer.iface == r.iface {
+			if newer.rx == nil {
+				newer.rx = r.rx
+			}
+			if newer.tx == nil {
+				newer.tx = r.tx
+			}
+			newer.tsMS = max(newer.tsMS, r.tsMS)
+			l.pending[deviceID] = newer
+		}
+	} else {
+		l.pending[deviceID] = r
+	}
+	l.pmu.Unlock()
+	select {
+	case l.wake <- struct{}{}:
+	default:
+	}
+}
+
+// writeAfterQueued runs a change of one device's plan or usage in a write
+// transaction that first records the device's queued report under the plan
+// as it was. A report from before the change therefore counts in the cycle
+// it belongs to: it can neither be merged with a later report into one
+// stamped after the change, nor be added on top of a calibration. drainMu
+// also waits for a flush that already took the report. nowMS is read after
+// the queue was drained.
+func (l *Ledger) writeAfterQueued(ctx context.Context, deviceID int64, fn func(tx *sql.Tx, nowMS int64) error) error {
+	l.drainMu.Lock()
+	defer l.drainMu.Unlock()
+	r, queued := l.takePending(deviceID)
+	now := l.clk.Now().UnixMilli()
+	err := l.st.Write(ctx, func(tx *sql.Tx) error {
+		if queued {
+			if err := recordTx(ctx, tx, deviceID, r); err != nil {
+				return err
+			}
+		}
+		return fn(tx, now)
+	})
+	if err != nil && queued {
+		l.requeue(deviceID, r)
+	}
+	return err
+}
+
 // SetPlan creates or replaces the plan of a device. Changing the interface drops
 // the counter baseline, because the old interface's counters are unrelated.
 func (l *Ledger) SetPlan(ctx context.Context, p store.TrafficPlan) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	err := l.st.Write(ctx, func(tx *sql.Tx) error {
+	err := l.writeAfterQueued(ctx, p.DeviceID, func(tx *sql.Tx, _ int64) error {
 		old, err := store.GetTrafficPlanTx(ctx, tx, p.DeviceID)
 		if err != nil {
 			return err
@@ -322,7 +387,7 @@ func (l *Ledger) SetPlan(ctx context.Context, p store.TrafficPlan) error {
 func (l *Ledger) DeletePlan(ctx context.Context, deviceID int64) (existed bool, err error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	err = l.st.Write(ctx, func(tx *sql.Tx) error {
+	err = l.writeAfterQueued(ctx, deviceID, func(tx *sql.Tx, _ int64) error {
 		var err error
 		existed, err = store.DeleteTrafficPlanTx(ctx, tx, deviceID)
 		return err
@@ -338,8 +403,7 @@ func (l *Ledger) DeletePlan(ctx context.Context, deviceID int64) (existed bool, 
 
 // Calibrate sets the adjustment so that the current cycle's merged usage equals usedBytes.
 func (l *Ledger) Calibrate(ctx context.Context, deviceID, usedBytes int64) error {
-	now := l.clk.Now().UnixMilli()
-	return l.st.Write(ctx, func(tx *sql.Tx) error {
+	return l.writeAfterQueued(ctx, deviceID, func(tx *sql.Tx, now int64) error {
 		p, err := store.GetTrafficPlanTx(ctx, tx, deviceID)
 		if err != nil {
 			return err
@@ -360,9 +424,8 @@ func (l *Ledger) Calibrate(ctx context.Context, deviceID, usedBytes int64) error
 func (l *Ledger) Reset(ctx context.Context, deviceID int64) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	now := l.clk.Now().UnixMilli()
 	var updated store.TrafficPlan
-	err := l.st.Write(ctx, func(tx *sql.Tx) error {
+	err := l.writeAfterQueued(ctx, deviceID, func(tx *sql.Tx, now int64) error {
 		p, err := store.GetTrafficPlanTx(ctx, tx, deviceID)
 		if err != nil {
 			return err
