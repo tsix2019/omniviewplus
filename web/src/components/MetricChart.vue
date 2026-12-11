@@ -7,8 +7,8 @@ import { resolvedTheme } from '@/composables/useTheme'
 import type { ValueUnit } from '@/utils/format'
 
 const props = withDefaults(
-  defineProps<{ title: string; series: ChartSeries[]; unit: ValueUnit; height?: number; yMax?: number; loading?: boolean; unsupported?: boolean }>(),
-  { height: 220, yMax: undefined, loading: false, unsupported: false },
+  defineProps<{ title: string; series: ChartSeries[]; unit: ValueUnit; height?: number; yMax?: number; loading?: boolean; unsupported?: boolean; notice?: string }>(),
+  { height: 220, yMax: undefined, loading: false, unsupported: false, notice: '' },
 )
 const { t, locale } = useI18n()
 const el = useTemplateRef<HTMLDivElement>('el')
@@ -24,7 +24,7 @@ let frame: number | null = null
 
 function render(): void {
   frame = null
-  if (!el.value || !hasData.value || props.unsupported) {
+  if (!el.value || !hasData.value || props.unsupported || props.notice) {
     chart?.dispose()
     chart = null
     return
@@ -51,7 +51,7 @@ watch(
   { flush: 'post', immediate: true },
 )
 
-watch([() => props.series, () => props.unit, () => props.yMax, () => props.unsupported, resolvedTheme, locale], () => {
+watch([() => props.series, () => props.unit, () => props.yMax, () => props.unsupported, () => props.notice, resolvedTheme, locale], () => {
   if (ready.value && frame === null) frame = requestAnimationFrame(render)
 }, { deep: true })
 
@@ -68,6 +68,7 @@ onBeforeUnmount(() => {
   <figure class="chart">
     <figcaption class="chart__title">{{ title }}</figcaption>
     <p v-if="unsupported" class="chart__state">{{ t('metrics.unsupported') }}</p>
+    <p v-else-if="notice" class="chart__state">{{ notice }}</p>
     <p v-else-if="loading && !hasData" class="chart__state">{{ t('common.loading') }}</p>
     <p v-else-if="!hasData" class="chart__state">{{ t('common.noData') }}</p>
     <template v-else>

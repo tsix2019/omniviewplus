@@ -248,6 +248,7 @@
     "installPs1": "Windows（以管理员身份运行 PowerShell）"
   },
   "device": {
+    "tooManySeries": "序列过多，无法绘制此图表。",
     "title": "设备",
     "back": "总览",
     "notFound": "设备不存在，可能已被删除。",
@@ -272,6 +273,7 @@
       "diskUsage": "各挂载点磁盘使用率",
       "nic": "网卡：{name}",
       "diskIo": "磁盘读写：{name}",
+      "diskIoAll": "磁盘读写",
       "diskBusy": "磁盘繁忙度"
     }
   },

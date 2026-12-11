@@ -6,7 +6,8 @@ import { openStream } from '@/api/sse'
 import type {
   Alert, AlertList, DeviceDetail, Inventory, MetricsResponse, Probe, ProbeHistory, ProbeInput, Schemas, StreamDeviceStatus, StreamMetrics, StreamProbe,
 } from '@/api/types'
-import { appendLive, applySamples, HISTORY_METRICS, RANGE_MS, rangeWindow, type RangeKey } from '@/models/metrics'
+import { isTooManySeries } from '@/composables/useErrorText'
+import { appendLive, applySamples, HISTORY_GROUPS, RANGE_MS, rangeWindow, type RangeKey } from '@/models/metrics'
 
 type ProbeList = Schemas['ProbeList']
 
@@ -20,6 +21,9 @@ export const useDeviceStore = defineStore('device', () => {
   const range = ref<RangeKey>('1h')
   const history = ref<MetricsResponse | null>(null)
   const historyLoading = ref(false)
+  // historyTooMany lists the metrics whose group the hub refused as too many
+  // series; their charts say so instead of showing nothing.
+  const historyTooMany = ref<string[]>([])
   const probeHistory = ref<Record<number, ProbeHistory>>({})
   let generation = 0
   // historyToken and probeEpoch order requests inside one device: only the
@@ -77,21 +81,39 @@ export const useDeviceStore = defineStore('device', () => {
     })
   }
 
+  // loadHistory asks for each chart group on its own (see HISTORY_GROUPS) and
+  // shows what arrived. A too-many-series refusal stays inside its charts;
+  // any other failure is rethrown once, after the rest is shown.
   async function loadHistory(): Promise<void> {
     const { from, to } = rangeWindow(range.value, Date.now())
     const token = ++historyToken
     const gen = generation
+    const fresh = () => token === historyToken && gen === generation
     historyLoading.value = true
     try {
-      await guard(
-        apiFetch<MetricsResponse>('GET', withQuery(`${base()}/metrics`, { metric: [...HISTORY_METRICS], from, to })),
-        (v) => {
-          history.value = v
-        },
-        () => token === historyToken,
+      const results = await Promise.allSettled(
+        HISTORY_GROUPS.map((g) => apiFetch<MetricsResponse>('GET', withQuery(`${base()}/metrics`, { metric: [...g.metrics], from, to }))),
       )
+      if (!fresh()) return
+      const got: MetricsResponse[] = []
+      const tooMany: string[] = []
+      let failure: unknown = null
+      results.forEach((r, i) => {
+        if (r.status === 'fulfilled') got.push(r.value)
+        else if (isTooManySeries(r.reason)) tooMany.push(...HISTORY_GROUPS[i]!.metrics)
+        else failure ??= r.reason
+      })
+      if (got.length > 0 || failure === null) {
+        history.value = {
+          from: got.length > 0 ? Math.min(...got.map((v) => v.from)) : from,
+          to: got.length > 0 ? Math.max(...got.map((v) => v.to)) : to,
+          series: got.flatMap((v) => v.series),
+        }
+        historyTooMany.value = tooMany
+      }
+      if (failure !== null) throw failure
     } finally {
-      if (token === historyToken && gen === generation) historyLoading.value = false
+      if (fresh()) historyLoading.value = false
     }
   }
 
@@ -146,6 +168,7 @@ export const useDeviceStore = defineStore('device', () => {
     alerts.value = []
     inventory.value = null
     history.value = null
+    historyTooMany.value = []
     probeHistory.value = {}
   }
 
@@ -189,7 +212,7 @@ export const useDeviceStore = defineStore('device', () => {
   }
 
   return {
-    id, detail, notFound, probes, alerts, inventory, range, history, historyLoading, probeHistory,
+    id, detail, notFound, probes, alerts, inventory, range, history, historyLoading, historyTooMany, probeHistory,
     open, close, loadDetail, loadProbes, loadAlerts, loadInventory, loadHistory, loadProbeHistory, setRange, onEvent,
     refreshInventory, upgradeAgent, saveProbe, deleteProbe,
   }

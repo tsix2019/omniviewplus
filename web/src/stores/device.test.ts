@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError, apiFetch } from '@/api/client'
 import { openStream } from '@/api/sse'
 import type { DeviceDetail, MetricsResponse } from '@/api/types'
+import { HISTORY_GROUPS } from '@/models/metrics'
 import { useDeviceStore } from './device'
 
 vi.mock('@/api/client', async (importOriginal) => ({ ...(await importOriginal<typeof import('@/api/client')>()), apiFetch: vi.fn() }))
@@ -19,13 +20,18 @@ const detail: DeviceDetail = {
   latest: [{ metric: 'cpu.usage', label: '', ts: NOW - 1000, value: 3 }],
 }
 const history: MetricsResponse = { from: NOW - 3_600_000, to: NOW, series: [{ device_id: 4, metric: 'cpu.usage', label: '', points: [] }] }
+// metricsReply answers one group request with the history series it asked for.
+function metricsReply(path: string): MetricsResponse {
+  const asked = new URL(path, 'http://x').searchParams.getAll('metric')
+  return { ...history, series: history.series.filter((s) => asked.includes(s.metric)) }
+}
 
 function route(method: string, path: string): unknown {
   if (path === '/api/v1/devices/4') return detail
   if (path === '/api/v1/devices/4/probes') return { items: [{ id: 9, device_id: 4, name: 'p', kind: 'tcp', target: 'a:1', interval_sec: 60, timeout_sec: 10, expect: '', expect_status: 0, severity: 'warning', enabled: true, last_ok: null, last_checked_at: 0 }], next_cursor: null }
   if (path.startsWith('/api/v1/alerts?')) return { items: [], next_cursor: null }
   if (path === '/api/v1/devices/4/inventory') return { hardware: null, hardware_updated_at: null, netinfo: null, netinfo_updated_at: null }
-  if (path.startsWith('/api/v1/devices/4/metrics?')) return history
+  if (path.startsWith('/api/v1/devices/4/metrics?')) return metricsReply(path)
   throw new Error(`unexpected ${method} ${path}`)
 }
 
@@ -46,10 +52,12 @@ describe('device store', () => {
     await store.open(4)
     const paths = api.mock.calls.map((c) => c[1])
     expect(paths).toContain('/api/v1/alerts?device=4&state=all&limit=10')
-    const metricsPath = paths.find((p) => p.includes('/metrics?'))!
-    const q = new URL(metricsPath, 'http://x').searchParams
-    expect(q.getAll('metric')).toHaveLength(12)
-    expect(Number(q.get('from'))).toBe(NOW - 3_600_000)
+    // One history request per chart group keeps each under the hub's 300-series cap.
+    const metricPaths = paths.filter((p) => p.includes('/metrics?'))
+    expect(metricPaths).toHaveLength(HISTORY_GROUPS.length)
+    const asked = metricPaths.map((p) => new URL(p, 'http://x').searchParams)
+    expect(asked.map((q) => q.getAll('metric'))).toEqual(HISTORY_GROUPS.map((g) => [...g.metrics]))
+    for (const q of asked) expect(Number(q.get('from'))).toBe(NOW - 3_600_000)
     expect(store.probes).toHaveLength(1)
     expect(stream.mock.calls[0]![0]).toEqual(['device:4', 'overview'])
   })
@@ -73,8 +81,8 @@ describe('device store', () => {
     await store.open(4)
     api.mockClear()
     await store.setRange('7d')
-    const q = new URL(api.mock.calls[0]![1], 'http://x').searchParams
-    expect(Number(q.get('from'))).toBe(NOW - 7 * 86_400_000)
+    expect(api).toHaveBeenCalledTimes(HISTORY_GROUPS.length)
+    for (const c of api.mock.calls) expect(Number(new URL(c[1], 'http://x').searchParams.get('from'))).toBe(NOW - 7 * 86_400_000)
     store.onEvent('metrics', { ts: NOW + 1000, samples: [{ metric: 'cpu.usage', label: '', value: 1 }] })
     expect(store.history!.series[0]!.points).toEqual([])
   })
@@ -98,23 +106,33 @@ describe('device store', () => {
     return { promise, resolve, reject }
   }
 
+  // byRange answers every history request of a range with that range's promise.
+  function byRange(answers: Record<string, Promise<MetricsResponse>>) {
+    api.mockReset()
+    api.mockImplementation(async (_m, path) => {
+      const from = Number(new URL(path, 'http://x').searchParams.get('from'))
+      const days = Math.round((NOW - from) / 86_400_000)
+      const key = days >= 1 ? `${days}d` : '1h'
+      return (await answers[key]!) as never
+    })
+  }
+  const marker = (n: number): MetricsResponse => ({ from: n, to: n, series: [{ device_id: 4, metric: 'cpu.usage', label: String(n), points: [] }] })
+
   it('lets only the latest range request write history and clear the loading flag', async () => {
     const store = useDeviceStore()
     await store.open(4)
     const slow = deferred<MetricsResponse>()
     const fast = deferred<MetricsResponse>()
-    api.mockReset()
-    api.mockReturnValueOnce(slow.promise as never).mockReturnValueOnce(fast.promise as never)
+    byRange({ '7d': slow.promise, '1h': fast.promise })
     const a = store.setRange('7d')
     const b = store.setRange('1h')
-    const marker = (n: number): MetricsResponse => ({ from: n, to: n, series: [] })
     fast.resolve(marker(2))
     await b
-    expect(store.history).toEqual(marker(2))
+    expect(store.history!.series.map((s) => s.label)).toEqual(HISTORY_GROUPS.map(() => '2'))
     expect(store.historyLoading).toBe(false)
     slow.resolve(marker(1))
     await a
-    expect(store.history).toEqual(marker(2))
+    expect(store.history!.series.every((s) => s.label === '2')).toBe(true)
     expect(store.historyLoading).toBe(false)
   })
 
@@ -123,15 +141,35 @@ describe('device store', () => {
     await store.open(4)
     const first = deferred<MetricsResponse>()
     const second = deferred<MetricsResponse>()
-    api.mockReset()
-    api.mockReturnValueOnce(first.promise as never).mockReturnValueOnce(second.promise as never)
+    byRange({ '7d': first.promise, '30d': second.promise })
     const a = store.setRange('7d')
     const b = store.setRange('30d')
-    first.resolve({ from: 1, to: 1, series: [] })
+    first.resolve(marker(1))
     await a
     expect(store.historyLoading).toBe(true)
-    second.resolve({ from: 2, to: 2, series: [] })
+    second.resolve(marker(2))
     await b
+    expect(store.historyLoading).toBe(false)
+  })
+
+  it('shows a too-many-series refusal in the affected group only and keeps the other charts', async () => {
+    const store = useDeviceStore()
+    await store.open(4)
+    api.mockImplementation(async (method, path) => {
+      if (path.includes('metric=cpu.core.usage')) throw new ApiError(400, 'bad_request', 'too many series (412 > 300)')
+      return route(method, path) as never
+    })
+    await expect(store.loadHistory()).resolves.toBeUndefined()
+    expect(store.historyTooMany).toEqual(['cpu.core.usage'])
+    expect(store.history!.series.map((s) => s.metric)).toEqual(['cpu.usage'])
+
+    api.mockImplementation(async (method, path) => {
+      if (path.includes('metric=net.rx_bps')) throw new ApiError(0, 'network', 'down')
+      return route(method, path) as never
+    })
+    await expect(store.loadHistory()).rejects.toMatchObject({ code: 'network' })
+    expect(store.historyTooMany).toEqual([])
+    expect(store.history!.series.map((s) => s.metric)).toEqual(['cpu.usage'])
     expect(store.historyLoading).toBe(false)
   })
 
@@ -142,7 +180,7 @@ describe('device store', () => {
     api.mockReset()
     api.mockReturnValueOnce(old.promise as never)
     const p = store.loadProbeHistory(9)
-    api.mockResolvedValueOnce({ from: 0, to: 0, series: [] } as never)
+    api.mockResolvedValue({ from: 0, to: 0, series: [] } as never)
     await store.setRange('7d')
     old.resolve({ probe_id: 9, points: [{ ts: 1 }] })
     await p

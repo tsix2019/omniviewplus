@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { MetricsResponse } from '@/api/types'
-import { appendLive, applySamples, buildHistoryCharts, latestLabels, latestValue, rangeWindow } from './metrics'
+import { appendLive, applySamples, buildHistoryCharts, HISTORY_GROUPS, HISTORY_METRICS, latestLabels, latestValue, rangeWindow } from './metrics'
 
 const resp: MetricsResponse = {
   from: 0,
@@ -71,5 +71,26 @@ describe('buildHistoryCharts', () => {
     expect(charts.find((c) => c.id === 'nic:eth0')!.title).toEqual({ key: 'device.chart.nic', params: { name: 'eth0' } })
     expect(charts.find((c) => c.id === 'net')!.series).toHaveLength(1)
     expect(charts.find((c) => c.id === 'cpu')!.series[0]!.points).toEqual([[1000, 10]])
+  })
+
+  it('marks the charts of a group the hub refused for too many series', () => {
+    const kept = resp.series.filter((s) => !s.metric.startsWith('diskio.') && s.metric !== 'cpu.core.usage')
+    const charts = buildHistoryCharts({ ...resp, series: kept }, [], name, ['cpu.core.usage', 'diskio.read_bps', 'diskio.write_bps', 'diskio.busy'])
+    const flagged = charts.filter((c) => c.tooMany).map((c) => c.id)
+    // Per-disk charts cannot be listed without their series, so one stands in for them.
+    expect(flagged).toEqual(['cores', 'io', 'busy'])
+    expect(charts.find((c) => c.id === 'io')!.title).toEqual({ key: 'device.chart.diskIoAll' })
+    expect(charts.find((c) => c.id === 'cpu')!.tooMany).toBe(false)
+  })
+})
+
+describe('HISTORY_GROUPS', () => {
+  it('splits the device history into one request per chart group, covering every metric once', () => {
+    expect(HISTORY_GROUPS.map((g) => g.id)).toEqual(['system', 'cores', 'net', 'disk', 'diskio', 'busy'])
+    expect(HISTORY_GROUPS.find((g) => g.id === 'cores')!.metrics).toEqual(['cpu.core.usage'])
+    const all = HISTORY_GROUPS.flatMap((g) => g.metrics)
+    expect(new Set(all).size).toBe(all.length)
+    expect([...all].sort()).toEqual([...HISTORY_METRICS].sort())
+    expect(HISTORY_METRICS).toHaveLength(12)
   })
 })

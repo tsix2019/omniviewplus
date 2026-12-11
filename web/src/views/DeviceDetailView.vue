@@ -78,7 +78,7 @@ function seriesName(metric: string, label: string): string {
   }
 }
 
-const charts = computed(() => buildHistoryCharts(store.history, device.value?.unsupported ?? [], seriesName))
+const charts = computed(() => buildHistoryCharts(store.history, device.value?.unsupported ?? [], seriesName, store.historyTooMany))
 const range = computed<RangeKey>({
   get: () => store.range,
   set: (r) => {

@@ -17,6 +17,7 @@ const { t } = useI18n()
       :unit="c.unit"
       :y-max="c.yMax"
       :unsupported="c.unsupported"
+      :notice="c.tooMany ? t('device.tooManySeries') : ''"
       :loading="loading"
     />
   </div>

@@ -30,6 +30,13 @@ describe('MetricChart', () => {
     expect(echarts.init).not.toHaveBeenCalled()
   })
 
+  it('shows a notice instead of a chart', () => {
+    vi.mocked(echarts.init).mockClear()
+    const w = mount(MetricChart, { ...mountOptions(), props: { title: 'Cores', unit: 'percent', series: [{ name: 'a', points: [[1, 1]] }], notice: 'Too many' } })
+    expect(w.find('.chart__state').text()).toBe('Too many')
+    expect(echarts.init).not.toHaveBeenCalled()
+  })
+
   it('shows the empty state without points', () => {
     const w = mount(MetricChart, { ...mountOptions(), props: { title: 'Load', unit: 'number', series: [{ name: 'a', points: [] }] } })
     expect(w.text()).toContain('No data')

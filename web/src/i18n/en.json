@@ -248,6 +248,7 @@
     "installPs1": "Windows (PowerShell, as administrator)"
   },
   "device": {
+    "tooManySeries": "Too many series to draw this chart.",
     "title": "Device",
     "back": "Overview",
     "notFound": "This device does not exist. It may have been deleted.",
@@ -272,6 +273,7 @@
       "diskUsage": "Disk usage per mount point",
       "nic": "Network: {name}",
       "diskIo": "Disk I/O: {name}",
+      "diskIoAll": "Disk I/O",
       "diskBusy": "Disk busy time"
     }
   },

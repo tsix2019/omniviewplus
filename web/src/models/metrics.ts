@@ -19,11 +19,21 @@ export function rangeWindow(range: RangeKey, now: number): { from: number; to: n
   return { from: now - RANGE_MS[range], to: now }
 }
 
-// Every metric drawn on the device page; one request fetches them all.
-export const HISTORY_METRICS = [
-  'cpu.usage', 'cpu.core.usage', 'mem.usage', 'load.1', 'load.5', 'load.15',
-  'disk.usage', 'diskio.read_bps', 'diskio.write_bps', 'diskio.busy', 'net.rx_bps', 'net.tx_bps',
-] as const
+// The metrics of the device page, one history request per chart group. The
+// hub refuses a request above 300 series, and per-core, per-mount, per-disk
+// and per-NIC series add up fast on big hosts; split this way a refusal costs
+// one group of charts, not the whole history.
+export const HISTORY_GROUPS = [
+  { id: 'system', metrics: ['cpu.usage', 'mem.usage', 'load.1', 'load.5', 'load.15'] },
+  { id: 'cores', metrics: ['cpu.core.usage'] },
+  { id: 'net', metrics: ['net.rx_bps', 'net.tx_bps'] },
+  { id: 'disk', metrics: ['disk.usage'] },
+  { id: 'diskio', metrics: ['diskio.read_bps', 'diskio.write_bps'] },
+  { id: 'busy', metrics: ['diskio.busy'] },
+] as const satisfies ReadonlyArray<{ id: string; metrics: readonly string[] }>
+
+// Every metric drawn on the device page.
+export const HISTORY_METRICS: readonly string[] = HISTORY_GROUPS.flatMap((g) => g.metrics)
 
 const collator = new Intl.Collator(undefined, { numeric: true })
 
@@ -52,7 +62,7 @@ export function appendLive(resp: MetricsResponse, ev: StreamMetrics, deviceId: n
   const cutoff = ev.ts - windowMs
   const series = resp.series.map((s) => ({ ...s, points: s.points.slice() }))
   for (const sample of ev.samples) {
-    if (!(HISTORY_METRICS as readonly string[]).includes(sample.metric)) continue
+    if (!HISTORY_METRICS.includes(sample.metric)) continue
     let s = series.find((x) => x.metric === sample.metric && x.label === sample.label)
     if (!s) {
       s = { device_id: deviceId, metric: sample.metric, label: sample.label, points: [] }
@@ -73,11 +83,15 @@ export interface HistoryChart {
   yMax?: number
   series: ChartSeries[]
   unsupported: boolean
+  // tooMany: the hub refused this chart's series as too many to send.
+  tooMany: boolean
 }
 
 export type SeriesNamer = (metric: string, label: string) => string
 
-export function buildHistoryCharts(resp: MetricsResponse | null, unsupported: readonly string[], name: SeriesNamer): HistoryChart[] {
+export function buildHistoryCharts(
+  resp: MetricsResponse | null, unsupported: readonly string[], name: SeriesNamer, tooMany: readonly string[] = [],
+): HistoryChart[] {
   const all: MetricSeries[] = resp?.series ?? []
   const find = (metric: string, label: string) => all.find((s) => s.metric === metric && s.label === label)
   const toSeries = (s: MetricSeries): ChartSeries => ({ name: name(s.metric, s.label), points: s.points.map((p) => [p.ts, p.avg]) })
@@ -89,33 +103,48 @@ export function buildHistoryCharts(resp: MetricsResponse | null, unsupported: re
   const labels = (...metrics: string[]): string[] =>
     [...new Set(all.filter((s) => metrics.includes(s.metric) && s.label !== '').map((s) => s.label))].sort(collator.compare)
   const no = (metric: string) => unsupported.includes(metric)
+  const many = (metric: string) => tooMany.includes(metric)
 
   const charts: HistoryChart[] = [
-    { id: 'cpu', title: { key: 'device.chart.cpu' }, unit: 'percent', yMax: 100, series: pick(['cpu.usage', '']), unsupported: no('cpu.usage') },
-    { id: 'mem', title: { key: 'device.chart.memory' }, unit: 'percent', yMax: 100, series: pick(['mem.usage', '']), unsupported: no('mem.usage') },
+    { id: 'cpu', title: { key: 'device.chart.cpu' }, unit: 'percent', yMax: 100, series: pick(['cpu.usage', '']), unsupported: no('cpu.usage'), tooMany: many('cpu.usage') },
+    { id: 'mem', title: { key: 'device.chart.memory' }, unit: 'percent', yMax: 100, series: pick(['mem.usage', '']), unsupported: no('mem.usage'), tooMany: many('mem.usage') },
     {
       id: 'load', title: { key: 'device.chart.load' }, unit: 'number',
-      series: pick(['load.1', ''], ['load.5', ''], ['load.15', '']), unsupported: no('load.1'),
+      series: pick(['load.1', ''], ['load.5', ''], ['load.15', '']), unsupported: no('load.1'), tooMany: many('load.1'),
     },
-    { id: 'net', title: { key: 'device.chart.network' }, unit: 'bps', series: pick(['net.rx_bps', ''], ['net.tx_bps', '']), unsupported: no('net.rx_bps') },
+    {
+      id: 'net', title: { key: 'device.chart.network' }, unit: 'bps',
+      series: pick(['net.rx_bps', ''], ['net.tx_bps', '']), unsupported: no('net.rx_bps'), tooMany: many('net.rx_bps'),
+    },
     {
       id: 'cores', title: { key: 'device.chart.cores' }, unit: 'percent', yMax: 100,
-      series: labels('cpu.core.usage').flatMap((l) => pick(['cpu.core.usage', l])), unsupported: no('cpu.core.usage'),
+      series: labels('cpu.core.usage').flatMap((l) => pick(['cpu.core.usage', l])), unsupported: no('cpu.core.usage'), tooMany: many('cpu.core.usage'),
     },
     {
       id: 'disk', title: { key: 'device.chart.diskUsage' }, unit: 'percent', yMax: 100,
-      series: labels('disk.usage').flatMap((l) => pick(['disk.usage', l])), unsupported: no('disk.usage'),
+      series: labels('disk.usage').flatMap((l) => pick(['disk.usage', l])), unsupported: no('disk.usage'), tooMany: many('disk.usage'),
     },
   ]
   for (const nic of labels('net.rx_bps', 'net.tx_bps')) {
-    charts.push({ id: `nic:${nic}`, title: { key: 'device.chart.nic', params: { name: nic } }, unit: 'bps', series: pick(['net.rx_bps', nic], ['net.tx_bps', nic]), unsupported: false })
+    charts.push({
+      id: `nic:${nic}`, title: { key: 'device.chart.nic', params: { name: nic } }, unit: 'bps',
+      series: pick(['net.rx_bps', nic], ['net.tx_bps', nic]), unsupported: false, tooMany: false,
+    })
   }
   for (const disk of labels('diskio.read_bps', 'diskio.write_bps')) {
-    charts.push({ id: `io:${disk}`, title: { key: 'device.chart.diskIo', params: { name: disk } }, unit: 'bps', series: pick(['diskio.read_bps', disk], ['diskio.write_bps', disk]), unsupported: false })
+    charts.push({
+      id: `io:${disk}`, title: { key: 'device.chart.diskIo', params: { name: disk } }, unit: 'bps',
+      series: pick(['diskio.read_bps', disk], ['diskio.write_bps', disk]), unsupported: false, tooMany: false,
+    })
   }
+  // Without their series the per-disk charts cannot be listed; one stands in.
+  if (many('diskio.read_bps')) charts.push({ id: 'io', title: { key: 'device.chart.diskIoAll' }, unit: 'bps', series: [], unsupported: false, tooMany: true })
   const busy = labels('diskio.busy')
-  if (busy.length > 0 || no('diskio.busy')) {
-    charts.push({ id: 'busy', title: { key: 'device.chart.diskBusy' }, unit: 'percent', yMax: 100, series: busy.flatMap((l) => pick(['diskio.busy', l])), unsupported: no('diskio.busy') })
+  if (busy.length > 0 || no('diskio.busy') || many('diskio.busy')) {
+    charts.push({
+      id: 'busy', title: { key: 'device.chart.diskBusy' }, unit: 'percent', yMax: 100,
+      series: busy.flatMap((l) => pick(['diskio.busy', l])), unsupported: no('diskio.busy'), tooMany: many('diskio.busy'),
+    })
   }
   return charts
 }
