@@ -2,6 +2,7 @@ package alert
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"reflect"
 	"testing"
@@ -335,5 +336,77 @@ func TestRuleLessAlertUsesTheEnginesProbeRule(t *testing.T) {
 				t.Fatalf("sent %+v, want one escalation to %v", e.sender.sent, c.want)
 			}
 		})
+	}
+}
+
+// The engine's silence check for escalation follows the same rules as its
+// evaluation: device and group silences cover the device's alerts, a probe
+// silence covers that probe only, and a device-less alert (a probe the hub
+// runs itself) is covered only by a global silence or one for its probe.
+// Once the silence ends, the alert escalates.
+func TestEngineEscalationHonoursSilences(t *testing.T) {
+	ctx := context.Background()
+	e := newEngEnv(t)
+	e.exec(`DELETE FROM alert_rules`)
+	quiet := e.device("quiet", "")
+	grouped := e.device("grouped", "edge")
+	loud := e.device("loud", "edge2")
+	metric := e.rule(store.AlertRule{Name: "m", Kind: "metric", Metric: "cpu.usage", Threshold: 90, EscalateAfterSec: 60})
+	e.rule(store.AlertRule{Name: "p", Kind: "probe", Threshold: 1, EscalateAfterSec: 60, EscalateChannelIDs: []int64{4}})
+	now := e.clk.Now().UnixMilli()
+	insert := func(dev any, key, kind string, ruleID any) int64 {
+		var id int64
+		err := e.st.Write(ctx, func(tx *sql.Tx) error {
+			res, err := tx.Exec(`INSERT INTO alerts (rule_id, device_id, "key", kind, severity, title, detail, fired_at)
+				VALUES (?, ?, ?, ?, 'critical', ?, 'd', ?)`, ruleID, dev, key, kind, key, now)
+			if err != nil {
+				return err
+			}
+			id, err = res.LastInsertId()
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	insert(quiet, "m-quiet", "metric", metric)
+	insert(grouped, "m-grouped", "metric", metric)
+	insert(loud, "m-loud", "metric", metric)
+	insert(loud, "probe:7", "probe", nil) // probe 7 of a device, silenced by probe
+	insert(nil, "probe:41", "probe", nil) // hub probe 41, silenced by probe
+	insert(nil, "probe:42", "probe", nil) // hub probe 42: a group silence cannot cover it
+	end := now + 10*60_000
+	for _, s := range [][2]string{{"device", fmt.Sprint(quiet)}, {"group", "edge"}, {"probe", "7"}, {"probe", "41"}} {
+		if _, err := e.st.CreateSilence(ctx, &store.Silence{ScopeType: s[0], ScopeValue: s[1], StartsAt: now, EndsAt: end,
+			CreatedBy: "op", CreatedAt: now}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	titles := func() []string {
+		var out []string
+		for _, m := range e.out.take() {
+			if m.Msg.Event != notify.EventEscalated {
+				t.Errorf("event %q, want %q", m.Msg.Event, notify.EventEscalated)
+			}
+			out = append(out, m.Msg.Title)
+		}
+		return out
+	}
+	e.clk.Advance(2 * time.Minute)
+	if err := e.eng.esc.tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := titles(); !reflect.DeepEqual(got, []string{"m-loud", "probe:42"}) {
+		t.Fatalf("escalated during the silences: %v, want [m-loud probe:42]", got)
+	}
+
+	e.clk.Advance(10 * time.Minute) // every silence has ended
+	if err := e.eng.esc.tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := titles(); !reflect.DeepEqual(got, []string{"m-quiet", "m-grouped", "probe:7", "probe:41"}) {
+		t.Fatalf("escalated after the silences: %v, want [m-quiet m-grouped probe:7 probe:41]", got)
 	}
 }

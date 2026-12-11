@@ -1637,6 +1637,11 @@ export interface components {
             acked_by: string;
             /** Format: int64 */
             acked_at: number | null;
+            /**
+             * Format: int64
+             * @description Unix ms when the alert was escalated. Absent when it was never escalated.
+             */
+            escalated_at?: number;
         };
         AlertList: {
             items: components["schemas"]["Alert"][];
@@ -1683,6 +1688,13 @@ export interface components {
             enabled: boolean;
             /** Format: int64 */
             created_at: number;
+            /**
+             * Format: int64
+             * @description When greater than 0: an alert of this rule that keeps firing and is not acknowledged for this many seconds is escalated once to escalate_channel_ids (notification event "escalated") and its escalated_at is set. 0 disables escalation.
+             */
+            escalate_after_sec: number;
+            /** @description Channel ids that receive the escalation message. Empty means all enabled channels. Always an array. */
+            escalate_channel_ids: number[];
         };
         RuleInput: {
             name: string;
@@ -1718,6 +1730,13 @@ export interface components {
             channel_ids: number[];
             /** @default true */
             enabled: boolean;
+            /**
+             * Format: int64
+             * @description Seconds an alert of this rule must keep firing unacknowledged before it is escalated once; 0 disables escalation. When omitted, POST stores 0 and PUT keeps the rule's current value.
+             */
+            escalate_after_sec?: number;
+            /** @description Existing channel ids that receive the escalation message; empty means all enabled channels. Duplicates are removed. When omitted, POST stores [] and PUT keeps the rule's current list. */
+            escalate_channel_ids?: number[];
         };
         RuleList: {
             items: components["schemas"]["Rule"][];

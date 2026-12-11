@@ -221,3 +221,41 @@ func TestUpdateChannelFailedRenameLeavesRowUnchanged(t *testing.T) {
 		t.Fatalf("row changed: %+v", got)
 	}
 }
+
+// A deleted channel is also removed from every escalation list, so that no
+// escalation is addressed to a channel that no longer exists.
+func TestDeleteChannelStripsEscalationReferences(t *testing.T) {
+	st := p5Store(t)
+	ctx := context.Background()
+	a, _ := st.CreateChannel(ctx, &Channel{Name: "a", Type: "wecom", ConfigEnc: []byte{1}, Enabled: true, MinSeverity: "info", CreatedAt: 1})
+	b, _ := st.CreateChannel(ctx, &Channel{Name: "b", Type: "wecom", ConfigEnc: []byte{1}, Enabled: true, MinSeverity: "info", CreatedAt: 1})
+	err := st.Write(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `INSERT INTO alert_rules(name,scope_type,kind,channel_ids,escalate_channel_ids,created_at) VALUES
+			('r1','global','offline','[1]','[1,2]',1), ('r2','global','probe','[]','[1]',1), ('r3','global','metric','[2]','not json',1)`)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("seed rules: %v", err)
+	}
+	if a != 1 || b != 2 {
+		t.Fatalf("unexpected ids %d %d", a, b)
+	}
+	if err := st.DeleteChannel(ctx, a); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	want := map[string][2]string{"r1": {"[]", "[2]"}, "r2": {"[]", "[]"}, "r3": {"[2]", "not json"}}
+	rows, err := st.Reader().QueryContext(ctx, `SELECT name, channel_ids, escalate_channel_ids FROM alert_rules`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name, ids, esc string
+		if err := rows.Scan(&name, &ids, &esc); err != nil {
+			t.Fatal(err)
+		}
+		if got := [2]string{ids, esc}; got != want[name] {
+			t.Errorf("rule %s: (channel_ids, escalate_channel_ids) = %v, want %v", name, got, want[name])
+		}
+	}
+}

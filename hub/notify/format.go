@@ -13,6 +13,8 @@ func (m Message) Subject() string {
 		tag = "RESOLVED"
 	case EventRepeat:
 		tag = strings.ToUpper(m.Severity) + ", repeat"
+	case EventEscalated:
+		tag = strings.ToUpper(m.Severity) + ", escalated"
 	case EventTest:
 		tag = "TEST"
 	case EventSecurity:

@@ -5,9 +5,12 @@ import { emptyRuleForm, formToRuleInput, metricLabelKey, ruleCondition, ruleToFo
 const rule: Rule = {
   id: 1, name: 'disk', scope_type: 'group', scope_value: 'home', kind: 'metric', metric: 'disk.usage', label: '*', op: '>', threshold: 90,
   recover_threshold: 85, duration_sec: 300, severity: 'critical', repeat_sec: 3600, channel_ids: [2], enabled: true, created_at: 1,
+  escalate_after_sec: 600, escalate_channel_ids: [2],
 }
 
 describe('rule form', () => {
+  // The form has no escalation fields and does not send them: a PUT without
+  // them keeps the rule's stored escalation.
   it('round-trips a metric rule', () => {
     expect(formToRuleInput(ruleToForm(rule))).toEqual({
       name: 'disk', scope_type: 'group', scope_value: 'home', kind: 'metric', metric: 'disk.usage', label: '*', op: '>', threshold: 90,

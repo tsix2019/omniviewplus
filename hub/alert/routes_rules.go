@@ -32,10 +32,15 @@ type ruleJSON struct {
 	ChannelIDs       []int64  `json:"channel_ids"`
 	Enabled          bool     `json:"enabled"`
 	CreatedAt        int64    `json:"created_at"`
+
+	EscalateAfterSec   int64   `json:"escalate_after_sec"`
+	EscalateChannelIDs []int64 `json:"escalate_channel_ids"` // never null
 }
 
 // ruleInput is the body of POST and PUT. Pointers mark fields whose default is
-// not the zero value, and threshold, which is required.
+// not the zero value, and threshold, which is required. The escalation fields
+// are pointers because an omitted one keeps the stored value on PUT (older
+// clients do not send them); on POST it defaults to 0 / [].
 type ruleInput struct {
 	Name             string   `json:"name"`
 	ScopeType        string   `json:"scope_type"`
@@ -51,6 +56,9 @@ type ruleInput struct {
 	RepeatSec        *int     `json:"repeat_sec"`
 	ChannelIDs       []int64  `json:"channel_ids"`
 	Enabled          *bool    `json:"enabled"`
+
+	EscalateAfterSec   *int64   `json:"escalate_after_sec"`
+	EscalateChannelIDs *[]int64 `json:"escalate_channel_ids"`
 }
 
 func toRuleJSON(r *store.AlertRule) ruleJSON {
@@ -58,10 +66,15 @@ func toRuleJSON(r *store.AlertRule) ruleJSON {
 	if ids == nil {
 		ids = []int64{}
 	}
+	escIDs := r.EscalateChannelIDs
+	if escIDs == nil {
+		escIDs = []int64{}
+	}
 	return ruleJSON{
 		ID: r.ID, Name: r.Name, ScopeType: r.ScopeType, ScopeValue: r.ScopeValue, Kind: r.Kind, Metric: r.Metric,
 		Label: r.Label, Op: r.Op, Threshold: r.Threshold, RecoverThreshold: r.RecoverThreshold, DurationSec: r.DurationSec,
 		Severity: r.Severity, RepeatSec: r.RepeatSec, ChannelIDs: ids, Enabled: r.Enabled, CreatedAt: r.CreatedAt,
+		EscalateAfterSec: r.EscalateAfterSec, EscalateChannelIDs: escIDs,
 	}
 }
 
@@ -75,8 +88,9 @@ func cleanName(s string) string { return strings.TrimSpace(display.Clean(s, 1024
 // those values; the check guards every comparison below anyway.
 func finite(f float64) bool { return !math.IsNaN(f) && !math.IsInf(f, 0) }
 
-// buildRule validates the input and returns the rule to store.
-func (e *Engine) buildRule(ctx context.Context, in *ruleInput) (store.AlertRule, error) {
+// buildRule validates the input and returns the rule to store. prev is the
+// stored rule on PUT (nil on POST): an omitted escalation field keeps its value.
+func (e *Engine) buildRule(ctx context.Context, in *ruleInput, prev *store.AlertRule) (store.AlertRule, error) {
 	r := store.AlertRule{
 		Name: cleanName(in.Name), ScopeType: in.ScopeType, Kind: in.Kind, Metric: in.Metric, Label: in.Label,
 		Op: in.Op, RecoverThreshold: in.RecoverThreshold, DurationSec: in.DurationSec,
@@ -153,7 +167,30 @@ func (e *Engine) buildRule(ctx context.Context, in *ruleInput) (store.AlertRule,
 		return r, badRequest("severity must be info, warning or critical")
 	}
 
-	if len(in.ChannelIDs) > 0 {
+	esc := escalation{ChannelIDs: []int64{}}
+	if prev != nil {
+		esc = escalation{AfterSec: prev.EscalateAfterSec, ChannelIDs: prev.EscalateChannelIDs}
+	}
+	if in.EscalateAfterSec != nil {
+		esc.AfterSec = *in.EscalateAfterSec
+	}
+	if in.EscalateChannelIDs != nil {
+		esc.ChannelIDs = *in.EscalateChannelIDs
+	}
+	esc, err = normalizeEscalation(esc.AfterSec, esc.ChannelIDs)
+	if err != nil {
+		return r, badRequest("%s", err.Error())
+	}
+	r.EscalateAfterSec, r.EscalateChannelIDs = esc.AfterSec, esc.ChannelIDs
+
+	// Channel ids sent in this request must exist. Stored escalation ids kept
+	// by an omitted field are not checked again: deleting a channel removes
+	// it from every list (store.DeleteChannel).
+	var escSent []int64
+	if in.EscalateChannelIDs != nil {
+		escSent = esc.ChannelIDs
+	}
+	if len(in.ChannelIDs) > 0 || len(escSent) > 0 {
 		channels, err := e.st.ListChannels(ctx)
 		if err != nil {
 			return r, err
@@ -170,6 +207,11 @@ func (e *Engine) buildRule(ctx context.Context, in *ruleInput) (store.AlertRule,
 			if !seen[id] {
 				seen[id] = true
 				r.ChannelIDs = append(r.ChannelIDs, id)
+			}
+		}
+		for _, id := range escSent {
+			if !known[id] {
+				return r, badRequest("escalation channel %d does not exist", id)
 			}
 		}
 	}
@@ -195,7 +237,7 @@ func (e *Engine) createRule(s *api.Server) api.HandlerFunc {
 		if err := api.DecodeJSON(r, &in); err != nil {
 			return err
 		}
-		rule, err := e.buildRule(r.Context(), &in)
+		rule, err := e.buildRule(r.Context(), &in, nil)
 		if err != nil {
 			return err
 		}
@@ -227,7 +269,7 @@ func (e *Engine) updateRule(s *api.Server) api.HandlerFunc {
 		} else if err != nil {
 			return err
 		}
-		rule, err := e.buildRule(r.Context(), &in)
+		rule, err := e.buildRule(r.Context(), &in, old)
 		if err != nil {
 			return err
 		}

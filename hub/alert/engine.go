@@ -63,10 +63,19 @@ type Engine struct {
 
 	// testGates throttles test sends: channel id -> *testGate.
 	testGates sync.Map
+
+	// esc escalates long-firing unacknowledged alerts; tick runs it after
+	// each evaluation.
+	esc *escalator
 }
 
+// senderFunc adapts a function to escalationSender.
+type senderFunc func(channelIDs []int64, msg notify.Message)
+
+func (f senderFunc) Send(channelIDs []int64, msg notify.Message) { f(channelIDs, msg) }
+
 func NewEngine(st *store.Store, ing *ingest.Hub, n *notify.Dispatcher, bus *stream.Bus, clk clock.Clock, publicURL string) *Engine {
-	return &Engine{
+	e := &Engine{
 		st: st, ing: ing, disp: n, n: n, bus: bus, clk: clk, publicURL: publicURL,
 		reportInterval: 30 * time.Second,
 		startedAt:      clk.Now(),
@@ -79,6 +88,34 @@ func NewEngine(st *store.Store, ing *ingest.Hub, n *notify.Dispatcher, bus *stre
 		recentProbeOK:  st.RecentProbeOK,
 		states:         map[string]*state{},
 	}
+	// The escalator sends through e.n at the time of sending, so a sender
+	// replaced after construction (tests) receives escalations too.
+	e.esc = newEscalator(st, senderFunc(func(ids []int64, m notify.Message) { e.n.Send(ids, m) }), clk, publicURL)
+	e.esc.silenced = e.escalationSilenced
+	return e
+}
+
+// escalationSilenced is the escalator's silence check, with the same rules as
+// evaluation: the device's silences (probeID 0) or those covering one of its
+// probes. An alert without a device (a probe the hub runs itself) is checked
+// against the same stand-in the engine uses, with ID 0 and no group, so only
+// a global silence or one for the probe can match. When the silences or the
+// device cannot be read it reports true: the alert stays unmarked and the
+// next pass tries again.
+func (e *Engine) escalationSilenced(ctx context.Context, deviceID, probeID int64) bool {
+	silences, err := e.listSilences(ctx)
+	if err != nil {
+		slog.Warn("alert: escalation could not load silences", "err", err)
+		return true
+	}
+	dev := &store.Device{Name: hubDeviceName}
+	if deviceID != 0 {
+		if dev, err = e.st.GetDevice(ctx, deviceID); err != nil {
+			slog.Warn("alert: escalation could not load the device", "device", deviceID, "err", err)
+			return true
+		}
+	}
+	return silenced(silences, dev, probeID, e.clk.Now())
 }
 
 // SetReportInterval sets the agent report interval used to detect missing data
@@ -146,6 +183,12 @@ func (e *Engine) tick(ctx context.Context) {
 	e.trySeedV2(ctx)
 	if err := e.evalOnce(ctx); err != nil {
 		slog.Error("alert: evaluation failed", "err", err)
+	}
+	// The escalator reads the database only, so it runs even when this
+	// evaluation failed. It runs on this goroutine: Run returns only after
+	// its last send.
+	if err := e.esc.tick(ctx); err != nil && ctx.Err() == nil {
+		slog.Error("alert: escalation pass failed", "err", err)
 	}
 }
 

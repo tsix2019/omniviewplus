@@ -36,7 +36,8 @@ func TestMessageFormatting(t *testing.T) {
 		t.Errorf("text = %q", got)
 	}
 	subjects := map[string]string{
-		EventResolved: "[RESOLVED] t", EventRepeat: "[WARNING, repeat] t", EventTest: "[TEST] t", EventSecurity: "[SECURITY] t",
+		EventResolved: "[RESOLVED] t", EventRepeat: "[WARNING, repeat] t",
+		EventEscalated: "[WARNING, escalated] t", EventTest: "[TEST] t", EventSecurity: "[SECURITY] t",
 	}
 	for ev, want := range subjects {
 		if got := (Message{Event: ev, Severity: "warning", Title: "t"}).Subject(); got != want {

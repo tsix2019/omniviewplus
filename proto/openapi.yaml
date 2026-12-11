@@ -2221,6 +2221,7 @@ components:
         last_notified_at: { type: integer, format: int64, description: 0 if no notification has been sent (for example while silenced). }
         acked_by: { type: string, description: Username; empty if not acknowledged. }
         acked_at: { type: integer, format: int64, nullable: true }
+        escalated_at: { type: integer, format: int64, description: Unix ms when the alert was escalated. Absent when it was never escalated. }
     AlertList:
       type: object
       required: [items, next_cursor]
@@ -2231,7 +2232,7 @@ components:
         next_cursor: { type: string, nullable: true, description: Pass as cursor to get the next page; null when there is none. }
     Rule:
       type: object
-      required: [id, name, scope_type, scope_value, kind, metric, label, op, threshold, recover_threshold, duration_sec, severity, repeat_sec, channel_ids, enabled, created_at]
+      required: [id, name, scope_type, scope_value, kind, metric, label, op, threshold, recover_threshold, duration_sec, severity, repeat_sec, channel_ids, enabled, created_at, escalate_after_sec, escalate_channel_ids]
       properties:
         id: { type: integer, format: int64 }
         name: { type: string }
@@ -2252,6 +2253,20 @@ components:
           description: Empty means every enabled channel.
         enabled: { type: boolean }
         created_at: { type: integer, format: int64 }
+        escalate_after_sec:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 604800
+          description: >-
+            When greater than 0: an alert of this rule that keeps firing and is not
+            acknowledged for this many seconds is escalated once to escalate_channel_ids
+            (notification event "escalated") and its escalated_at is set. 0 disables escalation.
+        escalate_channel_ids:
+          type: array
+          maxItems: 20
+          description: Channel ids that receive the escalation message. Empty means all enabled channels. Always an array.
+          items: { type: integer, format: int64, minimum: 1 }
     RuleInput:
       type: object
       required: [name, scope_type, kind, threshold]
@@ -2274,6 +2289,23 @@ components:
           items: { type: integer, format: int64 }
           default: []
         enabled: { type: boolean, default: true }
+        escalate_after_sec:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 604800
+          description: >-
+            Seconds an alert of this rule must keep firing unacknowledged before it is
+            escalated once; 0 disables escalation. When omitted, POST stores 0 and PUT
+            keeps the rule's current value.
+        escalate_channel_ids:
+          type: array
+          maxItems: 20
+          description: >-
+            Existing channel ids that receive the escalation message; empty means all
+            enabled channels. Duplicates are removed. When omitted, POST stores [] and
+            PUT keeps the rule's current list.
+          items: { type: integer, format: int64, minimum: 1 }
     RuleList:
       type: object
       required: [items, next_cursor]

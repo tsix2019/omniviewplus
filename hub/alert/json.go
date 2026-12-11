@@ -20,6 +20,7 @@ type alertJSON struct {
 	LastNotifiedAt int64    `json:"last_notified_at"`
 	AckedBy        string   `json:"acked_by"`
 	AckedAt        *int64   `json:"acked_at"`
+	EscalatedAt    *int64   `json:"escalated_at,omitempty"` // absent until escalated
 }
 
 func toAlertJSON(a *store.Alert) alertJSON {
@@ -27,5 +28,6 @@ func toAlertJSON(a *store.Alert) alertJSON {
 		ID: a.ID, RuleID: a.RuleID, DeviceID: a.DeviceID, DeviceName: a.DeviceName, Key: a.Key, Kind: a.Kind,
 		Severity: a.Severity, Title: a.Title, Detail: a.Detail, Value: a.Value, FiredAt: a.FiredAt,
 		ResolvedAt: a.ResolvedAt, LastNotifiedAt: a.LastNotifiedAt, AckedBy: a.AckedBy, AckedAt: a.AckedAt,
+		EscalatedAt: a.EscalatedAt,
 	}
 }
