@@ -410,6 +410,59 @@ func TestInventoryWriteIsBounded(t *testing.T) {
 	}
 }
 
+// One stuck write per session: while the abandoned hardware write is still
+// queued behind the busy writer, the netinfo and snapshot frames that follow
+// are dropped at once instead of each holding the read loop for another
+// timeout (which, added up, would exceed ovpv1.PingTimeout).
+func TestFramesAfterStuckWriteAreDroppedAtOnce(t *testing.T) {
+	e := newEnv(t)
+	logs := &logRecorder{}
+	e.hub.log = slog.New(logs)
+	e.hub.p2.snap.log = e.hub.log
+	e.hub.invTimeout = 50 * time.Millisecond
+	_, tok := e.addDevice(t, "web-1")
+	c, _, _ := e.connect(t, bearer(tok), helloMsg())
+
+	started, release := make(chan struct{}), make(chan struct{})
+	writerDone := make(chan error, 1)
+	go func() {
+		writerDone <- e.st.Write(context.Background(), func(*sql.Tx) error {
+			close(started)
+			<-release
+			return nil
+		})
+	}()
+	released := false
+	unblock := func() {
+		if !released {
+			released = true
+			close(release)
+			<-writerDone
+		}
+	}
+	defer unblock()
+	<-started
+
+	send(t, c, &ovpv1.AgentMessage{Body: &ovpv1.AgentMessage_Hardware{Hardware: &ovpv1.Hardware{
+		Json: []byte(`{"cpu":{"model":"stuck"}}`)}}})
+	send(t, c, netInfoMsg(`{"interfaces":[]}`))
+	send(t, c, &ovpv1.AgentMessage{Body: &ovpv1.AgentMessage_Snapshot{Snapshot: &ovpv1.Snapshot{
+		Kind: "containers", Json: []byte(`{"total":0}`)}}})
+	e.waitFrames(t, 3)
+	if lv := logs.levels("ingest: inventory write timed out"); len(lv) != 1 {
+		t.Fatalf("timeouts = %v, want exactly one (the first frame)", lv)
+	}
+	if lv := logs.levels("ingest: earlier store write still pending"); len(lv) != 2 {
+		t.Fatalf("frames dropped at once = %d, want 2 (netinfo and the snapshot)", len(lv))
+	}
+
+	unblock()
+	e.flush(t)
+	if n := e.count(t, `SELECT COUNT(*) FROM device_inventory`); n != 0 {
+		t.Fatalf("device_inventory = %d rows, want none", n)
+	}
+}
+
 func TestInventoryForDeletedDeviceIsLoggedAtDebug(t *testing.T) {
 	e := newEnv(t)
 	logs := &logRecorder{}

@@ -41,10 +41,11 @@ func (h *Hub) onHelloP2(deviceID int64) {
 // other message so the caller continues with its own dispatch. Snapshot and
 // LogChunk have their own limits and are dropped, never answered with a
 // disconnect, when over them.
-func (h *Hub) handleP2(ctx context.Context, deviceID int64, m *ovpv1.AgentMessage) bool {
+func (h *Hub) handleP2(s *session, m *ovpv1.AgentMessage) bool {
+	deviceID := s.deviceID
 	switch b := m.GetBody().(type) {
 	case *ovpv1.AgentMessage_Snapshot:
-		h.p2.snap.handle(ctx, deviceID, b.Snapshot)
+		h.p2.snap.handle(s.ctx, &s.writes, deviceID, b.Snapshot)
 		return true
 	case *ovpv1.AgentMessage_LogChunk:
 		if err := validate.LogChunk(b.LogChunk); err != nil {

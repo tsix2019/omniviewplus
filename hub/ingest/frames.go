@@ -3,6 +3,7 @@ package ingest
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"time"
 
 	"github.com/tsix2019/omniviewplus/hub/display"
@@ -15,7 +16,7 @@ import (
 // loop to close the connection with that code and reason.
 func (s *session) handle(now time.Time, m *ovpv1.AgentMessage) (code int, reason string) {
 	// v0.2 frames (Snapshot, LogChunk) are rate limited by the p2 sinks themselves.
-	if s.hub.handleP2(s.ctx, s.deviceID, m) {
+	if s.hub.handleP2(s, m) {
 		return 0, ""
 	}
 
@@ -68,12 +69,16 @@ func (s *session) handle(now time.Time, m *ovpv1.AgentMessage) (code int, reason
 
 // saveInventory stores an inventory document, waiting at most invTimeout.
 // On timeout the frame is dropped; the agent sends its inventory again later.
+// While an earlier write of this session is still pending the frame is
+// dropped at once (see writeGate).
 func (s *session) saveInventory(kind string, doc []byte) {
-	_, err := waitBounded(s.ctx, s.hub.invTimeout, func(ctx context.Context) (struct{}, error) {
+	_, err := waitBounded(s.ctx, &s.writes, s.hub.invTimeout, func(ctx context.Context) (struct{}, error) {
 		return struct{}{}, s.hub.o.Store.SaveInventory(ctx, s.deviceID, kind, doc)
 	})
 	switch {
 	case err == nil:
+	case errors.Is(err, errWritePending):
+		s.hub.log.Debug("ingest: earlier store write still pending, inventory frame dropped", "device", s.deviceID, "kind", kind)
 	case errors.Is(err, context.DeadlineExceeded):
 		s.hub.log.Warn("ingest: inventory write timed out, frame dropped", "device", s.deviceID, "kind", kind)
 	case errors.Is(err, context.Canceled), errors.Is(err, store.ErrNotFound):
@@ -85,6 +90,19 @@ func (s *session) saveInventory(kind string, doc []byte) {
 	}
 }
 
+// errWritePending: an earlier bounded write of the same session has not
+// returned yet, so the frame was dropped without waiting.
+var errWritePending = errors.New("ingest: an earlier store write is still pending")
+
+// writeGate lets one bounded store write of a session be in flight. Each
+// write may hold the read loop for the full timeout, and a connecting agent
+// sends hardware, netinfo and up to four snapshots back to back: waiting
+// for each in turn while the store is stuck (a VACUUM INTO) would keep the
+// read loop from the pongs past ovpv1.PingTimeout. With the gate only the
+// first frame waits; the others are dropped at once until the abandoned
+// write returns. Agents resend both kinds of document later.
+type writeGate struct{ busy atomic.Bool }
+
 // waitBounded runs fn in its own goroutine and waits at most d for it,
 // returning ctx.Err() of the bounded context on timeout. fn hands its
 // result back only through its return values: on a timeout it keeps running
@@ -94,16 +112,27 @@ func (s *session) saveInventory(kind string, doc []byte) {
 // that calls this must keep reading (pongs included). An abandoned write
 // finds ctx done when the writer reaches it and is not applied unless it
 // was already committing.
-func waitBounded[T any](parent context.Context, d time.Duration, fn func(ctx context.Context) (T, error)) (T, error) {
+//
+// gate, when not nil, is held from the start of fn until fn returns, even
+// after waitBounded gave up on it; while it is held, waitBounded returns
+// errWritePending at once.
+func waitBounded[T any](parent context.Context, gate *writeGate, d time.Duration, fn func(ctx context.Context) (T, error)) (T, error) {
 	type result struct {
 		v   T
 		err error
+	}
+	if gate != nil && !gate.busy.CompareAndSwap(false, true) {
+		var zero T
+		return zero, errWritePending
 	}
 	ctx, cancel := context.WithTimeout(parent, d)
 	defer cancel()
 	res := make(chan result, 1) // buffered: an abandoned fn never blocks
 	go func() {
 		v, err := fn(ctx)
+		if gate != nil {
+			gate.busy.Store(false) // before the result, so the next frame finds it free
+		}
 		res <- result{v, err}
 	}()
 	select {

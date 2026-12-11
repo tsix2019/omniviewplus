@@ -16,7 +16,8 @@ type session struct {
 	deviceID int64
 	conn     *websocket.Conn
 	ctx      context.Context
-	lim      *limiter // read loop only
+	lim      *limiter  // read loop only
+	writes   writeGate // bounded store writes (inventory, snapshots)
 
 	cfgMu    sync.Mutex // serializes loading, recording and sending a Config
 	pmu      sync.Mutex

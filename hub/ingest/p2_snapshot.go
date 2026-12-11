@@ -44,7 +44,9 @@ type snapshotSink struct {
 
 // handle reports whether the snapshot was stored. Frames that are invalid
 // or over the limit are dropped silently: they never close the connection.
-func (s *snapshotSink) handle(ctx context.Context, deviceID int64, snap *ovpv1.Snapshot) bool {
+// gate is the session's writeGate (nil: none): while an earlier write of the
+// session is pending the frame is dropped at once.
+func (s *snapshotSink) handle(ctx context.Context, gate *writeGate, deviceID int64, snap *ovpv1.Snapshot) bool {
 	// The cheap checks and the rate limit come before the JSON is parsed,
 	// so a flood of frames costs next to nothing.
 	if snap == nil || !validate.SnapshotKind(snap.GetKind()) ||
@@ -73,7 +75,7 @@ func (s *snapshotSink) handle(ctx context.Context, deviceID int64, snap *ovpv1.S
 	st, clk := s.st, s.clk
 	// The closure only uses its own variables and returns its result: after
 	// a timeout it may still be running.
-	at, err := waitBounded(ctx, timeout, func(ctx context.Context) (int64, error) {
+	at, err := waitBounded(ctx, gate, timeout, func(ctx context.Context) (int64, error) {
 		if err := st.SaveInventory(ctx, deviceID, kind, doc); err != nil {
 			return 0, err
 		}
@@ -89,6 +91,9 @@ func (s *snapshotSink) handle(ctx context.Context, deviceID int64, snap *ovpv1.S
 	})
 	switch {
 	case err == nil:
+	case errors.Is(err, errWritePending):
+		s.logger().Debug("ingest: earlier store write still pending, snapshot dropped", "device", deviceID, "kind", kind)
+		return false
 	case errors.Is(err, context.DeadlineExceeded):
 		// A write that was already committing when the wait ended is still
 		// applied: the snapshot is then stored but never announced. The
