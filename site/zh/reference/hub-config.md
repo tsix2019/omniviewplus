@@ -141,7 +141,7 @@ ovp-hub backup <file>                立即把数据库备份到文件
 ovp-hub doctor                       检查数据目录、主密钥、数据库完整性、磁盘空间和备份
 ```
 
-脚本安装时，请以 `ovp-hub` 服务用户执行 `update`、`user`、`backup` 和 `doctor`，例如 `sudo -u ovp-hub ovp-hub user reset-password admin` 或 `sudo -u ovp-hub ovp-hub update`。服务用户拥有 `/opt/ovp-hub`，以便服务端自我升级，因此它有可能替换过二进制：以 root 运行时，如果二进制（或它所在的目录）不属于 root，或者可被所属组或其他用户写入，这些命令会拒绝运行，除非加上 `--force`。以服务用户运行 `backup` 时，目标文件要放在该用户可写的目录里，例如备份目录。Docker 容器本身就以非 root 用户运行，所以那里不做这项检查。
+脚本安装时，请以 `ovp-hub` 服务用户执行 `update`、`user`、`backup` 和 `doctor`，例如 `sudo -u ovp-hub /opt/ovp-hub/ovp-hub user reset-password admin` 或 `sudo -u ovp-hub /opt/ovp-hub/ovp-hub update`。请写出完整路径：在 RHEL 等系统上，`sudo` 只在它的 `secure_path` 中查找命令，而其中不包含 `/usr/local/bin`，脚本正是把 `ovp-hub` 链接放在那里。没有 `sudo` 时，改用 `doas -u ovp-hub` 或 `su -s /bin/sh ovp-hub -c '<命令>'`。服务用户拥有 `/opt/ovp-hub`，以便服务端自我升级，因此它有可能替换过二进制：以 root 运行时，如果二进制（或它所在的目录）不属于 root，或者可被所属组或其他用户写入，这些命令会拒绝运行，除非加上 `--force`。`serve` 不做这项检查：systemd 单元以服务用户运行它，所以不要手动以 root 启动它。通过 `sudo -u` 运行时，这些命令不会读取 `/etc/ovp-hub/ovp-hub.env`，systemd 只把这个文件传给服务。如果你在其中设置了 `OVP_DATA_DIR`、`OVP_MASTER_KEY` 或其他设置，也要传给命令，例如先读入这个文件（服务用户可以读取它）：`sudo -u ovp-hub sh -c 'set -a; . /etc/ovp-hub/ovp-hub.env; exec /opt/ovp-hub/ovp-hub doctor'`。以服务用户运行 `backup` 时，目标文件要放在该用户可写的目录里，例如备份目录。Docker 容器本身就以非 root 用户运行，所以那里不做这项检查。
 
 读取配置的命令（`user`、`backup`、`doctor` 和 `update`）都接受 `serve` 的参数，所以 `--data-dir` 和 `--config` 在这些命令里都能用；`version` 会忽略参数。`user`、`backup` 和 `doctor` 直接打开数据目录，所以要给它们指定与运行中的服务端相同的数据目录。在 Docker 里已经设好了，直接执行，例如：
 

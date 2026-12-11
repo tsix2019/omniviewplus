@@ -23,7 +23,7 @@ Point the agent at your CA certificate with `OVP_CA_FILE` (or `--ca-file`). The 
 
 ## A device stays offline after installing the agent. What do I check?
 
-1. On the machine, run `ovp-agent diagnose` as the agent's service user: `sudo -u ovp-agent ovp-agent diagnose` with systemd or OpenRC. Run as root, it refuses a binary that another account can modify, unless you add `--force`. It prints one collection run, the metrics this platform cannot provide and the hardware inventory. It does not contact the hub, so it tells you whether collection works, not whether the connection does.
+1. On the machine, run `ovp-agent diagnose`. With systemd or OpenRC, run it as the agent's service user, which sees what the service sees: `sudo -u ovp-agent /opt/ovp-agent/ovp-agent diagnose`. As your own user, add `--config /dev/null`: only root and the service user may read the configuration file, and `diagnose` needs no token. Do not run it as root. Like `install`, `uninstall` and `update`, `diagnose` run as root refuses the installed binary, which the service user could have replaced. Do not add `--force` for that binary; see [Running the agent as root](/guide/install-script#root-and-force). It prints one collection run, the metrics this platform cannot provide and the hardware inventory. It does not contact the hub, so it tells you whether collection works, not whether the connection does.
 2. Check the agent's log (`journalctl -u ovp-agent` with systemd). If the hub rejected the token, the agent logs it and tries again only every 5 minutes.
 3. Make sure the machine can reach the hub address given in `OVP_HUB`, and that the hub's certificate is trusted (see the previous question).
 4. If you rotated the device token or deleted the device, install again with a new token, or restart the agent after correcting its configuration.
@@ -37,13 +37,13 @@ The agent tells the hub which metrics its platform cannot provide, and the panel
 Anyone who can run commands on the hub machine can reset it from the command line. For a script install, run the commands as the `ovp-hub` service user:
 
 ```sh
-sudo -u ovp-hub ovp-hub user reset-password <name>   # prints a one-time temporary password
-sudo -u ovp-hub ovp-hub user disable-totp <name>     # turns off two-step verification for that user
+sudo -u ovp-hub /opt/ovp-hub/ovp-hub user reset-password <name>   # prints a one-time temporary password
+sudo -u ovp-hub /opt/ovp-hub/ovp-hub user disable-totp <name>     # turns off two-step verification for that user
 ```
 
-The service user owns `/opt/ovp-hub` so that the hub can update itself, so it could have replaced the binary. Run as root, `ovp-hub update`, `user`, `backup` and `doctor` therefore refuse that binary unless you add `--force`.
+The service user owns `/opt/ovp-hub` so that the hub can update itself, so it could have replaced the binary. Run as root, `ovp-hub update`, `user`, `backup` and `doctor` therefore refuse that binary unless you add `--force`. Give the full path `/opt/ovp-hub/ovp-hub`: on RHEL and similar systems `sudo` looks commands up only in its `secure_path`, which leaves out `/usr/local/bin`. Without `sudo`, use `doas -u ovp-hub <command>` or `su -s /bin/sh ovp-hub -c '<command>'`.
 
-`reset-password` shows the temporary password once, ends all sessions of that user, lifts any sign-in lockout of the user name, and requires a new password at the next sign-in. `disable-totp` lifts the lockout as well. Both take effect at once, also in a hub that is running. The commands open the data directory directly, so run them with the same settings as the hub (for example `--data-dir`). With Docker, run them inside the container:
+`reset-password` shows the temporary password once, ends all sessions of that user, lifts any sign-in lockout of the user name, and requires a new password at the next sign-in. `disable-totp` lifts the lockout as well. Both take effect at once, also in a hub that is running. The commands open the data directory directly, so run them with the same settings as the hub (for example `--data-dir`). Run with `sudo -u`, they do not read `/etc/ovp-hub/ovp-hub.env`, which systemd passes only to the service. If you set `OVP_DATA_DIR` or `OVP_MASTER_KEY` there, pass them too, for example by reading that file first (the service user may read it): `sudo -u ovp-hub sh -c 'set -a; . /etc/ovp-hub/ovp-hub.env; exec /opt/ovp-hub/ovp-hub user reset-password <name>'`. With Docker, run them inside the container:
 
 ```sh
 docker exec -it ovp-hub /opt/ovp-hub/ovp-hub user reset-password <name>
@@ -61,7 +61,7 @@ Each two-step verification code works only once. The code you enter to confirm s
 
 ## Where do I find the setup code?
 
-The setup wizard asks for a one-time code so that only someone with access to the hub's machine can create the first administrator. While no administrator exists, the hub logs the code at startup (a warning that contains `setup_code=`) and writes it to `setup-code` in its data directory: `docker logs ovp-hub` or `docker exec ovp-hub cat /data/setup-code` with Docker, `journalctl -u ovp-hub` or `sudo cat /var/lib/ovp-hub/setup-code` for a script install. Each restart makes a new code, so use the newest one. If the wizard says your address is locked, too many wrong codes were tried: wait 15 minutes. See the [quick start](/guide/quick-start).
+The setup wizard asks for a one-time code so that only someone with access to the hub's machine can create the first administrator. While no administrator exists, the hub logs the code at startup (a warning that contains `setup_code=`) and writes it to `setup-code` in its data directory: `docker logs ovp-hub` or `docker exec ovp-hub cat /data/setup-code` with Docker, `journalctl -u ovp-hub` or `sudo cat /var/lib/ovp-hub/setup-code` for a script install. Each restart makes a new code, so use the newest one. If the wizard says "Too many failed attempts…", five wrong codes came from your address within 15 minutes, and it is locked for 15 minutes. The lock is per address. Behind a reverse proxy, set `trusted_proxies` (`OVP_TRUSTED_PROXIES`) to the proxy's address range: otherwise every visitor has the proxy's address and they all share one lock. The lock is kept only in the hub's memory, so restarting the hub lifts it; the restart also makes a new code. See the [quick start](/guide/quick-start).
 
 ## Which user names cannot be used?
 

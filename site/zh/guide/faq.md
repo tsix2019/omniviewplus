@@ -23,7 +23,7 @@
 
 ## 装好采集端后设备一直离线，该检查什么？
 
-1. 在机器上以采集端的服务用户运行 `ovp-agent diagnose`：systemd 或 OpenRC 下执行 `sudo -u ovp-agent ovp-agent diagnose`。以 root 运行时，如果二进制可能被其他账户修改，它会拒绝运行，除非加上 `--force`。它会输出一次采集的结果、本平台无法提供的指标和硬件清单。它不会连接服务端，所以只能确认采集是否正常，不能确认连接是否正常。
+1. 在机器上运行 `ovp-agent diagnose`。在 systemd 或 OpenRC 下，请以采集端的服务用户运行，看到的就是服务所见的结果：`sudo -u ovp-agent /opt/ovp-agent/ovp-agent diagnose`。以自己的用户运行时，请加上 `--config /dev/null`：只有 root 和服务用户可以读取配置文件，而 `diagnose` 不需要令牌。不要以 root 运行。和 `install`、`uninstall`、`update` 一样，以 root 运行的 `diagnose` 会拒绝运行已安装的二进制，因为服务用户可能替换过它。不要为这个二进制加上 `--force`，见[以 root 身份运行采集端](/zh/guide/install-script#root-and-force)。它会输出一次采集的结果、本平台无法提供的指标和硬件清单。它不会连接服务端，所以只能确认采集是否正常，不能确认连接是否正常。
 2. 查看采集端的日志（systemd 下用 `journalctl -u ovp-agent`）。服务端拒绝令牌时采集端会记录下来，此后每 5 分钟才重试一次。
 3. 确认这台机器能访问 `OVP_HUB` 指定的服务端地址，并且信任服务端的证书（见上一个问题）。
 4. 如果轮换过设备令牌或删除过设备，请用新的令牌重新安装，或在修正配置后重启采集端。
@@ -37,13 +37,13 @@
 能在服务端所在机器上执行命令的人，可以用命令行重置。脚本安装时，请以 `ovp-hub` 服务用户执行这些命令：
 
 ```sh
-sudo -u ovp-hub ovp-hub user reset-password <name>   # 输出一次性的临时密码
-sudo -u ovp-hub ovp-hub user disable-totp <name>     # 关闭该用户的两步验证
+sudo -u ovp-hub /opt/ovp-hub/ovp-hub user reset-password <name>   # 输出一次性的临时密码
+sudo -u ovp-hub /opt/ovp-hub/ovp-hub user disable-totp <name>     # 关闭该用户的两步验证
 ```
 
-服务用户拥有 `/opt/ovp-hub`，以便服务端自我升级，因此它有可能替换过二进制。所以以 root 运行时，`ovp-hub update`、`user`、`backup` 和 `doctor` 会拒绝运行这个二进制，除非加上 `--force`。
+服务用户拥有 `/opt/ovp-hub`，以便服务端自我升级，因此它有可能替换过二进制。所以以 root 运行时，`ovp-hub update`、`user`、`backup` 和 `doctor` 会拒绝运行这个二进制，除非加上 `--force`。请写出完整路径 `/opt/ovp-hub/ovp-hub`：在 RHEL 等系统上，`sudo` 只在它的 `secure_path` 中查找命令，而其中不包含 `/usr/local/bin`。没有 `sudo` 时，改用 `doas -u ovp-hub <命令>` 或 `su -s /bin/sh ovp-hub -c '<命令>'`。
 
-`reset-password` 只显示一次临时密码，结束该用户的所有会话，解除该用户名的登录锁定，并要求下次登录时设置新密码。`disable-totp` 同样会解除锁定。两者都立即生效，服务端正在运行时也一样。这两个命令直接打开数据目录，所以要使用与服务端相同的设置（例如 `--data-dir`）。使用 Docker 时在容器内执行：
+`reset-password` 只显示一次临时密码，结束该用户的所有会话，解除该用户名的登录锁定，并要求下次登录时设置新密码。`disable-totp` 同样会解除锁定。两者都立即生效，服务端正在运行时也一样。这两个命令直接打开数据目录，所以要使用与服务端相同的设置（例如 `--data-dir`）。通过 `sudo -u` 运行时，它们不会读取 `/etc/ovp-hub/ovp-hub.env`，systemd 只把这个文件传给服务。如果你在其中设置了 `OVP_DATA_DIR` 或 `OVP_MASTER_KEY`，也要传给命令，例如先读入这个文件（服务用户可以读取它）：`sudo -u ovp-hub sh -c 'set -a; . /etc/ovp-hub/ovp-hub.env; exec /opt/ovp-hub/ovp-hub user reset-password <name>'`。使用 Docker 时在容器内执行：
 
 ```sh
 docker exec -it ovp-hub /opt/ovp-hub/ovp-hub user reset-password <name>
@@ -61,7 +61,7 @@ docker exec -it ovp-hub /opt/ovp-hub/ovp-hub user reset-password <name>
 
 ## 安装码在哪里？
 
-初始化向导要求输入一次性安装码，确保只有能访问服务端所在机器的人才能创建首个管理员。在还没有管理员时，服务端启动时会把安装码写入日志（一条包含 `setup_code=` 的警告），并写入数据目录下的 `setup-code` 文件：Docker 安装用 `docker logs ovp-hub` 或 `docker exec ovp-hub cat /data/setup-code`，脚本安装用 `journalctl -u ovp-hub` 或 `sudo cat /var/lib/ovp-hub/setup-code`。每次重启都会生成新的安装码，请使用最新的那个。如果向导提示你的地址已被锁定，说明输错的次数太多，请等待 15 分钟。见[快速开始](/zh/guide/quick-start)。
+初始化向导要求输入一次性安装码，确保只有能访问服务端所在机器的人才能创建首个管理员。在还没有管理员时，服务端启动时会把安装码写入日志（一条包含 `setup_code=` 的警告），并写入数据目录下的 `setup-code` 文件：Docker 安装用 `docker logs ovp-hub` 或 `docker exec ovp-hub cat /data/setup-code`，脚本安装用 `journalctl -u ovp-hub` 或 `sudo cat /var/lib/ovp-hub/setup-code`。每次重启都会生成新的安装码，请使用最新的那个。如果向导提示「失败次数过多……」，说明 15 分钟内从你的地址输错了 5 次，该地址被锁定 15 分钟。锁定按地址计算。在反向代理之后，请把 `trusted_proxies`（`OVP_TRUSTED_PROXIES`）设为代理的地址范围，否则所有访问者的地址都是代理的地址，会共用同一个锁定。锁定只保存在服务端的内存中，所以重启服务端会解除它；重启也会生成新的安装码。见[快速开始](/zh/guide/quick-start)。
 
 ## 哪些用户名不能使用？
 

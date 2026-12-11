@@ -93,9 +93,9 @@ export OVP_TOKEN
 - 安装、重新安装或修复服务：再次运行安装脚本。它会下载并校验一份新的副本（属于 root），然后运行这份副本。
 - 卸载：使用 `install.sh --uninstall`（见下文）。脚本自己停止并移除服务，从不运行已安装的二进制。
 - 在命令行升级：以拥有该二进制的服务用户身份执行升级，然后重启服务：`sudo -u ovp-agent /opt/ovp-agent/ovp-agent update`，再执行 `systemctl restart ovp-agent` 或 `rc-service ovp-agent restart`。从面板推送的升级不需要这两步。
-- 诊断：同样以服务用户身份运行 `diagnose`：`sudo -u ovp-agent ovp-agent diagnose`。
+- 诊断：同样以服务用户身份运行 `diagnose`：`sudo -u ovp-agent /opt/ovp-agent/ovp-agent diagnose`。
 
-系统没有安装 `sudo` 时，改用 `doas -u ovp-agent <命令>` 或 `su -s /bin/sh ovp-agent -c '<命令>'`。服务用户没有登录 shell，所以 `su` 需要加上 `-s /bin/sh`。
+请写出完整路径 `/opt/ovp-agent/ovp-agent`：在 RHEL 等系统上，`sudo` 只在它的 `secure_path` 中查找命令，而其中不包含 `/usr/local/bin`。系统没有安装 `sudo` 时，改用 `doas -u ovp-agent <命令>` 或 `su -s /bin/sh ovp-agent -c '<命令>'`。服务用户没有登录 shell，所以 `su` 需要加上 `-s /bin/sh`。
 
 `--force` 把拒绝改为警告。它用于你自己检查过的二进制，例如你下载、用 `SHA256SUMS` 校验并以自己的用户身份解压的发布版本：这个文件属于你而不属于 root。不要对已安装的二进制使用它。
 
@@ -121,7 +121,7 @@ curl -fsSL https://mon.example.com/install.sh | sh -s -- --uninstall
 
 服务以它自己的虚拟账户 `NT SERVICE\OmniViewPlusAgent` 运行。这个账户由 Windows 管理，不与其他服务共用。它可以修改程序目录（自行升级需要）、读取配置文件、写入状态目录；普通用户这些都做不到。在旧版本（以 `LocalService` 运行）之上重新安装时，服务会改用新账户，并移除 `LocalService` 对程序目录的权限。从面板推送的升级不会更改账户，所以这样的采集端会继续以 `LocalService` 运行，直到你再次运行 `install.ps1`。
 
-由于服务账户可以修改程序目录，这里适用与 Linux 相同的规则：在管理员提示符下，从 `%ProgramFiles%\OmniViewPlus\agent\` 运行的 `ovp-agent.exe install`、`uninstall`、`update` 和 `diagnose` 会拒绝执行，除非加上 `--force`（见[以 root 身份运行采集端](#root-and-force)）。要重新安装或从服务端获取最新的采集端，请再次运行 `install.ps1`。`-Uninstall` 通过服务管理器停止并删除服务，不运行已安装的 `ovp-agent.exe`。
+由于服务账户可以修改程序目录，这里适用与 Linux 相同的规则：在管理员提示符下，从 `%ProgramFiles%\OmniViewPlus\agent\` 运行的 `ovp-agent.exe install`、`uninstall`、`update` 和 `diagnose` 会拒绝执行，除非加上 `--force`（见[以 root 身份运行采集端](#root-and-force)）。请改为在非管理员提示符下运行 `diagnose`。只有管理员和服务可以读取 `config.yaml`，所以要让它使用一份空配置：`& 'C:\Program Files\OmniViewPlus\agent\ovp-agent.exe' diagnose --config NUL`。要重新安装或从服务端获取最新的采集端，请再次运行 `install.ps1`。`-Uninstall` 通过服务管理器停止并删除服务，不运行已安装的 `ovp-agent.exe`。
 
 直接写在命令里的令牌会保存进 PowerShell 历史记录，在开启了脚本块日志的机器上还会进入事件日志。要避免这一点，先把令牌放进环境变量，命令里不再写这个参数：
 
@@ -139,7 +139,7 @@ $env:OVP_TOKEN = Read-Host -Prompt 'device token'
    curl -fsSL https://mon.example.com/install.sh | sh -s -- --hub https://mon.example.com --enroll-token <token>
    ```
 
-首次连接时，服务端创建设备并为它签发独立的设备令牌，采集端把令牌保存在自己的状态目录中。服务端通过机器指纹识别机器，所以在同一台机器上执行两次不会产生第二台设备。
+首次连接时，服务端创建设备并为它签发独立的设备令牌，采集端把令牌保存在自己的状态目录中。服务端通过机器指纹识别机器，所以在同一台机器上执行两次不会产生第二台设备。在服务端已经认识的机器上再次执行时，需要该设备当前分组下一个可用的注册令牌（未过期，且还有剩余使用次数），并且和登记新机器一样，会用掉该令牌的一次使用次数。已用尽、已过期或属于其他分组的令牌会被拒绝，此后采集端每 5 分钟才重试一次。如果设备已被移到其他分组，请使用那个分组的令牌。
 
 ## 检查安装结果
 
@@ -148,7 +148,7 @@ ovp-agent version    # 版本与联系方式
 ovp-agent diagnose   # 每个采集器执行一次采集并打印结果，同时列出本平台不支持的项
 ```
 
-某项指标缺失时，先运行 `ovp-agent diagnose`。请以自己的用户身份运行；在 systemd 和 OpenRC 上，也可以以服务用户身份运行，看到的就是服务所见的结果：`sudo -u ovp-agent ovp-agent diagnose`。以 root 身份运行时，它会拒绝运行服务用户的二进制（见[以 root 身份运行采集端](#root-and-force)）。采集端的配置项见[采集端配置](/zh/reference/agent-config)。
+某项指标缺失时，先运行 `ovp-agent diagnose`。在 systemd 和 OpenRC 上，请以服务用户身份运行，看到的就是服务所见的结果：`sudo -u ovp-agent /opt/ovp-agent/ovp-agent diagnose`。你自己的用户无法读取保存着令牌的配置文件，所以以自己的用户运行时，要让 `diagnose` 使用一份空配置：`ovp-agent diagnose --config /dev/null`。`diagnose` 不需要令牌；如果配置文件设置了 `collectors`，请再加上 `--collectors`。以 root 身份运行时，它会拒绝运行服务用户的二进制（见[以 root 身份运行采集端](#root-and-force)）。采集端的配置项见[采集端配置](/zh/reference/agent-config)。
 
 ## 不用 Docker 运行服务端
 
@@ -171,6 +171,8 @@ sudo sh install-hub.sh
 | `--purge` | 与 `--uninstall` 一起使用：同时删除数据目录和配置文件 |
 | `--dry-run` | 只打印将要执行的操作，不做任何改动 |
 
+脚本完成后，打开 `http://<this-host>:4399` 创建管理员。初始化向导会要求输入一次性安装码：`sudo cat /var/lib/ovp-hub/setup-code`，或在 `journalctl -u ovp-hub` 中查找包含 `setup_code=` 的那一行。脚本结束时也会打印这两个位置。在管理员创建之前，每次重启都会生成新的安装码，见[常见问题](/zh/guide/faq)。
+
 ### 手动安装
 
 1. 从[发布页](https://github.com/tsix2019/omniviewplus/releases)下载 `ovp-hub_<version>_<os>_<arch>.tar.gz`（Windows 为 `.zip`）和 `SHA256SUMS`。服务端提供 Linux（amd64、arm64、armv7）、Windows（amd64）、macOS（amd64、arm64）的构建。
@@ -185,6 +187,8 @@ sudo sh install-hub.sh
    ```sh
    ./ovp-hub serve --data-dir ./data
    ```
+
+   在管理员创建之前，服务端启动时会把一次性安装码写入日志（包含 `setup_code=` 的那一行），并写入数据目录下的 `setup-code`，这里就是 `./data/setup-code`。初始化向导会要求输入它。
 
 压缩包里还有一个 `agents/` 目录，包含全部架构的采集端。服务端启动时会导入它，安装脚本就可以从服务端下载采集端。
 

@@ -102,7 +102,7 @@ ovp-agent uninstall   remove the system service (configuration and state are kep
 ovp-agent diagnose    print one collection run of every collector and what is not supported
 ```
 
-`install`, `diagnose` and `run` accept the flags above. `diagnose` does not contact the hub. `install` and `uninstall` need root or administrator rights. Run as root or administrator, `install`, `uninstall` and `update` refuse a binary that another account may have modified, such as the installed one, unless `--force` is given; see [Running the agent as root](/guide/install-script#root-and-force).
+`install`, `diagnose` and `run` accept the flags above. `diagnose` does not contact the hub. `install` and `uninstall` need root or administrator rights. Run as root or administrator, `install`, `uninstall`, `update` and `diagnose` refuse a binary that another account may have modified, such as the installed one, unless `--force` is given; see [Running the agent as root](/guide/install-script#root-and-force). Only root and the service user (on Windows, administrators and the service) may read the configuration file, so `diagnose` run as another user needs an empty configuration: `--config /dev/null`, or `--config NUL` on Windows. `diagnose` needs no token.
 
 ## Connection behaviour
 

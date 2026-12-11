@@ -93,9 +93,9 @@ To help with that, `ovp-agent install`, `ovp-agent uninstall`, `ovp-agent update
 - To install, reinstall or repair the service, run the install script again. It downloads and verifies a fresh copy, which belongs to root, and runs that copy.
 - To uninstall, use `install.sh --uninstall` (below). The script stops and removes the service itself and never runs the installed binary.
 - To upgrade on the command line, run the update as the service user, which owns the binary, then restart the service: `sudo -u ovp-agent /opt/ovp-agent/ovp-agent update`, then `systemctl restart ovp-agent` or `rc-service ovp-agent restart`. Upgrades pushed from the panel need neither.
-- To diagnose, run `diagnose` as the service user too: `sudo -u ovp-agent ovp-agent diagnose`.
+- To diagnose, run `diagnose` as the service user too: `sudo -u ovp-agent /opt/ovp-agent/ovp-agent diagnose`.
 
-Where `sudo` is not installed, use `doas -u ovp-agent <command>` or `su -s /bin/sh ovp-agent -c '<command>'` instead. The service user has no login shell, so `su` needs `-s /bin/sh`.
+Give the full path `/opt/ovp-agent/ovp-agent`: on RHEL and similar systems `sudo` looks commands up only in its `secure_path`, which leaves out `/usr/local/bin`. Where `sudo` is not installed, use `doas -u ovp-agent <command>` or `su -s /bin/sh ovp-agent -c '<command>'` instead. The service user has no login shell, so `su` needs `-s /bin/sh`.
 
 `--force` turns the refusal into a warning. It exists for a binary you have checked yourself, for example a release you downloaded, verified against `SHA256SUMS` and unpacked as your own user, so that the file belongs to you rather than to root. Do not use it with the installed binary.
 
@@ -121,7 +121,7 @@ The script installs the agent to `%ProgramFiles%\OmniViewPlus\agent\` and regist
 
 The service runs as its own virtual account, `NT SERVICE\OmniViewPlusAgent`. Windows manages this account, and no other service shares it. It may modify the program directory, which the self-upgrade needs, read the configuration file and write the state directory. Ordinary users can do neither. Reinstalling over an agent from an earlier version, which ran as `LocalService`, moves the service to the new account and removes the `LocalService` permission from the program directory. An upgrade pushed from the panel does not change the account, so such an agent keeps running as `LocalService` until you run `install.ps1` again.
 
-Because the service account may modify the program directory, the same rule as on Linux applies: from an elevated prompt, `ovp-agent.exe install`, `uninstall`, `update` and `diagnose` refuse to run from `%ProgramFiles%\OmniViewPlus\agent\` unless you pass `--force` (see [Running the agent as root](#root-and-force)). Run `install.ps1` again to reinstall or to get the newest agent from your hub. `-Uninstall` stops and deletes the service through the service manager and does not run the installed `ovp-agent.exe`.
+Because the service account may modify the program directory, the same rule as on Linux applies: from an elevated prompt, `ovp-agent.exe install`, `uninstall`, `update` and `diagnose` refuse to run from `%ProgramFiles%\OmniViewPlus\agent\` unless you pass `--force` (see [Running the agent as root](#root-and-force)). Run `diagnose` from a prompt that is not elevated instead. Only administrators and the service may read `config.yaml`, so point it at an empty configuration: `& 'C:\Program Files\OmniViewPlus\agent\ovp-agent.exe' diagnose --config NUL`. Run `install.ps1` again to reinstall or to get the newest agent from your hub. `-Uninstall` stops and deletes the service through the service manager and does not run the installed `ovp-agent.exe`.
 
 A token typed into the command is stored in the PowerShell history and, where script block logging is on, in the event log. To avoid that, set it in the environment first and leave the parameter out:
 
@@ -139,7 +139,7 @@ $env:OVP_TOKEN = Read-Host -Prompt 'device token'
    curl -fsSL https://mon.example.com/install.sh | sh -s -- --hub https://mon.example.com --enroll-token <token>
    ```
 
-On first contact the hub creates the device and issues it a device token of its own, which the agent stores in its state directory. The hub recognises a machine by a fingerprint, so running the command twice on one machine does not create a second device.
+On first contact the hub creates the device and issues it a device token of its own, which the agent stores in its state directory. The hub recognises a machine by a fingerprint, so running the command twice on one machine does not create a second device. Running it again on a machine the hub already knows needs a usable token of the device's current group, one that has not expired and has a use left, and it uses up one of the token's uses, like enrolling a new machine. A spent or expired token, or one of another group, is refused, and the agent then tries again only every 5 minutes. If the device was moved to another group, use a token of that group.
 
 ## Check an installation
 
@@ -148,7 +148,7 @@ ovp-agent version    # version and contact information
 ovp-agent diagnose   # one collection run of every collector, and what this platform does not support
 ```
 
-`ovp-agent diagnose` is the first thing to run when a metric is missing. Run it as your own user, or, on systemd and OpenRC, as the service user to see what the service sees: `sudo -u ovp-agent ovp-agent diagnose`. Run as root, it refuses the service user's binary (see [Running the agent as root](#root-and-force)). The agent's settings are described in [Agent configuration](/reference/agent-config).
+`ovp-agent diagnose` is the first thing to run when a metric is missing. On systemd and OpenRC, run it as the service user to see what the service sees: `sudo -u ovp-agent /opt/ovp-agent/ovp-agent diagnose`. Your own user cannot read the configuration file, which holds the token, so as that user point `diagnose` at an empty configuration: `ovp-agent diagnose --config /dev/null`. `diagnose` needs no token; add `--collectors` if your configuration file sets them. Run as root, it refuses the service user's binary (see [Running the agent as root](#root-and-force)). The agent's settings are described in [Agent configuration](/reference/agent-config).
 
 ## Hub without Docker
 
@@ -171,6 +171,8 @@ It downloads the latest release and checks the archive against the release's `SH
 | `--purge` | With `--uninstall`: also delete the data directory and the settings file |
 | `--dry-run` | Print what would be done without changing anything |
 
+When the script is done, open `http://<this-host>:4399` and create the administrator. The setup wizard asks for a one-time setup code: `sudo cat /var/lib/ovp-hub/setup-code`, or the line containing `setup_code=` in `journalctl -u ovp-hub`. The script prints both places when it finishes. Every restart makes a new code until the administrator exists; see the [FAQ](/guide/faq).
+
 ### By hand
 
 1. Download `ovp-hub_<version>_<os>_<arch>.tar.gz` (`.zip` for Windows) and `SHA256SUMS` from the [releases page](https://github.com/tsix2019/omniviewplus/releases). The hub is built for Linux (amd64, arm64, armv7), Windows (amd64) and macOS (amd64, arm64).
@@ -185,6 +187,8 @@ It downloads the latest release and checks the archive against the release's `SH
    ```sh
    ./ovp-hub serve --data-dir ./data
    ```
+
+   Until the administrator exists, the hub logs a one-time setup code at startup (the line containing `setup_code=`) and writes it to `setup-code` in the data directory, here `./data/setup-code`. The setup wizard asks for it.
 
 The archive also contains an `agents/` directory with the agent for every architecture. The hub imports it on start so install scripts can download agents from the hub.
 
