@@ -372,6 +372,41 @@ func TestEditedProbeRunsAtOnce(t *testing.T) {
 	}
 }
 
+// Editing only interval_sec runs the probe at once and then on the new
+// cadence.
+func TestEditedIntervalChangesCadence(t *testing.T) {
+	e := newEnv(t, "local")
+	ctx := context.Background()
+	id := e.add(store.Probe{Name: "ssh", Kind: "tcp", Target: listen(t), IntervalSec: 60, Enabled: true})
+	e.p.Tick(ctx)
+
+	e.clk.Advance(30 * time.Second)
+	p := e.probe(id)
+	p.IntervalSec = 20
+	if err := e.st.ReplaceProbe(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	e.p.Tick(ctx)
+	if n := e.results(id); n != 2 {
+		t.Fatalf("results right after the edit = %d, want 2 (an edit makes the probe due)", n)
+	}
+	e.clk.Advance(10 * time.Second)
+	e.p.Tick(ctx)
+	if n := e.results(id); n != 2 {
+		t.Fatalf("results 10 s after the edit = %d, want 2", n)
+	}
+	e.clk.Advance(10 * time.Second)
+	e.p.Tick(ctx)
+	if n := e.results(id); n != 3 {
+		t.Fatalf("results 20 s after the edit = %d, want 3 (new interval 20 s)", n)
+	}
+	e.clk.Advance(20 * time.Second) // 80 s after the first run: the old cadence would run at 90 s
+	e.p.Tick(ctx)
+	if n := e.results(id); n != 4 {
+		t.Fatalf("results 40 s after the edit = %d, want 4", n)
+	}
+}
+
 func TestRestartKeepsCadence(t *testing.T) {
 	e := newEnv(t, "local")
 	ctx := context.Background()
