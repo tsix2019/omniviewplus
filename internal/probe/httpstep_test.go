@@ -404,3 +404,20 @@ func TestDNSFailureDetailNamesNoHost(t *testing.T) {
 		t.Fatalf("Run() = %+v, want the fixed dns text", res)
 	}
 }
+
+// Like the phase-1 http probe, a step tries every allowed address of a host
+// name in turn: an unreachable first address does not fail the probe.
+func TestStepTriesEveryAllowedAddress(t *testing.T) {
+	srv := newAPIServer(t)
+	_, port, err := net.SplitHostPort(strings.TrimPrefix(srv.URL, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Nothing listens on [::1]:port (or IPv6 is off): the first dial fails.
+	r := newTestRunner(loopbackOnly)
+	r.Resolver = staticResolver{"::1", "203.0.113.7", "127.0.0.1"}
+	res := r.Run(context.Background(), multistep([]*ovpv1.HttpStep{{Url: "http://svc.test:" + port + "/health"}}))
+	if !res.OK {
+		t.Fatalf("Run() = %+v, want OK through the second allowed address", res)
+	}
+}

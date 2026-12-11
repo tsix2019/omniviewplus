@@ -54,25 +54,18 @@ func substitute(s string, vars map[string]string) (string, error) {
 }
 
 // httpClient returns a client whose every connection, including the ones made
-// for redirects, goes to an IP that passed the allowlist. Environment proxies
-// are not used because they would hide the real destination.
+// for redirects, goes through the phase-1 guard: it resolves the host
+// itself, keeps the addresses the allowlist accepts and dials them in turn,
+// never the name, so a second DNS answer cannot redirect the connection.
+// Environment proxies are not used because they would hide the real
+// destination.
 func (r *Runner) httpClient(kind string) *http.Client {
-	dialer := &net.Dialer{}
+	g := &guard{allow: r.allow(), kind: kind, res: r.resolver(), dial: (&net.Dialer{}).DialContext}
 	tr := &http.Transport{
 		Proxy:             nil,
 		DisableKeepAlives: true,
 		TLSClientConfig:   &tls.Config{RootCAs: r.RootCAs, MinVersion: tls.VersionTLS12},
-		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			host, port, err := net.SplitHostPort(addr)
-			if err != nil {
-				return nil, err
-			}
-			ip, err := r.pin(ctx, kind, host)
-			if err != nil {
-				return nil, err
-			}
-			return dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
-		},
+		DialContext:       g.DialContext,
 	}
 	return &http.Client{
 		Transport: tr,
