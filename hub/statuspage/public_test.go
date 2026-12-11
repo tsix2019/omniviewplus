@@ -1,6 +1,7 @@
 package statuspage
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -623,6 +624,12 @@ func TestCustomDomainEscapedPathsStayIsolated(t *testing.T) {
 		"/api/v1/public/status/" + fxSlug + "/badge/../../../../../healthz",
 		"/ws%2Fagent",
 		"/status%2F" + fxSlug + "%2F..%2F..%2Flogin",
+		// Double encoding: decoded once, "%2F" stays literal text.
+		"/api%252Fv1%252Fpublic%252Fstatus%252F" + fxSlug,
+		"/api/v1/public/status/" + fxSlug + "%252Fbadge%252F1.svg",
+		"/api/v1/public/status/%256Dain",
+		"/status%252F" + fxSlug,
+		"/assets%252Fapp.js",
 	} {
 		rec := getOn(env, testDomain, p)
 		if rec.Code != http.StatusNotFound {
@@ -1021,5 +1028,29 @@ func TestCustomDomainAssetDotDotIs404(t *testing.T) {
 		if rec := getOn(env, testDomain, p); rec.Code != http.StatusOK {
 			t.Errorf("GET %s = %d, want 200", p, rec.Code)
 		}
+	}
+}
+
+// In an absolute-form request line ("GET http://host/path HTTP/1.1") the
+// URL's host takes precedence over the Host header (net/http, RFC 9112
+// section 3.2.2), so the custom-domain decision follows the request
+// target. Isolation is a browser-origin boundary, not access control.
+func TestCustomDomainAbsoluteFormRequest(t *testing.T) {
+	env, pub := publicEnv(t, true, testDomain)
+	env.Handler = pub.Wrap(panelStub(env))
+	read := func(raw string) *http.Request {
+		t.Helper()
+		req, err := http.ReadRequest(bufio.NewReader(strings.NewReader(raw)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.RemoteAddr = hubtest.RemoteAddr
+		return req
+	}
+	if rec := serve(env, read("GET http://"+testDomain+"/login HTTP/1.1\r\nHost: hub.test\r\n\r\n")); rec.Code != http.StatusNotFound {
+		t.Errorf("absolute form naming the custom domain, Host: panel = %d, want 404", rec.Code)
+	}
+	if rec := serve(env, read("GET http://hub.test/login HTTP/1.1\r\nHost: "+testDomain+"\r\n\r\n")); rec.Code != http.StatusTeapot {
+		t.Errorf("absolute form naming the panel, Host: custom domain = %d, want pass-through", rec.Code)
 	}
 }
