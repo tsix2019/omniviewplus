@@ -37,10 +37,11 @@ var (
 )
 
 type Store struct {
-	clk clock.Clock
-	log *slog.Logger
-	w   *sql.DB // single connection, used only by the writer goroutine
-	r   *sql.DB // read-only pool
+	path string // database file, for VacuumInto's own connection
+	clk  clock.Clock
+	log  *slog.Logger
+	w    *sql.DB // single connection, used only by the writer goroutine
+	r    *sql.DB // read-only pool
 
 	ops  chan writeOp
 	wake chan struct{} // nudges the writer when a batch is full
@@ -51,14 +52,16 @@ type Store struct {
 	closeErr  error
 
 	b batch
+
+	// beforeVacuum, when set by a test, runs right before VACUUM INTO.
+	beforeVacuum func()
 }
 
-// writeOp is one unit of work for the writer goroutine. Exactly one of fn,
-// raw and flush is set.
+// writeOp is one unit of work for the writer goroutine. Exactly one of fn
+// and flush is set.
 type writeOp struct {
 	ctx   context.Context
 	fn    func(tx *sql.Tx) error // runs inside a transaction
-	raw   func(db *sql.DB) error // runs outside a transaction (VACUUM INTO)
 	flush bool                   // force-commit the buffered batch
 	res   chan error
 }
@@ -92,6 +95,7 @@ func Open(ctx context.Context, path string, clk clock.Clock) (*Store, error) {
 	r.SetMaxOpenConns(readerConns)
 
 	s := &Store{
+		path: path,
 		clk:  clk,
 		log:  slog.Default(),
 		w:    w,
@@ -260,12 +264,6 @@ func (s *Store) handle(op writeOp) {
 	switch {
 	case op.flush:
 		op.res <- s.flush(true)
-	case op.raw != nil:
-		if err := s.flush(true); err != nil {
-			op.res <- err
-			return
-		}
-		op.res <- op.raw(s.w)
 	default:
 		op.res <- s.runTx(op.ctx, op.fn)
 	}
