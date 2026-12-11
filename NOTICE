@@ -1,0 +1,13 @@
+OmniViewPlus
+Copyright 2026 The OmniViewPlus Authors
+
+This product is licensed under the Apache License, Version 2.0.
+A copy of the license is in the LICENSE file.
+
+Project home: https://github.com/tsix2019/omniviewplus
+Contact: tsix2019@gmail.com
+
+OmniViewPlus is built with third-party open-source components. Each of them
+is distributed under its own license, which can be found in that component's
+source distribution. The Go modules in use are listed in go.mod and the
+JavaScript packages in web/package.json and site/package.json.
