@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/tsix2019/omniviewplus/hub/api"
@@ -15,6 +17,39 @@ import (
 
 // maxTestErrorBytes bounds the reason returned by a test send.
 const maxTestErrorBytes = 300
+
+// minTestInterval is the shortest time between two test sends of a channel.
+const minTestInterval = 10 * time.Second
+
+// testGate throttles the test sends of one channel: mu is held while a test
+// is in flight (taken with TryLock, never waited on) and guards last, the
+// engine-clock time the previous test started.
+type testGate struct {
+	mu   sync.Mutex
+	last time.Time
+}
+
+func rateLimited(msg string) error {
+	return api.Error(http.StatusTooManyRequests, "rate_limited", msg)
+}
+
+// startTest claims the channel's test slot. It fails with 429 while another
+// test of the channel is in flight or within minTestInterval of the previous
+// one. On success the caller must call the returned release.
+func (e *Engine) startTest(channelID int64) (release func(), err error) {
+	v, _ := e.testGates.LoadOrStore(channelID, &testGate{})
+	g := v.(*testGate)
+	if !g.mu.TryLock() {
+		return nil, rateLimited("a test of this channel is already running")
+	}
+	now := e.clk.Now()
+	if !g.last.IsZero() && now.Sub(g.last) < minTestInterval {
+		g.mu.Unlock()
+		return nil, rateLimited("wait 10 seconds between tests of a channel")
+	}
+	g.last = now
+	return g.mu.Unlock, nil
+}
 
 type channelJSON struct {
 	ID          int64           `json:"id"`
@@ -230,12 +265,19 @@ func (e *Engine) deleteChannel(s *api.Server) api.HandlerFunc {
 		if err != nil {
 			return err
 		}
+		old, err := e.st.GetChannel(r.Context(), id)
+		if errors.Is(err, store.ErrNotFound) {
+			return notFound("channel")
+		} else if err != nil {
+			return err
+		}
 		if err := e.st.DeleteChannel(r.Context(), id); errors.Is(err, store.ErrNotFound) {
 			return notFound("channel")
 		} else if err != nil {
 			return err
 		}
-		s.Audit(r, "channel.delete", strconv.FormatInt(id, 10), nil)
+		e.testGates.Delete(id)
+		s.Audit(r, "channel.delete", strconv.FormatInt(id, 10), map[string]any{"name": old.Name, "type": old.Type})
 		w.WriteHeader(http.StatusNoContent)
 		return nil
 	}
@@ -244,7 +286,8 @@ func (e *Engine) deleteChannel(s *api.Server) api.HandlerFunc {
 // testChannel sends one test message and reports the outcome in the body: a
 // channel that rejects the message is a result, not an API error. The channel
 // packages scrub URLs and credentials from their errors; the reason is also
-// bounded here and never written to the audit log.
+// bounded here and never written to the audit log. Tests are throttled per
+// channel (see startTest); a throttled request sends nothing.
 func (e *Engine) testChannel(s *api.Server) api.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) error {
 		id, err := pathID(r)
@@ -257,6 +300,11 @@ func (e *Engine) testChannel(s *api.Server) api.HandlerFunc {
 		} else if err != nil {
 			return err
 		}
+		release, err := e.startTest(id)
+		if err != nil {
+			return err
+		}
+		defer release()
 		out := channelTestJSON{OK: true}
 		if err := e.disp.Test(r.Context(), id); err != nil {
 			out = channelTestJSON{Error: boundTestError(err.Error())}

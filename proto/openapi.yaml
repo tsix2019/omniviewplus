@@ -988,7 +988,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ChannelTestResult' }
         default:
-          description: Error.
+          description: Error (404 not_found; 429 rate_limited while a test of the channel is running or within 10 s of the previous one, and nothing is sent).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }

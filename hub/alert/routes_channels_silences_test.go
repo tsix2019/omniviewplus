@@ -144,7 +144,9 @@ func TestChannelsAPI(t *testing.T) {
 	into[errorBody](t, e.call(op, "POST", "/api/v1/channels/9999/test", nil), 404)
 
 	// A failed delivery is a 200 with the reason, and the reason never leaks the query string.
+	// (Tests of one channel are at least minTestInterval apart.)
 	hook.Close()
+	e.clk.Advance(minTestInterval)
 	result = into[channelTestJSON](t, e.call(op, "POST", path+"/test", nil), 200)
 	if result.OK || result.Error == "" || strings.Contains(result.Error, "token=abc") {
 		t.Fatalf("failed test result: %+v", result)
@@ -529,5 +531,174 @@ func TestBoundTestError(t *testing.T) {
 		if len(got) > maxTestErrorBytes || !utf8.ValidString(got) || !strings.HasPrefix(s, strings.TrimSuffix(got, "...")) {
 			t.Errorf("boundTestError(%d bytes) = %d bytes %q", len(s), len(got), got)
 		}
+	}
+	if got := boundTestError(""); got != "send failed" {
+		t.Errorf("empty message: %q, want \"send failed\"", got)
+	}
+	if got := boundTestError("bad \xff\xfe bytes"); !utf8.ValidString(got) || got != "bad "+string(utf8.RuneError)+" bytes" {
+		t.Errorf("invalid UTF-8: %q", got)
+	}
+	if got := boundTestError(strings.Repeat("\xff", 1000)); len(got) > maxTestErrorBytes || !utf8.ValidString(got) {
+		t.Errorf("long invalid UTF-8: %d bytes %q", len(got), got)
+	}
+}
+
+func TestChannelTestIsThrottled(t *testing.T) {
+	e := newAPIEnv(t)
+	hook := newHookServer(t)
+	op := auth.RoleOperator
+	create := func(name string) string {
+		c := into[channelBody](t, e.call(op, "POST", "/api/v1/channels", map[string]any{
+			"name": name, "type": "webhook", "config": map[string]any{"url": hook.URL}}), 201)
+		return fmt.Sprintf("/api/v1/channels/%d/test", c.ID)
+	}
+	first, second := create("first"), create("second")
+
+	into[channelTestJSON](t, e.call(op, "POST", first, nil), 200)
+	e.clk.Advance(minTestInterval - time.Millisecond)
+	if body := into[errorBody](t, e.call(op, "POST", first, nil), 429); body.Error.Code != "rate_limited" {
+		t.Fatalf("error code %q, want rate_limited", body.Error.Code)
+	}
+	// The limit is per channel.
+	into[channelTestJSON](t, e.call(op, "POST", second, nil), 200)
+	if got := len(hook.take()); got != 2 {
+		t.Fatalf("%d requests sent, want 2 (the throttled test sends nothing)", got)
+	}
+
+	e.clk.Advance(time.Millisecond)
+	if result := into[channelTestJSON](t, e.call(op, "POST", first, nil), 200); !result.OK {
+		t.Fatalf("test after the interval: %+v", result)
+	}
+	if got := len(hook.take()); got != 1 {
+		t.Fatalf("%d requests sent, want 1", got)
+	}
+	if n := e.auditCount("channel.test"); n != 3 {
+		t.Fatalf("%d channel.test audit entries, want 3 (throttled tests are not audited)", n)
+	}
+}
+
+func TestChannelTestOneAtATime(t *testing.T) {
+	e := newAPIEnv(t)
+	op := auth.RoleOperator
+	started := make(chan struct{}, 2)
+	release := make(chan struct{})
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		started <- struct{}{}
+		<-release
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(slow.Close)
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(release) }) }
+	t.Cleanup(unblock) // runs before slow.Close
+
+	c := into[channelBody](t, e.call(op, "POST", "/api/v1/channels", map[string]any{
+		"name": "slow", "type": "webhook", "config": map[string]any{"url": slow.URL}}), 201)
+	path := fmt.Sprintf("/api/v1/channels/%d/test", c.ID)
+
+	done := make(chan *hubtest.Response, 1)
+	go func() { done <- e.h.DoRaw(op, "POST", path, nil) }()
+	recv(t, started)
+	// The interval has passed, but the first test is still running.
+	e.clk.Advance(minTestInterval)
+	if body := into[errorBody](t, e.call(op, "POST", path, nil), 429); body.Error.Code != "rate_limited" {
+		t.Fatalf("error code %q, want rate_limited", body.Error.Code)
+	}
+	unblock()
+	if rec := recv(t, done); rec.Status != 200 {
+		t.Fatalf("first test: status %d; body: %s", rec.Status, rec.Body)
+	}
+	if result := into[channelTestJSON](t, e.call(op, "POST", path, nil), 200); !result.OK {
+		t.Fatalf("test after the first finished: %+v", result)
+	}
+	if got := len(started); got != 1 {
+		t.Fatalf("%d requests reached the server after the first, want 1", got)
+	}
+}
+
+// lastAuditDetail decodes the detail of the newest audit entry for action.
+func (e *apiEnv) lastAuditDetail(action string) map[string]any {
+	e.t.Helper()
+	var raw string
+	err := e.st.Reader().QueryRow(`SELECT detail FROM audit_log WHERE action=? ORDER BY id DESC LIMIT 1`, action).Scan(&raw)
+	if err != nil {
+		e.t.Fatalf("audit %s: %v", action, err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal([]byte(raw), &m); err != nil {
+		e.t.Fatalf("audit %s detail %q: %v", action, raw, err)
+	}
+	return m
+}
+
+func TestDeleteAuditsRecordWhatWasDeleted(t *testing.T) {
+	e := newAPIEnv(t)
+	op := auth.RoleOperator
+	dev := e.device("web-1", "edge")
+
+	c := into[channelBody](t, e.call(op, "POST", "/api/v1/channels", map[string]any{
+		"name": "ops hook", "type": "webhook", "config": map[string]any{"url": "https://example.com/h?token=abc"}}), 201)
+	path := fmt.Sprintf("/api/v1/channels/%d", c.ID)
+	if rec := e.call(op, "DELETE", path, nil); rec.Status != 204 {
+		t.Fatalf("delete channel: %d %s", rec.Status, rec.Body)
+	}
+	if got := e.lastAuditDetail("channel.delete"); len(got) != 2 || got["name"] != "ops hook" || got["type"] != "webhook" {
+		t.Fatalf("channel.delete detail: %+v", got)
+	}
+
+	sl := into[silenceJSON](t, e.call(op, "POST", "/api/v1/silences", map[string]any{
+		"scope_type": "device", "scope_value": fmt.Sprint(dev), "ends_at": e.clk.Now().UnixMilli() + time.Hour.Milliseconds()}), 201)
+	spath := fmt.Sprintf("/api/v1/silences/%d", sl.ID)
+	if rec := e.call(op, "DELETE", spath, nil); rec.Status != 204 {
+		t.Fatalf("delete silence: %d %s", rec.Status, rec.Body)
+	}
+	if got := e.lastAuditDetail("silence.delete"); len(got) != 2 || got["scope_type"] != "device" || got["scope_value"] != fmt.Sprint(dev) {
+		t.Fatalf("silence.delete detail: %+v", got)
+	}
+
+	// Missing rows are still a 404 and leave no audit entry.
+	into[errorBody](t, e.call(op, "DELETE", path, nil), 404)
+	into[errorBody](t, e.call(op, "DELETE", spath, nil), 404)
+	if e.auditCount("channel.delete") != 1 || e.auditCount("silence.delete") != 1 {
+		t.Fatalf("audit counts: channel.delete %d, silence.delete %d", e.auditCount("channel.delete"), e.auditCount("silence.delete"))
+	}
+}
+
+func TestChannelTypeCannotChange(t *testing.T) {
+	e := newAPIEnv(t)
+	op := auth.RoleOperator
+	plain := map[string]any{"webhook": "https://open.feishu.cn/open-apis/bot/v2/hook/tok-123", "secret": "sec-123"}
+	c := into[channelBody](t, e.call(op, "POST", "/api/v1/channels", map[string]any{"name": "f", "type": "feishu", "config": plain}), 201)
+	path := fmt.Sprintf("/api/v1/channels/%d", c.ID)
+
+	// Both configs would pass dingtalk's Validate: the type check alone rejects them.
+	before, _ := e.storedConfig(c.ID)
+	for name, cfg := range map[string]map[string]any{"masked": c.Config, "plain": plain} {
+		rec := e.call(op, "PUT", path, map[string]any{"name": "f", "type": "dingtalk", "config": cfg})
+		if body := into[errorBody](t, rec, 400); body.Error.Code != "bad_request" {
+			t.Errorf("%s config: error code %q", name, body.Error.Code)
+		}
+		if after, _ := e.storedConfig(c.ID); !bytes.Equal(before, after) {
+			t.Fatalf("%s config: a rejected type change altered the stored config", name)
+		}
+	}
+	if ch, err := e.st.GetChannel(t.Context(), c.ID); err != nil || ch.Type != "feishu" {
+		t.Fatalf("type after rejected changes: %+v, %v", ch, err)
+	}
+
+	// The current type may be given explicitly.
+	updated := into[channelBody](t, e.call(op, "PUT", path, map[string]any{"name": "f", "type": "feishu", "config": c.Config}), 200)
+	if updated.Type != "feishu" {
+		t.Fatalf("updated type %q", updated.Type)
+	}
+	if _, m := e.storedConfig(c.ID); m["webhook"] != plain["webhook"] || m["secret"] != plain["secret"] {
+		t.Fatalf("stored config after a same-type update: %+v", m)
+	}
+
+	// config is required on update too.
+	before, _ = e.storedConfig(c.ID)
+	into[errorBody](t, e.call(op, "PUT", path, map[string]any{"name": "f"}), 400)
+	if after, _ := e.storedConfig(c.ID); !bytes.Equal(before, after) {
+		t.Fatal("an update without config altered the stored config")
 	}
 }

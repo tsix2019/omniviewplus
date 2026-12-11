@@ -56,6 +56,9 @@ type Engine struct {
 	// this set instead of stopping. lastRulesErrLog rate-limits that error log.
 	lastRules       []store.AlertRule
 	lastRulesErrLog time.Time
+
+	// testGates throttles test sends: channel id -> *testGate.
+	testGates sync.Map
 }
 
 func NewEngine(st *store.Store, ing *ingest.Hub, n *notify.Dispatcher, bus *stream.Bus, clk clock.Clock, publicURL string) *Engine {

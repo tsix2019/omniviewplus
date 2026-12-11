@@ -109,12 +109,29 @@ func (e *Engine) deleteSilence(s *api.Server) api.HandlerFunc {
 		if err != nil {
 			return err
 		}
+		// The store has no single-silence read; the table holds few rows.
+		silences, err := e.st.ListSilences(r.Context())
+		if err != nil {
+			return err
+		}
+		var old *store.Silence
+		for i := range silences {
+			if silences[i].ID == id {
+				old = &silences[i]
+				break
+			}
+		}
+		if old == nil {
+			return notFound("silence")
+		}
 		if err := e.st.DeleteSilence(r.Context(), id); errors.Is(err, store.ErrNotFound) {
 			return notFound("silence")
 		} else if err != nil {
 			return err
 		}
-		s.Audit(r, "silence.delete", strconv.FormatInt(id, 10), nil)
+		s.Audit(r, "silence.delete", strconv.FormatInt(id, 10), map[string]any{
+			"scope_type": old.ScopeType, "scope_value": old.ScopeValue,
+		})
 		w.WriteHeader(http.StatusNoContent)
 		return nil
 	}
