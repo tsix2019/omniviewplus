@@ -1,0 +1,171 @@
+/* Design tokens. Colours have a light and a dark set; everything else is shared.
+   The dark set appears twice (explicit and system) and tokens.test.ts keeps
+   the two copies identical. */
+
+/* scale */
+:root {
+  --ovp-space-1: 4px;
+  --ovp-space-2: 8px;
+  --ovp-space-3: 12px;
+  --ovp-space-4: 16px;
+  --ovp-space-5: 24px;
+  --ovp-space-6: 32px;
+  --ovp-space-7: 48px;
+  --ovp-space-8: 64px;
+  --ovp-radius-sm: 8px;
+  --ovp-radius-md: 12px;
+  --ovp-radius-lg: 18px;
+  --ovp-radius-pill: 999px;
+  --ovp-blur: 18px;
+  --ovp-blur-strong: 32px;
+  --ovp-saturate: 160%;
+  --ovp-shadow-1: 0 1px 2px var(--ovp-shadow-color), 0 4px 16px var(--ovp-shadow-color);
+  --ovp-shadow-2: 0 2px 6px var(--ovp-shadow-color), 0 12px 32px var(--ovp-shadow-color);
+  --ovp-shadow-3: 0 8px 24px var(--ovp-shadow-color), 0 24px 64px var(--ovp-shadow-color);
+  --ovp-font: system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --ovp-font-mono: ui-monospace, 'SF Mono', 'Cascadia Mono', Consolas, 'Liberation Mono', monospace;
+  --ovp-text-xs: 0.75rem;
+  --ovp-text-sm: 0.875rem;
+  --ovp-text-md: 1rem;
+  --ovp-text-lg: 1.125rem;
+  --ovp-text-xl: 1.375rem;
+  --ovp-text-2xl: 1.75rem;
+  --ovp-weight-regular: 400;
+  --ovp-weight-medium: 550;
+  --ovp-weight-bold: 650;
+  --ovp-leading: 1.5;
+  --ovp-dur: 160ms;
+  --ovp-ease: cubic-bezier(0.2, 0, 0, 1);
+  --ovp-topbar-h: 56px;
+  --ovp-tabbar-h: 64px;
+  --ovp-sidebar-w: 232px;
+  --ovp-content-max: 1440px;
+}
+
+/* theme: light */
+:root {
+  color-scheme: light;
+  --ovp-bg: #eef2f8;
+  --ovp-bg-glow-1: rgba(99, 132, 255, 0.28);
+  --ovp-bg-glow-2: rgba(56, 189, 248, 0.22);
+  --ovp-bg-glow-3: rgba(168, 85, 247, 0.16);
+  --ovp-surface: rgba(255, 255, 255, 0.62);
+  --ovp-surface-strong: rgba(255, 255, 255, 0.82);
+  --ovp-surface-solid: #f8fafc;
+  --ovp-border: rgba(15, 23, 42, 0.1);
+  --ovp-border-strong: rgba(15, 23, 42, 0.2);
+  --ovp-highlight: rgba(255, 255, 255, 0.75);
+  --ovp-text: #0f172a;
+  --ovp-text-2: #475569;
+  --ovp-text-3: #64748b;
+  --ovp-accent: #2563eb;
+  --ovp-accent-strong: #1d4ed8;
+  --ovp-accent-contrast: #ffffff;
+  --ovp-accent-soft: rgba(37, 99, 235, 0.12);
+  --ovp-ok: #15803d;
+  --ovp-warn: #b45309;
+  --ovp-crit: #dc2626;
+  --ovp-info: #0369a1;
+  --ovp-muted: #64748b;
+  --ovp-ok-soft: rgba(21, 128, 61, 0.12);
+  --ovp-warn-soft: rgba(180, 83, 9, 0.12);
+  --ovp-crit-soft: rgba(220, 38, 38, 0.12);
+  --ovp-info-soft: rgba(3, 105, 161, 0.12);
+  --ovp-muted-soft: rgba(100, 116, 139, 0.12);
+  --ovp-focus: #2563eb;
+  --ovp-grid-line: rgba(15, 23, 42, 0.08);
+  --ovp-chart-1: #2563eb;
+  --ovp-chart-2: #0d9488;
+  --ovp-chart-3: #d97706;
+  --ovp-chart-4: #db2777;
+  --ovp-chart-5: #7c3aed;
+  --ovp-chart-6: #65a30d;
+  --ovp-overlay: rgba(15, 23, 42, 0.35);
+  --ovp-shadow-color: rgba(15, 23, 42, 0.08);
+}
+
+/* theme: dark */
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --ovp-bg: #0b1020;
+  --ovp-bg-glow-1: rgba(59, 130, 246, 0.3);
+  --ovp-bg-glow-2: rgba(14, 165, 233, 0.18);
+  --ovp-bg-glow-3: rgba(139, 92, 246, 0.2);
+  --ovp-surface: rgba(17, 24, 39, 0.55);
+  --ovp-surface-strong: rgba(17, 24, 39, 0.8);
+  --ovp-surface-solid: #111827;
+  --ovp-border: rgba(148, 163, 184, 0.18);
+  --ovp-border-strong: rgba(148, 163, 184, 0.32);
+  --ovp-highlight: rgba(255, 255, 255, 0.08);
+  --ovp-text: #e5e7eb;
+  --ovp-text-2: #a3b1c6;
+  --ovp-text-3: #8391a7;
+  --ovp-accent: #60a5fa;
+  --ovp-accent-strong: #93c5fd;
+  --ovp-accent-contrast: #0b1020;
+  --ovp-accent-soft: rgba(96, 165, 250, 0.16);
+  --ovp-ok: #4ade80;
+  --ovp-warn: #fbbf24;
+  --ovp-crit: #f87171;
+  --ovp-info: #38bdf8;
+  --ovp-muted: #94a3b8;
+  --ovp-ok-soft: rgba(74, 222, 128, 0.14);
+  --ovp-warn-soft: rgba(251, 191, 36, 0.14);
+  --ovp-crit-soft: rgba(248, 113, 113, 0.16);
+  --ovp-info-soft: rgba(56, 189, 248, 0.14);
+  --ovp-muted-soft: rgba(148, 163, 184, 0.14);
+  --ovp-focus: #93c5fd;
+  --ovp-grid-line: rgba(148, 163, 184, 0.14);
+  --ovp-chart-1: #60a5fa;
+  --ovp-chart-2: #2dd4bf;
+  --ovp-chart-3: #fbbf24;
+  --ovp-chart-4: #f472b6;
+  --ovp-chart-5: #a78bfa;
+  --ovp-chart-6: #a3e635;
+  --ovp-overlay: rgba(2, 6, 23, 0.6);
+  --ovp-shadow-color: rgba(0, 0, 0, 0.35);
+}
+
+@media (prefers-color-scheme: dark) {
+  /* theme: dark (system) */
+  :root:not([data-theme='light']) {
+    color-scheme: dark;
+    --ovp-bg: #0b1020;
+    --ovp-bg-glow-1: rgba(59, 130, 246, 0.3);
+    --ovp-bg-glow-2: rgba(14, 165, 233, 0.18);
+    --ovp-bg-glow-3: rgba(139, 92, 246, 0.2);
+    --ovp-surface: rgba(17, 24, 39, 0.55);
+    --ovp-surface-strong: rgba(17, 24, 39, 0.8);
+    --ovp-surface-solid: #111827;
+    --ovp-border: rgba(148, 163, 184, 0.18);
+    --ovp-border-strong: rgba(148, 163, 184, 0.32);
+    --ovp-highlight: rgba(255, 255, 255, 0.08);
+    --ovp-text: #e5e7eb;
+    --ovp-text-2: #a3b1c6;
+    --ovp-text-3: #8391a7;
+    --ovp-accent: #60a5fa;
+    --ovp-accent-strong: #93c5fd;
+    --ovp-accent-contrast: #0b1020;
+    --ovp-accent-soft: rgba(96, 165, 250, 0.16);
+    --ovp-ok: #4ade80;
+    --ovp-warn: #fbbf24;
+    --ovp-crit: #f87171;
+    --ovp-info: #38bdf8;
+    --ovp-muted: #94a3b8;
+    --ovp-ok-soft: rgba(74, 222, 128, 0.14);
+    --ovp-warn-soft: rgba(251, 191, 36, 0.14);
+    --ovp-crit-soft: rgba(248, 113, 113, 0.16);
+    --ovp-info-soft: rgba(56, 189, 248, 0.14);
+    --ovp-muted-soft: rgba(148, 163, 184, 0.14);
+    --ovp-focus: #93c5fd;
+    --ovp-grid-line: rgba(148, 163, 184, 0.14);
+    --ovp-chart-1: #60a5fa;
+    --ovp-chart-2: #2dd4bf;
+    --ovp-chart-3: #fbbf24;
+    --ovp-chart-4: #f472b6;
+    --ovp-chart-5: #a78bfa;
+    --ovp-chart-6: #a3e635;
+    --ovp-overlay: rgba(2, 6, 23, 0.6);
+    --ovp-shadow-color: rgba(0, 0, 0, 0.35);
+  }
+}

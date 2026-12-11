@@ -1,0 +1,33 @@
+/* Glass surface: translucent fill + backdrop blur + hairline border with a top highlight. */
+.glass {
+  background: var(--ovp-surface);
+  -webkit-backdrop-filter: blur(var(--ovp-blur)) saturate(var(--ovp-saturate));
+  backdrop-filter: blur(var(--ovp-blur)) saturate(var(--ovp-saturate));
+  border: 1px solid var(--ovp-border);
+  border-radius: var(--ovp-radius-lg);
+  box-shadow: inset 0 1px 0 var(--ovp-highlight), var(--ovp-shadow-1);
+}
+
+.glass--strong {
+  background: var(--ovp-surface-strong);
+  -webkit-backdrop-filter: blur(var(--ovp-blur-strong)) saturate(var(--ovp-saturate));
+  backdrop-filter: blur(var(--ovp-blur-strong)) saturate(var(--ovp-saturate));
+  box-shadow: inset 0 1px 0 var(--ovp-highlight), var(--ovp-shadow-3);
+}
+
+/* Without backdrop-filter a translucent surface is hard to read: go opaque. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .glass,
+  .glass--strong {
+    background: var(--ovp-surface-solid);
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .glass,
+  .glass--strong {
+    background: var(--ovp-surface-solid);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
