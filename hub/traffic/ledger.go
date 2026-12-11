@@ -27,9 +27,13 @@ const (
 	// "restarting" at maxCounter saturates here instead of overflowing, and
 	// rx + tx plus adjustments still fit in an int64.
 	maxCycleBytes = 1 << 60
-	// recordTimeout bounds how long the recorder waits to hand one batch to
-	// the store's writer. A batch that is dropped loses nothing: the stored
-	// baseline stays, so the next report's delta contains its bytes.
+	// recordTimeout is the context deadline of one batch. store.Write
+	// honours it only while the batch waits to be queued for the writer;
+	// once queued, the recorder waits until the writer runs it, however long
+	// that takes, and a batch whose deadline passed meanwhile fails to begin
+	// its transaction and is dropped. Observe never waits for any of this
+	// (it only queues). A dropped batch loses nothing: the stored baseline
+	// stays, so the next report's delta contains its bytes.
 	recordTimeout = time.Minute
 )
 
