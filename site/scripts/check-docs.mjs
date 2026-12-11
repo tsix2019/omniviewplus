@@ -1,0 +1,129 @@
+// Structural checks for the documentation pages. This is the "test suite" of the
+// docs: it fails when a page is missing in one language, when a configuration key
+// from the phase 1 spec is not documented, or when a page shows a foreign email.
+// Usage: node scripts/check-docs.mjs   (run from /site; exits 1 on problems)
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { dirname, join, relative, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const siteDir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+
+// Every page must exist at <path> (English) and zh/<path> (Chinese).
+const PAGES = [
+  'index.md',
+  'guide/quick-start.md',
+  'guide/install-docker.md',
+  'guide/install-script.md',
+  'guide/alerts.md',
+  'guide/update-checks.md',
+  'guide/faq.md',
+  'reference/hub-config.md',
+  'reference/agent-config.md',
+  'api/index.md',
+  'contact.md',
+]
+
+// Phase 1 spec, section 8.2.
+const HUB_KEYS = [
+  'OVP_LISTEN', 'OVP_DATA_DIR', 'OVP_PUBLIC_URL', 'OVP_TLS_CERT', 'OVP_TLS_KEY',
+  'OVP_TRUSTED_PROXIES', 'OVP_REPORT_INTERVAL', 'OVP_RETENTION_RAW', 'OVP_RETENTION_1M',
+  'OVP_RETENTION_1H', 'OVP_RETENTION_ALERTS', 'OVP_RETENTION_AUDIT', 'OVP_MIN_FREE_MB',
+  'OVP_BACKUP_DIR', 'OVP_BACKUP_INTERVAL', 'OVP_BACKUP_KEEP', 'OVP_MASTER_KEY',
+  'OVP_UPDATE_CHECK', 'OVP_GITHUB_MIRROR', 'OVP_LOG_LEVEL',
+  'listen', 'data_dir', 'public_url', 'tls_cert', 'tls_key', 'trusted_proxies',
+  'report_interval', 'retention.raw', 'retention.m1', 'retention.h1', 'retention.alerts',
+  'retention.audit', 'min_free_mb', 'backup.dir', 'backup.interval', 'backup.keep',
+  'update.check', 'update.github_mirror', 'log_level',
+]
+
+// Settings the code has but spec 8.2 does not list (hub/config/config.go): every
+// setting except the master key also has a command-line flag, there is a --config
+// flag, and OVP_INSTALL_TYPE is read by both binaries. The pages must document them,
+// so they are checked together with the spec keys.
+const HUB_CODE_EXTRA = [
+  'OVP_INSTALL_TYPE', '--config', '--listen', '--data-dir', '--public-url', '--tls-cert',
+  '--tls-key', '--trusted-proxies', '--report-interval', '--retention-raw', '--retention-1m',
+  '--retention-1h', '--retention-alerts', '--retention-audit', '--min-free-mb', '--backup-dir',
+  '--backup-interval', '--backup-keep', '--update-check', '--github-mirror', '--log-level',
+]
+
+// Phase 1 spec, section 7.2.
+const AGENT_KEYS = [
+  'OVP_HUB', 'OVP_TOKEN', 'OVP_TOKEN_FILE', 'OVP_ENROLL_TOKEN', 'OVP_NAME', 'OVP_STATE_DIR',
+  'OVP_COLLECTORS', 'OVP_PROBE_ALLOW', 'OVP_CA_FILE', 'OVP_PUBLIC_IP_URL', 'OVP_UPDATE_CHECK',
+  'OVP_GITHUB_MIRROR', 'OVP_LOG_LEVEL',
+  '--hub', '--token', '--token-file', '--enroll-token', '--name', '--state-dir', '--collectors',
+  '--probe-allow', '--ca-file', '--public-ip-url', '--update-check', '--github-mirror', '--log-level',
+  'hub', 'token', 'token_file', 'enroll_token', 'name', 'state_dir', 'collectors', 'probe_allow',
+  'ca_file', 'public_ip_url', 'update_check', 'github_mirror', 'log_level',
+]
+
+// Settings the code has but spec 7.2 does not list (agent/config/config.go).
+const AGENT_CODE_EXTRA = ['OVP_INSTALL_TYPE', '--config']
+
+// Phase 1 spec, section 9.3.
+const CHANNEL_TYPES = ['feishu', 'wecom', 'dingtalk', 'bark', 'webhook', 'email', 'telegram', 'ntfy']
+
+const problems = []
+
+function listMarkdown(dir) {
+  const out = []
+  for (const name of readdirSync(dir)) {
+    if (name === 'node_modules' || name === '.vitepress' || name === 'scripts' || name === 'public') continue
+    const p = join(dir, name)
+    if (statSync(p).isDirectory()) out.push(...listMarkdown(p))
+    else if (name.endsWith('.md')) out.push(relative(siteDir, p).replaceAll('\\', '/'))
+  }
+  return out
+}
+
+function read(page) {
+  const p = resolve(siteDir, page)
+  return existsSync(p) ? readFileSync(p, 'utf8') : null
+}
+
+// 1. Required pages exist in both languages.
+for (const page of PAGES) {
+  for (const p of [page, `zh/${page}`]) {
+    if (read(p) === null) problems.push(`${p}: page is missing`)
+  }
+}
+
+// 2. No page exists in only one language.
+const all = listMarkdown(siteDir)
+const en = new Set(all.filter((p) => !p.startsWith('zh/')))
+const zh = new Set(all.filter((p) => p.startsWith('zh/')).map((p) => p.slice(3)))
+for (const p of en) if (!zh.has(p)) problems.push(`${p}: no Chinese counterpart at zh/${p}`)
+for (const p of zh) if (!en.has(p)) problems.push(`zh/${p}: no English counterpart at ${p}`)
+
+// 3. Every key, flag and channel type appears as inline code in both languages.
+function requireCode(page, tokens) {
+  for (const p of [page, `zh/${page}`]) {
+    const text = read(p)
+    if (text === null) continue
+    for (const t of tokens) {
+      if (!text.includes(`\`${t}\``)) problems.push(`${p}: \`${t}\` is not documented`)
+    }
+  }
+}
+requireCode('reference/hub-config.md', [...HUB_KEYS, ...HUB_CODE_EXTRA])
+requireCode('reference/agent-config.md', [...AGENT_KEYS, ...AGENT_CODE_EXTRA])
+requireCode('guide/alerts.md', CHANNEL_TYPES)
+
+// 4. The only real email address on the site is the project contact address.
+const meta = JSON.parse(readFileSync(resolve(siteDir, 'meta.json'), 'utf8'))
+const emailRe = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g
+for (const p of all) {
+  for (const m of read(p).matchAll(emailRe)) {
+    const addr = m[0]
+    if (addr === meta.contactEmail || /@(.+\.)?example\.(com|org|net)$/.test(addr)) continue
+    problems.push(`${p}: unexpected email address ${addr}`)
+  }
+}
+
+if (problems.length > 0) {
+  for (const p of problems) console.error(`check-docs: ${p}`)
+  console.error(`check-docs: ${problems.length} problem(s)`)
+  process.exit(1)
+}
+console.log(`check-docs: OK (${all.length} pages, ${PAGES.length} required per language)`)

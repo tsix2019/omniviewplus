@@ -1,0 +1,120 @@
+# Install with Docker
+
+Two images are published on the GitHub Container Registry:
+
+| Image | Platforms |
+|---|---|
+| `ghcr.io/tsix2019/omniviewplus-hub` | `linux/amd64`, `linux/arm64`, `linux/arm/v7` |
+| `ghcr.io/tsix2019/omniviewplus-agent` | `linux/amd64`, `linux/arm64`, `linux/arm/v7`, `linux/386`, `linux/riscv64` |
+
+## Hub
+
+### Docker Compose
+
+```yaml
+services:
+  ovp-hub:
+    image: ghcr.io/tsix2019/omniviewplus-hub:latest
+    container_name: ovp-hub
+    restart: unless-stopped
+    ports:
+      - "4399:4399"
+    volumes:
+      - ovp-hub-data:/data
+    environment:
+      # The address users and agents use to reach the hub. Needed behind a
+      # reverse proxy; remove the line if you reach the hub directly.
+      OVP_PUBLIC_URL: "https://mon.example.com"
+
+volumes:
+  ovp-hub-data:
+```
+
+```sh
+docker compose up -d
+```
+
+Then open port `4399` in a browser and follow the [quick start](/guide/quick-start) from step 2. The repository also contains this file as [`deploy/docker-compose.yml`](https://github.com/tsix2019/omniviewplus/blob/main/deploy/docker-compose.yml), with the agent service ready to uncomment.
+
+### What the image does
+
+- The hub runs as the unprivileged user `10001`.
+- All state is under `/data`: the database, the master key file `master.key`, backups in `/data/backups` and, if you create one, `config.yaml`.
+- The container has a health check that calls `/healthz`.
+- The image contains the agent binaries for every supported architecture, so install scripts can download the agent from your hub instead of from GitHub.
+
+If you bind-mount a host directory instead of using a named volume, make it writable for user `10001`:
+
+```sh
+sudo mkdir -p /srv/ovp-hub
+sudo chown -R 10001:10001 /srv/ovp-hub
+```
+
+### Settings
+
+Every setting of the hub can be given as an environment variable. The full list is in [Hub configuration](/reference/hub-config). The ones most often used with Docker:
+
+| Variable | Purpose |
+|---|---|
+| `OVP_PUBLIC_URL` | External address of the hub, used in install commands and notification links |
+| `OVP_TRUSTED_PROXIES` | CIDR ranges of your reverse proxy, so the hub trusts its `X-Forwarded-*` headers |
+| `OVP_MASTER_KEY` | Supply the master key yourself instead of keeping it in `/data/master.key` |
+| `OVP_UPDATE_CHECK` | Set to `false` to turn off the daily update check |
+
+### Behind a reverse proxy
+
+When the hub sits behind nginx, Caddy, Traefik or similar, set both of these on the hub:
+
+- `OVP_PUBLIC_URL`, for example `https://mon.example.com`. Without it, install commands are built from the `Host` header of each request (the hub never uses `X-Forwarded-Host`), which is wrong when the proxy rewrites `Host`, and notifications contain no link.
+- `OVP_TRUSTED_PROXIES`, the address range of the proxy. The hub honours `X-Forwarded-Proto` and `X-Forwarded-For` only from these addresses; without them it sees every client as the proxy.
+
+The proxy must also handle two paths specially:
+
+- `/ws/agent` is a long-lived WebSocket connection, so the proxy has to pass the `Upgrade` and `Connection` headers.
+- `/api/v1/stream` (live updates for the panel, server-sent events) must not be buffered.
+
+A complete nginx example is in [`deploy/nginx.conf.example`](https://github.com/tsix2019/omniviewplus/blob/main/deploy/nginx.conf.example).
+
+### Updating
+
+A hub running in Docker does not replace its own binary. When the **About** page reports a new version, pull the new image and recreate the container:
+
+```sh
+docker compose pull
+docker compose up -d
+```
+
+### Backups
+
+The hub writes a consistent snapshot of the database to `/data/backups` every 24 hours and keeps the last 7. The master key is **not** part of those snapshots. Keep a copy of `/data/master.key` together with your backups. Without it, a restored database works, but notification channel secrets and two-step verification have to be set up again.
+
+## Agent
+
+The install script is the recommended way to run the agent, because the agent reads host metrics directly. Use the container when you cannot or do not want to install a binary on the host.
+
+```sh
+docker run -d --name ovp-agent --restart unless-stopped \
+  --network host --pid host \
+  -v /proc:/host/proc:ro \
+  -v /sys:/host/sys:ro \
+  -v /:/host/root:ro \
+  -v ovp-agent-state:/var/lib/ovp-agent \
+  -e HOST_PROC=/host/proc -e HOST_SYS=/host/sys -e HOST_ETC=/host/root/etc \
+  -e OVP_HUB=https://mon.example.com \
+  -e OVP_ENROLL_TOKEN=<enrollment token> \
+  ghcr.io/tsix2019/omniviewplus-agent:latest
+```
+
+Why each option is there:
+
+| Option | Reason |
+|---|---|
+| `--network host` | Network metrics describe the host's interfaces, and probes can reach services on the host |
+| `--pid host` | Process probes see the host's processes |
+| `/proc`, `/sys` (read-only), `HOST_PROC`, `HOST_SYS` | CPU, memory, disk I/O and network counters of the host; the two variables tell the agent where they are mounted |
+| `/` (read-only) | Disk usage of the host's file systems |
+| `ovp-agent-state` volume | Keeps the device token the hub issued, so a recreated container is the same device |
+
+Instead of an enrollment token you can pass a device token with `OVP_TOKEN`. Anyone who can run `docker inspect` on the host can read environment variables of a container, so keep the token in a `.env` file or a Compose secret rather than in shell history. All settings are listed in [Agent configuration](/reference/agent-config); `deploy/docker-compose.yml` contains the same agent service as a commented-out block.
+
+An agent running in Docker does not upgrade itself. Pull the new image and recreate the container.
