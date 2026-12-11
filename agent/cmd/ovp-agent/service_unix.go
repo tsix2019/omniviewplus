@@ -5,6 +5,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/user"
@@ -52,7 +53,11 @@ const (
 )
 
 func init() {
-	installService = func(cfg *config.Config, exe string) (string, error) { return hostSystem().install(cfg, exe) }
+	installService = func(cfg *config.Config, exe string, force bool) (string, error) {
+		s := hostSystem()
+		s.force = force
+		return s.install(cfg, exe)
+	}
 	uninstallService = func() (string, error) { return hostSystem().uninstall() }
 	checkPrivileges = func(exe string, c privCheck) (string, error) { return hostSystem().preflight(exe, c) }
 }
@@ -71,6 +76,11 @@ type system struct {
 	fchown func(f *os.File, owner, group string) error
 	// inspect returns the owner and mode of path, following a symlink.
 	inspect func(path string) (pathInfo, error)
+	// inspectFile returns the owner and mode of an open file.
+	inspectFile func(f *os.File) (pathInfo, error)
+	// force is --force of install: placeBinary copies a binary that another
+	// account may have modified.
+	force bool
 }
 
 // pathInfo is what preflight needs to know about a file or directory.
@@ -107,13 +117,24 @@ func hostSystem() *system {
 			if err != nil {
 				return pathInfo{}, err
 			}
-			st, ok := fi.Sys().(*syscall.Stat_t)
-			if !ok {
-				return pathInfo{}, fmt.Errorf("%s: no owner information", path)
+			return infoOf(path, fi)
+		},
+		inspectFile: func(f *os.File) (pathInfo, error) {
+			fi, err := f.Stat()
+			if err != nil {
+				return pathInfo{}, err
 			}
-			return pathInfo{uid: st.Uid, gid: st.Gid, mode: fi.Mode()}, nil
+			return infoOf(f.Name(), fi)
 		},
 	}
+}
+
+func infoOf(path string, fi os.FileInfo) (pathInfo, error) {
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return pathInfo{}, fmt.Errorf("%s: no owner information", path)
+	}
+	return pathInfo{uid: st.Uid, gid: st.Gid, mode: fi.Mode()}, nil
 }
 
 // lchown changes ownership by user and group name. It never follows a symlink:
@@ -144,13 +165,13 @@ func lookupIDs(owner, group string) (uid, gid int, err error) {
 	return uid, gid, nil
 }
 
-// preflight runs before install, uninstall and update do anything else.
-// install and uninstall need root. Run as root, every one of them refuses a
-// binary that another account may have modified (see privCheck) unless
-// --force is given: under systemd and OpenRC the installed binary and its
-// directory belong to the service user, so a compromised service could have
-// replaced the file that "sudo ovp-agent" now executes. Without root, update
-// runs with the rights of its user and is not checked.
+// preflight runs before install, uninstall, update and diagnose do anything
+// else. install and uninstall need root. Run as root, every one of them
+// refuses a binary that another account may have modified (see privCheck)
+// unless --force is given: under systemd and OpenRC the installed binary and
+// its directory belong to the service user, so a compromised service could
+// have replaced the file that "sudo ovp-agent" now executes. Without root,
+// update and diagnose run with the rights of their user and are not checked.
 func (s *system) preflight(exe string, c privCheck) (warning string, err error) {
 	if s.euid != 0 {
 		if c.needAdmin {
@@ -165,44 +186,85 @@ func (s *system) preflight(exe string, c privCheck) (warning string, err error) 
 	if c.force {
 		return fmt.Sprintf("warning: --force: running %s as root although %s", exe, problem), nil
 	}
-	return "", fmt.Errorf("refusing to run %s as root: %s, so another account (such as the %s service user, "+
-		"which owns %s so that the agent can upgrade itself) may have replaced it, and whatever it holds now would run as root. %s "+
+	who := "another account"
+	if s.dedicatedUser() {
+		who = fmt.Sprintf("another account (such as the %s service user, which owns %s so that the agent can upgrade itself)", serviceUser, ownedBinDir)
+	}
+	return "", fmt.Errorf("refusing to run %s as root: %s, so %s may have replaced it, and whatever it holds now would run as root. %s "+
 		"If you have checked this file yourself, run the command again with --force",
-		exe, problem, serviceUser, ownedBinDir, unixAdvice(c.cmd, exe))
+		exe, problem, who, s.advice(c.cmd, exe))
 }
 
-// unixAdvice says how to do cmd without running an untrusted binary as root.
-func unixAdvice(cmd, exe string) string {
+// dedicatedUser reports whether the agent runs as the service user here:
+// under systemd and OpenRC. Under procd and launchd it runs as root.
+func (s *system) dedicatedUser() bool {
+	mgr, err := s.manager()
+	return err == nil && (mgr == mgrSystemd || mgr == mgrOpenRC)
+}
+
+// advice says how to do cmd without running an untrusted binary as root.
+// Only the installed binary of a service user install is run as that user;
+// any other file is run by the account that owns it.
+func (s *system) advice(cmd, exe string) string {
+	asService := s.dedicatedUser() && within(filepath.Clean(exe), ownedBinDir)
 	switch cmd {
 	case "uninstall":
 		return `Remove the agent with "install.sh --uninstall" instead, which does not run the installed binary.`
 	case "update":
-		return fmt.Sprintf(`Upgrade from the panel, or run the update as the service user instead: "sudo -u %s %s update", then restart the service.`, serviceUser, exe)
+		if asService {
+			return fmt.Sprintf(`Upgrade from the panel, or run the update as the service user instead: "%s", then restart the service.`, s.asServiceUser(exe+" update"))
+		}
+		return "Upgrade from the panel, or run the update without root, as the account that owns the file."
+	case "diagnose":
+		if asService {
+			return fmt.Sprintf(`Run it as the service user instead: "%s".`, s.asServiceUser(exe+" diagnose"))
+		}
+		return "Run it without root, or copy a verified binary to a directory only root can write and run that copy."
 	}
 	return "Install with install.sh instead, which downloads and verifies a fresh copy, or copy a verified binary to a directory only root can write."
 }
 
+// asServiceUser returns a command line that runs cmd as the service user,
+// through sudo, else doas, else su (the service user has no login shell).
+func (s *system) asServiceUser(cmd string) string {
+	switch {
+	case s.has("sudo"):
+		return "sudo -u " + serviceUser + " " + cmd
+	case s.has("doas"):
+		return "doas -u " + serviceUser + " " + cmd
+	}
+	return "su -s /bin/sh " + serviceUser + " -c '" + cmd + "'"
+}
+
 // foreignWritable describes why another account than root may have changed
 // exe: it, or the directory it is in, is owned by another account or is
-// writable by group or others. It returns "" when neither is the case. On
-// macOS a directory writable by the admin group (often /usr/local/bin, through
-// Homebrew) is accepted: members of admin can become root anyway.
+// writable by group or others. It returns "" when neither is the case.
 func (s *system) foreignWritable(exe string) string {
 	for _, p := range []string{exe, filepath.Dir(exe)} {
 		info, err := s.inspect(s.path(p))
 		if err != nil {
 			return fmt.Sprintf("the owner of %s cannot be checked (%v)", p, err)
 		}
-		if info.uid != 0 {
-			return fmt.Sprintf("%s is owned by uid %d, not by root", p, info.uid)
+		if problem := s.foreignInfo(p, info, p != exe); problem != "" {
+			return problem
 		}
-		perm := info.mode.Perm()
-		if p != exe && s.goos == "darwin" && (info.gid == 0 || info.gid == macAdminGID) && perm&0o002 == 0 {
-			perm &^= 0o020
-		}
-		if perm&0o022 != 0 {
-			return fmt.Sprintf("%s is writable by its group or others (mode %04o)", p, info.mode.Perm())
-		}
+	}
+	return ""
+}
+
+// foreignInfo is foreignWritable for one file or directory p. On macOS a
+// directory writable by the admin group (often /usr/local/bin, through
+// Homebrew) is accepted: members of admin can become root anyway.
+func (s *system) foreignInfo(p string, info pathInfo, isDir bool) string {
+	if info.uid != 0 {
+		return fmt.Sprintf("%s is owned by uid %d, not by root", p, info.uid)
+	}
+	perm := info.mode.Perm()
+	if isDir && s.goos == "darwin" && (info.gid == 0 || info.gid == macAdminGID) && perm&0o002 == 0 {
+		perm &^= 0o020
+	}
+	if perm&0o022 != 0 {
+		return fmt.Sprintf("%s is writable by its group or others (mode %04o)", p, info.mode.Perm())
 	}
 	return ""
 }
@@ -421,15 +483,17 @@ func binaryPath(mgr string) string {
 // executed cannot be written to. The temporary file gets a fresh name and is
 // created exclusively: the service user owns /opt/ovp-agent and could have
 // planted a symlink under any fixed name. A non-empty owner gets the file
-// through its descriptor before the rename.
+// through its descriptor before the rename. The source is opened once,
+// checked on that descriptor (see openSource) and copied from it.
 func (s *system) placeBinary(exe, dst, owner string) error {
 	if filepath.Clean(exe) == dst {
 		return nil
 	}
-	data, err := os.ReadFile(s.path(exe))
+	src, err := s.openSource(exe)
 	if err != nil {
 		return err
 	}
+	defer src.Close()
 	full := s.path(dst)
 	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
 		return err
@@ -438,7 +502,7 @@ func (s *system) placeBinary(exe, dst, owner string) error {
 	if err != nil {
 		return err
 	}
-	_, werr := tmp.Write(data)
+	_, werr := io.Copy(tmp, src)
 	var oerr error
 	if owner != "" {
 		oerr = s.fchown(tmp, owner, owner)
@@ -452,6 +516,33 @@ func (s *system) placeBinary(exe, dst, owner string) error {
 		return err
 	}
 	return nil
+}
+
+// openSource opens exe for copying. preflight checked the path, but the file
+// found there may have changed since, through a directory further up that
+// another account can write; so, run as root without --force, the open file
+// itself must be a regular file that root owns and only root can write.
+func (s *system) openSource(exe string) (*os.File, error) {
+	f, err := os.Open(s.path(exe))
+	if err != nil {
+		return nil, err
+	}
+	info, err := s.inspectFile(f)
+	switch {
+	case err != nil:
+		err = fmt.Errorf("check %s: %w", exe, err)
+	case !info.mode.IsRegular():
+		err = fmt.Errorf("%s is not a regular file", exe)
+	case s.euid == 0 && !s.force:
+		if problem := s.foreignInfo(exe, info, false); problem != "" {
+			err = fmt.Errorf("refusing to copy %s as root: %s. If you have checked this file yourself, run the command again with --force", exe, problem)
+		}
+	}
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	return f, nil
 }
 
 // checkPaths refuses configuration and state paths that would change meaning

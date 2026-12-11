@@ -5,6 +5,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -83,7 +84,7 @@ var (
 )
 
 func init() {
-	installService = installWindowsService
+	installService = func(cfg *config.Config, exe string, _ bool) (string, error) { return installWindowsService(cfg, exe) }
 	uninstallService = uninstallWindowsService
 	checkPrivileges = func(exe string, c privCheck) (string, error) {
 		return windowsPreflight(exe, filepath.Dir(windowsBinaryPath(os.Getenv("ProgramFiles"))),
@@ -100,12 +101,12 @@ func windowsBinaryPath(programFiles string) string {
 	return filepath.Join(programFiles, meta.Name, "agent", binaryName)
 }
 
-// windowsPreflight runs before install, uninstall and update. install and
-// uninstall need an elevated prompt. The service account may modify the
-// program directory (for the self-upgrade), so an elevated run of a binary
-// from there is refused unless --force is given (see privCheck): a
+// windowsPreflight runs before install, uninstall, update and diagnose.
+// install and uninstall need an elevated prompt. The service account may
+// modify the program directory (for the self-upgrade), so an elevated run of
+// a binary from there is refused unless --force is given (see privCheck): a
 // compromised service could have replaced it, as on Unix. Without elevation
-// update runs with the rights of its user and is not checked.
+// update and diagnose run with the rights of their user and are not checked.
 func windowsPreflight(exe, binDir string, elevated bool, c privCheck) (warning string, err error) {
 	if !elevated {
 		if c.needAdmin {
@@ -121,8 +122,11 @@ func windowsPreflight(exe, binDir string, elevated bool, c privCheck) (warning s
 		return fmt.Sprintf("warning: --force: running %s as administrator although %s", exe, problem), nil
 	}
 	advice := "Run install.ps1 again instead, which downloads and verifies a fresh copy."
-	if c.cmd == "uninstall" {
+	switch c.cmd {
+	case "uninstall":
 		advice = `Remove the agent with "install.ps1 -Uninstall" instead, which does not run the installed binary.`
+	case "diagnose":
+		advice = "Run it from a prompt that is not elevated instead; it does not need administrator rights."
 	}
 	return "", fmt.Errorf("refusing to run %s as administrator: %s so that the agent can upgrade itself, "+
 		"so a compromised service may have replaced the file, and whatever it holds now would run with administrator rights. %s "+
@@ -298,19 +302,27 @@ func writeConfig(cfg *config.Config) error {
 // placeBinary copies the running executable to dst unless it already is dst.
 // The service must be stopped: Windows does not replace a running program.
 // The temporary file gets a fresh name and is created exclusively, because
-// the service account may modify the directory.
+// the service account may modify the directory. The source is opened once
+// and copied from that handle, so the file compared with dst is the one
+// copied.
 func placeBinary(exe, dst string) error {
 	if strings.EqualFold(filepath.Clean(exe), filepath.Clean(dst)) {
 		return nil
 	}
-	if a, err := os.Stat(exe); err == nil {
-		if b, err := os.Stat(dst); err == nil && os.SameFile(a, b) {
-			return nil
-		}
-	}
-	data, err := os.ReadFile(exe)
+	src, err := os.Open(exe)
 	if err != nil {
 		return err
+	}
+	defer src.Close()
+	a, err := src.Stat()
+	if err != nil {
+		return err
+	}
+	if !a.Mode().IsRegular() {
+		return fmt.Errorf("%s is not a regular file", exe)
+	}
+	if b, err := os.Stat(dst); err == nil && os.SameFile(a, b) {
+		return nil
 	}
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return err
@@ -319,7 +331,7 @@ func placeBinary(exe, dst string) error {
 	if err != nil {
 		return err
 	}
-	_, werr := tmp.Write(data)
+	_, werr := io.Copy(tmp, src)
 	if err := errors.Join(werr, tmp.Sync(), tmp.Close()); err != nil {
 		os.Remove(tmp.Name())
 		return err

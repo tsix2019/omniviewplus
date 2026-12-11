@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -9,11 +11,12 @@ import (
 	"testing"
 
 	"github.com/tsix2019/omniviewplus/agent/config"
+	"github.com/tsix2019/omniviewplus/internal/clock"
 )
 
 // installEnv gives install a config file with a hub and a clean environment,
 // and replaces the platform hooks. It returns the config file path.
-func installEnv(t *testing.T, install func(*config.Config, string) (string, error), uninstall func() (string, error)) string {
+func installEnv(t *testing.T, install func(*config.Config, string, bool) (string, error), uninstall func() (string, error)) string {
 	t.Helper()
 	for _, k := range []string{"OVP_HUB", "OVP_TOKEN", "OVP_TOKEN_FILE", "OVP_ENROLL_TOKEN", "OVP_NAME", "OVP_LOG_LEVEL", "OVP_PROBE_ALLOW"} {
 		t.Setenv(k, "")
@@ -34,8 +37,9 @@ func TestInstallPassesConfigAndExecutable(t *testing.T) {
 	out, errOut := capture(t)
 	var gotCfg *config.Config
 	var gotExe string
-	path := installEnv(t, func(c *config.Config, exe string) (string, error) {
-		gotCfg, gotExe = c, exe
+	var gotForce bool
+	path := installEnv(t, func(c *config.Config, exe string, force bool) (string, error) {
+		gotCfg, gotExe, gotForce = c, exe, force
 		return "service installed", nil
 	}, nil)
 
@@ -50,15 +54,22 @@ func TestInstallPassesConfigAndExecutable(t *testing.T) {
 	if !filepath.IsAbs(gotExe) {
 		t.Errorf("executable path %q is not absolute", gotExe)
 	}
+	if gotForce {
+		t.Error("force handed to the platform hook without --force")
+	}
 	if !strings.Contains(out.String(), "service installed") {
 		t.Errorf("stdout = %q", out)
+	}
+	// The hook gets --force too: it checks the file it copies again.
+	if code := dispatch([]string{"install", "--config", path, "--enroll-token", "ovp_enr_x", "--force"}); code != 0 || !gotForce {
+		t.Errorf("install --force: exit code %d, force %v; stderr: %s", code, gotForce, errOut)
 	}
 }
 
 func TestInstallNeedsCredentials(t *testing.T) {
 	_, errOut := capture(t)
 	called := false
-	path := installEnv(t, func(*config.Config, string) (string, error) {
+	path := installEnv(t, func(*config.Config, string, bool) (string, error) {
 		called = true
 		return "", nil
 	}, nil)
@@ -75,7 +86,7 @@ func TestInstallNeedsCredentials(t *testing.T) {
 
 func TestInstallReportsFailure(t *testing.T) {
 	_, errOut := capture(t)
-	path := installEnv(t, func(*config.Config, string) (string, error) {
+	path := installEnv(t, func(*config.Config, string, bool) (string, error) {
 		return "", errors.New("installing a service needs root")
 	}, nil)
 	if code := dispatch([]string{"install", "--config", path, "--token", "ovp_dev_x"}); code != 1 {
@@ -122,7 +133,7 @@ func TestUninstall(t *testing.T) {
 func TestInstallChecksPrivilegesFirst(t *testing.T) {
 	_, errOut := capture(t)
 	called := false
-	path := installEnv(t, func(*config.Config, string) (string, error) {
+	path := installEnv(t, func(*config.Config, string, bool) (string, error) {
 		called = true
 		return "", nil
 	}, func() (string, error) {
@@ -148,7 +159,7 @@ func TestInstallChecksPrivilegesFirst(t *testing.T) {
 
 func TestInstallPrintsPrivilegeWarning(t *testing.T) {
 	out, errOut := capture(t)
-	path := installEnv(t, func(*config.Config, string) (string, error) {
+	path := installEnv(t, func(*config.Config, string, bool) (string, error) {
 		return "service installed", nil
 	}, func() (string, error) {
 		return "service removed", nil
@@ -186,7 +197,7 @@ func TestInstallPrintsPrivilegeWarning(t *testing.T) {
 func TestInstallRefusedWithoutForce(t *testing.T) {
 	_, errOut := capture(t)
 	called := false
-	path := installEnv(t, func(*config.Config, string) (string, error) {
+	path := installEnv(t, func(*config.Config, string, bool) (string, error) {
 		called = true
 		return "", nil
 	}, func() (string, error) {
@@ -259,10 +270,81 @@ func TestTakeForce(t *testing.T) {
 		{[]string{"--name=x", "--force"}, []string{"--name=x"}, true, true},
 		{[]string{"--update-check", "--force"}, []string{"--update-check"}, true, true},
 		{[]string{"--", "--force"}, []string{"--", "--force"}, false, true},
+		// Like the flag package, only one or two dashes make a flag; the
+		// configuration parser then rejects "---force".
+		{[]string{"---force"}, []string{"---force"}, false, true},
+		{[]string{"---force", "--hub", "h"}, []string{"---force", "--hub", "h"}, false, true},
+		{[]string{"--update-check=false", "--force"}, []string{"--update-check=false"}, true, true},
 	} {
 		rest, force, err := takeForce(c.args)
 		if (err == nil) != c.ok || err == nil && (force != c.force || !slices.Equal(rest, c.rest)) {
 			t.Errorf("takeForce(%q) = %q, %v, %v; want %q, %v, ok %v", c.args, rest, force, err, c.rest, c.force, c.ok)
 		}
+	}
+}
+
+// Every configuration flag that takes no value is known to takeForce, so the
+// argument after it is not taken for its value.
+func TestTakeForceKnowsTheValuelessFlags(t *testing.T) {
+	names := config.BoolFlags()
+	if !slices.Contains(names, "update-check") {
+		t.Errorf("config.BoolFlags() = %q, want update-check among them", names)
+	}
+	for _, name := range append(names, "help", "h") {
+		rest, force, err := takeForce([]string{"--" + name, "--force"})
+		if err != nil || !force || !slices.Equal(rest, []string{"--" + name}) {
+			t.Errorf("takeForce(--%s --force) = %q, %v, %v; want --force taken", name, rest, force, err)
+		}
+	}
+}
+
+func TestInstallRejectsThreeDashForce(t *testing.T) {
+	_, errOut := capture(t)
+	called := false
+	path := installEnv(t, func(*config.Config, string, bool) (string, error) {
+		called = true
+		return "", nil
+	}, nil)
+	if code := dispatch([]string{"install", "--config", path, "--token", "ovp_dev_x", "---force"}); code != 2 || called {
+		t.Errorf("install ---force: exit code %d, hook called %v; want 2 and no call", code, called)
+	}
+	if !strings.Contains(errOut.String(), "---force") {
+		t.Errorf("stderr = %q", errOut)
+	}
+}
+
+// diagnose is checked like the commands that manage the service, without
+// needing root: run as root, it refuses a binary another account may have
+// modified unless --force is given.
+func TestDiagnoseChecksPrivileges(t *testing.T) {
+	_, errOut := capture(t)
+	installEnv(t, nil, nil)
+	ran := 0
+	orig := diagnoseRun
+	diagnoseRun = func(context.Context, io.Writer, *config.Config, clock.Clock) int {
+		ran++
+		return 0
+	}
+	t.Cleanup(func() { diagnoseRun = orig })
+	var checks []privCheck
+	checkPrivileges = func(_ string, c privCheck) (string, error) {
+		checks = append(checks, c)
+		if !c.force {
+			return "", errors.New("refusing to run the binary as root")
+		}
+		return "warning: --force", nil
+	}
+	if code := dispatch([]string{"diagnose"}); code != 1 || ran != 0 {
+		t.Errorf("diagnose: exit code %d, ran %d; want 1 and no run", code, ran)
+	}
+	if code := dispatch([]string{"diagnose", "--force"}); code != 0 || ran != 1 {
+		t.Errorf("diagnose --force: exit code %d, ran %d; stderr: %s", code, ran, errOut)
+	}
+	want := []privCheck{{cmd: "diagnose"}, {cmd: "diagnose", force: true}}
+	if !slices.Equal(checks, want) {
+		t.Errorf("checks = %+v, want %+v", checks, want)
+	}
+	if !strings.Contains(errOut.String(), "refusing to run") || !strings.Contains(errOut.String(), "warning: --force") {
+		t.Errorf("stderr = %q", errOut)
 	}
 }

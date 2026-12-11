@@ -73,6 +73,12 @@ func fakeSystem(t *testing.T, goos string, tools []string, markers ...string) (*
 			}
 			return pathInfo{mode: 0o755}, nil
 		},
+		inspectFile: func(f *os.File) (pathInfo, error) {
+			if info, ok := rec.infos[f.Name()]; ok {
+				return info, nil
+			}
+			return pathInfo{mode: 0o755}, nil
+		},
 	}, rec
 }
 
@@ -576,10 +582,14 @@ func TestPreflight(t *testing.T) {
 	}
 
 	// The advice fits the command.
-	s, rec = fakeSystem(t, "linux", nil, "run/systemd/system")
+	s, rec = fakeSystem(t, "linux", []string{"sudo"}, "run/systemd/system")
 	rec.infos = map[string]pathInfo{s.path(exe): {uid: 999, gid: 999, mode: 0o755}}
-	for cmd, want := range map[string]string{"uninstall": "install.sh --uninstall", "update": "sudo -u ovp-agent " + exe + " update"} {
-		if _, err := s.preflight(exe, privCheck{cmd: cmd, needAdmin: cmd != "update"}); err == nil || !strings.Contains(err.Error(), want) {
+	for cmd, want := range map[string]string{
+		"uninstall": "install.sh --uninstall",
+		"update":    "sudo -u ovp-agent " + exe + " update",
+		"diagnose":  "sudo -u ovp-agent " + exe + " diagnose",
+	} {
+		if _, err := s.preflight(exe, privCheck{cmd: cmd, needAdmin: cmd == "uninstall"}); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: err = %v, want advice %q", cmd, err, want)
 		}
 	}
@@ -594,6 +604,9 @@ func TestPreflight(t *testing.T) {
 	}
 	if warning, err := s.preflight(exe, privCheck{cmd: "update"}); err != nil || warning != "" {
 		t.Errorf("non-root update: warning %q, err %v; want neither", warning, err)
+	}
+	if warning, err := s.preflight(exe, privCheck{cmd: "diagnose"}); err != nil || warning != "" {
+		t.Errorf("non-root diagnose: warning %q, err %v; want neither", warning, err)
 	}
 	if len(rec.cmds) != 0 || len(rec.inspected) != 0 {
 		t.Errorf("preflight ran %v and inspected %v", rec.cmds, rec.inspected)
@@ -713,5 +726,82 @@ func TestInstallRefusesSymlinkedConfig(t *testing.T) {
 	}
 	if b, err := os.ReadFile(target); err != nil || string(b) != "untouched" {
 		t.Errorf("symlink target = %q, %v; want it untouched", b, err)
+	}
+}
+
+// Without sudo the advice names doas, and without either su; the service
+// user has no login shell, so su is given one.
+func TestPreflightAdviceWithoutSudo(t *testing.T) {
+	const exe = "/opt/ovp-agent/ovp-agent"
+	for _, c := range []struct {
+		tools []string
+		want  string
+	}{
+		{[]string{"doas"}, "doas -u ovp-agent " + exe + " diagnose"},
+		{nil, "su -s /bin/sh ovp-agent -c '" + exe + " diagnose'"},
+	} {
+		s, rec := fakeSystem(t, "linux", c.tools, "sbin/openrc-run")
+		rec.infos = map[string]pathInfo{s.path(exe): {uid: 999, gid: 999, mode: 0o755}}
+		if _, err := s.preflight(exe, privCheck{cmd: "diagnose"}); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("tools %q: err = %v, want advice %q", c.tools, err, c.want)
+		}
+	}
+}
+
+// Where the agent runs as root (procd, launchd) or for any binary outside
+// /opt/ovp-agent, the refusal does not point to the service user.
+func TestPreflightAdviceWithoutServiceUser(t *testing.T) {
+	for _, c := range []struct {
+		name, goos, exe string
+		markers         []string
+	}{
+		{"procd", "linux", "/usr/bin/ovp-agent", []string{"etc/openwrt_release"}},
+		{"launchd", "darwin", "/usr/local/bin/ovp-agent", nil},
+		{"systemd, binary elsewhere", "linux", "/home/me/ovp-agent", []string{"run/systemd/system"}},
+	} {
+		s, rec := fakeSystem(t, c.goos, []string{"sudo"}, c.markers...)
+		rec.infos = map[string]pathInfo{s.path(c.exe): {uid: 501, gid: 20, mode: 0o755}}
+		for _, cmd := range []string{"update", "diagnose"} {
+			_, err := s.preflight(c.exe, privCheck{cmd: cmd})
+			if err == nil || !strings.Contains(err.Error(), "without root") {
+				t.Errorf("%s %s: err = %v, want advice to run it without root", c.name, cmd, err)
+				continue
+			}
+			msg := err.Error()
+			if c.name != "systemd, binary elsewhere" && (strings.Contains(msg, "service user") || strings.Contains(msg, "/opt/ovp-agent")) {
+				t.Errorf("%s %s: the advice names the service user or /opt/ovp-agent: %v", c.name, cmd, err)
+			}
+			if strings.Contains(msg, "sudo -u") {
+				t.Errorf("%s %s: the advice says sudo -u: %v", c.name, cmd, err)
+			}
+		}
+	}
+}
+
+// install copies exactly the file it checked: run as root, the open source
+// file must still belong to root and be writable only by root, unless
+// --force is given.
+func TestInstallChecksTheOpenedBinary(t *testing.T) {
+	s, rec := fakeSystem(t, "linux", nil, "run/systemd/system")
+	rec.userExists = true
+	rec.infos = map[string]pathInfo{s.path(testExe): {uid: 999, gid: 999, mode: 0o755}}
+	if _, err := s.install(testConfig(), testExe); err == nil || !strings.Contains(err.Error(), "refusing to copy") {
+		t.Errorf("err = %v, want a refusal to copy a binary root does not own", err)
+	}
+	if _, err := os.Stat(s.path(ownedBinPath)); !os.IsNotExist(err) {
+		t.Errorf("the binary was copied: %v", err)
+	}
+	rec.infos = map[string]pathInfo{s.path(testExe): {mode: os.ModeNamedPipe | 0o755}}
+	if _, err := s.install(testConfig(), testExe); err == nil || !strings.Contains(err.Error(), "not a regular file") {
+		t.Errorf("err = %v, want a refusal of a FIFO", err)
+	}
+
+	s.force = true
+	rec.infos = map[string]pathInfo{s.path(testExe): {uid: 999, gid: 999, mode: 0o775}}
+	if _, err := s.install(testConfig(), testExe); err != nil {
+		t.Fatalf("with --force: %v", err)
+	}
+	if b, err := os.ReadFile(s.path(ownedBinPath)); err != nil || string(b) != "agent binary" {
+		t.Errorf("installed binary = %q, %v", b, err)
 	}
 }

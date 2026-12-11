@@ -117,6 +117,10 @@ func TestPlaceBinary(t *testing.T) {
 	if b, _ := os.ReadFile(dst); string(b) != "agent binary" {
 		t.Errorf("binary after the no-op = %q", b)
 	}
+	// The source is opened once and must be a regular file.
+	if err := placeBinary(dir, filepath.Join(dir, "other", "ovp-agent.exe")); err == nil || !strings.Contains(err.Error(), "regular file") {
+		t.Errorf("a directory as the source: err = %v", err)
+	}
 }
 
 func TestRunAsServiceIsNotHandledInteractively(t *testing.T) {
@@ -193,8 +197,12 @@ func TestWindowsPreflight(t *testing.T) {
 	if w, err := windowsPreflight(`C:\Temp\ovp-agent.exe`, binDir, true, install); w != "" || err != nil {
 		t.Errorf("fresh download: %q, %v; want no warning", w, err)
 	}
-	for cmd, advice := range map[string]string{"install": "install.ps1", "uninstall": "install.ps1 -Uninstall", "update": "install.ps1"} {
-		_, err := windowsPreflight(installed, binDir, true, privCheck{cmd: cmd, needAdmin: cmd != "update"})
+	if w, err := windowsPreflight(installed, binDir, false, privCheck{cmd: "diagnose"}); w != "" || err != nil {
+		t.Errorf("diagnose without elevation: %q, %v; want neither", w, err)
+	}
+	for cmd, advice := range map[string]string{"install": "install.ps1", "uninstall": "install.ps1 -Uninstall", "update": "install.ps1",
+		"diagnose": "not elevated"} {
+		_, err := windowsPreflight(installed, binDir, true, privCheck{cmd: cmd, needAdmin: cmd == "install" || cmd == "uninstall"})
 		if err == nil {
 			t.Errorf("%s: the installed binary was accepted", cmd)
 			continue

@@ -23,7 +23,19 @@ import (
 	"github.com/tsix2019/omniviewplus/proto/meta"
 )
 
+// diagnoseRun is diagnose; tests replace it.
+var diagnoseRun = diagnose
+
+// runDiagnose takes the flags of "run" and --force. Run as root (or as an
+// administrator on Windows) it is checked like install, because it runs the
+// same binary, which the service account may have replaced; it does not
+// need those rights, though.
 func runDiagnose(args []string) int {
+	args, force, err := takeForce(args)
+	if err != nil {
+		fmt.Fprintln(stderr, "ovp-agent:", err)
+		return 2
+	}
 	cfg, err := config.Load(args, os.Getenv)
 	if errors.Is(err, flag.ErrHelp) {
 		config.Usage(stdout)
@@ -33,9 +45,12 @@ func runDiagnose(args []string) int {
 		fmt.Fprintln(stderr, "ovp-agent:", err)
 		return 2
 	}
+	if _, ok := preflight(privCheck{cmd: "diagnose", force: force}); !ok {
+		return 1
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	return diagnose(ctx, stdout, cfg, clock.Real())
+	return diagnoseRun(ctx, stdout, cfg, clock.Real())
 }
 
 // diagnose prints what the agent would report. It needs no hub and never

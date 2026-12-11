@@ -88,15 +88,18 @@ The configuration file holds the token, so it is readable only by `root` and, on
 
 On systemd and OpenRC, `/opt/ovp-agent` and the binary in it belong to the `ovp-agent` service user, so that the agent can upgrade itself. This also means that an attacker who takes over the agent service can replace that binary, and if root runs it afterwards, the replacement runs as root. Never run the installed binary as root.
 
-To help with that, `ovp-agent install`, `ovp-agent uninstall` and `ovp-agent update` check the file they run from when they are started as root. The file and its directory must belong to root and must not be writable by their group or by other users. If they are not, the command stops and explains why. The installed `/opt/ovp-agent/ovp-agent` never passes this check, by design. Use these instead:
+To help with that, `ovp-agent install`, `ovp-agent uninstall`, `ovp-agent update` and `ovp-agent diagnose` check the file they run from when they are started as root. (`diagnose` does not need root, but it runs the same binary.) The file and its directory must belong to root and must not be writable by their group or by other users. If they are not, the command stops and explains why. The installed `/opt/ovp-agent/ovp-agent` never passes this check, by design. Use these instead:
 
 - To install, reinstall or repair the service, run the install script again. It downloads and verifies a fresh copy, which belongs to root, and runs that copy.
 - To uninstall, use `install.sh --uninstall` (below). The script stops and removes the service itself and never runs the installed binary.
 - To upgrade on the command line, run the update as the service user, which owns the binary, then restart the service: `sudo -u ovp-agent /opt/ovp-agent/ovp-agent update`, then `systemctl restart ovp-agent` or `rc-service ovp-agent restart`. Upgrades pushed from the panel need neither.
+- To diagnose, run `diagnose` as the service user too: `sudo -u ovp-agent ovp-agent diagnose`.
+
+Where `sudo` is not installed, use `doas -u ovp-agent <command>` or `su -s /bin/sh ovp-agent -c '<command>'` instead. The service user has no login shell, so `su` needs `-s /bin/sh`.
 
 `--force` turns the refusal into a warning. It exists for a binary you have checked yourself, for example a release you downloaded, verified against `SHA256SUMS` and unpacked as your own user, so that the file belongs to you rather than to root. Do not use it with the installed binary.
 
-The check runs inside the binary, so it cannot stop a binary that has already been replaced. It makes sure that the commands and scripts documented here never run the service user's file as root. Under procd and launchd the agent runs as root and its binary belongs to root, so the check passes. On macOS, a `/usr/local/bin` that the `admin` group can write to (common with Homebrew) is accepted, because members of `admin` can become root anyway.
+The check runs inside the binary, so it cannot stop a binary that has already been replaced. It makes sure that the commands and scripts documented here never run the service user's file as root. Under procd the agent runs as root, and its binary and directory belong to root, so the check passes. The same holds on macOS when `/usr/local/bin` belongs to root. A root-owned `/usr/local/bin` that the `admin` group can write to is accepted as well, because members of `admin` can become root anyway. With Homebrew on an Intel Mac, though, `/usr/local/bin` usually belongs to the user who installed Homebrew. The check then refuses the installed binary, so remove the agent with `install.sh --uninstall`. Keep in mind that this user can replace the binary that launchd runs as root.
 
 ### Uninstall
 
@@ -118,7 +121,7 @@ The script installs the agent to `%ProgramFiles%\OmniViewPlus\agent\` and regist
 
 The service runs as its own virtual account, `NT SERVICE\OmniViewPlusAgent`. Windows manages this account, and no other service shares it. It may modify the program directory, which the self-upgrade needs, read the configuration file and write the state directory. Ordinary users can do neither. Reinstalling over an agent from an earlier version, which ran as `LocalService`, moves the service to the new account and removes the `LocalService` permission from the program directory. An upgrade pushed from the panel does not change the account, so such an agent keeps running as `LocalService` until you run `install.ps1` again.
 
-Because the service account may modify the program directory, the same rule as on Linux applies: from an elevated prompt, `ovp-agent.exe install`, `uninstall` and `update` refuse to run from `%ProgramFiles%\OmniViewPlus\agent\` unless you pass `--force` (see [Running the agent as root](#root-and-force)). Run `install.ps1` again to reinstall or to get the newest agent from your hub. `-Uninstall` stops and deletes the service through the service manager and does not run the installed `ovp-agent.exe`.
+Because the service account may modify the program directory, the same rule as on Linux applies: from an elevated prompt, `ovp-agent.exe install`, `uninstall`, `update` and `diagnose` refuse to run from `%ProgramFiles%\OmniViewPlus\agent\` unless you pass `--force` (see [Running the agent as root](#root-and-force)). Run `install.ps1` again to reinstall or to get the newest agent from your hub. `-Uninstall` stops and deletes the service through the service manager and does not run the installed `ovp-agent.exe`.
 
 A token typed into the command is stored in the PowerShell history and, where script block logging is on, in the event log. To avoid that, set it in the environment first and leave the parameter out:
 
@@ -145,7 +148,7 @@ ovp-agent version    # version and contact information
 ovp-agent diagnose   # one collection run of every collector, and what this platform does not support
 ```
 
-`ovp-agent diagnose` is the first thing to run when a metric is missing. The agent's settings are described in [Agent configuration](/reference/agent-config).
+`ovp-agent diagnose` is the first thing to run when a metric is missing. Run it as your own user, or, on systemd and OpenRC, as the service user to see what the service sees: `sudo -u ovp-agent ovp-agent diagnose`. Run as root, it refuses the service user's binary (see [Running the agent as root](#root-and-force)). The agent's settings are described in [Agent configuration](/reference/agent-config).
 
 ## Hub without Docker
 

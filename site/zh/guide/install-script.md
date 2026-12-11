@@ -88,15 +88,18 @@ export OVP_TOKEN
 
 在 systemd 和 OpenRC 上，`/opt/ovp-agent` 及其中的二进制属于服务用户 `ovp-agent`，这样采集端才能自行升级。这也意味着，攻击者一旦控制了采集端服务，就能替换这个二进制；之后如果 root 运行它，被替换的程序就以 root 身份运行。因此，绝不要以 root 身份运行已安装的二进制。
 
-为此，`ovp-agent install`、`ovp-agent uninstall` 和 `ovp-agent update` 以 root 身份启动时，会先检查自己所在的文件：该文件及其所在目录必须属于 root，且其所属组和其他用户都不能写入。不满足时，命令会停止并说明原因。已安装的 `/opt/ovp-agent/ovp-agent` 按设计永远通不过这项检查。请改用以下方式：
+为此，`ovp-agent install`、`ovp-agent uninstall`、`ovp-agent update` 和 `ovp-agent diagnose` 以 root 身份启动时，会先检查自己所在的文件（`diagnose` 不需要 root，但运行的是同一个二进制）：该文件及其所在目录必须属于 root，且其所属组和其他用户都不能写入。不满足时，命令会停止并说明原因。已安装的 `/opt/ovp-agent/ovp-agent` 按设计永远通不过这项检查。请改用以下方式：
 
 - 安装、重新安装或修复服务：再次运行安装脚本。它会下载并校验一份新的副本（属于 root），然后运行这份副本。
 - 卸载：使用 `install.sh --uninstall`（见下文）。脚本自己停止并移除服务，从不运行已安装的二进制。
 - 在命令行升级：以拥有该二进制的服务用户身份执行升级，然后重启服务：`sudo -u ovp-agent /opt/ovp-agent/ovp-agent update`，再执行 `systemctl restart ovp-agent` 或 `rc-service ovp-agent restart`。从面板推送的升级不需要这两步。
+- 诊断：同样以服务用户身份运行 `diagnose`：`sudo -u ovp-agent ovp-agent diagnose`。
+
+系统没有安装 `sudo` 时，改用 `doas -u ovp-agent <命令>` 或 `su -s /bin/sh ovp-agent -c '<命令>'`。服务用户没有登录 shell，所以 `su` 需要加上 `-s /bin/sh`。
 
 `--force` 把拒绝改为警告。它用于你自己检查过的二进制，例如你下载、用 `SHA256SUMS` 校验并以自己的用户身份解压的发布版本：这个文件属于你而不属于 root。不要对已安装的二进制使用它。
 
-这项检查在二进制内部进行，所以拦不住已经被替换的二进制。它保证的是：这里记载的命令和脚本绝不会以 root 身份运行服务用户的文件。在 procd 和 launchd 下，采集端以 root 身份运行，二进制也属于 root，所以检查能通过。在 macOS 上，`admin` 组可写的 `/usr/local/bin`（使用 Homebrew 时很常见）也被接受，因为 `admin` 组的成员本来就能成为 root。
+这项检查在二进制内部进行，所以拦不住已经被替换的二进制。它保证的是：这里记载的命令和脚本绝不会以 root 身份运行服务用户的文件。在 procd 下，采集端以 root 身份运行，二进制及其目录都属于 root，所以检查能通过。在 macOS 上，`/usr/local/bin` 属于 root 时同样能通过；属于 root 且 `admin` 组可写的 `/usr/local/bin` 也被接受，因为 `admin` 组的成员本来就能成为 root。但在装有 Homebrew 的 Intel Mac 上，`/usr/local/bin` 通常属于安装 Homebrew 的用户。这时检查会拒绝已安装的二进制，请用 `install.sh --uninstall` 卸载采集端。还要注意，这个用户能够替换 launchd 以 root 身份运行的二进制。
 
 ### 卸载
 
@@ -118,7 +121,7 @@ curl -fsSL https://mon.example.com/install.sh | sh -s -- --uninstall
 
 服务以它自己的虚拟账户 `NT SERVICE\OmniViewPlusAgent` 运行。这个账户由 Windows 管理，不与其他服务共用。它可以修改程序目录（自行升级需要）、读取配置文件、写入状态目录；普通用户这些都做不到。在旧版本（以 `LocalService` 运行）之上重新安装时，服务会改用新账户，并移除 `LocalService` 对程序目录的权限。从面板推送的升级不会更改账户，所以这样的采集端会继续以 `LocalService` 运行，直到你再次运行 `install.ps1`。
 
-由于服务账户可以修改程序目录，这里适用与 Linux 相同的规则：在管理员提示符下，从 `%ProgramFiles%\OmniViewPlus\agent\` 运行的 `ovp-agent.exe install`、`uninstall` 和 `update` 会拒绝执行，除非加上 `--force`（见[以 root 身份运行采集端](#root-and-force)）。要重新安装或从服务端获取最新的采集端，请再次运行 `install.ps1`。`-Uninstall` 通过服务管理器停止并删除服务，不运行已安装的 `ovp-agent.exe`。
+由于服务账户可以修改程序目录，这里适用与 Linux 相同的规则：在管理员提示符下，从 `%ProgramFiles%\OmniViewPlus\agent\` 运行的 `ovp-agent.exe install`、`uninstall`、`update` 和 `diagnose` 会拒绝执行，除非加上 `--force`（见[以 root 身份运行采集端](#root-and-force)）。要重新安装或从服务端获取最新的采集端，请再次运行 `install.ps1`。`-Uninstall` 通过服务管理器停止并删除服务，不运行已安装的 `ovp-agent.exe`。
 
 直接写在命令里的令牌会保存进 PowerShell 历史记录，在开启了脚本块日志的机器上还会进入事件日志。要避免这一点，先把令牌放进环境变量，命令里不再写这个参数：
 
@@ -145,7 +148,7 @@ ovp-agent version    # 版本与联系方式
 ovp-agent diagnose   # 每个采集器执行一次采集并打印结果，同时列出本平台不支持的项
 ```
 
-某项指标缺失时，先运行 `ovp-agent diagnose`。采集端的配置项见[采集端配置](/zh/reference/agent-config)。
+某项指标缺失时，先运行 `ovp-agent diagnose`。请以自己的用户身份运行；在 systemd 和 OpenRC 上，也可以以服务用户身份运行，看到的就是服务所见的结果：`sudo -u ovp-agent ovp-agent diagnose`。以 root 身份运行时，它会拒绝运行服务用户的二进制（见[以 root 身份运行采集端](#root-and-force)）。采集端的配置项见[采集端配置](/zh/reference/agent-config)。
 
 ## 不用 Docker 运行服务端
 

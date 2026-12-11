@@ -116,6 +116,18 @@ func newFlags(opts []option) *flags {
 	return f
 }
 
+// BoolFlags returns the names of the flags of Load that take no value, for
+// callers that look through the arguments before Load does.
+func BoolFlags() []string {
+	var names []string
+	newFlags((&Config{}).options()).set.VisitAll(func(f *flag.Flag) {
+		if b, ok := f.Value.(interface{ IsBoolFlag() bool }); ok && b.IsBoolFlag() {
+			names = append(names, f.Name)
+		}
+	})
+	return names
+}
+
 // Usage prints every flag with its environment variable.
 func Usage(w io.Writer) {
 	f := newFlags((&Config{}).options())

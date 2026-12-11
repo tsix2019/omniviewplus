@@ -258,3 +258,23 @@ func TestSaveLeavesNoTemporaryFiles(t *testing.T) {
 		t.Errorf("directory holds %v, want only config.yaml", names)
 	}
 }
+
+// BoolFlags names exactly the flags that Load accepts without a value.
+func TestBoolFlags(t *testing.T) {
+	bools := map[string]bool{}
+	for _, name := range BoolFlags() {
+		bools[name] = true
+	}
+	path := writeFile(t, "")
+	seen := 0
+	newFlags((&Config{}).options()).set.VisitAll(func(f *flag.Flag) {
+		seen++
+		_, err := Load([]string{"--config", path, "--" + f.Name}, env(nil))
+		if (err == nil) != bools[f.Name] {
+			t.Errorf("--%s without a value: err = %v, but BoolFlags lists it: %v", f.Name, err, bools[f.Name])
+		}
+	})
+	if seen == 0 || !bools["update-check"] {
+		t.Errorf("visited %d flags, BoolFlags() = %q", seen, BoolFlags())
+	}
+}

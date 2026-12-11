@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -16,10 +17,12 @@ import (
 // Platform hooks; each platform file sets them in init(). nil means that
 // service installation is not supported on this platform.
 var (
-	installService   func(cfg *config.Config, exe string) (note string, err error)
+	// installService gets --force too: it checks the file it copies again.
+	installService   func(cfg *config.Config, exe string, force bool) (note string, err error)
 	uninstallService func() (note string, err error)
-	// checkPrivileges runs before install, uninstall and update: an error
-	// stops them, a warning is printed and they go on. nil means no check.
+	// checkPrivileges runs before install, uninstall, update and diagnose:
+	// an error stops them, a warning is printed and they go on. nil means no
+	// check.
 	checkPrivileges func(exe string, c privCheck) (warning string, err error)
 )
 
@@ -32,15 +35,18 @@ var (
 // whoever controls the service. checkPrivileges refuses such a binary unless
 // force is set, in which case it warns.
 type privCheck struct {
-	cmd       string // "install", "uninstall" or "update"; selects the advice
+	cmd       string // "install", "uninstall", "update" or "diagnose"; selects the advice
 	needAdmin bool   // the command fails without root or administrator rights
 	force     bool   // --force: run a binary another account may modify anyway
 }
 
-// takeForce removes --force (also -force and --force=<bool>) from args. An
-// argument that is the value of the flag before it stays: every flag of the
-// configuration takes a value except --update-check and --help. Nothing after
-// "--" is looked at.
+// takeForce removes --force (also -force and --force=<bool>) from args, for
+// the commands that take the flags of the configuration. An argument that is
+// the value of the flag before it stays: every flag of the configuration
+// takes a value except those of config.BoolFlags and --help. Nothing after
+// "--" is looked at. As in the flag package, a flag has one or two leading
+// dashes; anything else ("---force") is left for the configuration parser,
+// which rejects it.
 func takeForce(args []string) (rest []string, force bool, err error) {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -48,8 +54,8 @@ func takeForce(args []string) (rest []string, force bool, err error) {
 			rest = append(rest, args[i:]...)
 			break
 		}
-		name, value, hasValue := strings.Cut(strings.TrimLeft(a, "-"), "=")
-		if strings.HasPrefix(a, "-") && name == "force" {
+		name, value, hasValue, isFlag := parseFlag(a)
+		if isFlag && name == "force" {
 			force = true
 			if hasValue {
 				if force, err = strconv.ParseBool(value); err != nil {
@@ -59,7 +65,7 @@ func takeForce(args []string) (rest []string, force bool, err error) {
 			continue
 		}
 		rest = append(rest, a)
-		if strings.HasPrefix(a, "-") && !hasValue && !noValueFlags[name] && i+1 < len(args) {
+		if isFlag && !hasValue && !noValueFlag(name) && i+1 < len(args) {
 			i++
 			rest = append(rest, args[i])
 		}
@@ -67,8 +73,25 @@ func takeForce(args []string) (rest []string, force bool, err error) {
 	return rest, force, nil
 }
 
-// noValueFlags are the flags of the configuration that take no value.
-var noValueFlags = map[string]bool{"update-check": true, "help": true, "h": true}
+// parseFlag splits a flag argument ("-name", "--name", "--name=value") the
+// way the flag package reads it. isFlag is false for anything else.
+func parseFlag(a string) (name, value string, hasValue, isFlag bool) {
+	s, ok := strings.CutPrefix(a, "-")
+	if !ok {
+		return "", "", false, false
+	}
+	s = strings.TrimPrefix(s, "-")
+	if s == "" || s[0] == '-' || s[0] == '=' {
+		return "", "", false, false
+	}
+	name, value, hasValue = strings.Cut(s, "=")
+	return name, value, hasValue, true
+}
+
+// noValueFlag reports whether the configuration flag name takes no value.
+func noValueFlag(name string) bool {
+	return name == "help" || name == "h" || slices.Contains(config.BoolFlags(), name)
+}
 
 const errUnsupported = "ovp-agent: service installation is not supported on this platform"
 
@@ -105,7 +128,7 @@ func runInstall(args []string) int {
 		fmt.Fprintln(stderr, "ovp-agent: no credentials: set OVP_TOKEN, OVP_TOKEN_FILE or OVP_ENROLL_TOKEN (or pass --token, --token-file, --enroll-token)")
 		return 2
 	}
-	note, err := installService(cfg, exe)
+	note, err := installService(cfg, exe, force)
 	if err != nil {
 		fmt.Fprintln(stderr, "ovp-agent: install:", err)
 		return 1
