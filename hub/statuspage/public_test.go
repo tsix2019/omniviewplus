@@ -477,10 +477,26 @@ func TestStatusPageShellNeedsAHead(t *testing.T) {
 		"index.html": {Data: []byte(`<!doctype html><div id="app"></div>`)},
 	}})
 	env.Handler = pub.Wrap(panelStub(env))
-	for _, host := range []string{"", testDomain} {
-		if rec := getOn(env, host, "/status/"+fxSlug); rec.Code == http.StatusOK || strings.Contains(rec.Body.String(), `id="app"`) {
-			t.Errorf("shell without </head> (Host %q) = %d %s", host, rec.Code, rec.Body)
+	logged := captureLog(pub)
+	const msg = "has no </head>"
+	for i := 0; i < 3; i++ {
+		for _, host := range []string{"", testDomain} {
+			if rec := getOn(env, host, "/status/"+fxSlug); rec.Code == http.StatusOK || strings.Contains(rec.Body.String(), `id="app"`) {
+				t.Errorf("shell without </head> (Host %q) = %d %s", host, rec.Code, rec.Body)
+			}
 		}
+	}
+	// Every request fails the same way; the log gets one line a second.
+	if n := logged(msg); n != 1 {
+		t.Fatalf("6 requests in the same instant logged %d times, want 1", n)
+	}
+	env.Clock.Advance(time.Second)
+	getOn(env, "", "/status/"+fxSlug)
+	if n := logged(msg); n != 2 {
+		t.Fatalf("after a second: logged %d times, want 2", n)
+	}
+	if n := logged("suppressed=5"); n != 1 {
+		t.Errorf("the second line does not count the 5 suppressed failures")
 	}
 }
 
@@ -836,6 +852,7 @@ func breakStatusPages(t *testing.T, env *hubtest.Env) (restore func()) {
 func TestCustomDomainStaysIsolatedWhenReloadFails(t *testing.T) {
 	env, pub := publicEnv(t, true, testDomain)
 	env.Handler = pub.Wrap(panelStub(env))
+	captureLog(pub)
 	if rec := getOn(env, testDomain, "/login"); rec.Code != http.StatusNotFound {
 		t.Fatalf("bound host = %d, want 404", rec.Code)
 	}
@@ -868,6 +885,7 @@ func TestPrimeDomains(t *testing.T) {
 	seedFixture(t, env, true, testDomain)
 	pub := NewPublic(PublicOptions{Store: env.Store, Clock: env.Clock, WebFS: testWebFS})
 	env.Handler = pub.Wrap(panelStub(env))
+	captureLog(pub)
 
 	restore := breakStatusPages(t, env)
 	if err := pub.PrimeDomains(context.Background()); err == nil {
@@ -983,7 +1001,8 @@ func TestBuildErrorsAreLoggedOncePerSecond(t *testing.T) {
 // The shell's error answers on the panel host carry the same security
 // headers as its 200 and as the custom-domain 404s.
 func TestStatusPageShellErrorsCarrySecurityHeaders(t *testing.T) {
-	env, _ := publicEnv(t, true, "")
+	env, pub := publicEnv(t, true, "")
+	captureLog(pub)
 	check := func(name string, rec *httptest.ResponseRecorder, wantCode int) {
 		t.Helper()
 		if rec.Code != wantCode {

@@ -109,6 +109,7 @@ type Public struct {
 	domFailedAt time.Time // last failed reload, zero after a success; guarded by domMu
 
 	buildErrs errorLog
+	shellErrs errorLog
 }
 
 // errorLog lets a repeating error through to the log at most once per
@@ -516,7 +517,11 @@ func (p *Public) servePage(w http.ResponseWriter, r *http.Request, slug string) 
 	}
 	// Without the meta tag the app would start as the full panel.
 	if !bytes.Contains(index, []byte("</head>")) {
-		p.logger().Error("statuspage: index.html of the web build has no </head>")
+		// Every request would fail the same way: log at most once per
+		// errorRetryEvery.
+		if ok, suppressed := p.shellErrs.allow(p.clk.Now()); ok {
+			p.logger().Error("statuspage: index.html of the web build has no </head>", "suppressed", suppressed)
+		}
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
