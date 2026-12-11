@@ -163,13 +163,13 @@ func TestPostJSONAndRedaction(t *testing.T) {
 		req.Header.Get("User-Agent") != "OmniViewPlus" || req.Header.Get("X-Test") != "1" {
 		t.Fatalf("unexpected request: %+v", req)
 	}
-	if err := checkErrcode("wecom", status, body); err != nil {
+	if err := checkErrcode("wecom", status, body, ""); err != nil {
 		t.Fatalf("checkErrcode: %v", err)
 	}
-	if err := checkErrcode("wecom", 200, []byte(`{"errcode":93000,"errmsg":"invalid webhook url"}`)); err == nil || !strings.Contains(err.Error(), "93000") {
+	if err := checkErrcode("wecom", 200, []byte(`{"errcode":93000,"errmsg":"invalid webhook url"}`), ""); err == nil || !strings.Contains(err.Error(), "93000") {
 		t.Fatalf("errcode not reported: %v", err)
 	}
-	if err := checkErrcode("wecom", 502, nil); err == nil {
+	if err := checkErrcode("wecom", 502, nil, ""); err == nil {
 		t.Fatal("non-200 accepted")
 	}
 
@@ -261,7 +261,7 @@ func TestValidateHTTPURLHost(t *testing.T) {
 
 func TestCheckErrcodeBoundsMessage(t *testing.T) {
 	body := `{"errcode":1,"errmsg":"` + strings.Repeat("x\n", 500) + `"}`
-	err := checkErrcode("wecom", 200, []byte(body))
+	err := checkErrcode("wecom", 200, []byte(body), "")
 	if err == nil || strings.Contains(err.Error(), "\n") || len(err.Error()) > 260 {
 		t.Fatalf("message not bounded: %v", err)
 	}
@@ -278,7 +278,7 @@ func TestRedirectsAreNotFollowed(t *testing.T) {
 		if err != nil || status != code {
 			t.Fatalf("%d: status=%d err=%v", code, status, err)
 		}
-		if err := checkErrcode("wecom", status, body); err == nil {
+		if err := checkErrcode("wecom", status, body, ""); err == nil {
 			t.Errorf("%d counted as success", code)
 		}
 	}
@@ -302,7 +302,7 @@ func TestMalformedLocationDoesNotLeak(t *testing.T) {
 		}
 		return
 	}
-	if err := checkErrcode("wecom", status, body); err == nil || strings.Contains(err.Error(), "SECRET") {
+	if err := checkErrcode("wecom", status, body, ""); err == nil || strings.Contains(err.Error(), "SECRET") {
 		t.Fatalf("unexpected result: %v", err)
 	}
 }

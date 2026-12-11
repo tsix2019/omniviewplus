@@ -76,7 +76,7 @@ func (telegram) Send(ctx context.Context, raw json.RawMessage, msg Message) erro
 		return fmt.Errorf("telegram: http %d", status)
 	}
 	if !r.OK {
-		return fmt.Errorf("telegram: http %d: %s", status, cleanErrMsg(r.Description))
+		return fmt.Errorf("telegram: http %d: %s", status, vendorErrMsg(r.Description, telegramEndpoint(c), c.BotToken))
 	}
 	return nil
 }

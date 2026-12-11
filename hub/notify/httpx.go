@@ -162,8 +162,9 @@ func postBytes(ctx context.Context, rawURL string, header http.Header, body []by
 	return resp.StatusCode, respBody, nil
 }
 
-// checkErrcode interprets the {"errcode":0,"errmsg":"ok"} convention.
-func checkErrcode(name string, status int, body []byte) error {
+// checkErrcode interprets the {"errcode":0,"errmsg":"ok"} convention. The
+// errmsg is scrubbed of the endpoint's secret parts and of secrets.
+func checkErrcode(name string, status int, body []byte, endpoint string, secrets ...string) error {
 	if status != http.StatusOK {
 		return fmt.Errorf("%s: http %d", name, status)
 	}
@@ -175,16 +176,15 @@ func checkErrcode(name string, status int, body []byte) error {
 		return fmt.Errorf("%s: unexpected response", name)
 	}
 	if r.ErrCode != 0 {
-		return fmt.Errorf("%s: errcode %d: %s", name, r.ErrCode, cleanErrMsg(r.ErrMsg))
+		return fmt.Errorf("%s: errcode %d: %s", name, r.ErrCode, vendorErrMsg(r.ErrMsg, endpoint, secrets...))
 	}
 	return nil
 }
 
-// cleanErrMsg bounds a server-supplied message and flattens it to one line.
-func cleanErrMsg(s string) string {
-	s = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ").Replace(s)
-	return truncateBytes(s, 200)
-}
+// cleanErrMsg bounds a server-supplied message, flattens it to one line and
+// removes control and bidi characters. Use vendorErrMsg when the message may
+// repeat a secret.
+func cleanErrMsg(s string) string { return vendorErrMsg(s, "") }
 
 // scrubbedError carries text with URL parts removed. It wraps nothing except the
 // context sentinels, so no un-scrubbed error survives for errors.Is/As to reach.

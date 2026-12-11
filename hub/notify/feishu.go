@@ -77,7 +77,7 @@ func (f feishu) Send(ctx context.Context, raw json.RawMessage, msg Message) erro
 		return fmt.Errorf("feishu: unexpected response")
 	}
 	if r.Code != 0 {
-		return fmt.Errorf("feishu: code %d: %s", r.Code, cleanErrMsg(r.Msg))
+		return fmt.Errorf("feishu: code %d: %s", r.Code, vendorErrMsg(r.Msg, c.Webhook, append(vendorWebhookTokens(c.Webhook), c.Secret)...))
 	}
 	return nil
 }

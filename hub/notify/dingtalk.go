@@ -75,5 +75,5 @@ func (dingtalk) Send(ctx context.Context, raw json.RawMessage, msg Message) erro
 	if err != nil {
 		return fmt.Errorf("dingtalk: %w", err)
 	}
-	return checkErrcode("dingtalk", status, resp)
+	return checkErrcode("dingtalk", status, resp, target, c.Webhook, c.Secret)
 }

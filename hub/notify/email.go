@@ -120,16 +120,12 @@ func buildEmail(c emailConfig, msg Message) []byte {
 
 // smtpFail builds a one-line, bounded error for a failed SMTP step. Server reply
 // text is untrusted (it may echo the AUTH exchange), so the credentials are masked
-// and the text is cut down by cleanErrMsg. Only the context sentinels stay
+// and the text is cleaned and cut down by vendorErrMsg. Only the context sentinels stay
 // reachable through errors.Is.
 func smtpFail(ctx context.Context, c emailConfig, step string, err error) error {
-	text := err.Error()
-	for _, secret := range []string{c.Password, c.Username} {
-		if secret != "" {
-			text = strings.ReplaceAll(text, secret, "***")
-		}
-	}
-	e := &scrubbedError{msg: "email: " + step + ": " + cleanErrMsg(text)}
+	// Cleaned first, then scrubbed: a credential split by a control
+	// character is reassembled before the scrub.
+	e := &scrubbedError{msg: "email: " + step + ": " + vendorErrMsg(err.Error(), "", c.Password, c.Username)}
 	// A deadline or cancel surfaces from the connection as os.ErrDeadlineExceeded
 	// or net.ErrClosed, so the context itself is the authority.
 	var ne net.Error

@@ -45,5 +45,5 @@ func (wecom) Send(ctx context.Context, raw json.RawMessage, msg Message) error {
 	if err != nil {
 		return fmt.Errorf("wecom: %w", err)
 	}
-	return checkErrcode("wecom", status, resp)
+	return checkErrcode("wecom", status, resp, c.Webhook)
 }
