@@ -318,7 +318,7 @@ Messages contain a link to the device page when `OVP_PUBLIC_URL` is set; escalat
 - A send times out after 10 seconds and is retried 3 times, after 2, 8 and 30 seconds.
 - A channel sends at most 20 messages per minute. Anything beyond that is merged into one summary message at the start of the next minute. Security events are summarised in a message of their own, so they do not get lost in "more alerts".
 - If a message fails on all of the channels it was meant for, it is sent once to each of the other enabled channels whose minimum severity it meets, and the failure is written to the audit log.
-- Redirects are never followed, so a channel address must be the final one. When a service reports an error, the error shown under **Send test** carries only its status and a short message the service returned, with the channel's secrets removed, never the raw response.
+- Redirects are never followed, so a channel address must be the final one. When a service reports an error, the error shown under **Send test** carries only its status and a short message the service (or the mail server) returned, cleaned of control characters and with the channel's secrets removed, never the raw response. This holds for every channel type.
 
 ### Secrets
 
