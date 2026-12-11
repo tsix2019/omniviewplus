@@ -76,6 +76,7 @@ func Hello(h *ovpv1.Hello) error {
 	}
 	clear(h.UnsupportedMetrics[len(kept):])
 	h.UnsupportedMetrics = kept
+	h.Capabilities = Capabilities(h.Capabilities)
 	return nil
 }
 
