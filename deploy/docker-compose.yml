@@ -35,11 +35,20 @@ services:
   #     HOST_SYS: /host/sys
   #     HOST_ETC: /host/root/etc
   #     HOST_ROOT: /host/root  # where the host's / is mounted: disk usage of the host's file systems
+  #   # Container metrics and logs of this host (optional): uncomment the
+  #   # docker.sock line below and group_add. WARNING: whoever can use the
+  #   # Docker socket controls the host, so this makes the agent container
+  #   # root-equivalent on the host. ":ro" does not limit the Docker API.
+  #   # The agent runs as UID 10001 and needs the socket's group; set
+  #   # DOCKER_GID in .env to the output of: stat -c %g /var/run/docker.sock
+  #   # group_add:
+  #   #   - "${DOCKER_GID}"
   #   volumes:
   #     - /proc:/host/proc:ro
   #     - /sys:/host/sys:ro
   #     - /:/host/root:ro,rslave  # rslave: host mounts made later show up too
   #     - ovp-agent-state:/var/lib/ovp-agent
+  #     # - /var/run/docker.sock:/var/run/docker.sock:ro
 
 volumes:
   ovp-hub-data:

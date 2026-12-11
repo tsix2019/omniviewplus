@@ -118,6 +118,10 @@ func TestComposeAndNginxExamples(t *testing.T) {
 		"HOST_ROOT: /host/root",
 		// rslave: host mounts made after the container started show up too.
 		"- /:/host/root:ro,rslave",
+		// Decision D4: the Docker socket is offered commented out, with the
+		// warning that it makes the agent container root-equivalent.
+		"#     # - /var/run/docker.sock:/var/run/docker.sock:ro",
+		"root-equivalent on the host",
 	)
 	wantAll(t, "nginx.conf.example", read(t, "nginx.conf.example"),
 		"proxy_pass http://127.0.0.1:4399",
