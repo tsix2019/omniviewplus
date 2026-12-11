@@ -8,6 +8,7 @@ import SideNav from '@/components/layout/SideNav.vue'
 import TabBar from '@/components/layout/TabBar.vue'
 import TopBar from '@/components/layout/TopBar.vue'
 import ToastHost from '@/components/ToastHost.vue'
+import { notifyError } from '@/composables/useErrorText'
 import { browserLanguages, pickLocale, setLocale } from '@/i18n'
 import { useAboutStore } from '@/stores/about'
 import { useAlertsStore } from '@/stores/alerts'
@@ -24,8 +25,12 @@ watch(
   () => auth.user?.id ?? null,
   (id, old) => {
     if (id !== null && id !== old) {
+      // The About page loads and reports this itself; here it only feeds the
+      // update dot, so a failure stays quiet.
       about.load().catch(() => {})
-      alerts.loadFiring().catch(() => {})
+      // The firing count drives the nav badge: a silent failure would read as
+      // "no alerts", so say so.
+      alerts.loadFiring().catch(notifyError)
       alerts.startLive()
     } else if (id === null && old !== null && old !== undefined) {
       alerts.stopLive()
