@@ -85,6 +85,10 @@ type app struct {
 	// has been started. afterSettle is started only if it returns true.
 	onListen func() bool
 
+	// beforeOpen, if set, runs right before the database is opened (and
+	// migrated); an error fails the start.
+	beforeOpen func(ctx context.Context) error
+
 	// afterSettle, if set, is started as a background task once onListen has
 	// confirmed a pending self-update (or none was pending). Its context is
 	// cancelled on shutdown and shutdown waits for it, like a.tasks.
@@ -126,11 +130,17 @@ func cmdServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	slog.SetDefault(log)
 	a := &app{cfg: cfg, clk: clock.Real(), log: log, mux: http.NewServeMux()}
 	// A pending self-update is settled at most once: confirmed when the
-	// listener is up, or rolled back when the hub fails before that.
+	// listener is up, or rolled back when the hub fails before that. The
+	// database snapshot taken before migrating goes with it (preupdate.go):
+	// discarded on confirmation, restored on rollback.
+	snap := newPreUpdate(cfg.DBPath(), meta.Version, log)
+	su := hubSelfUpdate
+	su.RestoreData, su.DiscardData = snap.restore, snap.discard
+	a.beforeOpen = func(ctx context.Context) error { return snap.prepare(ctx, su.Pending()) }
 	settled := false
 	a.onListen = func() bool {
 		settled = true
-		return update.Settle(hubSelfUpdate, nil, log) == 0
+		return update.Settle(su, nil, log) == 0
 	}
 	if err := a.serve(ctx); err != nil {
 		log.Error("ovp-hub: stopped with an error", "err", err)
@@ -143,7 +153,7 @@ func cmdServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 			}
 		default:
 			// serve has returned, so everything it opened is closed again.
-			if code := update.Settle(hubSelfUpdate, err, log); code != 0 {
+			if code := update.Settle(su, err, log); code != 0 {
 				return code
 			}
 		}
@@ -179,6 +189,11 @@ func (a *app) serve(ctx context.Context) (err error) {
 	}
 	a.box = box
 
+	if a.beforeOpen != nil {
+		if err := a.beforeOpen(ctx); err != nil {
+			return err
+		}
+	}
 	st, err := store.Open(ctx, cfg.DBPath(), a.clk)
 	if err != nil {
 		return err

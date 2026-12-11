@@ -6,11 +6,22 @@ import (
 	"github.com/tsix2019/omniviewplus/internal/selfupdate"
 )
 
-// SelfUpdate is the part of internal/selfupdate that Settle needs.
+// SelfUpdate is the part of internal/selfupdate that Settle needs, plus the
+// optional hooks for data the new binary migrated before it was confirmed.
 type SelfUpdate struct {
 	Pending  func() bool
 	Confirm  func() error
 	Rollback func() error
+
+	// RestoreData, if set, runs before Rollback when the updated hub failed
+	// to start: it puts back the data the old binary can read (the hub's
+	// pre-update database snapshot). When it fails, the binary is not
+	// rolled back either, so the new binary and its migrated data stay
+	// together and the next start tries again.
+	RestoreData func() error
+	// DiscardData, if set, runs once the listener is up: from then on the
+	// new binary has served, and its writes are kept.
+	DiscardData func()
 }
 
 // Settle finishes a pending self-update of the hub. Call it exactly once:
@@ -31,7 +42,16 @@ func Settle(u SelfUpdate, startErr error, log *slog.Logger) int {
 		} else {
 			log.Info("self-update confirmed")
 		}
+		if u.DiscardData != nil {
+			u.DiscardData()
+		}
 		return 0
+	}
+	if u.RestoreData != nil {
+		if err := u.RestoreData(); err != nil {
+			log.Error("the updated hub failed to start and its pre-update database snapshot could not be restored; the update is kept in place", "start_error", startErr, "error", err)
+			return 1
+		}
 	}
 	if err := u.Rollback(); err != nil {
 		log.Error("the updated hub failed to start and the previous binary could not be restored", "start_error", startErr, "error", err)
