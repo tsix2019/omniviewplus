@@ -43,7 +43,7 @@ systemd 和 Docker 路径由 CI 与自动化测试覆盖。Windows 服务、laun
 | `--no-service` | 只安装二进制，不注册服务 |
 | `--insecure-download` | 允许用 BusyBox `wget` 下载 `https` 地址，它不校验证书。不推荐 |
 | `--dry-run` | 只打印将要执行的操作，不做任何改动 |
-| `--uninstall` | 移除服务和采集端。配置文件、状态目录和服务用户会保留 |
+| `--uninstall` | 移除服务和采集端，不运行已安装的二进制。配置文件、状态目录和服务用户会保留 |
 
 ### 不让令牌出现在进程列表中
 
@@ -84,11 +84,27 @@ export OVP_TOKEN
 
 配置文件里保存着令牌，所以只有 `root` 可读；在 systemd 和 OpenRC 上，服务用户也可读。如果系统没有受支持的服务管理器，`ovp-agent install` 会给出提示并停止；这时请用自己的守护程序运行 `ovp-agent run`。
 
+### 以 root 身份运行采集端 {#root-and-force}
+
+在 systemd 和 OpenRC 上，`/opt/ovp-agent` 及其中的二进制属于服务用户 `ovp-agent`，这样采集端才能自行升级。这也意味着，攻击者一旦控制了采集端服务，就能替换这个二进制；之后如果 root 运行它，被替换的程序就以 root 身份运行。因此，绝不要以 root 身份运行已安装的二进制。
+
+为此，`ovp-agent install`、`ovp-agent uninstall` 和 `ovp-agent update` 以 root 身份启动时，会先检查自己所在的文件：该文件及其所在目录必须属于 root，且其所属组和其他用户都不能写入。不满足时，命令会停止并说明原因。已安装的 `/opt/ovp-agent/ovp-agent` 按设计永远通不过这项检查。请改用以下方式：
+
+- 安装、重新安装或修复服务：再次运行安装脚本。它会下载并校验一份新的副本（属于 root），然后运行这份副本。
+- 卸载：使用 `install.sh --uninstall`（见下文）。脚本自己停止并移除服务，从不运行已安装的二进制。
+- 在命令行升级：以拥有该二进制的服务用户身份执行升级，然后重启服务：`sudo -u ovp-agent /opt/ovp-agent/ovp-agent update`，再执行 `systemctl restart ovp-agent` 或 `rc-service ovp-agent restart`。从面板推送的升级不需要这两步。
+
+`--force` 把拒绝改为警告。它用于你自己检查过的二进制，例如你下载、用 `SHA256SUMS` 校验并以自己的用户身份解压的发布版本：这个文件属于你而不属于 root。不要对已安装的二进制使用它。
+
+这项检查在二进制内部进行，所以拦不住已经被替换的二进制。它保证的是：这里记载的命令和脚本绝不会以 root 身份运行服务用户的文件。在 procd 和 launchd 下，采集端以 root 身份运行，二进制也属于 root，所以检查能通过。在 macOS 上，`admin` 组可写的 `/usr/local/bin`（使用 Homebrew 时很常见）也被接受，因为 `admin` 组的成员本来就能成为 root。
+
 ### 卸载
 
 ```sh
 curl -fsSL https://mon.example.com/install.sh | sh -s -- --uninstall
 ```
+
+脚本通过服务管理器（`systemctl`、`rc-service` 和 `rc-update`、OpenWrt 上的 init 脚本，或 `launchctl`）停止并移除服务，然后删除二进制和 `/opt/ovp-agent`。它不运行已安装的 `ovp-agent`。删除 `/opt/ovp-agent` 之前，脚本先把该目录交给 root 并禁止其他用户访问，这样服务用户就无法在删除过程中改动其中的内容。
 
 ## Windows 采集端
 
@@ -98,7 +114,11 @@ curl -fsSL https://mon.example.com/install.sh | sh -s -- --uninstall
 & ([scriptblock]::Create((irm https://mon.example.com/install.ps1))) -Hub https://mon.example.com -Token <token>
 ```
 
-脚本把采集端安装到 `%ProgramFiles%\OmniViewPlus\agent\`，并注册名为 `OmniViewPlusAgent` 的 Windows 服务，以 `LocalService` 身份运行。配置文件和状态目录在 `%ProgramData%\OmniViewPlus\agent\` 下。它提供与 `install.sh` 同等的功能，参数为 PowerShell 写法：`-Hub`、`-Token`、`-EnrollToken`、`-Name`、`-GithubMirror`、`-NoService`、`-Uninstall`、`-DryRun`。Windows 采集端提供 amd64 和 arm64 构建。校验和的检查方式与 `install.sh` 相同。
+脚本把采集端安装到 `%ProgramFiles%\OmniViewPlus\agent\`，并注册名为 `OmniViewPlusAgent` 的 Windows 服务。配置文件和状态目录在 `%ProgramData%\OmniViewPlus\agent\` 下。它提供与 `install.sh` 同等的功能，参数为 PowerShell 写法：`-Hub`、`-Token`、`-EnrollToken`、`-Name`、`-GithubMirror`、`-NoService`、`-Uninstall`、`-DryRun`。Windows 采集端提供 amd64 和 arm64 构建。校验和的检查方式与 `install.sh` 相同。
+
+服务以它自己的虚拟账户 `NT SERVICE\OmniViewPlusAgent` 运行。这个账户由 Windows 管理，不与其他服务共用。它可以修改程序目录（自行升级需要）、读取配置文件、写入状态目录；普通用户这些都做不到。在旧版本（以 `LocalService` 运行）之上重新安装时，服务会改用新账户，并移除 `LocalService` 对程序目录的权限。
+
+由于服务账户可以修改程序目录，这里适用与 Linux 相同的规则：在管理员提示符下，从 `%ProgramFiles%\OmniViewPlus\agent\` 运行的 `ovp-agent.exe install`、`uninstall` 和 `update` 会拒绝执行，除非加上 `--force`（见[以 root 身份运行采集端](#root-and-force)）。要重新安装或从服务端获取最新的采集端，请再次运行 `install.ps1`。`-Uninstall` 通过服务管理器停止并删除服务，不运行已安装的 `ovp-agent.exe`。
 
 直接写在命令里的令牌会保存进 PowerShell 历史记录，在开启了脚本块日志的机器上还会进入事件日志。要避免这一点，先把令牌放进环境变量，命令里不再写这个参数：
 

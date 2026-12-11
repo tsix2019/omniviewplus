@@ -43,7 +43,7 @@ The systemd and Docker paths are exercised by CI and automated tests. The Window
 | `--no-service` | Install the binary but do not register a service |
 | `--insecure-download` | Allow `https` downloads with BusyBox `wget`, which does not verify certificates. Not recommended |
 | `--dry-run` | Print what would be done without changing anything |
-| `--uninstall` | Remove the service and the agent. The configuration file, the state directory and the service user are kept |
+| `--uninstall` | Remove the service and the agent without running the installed binary. The configuration file, the state directory and the service user are kept |
 
 ### Keeping a token out of the process list
 
@@ -84,11 +84,27 @@ In a root shell, export `OVP_TOKEN` and run `sh -s -- --hub ...` without sudo. T
 
 The configuration file holds the token, so it is readable only by `root` and, on systemd and OpenRC, by the service user. If the system has no supported service manager, `ovp-agent install` stops with a message; run `ovp-agent run` from your own supervisor in that case.
 
+### Running the agent as root {#root-and-force}
+
+On systemd and OpenRC, `/opt/ovp-agent` and the binary in it belong to the `ovp-agent` service user, so that the agent can upgrade itself. This also means that an attacker who takes over the agent service can replace that binary, and if root runs it afterwards, the replacement runs as root. Never run the installed binary as root.
+
+To help with that, `ovp-agent install`, `ovp-agent uninstall` and `ovp-agent update` check the file they run from when they are started as root. The file and its directory must belong to root and must not be writable by their group or by other users. If they are not, the command stops and explains why. The installed `/opt/ovp-agent/ovp-agent` never passes this check, by design. Use these instead:
+
+- To install, reinstall or repair the service, run the install script again. It downloads and verifies a fresh copy, which belongs to root, and runs that copy.
+- To uninstall, use `install.sh --uninstall` (below). The script stops and removes the service itself and never runs the installed binary.
+- To upgrade on the command line, run the update as the service user, which owns the binary, then restart the service: `sudo -u ovp-agent /opt/ovp-agent/ovp-agent update`, then `systemctl restart ovp-agent` or `rc-service ovp-agent restart`. Upgrades pushed from the panel need neither.
+
+`--force` turns the refusal into a warning. It exists for a binary you have checked yourself, for example a release you downloaded, verified against `SHA256SUMS` and unpacked as your own user, so that the file belongs to you rather than to root. Do not use it with the installed binary.
+
+The check runs inside the binary, so it cannot stop a binary that has already been replaced. It makes sure that the commands and scripts documented here never run the service user's file as root. Under procd and launchd the agent runs as root and its binary belongs to root, so the check passes. On macOS, a `/usr/local/bin` that the `admin` group can write to (common with Homebrew) is accepted, because members of `admin` can become root anyway.
+
 ### Uninstall
 
 ```sh
 curl -fsSL https://mon.example.com/install.sh | sh -s -- --uninstall
 ```
+
+The script stops and removes the service with the service manager (`systemctl`, `rc-service` and `rc-update`, the init script on OpenWrt, or `launchctl`), then deletes the binaries and `/opt/ovp-agent`. It does not run the installed `ovp-agent`. Before deleting `/opt/ovp-agent`, it gives that directory to root and closes it to other users, so the service user cannot change anything in it while it is deleted.
 
 ## Agent on Windows
 
@@ -98,7 +114,11 @@ Open PowerShell as Administrator and run the command shown by **Add device** for
 & ([scriptblock]::Create((irm https://mon.example.com/install.ps1))) -Hub https://mon.example.com -Token <token>
 ```
 
-The script installs the agent to `%ProgramFiles%\OmniViewPlus\agent\` and registers the Windows service `OmniViewPlusAgent`, which runs as `LocalService`. The configuration file and the state directory are under `%ProgramData%\OmniViewPlus\agent\`. It offers the same functions as `install.sh`, with PowerShell-style parameters: `-Hub`, `-Token`, `-EnrollToken`, `-Name`, `-GithubMirror`, `-NoService`, `-Uninstall` and `-DryRun`. Windows agents are built for amd64 and arm64. Checksums are verified the same way as in `install.sh`.
+The script installs the agent to `%ProgramFiles%\OmniViewPlus\agent\` and registers the Windows service `OmniViewPlusAgent`. The configuration file and the state directory are under `%ProgramData%\OmniViewPlus\agent\`. It offers the same functions as `install.sh`, with PowerShell-style parameters: `-Hub`, `-Token`, `-EnrollToken`, `-Name`, `-GithubMirror`, `-NoService`, `-Uninstall` and `-DryRun`. Windows agents are built for amd64 and arm64. Checksums are verified the same way as in `install.sh`.
+
+The service runs as its own virtual account, `NT SERVICE\OmniViewPlusAgent`. Windows manages this account, and no other service shares it. It may modify the program directory, which the self-upgrade needs, read the configuration file and write the state directory. Ordinary users can do neither. Reinstalling over an agent from an earlier version, which ran as `LocalService`, moves the service to the new account and removes the `LocalService` permission from the program directory.
+
+Because the service account may modify the program directory, the same rule as on Linux applies: from an elevated prompt, `ovp-agent.exe install`, `uninstall` and `update` refuse to run from `%ProgramFiles%\OmniViewPlus\agent\` unless you pass `--force` (see [Running the agent as root](#root-and-force)). Run `install.ps1` again to reinstall or to get the newest agent from your hub. `-Uninstall` stops and deletes the service through the service manager and does not run the installed `ovp-agent.exe`.
 
 A token typed into the command is stored in the PowerShell history and, where script block logging is on, in the event log. To avoid that, set it in the environment first and leave the parameter out:
 

@@ -35,7 +35,7 @@ The archive also contains the agent binaries for all architectures. The new hub 
 There are two ways:
 
 - **From the panel.** An operator or administrator opens the device page and presses **Upgrade agent**. The button is available for agents that are online and were installed as a plain binary.
-- **On the machine.** Run `ovp-agent update` (or `ovp-agent update --check`). This downloads from GitHub, or from your mirror, not from the hub, and does not restart the service by itself: restart it afterwards.
+- **On the machine.** Run `ovp-agent update` (or `ovp-agent update --check`). This downloads from GitHub, or from your mirror, not from the hub, and does not restart the service by itself: restart it afterwards. On systemd and OpenRC, run it as the service user, which owns the binary: `sudo -u ovp-agent /opt/ovp-agent/ovp-agent update`. Run as root, or from an elevated prompt on Windows, it refuses to start from the installed binary unless you pass `--force`, see [Running the agent as root](/guide/install-script#root-and-force). On Windows, run `install.ps1` again instead.
 
 For an upgrade from the panel, the agent downloads the new binary from your hub, runs it once to confirm it reports the expected version, keeps the old binary as a backup, and exits with code 10 so that the service manager starts the new version. The agent services installed by `ovp-agent install` are set up to restart on any exit.
 

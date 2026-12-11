@@ -35,7 +35,7 @@ OmniViewPlus 通过 GitHub Releases 检查新版本。本页说明会发送什�
 有两种方式：
 
 - **在面板中推送。** 操作员或管理员打开设备详情页，点击**升级采集端**。这个按钮只对在线、且以普通二进制方式安装的采集端可用。
-- **在机器上执行。** 运行 `ovp-agent update`（或 `ovp-agent update --check`）。它从 GitHub 或你的镜像下载，而不是从服务端，并且不会自行重启服务：完成后请重启服务。
+- **在机器上执行。** 运行 `ovp-agent update`（或 `ovp-agent update --check`）。它从 GitHub 或你的镜像下载，而不是从服务端，并且不会自行重启服务：完成后请重启服务。在 systemd 和 OpenRC 上，请以拥有该二进制的服务用户身份运行：`sudo -u ovp-agent /opt/ovp-agent/ovp-agent update`。以 root 身份（或在 Windows 的管理员提示符下）从已安装的二进制运行时，除非加上 `--force`，它会拒绝执行，见[以 root 身份运行采集端](/zh/guide/install-script#root-and-force)。在 Windows 上请改为再次运行 `install.ps1`。
 
 通过面板升级时，采集端从你的服务端下载新二进制，试运行一次以确认版本号正确，把旧二进制保留为备份，然后以退出码 10 退出，让服务管理器启动新版本。`ovp-agent install` 安装的采集端服务都配置为任何退出后自动重启。
 

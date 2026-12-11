@@ -102,7 +102,7 @@ ovp-agent uninstall   移除系统服务（配置和状态会保留）
 ovp-agent diagnose    打印各采集器的一次采集结果和不支持的项
 ```
 
-`install`、`diagnose` 和 `run` 接受上面的参数。`diagnose` 不会连接服务端。`install` 和 `uninstall` 需要 root 或管理员权限。
+`install`、`diagnose` 和 `run` 接受上面的参数。`diagnose` 不会连接服务端。`install` 和 `uninstall` 需要 root 或管理员权限。以 root 或管理员身份运行时，`install`、`uninstall` 和 `update` 会拒绝运行可能被其他账户改动过的二进制（例如已安装的那一份），除非加上 `--force`；见[以 root 身份运行采集端](/zh/guide/install-script#root-and-force)。
 
 ## 连接行为
 
