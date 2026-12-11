@@ -277,6 +277,11 @@ func TestTrafficRoutesValidation(t *testing.T) {
 		"iface over 128 bytes":  {"cycle_kind": "manual", "iface": strings.Repeat("e", 129)},
 		"price over 64 bytes":   {"cycle_kind": "manual", "price": strings.Repeat("$", 65)},
 		"price over 64 (UTF-8)": {"cycle_kind": "manual", "price": strings.Repeat("元", 22)},
+		// Cleaning must not hide text behind a long run of control characters:
+		// an iface cut down to "" would silently mean "all interfaces".
+		"iface behind 1024 bidi characters":    {"cycle_kind": "manual", "iface": strings.Repeat("\u2066", 1024) + "eth0"},
+		"iface behind 1024 control characters": {"cycle_kind": "manual", "iface": strings.Repeat("\x07", 1024) + "eth0"},
+		"price behind 1024 control characters": {"cycle_kind": "manual", "price": strings.Repeat("\u202e", 1024) + "$5"},
 	}
 	for name, body := range bad {
 		if r := env.Do(auth.RoleOperator, "PUT", base, body); r.Status != http.StatusBadRequest {
@@ -338,6 +343,14 @@ func TestTrafficPutCleansFreeText(t *testing.T) {
 	call(t, env, auth.RoleViewer, "GET", base, nil, 200).JSON(&st)
 	if st.Plan.Iface != "eth0" || st.Plan.Price != "$5/mo" {
 		t.Fatalf("stored iface %q, price %q", st.Plan.Iface, st.Plan.Price)
+	}
+	// Up to 1024 bytes of raw input are cleaned, not refused.
+	st = statusBody{}
+	call(t, env, auth.RoleOperator, "PUT", base, map[string]any{
+		"cycle_kind": "manual", "iface": strings.Repeat("\x07", 1020) + "eth0",
+	}, 200).JSON(&st)
+	if st.Plan.Iface != "eth0" {
+		t.Fatalf("iface after 1020 control characters = %q, want eth0", st.Plan.Iface)
 	}
 	// Exactly at the byte limits after cleaning.
 	call(t, env, auth.RoleOperator, "PUT", base, map[string]any{

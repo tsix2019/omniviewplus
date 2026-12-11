@@ -19,6 +19,11 @@ const (
 	// plan fields, after cleaning (openapi maxLength).
 	maxIfaceLen = 128
 	maxPriceLen = 64
+	// maxRawTextLen caps a free-text field before cleaning. Within it,
+	// display.Clean never reaches its rune cap, so cleaning cannot cut off
+	// the real text behind a long run of control or bidi characters (an
+	// iface cut down to "" would mean "all interfaces").
+	maxRawTextLen = 1024
 	// maxInputBytes caps quota_bytes and used_bytes at 2^53, so that the
 	// float math of SplitCalibration and the quota percentage stays exact
 	// and cannot overflow.
@@ -112,11 +117,14 @@ func toStatusJSON(s *Status) statusJSON {
 }
 
 // cleanText is a free-text plan field as stored and shown (decision D2):
-// without control or bidi characters, trimmed, at most max bytes. The rune
-// cap of display.Clean only bounds the work on an oversized input, which
-// the byte limit then refuses.
+// without control or bidi characters, trimmed, at most max bytes. Raw input
+// above maxRawTextLen bytes is refused before cleaning, so the rune cap of
+// display.Clean never truncates.
 func cleanText(field, s string, max int) (string, error) {
-	s = strings.TrimSpace(display.Clean(s, 1024))
+	if len(s) > maxRawTextLen {
+		return "", fmt.Errorf("%s must be at most %d bytes long", field, max)
+	}
+	s = strings.TrimSpace(display.Clean(s, maxRawTextLen))
 	if len(s) > max {
 		return "", fmt.Errorf("%s must be at most %d bytes long", field, max)
 	}
