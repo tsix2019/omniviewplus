@@ -84,7 +84,12 @@ type Options struct {
 	OnUpgrade   func(u *ovpv1.Upgrade)
 
 	// v0.2 extension hooks, all optional. They run on the loop goroutine and
-	// must not block. HandleHub returns true when it consumed the message.
+	// must not block. OnConnected runs once Welcome has arrived.
+	// OnDisconnected runs whenever the loop schedules a reconnect: after a
+	// welcomed connection ends, but also after a failed dial or a connection
+	// that never got its Welcome, so it may run without a preceding
+	// OnConnected and several times in a row. It does not run when Run
+	// returns. HandleHub returns true when it consumed the message.
 	OnConnected    func()
 	OnDisconnected func()
 	HandleHub      func(m *ovpv1.HubMessage) bool
