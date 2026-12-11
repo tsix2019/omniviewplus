@@ -41,20 +41,24 @@ func vendorCheckURL(field, raw string) error { return validateHTTPURL(field, raw
 
 // vendorCheckWebhook is vendorCheckURL for webhooks whose last path segment is
 // the token. maskURL hides that segment, so the path must not be empty or end
-// in "/", and the last segment must not be "slack" or "github": Discord's
-// Slack- and GitHub-compatible webhooks (.../{id}/{token}/slack, see
+// in "/", and the last segment must not be a dot segment ("." or "..") or
+// "slack" or "github": Discord's Slack- and GitHub-compatible webhooks
+// (.../{id}/{token}/slack, see
 // https://docs.discord.com/developers/resources/webhook) put the token one
-// segment earlier. Any of these would be shown to users in clear.
+// segment earlier. In each case the token would be shown to users in clear.
 func vendorCheckWebhook(field, raw string) error {
 	if err := vendorCheckURL(field, raw); err != nil {
 		return err
 	}
 	u, _ := url.Parse(raw) // parsed by vendorCheckURL
 	// Check the segment as written and decoded: the vendor routes on the
-	// decoded path, so "sl%61ck" is the Slack form and "tok%2F" ends in "/".
+	// decoded path, so "sl%61ck" is the Slack form, "tok%2F" ends in "/" and
+	// "%2e%2e" is a dot segment, which resolves away and leaves the token
+	// before it unmasked.
 	for _, last := range []string{lastSegment(u.EscapedPath()), lastSegment(u.Path)} {
-		if last == "" || strings.EqualFold(last, "slack") || strings.EqualFold(last, "github") {
-			return fmt.Errorf("%s must be the plain webhook URL, ending in its token (not in \"/\", /slack or /github)", field)
+		if last == "" || last == "." || last == ".." ||
+			strings.EqualFold(last, "slack") || strings.EqualFold(last, "github") {
+			return fmt.Errorf("%s must be the plain webhook URL, ending in its token (not in \"/\", \".\", \"..\", /slack or /github)", field)
 		}
 	}
 	return nil

@@ -222,6 +222,11 @@ func TestVendorCheckWebhook(t *testing.T) {
 		// the same form, and an escaped trailing "/" is a trailing "/".
 		"https://discord.com/api/webhooks/1/tok/sl%61ck", "https://discord.com/api/webhooks/1/tok/%67ithub",
 		"https://discord.com/api/webhooks/1/tok%2Fslack", "https://discord.com/api/webhooks/1/tok%2F",
+		// Dot segments are resolved away by the vendor, leaving the token
+		// before them in clear.
+		"https://discord.com/api/webhooks/1/tok/.", "https://discord.com/api/webhooks/1/tok/..",
+		"https://hooks.slack.com/services/T0/B0/x/%2e", "https://hooks.slack.com/services/T0/B0/x/%2E%2e?a=1",
+		"https://discord.com/api/webhooks/1/tok%2F..",
 	} {
 		if err := vendorCheckWebhook("webhook", bad); err == nil {
 			t.Errorf("%q accepted", bad)
