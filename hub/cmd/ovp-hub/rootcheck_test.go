@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/tsix2019/omniviewplus/internal/shellquote"
 )
 
 const installedHub = "/opt/ovp-hub/ovp-hub"
@@ -19,7 +21,7 @@ func fakeRoot(goos string, infos map[string]pathInfo) *rootCheck {
 			return info, nil
 		}
 		return pathInfo{mode: 0o755}, nil
-	}}
+	}, has: func(name string) bool { return name == "sudo" }}
 }
 
 // Root runs only a binary that root owns and only root can write, in a
@@ -45,7 +47,7 @@ func TestRootCheck(t *testing.T) {
 	} {
 		_, err := fakeRoot("linux", infos).check(installedHub, "user", []string{"reset-password", "root"}, false)
 		if err == nil || !strings.Contains(err.Error(), "refusing to run "+installedHub+" as root") ||
-			!strings.Contains(err.Error(), `"sudo -u ovp-hub ovp-hub user reset-password root"`) ||
+			!strings.Contains(err.Error(), `"sudo -u ovp-hub /opt/ovp-hub/ovp-hub user reset-password root"`) ||
 			!strings.Contains(err.Error(), "--force") {
 			t.Errorf("%s: err %v; want a refusal with the advice and --force", name, err)
 		}
@@ -56,7 +58,7 @@ func TestRootCheck(t *testing.T) {
 	}
 
 	_, err := fakeRoot("linux", serviceOwned).check(installedHub, "update", nil, false)
-	if err == nil || !strings.Contains(err.Error(), `"sudo -u ovp-hub ovp-hub update", then restart the service`) {
+	if err == nil || !strings.Contains(err.Error(), `"sudo -u ovp-hub /opt/ovp-hub/ovp-hub update", then restart the service`) {
 		t.Errorf("update: err %v; want the service-user advice with a restart", err)
 	}
 	_, err = fakeRoot("linux", map[string]pathInfo{"/home/me/ovp-hub": {uid: 1000, mode: 0o755}}).check("/home/me/ovp-hub", "doctor", nil, false)
@@ -77,6 +79,37 @@ func TestRootCheck(t *testing.T) {
 	}
 	if _, err := fakeRoot("linux", adminDir).check("/usr/local/bin/ovp-hub", "doctor", nil, false); err == nil {
 		t.Error("a group-writable directory on Linux was accepted")
+	}
+}
+
+// The advice names the installed binary by its full path (sudo's
+// secure_path may leave out /usr/local/bin), quotes the arguments for the
+// shell, and falls back to doas, then su, where there is no sudo.
+func TestRootAdviceCommandLine(t *testing.T) {
+	serviceOwned := map[string]pathInfo{installedHub: {uid: 998, mode: 0o755}}
+	args := []string{"--data-dir", "/srv/ovp hub", "reset-password", "it's"}
+	const line = `/opt/ovp-hub/ovp-hub user --data-dir '/srv/ovp hub' reset-password 'it'\''s'`
+	for _, c := range []struct {
+		tools []string
+		want  string
+	}{
+		{[]string{"sudo", "doas"}, `"sudo -u ovp-hub ` + line + `"`},
+		{[]string{"doas"}, `"doas -u ovp-hub ` + line + `"`},
+		// su runs the line through sh -c, so the line is quoted once more.
+		{nil, `"su -s /bin/sh ovp-hub -c ` + shellquote.Quote(line) + `"`},
+	} {
+		rc := fakeRoot("linux", serviceOwned)
+		rc.has = func(name string) bool { return slices.Contains(c.tools, name) }
+		_, err := rc.check(installedHub, "user", args, false)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("tools %q: err %v; want the advice %s", c.tools, err, c.want)
+		}
+	}
+	rc := fakeRoot("linux", serviceOwned)
+	rc.has = func(string) bool { return false }
+	if _, err := rc.check(installedHub, "update", nil, false); err == nil ||
+		!strings.Contains(err.Error(), `"su -s /bin/sh ovp-hub -c '/opt/ovp-hub/ovp-hub update'", then restart the service ("systemctl restart ovp-hub")`) {
+		t.Errorf("update without sudo: err %v", err)
 	}
 }
 

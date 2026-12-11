@@ -5,13 +5,17 @@ package main
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"runtime"
 	"syscall"
 )
 
 func init() {
 	hostRootCheck = func() *rootCheck {
-		return &rootCheck{euid: os.Geteuid(), goos: runtime.GOOS, inspect: inspectPath}
+		return &rootCheck{euid: os.Geteuid(), goos: runtime.GOOS, inspect: inspectPath, has: func(name string) bool {
+			_, err := exec.LookPath(name)
+			return err == nil
+		}}
 	}
 }
 

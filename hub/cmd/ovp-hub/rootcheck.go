@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/tsix2019/omniviewplus/internal/selfupdate"
+	"github.com/tsix2019/omniviewplus/internal/shellquote"
 )
 
 // Root-run commands (spec 7.7).
@@ -41,6 +42,7 @@ type rootCheck struct {
 	euid    int
 	goos    string
 	inspect func(path string) (pathInfo, error) // follows symlinks
+	has     func(name string) bool              // is the command on PATH?
 }
 
 // hostRootCheck returns the check for this host, or nil where there is
@@ -99,21 +101,41 @@ func (rc *rootCheck) check(exe, cmd string, args []string, force bool) (warning 
 	}
 	return "", fmt.Errorf("refusing to run %s as root: %s, so %s may have replaced it, and whatever it holds now would run as root. %s "+
 		"If you have checked this file yourself, run the command again with --force",
-		exe, problem, who, rootAdvice(cmd, args, asService))
+		exe, problem, who, rc.rootAdvice(exe, cmd, args, asService))
 }
 
 // rootAdvice says how to run cmd without running an untrusted binary as
 // root. Only the installed binary is run as the service user; any other
-// file is run by the account that owns it.
-func rootAdvice(cmd string, args []string, asService bool) string {
+// file is run by the account that owns it. The command line names exe by
+// its full path, because sudo's secure_path may leave out /usr/local/bin,
+// where the hub's link is, and quotes every word for the shell.
+func (rc *rootCheck) rootAdvice(exe, cmd string, args []string, asService bool) string {
 	if !asService {
 		return "Run it without root, as the account that owns the file."
 	}
-	line := strings.Join(append([]string{"sudo -u", hubServiceUser, "ovp-hub", cmd}, args...), " ")
+	line := rc.asServiceUser(shellquote.Join(append([]string{exe, cmd}, args...)...))
 	if cmd == "update" {
-		return fmt.Sprintf(`Run it as the service user instead: "%s", then restart the service ("sudo systemctl restart ovp-hub").`, line)
+		restart := "systemctl restart ovp-hub"
+		if rc.has("sudo") {
+			restart = "sudo " + restart
+		}
+		return fmt.Sprintf(`Run it as the service user instead: "%s", then restart the service ("%s").`, line, restart)
 	}
 	return fmt.Sprintf(`Run it as the service user instead: "%s".`, line)
+}
+
+// asServiceUser returns a command line that runs the shell command line cmd
+// as the service user: through sudo, else doas, else su, which runs it with
+// sh -c (the service user has no login shell). The same order as the
+// agent's advice.
+func (rc *rootCheck) asServiceUser(cmd string) string {
+	switch {
+	case rc.has("sudo"):
+		return "sudo -u " + hubServiceUser + " " + cmd
+	case rc.has("doas"):
+		return "doas -u " + hubServiceUser + " " + cmd
+	}
+	return "su -s /bin/sh " + hubServiceUser + " -c " + shellquote.Quote(cmd)
 }
 
 // foreignWritable describes why another account than root may have changed
