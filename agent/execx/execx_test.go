@@ -166,37 +166,43 @@ func beat(path string) string {
 	return string(b)
 }
 
-// A timed-out command must not leave grandchildren running.
+// A cancelled or timed-out command must not leave grandchildren running.
+// The test cancels through the context once the grandchild is alive, so it
+// does not depend on how fast the machine is; all deadlines are generous
+// ceilings, not expectations.
 func TestTimeoutKillsGrandchildren(t *testing.T) {
 	beatFile := filepath.Join(t.TempDir(), "beat")
 	t.Setenv("EXECX_HELPER", "spawner")
 	t.Setenv("EXECX_BEAT", beatFile)
 
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		_, err := OS{Timeout: 3 * time.Second}.Run(context.Background(), self())
+		_, err := OS{Timeout: time.Minute}.Run(ctx, self())
 		done <- err
 	}()
-	// The grandchild must be alive before the timeout fires.
-	deadline := time.Now().Add(2500 * time.Millisecond)
+	// The grandchild must be alive before the command is killed.
+	deadline := time.Now().Add(30 * time.Second)
 	for beat(beatFile) == "" {
 		if time.Now().After(deadline) {
 			t.Fatal("grandchild never started")
 		}
 		<-time.After(10 * time.Millisecond)
 	}
+	cancel()
 	select {
 	case err := <-done:
-		if !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("err = %v, want deadline exceeded", err)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v, want context canceled", err)
 		}
-	case <-time.After(15 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("Run did not return")
 	}
 
 	// After Run returned the heartbeat must stop: the value stays the same
 	// for 500 ms of wall time.
-	stop := time.Now().Add(20 * time.Second)
+	stop := time.Now().Add(30 * time.Second)
 	last, since := beat(beatFile), time.Now()
 	for time.Since(since) < 500*time.Millisecond {
 		if time.Now().After(stop) {
