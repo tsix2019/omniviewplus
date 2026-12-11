@@ -39,8 +39,12 @@ func SilenceActive(sl *store.Silence, now time.Time) bool {
 	if minute >= sl.StartMinute && minute < end && windowDay(sl, local.Weekday()) {
 		return true
 	}
-	// The window that started yesterday and runs past midnight.
-	if end > minutesPerDay && minute < end-minutesPerDay && windowDay(sl, local.AddDate(0, 0, -1).Weekday()) {
+	// The window that started yesterday and runs past midnight. Yesterday's
+	// weekday is derived from today's, not from local.AddDate(0, 0, -1): in a
+	// zone whose DST change happens at midnight, "yesterday at this time" may
+	// not exist and would normalise to the day before.
+	yesterday := (local.Weekday() + 6) % 7
+	if end > minutesPerDay && minute < end-minutesPerDay && windowDay(sl, yesterday) {
 		return true
 	}
 	return false

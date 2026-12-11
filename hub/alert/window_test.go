@@ -217,6 +217,13 @@ func TestSilenceActiveAcrossDSTChanges(t *testing.T) {
 			DurationMin: 180, TZ: "Europe/London"}, utcAt(3, 28, 1, 30), false},
 		{"Sunday-only window does not take Saturday's overflow", store.Silence{Recur: "weekly", Weekdays: sun, StartMinute: 23*60 + 30,
 			DurationMin: 180, TZ: "Europe/London"}, utcAt(3, 28, 1, 0), false},
+		// Santiago springs forward at midnight on Sunday 2027-09-05 (00:00 does
+		// not exist). On Monday 00:30, "yesterday 00:30" does not exist either;
+		// the overflow of Sunday's 23:00 window must still count as Sunday's.
+		{"midnight DST change, Sunday window overflows into Monday", store.Silence{Recur: "weekly", Weekdays: sun,
+			StartMinute: 23 * 60, DurationMin: 120, TZ: "America/Santiago"}, utcAt(9, 6, 3, 30), true},
+		{"midnight DST change, Saturday window does not reach Monday", store.Silence{Recur: "weekly", Weekdays: sat,
+			StartMinute: 23 * 60, DurationMin: 120, TZ: "America/Santiago"}, utcAt(9, 6, 3, 30), false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
