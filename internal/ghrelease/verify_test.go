@@ -83,6 +83,36 @@ func TestVerifySumsRejectsBadSignatures(t *testing.T) {
 	}
 }
 
+// TestVerifySumsRequiresCanonicalBase64 pins the Strict decoder: a signature
+// whose last data character before "==" carries non-zero padding bits decodes
+// to the same bytes in the lenient decoder, so only Strict() rejects it.
+func TestVerifySumsRequiresCanonicalBase64(t *testing.T) {
+	seed := testKey(t)
+	sums := []byte("aa  file-a\n")
+	good, _ := Sign(seed, sums)
+	b64 := strings.TrimSuffix(string(good), "\n")
+	if len(b64) != 88 || !strings.HasSuffix(b64, "==") {
+		t.Fatalf("unexpected signature encoding %q", b64)
+	}
+	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+	i := strings.IndexByte(alphabet, b64[85])
+	if i&0x0f != 0 {
+		t.Fatalf("canonical encoding has padding bits set: %q", b64)
+	}
+	bad := b64[:85] + string(alphabet[i|1]) + "=="
+	// Sanity check: the lenient decoder maps it to the same signature bytes.
+	lenient, err := base64.StdEncoding.DecodeString(bad)
+	canonical, _ := base64.StdEncoding.DecodeString(b64)
+	if err != nil || !bytes.Equal(lenient, canonical) {
+		t.Fatalf("test signature is not a non-canonical encoding of the valid one: %v", err)
+	}
+	for _, sig := range []string{bad, bad + "\n"} {
+		if err := VerifySums(sums, []byte(sig)); !errors.Is(err, ErrBadSignature) {
+			t.Errorf("VerifySums(%q) = %v, want ErrBadSignature", sig, err)
+		}
+	}
+}
+
 func TestVerifySumsFailsClosedWithoutKey(t *testing.T) {
 	seed := testKey(t)
 	sums := []byte("aa  file-a\n")

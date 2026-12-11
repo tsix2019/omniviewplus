@@ -37,6 +37,12 @@ var sigFileLen = base64.StdEncoding.EncodedLen(ed25519.SignatureSize)
 // embedded line breaks, CRLF, non-canonical padding) is ErrBadSignature.
 // While no real key is embedded (the all-zero placeholder), or the key is
 // malformed, VerifySums always returns ErrNoKey.
+//
+// A valid signature only proves that the release key signed this SHA256SUMS
+// at some point; it does not say which release it belongs to. Callers must
+// look up a versioned asset name (ovp-agent_<version>_...) whose version comes
+// from the GitHub API, never from a mirror, so an older signed SHA256SUMS
+// replayed by a mirror cannot list the requested file.
 func VerifySums(sums, sig []byte) error {
 	if len(publicKey) != ed25519.PublicKeySize || bytes.Equal(publicKey, make([]byte, ed25519.PublicKeySize)) {
 		return ErrNoKey
@@ -68,11 +74,12 @@ const maxNameLen = 255
 // caller fails closed with ErrNotListed:
 //   - lines that are not exactly in that form are skipped (uppercase hex,
 //     the " *" binary marker, tabs, extra spaces and CRLF endings included);
-//   - names must be a single safe path element: they start with a letter or
-//     digit, use only letters, digits, '.', '_', '-' and '+', contain no "..",
-//     and are at most 255 bytes. No '/', '\\', ':' or control characters can
-//     appear, so callers may join a listed name onto a directory;
+//   - names start with a letter or digit, use only letters, digits, '.', '_',
+//     '-' and '+', contain no "..", and are at most 255 bytes (see validName);
 //   - a name listed more than once is dropped entirely, whatever its hashes.
+//
+// The same replay rule as for VerifySums applies: look up versioned asset
+// names, with the version taken from the GitHub API and never from a mirror.
 func ParseSums(sums []byte) map[string]string {
 	out := make(map[string]string)
 	dup := make(map[string]bool)
@@ -108,6 +115,12 @@ func parseSumsLine(line string) (hash, name string, ok bool) {
 	return hash, name, true
 }
 
+// validName guarantees only that name contains no path separator ('/' or
+// '\\'), no ':', no "..", no control or non-ASCII characters, and does not
+// start with '.' or '-'. It does not make a name safe to create as a file:
+// Windows reserved names such as "CON" or "NUL.txt" pass. Callers must not
+// write files under names taken from SHA256SUMS; they look up the asset name
+// they chose and write to a destination of their own.
 func validName(name string) bool {
 	if name == "" || len(name) > maxNameLen || strings.Contains(name, "..") {
 		return false

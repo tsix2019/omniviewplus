@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 
 	"github.com/tsix2019/omniviewplus/internal/ghrelease"
 )
@@ -35,6 +36,11 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 		fmt.Fprintln(stderr, "relsign:", err)
 		return 1
 	}
+	usage := func(msg string) int {
+		fmt.Fprintf(stderr, "relsign %s: %s\n", args[0], msg)
+		fs.Usage()
+		return 2
+	}
 	switch args[0] {
 	case "keygen":
 		write := fs.String("write", "", "write the public key to this pubkey.go file")
@@ -45,19 +51,31 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 		if err != nil {
 			return fail(err)
 		}
+		// Show the key pair first: pubkey.go is only written once the
+		// maintainer has the matching seed. If it cannot be shown, the pair
+		// is discarded and nothing is written.
+		if _, err := fmt.Fprintf(stdout, "public key: %s\nprivate key (store as the %s secret, never commit): %s\n", pub, keyEnv, seed); err != nil {
+			return fail(err)
+		}
 		if *write != "" {
 			if err := os.WriteFile(*write, []byte(ghrelease.PubkeySource(pub)), 0o644); err != nil {
 				return fail(err)
 			}
 		}
-		fmt.Fprintf(stdout, "public key: %s\n", pub)
-		fmt.Fprintf(stdout, "private key (store as the %s secret, never commit): %s\n", keyEnv, seed)
 		return 0
 	case "sign":
 		in := fs.String("in", "", "file to sign")
 		out := fs.String("out", "", "signature file to write")
 		if err := fs.Parse(args[1:]); err != nil {
 			return 2
+		}
+		switch {
+		case fs.NArg() != 0:
+			return usage("unexpected arguments")
+		case *in == "" || *out == "":
+			return usage("-in and -out are required")
+		case sameFile(*in, *out):
+			return usage("-out must not be the -in file")
 		}
 		key := getenv(keyEnv)
 		if key == "" {
@@ -81,6 +99,12 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 		if err := fs.Parse(args[1:]); err != nil {
 			return 2
 		}
+		switch {
+		case fs.NArg() != 0:
+			return usage("unexpected arguments")
+		case *in == "" || *sigPath == "":
+			return usage("-in and -sig are required")
+		}
 		data, err := os.ReadFile(*in)
 		if err != nil {
 			return fail(err)
@@ -98,16 +122,8 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 		if err := fs.Parse(args[1:]); err != nil {
 			return 2
 		}
-		key := getenv(keyEnv)
-		if key == "" {
-			return fail(fmt.Errorf("%s is not set", keyEnv))
-		}
-		pub, err := ghrelease.PublicFromSeed(key)
-		if err != nil {
+		if err := checkKey(getenv(keyEnv), ghrelease.PublicKeyBase64); err != nil {
 			return fail(err)
-		}
-		if pub != ghrelease.PublicKeyBase64 {
-			return fail(fmt.Errorf("%s does not match the public key embedded in internal/ghrelease/pubkey.go", keyEnv))
 		}
 		fmt.Fprintln(stdout, "signing key matches the embedded public key")
 		return 0
@@ -115,4 +131,34 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 		fmt.Fprintf(stderr, "relsign: unknown command %q\n", args[0])
 		return 2
 	}
+}
+
+// checkKey reports whether seedB64 is the private half of wantPubB64. Its
+// errors never contain the seed.
+func checkKey(seedB64, wantPubB64 string) error {
+	if seedB64 == "" {
+		return fmt.Errorf("%s is not set", keyEnv)
+	}
+	pub, err := ghrelease.PublicFromSeed(seedB64)
+	if err != nil {
+		return err
+	}
+	if pub != wantPubB64 {
+		return fmt.Errorf("%s does not match the public key embedded in internal/ghrelease/pubkey.go", keyEnv)
+	}
+	return nil
+}
+
+// sameFile reports whether a and b name the same file: the same cleaned
+// absolute path, or (when both exist) the same file through a link or a
+// differently cased path.
+func sameFile(a, b string) bool {
+	absA, errA := filepath.Abs(a)
+	absB, errB := filepath.Abs(b)
+	if errA == nil && errB == nil && absA == absB {
+		return true
+	}
+	fa, errA := os.Stat(a)
+	fb, errB := os.Stat(b)
+	return errA == nil && errB == nil && os.SameFile(fa, fb)
 }
