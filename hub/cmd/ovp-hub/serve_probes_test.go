@@ -86,7 +86,9 @@ func TestServeRunsHubProbes(t *testing.T) {
 
 // A bad hub probe allowlist stops serve before it listens and says why
 // (config.Load names the source: the flag here, OVP_HUB_PROBE_ALLOW when it
-// comes from the environment).
+// comes from the environment). config.Load refuses the value before serve
+// wires anything, so this is a regression guard for the configuration check,
+// not a test of the prober wiring: it passes without that wiring too.
 func TestServeRefusesBadHubProbeAllow(t *testing.T) {
 	code, _, errOut := runCmd(t, "serve", "--data-dir", t.TempDir(), "--listen", "127.0.0.1:0", "--backup-interval", "0", "--hub-probe-allow", "10.0.0.0/99")
 	if code == 0 || !strings.Contains(errOut, "--hub-probe-allow") || !strings.Contains(errOut, "10.0.0.0/99") {
