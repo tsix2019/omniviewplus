@@ -638,6 +638,7 @@
     "totpExplain": "登录时还需要输入验证器应用中的验证码。",
     "totpEnable": "开启",
     "totpDisable": "关闭",
+    "totpDisabled": "两步验证已关闭。",
     "totpDisableConfirm": "关闭两步验证？你的恢复码将一并失效。",
     "totpScan": "用验证器应用扫描此二维码，或手动输入下方的密钥。",
     "totpQr": "用于设置两步验证的二维码",

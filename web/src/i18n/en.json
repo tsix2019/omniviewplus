@@ -638,6 +638,7 @@
     "totpExplain": "Sign-in also asks for a code from an authenticator app.",
     "totpEnable": "Turn on",
     "totpDisable": "Turn off",
+    "totpDisabled": "Two-step verification is off.",
     "totpDisableConfirm": "Turn off two-step verification? Your recovery codes stop working.",
     "totpScan": "Scan this QR code with your authenticator app, or enter the secret key below.",
     "totpQr": "QR code for setting up two-step verification",
