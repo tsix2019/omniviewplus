@@ -110,7 +110,8 @@ func New(o Options) *Service {
 	}
 	if o.Agents != nil {
 		// ingest.Hub keeps a single callback, so registering again replaces
-		// this one. Task 9 replaces or extends this handler.
+		// this one. This logging handler is intentionally the only one: it is
+		// cheap and bounded, as UpgradeResult frames are not rate-limited.
 		o.Agents.OnUpgradeResult(func(deviceID int64, r *ovpv1.UpgradeResult) {
 			if r.GetOk() {
 				s.log.Info("agent upgraded", "device_id", deviceID, "version", logText(r.GetVersion()))

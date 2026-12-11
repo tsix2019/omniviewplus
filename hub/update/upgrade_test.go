@@ -1,9 +1,13 @@
 package update
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -484,5 +488,113 @@ func TestUpgradeErrorsHideMirrorCredentials(t *testing.T) {
 		if strings.Contains(err.Error(), secret) {
 			t.Errorf("error %q leaks %q", err, secret)
 		}
+	}
+}
+
+func TestUpgradeRejectsDoubleVPrefix(t *testing.T) {
+	for _, v := range []string{"vv0.2.0", "vV0.2.0", "V0.2.0"} {
+		e := newUpgradeEnv(t, true, "")
+		_, err := e.svc.Upgrade(context.Background(), 7, v)
+		wantOpError(t, err, http.StatusBadRequest, "invalid_version")
+		if n := len(e.gh.Requests()); n != 0 {
+			t.Errorf("%q: %d GitHub requests", v, n)
+		}
+	}
+}
+
+func TestUpgradeDefaultIgnoresLatestOlderThanHub(t *testing.T) {
+	e := newUpgradeEnv(t, true, "")
+	e.svc.version = "0.5.0" // the repository only holds older agents
+	e.settings.SetSetting(context.Background(), KeyLatest, "0.4.0")
+	_, err := e.svc.Upgrade(context.Background(), 7, "")
+	wantOpError(t, err, http.StatusConflict, "already_up_to_date")
+}
+
+// An agent without a release version (a development build, or one that
+// reported none) gets any valid target at or above the hub's own version.
+func TestUpgradeDeviceWithoutReleaseVersion(t *testing.T) {
+	for _, from := range []string{"dev", ""} {
+		for _, v := range []string{"0.1.0", "0.2.0", ""} {
+			e := newUpgradeEnv(t, true, "")
+			e.dev.AgentVersion = from
+			want := v
+			if v == "" {
+				want = "0.2.0"
+			}
+			out, err := e.svc.Upgrade(context.Background(), 7, v)
+			if err != nil || out != (UpgradeOutcome{DeviceID: 7, FromVersion: from, Version: want}) {
+				t.Errorf("from %q to %q: %+v, %v", from, v, out, err)
+			}
+		}
+		e := newUpgradeEnv(t, true, "")
+		e.dev.AgentVersion = from
+		_, err := e.svc.Upgrade(context.Background(), 7, "0.0.9")
+		wantOpError(t, err, http.StatusBadRequest, "invalid_version")
+	}
+}
+
+func TestUpgradeCancelledWaiterIsNotAWarning(t *testing.T) {
+	e := newUpgradeEnv(t, true, "")
+	publishAgent(e.gh, "0.3.0")
+	var logs bytes.Buffer
+	e.svc.log = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	started, gate := gateArchives(e)
+	joined := make(chan struct{}, 1)
+	e.svc.joinedFetch = func() { joined <- struct{}{} }
+
+	first := make(chan error, 1)
+	go func() {
+		_, err := e.svc.Upgrade(context.Background(), 7, "0.3.0")
+		first <- err
+	}()
+	await(t, started, "the first download")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	second := make(chan error, 1)
+	go func() {
+		_, err := e.svc.Upgrade(ctx, 7, "0.3.0")
+		second <- err
+	}()
+	await(t, joined, "the second caller to join")
+	cancel()
+	wantOpError(t, awaitErr(t, second, "the cancelled waiter"), http.StatusBadGateway, "download_failed")
+	close(gate)
+	if err := awaitErr(t, first, "the first Upgrade"); err != nil {
+		t.Fatal(err)
+	}
+	if out := logs.String(); strings.Contains(out, "level=WARN") || !strings.Contains(out, "level=DEBUG") {
+		t.Errorf("a caller giving up must be logged at debug level only:\n%s", out)
+	}
+}
+
+// failingSettings accepts reads but fails every write.
+type failingSettings struct{ *memSettings }
+
+func (failingSettings) SetSetting(context.Context, string, string) error {
+	return errors.New("database is locked")
+}
+
+func TestUpgradeCheckFailureMessageIsNeutral(t *testing.T) {
+	e := newUpgradeEnv(t, true, "")
+	publishAgent(e.gh, "0.3.0")
+	e.svc.settings = failingSettings{e.settings}
+	_, err := e.svc.Upgrade(context.Background(), 7, "0.3.0")
+	wantOpError(t, err, http.StatusBadGateway, "download_failed")
+	if msg := err.Error(); strings.Contains(msg, "reach GitHub") || !strings.Contains(msg, "update check failed") {
+		t.Errorf("message = %q", msg)
+	}
+}
+
+func TestUpgradeErrorsHideLocalPaths(t *testing.T) {
+	e := newUpgradeEnv(t, true, "")
+	publishAgent(e.gh, "0.3.0")
+	root := e.svc.repo.root
+	if err := os.RemoveAll(root); err != nil { // the next Fetch cannot create its download directory
+		t.Fatal(err)
+	}
+	_, err := e.svc.Upgrade(context.Background(), 7, "0.3.0")
+	wantOpError(t, err, http.StatusBadGateway, "download_failed")
+	if msg := err.Error(); strings.Contains(msg, root) || strings.Contains(msg, filepath.ToSlash(root)) {
+		t.Errorf("message %q reveals the repository path", msg)
 	}
 }

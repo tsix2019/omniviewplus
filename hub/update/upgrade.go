@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -37,6 +38,10 @@ type UpgradeOutcome struct {
 // errNotLatest means a missing agent file cannot be fetched because GitHub's
 // latest release is a different version or lacks the platform's archive.
 var errNotLatest = errors.New("update: not in GitHub's latest release")
+
+// errCheckFailed marks a failure to learn GitHub's latest release (network,
+// API or settings store), as opposed to a failed download.
+var errCheckFailed = errors.New("update check failed")
 
 // Upgrade tells an online, binary-installed agent to upgrade itself. An empty
 // version means the newest one the hub can provide; that skips pre-releases
@@ -74,7 +79,7 @@ func (s *Service) Upgrade(ctx context.Context, deviceID int64, version string) (
 			return UpgradeOutcome{}, opError(http.StatusConflict, "already_up_to_date", "no newer agent version is available")
 		}
 	}
-	if !semver.Valid(target) {
+	if !semver.Valid(target) || strings.HasPrefix(target, "v") || strings.HasPrefix(target, "V") {
 		return UpgradeOutcome{}, opError(http.StatusBadRequest, "invalid_version", "%q is not a version", logText(version))
 	}
 	if semver.Compare(target, s.minVersion()) < 0 {
@@ -123,8 +128,8 @@ func isPrerelease(v string) bool {
 
 // defaultTarget picks the newest version the hub can offer for goos/arch:
 // the newest one in the repository, or the latest release seen by the update
-// check when that is newer. Pre-releases are only considered when the hub
-// itself is one. "" means nothing is known.
+// check when that is newer and not older than the hub. Pre-releases are only
+// considered when the hub itself is one. "" means nothing is known.
 func (s *Service) defaultTarget(ctx context.Context, goos, arch string) string {
 	pre := semver.Valid(s.version) && isPrerelease(s.version)
 	best := ""
@@ -138,6 +143,7 @@ func (s *Service) defaultTarget(ctx context.Context, goos, arch string) string {
 	}
 	latest, _, err := s.settings.GetSetting(ctx, KeyLatest)
 	if err == nil && semver.Valid(latest) && (pre || !isPrerelease(latest)) &&
+		semver.Compare(latest, s.minVersion()) >= 0 &&
 		(best == "" || semver.Compare(latest, best) > 0) {
 		best = latest
 	}
@@ -156,7 +162,7 @@ func (s *Service) fetch(ctx context.Context, version, goos, arch string) (AgentF
 	file, err := s.fetchOnce(ctx, AgentFileName(version, goos, arch), func(ctx context.Context) (AgentFile, error) {
 		rel, err := s.latestRelease(ctx)
 		if err != nil {
-			return AgentFile{}, fmt.Errorf("could not reach GitHub: %w", err)
+			return AgentFile{}, fmt.Errorf("%w: %w", errCheckFailed, err)
 		}
 		// Exact match: the file stored is named after rel.Version, which must
 		// be the version asked for.
@@ -172,8 +178,18 @@ func (s *Service) fetch(ctx context.Context, version, goos, arch string) (AgentF
 	case errors.Is(err, errNotLatest):
 		return AgentFile{}, unavailable
 	case err != nil:
-		s.log.Warn("agent download failed", "version", version, "os", goos, "arch", arch, "error", err)
-		return AgentFile{}, opError(http.StatusBadGateway, "download_failed", "could not download agent %s: %v", version, err)
+		// The detail (which may name local paths) goes to the log only. A
+		// caller that gave up is not a hub problem, so it is not a warning.
+		level := slog.LevelWarn
+		if ctx.Err() != nil {
+			level = slog.LevelDebug
+		}
+		s.log.Log(ctx, level, "agent download failed", "version", version, "os", goos, "arch", arch, "error", err)
+		msg := fmt.Sprintf("could not download or verify agent %s; see the hub log for details", version)
+		if errors.Is(err, errCheckFailed) {
+			msg = "update check failed; see the hub log for details"
+		}
+		return AgentFile{}, opError(http.StatusBadGateway, "download_failed", "%s", msg)
 	}
 	return file, nil
 }
