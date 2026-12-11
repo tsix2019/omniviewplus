@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -216,5 +217,84 @@ func TestServeDoesNotMigrateWithoutSnapshot(t *testing.T) {
 	}
 	if _, err := os.Stat(mySnapshot(dir)); err == nil {
 		t.Fatal("a snapshot was left under the final name")
+	}
+}
+
+// A pending start that fails before the database is opened (here the master
+// key cannot be read, so prepare never runs) still restores the snapshot an
+// earlier start of the same update kept: otherwise the rollback would put
+// the old binary onto the database that earlier start migrated.
+func TestServeRestoresKeptSnapshotWhenStartFailsBeforeOpening(t *testing.T) {
+	f := fakeUpdate(t, true)
+	dir := t.TempDir()
+	old := t.TempDir()
+	oldDatabase(t, old)
+	if err := os.Rename(filepath.Join(old, "ovp.db"), mySnapshot(dir)); err != nil {
+		t.Fatal(err)
+	}
+	createDatabase(t, dir) // the earlier start migrated it
+	// A directory where the master key file belongs fails secret.Open.
+	if err := os.MkdirAll(filepath.Join(dir, "master.key", "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	code, errOut := failServe(t, dir)
+	if code != selfupdate.ExitRolledBack {
+		t.Fatalf("exit code %d, want %d; stderr:\n%s", code, selfupdate.ExitRolledBack, errOut)
+	}
+	f.want(t, "after the failed start", 0, 1)
+	if !strings.Contains(errOut, "master.key") {
+		t.Fatalf("the start did not fail at the master key:\n%s", errOut)
+	}
+	if v, marker := schemaOf(t, dir); v != 0 || !marker {
+		t.Fatalf("after the rollback: schema %d, old marker %v; want the kept snapshot restored", v, marker)
+	}
+	if got := snapshotFiles(t, dir); len(got) != 0 {
+		t.Fatalf("snapshot files left behind: %v", got)
+	}
+}
+
+// newerDatabase writes <dir>/ovp.db with a schema newer than this binary's,
+// as a newer hub leaves it.
+func newerDatabase(t *testing.T, dir string) {
+	t.Helper()
+	createDatabase(t, dir)
+	db, err := sql.Open("sqlite", filepath.Join(dir, "ovp.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, latestSchema(t)+1)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// An older binary that finds a database it cannot open (a newer hub
+// migrated it) must not delete the snapshots next to it: they may be the
+// only copy that binary can read. That holds both for a plain start of a
+// manually restored old binary and for one started while the newer
+// binary's .bak is still there (so an update looks pending).
+func TestServeKeepsSnapshotsOnNewerSchema(t *testing.T) {
+	for _, pending := range []bool{false, true} {
+		t.Run(fmt.Sprintf("pending=%v", pending), func(t *testing.T) {
+			fakeUpdate(t, pending)
+			dir := t.TempDir()
+			newerDatabase(t, dir)
+			other := filepath.Join(dir, "ovp.db.pre-update-99.0.0")
+			if err := os.WriteFile(other, []byte("the only readable copy"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			code, errOut := failServe(t, dir)
+			if code == 0 {
+				t.Fatalf("serve on a newer schema exited 0:\n%s", errOut)
+			}
+			if _, err := os.Stat(other); err != nil {
+				t.Fatalf("the snapshot was deleted by a binary that cannot open the database: %v\n%s", err, errOut)
+			}
+			if strings.Contains(errOut, "deleted a stale pre-update database snapshot") {
+				t.Fatalf("a deletion was logged:\n%s", errOut)
+			}
+		})
 	}
 }

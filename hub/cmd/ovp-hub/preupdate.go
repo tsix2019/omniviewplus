@@ -38,13 +38,17 @@ import (
 //     start that finds its own snapshot (an earlier start of the same update
 //     crashed or was stopped after migrating) keeps it rather than copying
 //     the migrated database. A snapshot under another version is stale and
-//     deleted.
+//     deleted, but only by a binary that can open the database (its schema
+//     is not newer than this binary's): an old binary started on a newer
+//     hub's database leaves every snapshot alone before store.Open refuses.
 //   - Restore: only on a real rollback, that is when Settle is called with
 //     the start error (never for a start interrupted by a stop signal,
 //     which leaves the update pending). serve has returned by then, so no
 //     connection is open: the -wal and -shm files of the migrated database
 //     are deleted and the snapshot is renamed over the database. This runs
 //     before the binary is rolled back; if it fails, the binary stays too.
+//     A start that failed before prepare ran still restores a snapshot kept
+//     from an earlier start of the same update.
 //   - Discard: once the listener is up, Settle confirms the update and the
 //     snapshot is deleted; the new binary's writes are kept from then on.
 //     Every start without a pending update also deletes any snapshot it
@@ -94,49 +98,45 @@ func (p *preUpdate) existing() []string {
 // prepare runs right before store.Open. With no update pending it deletes
 // every snapshot; otherwise it keeps or takes this binary's snapshot when a
 // migration is about to run. An error must fail the start.
+//
+// Snapshots are deleted only by a binary that can open the database: one
+// whose schema is not newer than this binary's. An older binary started on
+// a newer hub's database (restored by hand, or with that hub's .bak still in
+// place) is about to be refused by store.Open, and the snapshots next to the
+// database may be the only copy it could read.
 func (p *preUpdate) prepare(ctx context.Context, pending bool) error {
 	mine := p.name()
-	for _, f := range p.existing() {
-		if pending && f == mine {
-			continue
-		}
-		if err := os.Remove(f); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			p.log.Warn("could not delete a stale pre-update database snapshot", "file", f, "error", err)
-		} else {
-			p.log.Info("deleted a stale pre-update database snapshot", "file", f)
-		}
-	}
-	if !pending {
-		return nil
-	}
-	if _, err := os.Lstat(mine); err == nil {
-		p.taken = mine
-		p.log.Info("keeping the pre-update database snapshot of an earlier start of this update", "file", mine)
-		return nil
-	}
-
 	latest, err := store.LatestSchemaVersion()
 	if err != nil {
 		return err
 	}
-	info, err := os.Stat(p.db)
+	empty, cur, schemaErr := p.fileSchema(ctx)
 	switch {
-	case errors.Is(err, fs.ErrNotExist) || err == nil && info.Size() == 0:
+	case schemaErr != nil:
+		p.log.Warn("could not read the database schema version; pre-update database snapshots are left in place", "file", p.db, "error", schemaErr)
+	case cur > latest:
+		p.log.Warn("the database schema is newer than this binary's; pre-update database snapshots are left in place", "file", p.db, "schema", cur, "supported", latest)
+	default:
+		p.deleteStale(pending, mine)
+	}
+	if !pending {
+		return nil
+	}
+	if p.keep() {
+		return nil
+	}
+	switch {
+	case schemaErr != nil:
+		return fmt.Errorf("pre-update snapshot: %w", schemaErr)
+	case empty:
 		// No data yet. An empty snapshot still matters: restoring it hands
 		// the old binary a database it can initialise itself.
 		if err := p.write(mine, func(tmp string) error { return createEmpty(tmp) }); err != nil {
 			return err
 		}
-	case err != nil:
-		return fmt.Errorf("pre-update snapshot: %w", err)
+	case cur >= latest:
+		return nil // nothing to migrate, so the old binary can still open it
 	default:
-		cur, err := store.FileSchemaVersion(ctx, p.db)
-		if err != nil {
-			return fmt.Errorf("pre-update snapshot: %w", err)
-		}
-		if cur >= latest {
-			return nil // nothing to migrate, so the old binary can still open it
-		}
 		if err := p.write(mine, func(tmp string) error { return store.SnapshotFile(ctx, p.db, tmp) }); err != nil {
 			return err
 		}
@@ -144,6 +144,50 @@ func (p *preUpdate) prepare(ctx context.Context, pending bool) error {
 	p.taken = mine
 	p.log.Info("an update is pending and the database schema will be migrated; took a snapshot to restore if the update is rolled back", "file", mine)
 	return nil
+}
+
+// fileSchema reports whether the database is missing or empty and, if not,
+// its schema version. It neither creates nor migrates the file.
+func (p *preUpdate) fileSchema(ctx context.Context) (empty bool, version int, err error) {
+	info, err := os.Stat(p.db)
+	switch {
+	case errors.Is(err, fs.ErrNotExist) || err == nil && info.Size() == 0:
+		return true, 0, nil
+	case err != nil:
+		return false, 0, err
+	}
+	version, err = store.FileSchemaVersion(ctx, p.db)
+	return false, version, err
+}
+
+// deleteStale deletes every snapshot except, while an update is pending,
+// this binary's own.
+func (p *preUpdate) deleteStale(pending bool, mine string) {
+	for _, f := range p.existing() {
+		if pending && f == mine {
+			continue
+		}
+		switch err := os.Remove(f); {
+		case err == nil:
+			p.log.Info("deleted a stale pre-update database snapshot", "file", f)
+		case !errors.Is(err, fs.ErrNotExist):
+			p.log.Warn("could not delete a stale pre-update database snapshot", "file", f, "error", err)
+		}
+	}
+}
+
+// keep adopts this binary's snapshot when an earlier start of the same
+// update took it (and then migrated, and crashed or was stopped): that is
+// the pre-migration state, not the database as it is now.
+func (p *preUpdate) keep() bool {
+	mine := p.name()
+	info, err := os.Lstat(mine)
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	p.taken = mine
+	p.log.Info("keeping the pre-update database snapshot of an earlier start of this update", "file", mine)
+	return true
 }
 
 // write fills <final>.tmp with fill, flushes it and renames it to final.
@@ -166,8 +210,15 @@ func (p *preUpdate) write(final string, fill func(tmp string) error) error {
 
 // restore puts the snapshot back in place of the database. serve must have
 // returned: no connection may be open.
+//
+// Settle calls it only while an update is pending. If this start failed
+// before prepare ran (the data directory or the master key could not be
+// opened, say), p.taken is empty although an earlier start of the same
+// update may have kept a snapshot and migrated the database: restore looks
+// for that snapshot itself, so the rollback never puts the old binary onto
+// the migrated database.
 func (p *preUpdate) restore() error {
-	if p.taken == "" {
+	if p.taken == "" && !p.keep() {
 		return nil
 	}
 	// The migrated database is being discarded, so its WAL goes first: a WAL
