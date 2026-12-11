@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"runtime"
 	"sort"
 	"strings"
@@ -40,7 +41,12 @@ func skipMount(goos, mountpoint string) bool {
 }
 
 type diskCollector struct {
-	goos       string
+	goos string
+	// root is where the host's / is mounted when the agent runs in a
+	// container (HOST_ROOT), or "" on the host itself. Mountpoints come from
+	// the host's mountinfo, so they are host paths: statfs needs root in
+	// front of them, while the label stays the host path.
+	root       string
 	partitions func(ctx context.Context) ([]disk.PartitionStat, error)
 	usage      func(ctx context.Context, path string) (*disk.UsageStat, error)
 }
@@ -48,11 +54,32 @@ type diskCollector struct {
 func init() {
 	Register(&diskCollector{
 		goos: runtime.GOOS,
+		root: hostRoot(runtime.GOOS, os.Getenv("HOST_ROOT")),
 		partitions: func(ctx context.Context) ([]disk.PartitionStat, error) {
 			return disk.PartitionsWithContext(ctx, false)
 		},
 		usage: disk.UsageWithContext,
 	})
+}
+
+// hostRoot returns the HOST_ROOT prefix to use on goos. Only Linux
+// containers mount the host's root elsewhere; "" and "/" mean no prefix.
+func hostRoot(goos, v string) string {
+	if goos != "linux" {
+		return ""
+	}
+	return strings.TrimRight(v, "/")
+}
+
+// statfsPath returns the path to statfs for a host mountpoint.
+func (d *diskCollector) statfsPath(mountpoint string) string {
+	if d.root == "" {
+		return mountpoint
+	}
+	if mountpoint == "/" {
+		return d.root
+	}
+	return d.root + mountpoint
 }
 
 func (d *diskCollector) Name() string          { return "disk" }
@@ -79,16 +106,18 @@ func (d *diskCollector) Collect(ctx context.Context, _ time.Duration, out []Samp
 		if !realFS(p.Fstype) || skipMount(d.goos, p.Mountpoint) {
 			continue
 		}
-		if p.Device != "" {
-			if seen[p.Device] {
-				continue
-			}
-			seen[p.Device] = true
+		if p.Device != "" && seen[p.Device] {
+			continue
 		}
-		u, err := d.usage(ctx, p.Mountpoint)
+		u, err := d.usage(ctx, d.statfsPath(p.Mountpoint))
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", p.Mountpoint, err))
 			continue
+		}
+		// Only a mount that could be read stands for its device, so a
+		// failed one does not hide the device's other mounts.
+		if p.Device != "" {
+			seen[p.Device] = true
 		}
 		if u.Total == 0 {
 			continue
