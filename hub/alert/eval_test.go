@@ -519,3 +519,63 @@ func TestProbeThresholdHugeIsCapped(t *testing.T) {
 		t.Fatalf("asked for %v results, want [100 100]", *asked)
 	}
 }
+
+func TestRestartWithColdCacheKeepsStarLabelAlert(t *testing.T) {
+	e := newEngEnv(t)
+	dev := e.device("web-1", "")
+	ruleID := e.rule(store.AlertRule{Name: "Disk almost full", Kind: "metric", Metric: "disk.usage", Label: "*", Threshold: 90})
+	key := fmt.Sprintf("rule:%d:dev:%d:/data", ruleID, dev)
+	e.sample(dev, "disk.usage", "/data", 95)
+	e.tick()
+	if firing := e.firing(); len(firing) != 1 || firing[0].Key != key {
+		t.Fatalf("setup: %+v", firing)
+	}
+
+	// A restarted hub: load() restores the alert before the series cache knows
+	// the label. store.Open warms the cache from the series table, so the cold
+	// cache is made by dropping the device's cached series.
+	e.st.ForgetDevice(dev)
+	if got := e.st.LatestLabels(dev, "disk.usage"); len(got) != 0 {
+		t.Fatalf("cache still warm: %+v", got)
+	}
+	eng2 := NewEngine(e.st, nil, nil, e.bus, e.clk, "")
+	out2 := &fakeSender{}
+	eng2.n = out2
+	if err := eng2.load(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	e.clk.Advance(10 * time.Second)
+	if err := eng2.evalOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if firing := e.firing(); len(firing) != 1 || firing[0].Key != key {
+		t.Fatalf("the restored * label alert was swept on a cold cache: %+v", firing)
+	}
+	if s := eng2.states[key]; s == nil || s.phase != phaseFiring {
+		t.Fatalf("restored state lost: %+v", s)
+	}
+	if sent := out2.take(); len(sent) != 0 {
+		t.Fatalf("sent %+v", sent)
+	}
+}
+
+func TestEqualOfflineThresholdsLowerIDDecides(t *testing.T) {
+	e := newEngEnv(t)
+	dev := e.device("web-1", "")
+	first := e.rule(store.AlertRule{Name: "Offline (first)", Kind: "offline", Label: "*", Threshold: 90, Severity: "critical"})
+	second := e.rule(store.AlertRule{Name: "Offline (second)", Kind: "offline", Label: "*", Threshold: 90, Severity: "warning"})
+	if first >= second {
+		t.Fatalf("setup: rule ids %d and %d", first, second)
+	}
+	e.clk.Advance(120 * time.Second) // past the startup grace
+	e.setLastSeen(dev, e.clk.Now().UnixMilli()-100_000)
+	e.tick()
+	firing := e.firing()
+	if len(firing) != 1 {
+		t.Fatalf("%d firing alerts, want one offline alert: %+v", len(firing), firing)
+	}
+	a := firing[0]
+	if a.RuleID == nil || *a.RuleID != first || a.Severity != "critical" || a.Title != "Offline (first): web-1" {
+		t.Fatalf("offline alert not driven by the lower-id rule: %+v", a)
+	}
+}
