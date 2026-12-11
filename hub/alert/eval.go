@@ -54,7 +54,7 @@ func (e *Engine) evalOnce(ctx context.Context) error {
 	live := map[string]bool{} // keys that still have an owner in this cycle
 	for i := range devices {
 		dev := &devices[i]
-		sil := silenced(silences, dev, nowMS)
+		sil := silenced(silences, dev, 0, now)
 		eff := effectiveRules(rules, dev)
 		// Metric rules are evaluated one by one. Offline and probe alerts have
 		// dedup keys without a rule id (one alert per device or per probe), so

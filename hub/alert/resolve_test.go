@@ -82,11 +82,11 @@ func TestSilenced(t *testing.T) {
 		{"device mismatch", store.Silence{ScopeType: "device", ScopeValue: "70", StartsAt: 100, EndsAt: 200}, 150, false},
 	}
 	for _, c := range cases {
-		if got := silenced([]store.Silence{c.s}, &dev, c.now); got != c.want {
+		if got := silenced([]store.Silence{c.s}, &dev, 0, time.UnixMilli(c.now)); got != c.want {
 			t.Errorf("%s: got %v", c.name, got)
 		}
 	}
-	if silenced(nil, &dev, 150) {
+	if silenced(nil, &dev, 0, time.UnixMilli(150)) {
 		t.Error("no silences must mean not silenced")
 	}
 }

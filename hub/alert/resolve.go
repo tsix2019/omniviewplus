@@ -3,6 +3,7 @@ package alert
 import (
 	"sort"
 	"strconv"
+	"time"
 
 	"github.com/tsix2019/omniviewplus/hub/store"
 )
@@ -59,24 +60,12 @@ func effectiveRules(rules []store.AlertRule, dev *store.Device) []store.AlertRul
 	return out
 }
 
-// silenced reports whether the device is inside an active silence at nowMS.
-func silenced(silences []store.Silence, dev *store.Device, nowMS int64) bool {
+// silenced reports whether an active silence covers the device (probeID 0)
+// or one of its probes at now.
+func silenced(silences []store.Silence, dev *store.Device, probeID int64, now time.Time) bool {
 	for i := range silences {
-		s := &silences[i]
-		if nowMS < s.StartsAt || nowMS >= s.EndsAt {
-			continue
-		}
-		switch s.ScopeType {
-		case "global":
+		if SilenceMatches(&silences[i], dev, probeID) && SilenceActive(&silences[i], now) {
 			return true
-		case "group":
-			if dev.Group != "" && s.ScopeValue == dev.Group {
-				return true
-			}
-		case "device":
-			if s.ScopeValue == strconv.FormatInt(dev.ID, 10) {
-				return true
-			}
 		}
 	}
 	return false
