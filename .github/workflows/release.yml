@@ -40,12 +40,16 @@ jobs:
       - name: Build the web panel
         run: sh scripts/embed-web.sh
 
+      # Kept for 7 days so that "Re-run failed jobs" on the release job (for
+      # example after the maintainer fixes the signing secret) still finds
+      # the artifact instead of having to rebuild the panel, and so that the
+      # embedded files can be inspected after a release.
       - uses: actions/upload-artifact@v7
         with:
           name: web-dist
           path: hub/webui/dist
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 7
 
   release:
     needs: web
