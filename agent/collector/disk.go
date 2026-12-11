@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/shirou/gopsutil/v4/disk"
@@ -49,7 +50,18 @@ type diskCollector struct {
 	root       string
 	partitions func(ctx context.Context) ([]disk.PartitionStat, error)
 	usage      func(ctx context.Context, path string) (*disk.UsageStat, error)
+	// timeout bounds the statfs calls of one collection together.
+	timeout time.Duration
+
+	mu       sync.Mutex
+	inflight map[string]bool // statfs paths whose call has not returned yet
 }
+
+// statfsTimeout is the time one collection waits for statfs calls. statfs on
+// a hard NFS or CIFS mount whose server is gone blocks and cannot be
+// cancelled, and collection runs on the transport loop, so it must not wait
+// for such a mount.
+const statfsTimeout = 5 * time.Second
 
 func init() {
 	Register(&diskCollector{
@@ -58,7 +70,8 @@ func init() {
 		partitions: func(ctx context.Context) ([]disk.PartitionStat, error) {
 			return disk.PartitionsWithContext(ctx, false)
 		},
-		usage: disk.UsageWithContext,
+		usage:   disk.UsageWithContext,
+		timeout: statfsTimeout,
 	})
 }
 
@@ -82,6 +95,54 @@ func (d *diskCollector) statfsPath(mountpoint string) string {
 	return d.root + mountpoint
 }
 
+// inFlight reports whether a statfs call on path has not returned yet.
+func (d *diskCollector) inFlight(path string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.inflight[path]
+}
+
+// statfs runs d.usage(path) in a goroutine and waits for it until ctx is
+// done. A call that does not return in time keeps running, because statfs
+// cannot be interrupted; until it returns, path is in flight and later
+// collections skip it instead of starting another call. So a hung mount
+// costs one goroutine, not one per collection.
+func (d *diskCollector) statfs(ctx context.Context, path string) (*disk.UsageStat, error) {
+	d.mu.Lock()
+	if d.inflight[path] {
+		d.mu.Unlock()
+		return nil, errors.New("statfs from an earlier collection has not returned yet")
+	}
+	if err := ctx.Err(); err != nil {
+		d.mu.Unlock()
+		return nil, fmt.Errorf("not checked, earlier mounts used the %s statfs budget", d.timeout)
+	}
+	if d.inflight == nil {
+		d.inflight = map[string]bool{}
+	}
+	d.inflight[path] = true
+	d.mu.Unlock()
+
+	type result struct {
+		u   *disk.UsageStat
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		u, err := d.usage(ctx, path)
+		d.mu.Lock()
+		delete(d.inflight, path)
+		d.mu.Unlock()
+		done <- result{u, err}
+	}()
+	select {
+	case r := <-done:
+		return r.u, r.err
+	case <-ctx.Done():
+		return nil, fmt.Errorf("statfs did not return within %s", d.timeout)
+	}
+}
+
 func (d *diskCollector) Name() string          { return "disk" }
 func (d *diskCollector) Unsupported() []string { return nil }
 
@@ -100,6 +161,13 @@ func (d *diskCollector) Collect(ctx context.Context, _ time.Duration, out []Samp
 		return a < b
 	})
 
+	sctx := ctx
+	if d.timeout > 0 {
+		var cancel context.CancelFunc
+		sctx, cancel = context.WithTimeout(ctx, d.timeout)
+		defer cancel()
+	}
+
 	var errs []error
 	seen := map[string]bool{}
 	for _, p := range parts {
@@ -109,7 +177,7 @@ func (d *diskCollector) Collect(ctx context.Context, _ time.Duration, out []Samp
 		if p.Device != "" && seen[p.Device] {
 			continue
 		}
-		u, err := d.usage(ctx, d.statfsPath(p.Mountpoint))
+		u, err := d.statfs(sctx, d.statfsPath(p.Mountpoint))
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", p.Mountpoint, err))
 			continue
