@@ -20,6 +20,8 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/tsix2019/omniviewplus/internal/installtype"
 )
 
 type Retention struct{ Raw, M1, H1, Alerts, Audit time.Duration }
@@ -151,7 +153,7 @@ var keys = []key{
 }
 
 func defaultDataDir(getenv func(string) string) string {
-	if getenv("OVP_INSTALL_TYPE") == "docker" {
+	if installtype.FromEnv(getenv("OVP_INSTALL_TYPE")) == installtype.Docker {
 		return "/data"
 	}
 	switch runtime.GOOS {

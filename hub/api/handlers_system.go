@@ -12,6 +12,7 @@ import (
 	"github.com/tsix2019/omniviewplus/hub/auth"
 	"github.com/tsix2019/omniviewplus/hub/maintenance"
 	"github.com/tsix2019/omniviewplus/hub/stream"
+	"github.com/tsix2019/omniviewplus/internal/installtype"
 	"github.com/tsix2019/omniviewplus/internal/semver"
 	"github.com/tsix2019/omniviewplus/proto/meta"
 )
@@ -56,13 +57,7 @@ type aboutJSON struct {
 }
 
 // installType follows spec section 13: OVP_INSTALL_TYPE wins, otherwise "binary".
-func installType() string {
-	switch t := os.Getenv("OVP_INSTALL_TYPE"); t {
-	case "docker", "package":
-		return t
-	}
-	return "binary"
-}
+func installType() string { return installtype.Detect() }
 
 func (s *Server) handleAbout(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
