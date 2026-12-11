@@ -77,6 +77,45 @@ func TestPageInputNormalizeCleansDisplayText(t *testing.T) {
 	}
 }
 
+// TestNormalizeRejectsBidiPaddedOverlongText: bidi controls between the
+// visible characters do not count towards the cleaning cap, so overlong
+// text padded with them is rejected rather than silently cut to a valid
+// prefix.
+func TestNormalizeRejectsBidiPaddedOverlongText(t *testing.T) {
+	pad := func(max int) string {
+		return strings.Repeat("a", max/2) + strings.Repeat("\u202E", 4*max) + strings.Repeat("b", max/2+1)
+	}
+	title := validPage()
+	title.Title = pad(maxTitle)
+	if err := title.Normalize(); err == nil || !strings.Contains(err.Error(), "title") {
+		t.Errorf("padded title: err = %v, title %q", err, title.Title)
+	}
+	name := validPage()
+	name.Items[1].Name = pad(maxItemName)
+	if err := name.Normalize(); err == nil || !strings.Contains(err.Error(), "items[1].name") {
+		t.Errorf("padded item name: err = %v", err)
+	}
+	desc := validPage()
+	desc.Description = pad(maxDescription)
+	if err := desc.Normalize(); err == nil || !strings.Contains(err.Error(), "description") {
+		t.Errorf("padded description: err = %v", err)
+	}
+	inc := IncidentInput{Title: pad(maxIncidentTitle), Status: "resolved"}
+	if err := inc.Normalize(); err == nil || !strings.Contains(err.Error(), "title") {
+		t.Errorf("padded incident title: err = %v", err)
+	}
+	body := IncidentInput{Title: "x", Status: "resolved", Body: pad(maxIncidentBody)}
+	if err := body.Normalize(); err == nil || !strings.Contains(err.Error(), "body") {
+		t.Errorf("padded incident body: err = %v", err)
+	}
+	// Within the limit, the padding is simply removed.
+	ok := validPage()
+	ok.Title = "a" + strings.Repeat("\u202E", 1000) + "b"
+	if err := ok.Normalize(); err != nil || ok.Title != "ab" {
+		t.Errorf("padded short title: %q, %v", ok.Title, err)
+	}
+}
+
 func TestPageInputNormalizeRejects(t *testing.T) {
 	manyItems := make([]Item, MaxItems+1)
 	for i := range manyItems {

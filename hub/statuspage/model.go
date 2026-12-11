@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/tsix2019/omniviewplus/hub/display"
+	"github.com/tsix2019/omniviewplus/proto/validate"
 )
 
 const (
@@ -65,14 +66,18 @@ type PageInput struct {
 }
 
 // cleanLine removes control and bidi characters (D2) and surrounding
-// spaces from single-line display text. It keeps up to 4*max characters,
-// so that the caller's length check still rejects overlong input instead
-// of silently truncating it.
+// spaces from single-line display text. The bidi controls are removed
+// first and control characters are skipped without counting, so the cap
+// of 4*max counts visible characters only: overlong input stays longer
+// than max and the caller's length check rejects it, however it is
+// padded, instead of it being silently cut to a valid prefix.
 func cleanLine(s string, max int) string {
-	return strings.TrimSpace(display.Clean(s, 4*max))
+	return strings.TrimSpace(validate.CleanString(display.StripBidi(s), 4*max))
 }
 
 // cleanText is cleanLine for multi-line text: line breaks are kept as \n.
+// CleanMultiline already skips bidi and control characters without
+// counting them.
 func cleanText(s string, max int) string {
 	return strings.TrimSpace(display.CleanMultiline(s, 4*max))
 }
