@@ -199,3 +199,49 @@ func TestDeleteProbeResolvesItsFiringAlert(t *testing.T) {
 		}
 	}
 }
+
+// Items text that does not parse is left alone and does not block the
+// delete; elements that are not items are kept; kept items stay byte for
+// byte, even when their strings look like item separators or brackets or
+// carry JSON escapes.
+func TestPruneStatusPageItemsEdgeCases(t *testing.T) {
+	st, _ := openDisplayStore(t)
+	ctx := context.Background()
+	displayExec(t, st, `INSERT INTO devices(id, name, token_hash, created_at) VALUES (1, 'keep', 'h1', 1), (2, 'gone', 'h2', 1)`)
+
+	malformed := `[{"type":"device","id":2,"name":"Gone"}`
+	tricky := `{"type":"device","id":1,"name":"a},{\"type\":\"device\",\"id\":2}] [b <\u202e"}`
+	pages := map[string]struct{ items, want string }{
+		"malformed": {malformed, malformed},
+		"tricky": {
+			`[` + tricky + `,{"type":"device","id":2,"name":"Gone"}]`,
+			`[` + tricky + `]`,
+		},
+		"non-items": {`[1,"x",null,{"type":"device","id":2,"name":"Gone"}]`, `[1,"x",null]`},
+		"emptied":   {`[{"type":"device","id":2,"name":"Gone"}]`, `[]`},
+	}
+	ids := map[string]int64{}
+	for slug, pg := range pages {
+		id, err := st.CreateStatusPage(ctx, &StatusPage{Slug: slug, Title: slug, Items: pg.items, Theme: "auto"}, 1000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids[slug] = id
+	}
+
+	if err := st.DeleteDevice(ctx, 2); err != nil {
+		t.Fatalf("delete device with a malformed page present: %v", err)
+	}
+	for slug, pg := range pages {
+		p, err := st.GetStatusPage(ctx, ids[slug])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p.Items != pg.want {
+			t.Errorf("%s: items\n got %s\nwant %s", slug, p.Items, pg.want)
+		}
+	}
+	if p, _ := st.GetStatusPage(ctx, ids["malformed"]); p.UpdatedAt != 1000 {
+		t.Errorf("malformed page was rewritten: updated_at = %d", p.UpdatedAt)
+	}
+}

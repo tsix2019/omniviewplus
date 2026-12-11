@@ -47,15 +47,20 @@ func TestListUnackedFiringAlerts(t *testing.T) {
 		(1, 1, 5, 'rule:1:dev:5:',  'metric',  'warning',  'CPU high',  'cpu.usage 95', 95,   1000, NULL, '',      NULL),
 		(2, 2, 5, 'rule:2:dev:5:',  'metric',  'critical', 'Mem high',  'acked',        91,   2000, NULL, 'alice', 2500),
 		(3, 3, 5, 'rule:3:dev:5:/', 'metric',  'warning',  'Disk full', 'resolved',     92,   3000, 3500, '',      NULL),
-		(4, NULL, 5, 'offline:dev:5', 'offline', 'critical', 'Offline', 'no reports',   NULL, 4000, NULL, '',      NULL)`)
+		(4, NULL, 5, 'offline:dev:5', 'offline', 'critical', 'Offline', 'no reports',   NULL, 4000, NULL, '',      NULL),
+		(5, NULL, NULL, 'probe:9',    'probe',   'warning',  'Hub probe', 'failed',     NULL, 3000, NULL, '',      NULL)`)
 
 	got, err := st.ListUnackedFiringAlerts(context.Background())
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
-	if len(got) != 2 || got[0].ID != 4 || got[1].ID != 1 {
-		t.Fatalf("got %+v, want alerts 4 then 1", got)
+	if len(got) != 3 || got[0].ID != 4 || got[1].ID != 5 || got[2].ID != 1 {
+		t.Fatalf("got %+v, want alerts 4, 5, 1", got)
 	}
+	if got[1].DeviceID != 0 || got[1].Title != "Hub probe" || got[1].Value != nil {
+		t.Errorf("alert without a device: %+v", got[1])
+	}
+	got = []OpenAlert{got[0], got[2]}
 	if got[0].Value != nil || got[0].Severity != "critical" || got[0].DeviceID != 5 || got[0].FiredAt != 4000 {
 		t.Errorf("alert 4: %+v", got[0])
 	}
