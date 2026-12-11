@@ -216,4 +216,6 @@ systemctl enable ovp-hub.service || die "systemctl enable ovp-hub.service failed
 systemctl restart ovp-hub.service || die "systemctl restart ovp-hub.service failed (see: journalctl -u ovp-hub)"
 
 log "ovp-hub is running. Open http://<this-host>:4399 to create the administrator."
+log "The setup wizard asks for a one-time setup code: sudo cat $DATA_DIR/setup-code,"
+log "or journalctl -u ovp-hub | grep setup_code= (there is none once an administrator exists)."
 log "Settings: $ENV_DIR/ovp-hub.env   Data: $DATA_DIR   Logs: journalctl -u ovp-hub"

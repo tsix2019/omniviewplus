@@ -99,6 +99,15 @@ func TestInstallHubScriptMatchesUnit(t *testing.T) {
 	)
 }
 
+// The closing message says where the one-time setup code is: the first
+// administrator cannot be created without it.
+func TestInstallHubScriptNamesTheSetupCode(t *testing.T) {
+	wantAll(t, "install-hub.sh", active(read(t, "install-hub.sh")),
+		`sudo cat $DATA_DIR/setup-code`,
+		`journalctl -u ovp-hub | grep setup_code=`,
+	)
+}
+
 func TestComposeAndNginxExamples(t *testing.T) {
 	wantAll(t, "docker-compose.yml", read(t, "docker-compose.yml"),
 		"ghcr.io/tsix2019/omniviewplus-hub",
