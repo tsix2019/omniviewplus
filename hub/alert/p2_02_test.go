@@ -366,51 +366,6 @@ func TestSilencesAPIRecurring(t *testing.T) {
 	}
 }
 
-// A cached time zone gives the same answer as a fresh load, and a bad name
-// is not cached.
-func TestLoadLocationCache(t *testing.T) {
-	for range 2 {
-		loc, err := loadLocation("Asia/Shanghai")
-		if err != nil || loc.String() != "Asia/Shanghai" {
-			t.Fatalf("loadLocation = %v, %v", loc, err)
-		}
-	}
-	if _, err := loadLocation("Mars/Olympus"); err == nil {
-		t.Fatal("an unknown zone loaded")
-	}
-	locationsMu.RLock()
-	_, ok := locations["Mars/Olympus"]
-	locationsMu.RUnlock()
-	if ok {
-		t.Fatal("an unknown zone was cached")
-	}
-}
-
-// The zone cache stops growing at its cap; zones past it still load.
-func TestLoadLocationCacheIsCapped(t *testing.T) {
-	locationsMu.Lock()
-	saved, savedMax := locations, maxLocations
-	locations, maxLocations = map[string]*time.Location{}, 2
-	locationsMu.Unlock()
-	t.Cleanup(func() {
-		locationsMu.Lock()
-		locations, maxLocations = saved, savedMax
-		locationsMu.Unlock()
-	})
-
-	for _, name := range []string{"Asia/Shanghai", "Europe/Berlin", "America/New_York", "Asia/Tokyo"} {
-		if loc, err := loadLocation(name); err != nil || loc.String() != name {
-			t.Fatalf("loadLocation(%q) = %v, %v", name, loc, err)
-		}
-	}
-	locationsMu.RLock()
-	n := len(locations)
-	locationsMu.RUnlock()
-	if n != 2 {
-		t.Fatalf("%d cached zones, want the cap of 2", n)
-	}
-}
-
 // Only canonical zone names are stored: a path variant that a zoneinfo
 // directory would accept is refused, since it would not load on a hub that has
 // only the embedded database.

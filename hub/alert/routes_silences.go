@@ -5,12 +5,12 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/tsix2019/omniviewplus/hub/api"
 	"github.com/tsix2019/omniviewplus/hub/display"
 	"github.com/tsix2019/omniviewplus/hub/store"
+	"github.com/tsix2019/omniviewplus/hub/tzname"
 )
 
 // maxSilence is the longest one-shot silence that can be created.
@@ -126,39 +126,15 @@ func checkWindow(sl *store.Silence, nowMS int64) error {
 	if sl.TZ == "" {
 		sl.TZ = "UTC"
 	}
-	// "Local" would follow the hub's own zone setting, which may change
-	// under the stored silence.
-	if len(sl.TZ) > 64 || sl.TZ == "Local" || !zoneNameSyntax(sl.TZ) {
-		return badRequest("tz must be an IANA time zone name such as Asia/Shanghai")
-	}
-	if _, err := loadLocation(sl.TZ); err != nil {
+	// Canonical names only, and not "Local", which would follow the hub's
+	// own zone setting and may change under the stored silence.
+	if !tzname.Valid(sl.TZ) {
 		return badRequest("tz must be an IANA time zone name such as Asia/Shanghai")
 	}
 	if sl.EndsAt != 0 && (sl.EndsAt <= sl.StartsAt || sl.EndsAt <= nowMS) {
 		return badRequest("ends_at must be 0 (no end) or after starts_at and in the future")
 	}
 	return nil
-}
-
-// zoneNameSyntax reports whether name looks like a canonical IANA zone
-// name: segments separated by "/", none empty, "." or "..", each made of
-// letters, digits, "_", "+" and "-". A zoneinfo directory would also load path
-// variants such as "Asia//Shanghai" or "./Asia/Shanghai"; stored, they would
-// not load on a hub that has only the embedded database, and each variant
-// would take its own place in the zone cache.
-func zoneNameSyntax(name string) bool {
-	for seg := range strings.SplitSeq(name, "/") {
-		if seg == "" || seg == "." || seg == ".." {
-			return false
-		}
-		for _, c := range []byte(seg) {
-			ok := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '+' || c == '-'
-			if !ok {
-				return false
-			}
-		}
-	}
-	return true
 }
 
 func (e *Engine) createSilence(s *api.Server) api.HandlerFunc {

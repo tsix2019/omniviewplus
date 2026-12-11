@@ -2,11 +2,10 @@ package alert
 
 import (
 	"strconv"
-	"sync"
 	"time"
-	_ "time/tzdata" // the hub may run in a container without a zoneinfo database
 
 	"github.com/tsix2019/omniviewplus/hub/store"
+	"github.com/tsix2019/omniviewplus/hub/tzname"
 )
 
 const minutesPerDay = 24 * 60
@@ -28,7 +27,7 @@ func SilenceActive(sl *store.Silence, now time.Time) bool {
 	if tz == "" {
 		tz = "UTC"
 	}
-	loc, err := loadLocation(tz)
+	loc, err := tzname.Load(tz)
 	if err != nil {
 		return false
 	}
@@ -49,40 +48,6 @@ func SilenceActive(sl *store.Silence, now time.Time) bool {
 		return true
 	}
 	return false
-}
-
-// maxLocations caps the zone cache. The API stores canonical zone names
-// only (checkWindow), so a few hundred cover the zone database; past the cap
-// zones still load, uncached. A variable so that tests can lower it.
-var maxLocations = 512
-
-// locations caches the zones loadLocation has loaded, by name, up to
-// maxLocations entries. Only names that load are stored.
-var (
-	locationsMu sync.RWMutex
-	locations   = map[string]*time.Location{}
-)
-
-// loadLocation is time.LoadLocation with a cache: SilenceActive runs for
-// every silence and probe in every evaluation cycle, and loading a zone
-// parses the zone database each time.
-func loadLocation(name string) (*time.Location, error) {
-	locationsMu.RLock()
-	loc, ok := locations[name]
-	locationsMu.RUnlock()
-	if ok {
-		return loc, nil
-	}
-	loc, err := time.LoadLocation(name)
-	if err != nil {
-		return nil, err
-	}
-	locationsMu.Lock()
-	if len(locations) < maxLocations {
-		locations[name] = loc
-	}
-	locationsMu.Unlock()
-	return loc, nil
 }
 
 // windowDay reports whether a window starts on the given day.
