@@ -63,3 +63,10 @@ func IsPercent(name string) bool {
 	}
 	return false
 }
+
+// Derived by the hub traffic ledger (phase 2, v0.3). Label is always empty.
+const (
+	TrafficUsed     = "traffic.used"      // bytes used in the current billing cycle
+	TrafficQuotaPct = "traffic.quota_pct" // percent of quota used; may exceed 100
+	TrafficDaysLeft = "traffic.days_left" // days until the service expires; negative once expired
+)

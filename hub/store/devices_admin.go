@@ -75,9 +75,10 @@ func (s *Store) GetInventory(ctx context.Context, deviceID int64) ([]InventoryIt
 }
 
 // FiringAlertCounts returns the number of unresolved alerts per device.
+// Alerts without a device (probes run by the hub) are not counted.
 func (s *Store) FiringAlertCounts(ctx context.Context) (map[int64]int, error) {
 	rows, err := s.Reader().QueryContext(ctx,
-		`SELECT device_id, COUNT(*) FROM alerts WHERE resolved_at IS NULL GROUP BY device_id`)
+		`SELECT device_id, COUNT(*) FROM alerts WHERE resolved_at IS NULL AND device_id IS NOT NULL GROUP BY device_id`)
 	if err != nil {
 		return nil, err
 	}

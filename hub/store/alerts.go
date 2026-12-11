@@ -10,7 +10,7 @@ import (
 type Alert struct {
 	ID             int64
 	RuleID         *int64 // nil for probe alerts
-	DeviceID       int64
+	DeviceID       int64  // 0 for alerts of probes run by the hub (NULL in the table)
 	DeviceName     string // read-only, joined from devices
 	Key            string
 	Kind           string
@@ -33,7 +33,10 @@ type AlertFilter struct {
 	BeforeID int64  // 0 = from the newest
 }
 
-const alertSelect = `SELECT a.id,a.rule_id,a.device_id,COALESCE(d.name,''),a."key",a.kind,a.severity,a.title,a.detail,
+// alertSelect is shared by every query that reads alerts. device_id is NULL
+// for alerts of probes run by the hub (migration 3); they read as DeviceID 0
+// (device IDs start at 1) with an empty DeviceName.
+const alertSelect = `SELECT a.id,a.rule_id,COALESCE(a.device_id,0),COALESCE(d.name,''),a."key",a.kind,a.severity,a.title,a.detail,
 	a.value,a.fired_at,a.resolved_at,a.last_notified_at,a.acked_by,a.acked_at
 	FROM alerts a LEFT JOIN devices d ON d.id = a.device_id`
 

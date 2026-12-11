@@ -330,6 +330,32 @@ func TestAlertsAPIDanglingRuleID(t *testing.T) {
 	}
 }
 
+// Since migration 3 an alert may have no device (probes run by the hub). The
+// API shows it with device_id 0 and an empty device_name, the engine loads it.
+func TestAlertsAPIAlertWithoutDevice(t *testing.T) {
+	e := newAPIEnv(t)
+	dev := e.device("web-1", "")
+	e.exec(`INSERT INTO alerts(rule_id, device_id, "key", kind, severity, title, detail, fired_at)
+		VALUES(NULL, ?, 'offline:dev:1', 'offline', 'critical', 'web-1 offline', 'd', 1)`, dev)
+	e.exec(`INSERT INTO alerts(rule_id, device_id, "key", kind, severity, title, detail, fired_at)
+		VALUES(NULL, NULL, 'probe:9', 'probe', 'critical', 'cert', 'expires soon', 2)`)
+
+	list := into[listJSON[alertJSON]](t, e.call(auth.RoleViewer, "GET", "/api/v1/alerts", nil), 200)
+	if len(list.Items) != 2 || list.Items[0].Key != "probe:9" || list.Items[0].DeviceID != 0 || list.Items[0].DeviceName != "" ||
+		list.Items[1].DeviceID != dev || list.Items[1].DeviceName != "web-1" {
+		t.Fatalf("list: %+v", list.Items)
+	}
+	byDevice := into[listJSON[alertJSON]](t, e.call(auth.RoleViewer, "GET", fmt.Sprintf("/api/v1/alerts?device=%d", dev), nil), 200)
+	if len(byDevice.Items) != 1 || byDevice.Items[0].DeviceID != dev {
+		t.Fatalf("by device: %+v", byDevice.Items)
+	}
+	acked := into[alertJSON](t, e.call(auth.RoleOperator, "POST", fmt.Sprintf("/api/v1/alerts/%d/ack", list.Items[0].ID), nil), 200)
+	if acked.DeviceID != 0 || acked.DeviceName != "" || acked.AckedBy != "operator" {
+		t.Fatalf("acked: %+v", acked)
+	}
+	e.tick() // loading the firing alerts must not fail on the NULL device_id
+}
+
 func TestRolesAlertsAndRules(t *testing.T) {
 	e := newAPIEnv(t)
 	dev := e.device("web-1", "")
