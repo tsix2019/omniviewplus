@@ -473,11 +473,203 @@ func TestCorruptRuleKeepsTheLastGoodRuleSet(t *testing.T) {
 	if firing := e.firing(); len(firing) != 1 || firing[0].Title != "High CPU usage: web-1" {
 		t.Fatalf("the engine stopped evaluating on a corrupt rule: %+v", firing)
 	}
+	if e.eng.lastRulesErrLog.IsZero() {
+		t.Fatal("the read error was not logged")
+	}
 
 	// An engine that never loaded a rule set has nothing to fall back to.
 	eng2 := NewEngine(e.st, nil, nil, e.bus, e.clk, "")
 	eng2.n = &fakeSender{}
 	if err := eng2.evalOnce(context.Background()); err == nil {
 		t.Fatal("evalOnce without any good rule set did not report the error")
+	}
+
+	// Once the rules read again, the log rate limit starts over.
+	e.exec(`UPDATE alert_rules SET channel_ids='[]' WHERE id=?`, other)
+	e.clk.Advance(10 * time.Second)
+	e.tick()
+	if !e.eng.lastRulesErrLog.IsZero() {
+		t.Fatal("the log rate limit was not reset after a successful read")
+	}
+}
+
+// noEvent fails if an SSE event is waiting; Publish delivers synchronously.
+func (e *engEnv) noEvent() {
+	e.t.Helper()
+	select {
+	case ev := <-e.events:
+		e.t.Fatalf("unexpected event %s %s", ev.Name, ev.Data)
+	default:
+	}
+}
+
+func TestInsertConflictAdoptsTheFiringRow(t *testing.T) {
+	e := newEngEnv(t)
+	dev := e.device("web-1", "")
+	ruleID := e.rule(store.AlertRule{Name: "High CPU usage", Kind: "metric", Metric: "cpu.usage", Label: "", Threshold: 90})
+	key := fmt.Sprintf("rule:%d:dev:%d:", ruleID, dev)
+	earlier := e.clk.Now().UnixMilli() - 60_000
+	rowID, err := e.st.InsertAlert(context.Background(), &store.Alert{RuleID: &ruleID, DeviceID: dev, Key: key, Kind: "metric",
+		Severity: "warning", Title: "High CPU usage: web-1", Detail: "cpu.usage = 95 (threshold > 90)", FiredAt: earlier, LastNotifiedAt: earlier})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	e.sample(dev, "cpu.usage", "", 95)
+	e.tick() // the engine does not know the row: its insert conflicts
+	if all := e.all(); len(all) != 1 || all[0].ID != rowID {
+		t.Fatalf("want only the pre-existing row, got %+v", all)
+	}
+	s := e.eng.states[key]
+	if s == nil || s.phase != phaseFiring || s.alert == nil || s.alert.ID != rowID || s.alert.FiredAt != earlier {
+		t.Fatalf("existing row not adopted: %+v", s)
+	}
+	if sent := e.out.take(); len(sent) != 0 {
+		t.Fatalf("adoption notified: %+v", sent)
+	}
+	e.noEvent()
+
+	e.clk.Advance(10 * time.Second)
+	e.sample(dev, "cpu.usage", "", 10)
+	e.tick()
+	if all := e.all(); len(all) != 1 || all[0].ResolvedAt == nil || *all[0].ResolvedAt != e.clk.Now().UnixMilli() {
+		t.Fatalf("adopted row not resolved: %+v", all)
+	}
+	if got := eventsOf(e.out.take()); !reflect.DeepEqual(got, []string{"resolved"}) {
+		t.Fatalf("sent %v", got)
+	}
+	if ev := e.nextEvent(); ev.Name != "alert.resolved" {
+		t.Fatalf("event: %s", ev.Name)
+	}
+}
+
+func TestSetNotifiedFailureRetriesNextCycle(t *testing.T) {
+	e := newEngEnv(t)
+	dev := e.device("web-1", "")
+	e.rule(store.AlertRule{Name: "High CPU usage", Kind: "metric", Metric: "cpu.usage", Label: "", Threshold: 90, RepeatSec: 60})
+	e.sample(dev, "cpu.usage", "", 95)
+	e.tick()
+	fired := e.clk.Now().UnixMilli()
+	e.out.take()
+
+	realSet := e.eng.setNotified
+	e.eng.setNotified = func(context.Context, int64, int64) error { return errors.New("disk full") }
+	e.clk.Advance(60 * time.Second)
+	e.sample(dev, "cpu.usage", "", 95)
+	e.tick()
+	if sent := e.out.take(); len(sent) != 0 {
+		t.Fatalf("sent although last_notified_at could not be written: %+v", sent)
+	}
+	if got := e.firing()[0].LastNotifiedAt; got != fired {
+		t.Fatalf("last_notified_at = %d, want %d", got, fired)
+	}
+
+	e.eng.setNotified = realSet
+	e.clk.Advance(10 * time.Second)
+	e.sample(dev, "cpu.usage", "", 95)
+	e.tick()
+	if got := eventsOf(e.out.take()); !reflect.DeepEqual(got, []string{"repeat"}) {
+		t.Fatalf("sent %v, want the retried repeat", got)
+	}
+	if got := e.firing()[0].LastNotifiedAt; got != e.clk.Now().UnixMilli() {
+		t.Fatalf("last_notified_at = %d", got)
+	}
+}
+
+func TestLessThanRuleHysteresis(t *testing.T) {
+	e := newEngEnv(t)
+	dev := e.device("db-1", "")
+	e.rule(store.AlertRule{Name: "Low free memory", Kind: "metric", Metric: "mem.free_pct", Label: "", Op: "<", Threshold: 10, RecoverThreshold: f64(20)})
+
+	steps := []struct {
+		note       string
+		value      float64
+		wantFiring int
+	}{
+		{"not below the threshold", 10, 0},
+		{"below the threshold fires", 5, 1},
+		{"back over the threshold but under the recover threshold stays firing", 15, 1},
+		{"equal to the recover threshold is not recovered", 20, 1},
+		{"above the recover threshold resolves", 21, 0},
+	}
+	for _, s := range steps {
+		e.clk.Advance(10 * time.Second)
+		e.sample(dev, "mem.free_pct", "", s.value)
+		e.tick()
+		if got := len(e.firing()); got != s.wantFiring {
+			t.Fatalf("%s: %d firing alerts, want %d", s.note, got, s.wantFiring)
+		}
+	}
+}
+
+func TestPendingSurvivesANoDataCycle(t *testing.T) {
+	e := newEngEnv(t)
+	e.eng.SetReportInterval(30 * time.Second)
+	dev := e.device("web-1", "")
+	ruleID := e.rule(store.AlertRule{Name: "High CPU usage", Kind: "metric", Metric: "cpu.usage", Label: "", Threshold: 90, DurationSec: 120})
+	key := fmt.Sprintf("rule:%d:dev:%d:", ruleID, dev)
+
+	e.sample(dev, "cpu.usage", "", 95)
+	e.tick()
+	start := e.clk.Now().UnixMilli()
+	e.clk.Advance(100 * time.Second) // older than 3 x 30s: no data
+	e.tick()
+	if s := e.eng.states[key]; s == nil || s.phase != phasePending || s.since != start {
+		t.Fatalf("pending state not kept across a no-data cycle: %+v", s)
+	}
+	e.clk.Advance(20 * time.Second)
+	e.sample(dev, "cpu.usage", "", 95)
+	e.tick() // 120s since the pending clock started
+	if len(e.firing()) != 1 {
+		t.Fatal("the pending clock restarted after the no-data cycle")
+	}
+}
+
+func TestRepeatSkippedForAckedAlert(t *testing.T) {
+	e := newEngEnv(t)
+	dev := e.device("web-1", "")
+	ruleID := e.rule(store.AlertRule{Name: "High CPU usage", Kind: "metric", Metric: "cpu.usage", Label: "", Threshold: 90, RepeatSec: 1800})
+	e.sample(dev, "cpu.usage", "", 95)
+	e.tick()
+	e.out.take()
+
+	acked := e.clk.Now().UnixMilli()
+	e.eng.states[fmt.Sprintf("rule:%d:dev:%d:", ruleID, dev)].alert.AckedAt = &acked
+	e.clk.Advance(1800 * time.Second)
+	e.sample(dev, "cpu.usage", "", 95)
+	e.tick()
+	if sent := e.out.take(); len(sent) != 0 {
+		t.Fatalf("repeated an acknowledged alert: %+v", sent)
+	}
+}
+
+func TestNotifiedAlertResolvedDuringSilenceStaysQuiet(t *testing.T) {
+	e := newEngEnv(t)
+	dev := e.device("web-1", "")
+	e.rule(store.AlertRule{Name: "High CPU usage", Kind: "metric", Metric: "cpu.usage", Label: "", Threshold: 90})
+	e.sample(dev, "cpu.usage", "", 95)
+	e.tick()
+	if got := eventsOf(e.out.take()); !reflect.DeepEqual(got, []string{"fired"}) {
+		t.Fatalf("sent %v", got)
+	}
+	if ev := e.nextEvent(); ev.Name != "alert.fired" {
+		t.Fatalf("event: %s", ev.Name)
+	}
+
+	now := e.clk.Now().UnixMilli()
+	if _, err := e.st.CreateSilence(context.Background(), &store.Silence{ScopeType: "global", StartsAt: now, EndsAt: now + 600_000, CreatedBy: "alice", CreatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	e.clk.Advance(10 * time.Second)
+	e.sample(dev, "cpu.usage", "", 10)
+	e.tick()
+	if all := e.all(); len(all) != 1 || all[0].ResolvedAt == nil {
+		t.Fatalf("alert not resolved during the silence: %+v", all)
+	}
+	if sent := e.out.take(); len(sent) != 0 {
+		t.Fatalf("resolved notification sent during a silence: %+v", sent)
+	}
+	if ev := e.nextEvent(); ev.Name != "alert.resolved" {
+		t.Fatalf("the panel must still see the resolution: %s", ev.Name)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"math"
 	"sort"
 	"strconv"
+	"time"
 
 	"github.com/tsix2019/omniviewplus/hub/store"
 )
@@ -51,6 +52,7 @@ func (e *Engine) rules(ctx context.Context) ([]store.AlertRule, error) {
 	defer e.mu.Unlock()
 	if err == nil {
 		e.lastRules = rules
+		e.lastRulesErrLog = time.Time{} // a new failure is logged right away
 		return rules, nil
 	}
 	if e.lastRules == nil {

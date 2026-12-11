@@ -40,6 +40,7 @@ type Engine struct {
 	// Indirections so tests can make the database writes fail.
 	insertAlert  func(ctx context.Context, a *store.Alert) (int64, error)
 	resolveAlert func(ctx context.Context, id, atMS int64) error
+	setNotified  func(ctx context.Context, id, atMS int64) error
 
 	mu     sync.Mutex
 	loaded bool
@@ -59,6 +60,7 @@ func NewEngine(st *store.Store, ing *ingest.Hub, n *notify.Dispatcher, bus *stre
 		startedAt:      clk.Now(),
 		insertAlert:    st.InsertAlert,
 		resolveAlert:   st.ResolveAlert,
+		setNotified:    st.SetAlertNotified,
 		states:         map[string]*state{},
 	}
 }

@@ -2,6 +2,7 @@ package alert
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strconv"
@@ -86,6 +87,9 @@ func (e *Engine) fire(ctx context.Context, nowMS int64, in input) {
 		a.LastNotifiedAt = nowMS
 	}
 	id, err := e.insertAlert(ctx, a)
+	if errors.Is(err, store.ErrConflict) && e.adopt(ctx, in.key) {
+		return
+	}
 	if err != nil {
 		slog.Error("alert: insert failed, will retry next cycle", "key", in.key, "err", err)
 		return
@@ -96,6 +100,26 @@ func (e *Engine) fire(ctx context.Context, nowMS int64, in input) {
 	if !in.silenced {
 		e.n.Send(in.rule.ChannelIDs, e.message(notify.EventFired, a, nowMS))
 	}
+}
+
+// adopt takes over an unresolved row for key that memory did not know about
+// (the insert hit the unique index on firing keys). It neither publishes nor
+// notifies: the row already exists, and the following cycles repeat, catch up
+// or resolve it as usual. It reports whether a row was adopted.
+func (e *Engine) adopt(ctx context.Context, key string) bool {
+	firing, err := e.st.ListFiringAlerts(ctx)
+	if err != nil {
+		return false
+	}
+	for i := range firing {
+		if firing[i].Key == key {
+			row := firing[i]
+			e.states[key] = &state{phase: phaseFiring, alert: &row}
+			slog.Warn("alert: adopted an existing firing alert", "key", key, "id", row.ID)
+			return true
+		}
+	}
+	return false
 }
 
 // resolve marks the row resolved first; only then does it drop the state and
@@ -132,7 +156,7 @@ func (e *Engine) renotify(ctx context.Context, nowMS int64, s *state, in input) 
 	default:
 		return
 	}
-	if err := e.st.SetAlertNotified(ctx, a.ID, nowMS); err != nil {
+	if err := e.setNotified(ctx, a.ID, nowMS); err != nil {
 		slog.Error("alert: update last_notified_at failed, will retry next cycle", "key", in.key, "err", err)
 		return
 	}
