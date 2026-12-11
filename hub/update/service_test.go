@@ -150,7 +150,8 @@ func TestFailedCheckKeepsPreviousResult(t *testing.T) {
 	if _, err := s.CheckNow(context.Background()); err == nil {
 		t.Fatal("expected an error when GitHub is unreachable")
 	}
-	if settings.m[KeyLatest] != "0.2.0" || settings.m[KeyCheckedAt] != "1800014400000" {
+	if settings.m[KeyLatest] != "0.2.0" || settings.m[KeyCheckedAt] != "1800014400000" ||
+		settings.m[KeyNotesURL] != "https://github.com/tsix2019/omniviewplus/releases/tag/v0.2.0" {
 		t.Errorf("a failed check must not change stored results: %v", settings.m)
 	}
 }
@@ -230,6 +231,7 @@ func TestSafeNotesURL(t *testing.T) {
 		"//github.com/x":                    "",
 		"":                                  "",
 		"%zz":                               "",
+		"https://github.com:/x":             "",
 	} {
 		if got := safeNotesURL(raw); got != want {
 			t.Errorf("safeNotesURL(%q) = %q, want %q", raw, got, want)
@@ -315,5 +317,35 @@ func TestCheckNowCooldownAlsoCoversFailures(t *testing.T) {
 	gh.Publish("0.2.0", nil)
 	if _, err := s.CheckNow(ctx); err != nil {
 		t.Fatalf("after the cooldown: %v", err)
+	}
+}
+
+func TestCancelledCheckIsNotCached(t *testing.T) {
+	s, gh, _, _ := newService(t, "0.1.0", true)
+	gh.Publish("0.2.0", nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := s.CheckNow(ctx); err == nil {
+		t.Fatal("expected an error from a cancelled context")
+	}
+	// Same clock instant: a cached failure would still be inside the cooldown.
+	st, err := s.CheckNow(context.Background())
+	if err != nil || st.Latest != "0.2.0" {
+		t.Fatalf("CheckNow after a cancelled call = %+v, %v", st, err)
+	}
+}
+
+func TestAvailableRequiresValidLatest(t *testing.T) {
+	s, _, settings, _ := newService(t, "0.1.0", true)
+	settings.m[KeyLatest] = "not-a-version"
+	if st, _ := s.Status(context.Background()); st.Available {
+		t.Error("Available with an invalid stored latest version")
+	}
+}
+
+func TestLogTextBoundsAndFlattens(t *testing.T) {
+	got := logText("a\nb\r" + strings.Repeat("x", 500))
+	if strings.ContainsAny(got, "\r\n") || len(got) > 203 {
+		t.Errorf("logText = %q (%d bytes)", got, len(got))
 	}
 }

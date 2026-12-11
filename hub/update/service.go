@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -103,12 +104,14 @@ func New(o Options) *Service {
 		publicURL: o.PublicURL, log: log,
 	}
 	if o.Agents != nil {
+		// ingest.Hub keeps a single callback, so registering again replaces
+		// this one. Task 9 replaces or extends this handler.
 		o.Agents.OnUpgradeResult(func(deviceID int64, r *ovpv1.UpgradeResult) {
 			if r.GetOk() {
-				s.log.Info("agent upgraded", "device_id", deviceID, "version", r.GetVersion())
+				s.log.Info("agent upgraded", "device_id", deviceID, "version", logText(r.GetVersion()))
 				return
 			}
-			s.log.Warn("agent upgrade failed", "device_id", deviceID, "version", r.GetVersion(), "error", r.GetError())
+			s.log.Warn("agent upgrade failed", "device_id", deviceID, "version", logText(r.GetVersion()), "error", logText(r.GetError()))
 		})
 	}
 	return s
@@ -169,9 +172,13 @@ func (s *Service) check(ctx context.Context, throttle bool) (Status, error) {
 		}
 		return s.Status(ctx)
 	}
-	s.attempted, s.lastAttempt = true, now
 	st, err := s.fetchAndStore(ctx, now)
-	s.lastErr = err
+	if err != nil && ctx.Err() != nil {
+		// The caller gave up; that says nothing about GitHub, so don't
+		// start a cooldown or cache the error.
+		return st, err
+	}
+	s.attempted, s.lastAttempt, s.lastErr = true, now, err
 	return st, err
 }
 
@@ -209,7 +216,7 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 	}
 	st.Latest, st.NotesURL = latest, notes
 	st.CheckedAt, _ = strconv.ParseInt(checked, 10, 64)
-	st.Available = latest != "" && semver.Valid(s.version) && semver.Compare(latest, s.version) > 0
+	st.Available = latest != "" && semver.Valid(latest) && semver.Valid(s.version) && semver.Compare(latest, s.version) > 0
 	return st, nil
 }
 
@@ -227,8 +234,18 @@ func (s *Service) minVersion() string {
 // data:, other hosts) is dropped.
 func safeNotesURL(raw string) string {
 	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || u.Hostname() != "github.com" || u.Port() != "" || u.User != nil {
+	if err != nil || u.Scheme != "https" || u.Hostname() != "github.com" || u.Port() != "" || strings.Contains(u.Host, ":") || u.User != nil {
 		return ""
 	}
 	return raw
+}
+
+// logText bounds agent-supplied text for logging: newlines become spaces and
+// at most 200 bytes are kept.
+func logText(v string) string {
+	v = strings.NewReplacer("\r", " ", "\n", " ").Replace(v)
+	if len(v) > 200 {
+		v = strings.ToValidUTF8(v[:200], "") + "..."
+	}
+	return v
 }
