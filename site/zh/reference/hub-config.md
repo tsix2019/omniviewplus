@@ -1,0 +1,162 @@
+# 服务端配置
+
+`ovp-hub` 的每项配置可以来自三个地方，优先级从高到低：
+
+1. 命令行参数
+2. 环境变量
+3. YAML 配置文件
+
+配置文件默认为 `<data_dir>/config.yaml`，可以用 `ovp-hub serve --config <path>` 指定其他文件；用这种方式指定的文件必须存在。默认位置的文件不是必需的：既没有文件也没有环境变量时，服务端按下表的默认值启动。配置文件里出现服务端不认识的键会报错，这样拼写错误不会被悄悄忽略。
+
+下表之外还有两项：`--config` 只能用命令行参数设置，`OVP_INSTALL_TYPE`（见[安装方式](#安装方式)）只能用环境变量设置。
+
+## 配置项
+
+时长使用 Go 的写法，例如 `30s`、`15m`、`24h`。没有「天」这个单位：7 天写作 `168h`，90 天写作 `2160h`，180 天写作 `4320h`，一年写作 `8760h`。
+
+### 网络
+
+| 环境变量 | 文件键 | 参数 | 默认值 | 说明 |
+|---|---|---|---|---|
+| `OVP_LISTEN` | `listen` | `--listen` | `:4399` | 监听的地址和端口 |
+| `OVP_PUBLIC_URL` | `public_url` | `--public-url` | 空 | 服务端的对外地址，必须是不含用户名密码、查询串和片段的 `http` 或 `https` 地址（服务端放在子路径下时可以带路径）。用于生成安装命令和通知中的链接。为空时通知中不带链接，安装命令则由请求的 `Host` 请求头生成（从不使用 `X-Forwarded-Host`），放在会改写 `Host` 的反向代理后面时地址会不对。放在反向代理后面时必须设置 |
+| `OVP_TLS_CERT` | `tls_cert` | `--tls-cert` | 空 | 证书文件。必须与 `OVP_TLS_KEY` 一起设置，服务端才会直接提供 HTTPS |
+| `OVP_TLS_KEY` | `tls_key` | `--tls-key` | 空 | 与 `tls_cert` 对应的私钥文件 |
+| `OVP_TRUSTED_PROXIES` | `trusted_proxies` | `--trusted-proxies` | 空 | 逗号分隔的 CIDR 网段或单个 IP 地址。只有来自这些地址的请求，其 `X-Forwarded-*` 请求头才被信任。放在反向代理后面时必须设置 |
+
+### 存储与保留期
+
+| 环境变量 | 文件键 | 参数 | 默认值 | 说明 |
+|---|---|---|---|---|
+| `OVP_DATA_DIR` | `data_dir` | `--data-dir` | Linux 为 `/var/lib/ovp-hub`，Docker 为 `/data`，macOS 为 `/usr/local/var/ovp-hub`，Windows 为 `%ProgramData%\OmniViewPlus\hub` | 存放数据库、主密钥、备份和采集端二进制的目录 |
+| `OVP_RETENTION_RAW` | `retention.raw` | `--retention-raw` | `24h` | 原始样本和原始探测结果的保留时间，不得短于 `2h` |
+| `OVP_RETENTION_1M` | `retention.m1` | `--retention-1m` | `168h` | 1 分钟均值的保留时间，不得短于 `48h` |
+| `OVP_RETENTION_1H` | `retention.h1` | `--retention-1h` | `8760h` | 1 小时均值的保留时间，不得短于 `retention.m1` |
+| `OVP_RETENTION_ALERTS` | `retention.alerts` | `--retention-alerts` | `2160h` | 已恢复告警的保留时间，必须大于 0 |
+| `OVP_RETENTION_AUDIT` | `retention.audit` | `--retention-audit` | `4320h` | 审计日志的保留时间，必须大于 0 |
+| `OVP_MIN_FREE_MB` | `min_free_mb` | `--min-free-mb` | `200` | 磁盘可用空间低于这个值（MB）时，服务端暂停写入样本，但仍然跟踪设备在线状态。`0` 表示不检查 |
+
+设置下限，是因为最近 2 小时的曲线读取原始样本，最长 48 小时的曲线读取 1 分钟均值。
+
+### 采集端
+
+| 环境变量 | 文件键 | 参数 | 默认值 | 说明 |
+|---|---|---|---|---|
+| `OVP_REPORT_INTERVAL` | `report_interval` | `--report-interval` | `30s` | 下发给所有采集端的基础上报间隔，允许范围 `5s` 到 `300s` |
+
+### 备份
+
+| 环境变量 | 文件键 | 参数 | 默认值 | 说明 |
+|---|---|---|---|---|
+| `OVP_BACKUP_DIR` | `backup.dir` | `--backup-dir` | `<data_dir>/backups` | 定时备份的写入位置 |
+| `OVP_BACKUP_INTERVAL` | `backup.interval` | `--backup-interval` | `24h` | 两次定时备份之间的间隔，`0` 表示关闭 |
+| `OVP_BACKUP_KEEP` | `backup.keep` | `--backup-keep` | `7` | 保留的备份份数，至少为 `1` |
+
+### 密钥
+
+| 环境变量 | 文件键 | 参数 | 默认值 | 说明 |
+|---|---|---|---|---|
+| `OVP_MASTER_KEY` | 无（只能用环境变量） | 无 | 空 | 32 字节主密钥的 Base64。为空时使用 `<data_dir>/master.key`，该文件在首次启动时生成，只有运行服务端的账户可以访问（Linux 和 macOS 上权限为 `0600`，Windows 上是受限的 ACL） |
+
+### 更新与日志
+
+| 环境变量 | 文件键 | 参数 | 默认值 | 说明 |
+|---|---|---|---|---|
+| `OVP_UPDATE_CHECK` | `update.check` | `--update-check` | `true` | 是否从 GitHub Releases 检查新版本。关闭后，服务端也只向采集端提供不高于自身版本的采集端，见[检查更新](/zh/guide/update-checks) |
+| `OVP_GITHUB_MIRROR` | `update.github_mirror` | `--github-mirror` | 空 | 从 GitHub 下载时使用的镜像前缀 |
+| `OVP_LOG_LEVEL` | `log_level` | `--log-level` | `info` | `debug`、`info`、`warn` 或 `error` |
+
+布尔值参数的取值要写在等号后面：`--update-check=false`。
+
+### 安装方式
+
+`OVP_INSTALL_TYPE` 取值为 `docker`、`package`，或者不设置（表示直接使用二进制）。Docker 镜像会把它设为 `docker`。取值为 `docker` 或 `package` 时，服务端不会替换自身的二进制，因为二进制归镜像或包管理器管理，面板的**关于**页会提示通过它们升级。`docker` 方式还会把 `data_dir` 的默认值设为 `/data`。通常不需要自己设置它。
+
+## 配置文件示例
+
+```yaml
+listen: ":4399"
+public_url: https://mon.example.com
+trusted_proxies: 127.0.0.1/32
+report_interval: 30s
+
+retention:
+  raw: 24h
+  m1: 168h
+  h1: 8760h
+  alerts: 2160h
+  audit: 4320h
+
+min_free_mb: 200
+
+backup:
+  interval: 24h
+  keep: 7
+
+update:
+  check: true
+
+log_level: info
+```
+
+用 `deploy/install-hub.sh` 安装时，服务改为从 `/etc/ovp-hub/ovp-hub.env` 读取环境变量，systemd 单元已经设置了 `OVP_DATA_DIR=/var/lib/ovp-hub`。修改该文件后需要重启服务。
+
+## 放在反向代理后面
+
+在服务端设置 `OVP_PUBLIC_URL` 和 `OVP_TRUSTED_PROXIES`。不设置 `public_url` 时，安装命令由代理转发过来的 `Host` 请求头生成，通知也不带链接。面板还会接受 `Origin` 为 `public_url` 所在主机的写操作请求，所以代理改写了 `Host` 而又没有设置它时，面板上的操作可能被拒绝。不设置 `trusted_proxies` 时，服务端会忽略 `X-Forwarded-*` 请求头：它看不出请求是通过 HTTPS 到达的，并且把每个客户端都当成代理本身。
+
+代理还需要对两个路径做特殊处理：
+
+- `/ws/agent` 是长时间保持的 WebSocket 连接。需要转发 `Upgrade` 和 `Connection` 请求头，并允许较长的空闲时间。
+- `/api/v1/stream` 以服务器推送事件的方式传送实时更新，需要关闭代理对它的缓冲。
+
+仓库中的 [`deploy/nginx.conf.example`](https://github.com/tsix2019/omniviewplus/blob/main/deploy/nginx.conf.example) 是一份带 TLS 的完整 nginx 配置，已经包含以上全部处理。
+
+## 主密钥
+
+通知渠道的密钥和两步验证的密钥在写入数据库之前，都用主密钥加密，所以数据库文件泄露不会暴露它们。
+
+- 默认情况下，主密钥是数据目录中的 `master.key` 文件。
+- 如果不想把密钥放在数据目录里，可以自行生成并通过 `OVP_MASTER_KEY` 传入：
+
+  ```sh
+  openssl rand -base64 32
+  ```
+
+- 主密钥不会包含在数据库备份中，请另行保存一份。如果丢失，数据库仍能打开，但渠道密钥需要重新填写，用户需要重新设置两步验证。
+
+## 备份
+
+备份是数据库的一致性快照，文件名为 `ovp-YYYYMMDD-HHMMSS.db`（UTC 时间）。定时备份写入备份目录，超过 `backup.keep` 份时删除最旧的。管理员可以在**设置 → 系统**中点击**立即备份**并下载备份；`ovp-hub backup <file>` 可以立即写出一份，服务端运行时也可以执行。
+
+## 命令
+
+```
+ovp-hub serve                        启动服务（默认子命令）
+ovp-hub version                      版本与联系方式
+ovp-hub update                       从 GitHub 检查并升级本程序（--check 只检查）
+ovp-hub user reset-password <name>   重置密码，输出一次性临时密码
+ovp-hub user disable-totp <name>     关闭某个用户的两步验证
+ovp-hub backup <file>                立即把数据库备份到文件
+ovp-hub doctor                       检查数据目录、主密钥、数据库完整性、磁盘空间和备份
+```
+
+所有命令都接受 `serve` 的参数，所以 `--data-dir` 和 `--config` 在哪里都能用。`user`、`backup` 和 `doctor` 直接打开数据目录，所以要给它们指定与运行中的服务端相同的数据目录。在 Docker 里已经设好了，直接执行，例如：
+
+```sh
+docker exec -it ovp-hub /opt/ovp-hub/ovp-hub user reset-password admin
+```
+
+`ovp-hub update` 在替换二进制之前，会校验发布版本 `SHA256SUMS` 的 Ed25519 签名。升级后需要重启服务。
+
+其余管理操作都在网页面板或 [REST 接口](/zh/api/)中完成。
+
+## 值得了解的路径
+
+| 路径 | 用途 |
+|---|---|
+| `/healthz` | 存活检查，供负载均衡和容器健康检查使用 |
+| `/ws/agent` | 采集端的接入地址（WebSocket），反向代理需要放行协议升级 |
+| `/api/v1/stream` | 面板的实时更新（SSE），反向代理不能缓冲它 |
+| `/install.sh`、`/install.ps1` | 已填好服务端地址的采集端安装脚本 |
+| `/dl/` | 采集端二进制和 `SHA256SUMS`，供安装脚本和采集端升级使用。校验清单由服务端自己生成，没有签名，所以请给服务端配置 `https` 地址 |
