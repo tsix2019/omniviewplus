@@ -36,6 +36,7 @@ type flowState struct {
 	Verifier string `json:"v"`           // PKCE code verifier
 	ExpMS    int64  `json:"e"`           // Unix milliseconds
 	LinkUser int64  `json:"l,omitempty"` // non-zero: link the identity to this user instead of signing in
+	Return   string `json:"r,omitempty"` // local path to open after sign-in ("" means "/")
 }
 
 // newFlowAEAD returns the AES-256-GCM cipher for flow cookies.
@@ -124,7 +125,7 @@ func (s *Service) flowCookie(r *http.Request, value string, maxAge int) *http.Co
 	return &http.Cookie{
 		Name:     flowCookieName,
 		Value:    value,
-		Path:     flowCookiePath,
+		Path:     s.cookiePath,
 		MaxAge:   maxAge,
 		HttpOnly: true,
 		Secure:   api.IsHTTPS(r),

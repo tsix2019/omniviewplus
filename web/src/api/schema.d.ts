@@ -1249,6 +1249,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/oidc/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Begin OIDC sign-in (browser navigation, not fetch)
+         * @description Sets the short-lived ovp_oidc cookie (encrypted, HttpOnly, SameSite=Lax, 10 minutes, single use) and redirects to the identity provider with state, nonce and a PKCE S256 challenge. If the provider cannot be reached it redirects to /login?oidc_error=provider_error. Returns 404 oidc_disabled when OIDC is not enabled, and 429 rate_limited (with Retry-After) when one client sends too many requests to the two OIDC routes.
+         */
+        get: operations["startOIDCLogin"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/oidc/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * OIDC redirect URI
+         * @description Always answers a browser navigation with a redirect. Sign-in success: / (or the path passed to start as redirect). Sign-in failure: /login?oidc_error=CODE. Link success: /account?oidc_linked=1. Link failure: /account?oidc_error=CODE. CODE is one of flow_expired, state_mismatch, provider_error, invalid_token, nonce_mismatch, not_authorized, account_disabled, subject_in_use. A link is completed only in the browser that holds the session of the user who started it (not_authorized otherwise). Returns 404 oidc_disabled when OIDC is not enabled, and 429 rate_limited (with Retry-After) when one client sends too many requests to the two OIDC routes.
+         */
+        get: operations["finishOIDCLogin"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/system/oidc": {
         parameters: {
             query?: never;
@@ -5341,6 +5381,54 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["AuthProviders"];
                 };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    startOIDCLogin: {
+        parameters: {
+            query?: {
+                /** @description Local path of the panel to open after a successful sign-in, as in the login page's ?redirect=. Only a path on the hub is accepted (one leading slash, no backslash, no scheme or host, not under /api/); anything else opens the dashboard. */
+                redirect?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Redirect to the identity provider */
+            302: {
+                headers: {
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    finishOIDCLogin: {
+        parameters: {
+            query?: {
+                code?: string;
+                state?: string;
+                error?: string;
+                error_description?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Redirect back to the panel */
+            302: {
+                headers: {
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Error"];
         };

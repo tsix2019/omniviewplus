@@ -11,6 +11,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -34,7 +35,7 @@ type Options struct {
 	Secret       *secret.Box
 	Clock        clock.Clock
 	PublicURL    string         // config public_url; "" means not configured
-	HTTPClient   *http.Client   // used to reach the identity provider; nil means a client with a 10 s timeout
+	HTTPClient   *http.Client   // used to reach the identity provider; nil means newHTTPClient (no redirects, 1 MiB bodies, no metadata addresses)
 	StartSession SessionStarter // nil means (*api.Server).StartSession of the server passed to RegisterRoutes
 }
 
@@ -50,18 +51,38 @@ type Service struct {
 	prov       *oidc.Provider
 	provIssuer string
 	provGen    uint64
+	// provCall is the discovery in flight; provErr* remember the last
+	// failure for providerRetryAfter.
+	provCall      *provCall
+	provErr       error
+	provErrIssuer string
+	provErrGen    uint64
+	provErrUntil  time.Time
 
 	// flowAEAD seals the flow cookie under a key derived for that purpose.
 	flowAEAD cipher.AEAD
+	// cookiePath is the flow cookie's Path: flowCookiePath under the path
+	// of public_url, for hubs served under a sub-path.
+	cookiePath string
+
+	limiter *rateLimiter // /start and /callback per client
+	used    usedFlows    // consumed flow cookies
+	anonLog logThrottle  // log lines about callbacks without a usable cookie
 }
 
 // New returns a Service. Call RegisterRoutes before serving requests.
 func New(o Options) *Service {
 	o.PublicURL = strings.TrimRight(o.PublicURL, "/")
 	if o.HTTPClient == nil {
-		o.HTTPClient = &http.Client{Timeout: 10 * time.Second}
+		o.HTTPClient = newHTTPClient()
 	}
-	s := &Service{opt: o}
+	s := &Service{opt: o, cookiePath: flowCookiePath}
+	if u, err := url.Parse(o.PublicURL); err == nil && o.PublicURL != "" {
+		s.cookiePath = strings.TrimRight(u.EscapedPath(), "/") + flowCookiePath
+	}
+	if o.Clock != nil {
+		s.limiter = newRateLimiter(o.Clock, flowRateLimit, flowRateWindow)
+	}
 	if o.Secret != nil {
 		aead, err := newFlowAEAD(o.Secret.DeriveKey(flowKeyPurpose))
 		if err != nil {
@@ -80,6 +101,8 @@ func (s *Service) RegisterRoutes(srv *api.Server) {
 		s.opt.StartSession = srv.StartSession
 	}
 	srv.HandlePublic("GET /api/v1/auth/providers", s.public(s.handleProviders))
+	srv.HandlePublic("GET /api/v1/auth/oidc/start", s.public(s.handleStart))
+	srv.HandlePublic("GET /api/v1/auth/oidc/callback", s.public(s.handleCallback))
 	srv.Handle("GET /api/v1/system/oidc", auth.RoleAdmin, s.handleGetSettings)
 	srv.Handle("PUT /api/v1/system/oidc", auth.RoleAdmin, s.handlePutSettings)
 }

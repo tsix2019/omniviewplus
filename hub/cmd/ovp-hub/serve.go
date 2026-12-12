@@ -27,6 +27,7 @@ import (
 	"github.com/tsix2019/omniviewplus/hub/notify"
 	"github.com/tsix2019/omniviewplus/hub/prober"
 	"github.com/tsix2019/omniviewplus/hub/secret"
+	"github.com/tsix2019/omniviewplus/hub/sso"
 	"github.com/tsix2019/omniviewplus/hub/statuspage"
 	"github.com/tsix2019/omniviewplus/hub/store"
 	"github.com/tsix2019/omniviewplus/hub/stream"
@@ -343,6 +344,16 @@ func (a *app) serve(ctx context.Context) (err error) {
 	if err := a.statusPublic.PrimeDomains(ctx); err != nil {
 		a.log.Error("statuspage: could not load the custom domains; retrying on the first request", "err", err)
 	}
+
+	// sso (phase-2 plan 5): OIDC sign-in. The redirect URI is derived from
+	// public_url; login sessions are created by a.api.StartSession.
+	ssoSvc := sso.New(sso.Options{
+		Store:     a.st,
+		Secret:    a.box,
+		Clock:     a.clk,
+		PublicURL: a.cfg.PublicURL,
+	})
+	ssoSvc.RegisterRoutes(a.api)
 
 	// wire:update - plan 7 adds the update checker, the /dl/ and installer
 	// routes and a.ing.OnUpgradeResult here.
