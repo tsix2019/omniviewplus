@@ -15,7 +15,15 @@ const kindFilter = ref<AttentionKind | null>(null)
 const presentKinds = computed(() => KINDS.filter((k) => store.items.some((i) => i.kind === k)))
 // A kind that a refresh removed no longer filters (its button is gone too).
 const activeKind = computed(() => (kindFilter.value !== null && presentKinds.value.includes(kindFilter.value) ? kindFilter.value : null))
-const groups = computed(() => groupBySeverity(store.items.filter((i) => activeKind.value === null || i.kind === activeKind.value)))
+const groups = computed(() =>
+  groupBySeverity(store.items.filter((i) => activeKind.value === null || i.kind === activeKind.value)).map((g) => ({
+    severity: g.severity,
+    rows: g.items.map((item) => ({ item, route: itemRoute(item) })),
+  })),
+)
+// generatedAt stays 0 until the first list arrives: "not loaded yet" is not
+// "nothing needs attention".
+const loaded = computed(() => store.generatedAt > 0)
 
 function detail(item: AttentionItem): string {
   const d = detailKey(item)
@@ -59,22 +67,23 @@ onBeforeUnmount(() => store.stopPolling())
       </button>
     </div>
 
-    <!-- A failed refresh keeps the items it already has and says they may be stale. -->
-    <HintBox v-if="store.failed && store.items.length === 0" kind="error" />
+    <!-- A failed refresh keeps the list it already has and says it may be stale. -->
+    <HintBox v-if="!loaded && store.failed" kind="error" />
+    <p v-else-if="!loaded" class="muted" role="status">{{ t('p2common.state.loading') }}</p>
     <template v-else>
       <p v-if="store.failed" class="notice notice--warn" role="status" data-notice="stale">{{ t('attention.stale') }}</p>
       <GlassCard v-if="groups.length === 0">
-        <p class="muted">{{ store.loading ? t('p2common.state.loading') : t('attention.empty') }}</p>
+        <p class="muted">{{ t('attention.empty') }}</p>
       </GlassCard>
       <template v-else>
         <GlassCard v-for="g in groups" :key="g.severity">
-          <section :data-severity="g.severity" :aria-label="t(`attention.group.${g.severity}`, { n: g.items.length })">
-            <h2 class="p2-panel__title">{{ t(`attention.group.${g.severity}`, { n: g.items.length }) }}</h2>
+          <section :data-severity="g.severity" :aria-label="t(`attention.group.${g.severity}`, { n: g.rows.length })">
+            <h2 class="p2-panel__title">{{ t(`attention.group.${g.severity}`, { n: g.rows.length }) }}</h2>
             <ul class="attention-list">
-              <li v-for="(item, i) in g.items" :key="`${item.kind}-${item.device_id}-${item.title}-${i}`" data-item class="row">
+              <li v-for="({ item, route }, i) in g.rows" :key="`${item.kind}-${item.device_id}-${item.title}-${i}`" data-item class="row">
                 <StatusPill :tone="severityTone(item.severity)">{{ t(`p2common.severity.${item.severity}`) }}</StatusPill>
                 <span class="muted">{{ t(`attention.kinds.${item.kind}`) }}</span>
-                <RouterLink v-if="itemRoute(item)" class="link" :to="itemRoute(item)!">{{ item.title }}</RouterLink>
+                <RouterLink v-if="route" class="link" :to="route">{{ item.title }}</RouterLink>
                 <strong v-else>{{ item.title }}</strong>
                 <span>{{ detail(item) }}</span>
                 <span v-if="showsHubDetail(item)" class="muted" data-hub-detail>{{ item.detail }}</span>

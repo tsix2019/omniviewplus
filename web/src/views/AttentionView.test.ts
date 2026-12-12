@@ -77,6 +77,14 @@ describe('AttentionView', () => {
     expect(w.text()).toContain('orphan')
   })
 
+  it('says it is loading, not that all is well, until the first answer', async () => {
+    vi.mocked(apiFetch).mockReturnValue(new Promise(() => {}) as never)
+    const w = mount(AttentionView, mountOptions())
+    await flushPromises()
+    expect(w.text()).toContain('Loading…')
+    expect(w.text()).not.toContain('Nothing needs attention.')
+  })
+
   it('shows a failed first load as an error', async () => {
     vi.mocked(apiFetch).mockRejectedValue(new Error('down'))
     const w = mount(AttentionView, mountOptions())
@@ -155,6 +163,47 @@ describe('AttentionView refresh', () => {
     expect(apiFetch).toHaveBeenCalledTimes(3)
     w.unmount()
     expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('clears the stale notice after a later success', async () => {
+    const w = mount(AttentionView, mountOptions())
+    await flushPromises()
+    vi.mocked(apiFetch).mockRejectedValue(new Error('down'))
+    vi.advanceTimersByTime(60_000)
+    await flushPromises()
+    expect(w.find('[data-notice="stale"]').exists()).toBe(true)
+    vi.mocked(apiFetch).mockResolvedValue({ generated_at: 1790000060000, items })
+    vi.advanceTimersByTime(60_000)
+    await flushPromises()
+    expect(w.find('[data-notice="stale"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('keeps the empty state and adds the stale notice when a refresh after an empty list fails', async () => {
+    vi.mocked(apiFetch).mockResolvedValue({ generated_at: 1790000000000, items: [] })
+    const w = mount(AttentionView, mountOptions())
+    await flushPromises()
+    vi.mocked(apiFetch).mockRejectedValue(new Error('down'))
+    vi.advanceTimersByTime(60_000)
+    await flushPromises()
+    expect(w.find('[data-kind="error"]').exists()).toBe(false)
+    expect(w.find('[data-notice="stale"]').exists()).toBe(true)
+    expect(w.text()).toContain('Nothing needs attention.')
+    w.unmount()
+  })
+
+  it('drops a kind filter whose kind a refresh removed', async () => {
+    const w = mount(AttentionView, mountOptions())
+    await flushPromises()
+    await w.find('[data-kind-filter="pkg_updates"]').trigger('click')
+    expect(w.findAll('[data-item]')).toHaveLength(1)
+    vi.mocked(apiFetch).mockResolvedValue({ generated_at: 1790000060000, items: items.filter((i) => i.kind !== 'pkg_updates') })
+    vi.advanceTimersByTime(60_000)
+    await flushPromises()
+    expect(w.find('[data-kind-filter="pkg_updates"]').exists()).toBe(false)
+    expect(w.findAll('[data-item]')).toHaveLength(2)
+    expect(w.findAll('[aria-pressed="true"]')).toHaveLength(0)
+    w.unmount()
   })
 
   it('stops polling when it leaves the page', async () => {

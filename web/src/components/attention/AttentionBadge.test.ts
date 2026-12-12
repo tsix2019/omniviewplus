@@ -50,6 +50,7 @@ describe('AttentionBadge', () => {
     vi.mocked(apiFetch).mockRejectedValue(new Error('down'))
     const w = mount(AttentionBadge, mountOptions())
     await flushPromises()
+    expect(apiFetch).toHaveBeenCalledWith('GET', '/api/v1/attention')
     expect(w.text()).toBe('')
   })
 })
