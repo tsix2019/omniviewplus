@@ -139,15 +139,28 @@ describe('ChartWidget', () => {
     expect(w.find('[data-notice="truncated"]').exists()).toBe(false)
   })
 
-  it('keeps the pages of two charts apart', async () => {
+  it('shares the pages of one query between charts and keeps other queries apart', async () => {
     pagedMetrics()
     const chart = { metric: 'cpu.usage', label: '', range: '24h', stat: 'avg' } as const
-    const a = mount(ChartWidget, { props: { options: { ...chart, devices: [1, 2] }, title: '', height: 200 }, ...withStubs() })
-    const b = mount(ChartWidget, { props: { options: { ...chart, devices: [2] }, title: '', height: 200 }, ...withStubs() })
+    const mounted = [
+      mount(ChartWidget, { props: { options: { ...chart, devices: [1, 2] }, title: '', height: 200 }, ...withStubs() }),
+      mount(ChartWidget, { props: { options: { ...chart, devices: [1, 2] }, title: '', height: 200 }, ...withStubs() }),
+      // Another query whose pages hold the same series under other URLs.
+      mount(ChartWidget, { props: { options: { ...chart, devices: [2, 1] }, title: '', height: 200 }, ...withStubs() }),
+      mount(ChartWidget, { props: { options: { ...chart, devices: [2] }, title: '', height: 200 }, ...withStubs() }),
+    ]
     await flushPromises()
-    const names = (w: typeof a) => (w.findComponent({ name: 'BaseChart' }).props('option') as { series: Array<{ name: string }> }).series.map((s) => s.name)
-    expect(names(a)).toEqual(['web-1', 'nas'])
-    expect(names(b)).toEqual(['nas'])
+    const asked = vi.mocked(apiFetch).mock.calls.map((c) => c[1]).filter((p) => p.startsWith('/api/v1/metrics?')).map((p) => p.replace(/&from=\d+&to=\d+/, ''))
+    expect(asked.sort()).toEqual([
+      '/api/v1/metrics?metric=cpu.usage&label=&device=1&device=2',
+      '/api/v1/metrics?metric=cpu.usage&label=&device=1&device=2&cursor=1',
+      '/api/v1/metrics?metric=cpu.usage&label=&device=2',
+      '/api/v1/metrics?metric=cpu.usage&label=&device=2&device=1',
+      '/api/v1/metrics?metric=cpu.usage&label=&device=2&device=1&cursor=1',
+    ])
+    const names = (w: (typeof mounted)[number]) =>
+      (w.findComponent({ name: 'BaseChart' }).props('option') as { series: Array<{ name: string }> }).series.map((s) => s.name)
+    expect(mounted.map(names)).toEqual([['web-1', 'nas'], ['web-1', 'nas'], ['nas', 'web-1'], ['nas']])
   })
 
   it('fails as a whole when a later page fails', async () => {
