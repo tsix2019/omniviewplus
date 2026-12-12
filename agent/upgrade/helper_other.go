@@ -26,3 +26,5 @@ func applyViaHelper(context.Context, *Upgrader, string, string, int64, []byte, *
 }
 
 func helperAction(context.Context, *Upgrader, string) error { return errors.ErrUnsupported }
+
+func helperPending(*Upgrader) (bool, error) { return false, errors.ErrUnsupported }

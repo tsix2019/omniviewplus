@@ -246,7 +246,7 @@ func (h *Helper) apply(spool *os.Root, version string) error {
 		return errNoKey
 	}
 	if h.Pending() {
-		return errors.New("a previous upgrade is still awaiting confirmation")
+		return errors.New(ErrTextPending)
 	}
 	sums, err := readChecked(spool, SumsName, maxSumsBytes)
 	if err != nil {

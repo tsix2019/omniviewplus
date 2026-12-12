@@ -27,6 +27,11 @@ const (
 	ResultName  = "result"         // JSON Result, written by the helper
 )
 
+// ErrTextPending is the helper's error for an apply while an earlier
+// upgrade awaits confirmation. The agent then restarts, so that its Guard
+// confirms or rolls back that upgrade.
+const ErrTextPending = "a previous upgrade is still awaiting confirmation"
+
 // MaxRequestBytes bounds the request file.
 const MaxRequestBytes = 4 << 10
 

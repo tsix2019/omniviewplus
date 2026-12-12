@@ -82,9 +82,22 @@ func applyViaHelper(ctx context.Context, g *Upgrader, src, version string, size 
 	if err != nil {
 		return false, err
 	}
+	if !res.OK && res.Error == upgradehelper.ErrTextPending {
+		return helperPending(g)
+	}
 	if !res.OK {
 		return false, fmt.Errorf("the upgrade helper refused: %s", res.Error)
 	}
+	return true, nil
+}
+
+// helperPending handles an apply while an upgrade awaits confirmation. In
+// helper mode that means the helper replaced the binary while this process
+// still runs the old one (an answer that came after the agent gave up):
+// reporting true restarts the agent, so that Guard confirms or rolls back
+// the new binary, instead of every later push being refused.
+func helperPending(g *Upgrader) (bool, error) {
+	g.o.Log.Warn("an upgrade awaits confirmation; restarting so that it is confirmed or rolled back")
 	return true, nil
 }
 

@@ -209,6 +209,42 @@ func TestHelperModeIgnoresStaleResult(t *testing.T) {
 	}
 }
 
+// In helper mode a pending upgrade means the helper replaced the binary
+// while this process still runs the old one (a late answer): the agent
+// restarts so that Guard confirms or rolls back, instead of refusing every
+// push (fix round 1, Minor 3).
+func TestHelperModePendingRestarts(t *testing.T) {
+	f, spool := newHelperFixture(t)
+	f.useReleaseKey()
+	f.pending = true
+	if res := f.g.Handle(context.Background(), f.msg("0.2.0")); res != nil {
+		t.Fatalf("Handle = %v, want nil and a restart", res)
+	}
+	if code := <-f.exits; code != 10 {
+		t.Errorf("Exit(%d), want 10", code)
+	}
+	if f.hits.Load() != 0 {
+		t.Error("the binary was downloaded")
+	}
+	if got := spoolNames(t, spool); len(got) != 0 {
+		t.Errorf("spool holds %v", got)
+	}
+}
+
+// The same when it is the helper that finds the pending upgrade.
+func TestHelperModeHelperSaysPendingRestarts(t *testing.T) {
+	f, spool := newHelperFixture(t)
+	f.useReleaseKey()
+	done := handleAsync(f, f.msg("0.2.0"))
+	answer(t, f, spool, 1, upgradehelper.Result{Action: upgradehelper.ActionApply, Version: "0.2.0", Error: upgradehelper.ErrTextPending})
+	if res := waitHandled(t, done); res != nil {
+		t.Fatalf("Handle = %v, want nil and a restart", res)
+	}
+	if code := <-f.exits; code != 10 {
+		t.Errorf("Exit(%d), want 10", code)
+	}
+}
+
 // Helper mode has no development fallback: without the release key nothing
 // is downloaded or staged.
 func TestHelperModeNeedsReleaseKey(t *testing.T) {

@@ -157,6 +157,9 @@ func (g *Upgrader) apply(ctx context.Context, u *ovpv1.Upgrade) (bool, error) {
 		return false, errors.New(errManaged)
 	}
 	if g.pending() {
+		if helperSupported && g.o.Helper != "" {
+			return helperPending(g)
+		}
 		return false, errors.New("a previous upgrade is still awaiting confirmation")
 	}
 	want := u.GetVersion()
