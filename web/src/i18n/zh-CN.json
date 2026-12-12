@@ -889,7 +889,8 @@
       "disks": "磁盘健康",
       "containers": "容器",
       "services": "服务",
-      "traffic": "流量账本"
+      "traffic": "流量账本",
+      "router": "路由器"
     },
     "updatedAt": "更新于 {time}",
     "sensors": {
@@ -968,6 +969,31 @@
     "hint": {
       "smartUnavailable": "这台设备上不可用。如果已安装 smartctl，请带 --enable-smart 重新运行安装脚本。这会让采集端拥有相当于 root 的权限，详见采集端配置文档。",
       "containersUnavailable": "这台设备上不可用。如果已安装 Docker，请带 --enable-docker 重新运行安装脚本。这会让采集端拥有相当于 root 的权限，详见采集端配置文档。"
+    },
+    "router": {
+      "wan": "WAN",
+      "noWan": "没有上报 WAN 接口。",
+      "iface": "接口",
+      "status": "状态",
+      "up": "已连接",
+      "down": "已断开",
+      "mwan3": "多线（mwan3）",
+      "online": "在线",
+      "offline": "离线",
+      "probes": "探测（目标：延迟 / 丢包）",
+      "notPinged": "未探测",
+      "connections": "连接数",
+      "dhcpLeases": "DHCP 租约",
+      "wifiClients": "Wi-Fi 客户端",
+      "wifi": "无线网络",
+      "radio": "射频",
+      "ssid": "SSID",
+      "clients": "客户端",
+      "noWifi": "没有上报无线网络。",
+      "latencyHistory": "WAN 延迟（毫秒）",
+      "lossHistory": "WAN 丢包率",
+      "connectionsHistory": "连接数",
+      "wifiHistory": "Wi-Fi 客户端数"
     }
   },
   "containerLogs": {

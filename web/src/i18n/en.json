@@ -889,7 +889,8 @@
       "disks": "Disk health",
       "containers": "Containers",
       "services": "Services",
-      "traffic": "Traffic"
+      "traffic": "Traffic",
+      "router": "Router"
     },
     "updatedAt": "Updated {time}",
     "sensors": {
@@ -968,6 +969,31 @@
     "hint": {
       "smartUnavailable": "Not available on this device. If smartctl is installed, re-run the install script with --enable-smart. That makes the agent root-equivalent; see the agent configuration docs.",
       "containersUnavailable": "Not available on this device. If Docker is installed, re-run the install script with --enable-docker. That makes the agent root-equivalent; see the agent configuration docs."
+    },
+    "router": {
+      "wan": "WAN",
+      "noWan": "No WAN interface reported.",
+      "iface": "Interface",
+      "status": "Status",
+      "up": "Up",
+      "down": "Down",
+      "mwan3": "Multi-WAN (mwan3)",
+      "online": "Online",
+      "offline": "Offline",
+      "probes": "Ping (target: latency / loss)",
+      "notPinged": "Not pinged",
+      "connections": "Connections",
+      "dhcpLeases": "DHCP leases",
+      "wifiClients": "Wi-Fi clients",
+      "wifi": "Wireless networks",
+      "radio": "Radio",
+      "ssid": "SSID",
+      "clients": "Clients",
+      "noWifi": "No wireless network reported.",
+      "latencyHistory": "WAN latency (ms)",
+      "lossHistory": "WAN packet loss",
+      "connectionsHistory": "Connections",
+      "wifiHistory": "Wi-Fi clients"
     }
   },
   "containerLogs": {

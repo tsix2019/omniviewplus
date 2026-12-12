@@ -6,6 +6,8 @@ import GpuTab from './GpuTab.vue'
 import SensorsTab from './SensorsTab.vue'
 import ServicesTab from './ServicesTab.vue'
 import TrafficTab from './TrafficTab.vue'
+import { hasRouterMetrics } from '@/models/router'
+import RouterTab from './RouterTab.vue'
 
 export interface DeepTabEntry {
   key: DeepTab
@@ -26,4 +28,6 @@ export const DEEP_TAB_COMPONENTS: DeepTabEntry[] = [
   { key: 'containers', component: ContainersTab },
   { key: 'services', component: ServicesTab },
   { key: 'traffic', component: TrafficTab },
+  // Phase 3 plan 1: listed only when the device reports router metrics.
+  { key: 'router', component: RouterTab, visible: hasRouterMetrics },
 ]

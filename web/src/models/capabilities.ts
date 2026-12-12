@@ -1,4 +1,5 @@
 import type { Schemas } from '@/api/types'
+import { hasRouterMetrics } from '@/models/router'
 
 export type Device = Schemas['Device']
 export type LatestValue = Schemas['LatestValue']
@@ -18,7 +19,7 @@ export const CAP = {
   logsContainer: 'logs.container',
 } as const
 
-export const DEEP_TABS = ['sensors', 'gpu', 'disks', 'containers', 'services', 'traffic'] as const
+export const DEEP_TABS = ['sensors', 'gpu', 'disks', 'containers', 'services', 'traffic', 'router'] as const
 export type DeepTab = (typeof DEEP_TABS)[number]
 export type TabState = 'ok' | 'needs_upgrade' | 'unsupported' | 'no_data'
 export type DeviceCaps = Pick<Device, 'capabilities' | 'unsupported' | 'agent_version'>
@@ -62,6 +63,9 @@ function snapshotState(device: DeviceCaps, latest: LatestValue[], caps: string[]
 
 export function deepTabState(tab: DeepTab, device: DeviceCaps, latest: LatestValue[]): TabState {
   switch (tab) {
+    case 'router':
+      // The tab is only listed when router metrics exist (see components/deep/tabs.ts).
+      return hasRouterMetrics(latest) ? 'ok' : 'no_data'
     case 'sensors':
       return metricState(device, latest, ['temp.', 'fan.'], ['temp.celsius', 'fan.rpm'])
     case 'gpu':
