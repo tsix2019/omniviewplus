@@ -285,18 +285,20 @@ For a mirror install on a host that cannot verify, the ways out are: run without
    ```
 
    `pkeyutl` must print "Signature Verified Successfully" and exit with status 0, and `sha256sum` must report the archive as `OK`. Stop if any of them fails.
-3. Copy the archive and `SHA256SUMS` to the hub machine. There, as root and in the directory that holds them, replace `<version>` and `<arch>` and run the block below as a whole: the parentheses run it in a subshell, so `set -e` stops the block at the first failing command without closing your shell. It checks the archive's SHA-256 again after the copy and unpacks it into a fresh temporary directory, which is removed at the end. On a first install:
+3. Copy the archive and `SHA256SUMS` to the hub machine. There, as root and in the directory that holds them, replace `<version>` and `<arch>` and run the block below as a whole: the parentheses run it in a subshell, so `set -e` stops the block at the first failing command without closing your shell. It copies the archive into a fresh temporary directory, checks the SHA-256 of that copy against `SHA256SUMS` and unpacks that same copy, so the file checked is the file installed; it stops if the archive lacks `ovp-hub` or `deploy/ovp-hub.service`, and the temporary directory is removed at the end. On a first install:
 
    ```sh
    (
    set -e
    f=ovp-hub_<version>_linux_<arch>.tar.gz
    [ ! -e /opt/ovp-hub ] || { echo "/opt/ovp-hub exists: use the upgrade steps" >&2; exit 1; }
-   line=$(grep " $f\$" SHA256SUMS)
-   printf '%s\n' "$line" | sha256sum -c -
    x=$(mktemp -d)
    trap 'rm -rf "$x"' EXIT
-   tar -xzf "$f" -C "$x"
+   cp "$f" "$x/$f"
+   line=$(grep " $f\$" SHA256SUMS)
+   printf '%s\n' "$line" | (cd "$x" && sha256sum -c -)
+   tar -xzf "$x/$f" -C "$x"
+   [ -f "$x/ovp-hub" ] && [ -f "$x/deploy/ovp-hub.service" ] || { echo "$f lacks ovp-hub or deploy/ovp-hub.service" >&2; exit 1; }
    id ovp-hub >/dev/null 2>&1 || useradd --system --user-group --home-dir /var/lib/ovp-hub --no-create-home --shell /usr/sbin/nologin ovp-hub
    mkdir -p /opt/ovp-hub /etc/ovp-hub /var/lib/ovp-hub
    chmod 0700 /var/lib/ovp-hub
@@ -319,12 +321,15 @@ For a mirror install on a host that cannot verify, the ways out are: run without
    (
    set -e
    f=ovp-hub_<version>_linux_<arch>.tar.gz
-   line=$(grep " $f\$" SHA256SUMS)
-   printf '%s\n' "$line" | sha256sum -c -
    x=$(mktemp -d)
+   trap 'rm -rf "$x"' EXIT
+   cp "$f" "$x/$f"
+   line=$(grep " $f\$" SHA256SUMS)
+   printf '%s\n' "$line" | (cd "$x" && sha256sum -c -)
+   tar -xzf "$x/$f" -C "$x"
+   [ -f "$x/ovp-hub" ] && [ -f "$x/deploy/ovp-hub.service" ] || { echo "$f lacks ovp-hub or deploy/ovp-hub.service" >&2; exit 1; }
    stage=$(mktemp -d /opt/.ovp-hub-stage.XXXXXX)
    trap 'rm -rf "$x" "$stage"' EXIT
-   tar -xzf "$f" -C "$x"
    install -m 0755 -o ovp-hub -g ovp-hub "$x/ovp-hub" "$stage/ovp-hub"
    mv -fT "$stage/ovp-hub" /opt/ovp-hub/ovp-hub
    if [ -d "$x/agents" ]; then

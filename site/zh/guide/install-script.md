@@ -285,18 +285,20 @@ Debian 12、Ubuntu 22.04 及更新版本、RHEL 9 默认装有 OpenSSL 3；Alpin
    ```
 
    `pkeyutl` 必须输出 "Signature Verified Successfully" 并以状态 0 退出，`sha256sum` 必须报告压缩包为 `OK`。任何一步失败都请停止。
-3. 把压缩包和 `SHA256SUMS` 复制到服务端所在的机器。在那台机器上以 root 身份进入存放它们的目录，替换 `<version>` 和 `<arch>`，然后把下面的代码块整体执行：括号让它在子 shell 中运行，所以 `set -e` 会在第一条失败的命令处停止这段代码，而不会关闭你的 shell。它在复制之后再次校验压缩包的 SHA-256，并解压到一个新建的临时目录，结束时删除。首次安装：
+3. 把压缩包和 `SHA256SUMS` 复制到服务端所在的机器。在那台机器上以 root 身份进入存放它们的目录，替换 `<version>` 和 `<arch>`，然后把下面的代码块整体执行：括号让它在子 shell 中运行，所以 `set -e` 会在第一条失败的命令处停止这段代码，而不会关闭你的 shell。它把压缩包复制进一个新建的临时目录，按 `SHA256SUMS` 校验这份副本的 SHA-256，再解压同一份副本，所以校验的文件就是安装的文件；压缩包里缺少 `ovp-hub` 或 `deploy/ovp-hub.service` 时它会停止；临时目录在结束时删除。首次安装：
 
    ```sh
    (
    set -e
    f=ovp-hub_<version>_linux_<arch>.tar.gz
    [ ! -e /opt/ovp-hub ] || { echo "/opt/ovp-hub exists: use the upgrade steps" >&2; exit 1; }
-   line=$(grep " $f\$" SHA256SUMS)
-   printf '%s\n' "$line" | sha256sum -c -
    x=$(mktemp -d)
    trap 'rm -rf "$x"' EXIT
-   tar -xzf "$f" -C "$x"
+   cp "$f" "$x/$f"
+   line=$(grep " $f\$" SHA256SUMS)
+   printf '%s\n' "$line" | (cd "$x" && sha256sum -c -)
+   tar -xzf "$x/$f" -C "$x"
+   [ -f "$x/ovp-hub" ] && [ -f "$x/deploy/ovp-hub.service" ] || { echo "$f lacks ovp-hub or deploy/ovp-hub.service" >&2; exit 1; }
    id ovp-hub >/dev/null 2>&1 || useradd --system --user-group --home-dir /var/lib/ovp-hub --no-create-home --shell /usr/sbin/nologin ovp-hub
    mkdir -p /opt/ovp-hub /etc/ovp-hub /var/lib/ovp-hub
    chmod 0700 /var/lib/ovp-hub
@@ -319,12 +321,15 @@ Debian 12、Ubuntu 22.04 及更新版本、RHEL 9 默认装有 OpenSSL 3；Alpin
    (
    set -e
    f=ovp-hub_<version>_linux_<arch>.tar.gz
-   line=$(grep " $f\$" SHA256SUMS)
-   printf '%s\n' "$line" | sha256sum -c -
    x=$(mktemp -d)
+   trap 'rm -rf "$x"' EXIT
+   cp "$f" "$x/$f"
+   line=$(grep " $f\$" SHA256SUMS)
+   printf '%s\n' "$line" | (cd "$x" && sha256sum -c -)
+   tar -xzf "$x/$f" -C "$x"
+   [ -f "$x/ovp-hub" ] && [ -f "$x/deploy/ovp-hub.service" ] || { echo "$f lacks ovp-hub or deploy/ovp-hub.service" >&2; exit 1; }
    stage=$(mktemp -d /opt/.ovp-hub-stage.XXXXXX)
    trap 'rm -rf "$x" "$stage"' EXIT
-   tar -xzf "$f" -C "$x"
    install -m 0755 -o ovp-hub -g ovp-hub "$x/ovp-hub" "$stage/ovp-hub"
    mv -fT "$stage/ovp-hub" /opt/ovp-hub/ovp-hub
    if [ -d "$x/agents" ]; then
