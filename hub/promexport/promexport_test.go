@@ -654,3 +654,70 @@ func TestExport_BuildIsBounded(t *testing.T) {
 		t.Fatal("the build was not bounded")
 	}
 }
+
+// If the build panics, the panic reaches the scrape that started it, a
+// scrape that joined it gets errBuildPanicked instead of hanging, and the
+// next scrape builds again.
+func TestExport_BuildPanic(t *testing.T) {
+	s := seed(t)
+	var reads atomic.Int32
+	started, release := make(chan struct{}), make(chan struct{})
+	load := s.exp.load
+	s.exp.load = func(ctx context.Context, sinceMS int64) (*store.PromData, error) {
+		if reads.Add(1) == 1 {
+			close(started)
+			<-release
+			panic("boom")
+		}
+		return load(ctx, sinceMS)
+	}
+	joined := make(chan struct{}, 1)
+	s.exp.onJoin = func() { joined <- struct{}{} }
+	wait := func(ch <-chan struct{}, what string) {
+		t.Helper()
+		select {
+		case <-ch:
+		case <-time.After(10 * time.Second):
+			t.Fatalf("timed out waiting for %s", what)
+		}
+	}
+
+	recovered := make(chan any, 1)
+	go func() {
+		defer func() { recovered <- recover() }()
+		_ = s.exp.Export(context.Background(), io.Discard)
+	}()
+	wait(started, "the build")
+	waiterErr := make(chan error, 1)
+	go func() { waiterErr <- s.exp.Export(context.Background(), io.Discard) }()
+	wait(joined, "the second scrape to join")
+	close(release)
+
+	select {
+	case v := <-recovered:
+		if v != "boom" {
+			t.Fatalf("leader recovered %v, want the panic", v)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for the leader")
+	}
+	select {
+	case err := <-waiterErr:
+		if !errors.Is(err, errBuildPanicked) {
+			t.Fatalf("waiter = %v, want errBuildPanicked", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the waiter hangs after the build panicked")
+	}
+
+	var buf bytes.Buffer
+	if err := s.exp.Export(context.Background(), &buf); err != nil {
+		t.Fatalf("next scrape = %v", err)
+	}
+	if reads.Load() != 2 {
+		t.Fatalf("reads = %d, want 2: the next scrape must build again", reads.Load())
+	}
+	if fams, err := promtext.Parse(&buf); err != nil || !hasFamily(fams, "ovp_cpu_usage") {
+		t.Fatalf("next scrape body: %v", err)
+	}
+}
