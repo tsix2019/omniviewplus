@@ -119,14 +119,14 @@ for tag in $tags; do
 			./scripts/feeds install ca-bundle
 			make defconfig
 			make package/omniviewplus-agent/compile V=s' \
-		>"$work/build-$tag.log" 2>&1; then
-		tail -n 40 "$work/build-$tag.log"
-		echo "FAIL: SDK build $tag (log: $work/build-$tag.log)"
+		>"$work/build-$sdk_arch-$tag.log" 2>&1; then
+		tail -n 40 "$work/build-$sdk_arch-$tag.log"
+		echo "FAIL: SDK build $tag (log: $work/build-$sdk_arch-$tag.log)"
 		fails=$((fails + 1))
 		continue
 	fi
-	if grep -q 'Hash mismatch' "$work/build-$tag.log"; then
-		echo "FAIL: Hash mismatch in $work/build-$tag.log"
+	if grep -q 'Hash mismatch' "$work/build-$sdk_arch-$tag.log"; then
+		echo "FAIL: Hash mismatch in $work/build-$sdk_arch-$tag.log"
 		fails=$((fails + 1))
 	fi
 	pkgfile=$(find "$out" -type f \( -name 'omniviewplus-agent_*.ipk' -o -name 'omniviewplus-agent-*.apk' \) | head -n 1)
@@ -151,9 +151,9 @@ for tag in $tags; do
 		"$(rootfs_image "$tag")" /sbin/init >/dev/null
 	log "$(rootfs_image "$tag"): install and check"
 	MSYS_NO_PATHCONV=1 docker exec "$name" sh /t/rootfs_check.sh "/pkgs/$(basename "$pkgfile")" "$version" "$bin_sha" \
-		>"$work/rootfs-$tag.log" 2>&1 || true
-	cat "$work/rootfs-$tag.log"
-	grep -q "^PASS: rootfs_check" "$work/rootfs-$tag.log" || fails=$((fails + 1))
+		>"$work/rootfs-$sdk_arch-$tag.log" 2>&1 || true
+	cat "$work/rootfs-$sdk_arch-$tag.log"
+	grep -q "^PASS: rootfs_check" "$work/rootfs-$sdk_arch-$tag.log" || fails=$((fails + 1))
 	MSYS_NO_PATHCONV=1 docker rm -f "$name" >/dev/null 2>&1 || true
 done
 
