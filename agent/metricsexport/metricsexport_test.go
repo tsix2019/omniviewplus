@@ -5,10 +5,12 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -545,5 +547,60 @@ func TestExporter_HeaderLineCap(t *testing.T) {
 	}
 	if rec := parseResponse(t, raw(t, addr, req(maxHeaders+1))); rec.status != 431 {
 		t.Errorf("%d header lines: %d, want 431", maxHeaders+1, rec.status)
+	}
+}
+
+// syncBuffer is a bytes.Buffer safe for a logger and a test to share.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.b.Write(p)
+}
+func (b *syncBuffer) String() string { b.mu.Lock(); defer b.mu.Unlock(); return b.b.String() }
+
+// A panic while serving one connection is logged at error level, and the
+// endpoint keeps serving.
+func TestServe_LogsAPanic(t *testing.T) {
+	old := serveConn
+	t.Cleanup(func() { serveConn = old })
+	var calls sync.Mutex
+	first := true
+	serveConn = func(e *Exporter, c net.Conn) {
+		calls.Lock()
+		boom := first
+		first = false
+		calls.Unlock()
+		if boom {
+			panic("boom in handler")
+		}
+		old(e, c)
+	}
+	var logs syncBuffer
+	e := New()
+	e.Log = slog.New(slog.NewTextHandler(&logs, nil))
+	addr := start(t, e)
+
+	c, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.SetDeadline(time.Now().Add(10 * time.Second))
+	io.WriteString(c, "GET /metrics HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+	// The handler never read the request, so the close may arrive as a reset.
+	if data, _ := io.ReadAll(c); len(data) != 0 {
+		t.Fatalf("panicking handler answered: %q", data)
+	}
+	c.Close()
+	// The connection was closed after the deferred log call ran.
+	if out := logs.String(); !strings.Contains(out, "level=ERROR") || !strings.Contains(out, "boom in handler") {
+		t.Fatalf("panic not logged at error level: %q", out)
+	}
+	if rec := do(t, addr, "GET", "/metrics", "127.0.0.1"); rec.status != 200 {
+		t.Fatalf("after a panic: %d, want 200", rec.status)
 	}
 }

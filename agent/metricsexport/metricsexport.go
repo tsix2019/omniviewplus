@@ -13,7 +13,9 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
+	"runtime/debug"
 	"sort"
 	"strconv"
 	"strings"
@@ -47,6 +49,10 @@ type Exporter struct {
 	samples []collector.Sample
 	atMS    int64
 	hosts   []string // host names accepted in the Host header besides localhost
+
+	// Log receives errors of the endpoint; nil means slog.Default(). Set it
+	// before Serve.
+	Log *slog.Logger
 }
 
 // New returns an empty Exporter.
@@ -165,12 +171,25 @@ func Serve(ctx context.Context, ln net.Listener, e *Exporter) error {
 				mu.Unlock()
 				c.Close()
 			}()
-			// A bad request must never take the agent down.
-			defer func() { _ = recover() }()
-			e.serveConn(c)
+			// A bad request must never take the agent down, but a panic
+			// is a bug and is reported.
+			defer func() {
+				if v := recover(); v != nil {
+					log := e.Log
+					if log == nil {
+						log = slog.Default()
+					}
+					log.Error("local /metrics endpoint: panic while serving a request",
+						"panic", v, "remote", c.RemoteAddr().String(), "stack", string(debug.Stack()))
+				}
+			}()
+			serveConn(e, c)
 		}()
 	}
 }
+
+// serveConn serves one connection; a variable so that tests can make it panic.
+var serveConn = (*Exporter).serveConn
 
 // request is what the responder needs from a request header.
 type request struct {

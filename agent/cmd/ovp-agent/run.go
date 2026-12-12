@@ -183,6 +183,7 @@ func serve(ctx context.Context, cfg *config.Config, clk clock.Clock, exit func(i
 				"addr", cfg.MetricsListen)
 		}
 		metricsExp = metricsexport.New()
+		metricsExp.Log = log
 		// Requests must name this endpoint in Host (an IP, localhost or the
 		// configured name), so that web pages cannot read it through DNS rebinding.
 		if host, _, err := net.SplitHostPort(cfg.MetricsListen); err == nil {
