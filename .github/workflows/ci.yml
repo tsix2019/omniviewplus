@@ -170,7 +170,7 @@ jobs:
         run: |
           shellcheck -s sh hub/installer/install.sh deploy/install-hub.sh scripts/embed-web.sh packaging/openwrt/update-hashes.sh
           # The OpenWrt init script and its test declare shell=dash: BusyBox ash has local.
-          shellcheck -x packaging/openwrt/omniviewplus-agent/files/omniviewplus.init packaging/openwrt/omniviewplus-agent/test/init_test.sh
+          shellcheck -x packaging/openwrt/omniviewplus-agent/files/omniviewplus.init packaging/openwrt/omniviewplus-agent/test/init_test.sh packaging/openwrt/omniviewplus-agent/test/sdk_test.sh packaging/openwrt/omniviewplus-agent/test/rootfs_check.sh
       - name: Syntax check with dash and busybox ash
         run: |
           set -eu
