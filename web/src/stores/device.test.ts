@@ -19,7 +19,7 @@ const detail: DeviceDetail = {
   },
   latest: [{ metric: 'cpu.usage', label: '', ts: NOW - 1000, value: 3 }],
 }
-const history: MetricsResponse = { from: NOW - 3_600_000, to: NOW, series: [{ device_id: 4, metric: 'cpu.usage', label: '', points: [] }] }
+const history: MetricsResponse = { from: NOW - 3_600_000, to: NOW, series: [{ device_id: 4, metric: 'cpu.usage', label: '', points: [] }], next_cursor: null }
 // metricsReply answers one group request with the history series it asked for.
 function metricsReply(path: string): MetricsResponse {
   const asked = new URL(path, 'http://x').searchParams.getAll('metric')
@@ -151,7 +151,7 @@ describe('device store', () => {
       return (await answers[key]!) as never
     })
   }
-  const marker = (n: number): MetricsResponse => ({ from: n, to: n, series: [{ device_id: 4, metric: 'cpu.usage', label: String(n), points: [] }] })
+  const marker = (n: number): MetricsResponse => ({ from: n, to: n, series: [{ device_id: 4, metric: 'cpu.usage', label: String(n), points: [] }], next_cursor: null })
 
   it('lets only the latest range request write history and clear the loading flag', async () => {
     const store = useDeviceStore()

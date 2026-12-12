@@ -77,32 +77,48 @@ func (s *Store) QueryRange(ctx context.Context, deviceIDs []int64, metrics []str
 	where, args := seriesWhere(deviceIDs, metrics, label)
 	q := `SELECT id, device_id, metric, label FROM series` + where + ` ORDER BY device_id, metric, label`
 
-	rows, err := s.r.QueryContext(ctx, q, args...)
+	ids, out, err := s.readSeries(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}
+	if err := s.fillPoints(ctx, out, ids, fromMS, toMS); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// readSeries runs a query selecting id, device_id, metric, label from series
+// and returns the ids alongside the series they belong to.
+func (s *Store) readSeries(ctx context.Context, q string, args ...any) ([]int64, []SeriesData, error) {
+	rows, err := s.r.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
 	var ids []int64
 	var out []SeriesData
 	for rows.Next() {
 		var id int64
 		var sd SeriesData
 		if err := rows.Scan(&id, &sd.DeviceID, &sd.Metric, &sd.Label); err != nil {
-			rows.Close()
-			return nil, err
+			return nil, nil, err
 		}
 		ids = append(ids, id)
 		out = append(out, sd)
 	}
 	if err := rows.Close(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
+	return ids, out, rows.Err()
+}
 
+// fillPoints reads the points of each series (out[i] has the id ids[i]) from
+// the table that fits the range. fromMS is already clamped to zero.
+func (s *Store) fillPoints(ctx context.Context, out []SeriesData, ids []int64, fromMS, toMS int64) error {
 	span := toMS - fromMS
 	for i, id := range ids {
 		var pts []Point
+		var err error
 		switch {
 		case span <= rawRangeMS:
 			pts, err = s.rawPoints(ctx, id, fromMS, toMS)
@@ -112,11 +128,11 @@ func (s *Store) QueryRange(ctx context.Context, deviceIDs []int64, metrics []str
 			pts, err = s.aggPoints(ctx, "samples_1h", id, fromMS, toMS, hourMS, h1MaxPoints)
 		}
 		if err != nil {
-			return nil, err
+			return err
 		}
 		out[i].Points = pts
 	}
-	return out, nil
+	return nil
 }
 
 func (s *Store) rawPoints(ctx context.Context, seriesID, fromMS, toMS int64) ([]Point, error) {

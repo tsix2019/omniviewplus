@@ -1,10 +1,13 @@
 package api
 
 import (
+	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"sort"
 	"strconv"
+	"unicode/utf8"
 
 	"github.com/tsix2019/omniviewplus/hub/auth"
 	"github.com/tsix2019/omniviewplus/hub/store"
@@ -33,7 +36,7 @@ const (
 // variables only so that tests can lower them; production values are fixed.
 var (
 	maxQueryDevices = 500 // most `device` values one request may name
-	maxQuerySeries  = 300 // most series one request may match
+	maxQuerySeries  = 300 // most series one request may match; one page of /api/v1/metrics
 )
 
 // deviceJSON is the Device schema.
@@ -284,9 +287,10 @@ type metricSeriesJSON struct {
 }
 
 type metricsJSON struct {
-	From   int64              `json:"from"`
-	To     int64              `json:"to"`
-	Series []metricSeriesJSON `json:"series"`
+	From       int64              `json:"from"`
+	To         int64              `json:"to"`
+	Series     []metricSeriesJSON `json:"series"`
+	NextCursor *string            `json:"next_cursor"`
 }
 
 // labelParam distinguishes "no label parameter" (nil: every label) from
@@ -312,7 +316,69 @@ func metricNames(r *http.Request, max int) ([]string, error) {
 	return names, nil
 }
 
-func (s *Server) writeMetrics(w http.ResponseWriter, r *http.Request, deviceIDs []int64, metrics []string) error {
+// maxCursorLen bounds the encoded cursor of /api/v1/metrics. It must admit
+// every cursor encodeSeriesCursor can produce for a real series. The longest
+// is 1146 bytes: a 19-digit id, a 64-character metric name and 128 label
+// characters that JSON writes as six bytes each (U+2028 and U+2029 become
+// \u2028 and \u2029; labels hold no control characters). 512 bytes, as first
+// planned, would refuse the cursor after a label of 128 CJK characters.
+const maxCursorLen = 1200
+
+// encodeSeriesCursor turns the key of the last series of a page into the
+// opaque next_cursor: base64url (no padding) of the JSON [device_id, metric, label].
+func encodeSeriesCursor(k store.SeriesKey) string {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)                             // keep <, > and & at one byte
+	_ = enc.Encode([]any{k.DeviceID, k.Metric, k.Label}) // cannot fail for these types
+	return base64.RawURLEncoding.EncodeToString(bytes.TrimSuffix(b.Bytes(), []byte("\n")))
+}
+
+// seriesCursor reads the optional ?cursor= of /api/v1/metrics; nil means
+// "from the start". Anything that encodeSeriesCursor could not have produced
+// for a real series is refused, so a crafted cursor can only move the start
+// of the page, never widen the query.
+func seriesCursor(r *http.Request) (*store.SeriesKey, error) {
+	vs := r.URL.Query()["cursor"]
+	if len(vs) == 0 || (len(vs) == 1 && vs[0] == "") {
+		return nil, nil
+	}
+	bad := badRequest("invalid cursor")
+	if len(vs) > 1 || len(vs[0]) > maxCursorLen {
+		return nil, bad
+	}
+	raw, err := base64.RawURLEncoding.Strict().DecodeString(vs[0])
+	if err != nil {
+		return nil, bad
+	}
+	var parts []json.RawMessage
+	if err := json.Unmarshal(raw, &parts); err != nil || len(parts) != 3 {
+		return nil, bad
+	}
+	var k store.SeriesKey
+	if json.Unmarshal(parts[0], &k.DeviceID) != nil || k.DeviceID <= 0 {
+		return nil, bad
+	}
+	// A JSON null would decode into "" without an error; require strings.
+	if !isJSONString(parts[1]) || !isJSONString(parts[2]) ||
+		json.Unmarshal(parts[1], &k.Metric) != nil || json.Unmarshal(parts[2], &k.Label) != nil {
+		return nil, bad
+	}
+	if !validate.MetricName(k.Metric) || utf8.RuneCountInString(k.Label) > metrics.MaxLabelLen {
+		return nil, bad
+	}
+	return &k, nil
+}
+
+func isJSONString(raw json.RawMessage) bool {
+	return len(raw) > 0 && raw[0] == '"'
+}
+
+// writeMetrics answers a metrics query. paged selects the cross-device
+// behaviour: at most maxQuerySeries series after the cursor, with a
+// next_cursor when more follow. Otherwise (the per-device route) a query
+// matching more than maxQuerySeries series is refused and next_cursor is null.
+func (s *Server) writeMetrics(w http.ResponseWriter, r *http.Request, deviceIDs []int64, metricList []string, paged bool, after *store.SeriesKey) error {
 	from, to, err := rangeParams(r, s.d.Clock.Now().UnixMilli())
 	if err != nil {
 		return err
@@ -320,18 +386,32 @@ func (s *Server) writeMetrics(w http.ResponseWriter, r *http.Request, deviceIDs 
 	if to-from > maxQuerySpanMS {
 		return badRequest("time range too long; at most 400 days")
 	}
-	n, err := s.d.Store.CountSeries(r.Context(), deviceIDs, metrics, labelParam(r))
-	if err != nil {
-		return err
+	label := labelParam(r)
+	out := metricsJSON{From: from, To: to}
+	var data []store.SeriesData
+	if paged {
+		var next *store.SeriesKey
+		data, next, err = s.d.Store.QueryRangePage(r.Context(), deviceIDs, metricList, label, from, to, after, maxQuerySeries)
+		if err != nil {
+			return err
+		}
+		if next != nil {
+			c := encodeSeriesCursor(*next)
+			out.NextCursor = &c
+		}
+	} else {
+		n, err := s.d.Store.CountSeries(r.Context(), deviceIDs, metricList, label)
+		if err != nil {
+			return err
+		}
+		if n > maxQuerySeries {
+			return badRequest("too many series; narrow the devices, metrics or label")
+		}
+		if data, err = s.d.Store.QueryRange(r.Context(), deviceIDs, metricList, label, from, to); err != nil {
+			return err
+		}
 	}
-	if n > maxQuerySeries {
-		return badRequest("too many series; narrow the devices, metrics or label")
-	}
-	data, err := s.d.Store.QueryRange(r.Context(), deviceIDs, metrics, labelParam(r), from, to)
-	if err != nil {
-		return err
-	}
-	out := metricsJSON{From: from, To: to, Series: make([]metricSeriesJSON, 0, len(data))}
+	out.Series = make([]metricSeriesJSON, 0, len(data))
 	for _, sd := range data {
 		pts := make([]metricPointJSON, 0, len(sd.Points))
 		for _, p := range sd.Points {
@@ -352,9 +432,11 @@ func (s *Server) handleDeviceMetrics(w http.ResponseWriter, r *http.Request) err
 	if err != nil {
 		return err
 	}
-	return s.writeMetrics(w, r, []int64{d.ID}, metrics)
+	return s.writeMetrics(w, r, []int64{d.ID}, metrics, false, nil)
 }
 
+// handleMetrics is the cross-device history (the board, dashboard charts).
+// It pages by series; every page passes the same RoleViewer check.
 func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) error {
 	metrics, err := metricNames(r, 1)
 	if err != nil {
@@ -371,6 +453,10 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) error {
 		}
 		ids = append(ids, id)
 	}
+	after, err := seriesCursor(r)
+	if err != nil {
+		return err
+	}
 	if len(ids) == 0 {
 		devices, err := s.d.Store.ListDevices(r.Context())
 		if err != nil {
@@ -380,7 +466,7 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) error {
 			ids = append(ids, d.ID)
 		}
 	}
-	return s.writeMetrics(w, r, ids, metrics)
+	return s.writeMetrics(w, r, ids, metrics, true, after)
 }
 
 type inventoryJSON struct {

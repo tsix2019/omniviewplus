@@ -108,6 +108,7 @@ export const useDeviceStore = defineStore('device', () => {
           from: got.length > 0 ? Math.min(...got.map((v) => v.from)) : from,
           to: got.length > 0 ? Math.max(...got.map((v) => v.to)) : to,
           series: got.flatMap((v) => v.series),
+          next_cursor: null, // the per-device route never pages
         }
         historyTooMany.value = tooMany
       }

@@ -5,6 +5,7 @@ import { boardMetric, boardPath, boardQueryToRoute, boardSeries, parseBoardQuery
 const resp: MetricsResponse = {
   from: 0,
   to: 10,
+  next_cursor: null,
   series: [
     { device_id: 1, metric: 'disk.usage', label: '/', points: [{ ts: 1, avg: 10, max: 12 }, { ts: 2, avg: 30, max: 31 }] },
     { device_id: 2, metric: 'disk.usage', label: '/', points: [{ ts: 1, avg: 50, max: 60 }] },

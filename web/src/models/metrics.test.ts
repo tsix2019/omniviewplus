@@ -5,6 +5,7 @@ import { appendLive, applySamples, buildHistoryCharts, HISTORY_GROUPS, HISTORY_M
 const resp: MetricsResponse = {
   from: 0,
   to: 3000,
+  next_cursor: null,
   series: [
     { device_id: 1, metric: 'cpu.usage', label: '', points: [{ ts: 1000, avg: 10, max: 12 }] },
     { device_id: 1, metric: 'cpu.core.usage', label: '10', points: [{ ts: 1000, avg: 1, max: 1 }] },
@@ -61,7 +62,7 @@ describe('appendLive', () => {
 
 describe('appendLive with refused groups', () => {
   it('leaves out metrics whose history the hub refused as too many series', () => {
-    const base = { from: 0, to: 0, series: [] }
+    const base = { from: 0, to: 0, series: [], next_cursor: null }
     const ev = { ts: 10, samples: [{ metric: 'cpu.core.usage', label: '0', value: 5 }, { metric: 'cpu.usage', label: '', value: 7 }] }
     const next = appendLive(base, ev, 1, 1_000_000, ['cpu.core.usage'])
     expect(next.series.map((s) => s.metric)).toEqual(['cpu.usage'])

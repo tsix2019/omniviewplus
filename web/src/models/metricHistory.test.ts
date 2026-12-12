@@ -25,7 +25,7 @@ describe('metricHistory', () => {
   })
 
   it('turns the response into line series', () => {
-    const res = { from: 0, to: 1, series: [{ device_id: 7, metric: 'm', label: 'a', points: [{ ts: 5, avg: 1, max: 3 }] }] }
+    const res = { from: 0, to: 1, series: [{ device_id: 7, metric: 'm', label: 'a', points: [{ ts: 5, avg: 1, max: 3 }] }], next_cursor: null }
     expect(toLineSeries(res, 'avg', (s) => s.label)).toEqual([{ name: 'a', points: [[5, 1]] }])
     expect(toLineSeries(res, 'max', (s) => `x-${s.label}`)).toEqual([{ name: 'x-a', points: [[5, 3]] }])
   })

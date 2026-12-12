@@ -76,7 +76,7 @@ export function appendLive(
     s.points.push({ ts: ev.ts, avg: sample.value, max: sample.value })
   }
   for (const s of series) s.points = s.points.filter((p) => p.ts >= cutoff)
-  return { from: Math.max(resp.from, cutoff), to: ev.ts, series }
+  return { from: Math.max(resp.from, cutoff), to: ev.ts, series, next_cursor: null }
 }
 
 export interface HistoryChart {

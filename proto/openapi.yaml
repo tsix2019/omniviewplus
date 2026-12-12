@@ -435,9 +435,18 @@ paths:
             items: { type: integer, format: int64 }
           style: form
           explode: true
+        - name: cursor
+          in: query
+          required: false
+          description: >-
+            next_cursor of the previous page. Send the other parameters unchanged;
+            the cursor only says where the previous page stopped.
+          schema: { type: string, maxLength: 1200 }
       responses:
         "200":
-          description: One entry per device and label.
+          description: >-
+            One entry per device and label, at most 300 series per page in the order
+            device_id, metric, label. Follow next_cursor until it is null.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/MetricsResponse" }
@@ -2458,13 +2467,17 @@ components:
 
     MetricsResponse:
       type: object
-      required: [from, to, series]
+      required: [from, to, series, next_cursor]
       properties:
         from: { type: integer, format: int64 }
         to: { type: integer, format: int64 }
         series:
           type: array
           items: { $ref: "#/components/schemas/MetricSeries" }
+        next_cursor:
+          type: string
+          nullable: true
+          description: only /api/v1/metrics pages; pass it back as cursor with the same other parameters
 
     Inventory:
       type: object

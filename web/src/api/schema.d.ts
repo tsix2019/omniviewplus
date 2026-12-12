@@ -1636,6 +1636,8 @@ export interface components {
             /** Format: int64 */
             to: number;
             series: components["schemas"]["MetricSeries"][];
+            /** @description only /api/v1/metrics pages; pass it back as cursor with the same other parameters */
+            next_cursor: string | null;
         };
         Inventory: {
             /** @description Hardware JSON as sent by the agent: {host, cpu, memory, disks, nics, board}. */
@@ -3569,6 +3571,8 @@ export interface operations {
                 to?: components["parameters"]["To"];
                 /** @description Device id; repeat for several devices. Omitted means every device. */
                 device?: number[];
+                /** @description next_cursor of the previous page. Send the other parameters unchanged; the cursor only says where the previous page stopped. */
+                cursor?: string;
             };
             header?: never;
             path?: never;
@@ -3576,7 +3580,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description One entry per device and label. */
+            /** @description One entry per device and label, at most 300 series per page in the order device_id, metric, label. Follow next_cursor until it is null. */
             200: {
                 headers: {
                     [name: string]: unknown;

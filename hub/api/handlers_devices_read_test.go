@@ -3,8 +3,14 @@ package api
 import (
 	"context"
 	"database/sql"
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
+	"math"
+	"net/http/httptest"
+	"net/url"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/tsix2019/omniviewplus/hub/auth"
@@ -346,25 +352,223 @@ func TestMetricsFanOutCaps(t *testing.T) {
 	single := fmt.Sprintf("/api/v1/devices/%d/metrics?metric=net.rx_bps", a)
 	cross := "/api/v1/metrics?metric=net.rx_bps"
 
-	// 2 series on one device and 4 across both: within and over the cap of 3.
+	// 2 series on one device: within the cap of 3.
 	wantStatus(t, e.do(t, viewer, "GET", single, nil), 200)
-	rec := e.do(t, viewer, "GET", cross, nil) // all devices: 4 series
-	wantError(t, rec, 400, "bad_request")
-	if got := decode[errorBody](t, rec).Error.Message; got != "too many series; narrow the devices, metrics or label" {
-		t.Fatalf("message = %q", got)
+	// 4 series across both devices: the cross-device route pages instead of refusing.
+	rec := e.do(t, viewer, "GET", cross, nil)
+	wantStatus(t, rec, 200)
+	if got := decode[metricsJSON](t, rec); len(got.Series) != 3 || got.NextCursor == nil {
+		t.Fatalf("first page = %d series, next %v; want 3 and a cursor", len(got.Series), got.NextCursor)
 	}
-	wantError(t, e.do(t, viewer, "GET", fmt.Sprintf("%s&device=%d&device=%d", cross, a, b), nil), 400, "bad_request")
-	// Narrowing by label or device brings it under the cap.
-	wantStatus(t, e.do(t, viewer, "GET", cross+"&label=eth0", nil), 200)
-	wantStatus(t, e.do(t, viewer, "GET", fmt.Sprintf("%s&device=%d", cross, b), nil), 200)
 
 	// More than maxQueryDevices device values is rejected before any lookup.
 	wantError(t, e.do(t, viewer, "GET", fmt.Sprintf("%s&device=%d&device=%d&device=%d&label=eth0", cross, a, b, a), nil), 400, "bad_request")
 
-	// The per-device route is capped too.
+	// The per-device route keeps its cap and its refusal.
 	maxQuerySeries = 1
-	wantError(t, e.do(t, viewer, "GET", single, nil), 400, "bad_request")
+	rec = e.do(t, viewer, "GET", single, nil)
+	wantError(t, rec, 400, "bad_request")
+	if got := decode[errorBody](t, rec).Error.Message; got != "too many series; narrow the devices, metrics or label" {
+		t.Fatalf("message = %q", got)
+	}
 	wantStatus(t, e.do(t, viewer, "GET", single+"&label=eth0", nil), 200)
+}
+
+// metricsPage reads one page and returns it with its raw next_cursor.
+func metricsPage(t *testing.T, e *env, a *actor, path string) metricsJSON {
+	t.Helper()
+	rec := e.do(t, a, "GET", path, nil)
+	wantStatus(t, rec, 200)
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := raw["next_cursor"]; !ok {
+		t.Fatalf("%s: no next_cursor in %s", path, rec.Body.String())
+	}
+	return decode[metricsJSON](t, rec)
+}
+
+func TestMetricsPagesInsteadOfRefusing(t *testing.T) {
+	e := newEnv(t)
+	viewer := e.actor(t, auth.RoleViewer)
+	now := e.clk.Now().UnixMilli()
+	a, b, c := e.addDevice(t, "a", ""), e.addDevice(t, "b", ""), e.addDevice(t, "c", "")
+	e.addSamples(t,
+		store.SamplePoint{DeviceID: c, Metric: "net.rx_bps", TS: now - 1000, Value: 5},
+		store.SamplePoint{DeviceID: a, Metric: "net.rx_bps", Label: "eth0", TS: now - 1000, Value: 2},
+		store.SamplePoint{DeviceID: a, Metric: "net.rx_bps", TS: now - 1000, Value: 1},
+		store.SamplePoint{DeviceID: b, Metric: "net.rx_bps", Label: "eth0", TS: now - 1000, Value: 4},
+		store.SamplePoint{DeviceID: b, Metric: "net.rx_bps", TS: now - 1000, Value: 3},
+		store.SamplePoint{DeviceID: b, Metric: "cpu.usage", TS: now - 1000, Value: 9},
+	)
+	old := maxQuerySeries
+	t.Cleanup(func() { maxQuerySeries = old })
+	maxQuerySeries = 2
+
+	base := fmt.Sprintf("/api/v1/metrics?metric=net.rx_bps&from=%d&to=%d", now-3600_000, now)
+	type key struct {
+		dev   int64
+		label string
+	}
+	var got []key
+	var sizes []int
+	var from, to []int64
+	path := base
+	for range 10 {
+		page := metricsPage(t, e, viewer, path)
+		sizes = append(sizes, len(page.Series))
+		from, to = append(from, page.From), append(to, page.To)
+		for _, s := range page.Series {
+			got = append(got, key{s.DeviceID, s.Label})
+			if s.Metric != "net.rx_bps" || len(s.Points) != 1 {
+				t.Fatalf("series = %+v", s)
+			}
+		}
+		if page.NextCursor == nil {
+			break
+		}
+		path = base + "&cursor=" + url.QueryEscape(*page.NextCursor)
+	}
+	if !reflect.DeepEqual(sizes, []int{2, 2, 1}) {
+		t.Fatalf("page sizes = %v; want [2 2 1]", sizes)
+	}
+	if want := []key{{a, ""}, {a, "eth0"}, {b, ""}, {b, "eth0"}, {c, ""}}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("series = %v; want %v", got, want)
+	}
+	for i := range from {
+		if from[i] != now-3600_000 || to[i] != now {
+			t.Fatalf("page %d window = %d..%d", i, from[i], to[i])
+		}
+	}
+
+	// The cursor carries only the position: the device and label filters of
+	// the request still apply to every page.
+	first := metricsPage(t, e, viewer, fmt.Sprintf("%s&device=%d&device=%d", base, c, b))
+	if len(first.Series) != 2 || first.Series[0].DeviceID != b || first.Series[1].Label != "eth0" || first.NextCursor == nil {
+		t.Fatalf("filtered first page = %+v", first)
+	}
+	cur := url.QueryEscape(*first.NextCursor)
+	rest := metricsPage(t, e, viewer, fmt.Sprintf("%s&device=%d&cursor=%s", base, b, cur))
+	if len(rest.Series) != 0 || rest.NextCursor != nil {
+		t.Fatalf("device b after its last series = %+v", rest)
+	}
+	rest = metricsPage(t, e, viewer, fmt.Sprintf("%s&device=%d&device=%d&label=&cursor=%s", base, b, c, cur))
+	if len(rest.Series) != 1 || rest.Series[0].DeviceID != c || rest.Series[0].Label != "" || rest.NextCursor != nil {
+		t.Fatalf("unlabelled series after the cursor = %+v", rest)
+	}
+
+	// Every page needs the same sign-in as the first.
+	wantError(t, e.do(t, nil, "GET", base+"&cursor="+url.QueryEscape(*first.NextCursor), nil), 401, "unauthorized")
+}
+
+func TestMetricsBadCursor(t *testing.T) {
+	e := newEnv(t)
+	viewer := e.actor(t, auth.RoleViewer)
+	enc := func(s string) string { return base64.RawURLEncoding.EncodeToString([]byte(s)) }
+	long := `[1,"cpu.usage","` + strings.Repeat("a", 900) + `"]`
+	if len(enc(long)) <= maxCursorLen {
+		t.Fatalf("test cursor is only %d bytes", len(enc(long)))
+	}
+	valid := enc(`[1,"cpu.usage",""]`)
+	wantStatus(t, e.do(t, viewer, "GET", "/api/v1/metrics?metric=cpu.usage&cursor="+valid, nil), 200)
+
+	// Every cursor the hub itself can hand out is accepted again, the
+	// longest included.
+	for _, k := range []store.SeriesKey{
+		{DeviceID: 1, Metric: "cpu.usage", Label: strings.Repeat("磁", 128)},
+		{DeviceID: 1, Metric: "cpu.usage", Label: strings.Repeat("😀", 128)},
+		{DeviceID: 1, Metric: "cpu.usage", Label: strings.Repeat(`<"\&`, 32)},
+		{DeviceID: math.MaxInt64, Metric: "m" + strings.Repeat(".", 63), Label: strings.Repeat("\u2028", 128)},
+	} {
+		c := encodeSeriesCursor(k)
+		if len(c) > maxCursorLen {
+			t.Fatalf("cursor for %+v is %d bytes; the limit is %d", k, len(c), maxCursorLen)
+		}
+		wantStatus(t, e.do(t, viewer, "GET", "/api/v1/metrics?metric=cpu.usage&cursor="+c, nil), 200)
+		req := httptest.NewRequest("GET", "/api/v1/metrics?cursor="+c, nil)
+		if got, err := seriesCursor(req); err != nil || *got != k {
+			t.Fatalf("round trip of %+v = %+v, %v", k, got, err)
+		}
+	}
+	if c := encodeSeriesCursor(store.SeriesKey{DeviceID: math.MaxInt64, Metric: "m" + strings.Repeat(".", 63), Label: strings.Repeat("\u2028", 128)}); len(c) != 1146 {
+		t.Fatalf("longest cursor = %d bytes; the comment on maxCursorLen says 1146", len(c))
+	}
+
+	for name, cursor := range map[string]string{
+		"not base64":         "@@@",
+		"padded base64":      base64.URLEncoding.EncodeToString([]byte(`[1,"cpu.usage","x"]`)),
+		"not JSON":           enc(`hello`),
+		"not an array":       enc(`{"device_id":1,"metric":"cpu.usage","label":""}`),
+		"two elements":       enc(`[1,"cpu.usage"]`),
+		"four elements":      enc(`[1,"cpu.usage","",""]`),
+		"device id zero":     enc(`[0,"cpu.usage",""]`),
+		"device id negative": enc(`[-3,"cpu.usage",""]`),
+		"device id fraction": enc(`[1.5,"cpu.usage",""]`),
+		"device id string":   enc(`["1","cpu.usage",""]`),
+		"invalid metric":     enc(`[1,"CPU usage",""]`),
+		"metric not string":  enc(`[1,7,""]`),
+		"label null":         enc(`[1,"cpu.usage",null]`),
+		"label too long":     enc(`[1,"cpu.usage","` + strings.Repeat("a", 129) + `"]`),
+		"trailing data":      enc(`[1,"cpu.usage",""] []`),
+		"over maxCursorLen":  enc(long),
+		"two cursors":        valid + "&cursor=" + valid,
+	} {
+		rec := e.do(t, viewer, "GET", "/api/v1/metrics?metric=cpu.usage&cursor="+cursor, nil)
+		if rec.Code != 400 {
+			t.Errorf("%s: status = %d; want 400", name, rec.Code)
+			continue
+		}
+		wantError(t, rec, 400, "bad_request")
+		if got := decode[errorBody](t, rec).Error.Message; got != "invalid cursor" {
+			t.Errorf("%s: message = %q", name, got)
+		}
+	}
+}
+
+func TestDeviceMetricsStillRefusesTooMany(t *testing.T) {
+	e := newEnv(t)
+	viewer := e.actor(t, auth.RoleViewer)
+	now := e.clk.Now().UnixMilli()
+	id := e.addDevice(t, "a", "")
+	e.addSamples(t,
+		store.SamplePoint{DeviceID: id, Metric: "disk.usage", Label: "/", TS: now - 1000, Value: 1},
+		store.SamplePoint{DeviceID: id, Metric: "disk.usage", Label: "/data", TS: now - 1000, Value: 2},
+	)
+	old := maxQuerySeries
+	t.Cleanup(func() { maxQuerySeries = old })
+	maxQuerySeries = 1
+
+	rec := e.do(t, viewer, "GET", fmt.Sprintf("/api/v1/devices/%d/metrics?metric=disk.usage", id), nil)
+	wantError(t, rec, 400, "bad_request")
+	if strings.Contains(rec.Body.String(), "next_cursor") {
+		t.Fatalf("error body carries next_cursor: %s", rec.Body.String())
+	}
+	if got := decode[errorBody](t, rec).Error.Message; got != "too many series; narrow the devices, metrics or label" {
+		t.Fatalf("message = %q", got)
+	}
+}
+
+func TestDeviceMetricsNextCursorNull(t *testing.T) {
+	e := newEnv(t)
+	viewer := e.actor(t, auth.RoleViewer)
+	now := e.clk.Now().UnixMilli()
+	id := e.addDevice(t, "a", "")
+	e.addSamples(t,
+		store.SamplePoint{DeviceID: id, Metric: "disk.usage", Label: "/", TS: now - 1000, Value: 1},
+		store.SamplePoint{DeviceID: id, Metric: "disk.usage", Label: "/data", TS: now - 1000, Value: 2},
+	)
+	old := maxQuerySeries
+	t.Cleanup(func() { maxQuerySeries = old })
+	maxQuerySeries = 2
+
+	// Exactly at the cap, and with a cursor the route does not read.
+	for _, q := range []string{"", "&cursor=%25%25%25"} {
+		page := metricsPage(t, e, viewer, fmt.Sprintf("/api/v1/devices/%d/metrics?metric=disk.usage%s", id, q))
+		if len(page.Series) != 2 || page.NextCursor != nil {
+			t.Fatalf("%q: %+v", q, page)
+		}
+	}
 }
 
 // Probes the hub runs itself and their alerts have no device; the summary
