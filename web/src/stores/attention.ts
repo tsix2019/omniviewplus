@@ -60,7 +60,15 @@ export const useAttentionStore = defineStore('p2-attention', () => {
   }
 
   function onVisibility(): void {
-    if (!document.hidden && !loading.value) void load()
+    if (document.hidden || loading.value) return
+    // A load that really goes out restarts the poll interval, so the next
+    // tick does not fetch the same list again right away.
+    const fresh = fetchedAt > 0 && Date.now() - fetchedAt < CACHE_MS
+    void load()
+    if (!fresh && timer !== undefined) {
+      clearInterval(timer)
+      timer = setInterval(tick, POLL_MS)
+    }
   }
 
   function startPolling(): void {
