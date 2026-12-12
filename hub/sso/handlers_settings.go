@@ -54,15 +54,23 @@ func (s *Service) handlePutSettings(w http.ResponseWriter, r *http.Request) erro
 	if err := api.DecodeJSON(r, &in); err != nil {
 		return err
 	}
-	_, curSealed, err := s.loadStored(r.Context())
+	cur, curSealed, err := s.loadStored(r.Context())
 	if err != nil {
 		return err
 	}
-	// The mask keeps the stored secret as it is, without decrypting it. With
-	// nothing stored the mask means "no secret".
+	// The mask keeps the stored secret as it is, without decrypting it, but
+	// only for the issuer it was entered for: the secret goes to that
+	// issuer's token endpoint, so keeping it across an issuer change would
+	// hand it to the new host unseen (the notification channel rule). With
+	// nothing stored the mask means "no secret". A value that merely
+	// contains the mask is a copy of the masked view, never a new secret.
 	keep := ""
 	secretChanged := false
 	switch {
+	case in.ClientSecret != Mask && strings.Contains(in.ClientSecret, Mask):
+		return api.Error(http.StatusBadRequest, "bad_request", "client_secret: partially masked secret; enter the real value")
+	case in.ClientSecret == Mask && curSealed != "" && strings.TrimSpace(in.Issuer) != cur.Issuer:
+		return api.Error(http.StatusBadRequest, "bad_request", "client_secret: re-enter the secret when changing the issuer")
 	case in.ClientSecret == Mask && curSealed != "":
 		keep = curSealed
 	case in.ClientSecret == Mask:

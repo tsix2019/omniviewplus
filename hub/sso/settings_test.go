@@ -195,6 +195,9 @@ func TestSettings_Validation(t *testing.T) {
 		{"label too long", func(s *Settings) { s.ButtonLabel = strings.Repeat("x", 65) }},
 		{"role claim too long", func(s *Settings) { s.RoleClaim = strings.Repeat("c", 129) }},
 		{"password lock without oidc", func(s *Settings) { s.Enabled = false; s.DisablePasswordLogin = true }},
+		{"partially masked secret", func(s *Settings) { s.ClientSecret = "abc" + Mask }},
+		{"mask with a suffix", func(s *Settings) { s.ClientSecret = Mask + "x" }},
+		{"mask twice", func(s *Settings) { s.ClientSecret = Mask + Mask }},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -493,5 +496,52 @@ func TestSettings_UnreadableSecretCanBeReplaced(t *testing.T) {
 	}
 	if cfg, err := svc.Load(ctx); err != nil || cfg.ClientSecret != "replacement" {
 		t.Fatalf("Load = %q, %v", cfg.ClientSecret, err)
+	}
+}
+
+// The mask keeps the stored secret only for the issuer it was entered for.
+// Otherwise an admin session (or a stolen one) could point the issuer at
+// another host and have the hub send it the secret in the token request,
+// without anyone ever reading the secret. Same rule as notification
+// channels: re-enter the secret when changing where it is sent.
+func TestSettings_MaskedSecretRequiresSameIssuer(t *testing.T) {
+	ctx := context.Background()
+	e, svc := newFixture(t, hubtest.Origin, nil)
+	if err := svc.Save(ctx, validSettings()); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, enabled := range []bool{true, false} {
+		in := validSettings()
+		in.Enabled = enabled
+		in.Issuer = "https://evil.example.net"
+		in.ClientSecret = Mask
+		resp := e.Do(auth.RoleAdmin, http.MethodPut, settingsPath, in)
+		if resp.Status != http.StatusBadRequest || resp.ErrorCode() != "bad_request" ||
+			!strings.Contains(string(resp.Body), "client_secret") {
+			t.Fatalf("enabled=%v: mask with a new issuer = %d %s, want 400 bad_request naming client_secret", enabled, resp.Status, resp.Body)
+		}
+	}
+	cfg, err := svc.Load(ctx)
+	if err != nil || cfg.Issuer != "https://idp.example.com" || cfg.ClientSecret != "s3cr3t-value" {
+		t.Fatalf("after refused PUTs: issuer %q secret %q, %v", cfg.Issuer, cfg.ClientSecret, err)
+	}
+
+	// Spaces around the same issuer are not a change.
+	in := validSettings()
+	in.Issuer = "  https://idp.example.com "
+	in.ClientSecret = Mask
+	if resp := e.Do(auth.RoleAdmin, http.MethodPut, settingsPath, in); resp.Status != http.StatusOK {
+		t.Fatalf("mask with the same issuer = %d %s", resp.Status, resp.Body)
+	}
+
+	// A new issuer with the secret entered again is accepted.
+	in.Issuer = "https://idp2.example.com"
+	in.ClientSecret = "other-s3cr3t"
+	if resp := e.Do(auth.RoleAdmin, http.MethodPut, settingsPath, in); resp.Status != http.StatusOK {
+		t.Fatalf("new issuer with a new secret = %d %s", resp.Status, resp.Body)
+	}
+	if cfg, err := svc.Load(ctx); err != nil || cfg.Issuer != "https://idp2.example.com" || cfg.ClientSecret != "other-s3cr3t" {
+		t.Fatalf("after re-entry: %+v, %v", cfg, err)
 	}
 }
