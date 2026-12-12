@@ -104,7 +104,7 @@ describe('ProbesView', () => {
     vi.mocked(apiFetch).mockRejectedValueOnce(new ApiError(403, 'forbidden', 'nope'))
     await w.findAll('[data-action="delete"]')[0].trigger('click')
     await flushPromises()
-    expect(toasts.at(-1)?.kind).toBe('error')
+    expect(toasts.at(-1)).toMatchObject({ kind: 'error', message: 'Your role does not allow this.' })
     expect(w.findAll('tbody tr')).toHaveLength(3)
   })
 
