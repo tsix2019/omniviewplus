@@ -206,6 +206,23 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 
+	// OIDC policy (phase-2 spec 8.4): when password login is disabled, only admins
+	// may still sign in with a password. Checked after the credentials are verified
+	// so that a failed attempt learns nothing about the account. The refusal is not
+	// a failed attempt for the lockout (the password was right). Without public_url
+	// OIDC is off (A6-2), so the stored flag does not apply then.
+	if u.Role != string(auth.RoleAdmin) && s.publicURL() != "" {
+		restricted, err := s.d.Store.PasswordLoginRestricted(r.Context())
+		if err != nil {
+			return err
+		}
+		if restricted {
+			s.auditAs(r, &u.ID, u.Username, "login.fail", "user:"+name, map[string]any{"reason": "password_login_disabled"})
+			return Error(http.StatusForbidden, "password_login_disabled",
+				"password sign-in is limited to administrators; use single sign-on")
+		}
+	}
+
 	if err := s.StartSession(w, r, u.ID); err != nil {
 		return err
 	}

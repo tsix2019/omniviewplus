@@ -317,6 +317,16 @@ func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeXML(w, initiateResult{Bucket: f.bucket, Key: key, UploadID: id})
 
 	case r.Method == http.MethodPut && key != "" && q.Has("uploadId"):
+		f.mu.Lock()
+		failParts := f.failParts
+		f.mu.Unlock()
+		if failParts {
+			// The client cancels its other parts once one fails, so their
+			// bodies may end early: drain what arrives and fail the part.
+			_, _ = io.Copy(io.Discard, r.Body)
+			s3Error(w, http.StatusInternalServerError, "InternalError")
+			return
+		}
 		body, err := readS3Body(r)
 		if err != nil {
 			f.t.Errorf("fake S3: PUT part %s: %v", key, err)
@@ -325,11 +335,6 @@ func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		n, _ := strconv.Atoi(q.Get("partNumber"))
 		f.mu.Lock()
-		if f.failParts {
-			f.mu.Unlock()
-			s3Error(w, http.StatusInternalServerError, "InternalError")
-			return
-		}
 		u, ok := f.uploads[q.Get("uploadId")]
 		if ok && u.key == key && n >= 1 {
 			u.parts[n] = body

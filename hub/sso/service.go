@@ -105,6 +105,9 @@ func (s *Service) RegisterRoutes(srv *api.Server) {
 	srv.HandlePublic("GET /api/v1/auth/oidc/callback", s.public(s.handleCallback))
 	srv.Handle("GET /api/v1/system/oidc", auth.RoleAdmin, s.handleGetSettings)
 	srv.Handle("PUT /api/v1/system/oidc", auth.RoleAdmin, s.handlePutSettings)
+	srv.Handle("GET /api/v1/me/oidc", auth.RoleViewer, s.handleMeGet)
+	srv.Handle("POST /api/v1/me/oidc/link", auth.RoleViewer, s.handleMeLink)
+	srv.Handle("DELETE /api/v1/me/oidc", auth.RoleViewer, s.handleMeUnlink)
 }
 
 // redirectURL is the callback address registered at the identity provider.
