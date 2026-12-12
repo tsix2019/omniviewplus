@@ -415,3 +415,62 @@ func TestUpgradeSignatureLookupBacksOff(t *testing.T) {
 		t.Fatalf("%d tag lookups after the back-off, want 2", n)
 	}
 }
+
+// A reader must never pair the SHA256SUMS of one save with the .sig of
+// another: both lists here are valid, so every read must succeed, and every
+// save too (on Windows a rename fails while a reader holds the file open).
+func TestSignatureReadsNeverMixTwoSaves(t *testing.T) {
+	gh := ghtest.New(t, testRepo)
+	gh.PublishListed("0.2.0", nil, map[string][]byte{"ovp-agent_0.2.0_linux_amd64": []byte("agent-0.2.0")})
+	sumsA, sigA := releaseSums(gh, "0.2.0")
+	gh.PublishListed("0.2.0", nil, map[string][]byte{
+		"ovp-agent_0.2.0_linux_amd64": []byte("agent-0.2.0"), "ovp-agent_0.2.0_linux_arm64": []byte("arm"),
+	})
+	sumsB, sigB := releaseSums(gh, "0.2.0")
+	r := openRepo(t, nil)
+	captureLog(r)
+	if err := r.SaveSignature("0.2.0", sumsA, sigA); err != nil {
+		t.Fatal(err)
+	}
+
+	const rounds = 300
+	saveErr := make(chan error, 1)
+	stop := make(chan struct{})
+	go func() {
+		defer close(stop)
+		for i := range rounds {
+			sums, sig := sumsA, sigA
+			if i%2 == 0 {
+				sums, sig = sumsB, sigB
+			}
+			if err := r.SaveSignature("0.2.0", sums, sig); err != nil {
+				saveErr <- err
+				return
+			}
+		}
+	}()
+	reads, bad := 0, 0
+	for done := false; !done; reads++ {
+		select {
+		case <-stop:
+			done = true
+		default:
+		}
+		sums, _, err := r.signature("0.2.0")
+		if err != nil {
+			bad++
+			continue
+		}
+		if !bytes.Equal(sums, sumsA) && !bytes.Equal(sums, sumsB) {
+			t.Fatalf("read a list that was never saved: %q", sums)
+		}
+	}
+	select {
+	case err := <-saveErr:
+		t.Fatalf("SaveSignature failed during concurrent reads: %v", err)
+	default:
+	}
+	if bad != 0 {
+		t.Fatalf("%d of %d reads failed while saves were running", bad, reads)
+	}
+}

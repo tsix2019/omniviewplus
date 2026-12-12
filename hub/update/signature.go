@@ -38,8 +38,9 @@ const signatureRetryAfter = 10 * time.Minute
 // release key (always, while the key is the placeholder), and lists that name
 // no uncompressed agent of version: an agent looks up exactly that name, and
 // lists of releases before p2-07 only name archives. Each file is written to
-// a temporary name, synced and renamed, so a reader sees either the old or the
-// new file; Signature verifies the pair again on every read.
+// a temporary name, synced and renamed while r.place is held, which readers
+// take as well, so they see either the old or the new pair; Signature
+// verifies the pair again on every read.
 func (r *Repo) SaveSignature(version string, sums, sig []byte) error {
 	if !semver.Valid(version) || strings.HasPrefix(version, "v") || strings.HasPrefix(version, "V") {
 		return fmt.Errorf("update: invalid version %q", version)
@@ -139,12 +140,17 @@ func (r *Repo) Signature(version string) (sums, sig []byte, ok bool) {
 	return nil, nil, false
 }
 
-// signature reads and verifies the stored pair of version.
+// signature reads and verifies the stored pair of version. It holds r.place,
+// like SaveSignature while it writes, so a read never pairs the SHA256SUMS of
+// one save with the .sig of another, and on Windows a save never finds a file
+// held open by a reader (rename would fail).
 func (r *Repo) signature(version string) (sums, sig []byte, err error) {
 	if !semver.Valid(version) || strings.HasPrefix(version, "v") || strings.HasPrefix(version, "V") {
 		return nil, nil, fmt.Errorf("invalid version %q", version)
 	}
 	dir := filepath.Join(r.root, version)
+	r.place.Lock()
+	defer r.place.Unlock()
 	if sums, err = readSmall(filepath.Join(dir, sumsName), validate.MaxUpgradeSums); err != nil {
 		return nil, nil, err
 	}
