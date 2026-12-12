@@ -1,5 +1,5 @@
 {
   "extends": "./tsconfig.base.json",
   "compilerOptions": { "types": ["node"] },
-  "include": ["env.d.ts", "vite.config.ts", "vitest.config.ts", "pwa.config.ts", "src/**/*.test.ts", "src/test/**/*.ts", "scripts/*.d.mts"]
+  "include": ["env.d.ts", "vite.config.ts", "vitest.config.ts", "pwa.config.ts", "public-status-guard.ts", "src/**/*.test.ts", "src/test/**/*.ts", "scripts/*.d.mts"]
 }

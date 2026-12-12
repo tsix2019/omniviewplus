@@ -2,6 +2,7 @@ import { fileURLToPath, URL } from 'node:url'
 import vue from '@vitejs/plugin-vue'
 import { defineConfig } from 'vite'
 import { VitePWA } from 'vite-plugin-pwa'
+import { publicStatusGuard } from './public-status-guard.ts'
 import { pwaOptions } from './pwa.config.ts'
 
 // Local hub for `pnpm dev`; see scripts/dev-web.sh.
@@ -16,7 +17,7 @@ export const sharedDefine = {
 export const alias = { '@': fileURLToPath(new URL('./src', import.meta.url)) }
 
 export default defineConfig({
-  plugins: [vue(), VitePWA(pwaOptions)],
+  plugins: [vue(), VitePWA(pwaOptions), publicStatusGuard()],
   resolve: { alias },
   define: sharedDefine,
   build: { target: 'es2022', sourcemap: false, chunkSizeWarningLimit: 900 },
