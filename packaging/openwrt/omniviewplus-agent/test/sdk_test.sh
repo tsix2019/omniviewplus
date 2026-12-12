@@ -22,8 +22,8 @@
 # Environment:
 #   OVP_TEST_VERSION   fake release version (default 0.5.0)
 #   OVP_OPENWRT_TAGS   OpenWrt releases to test (default "24.10.8 25.12.6");
-#                      images openwrt/sdk:x86_64-v<tag>, openwrt/rootfs:x86_64-v<tag>
-# shellcheck shell=dash
+#                      images: see images.sh (pinned by tag and digest)
+# shellcheck shell=dash source-path=SCRIPTDIR
 set -eu
 version=${OVP_TEST_VERSION:-0.5.0}
 tags=${OVP_OPENWRT_TAGS:-24.10.8 25.12.6}
@@ -39,6 +39,17 @@ hostpath() {
 	if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s\n' "$1"; fi
 }
 log() { printf '== %s\n' "$*"; }
+# shellcheck source=images.sh
+. "$here/images.sh"
+# The procd containers keep running until removed: remove them on any exit.
+containers=""
+cleanup() {
+	for c in $containers; do
+		MSYS_NO_PATHCONV=1 docker rm -f "$c" >/dev/null 2>&1 || true
+	done
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
 
 for d in rel stage dl pkg; do
 	rm -rf "${work:?}/$d"
@@ -79,12 +90,14 @@ for tag in $tags; do
 	mkdir -p "$out"
 	chmod a+rwx "$out"
 	# ---- 3a. SDK build ----
-	log "openwrt/sdk:x86_64-v$tag: building"
-	if ! MSYS_NO_PATHCONV=1 docker run --rm \
+	log "$(sdk_image "$tag"): building"
+	build="ovp-sdk-build-$tag"
+	containers="$containers $build"
+	if ! MSYS_NO_PATHCONV=1 docker run --rm --name "$build" \
 		-v "$(hostpath "$work/pkg/omniviewplus-agent"):/builder/package/omniviewplus-agent:ro" \
 		-v "$(hostpath "$work/dl"):/builder/dl" \
 		-v "$(hostpath "$out"):/builder/bin" \
-		"openwrt/sdk:x86_64-v$tag" \
+		"$(sdk_image "$tag")" \
 		sh -c '[ -d ./scripts ] || ./setup.sh
 			set -e
 			./scripts/feeds update base
@@ -111,17 +124,18 @@ for tag in $tags; do
 
 	# ---- 3b. install and check under procd ----
 	name="ovp-rootfs-check-$tag"
-	docker rm -f "$name" >/dev/null 2>&1 || true
+	containers="$containers $name"
+	MSYS_NO_PATHCONV=1 docker rm -f "$name" >/dev/null 2>&1 || true
 	MSYS_NO_PATHCONV=1 docker run -d --name "$name" \
 		-v "$(hostpath "$(dirname "$pkgfile")"):/pkgs:ro" \
 		-v "$(hostpath "$here"):/t:ro" \
-		"openwrt/rootfs:x86_64-v$tag" /sbin/init >/dev/null
-	log "openwrt/rootfs:x86_64-v$tag: install and check"
+		"$(rootfs_image "$tag")" /sbin/init >/dev/null
+	log "$(rootfs_image "$tag"): install and check"
 	MSYS_NO_PATHCONV=1 docker exec "$name" sh /t/rootfs_check.sh "/pkgs/$(basename "$pkgfile")" "$version" "$bin_sha" \
 		>"$work/rootfs-$tag.log" 2>&1 || true
 	cat "$work/rootfs-$tag.log"
 	grep -q "^PASS: rootfs_check" "$work/rootfs-$tag.log" || fails=$((fails + 1))
-	docker rm -f "$name" >/dev/null 2>&1 || true
+	MSYS_NO_PATHCONV=1 docker rm -f "$name" >/dev/null 2>&1 || true
 done
 
 if [ "$fails" -eq 0 ]; then
