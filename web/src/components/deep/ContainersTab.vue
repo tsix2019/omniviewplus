@@ -66,8 +66,7 @@ function m(metric: string, name: string): number | undefined {
           <tbody>
             <tr v-for="c in entry.data.containers" :key="c.name">
               <th scope="row">
-                <!-- Container names match ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$, so they are path-safe. -->
-                <RouterLink :to="`/devices/${device.id}/containers/${c.name}`">{{ c.name }}</RouterLink>
+                <RouterLink :to="{ name: 'container-detail', params: { id: device.id, name: c.name } }">{{ c.name }}</RouterLink>
               </th>
               <td>{{ c.image }}</td>
               <td><StatusPill :tone="stateTone(c.state)">{{ c.state }}</StatusPill></td>

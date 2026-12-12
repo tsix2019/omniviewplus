@@ -38,6 +38,6 @@ describe('ContainersTab', () => {
     expect(w.text()).toContain('150.0%')
     expect(w.text()).toContain('0.0.0.0:8080→80/tcp')
     expect(w.text()).toContain('443/tcp')
-    expect(w.findComponent(RouterLinkStub).props('to')).toBe('/devices/7/containers/web')
+    expect(w.findComponent(RouterLinkStub).props('to')).toEqual({ name: 'container-detail', params: { id: 7, name: 'web' } })
   })
 })
