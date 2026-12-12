@@ -2,14 +2,15 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
-import { ApiError, apiFetch } from '@/api/client'
+import { apiFetch } from '@/api/client'
+import { fetchAllSeries } from '@/api/metricsPages'
 import type { MetricsResponse } from '@/api/types'
 import DataTable from '@/components/DataTable.vue'
 import GlassCard from '@/components/GlassCard.vue'
 import MetricChart from '@/components/MetricChart.vue'
 import RangeSelect from '@/components/RangeSelect.vue'
 import type { Column, SortState } from '@/components/table'
-import { errorText, isTooManySeries, notifyError } from '@/composables/useErrorText'
+import { errorText, notifyError } from '@/composables/useErrorText'
 import { BOARD_METRICS, boardMetric, boardPath, boardQueryToRoute, boardSeries, parseBoardQuery, rankRows, type BoardQuery, type RankRow } from '@/models/board'
 import { useOverviewStore } from '@/stores/overview'
 import { DASH, formatValue } from '@/utils/format'
@@ -22,29 +23,29 @@ const state = reactive<BoardQuery>(parseBoardQuery(route.query))
 const resp = ref<MetricsResponse | null>(null)
 const loading = ref(false)
 const loadError = ref('')
-const blocked = ref(false)
+// truncated: the board stopped at MAX_SERIES while the hub had more pages.
+const truncated = ref(false)
 const sort = ref<SortState | null>({ key: 'latest', dir: 'desc' })
 let generation = 0
 const metric = computed(() => boardMetric(state.metric))
 const name = (id: number) => overview.deviceName(id)
 
-// load fetches the board data. A request the hub refuses as too large is not
-// retried by the auto refresh; it runs again only when the selection changes.
+// load fetches the board data, following the hub's pages up to MAX_SERIES.
 async function load(): Promise<void> {
   const gen = ++generation
   loading.value = true
   try {
-    const r = await apiFetch<MetricsResponse>('GET', boardPath(metric.value, state.devices, state.range, Date.now()))
+    const r = await fetchAllSeries(boardPath(metric.value, state.devices, state.range, Date.now()), (p) => apiFetch('GET', p))
     if (gen !== generation) return
-    resp.value = r
+    resp.value = r.resp
+    truncated.value = r.truncated
     loadError.value = ''
-    blocked.value = false
   } catch (e) {
     if (gen !== generation) return
     resp.value = null
+    truncated.value = false
     loadError.value = errorText(e)
-    blocked.value = e instanceof ApiError && isTooManySeries(e)
-    if (!blocked.value) notifyError(e)
+    notifyError(e)
   } finally {
     if (gen === generation) loading.value = false
   }
@@ -63,9 +64,7 @@ let timer: ReturnType<typeof setInterval> | null = null
 onMounted(() => {
   overview.ensureLoaded().catch(notifyError)
   void load()
-  timer = setInterval(() => {
-    if (!blocked.value) void load()
-  }, 60_000)
+  timer = setInterval(() => void load(), 60_000)
 })
 onBeforeUnmount(() => {
   if (timer) clearInterval(timer)
@@ -125,7 +124,8 @@ const columns = computed<Column<RankRow>[]>(() => [
 
     <GlassCard :title="t(`board.metric.${metric.key}`)">
       <p v-if="loadError" class="notice notice--crit" role="alert">{{ loadError }}</p>
-      <MetricChart v-else :title="t(`board.metric.${metric.key}`)" :series="series" :unit="metric.unit" :y-max="metric.yMax" :height="360" :loading="loading" />
+      <p v-else-if="truncated" class="notice notice--warn" data-notice="truncated">{{ t('board.truncated', { n: resp?.series.length ?? 0 }) }}</p>
+      <MetricChart v-if="!loadError" :title="t(`board.metric.${metric.key}`)" :series="series" :unit="metric.unit" :y-max="metric.yMax" :height="360" :loading="loading" />
     </GlassCard>
 
     <GlassCard :title="t('board.ranking')" :padded="true">

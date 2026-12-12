@@ -352,6 +352,7 @@
     "latest": "Latest",
     "avg": "Average",
     "max": "Maximum",
+    "truncated": "Showing the first {n} series; narrow the devices to see the rest.",
     "metric": {
       "cpu": "CPU usage",
       "mem": "Memory usage",

@@ -2,7 +2,8 @@ export type QueryValue = string | number | boolean | null | undefined | Array<st
 
 // withQuery appends params to path. Arrays become repeated keys, null and
 // undefined are skipped, and an empty string is kept as "key=" (the API reads
-// "label=" as "the unlabelled series").
+// "label=" as "the unlabelled series"). A path that already has a query keeps
+// it and gets the new params after an "&".
 export function withQuery(path: string, params: Record<string, QueryValue>): string {
   const sp = new URLSearchParams()
   for (const [key, value] of Object.entries(params)) {
@@ -14,5 +15,7 @@ export function withQuery(path: string, params: Record<string, QueryValue>): str
     }
   }
   const s = sp.toString()
-  return s === '' ? path : `${path}?${s}`
+  if (s === '') return path
+  if (!path.includes('?')) return `${path}?${s}`
+  return path.endsWith('?') || path.endsWith('&') ? `${path}${s}` : `${path}&${s}`
 }

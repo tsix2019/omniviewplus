@@ -171,4 +171,10 @@ describe('withQuery', () => {
     expect(withQuery('/x', { metric: ['a', 'b'], label: '', from: undefined, to: null, q: 'a b' })).toBe('/x?metric=a&metric=b&label=&q=a+b')
     expect(withQuery('/x', {})).toBe('/x')
   })
+
+  it('adds to a query the path already has', () => {
+    expect(withQuery('/x?metric=a&label=', { cursor: 'abc' })).toBe('/x?metric=a&label=&cursor=abc')
+    expect(withQuery('/x?metric=a', {})).toBe('/x?metric=a')
+    expect(withQuery('/x?', { cursor: 'abc' })).toBe('/x?cursor=abc')
+  })
 })

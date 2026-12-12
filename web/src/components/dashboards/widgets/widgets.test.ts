@@ -110,6 +110,59 @@ describe('ChartWidget', () => {
     }
   })
 
+  // pagedMetrics makes the hub answer /api/v1/metrics one series per page.
+  function pagedMetrics() {
+    const fallback = vi.mocked(apiFetch).getMockImplementation()!
+    vi.mocked(apiFetch).mockImplementation(async (method, path, ...rest) => {
+      if (!path.startsWith('/api/v1/metrics?')) return fallback(method, path, ...rest)
+      const q = new URL(path, 'http://x').searchParams
+      const ids = q.getAll('device').map(Number).sort()
+      const at = Number(q.get('cursor') ?? 0)
+      return { from: 0, to: 1, series: [series(ids[at]!)], next_cursor: at + 1 < ids.length ? String(at + 1) : null }
+    })
+  }
+
+  it('draws the series of every page', async () => {
+    pagedMetrics()
+    const w = mount(ChartWidget, {
+      props: { options: { devices: [2, 1], metric: 'cpu.usage', label: '', range: '24h', stat: 'avg' }, title: '', height: 200 },
+      ...withStubs(),
+    })
+    await flushPromises()
+    const calls = vi.mocked(apiFetch).mock.calls.filter((c) => c[1].startsWith('/api/v1/metrics?'))
+    expect(calls.map((c) => c[1].replace(/from=\d+&to=\d+/, 'W'))).toEqual([
+      '/api/v1/metrics?metric=cpu.usage&label=&device=2&device=1&W',
+      '/api/v1/metrics?metric=cpu.usage&label=&device=2&device=1&W&cursor=1',
+    ])
+    const option = w.findComponent({ name: 'BaseChart' }).props('option') as { series: Array<{ name: string }> }
+    expect(option.series.map((s) => s.name)).toEqual(['nas', 'web-1'])
+    expect(w.find('[data-notice="truncated"]').exists()).toBe(false)
+  })
+
+  it('keeps the pages of two charts apart', async () => {
+    pagedMetrics()
+    const chart = { metric: 'cpu.usage', label: '', range: '24h', stat: 'avg' } as const
+    const a = mount(ChartWidget, { props: { options: { ...chart, devices: [1, 2] }, title: '', height: 200 }, ...withStubs() })
+    const b = mount(ChartWidget, { props: { options: { ...chart, devices: [2] }, title: '', height: 200 }, ...withStubs() })
+    await flushPromises()
+    const names = (w: typeof a) => (w.findComponent({ name: 'BaseChart' }).props('option') as { series: Array<{ name: string }> }).series.map((s) => s.name)
+    expect(names(a)).toEqual(['web-1', 'nas'])
+    expect(names(b)).toEqual(['nas'])
+  })
+
+  it('says when it stopped at the series limit', async () => {
+    vi.mocked(apiFetch).mockImplementation(async (_method, path) => {
+      if (path === '/api/v1/overview') return overview
+      const at = Number(new URL(path, 'http://x').searchParams.get('cursor') ?? 0)
+      return { from: 0, to: 1, series: Array.from({ length: 300 }, () => series(1)), next_cursor: String(at + 1) }
+    })
+    const w = mount(ChartWidget, { props: { options: { devices: [1], metric: 'cpu.usage', label: '', range: '24h', stat: 'avg' }, title: '', height: 200 }, ...withStubs() })
+    await flushPromises()
+    expect(vi.mocked(apiFetch).mock.calls.filter((c) => c[1].startsWith('/api/v1/metrics?'))).toHaveLength(10)
+    expect(w.find('[data-notice="truncated"]').text()).toBe('Showing the first 3000 series; narrow the devices to see the rest.')
+    expect(w.findComponent({ name: 'BaseChart' }).props('height')).toBe(176)
+  })
+
   it('asks to be set up without devices', () => {
     const w = mount(ChartWidget, { props: { options: { devices: [], metric: 'cpu.usage', label: '', range: '24h', stat: 'avg' }, title: '', height: 200 }, ...withStubs() })
     expect(w.text()).toContain('This widget is not set up yet.')
