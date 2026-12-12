@@ -243,3 +243,149 @@ func TestInstallHubForeignDirsDoesNotDescend(t *testing.T) {
 		t.Fatalf("foreign_dirs printed %q, want only %q", got, want)
 	}
 }
+
+// On an upgrade the previous $PREFIX/agents is renamed into the root-owned
+// stage. The tree still belongs to the ovp-hub user, whose processes may
+// hold a directory in it open, so root does not walk it with rm -rf (BusyBox
+// rm follows a swapped-in symlink): it is emptied as ovp-hub and root only
+// removes the empty directory, then the stage. Needs root and an ovp-hub user.
+func TestInstallHubRemoveStageDeletesOldAgentsAsTheServiceUser(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("needs root")
+	}
+	u, err := user.Lookup("ovp-hub")
+	if err != nil {
+		t.Skip("needs an ovp-hub user")
+	}
+	uid, _ := strconv.Atoi(u.Uid)
+	gid, _ := strconv.Atoi(u.Gid)
+
+	setup := func(t *testing.T) (stage, old, victim string) {
+		root := t.TempDir()
+		victim = filepath.Join(root, "etc", "victim")
+		if err := os.MkdirAll(filepath.Dir(victim), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(victim, []byte("keep"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		stage = filepath.Join(root, ".ovp-hub-stage.abc")
+		if err := os.Mkdir(stage, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(stage, "ovp-hub"), []byte("x"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		old = filepath.Join(stage, "old-agents")
+		for _, rel := range []string{"ovp-agent_1.0.0_linux_amd64", "sub/.hidden"} {
+			p := filepath.Join(old, rel)
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte("x"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.Symlink(filepath.Dir(victim), filepath.Join(old, "sub", "link")); err != nil {
+			t.Fatal(err)
+		}
+		if err := filepath.Walk(old, func(p string, _ os.FileInfo, err error) error {
+			if err != nil {
+				return err
+			}
+			return os.Lchown(p, uid, gid)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return stage, old, victim
+	}
+
+	t.Run("removed", func(t *testing.T) {
+		stage, _, victim := setup(t)
+		out, err := libCall(t, `STAGE=$1; remove_stage; printf 'STAGE=[%s]\n' "$STAGE"`, nil, stage)
+		if err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		if _, err := os.Lstat(stage); !os.IsNotExist(err) {
+			t.Errorf("%s is still there: %v\n%s", stage, err, out)
+		}
+		if !strings.Contains(out, "STAGE=[]") {
+			t.Errorf("STAGE is not cleared, so the exit trap would delete it again\n%s", out)
+		}
+		if _, err := os.Stat(victim); err != nil {
+			t.Errorf("a file outside the stage was deleted through the symlink: %v", err)
+		}
+	})
+	t.Run("root-owned leftover is not deleted by root", func(t *testing.T) {
+		stage, old, victim := setup(t)
+		pinned := filepath.Join(old, "pinned")
+		if err := os.Mkdir(pinned, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(pinned, "keep"), []byte("keep"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		out, err := libCall(t, `STAGE=$1; remove_stage; printf 'STAGE=[%s]\n' "$STAGE"`, nil, stage)
+		if err != nil {
+			t.Fatalf("a leftover must not fail the install: %v\n%s", err, out)
+		}
+		if _, err := os.Stat(filepath.Join(pinned, "keep")); err != nil {
+			t.Errorf("root deleted inside the service user's old tree: %v", err)
+		}
+		for _, want := range []string{"could not remove everything in " + old, "pinned", "pkill -KILL -u ovp-hub", "STAGE=[]"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("output lacks %q\n%s", want, out)
+			}
+		}
+		if _, err := os.Lstat(filepath.Join(old, "ovp-agent_1.0.0_linux_amd64")); !os.IsNotExist(err) {
+			t.Errorf("the service user's files were not removed: %v", err)
+		}
+		if _, err := os.Stat(victim); err != nil {
+			t.Errorf("a file outside the stage was deleted through the symlink: %v", err)
+		}
+	})
+	t.Run("old agents as a symlink", func(t *testing.T) {
+		stage, old, victim := setup(t)
+		if err := os.RemoveAll(old); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Dir(victim), old); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := libCall(t, `STAGE=$1; remove_stage`, nil, stage); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		if _, err := os.Lstat(stage); !os.IsNotExist(err) {
+			t.Errorf("%s is still there: %v", stage, err)
+		}
+		if _, err := os.Stat(victim); err != nil {
+			t.Errorf("the symlink was followed: %v", err)
+		}
+	})
+	t.Run("no stage", func(t *testing.T) {
+		if out, err := libCall(t, `STAGE=''; remove_stage`, nil); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+	})
+}
+
+// Root never runs rm -rf on the stage while the old agents tree may still
+// be in it: the install and the exit trap both go through remove_stage.
+func TestInstallHubStageIsRemovedThroughRemoveStage(t *testing.T) {
+	s := active(read(t, "install-hub.sh"))
+	fn := func(name string) string {
+		i := strings.Index(s, name+"() {")
+		if i < 0 {
+			t.Fatalf("install-hub.sh has no %s function", name)
+		}
+		body := s[i:]
+		return body[:strings.Index(body, "\n}\n")]
+	}
+	body := fn("remove_stage")
+	if n := strings.Count(s, `rm -rf "$STAGE"`); n != 1 || !strings.Contains(body, `rm -rf "$STAGE"`) {
+		t.Errorf(`rm -rf "$STAGE" appears %d times; want it once, inside remove_stage after old-agents is gone`, n)
+	}
+	if !strings.Contains(fn("cleanup"), "remove_stage") {
+		t.Error("the exit trap does not remove the stage through remove_stage")
+	}
+}

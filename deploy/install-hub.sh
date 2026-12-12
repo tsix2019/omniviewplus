@@ -318,6 +318,39 @@ by_hand_hint() {
   printf '%s' "Remove it by hand, but not with a plain rm -rf as root while processes of the $SVC_USER user may run: they could swap a directory in $1 for a symlink, and rm would then delete files outside it. Either kill every process of that user (pkill -KILL -u $SVC_USER, then check that pgrep -u $SVC_USER prints nothing) and delete $1 as root, or empty it as the $SVC_USER user, who can only empty it, and then rmdir $1 as root."
 }
 
+# remove_stage: deletes $STAGE, the root-owned directory (mode 0700) the
+# install prepares files in, and clears STAGE. On an upgrade it also holds
+# old-agents, the previous $PREFIX/agents renamed out of the way. That tree
+# still belongs to the service user, and a process of that user may hold a
+# directory in it open from before the rename and swap an entry for a
+# symlink while rm walks it. GNU rm guards against that, BusyBox rm does
+# not. So, as in remove_owned_dir, root never walks it: the contents are
+# deleted as the service user and root only removes the empty directory
+# (its entry in $STAGE, which only root can change). The rest of $STAGE is
+# what root put there. Anything left is named and the stage is kept, since
+# the install itself has worked by then.
+remove_stage() {
+  [ -n "$STAGE" ] || return 0
+  old="$STAGE/old-agents"
+  if [ -L "$old" ] || { [ -e "$old" ] && [ ! -d "$old" ]; }; then
+    rm -f "$old" # a link or a file: unlinked, never followed
+  elif [ -d "$old" ]; then
+    if command -v su >/dev/null 2>&1; then
+      # A fixed command, run in the directory su inherits: no path in it.
+      (cd "$old" && su -s /bin/sh -c 'rm -rf -- ./* ./.[!.]* ./..?*' "$SVC_USER") ||
+        log "removing the previous agents as the $SVC_USER user reported an error"
+    fi
+    if ! rmdir "$old" 2>/dev/null; then
+      left=$(find "$old/." ! -name . -prune -print 2>/dev/null | sed 's|.*/||' | sed 5q | tr '\n' ' ')
+      log "warning: could not remove everything in $old (left: $left). Remove $STAGE by hand, but not with a plain rm -rf as root while processes of the $SVC_USER user may run: stop the hub, kill every process of that user (pkill -KILL -u $SVC_USER, then check that pgrep -u $SVC_USER prints nothing), delete $STAGE as root and start the hub again."
+      STAGE=''
+      return 0
+    fi
+  fi
+  rm -rf "$STAGE"
+  STAGE=''
+}
+
 # set_version takes the value of --version, with or without a leading "v".
 # An empty one is an error: it would quietly mean "the latest release".
 set_version() {
@@ -395,7 +428,7 @@ fi
 
 cleanup() {
   [ -z "$TMP" ] || rm -rf "$TMP"
-  [ -z "$STAGE" ] || rm -rf "$STAGE"
+  remove_stage
 }
 
 if [ "$DRY_RUN" -eq 1 ]; then
@@ -465,15 +498,14 @@ if [ -d "$STAGE/agents" ]; then
   # The hub imports the bundled agents into its data directory at start, but
   # only once a pending self-update has settled (been confirmed), so the
   # previous release's copies were imported long ago and this directory is
-  # replaced. The old one is renamed into the stage first and deleted there,
-  # where the service user cannot swap paths under rm.
+  # replaced. The old one is renamed into the root-owned stage, out of the
+  # service user's reach by path, and remove_stage deletes it there.
   if [ -e "$PREFIX/agents" ] || [ -L "$PREFIX/agents" ]; then
     mv -T "$PREFIX/agents" "$STAGE/old-agents"
   fi
   mv -T "$STAGE/agents" "$PREFIX/agents"
 fi
-rm -rf "$STAGE"
-STAGE=''
+remove_stage
 chown -h ovp-hub:ovp-hub "$PREFIX"
 ln -sf "$PREFIX/ovp-hub" "$LINK"
 
