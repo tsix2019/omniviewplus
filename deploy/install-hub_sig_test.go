@@ -557,7 +557,7 @@ func ed25519OK(t *testing.T, sh shellCmd) bool {
 	cmd := exec.Command(sh.argv[0], append(append([]string{}, sh.argv[1:]...), "-c",
 		`. "$1"; TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT; if ed25519_ok; then echo yes; else echo no; fi`, "t", script)...)
 	cmd.Env = append(os.Environ(), "OVP_INSTALL_HUB_LIB=1")
-	out, err := cmd.CombinedOutput()
+	out, err := cmd.Output() // stdout only: the hook notes itself on stderr
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -722,6 +722,28 @@ func TestInstallHubDryRun(t *testing.T) {
 				wantOut(t, "--github-mirror", code, out, 1, msgKeyNotSet)
 				code, out = run("--dry-run")
 				wantOut(t, "--dry-run", code, out, 0, "[dry-run] no release key is embedded in this script: SHA256SUMS.sig is not checked")
+			}
+		})
+	}
+}
+
+// The test hook says so on stderr, so a run that inherited
+// OVP_INSTALL_HUB_LIB=1 by accident (sudo -E) is visible: it installs
+// nothing.
+func TestInstallHubLibHookIsVisible(t *testing.T) {
+	const note = "ovp-install-hub: OVP_INSTALL_HUB_LIB=1 is set: only defining functions (a test hook); nothing was done"
+	for _, sh := range shells(t) {
+		t.Run(sh.name, func(t *testing.T) {
+			cmd := exec.Command(sh.argv[0], append(append([]string{}, sh.argv[1:]...), "install-hub.sh", "--dry-run")...)
+			cmd.Env = append(os.Environ(), "OVP_INSTALL_HUB_LIB=1")
+			var stdout, stderr strings.Builder
+			cmd.Stdout, cmd.Stderr = &stdout, &stderr
+			_ = cmd.Run() // the exit status differs between shells
+			if !strings.Contains(stderr.String(), note) {
+				t.Errorf("stderr lacks %q:\n%s", note, stderr.String())
+			}
+			if strings.Contains(stdout.String(), "[dry-run]") {
+				t.Errorf("the script ran past the hook:\n%s", stdout.String())
 			}
 		})
 	}

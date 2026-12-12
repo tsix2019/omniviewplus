@@ -248,8 +248,10 @@ set_version() {
 
 # Test hook: sourced with OVP_INSTALL_HUB_LIB=1, the script only defines its
 # variables and functions (deploy/install-hub_sig_test.go) and changes
-# nothing.
+# nothing. It says so on stderr, so a run that inherited the variable by
+# accident (sudo -E) does not pass for an install.
 if [ "${OVP_INSTALL_HUB_LIB:-}" = 1 ]; then
+  printf 'ovp-install-hub: OVP_INSTALL_HUB_LIB=1 is set: only defining functions (a test hook); nothing was done\n' >&2
   return 0
 fi
 
