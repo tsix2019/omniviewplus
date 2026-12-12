@@ -1,0 +1,197 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: luci-app-omniviewplus\n"
+"PO-Revision-Date: 2026-12-13 00:00+0000\n"
+"Last-Translator: OmniViewPlus <tsix2019@gmail.com>\n"
+"Language-Team: Chinese (Simplified)\n"
+"Language: zh_Hans\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+
+msgid "OmniViewPlus"
+msgstr "OmniViewPlus"
+
+msgid "Grant access to the OmniViewPlus agent settings"
+msgstr "授予访问 OmniViewPlus 采集端设置的权限"
+
+msgid "Stored (hidden); leave empty to keep it"
+msgstr "已保存（不显示），留空则保留"
+
+msgid "Not set"
+msgstr "未设置"
+
+msgid "Use only letters, digits, _ and -"
+msgstr "只能包含字母、数字、_ 和 -"
+
+msgid "Enter a device token or an enrollment token"
+msgstr "请填写设备令牌或注册令牌"
+
+msgid "Open panel"
+msgstr "打开面板"
+
+msgid "Running"
+msgstr "运行中"
+
+msgid "Stopped"
+msgstr "已停止"
+
+msgid "Connected"
+msgstr "已连接"
+
+msgid "Not connected"
+msgstr "未连接"
+
+msgid "Status"
+msgstr "状态"
+
+msgid "Service"
+msgstr "服务"
+
+msgid "Hub connection"
+msgstr "服务端连接"
+
+msgid "Device ID"
+msgstr "设备 ID"
+
+msgid "Agent version"
+msgstr "采集端版本"
+
+msgid "Last error"
+msgstr "最近错误"
+
+msgid "Project"
+msgstr "项目地址"
+
+msgid "Contact"
+msgstr "联系邮箱"
+
+msgid "Reports this router to an OmniViewPlus hub. Enter the hub address and a device token or an enrollment token from the panel (Settings, Devices, Add device), enable the agent and press Save & Apply."
+msgstr "把这台路由器上报到 OmniViewPlus 服务端。填写服务端地址，以及在面板中（设置、设备、添加设备）获得的设备令牌或注册令牌，勾选启用后点击「保存并应用」。"
+
+msgid "Settings"
+msgstr "设置"
+
+msgid "Enable"
+msgstr "启用"
+
+msgid "Hub address"
+msgstr "服务端地址"
+
+msgid "For example https://mon.example.com. Without a user name or password: the agent signs in with its token."
+msgstr "例如 https://mon.example.com。不要包含用户名或密码：采集端用令牌登录。"
+
+msgid "Enter the hub address to enable the agent"
+msgstr "启用采集端前请填写服务端地址"
+
+msgid "The address must not contain a user name or password"
+msgstr "地址中不能包含用户名或密码"
+
+msgid "The address must start with http:// or https://"
+msgstr "地址必须以 http:// 或 https:// 开头"
+
+msgid "Device token"
+msgstr "设备令牌"
+
+msgid "Token of this one device, from the panel. A stored token is never shown; enter a new one to replace it."
+msgstr "面板中为这台设备生成的令牌。已保存的令牌不会显示；填写新令牌即可替换。"
+
+msgid "Remove the stored device token"
+msgstr "删除已保存的设备令牌"
+
+msgid "Enrollment token"
+msgstr "注册令牌"
+
+msgid "Token that can register many devices. Used only when there is no device token."
+msgstr "可用于登记多台设备的令牌，仅在没有设备令牌时使用。"
+
+msgid "Remove the stored enrollment token"
+msgstr "删除已保存的注册令牌"
+
+msgid "Display name"
+msgstr "显示名"
+
+msgid "Name shown in the panel when the device registers for the first time. Empty: the host name."
+msgstr "设备首次登记时在面板中显示的名称。留空则使用主机名。"
+
+msgid "Host name"
+msgstr "主机名"
+
+msgid "Collectors"
+msgstr "采集器"
+
+msgid "Metrics to collect. Metrics this router cannot provide are reported as not supported. Collectors this page does not list keep their setting."
+msgstr "要采集的指标。本路由器无法提供的指标会标记为「不支持」。本页未列出的采集器保持原有设置。"
+
+msgid "Host: CPU, memory, load, uptime"
+msgstr "主机：CPU、内存、负载、运行时间"
+
+msgid "Disk usage"
+msgstr "磁盘用量"
+
+msgid "Disk I/O"
+msgstr "磁盘读写"
+
+msgid "Network traffic"
+msgstr "网络流量"
+
+msgid "Sensors: temperatures"
+msgstr "传感器：温度"
+
+msgid "Router: WAN, connections, Wi-Fi clients, DHCP leases"
+msgstr "路由器：WAN、连接数、Wi-Fi 客户端、DHCP 租约"
+
+msgid "Probe allowlist"
+msgstr "探测白名单"
+
+msgid "What the hub may ask this router to probe: local (this router and private networks), any, none, or a comma-separated list of addresses, networks and host names."
+msgstr "服务端可以让这台路由器探测的目标：local（本机与私有网段）、any（任意）、none（禁止），或用逗号分隔的地址、网段和主机名。"
+
+msgid "Use local, any, none or a comma-separated list of addresses, networks and host names"
+msgstr "请填写 local、any、none，或用逗号分隔的地址、网段和主机名"
+
+msgid "Write requests in probes"
+msgstr "探测中的写请求"
+
+msgid "Lets multistep probes send POST, PUT and DELETE requests and request bodies to the targets the probe allowlist permits. Off: GET and HEAD only."
+msgstr "允许多步探测向探测白名单允许的目标发送 POST、PUT、DELETE 请求和请求体。关闭时只发送 GET 和 HEAD。"
+
+msgid "CA file"
+msgstr "CA 文件"
+
+msgid "CA certificate of a hub with a self-signed certificate."
+msgstr "服务端使用自签名证书时，签发该证书的 CA 证书路径。"
+
+msgid "Enter an absolute path"
+msgstr "请填写绝对路径"
+
+msgid "Download mirror"
+msgstr "下载镜像"
+
+msgid "Prefix for GitHub download addresses, for example a mirror that is reachable from your network."
+msgstr "GitHub 下载地址的前缀，例如在你的网络中可以访问的镜像。"
+
+msgid "WAN probe targets"
+msgstr "WAN 探测目标"
+
+msgid "Up to 4 comma-separated IP addresses that the router collector pings through every WAN interface to measure latency and packet loss. An interface counts as WAN once it has carried the default route since the agent started; until one has, the interface named wan does."
+msgstr "路由器采集器经每个 WAN 接口 ping 的 IP 地址，最多 4 个，用逗号分隔，用于测量延迟和丢包。采集端启动以来带过默认路由的接口算作 WAN；在此之前，名为 wan 的接口算作 WAN。"
+
+msgid "Use up to 4 comma-separated IP addresses, no host names"
+msgstr "请填写最多 4 个用逗号分隔的 IP 地址，不支持主机名"
+
+msgid "Log level"
+msgstr "日志级别"
+
+msgid "Debug"
+msgstr "调试"
+
+msgid "Info"
+msgstr "信息"
+
+msgid "Warning"
+msgstr "警告"
+
+msgid "Error"
+msgstr "错误"

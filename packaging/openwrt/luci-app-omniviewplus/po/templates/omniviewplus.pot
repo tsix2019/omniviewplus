@@ -1,0 +1,188 @@
+msgid ""
+msgstr "Content-Type: text/plain; charset=UTF-8"
+
+msgid "OmniViewPlus"
+msgstr ""
+
+msgid "Grant access to the OmniViewPlus agent settings"
+msgstr ""
+
+msgid "Stored (hidden); leave empty to keep it"
+msgstr ""
+
+msgid "Not set"
+msgstr ""
+
+msgid "Use only letters, digits, _ and -"
+msgstr ""
+
+msgid "Enter a device token or an enrollment token"
+msgstr ""
+
+msgid "Open panel"
+msgstr ""
+
+msgid "Running"
+msgstr ""
+
+msgid "Stopped"
+msgstr ""
+
+msgid "Connected"
+msgstr ""
+
+msgid "Not connected"
+msgstr ""
+
+msgid "Status"
+msgstr ""
+
+msgid "Service"
+msgstr ""
+
+msgid "Hub connection"
+msgstr ""
+
+msgid "Device ID"
+msgstr ""
+
+msgid "Agent version"
+msgstr ""
+
+msgid "Last error"
+msgstr ""
+
+msgid "Project"
+msgstr ""
+
+msgid "Contact"
+msgstr ""
+
+msgid "Reports this router to an OmniViewPlus hub. Enter the hub address and a device token or an enrollment token from the panel (Settings, Devices, Add device), enable the agent and press Save & Apply."
+msgstr ""
+
+msgid "Settings"
+msgstr ""
+
+msgid "Enable"
+msgstr ""
+
+msgid "Hub address"
+msgstr ""
+
+msgid "For example https://mon.example.com. Without a user name or password: the agent signs in with its token."
+msgstr ""
+
+msgid "Enter the hub address to enable the agent"
+msgstr ""
+
+msgid "The address must not contain a user name or password"
+msgstr ""
+
+msgid "The address must start with http:// or https://"
+msgstr ""
+
+msgid "Device token"
+msgstr ""
+
+msgid "Token of this one device, from the panel. A stored token is never shown; enter a new one to replace it."
+msgstr ""
+
+msgid "Remove the stored device token"
+msgstr ""
+
+msgid "Enrollment token"
+msgstr ""
+
+msgid "Token that can register many devices. Used only when there is no device token."
+msgstr ""
+
+msgid "Remove the stored enrollment token"
+msgstr ""
+
+msgid "Display name"
+msgstr ""
+
+msgid "Name shown in the panel when the device registers for the first time. Empty: the host name."
+msgstr ""
+
+msgid "Host name"
+msgstr ""
+
+msgid "Collectors"
+msgstr ""
+
+msgid "Metrics to collect. Metrics this router cannot provide are reported as not supported. Collectors this page does not list keep their setting."
+msgstr ""
+
+msgid "Host: CPU, memory, load, uptime"
+msgstr ""
+
+msgid "Disk usage"
+msgstr ""
+
+msgid "Disk I/O"
+msgstr ""
+
+msgid "Network traffic"
+msgstr ""
+
+msgid "Sensors: temperatures"
+msgstr ""
+
+msgid "Router: WAN, connections, Wi-Fi clients, DHCP leases"
+msgstr ""
+
+msgid "Probe allowlist"
+msgstr ""
+
+msgid "What the hub may ask this router to probe: local (this router and private networks), any, none, or a comma-separated list of addresses, networks and host names."
+msgstr ""
+
+msgid "Use local, any, none or a comma-separated list of addresses, networks and host names"
+msgstr ""
+
+msgid "Write requests in probes"
+msgstr ""
+
+msgid "Lets multistep probes send POST, PUT and DELETE requests and request bodies to the targets the probe allowlist permits. Off: GET and HEAD only."
+msgstr ""
+
+msgid "CA file"
+msgstr ""
+
+msgid "CA certificate of a hub with a self-signed certificate."
+msgstr ""
+
+msgid "Enter an absolute path"
+msgstr ""
+
+msgid "Download mirror"
+msgstr ""
+
+msgid "Prefix for GitHub download addresses, for example a mirror that is reachable from your network."
+msgstr ""
+
+msgid "WAN probe targets"
+msgstr ""
+
+msgid "Up to 4 comma-separated IP addresses that the router collector pings through every WAN interface to measure latency and packet loss. An interface counts as WAN once it has carried the default route since the agent started; until one has, the interface named wan does."
+msgstr ""
+
+msgid "Use up to 4 comma-separated IP addresses, no host names"
+msgstr ""
+
+msgid "Log level"
+msgstr ""
+
+msgid "Debug"
+msgstr ""
+
+msgid "Info"
+msgstr ""
+
+msgid "Warning"
+msgstr ""
+
+msgid "Error"
+msgstr ""
