@@ -8,6 +8,8 @@ import {
   emptyRuleForm, formToRuleInput, metricLabelKey, metricUnit, RULE_KINDS, RULE_METRICS, ruleToForm, SCOPE_TYPES, SEVERITY_LIST, validateRuleForm, type RuleForm,
 } from '@/models/rules'
 import { hasErrors } from '@/models/validation'
+import EscalationFields from '@/components/alerting/EscalationFields.vue'
+import { validateEscalation } from '@/models/escalation'
 import { useOverviewStore } from '@/stores/overview'
 import { useSettingsStore } from '@/stores/settings'
 import Dialog from '../Dialog.vue'
@@ -25,6 +27,8 @@ const tried = ref(false)
 const busy = ref(false)
 const error = ref('')
 const errors = computed(() => (tried.value ? validateRuleForm(form) : {}))
+const escalationInvalid = ref(false)
+const escalationErrors = computed(() => (tried.value ? validateEscalation(form.escalate_after_sec, form.escalate_channel_ids) : []))
 const unitKey = computed(() => `rules.unit.${metricUnit(form.metric)}`)
 
 watch(
@@ -32,6 +36,7 @@ watch(
   (open) => {
     if (!open) return
     Object.assign(form, props.rule ? ruleToForm(props.rule) : emptyRuleForm())
+    escalationInvalid.value = false
     tried.value = false
     error.value = ''
   },
@@ -45,6 +50,11 @@ watch(
   },
 )
 
+// Any change marks the escalation as edited, so the input sends it.
+function editEscalation(patch: Partial<Pick<RuleForm, 'escalate_after_sec' | 'escalate_channel_ids'>>): void {
+  Object.assign(form, patch, { escalation_edited: true })
+}
+
 function toggleChannel(id: number, on: boolean): void {
   form.channel_ids = on ? [...form.channel_ids, id] : form.channel_ids.filter((c) => c !== id)
 }
@@ -52,7 +62,7 @@ function toggleChannel(id: number, on: boolean): void {
 async function submit(): Promise<void> {
   tried.value = true
   error.value = ''
-  if (hasErrors(validateRuleForm(form))) return
+  if (hasErrors(validateRuleForm(form)) || escalationInvalid.value || validateEscalation(form.escalate_after_sec, form.escalate_channel_ids).length > 0) return
   busy.value = true
   try {
     await store.saveRule(formToRuleInput(form), props.rule?.id)
@@ -150,6 +160,17 @@ async function submit(): Promise<void> {
           {{ c.name }} <span class="tag">{{ t(`channels.type.${c.type}`) }}</span>
         </label>
       </fieldset>
+      <EscalationFields
+        v-model:invalid="escalationInvalid"
+        :after-sec="form.escalate_after_sec"
+        :channel-ids="form.escalate_channel_ids"
+        :channels="store.channels"
+        @update:after-sec="(v: number) => editEscalation({ escalate_after_sec: v })"
+        @update:channel-ids="(v: number[]) => editEscalation({ escalate_channel_ids: v })"
+      />
+      <ul v-if="escalationErrors.length > 0" class="p2-error" role="alert">
+        <li v-for="key in escalationErrors" :key="key">{{ t(key) }}</li>
+      </ul>
       <label class="check"><input v-model="form.enabled" type="checkbox" /> {{ t('common.enabled') }}</label>
       <p v-if="error" class="notice notice--crit" role="alert">{{ error }}</p>
     </form>

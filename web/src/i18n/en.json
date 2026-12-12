@@ -1195,5 +1195,17 @@
       "until": "The end must be in the future and after the start.",
       "reason": "The reason can be at most 200 bytes."
     }
+  },
+  "escalation": {
+    "title": "Escalation",
+    "enable": "Escalate when an alert is not acknowledged",
+    "delay": "Escalate after (minutes)",
+    "channels": "Send the escalation to",
+    "channelsHelp": "Nothing selected sends it to every enabled channel. If the selected channels are deleted later, escalations go to every enabled channel too.",
+    "escalatedBadge": "Escalated",
+    "errors": {
+      "delay": "The delay must be a whole number of minutes between 1 and 10080 (7 days).",
+      "channels": "Choose at most 20 channels."
+    }
   }
 }

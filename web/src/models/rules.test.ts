@@ -9,13 +9,23 @@ const rule: Rule = {
 }
 
 describe('rule form', () => {
-  // The form has no escalation fields and does not send them: a PUT without
-  // them keeps the rule's stored escalation.
+  // Until the user edits the escalation, the input omits it: a PUT without
+  // it keeps the rule's stored escalation (D18), a POST stores none.
   it('round-trips a metric rule', () => {
     expect(formToRuleInput(ruleToForm(rule))).toEqual({
       name: 'disk', scope_type: 'group', scope_value: 'home', kind: 'metric', metric: 'disk.usage', label: '*', op: '>', threshold: 90,
       recover_threshold: 85, duration_sec: 300, severity: 'critical', repeat_sec: 3600, channel_ids: [2], enabled: true,
     })
+    expect(formToRuleInput(emptyRuleForm())).not.toHaveProperty('escalate_after_sec')
+    expect(formToRuleInput(emptyRuleForm())).not.toHaveProperty('escalate_channel_ids')
+  })
+
+  it('reads the escalation and sends it once edited', () => {
+    expect(ruleToForm(rule)).toMatchObject({ escalate_after_sec: 600, escalate_channel_ids: [2], escalation_edited: false })
+    expect(emptyRuleForm()).toMatchObject({ escalate_after_sec: 0, escalate_channel_ids: [], escalation_edited: false })
+    const edited = { ...ruleToForm(rule), escalation_edited: true }
+    expect(formToRuleInput(edited)).toMatchObject({ escalate_after_sec: 600, escalate_channel_ids: [2] })
+    expect(formToRuleInput({ ...edited, escalate_after_sec: 0 })).toMatchObject({ escalate_after_sec: 0, escalate_channel_ids: [] })
   })
 
   it('clears fields that do not apply', () => {

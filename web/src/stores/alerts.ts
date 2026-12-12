@@ -52,14 +52,21 @@ export const useAlertsStore = defineStore('alerts', () => {
     return a
   }
 
+  function withEscalation(a: Alert, stored: number | undefined): Alert {
+    return a.escalated_at === undefined && stored !== undefined ? { ...a, escalated_at: stored } : a
+  }
+
   function onEvent(name: string, data: unknown): void {
     const a = data as Alert
     if (name === 'alert.fired') {
       firing.value = [a, ...firing.value.filter((x) => x.id !== a.id)]
       if (historyLoaded.value) history.value = [a, ...history.value.filter((x) => x.id !== a.id)]
     } else if (name === 'alert.resolved') {
+      // The hub publishes its in-memory copy, which may lack escalated_at;
+      // keep the one the panel already has.
+      const known = firing.value.find((x) => x.id === a.id)?.escalated_at
       firing.value = firing.value.filter((x) => x.id !== a.id)
-      history.value = history.value.map((x) => (x.id === a.id ? a : x))
+      history.value = history.value.map((x) => (x.id === a.id ? withEscalation(a, x.escalated_at ?? known) : x))
     }
   }
 

@@ -96,7 +96,7 @@ async function more(): Promise<void> {
         :caption="t('alerts.tabFiring', { n: store.firingCount })"
         :empty-text="t('alerts.noneFiring')"
       >
-        <template #cell-severity="{ row }"><StatusPill :tone="severityTone(row.severity)">{{ t(`severity.${row.severity}`) }}</StatusPill></template>
+        <template #cell-severity="{ row }"><StatusPill :tone="severityTone(row.severity)">{{ t(`severity.${row.severity}`) }}</StatusPill> <StatusPill v-if="row.escalated_at" tone="warn">{{ t('escalation.escalatedBadge') }}</StatusPill></template>
         <template #cell-title="{ row }">
           <div class="alert__title">{{ row.title }}</div>
           <div v-if="row.detail" class="muted alert__detail">{{ row.detail }}</div>
@@ -112,7 +112,7 @@ async function more(): Promise<void> {
       </DataTable>
       <template v-else>
         <DataTable :columns="historyColumns" :rows="store.history" :row-key="(a: Alert) => a.id" :caption="t('alerts.tabHistory')" :empty-text="t('alerts.noneHistory')">
-          <template #cell-severity="{ row }"><StatusPill :tone="severityTone(row.severity)">{{ t(`severity.${row.severity}`) }}</StatusPill></template>
+          <template #cell-severity="{ row }"><StatusPill :tone="severityTone(row.severity)">{{ t(`severity.${row.severity}`) }}</StatusPill> <StatusPill v-if="row.escalated_at" tone="warn">{{ t('escalation.escalatedBadge') }}</StatusPill></template>
           <template #cell-title="{ row }"><span class="alert__title">{{ row.title }}</span></template>
           <template #cell-device="{ row }">
             <RouterLink v-if="row.device_id > 0" class="link" :to="{ name: 'device', params: { id: row.device_id } }">{{ row.device_name || `#${row.device_id}` }}</RouterLink>

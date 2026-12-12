@@ -54,6 +54,15 @@ describe('alerts store', () => {
     expect(store.history[0]!.resolved_at).toBe(9)
   })
 
+  it('keeps the stored escalated_at when a resolved event lacks it', async () => {
+    api.mockResolvedValueOnce({ items: [alert(6, { escalated_at: 50 }), alert(7)], next_cursor: null })
+    const store = useAlertsStore()
+    await store.loadHistory()
+    store.onEvent('alert.resolved', alert(6, { resolved_at: 90 }))
+    store.onEvent('alert.resolved', alert(7, { resolved_at: 91, escalated_at: 70 }))
+    expect(store.history.map((a) => [a.resolved_at, a.escalated_at])).toEqual([[90, 50], [91, 70]])
+  })
+
   it('acknowledges with a bodiless POST and replaces the row', async () => {
     const store = useAlertsStore()
     store.onEvent('alert.fired', alert(7))

@@ -52,12 +52,20 @@ export interface RuleForm {
   repeat_sec: string
   channel_ids: number[]
   enabled: boolean
+  // Phase 2 escalation; 0 means never escalate.
+  escalate_after_sec: number
+  escalate_channel_ids: number[]
+  // escalation_edited is set once the user changes the escalation. Until
+  // then the input omits it: a PUT keeps the stored escalation (D18) and a
+  // POST stores none.
+  escalation_edited: boolean
 }
 
 export function emptyRuleForm(): RuleForm {
   return {
     name: '', scope_type: 'global', scope_value: '', kind: 'metric', metric: 'cpu.usage', label: '', op: '>', threshold: '90', recover: '',
     duration_sec: '300', severity: 'warning', repeat_sec: '1800', channel_ids: [], enabled: true,
+    escalate_after_sec: 0, escalate_channel_ids: [], escalation_edited: false,
   }
 }
 
@@ -77,12 +85,15 @@ export function ruleToForm(r: Rule): RuleForm {
     repeat_sec: String(r.repeat_sec),
     channel_ids: [...r.channel_ids],
     enabled: r.enabled,
+    escalate_after_sec: r.escalate_after_sec,
+    escalate_channel_ids: [...r.escalate_channel_ids],
+    escalation_edited: false,
   }
 }
 
 export function formToRuleInput(f: RuleForm): RuleInput {
   const metric = f.kind === 'metric'
-  return {
+  const input: RuleInput = {
     name: f.name.trim(),
     scope_type: f.scope_type,
     scope_value: f.scope_type === 'global' ? '' : f.scope_value.trim(),
@@ -98,6 +109,11 @@ export function formToRuleInput(f: RuleForm): RuleInput {
     channel_ids: [...f.channel_ids],
     enabled: f.enabled,
   }
+  if (f.escalation_edited) {
+    input.escalate_after_sec = f.escalate_after_sec
+    input.escalate_channel_ids = f.escalate_after_sec > 0 ? [...f.escalate_channel_ids] : []
+  }
+  return input
 }
 
 function thresholdError(f: RuleForm): FieldError | null {
