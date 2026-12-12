@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/tsix2019/omniviewplus/proto/capability"
 	ovpv1 "github.com/tsix2019/omniviewplus/proto/ovp/v1"
 )
 
@@ -71,5 +72,31 @@ func TestContainerProbeRefusesInvalidNames(t *testing.T) {
 		if ins.asked != "" {
 			t.Errorf("target %q reached the runtime", name)
 		}
+	}
+}
+
+// availInspector is an inspector that can say it is unavailable for now.
+type availInspector struct {
+	fakeInspector
+	up bool
+}
+
+func (a *availInspector) Available() bool { return a.up }
+
+// An inspector that reports availability is declared only while it is
+// available; one without the method is declared whenever it is set.
+func TestContainerCapabilityFollowsInspectorAvailability(t *testing.T) {
+	ins := &availInspector{}
+	r := &Runner{Containers: ins}
+	if capability.Has(r.Capabilities(), capability.ProbeContainer) {
+		t.Fatalf("capabilities %v must not include %s while the inspector is unavailable", r.Capabilities(), capability.ProbeContainer)
+	}
+	ins.up = true
+	if !capability.Has(r.Capabilities(), capability.ProbeContainer) {
+		t.Fatalf("capabilities %v must include %s once the inspector is available", r.Capabilities(), capability.ProbeContainer)
+	}
+	plain := &Runner{Containers: &fakeInspector{}}
+	if !capability.Has(plain.Capabilities(), capability.ProbeContainer) {
+		t.Fatalf("capabilities %v must include %s for an inspector without Available", plain.Capabilities(), capability.ProbeContainer)
 	}
 }

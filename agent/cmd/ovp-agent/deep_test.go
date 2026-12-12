@@ -81,6 +81,46 @@ func TestBuildHelloCarriesCapabilities(t *testing.T) {
 	}
 }
 
+// The transport asks for a fresh Hello on every dial: the capabilities and
+// the unsupported metrics are evaluated again, the rest of the Hello stays.
+func TestHelloBuilderReevaluatesOnEveryCall(t *testing.T) {
+	base, err := buildHello(context.Background(), &config.Config{Name: "box"}, []string{"gpu.util"}, []string{"probe.dns"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	caps := []string{"probe.dns"}
+	unsupported := []string{"gpu.util", "container.cpu"}
+	build := helloBuilder(base, func() []string { return unsupported }, func() []string { return caps }, nil)
+
+	h := build()
+	if !slices.Equal(h.GetCapabilities(), []string{"probe.dns"}) || !slices.Equal(h.GetUnsupportedMetrics(), unsupported) {
+		t.Fatalf("first Hello = %v", h)
+	}
+	caps = []string{"probe.dns", "snapshot.containers", "logs.container", "probe.container"}
+	unsupported = []string{"gpu.util"}
+	h = build()
+	if !slices.Equal(h.GetCapabilities(), caps) || !slices.Equal(h.GetUnsupportedMetrics(), unsupported) {
+		t.Fatalf("Hello after the runtime appeared = %v", h)
+	}
+	if h.GetHostname() != base.GetHostname() || h.GetNameHint() != "box" || h.GetAgentVersion() != base.GetAgentVersion() {
+		t.Fatalf("the rest of the Hello changed: %v", h)
+	}
+	if slices.Equal(base.GetCapabilities(), caps) {
+		t.Fatal("building a Hello must not modify the base Hello")
+	}
+
+	// The Hello is validated like the first one: an unknown capability is
+	// dropped, and the caller's slices are not rewritten in place.
+	caps = []string{"not a capability!", "probe.dns"}
+	unsupported = []string{"gpu.util", "gpu.util"}
+	if h := build(); !slices.Equal(h.GetCapabilities(), []string{"probe.dns"}) || !slices.Equal(h.GetUnsupportedMetrics(), []string{"gpu.util"}) {
+		t.Fatalf("validated Hello = %v", h)
+	}
+	if !slices.Equal(caps, []string{"not a capability!", "probe.dns"}) || !slices.Equal(unsupported, []string{"gpu.util", "gpu.util"}) {
+		t.Fatalf("the builder changed its inputs: %v %v", caps, unsupported)
+	}
+}
+
 // fakeDenied is a collector that lacks rights.
 type fakeDenied struct {
 	name   string

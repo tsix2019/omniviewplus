@@ -36,25 +36,42 @@ func isDenied(err error) bool {
 }
 
 // NewDockerInspector returns an inspector for the Docker Engine API at host
-// (OVP_DOCKER_HOST). It returns nil when dockerapi rejects the host, the
-// host names a unix socket that does not exist, or this process may not
-// connect to it: Docker access is opt-in at install time (--enable-docker,
-// D1), and without it the agent does not declare probe.container. A daemon
-// that is merely down keeps the inspector; the probe then reports the error.
+// (OVP_DOCKER_HOST), or nil when dockerapi rejects the host or this process
+// may not connect to its socket: Docker access is opt-in at install time
+// (--enable-docker, D1) and does not change while the process runs. A socket
+// that does not exist yet keeps the inspector, since the runtime may start
+// or be installed after the agent: Available reports it, and probe.container
+// is declared in the first Hello after it appears. A daemon that is merely
+// down keeps the inspector too; the probe then reports the error.
 func NewDockerInspector(host string) iprobe.ContainerInspector {
 	c, err := dockerapi.New(host)
 	if err != nil {
 		return nil
 	}
 	if path := c.SocketPath(); path != "" {
-		if _, err := os.Stat(path); err != nil {
-			return nil
-		}
-		if err := dialSocket(path); err != nil && isDenied(err) {
-			return nil
+		if _, err := os.Stat(path); err == nil {
+			if err := dialSocket(path); err != nil && isDenied(err) {
+				return nil
+			}
 		}
 	}
 	return &dockerInspector{c: c}
+}
+
+// Available reports whether the daemon socket exists and may be connected
+// to (always true for a TCP host). Asked for every Hello.
+func (d *dockerInspector) Available() bool {
+	path := d.c.SocketPath()
+	if path == "" {
+		return true
+	}
+	if _, err := os.Stat(path); err != nil {
+		return false
+	}
+	if err := dialSocket(path); err != nil && isDenied(err) {
+		return false
+	}
+	return true
 }
 
 func (d *dockerInspector) InspectContainer(ctx context.Context, name string) (state, health string, err error) {

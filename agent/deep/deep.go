@@ -38,13 +38,17 @@ type Extension struct {
 	snaps []collector.Snapshotter
 	tr    *tracker
 	logs  *logManager // nil when log streaming is off
+	// containers is the containers collector, nil without one. Log streams
+	// are offered only while it can reach the runtime, which may start
+	// after the agent: it is asked on every call, never once at start-up.
+	containers collector.Snapshotter
 
 	connected atomic.Bool
 	warned    sync.Map // kind → struct{}: oversized snapshot already logged
 }
 
-// New must be called after collector.SetDeepOptions: it asks the collectors
-// whether they are supported, which triggers their one-time detection.
+// New must be called after collector.SetDeepOptions: Capabilities asks the
+// collectors whether they are supported, which triggers their detection.
 func New(o Options) *Extension {
 	if o.Clock == nil {
 		o.Clock = clock.Real()
@@ -59,18 +63,17 @@ func New(o Options) *Extension {
 		o.Context = context.Background()
 	}
 	e := &Extension{send: o.Send, clk: o.Clock, log: o.Logger, tr: newTracker()}
-	containers := false
 	for _, c := range o.Collectors {
 		s, ok := c.(collector.Snapshotter)
 		if !ok {
 			continue
 		}
 		e.snaps = append(e.snaps, s)
-		if s.SnapshotKind() == capability.KindContainers && s.SnapshotSupported() {
-			containers = true
+		if s.SnapshotKind() == capability.KindContainers {
+			e.containers = s
 		}
 	}
-	if o.ContainerLogs && o.Logs != nil && containers {
+	if o.ContainerLogs && o.Logs != nil && e.containers != nil {
 		e.logs = newLogManager(o.Logs, o.Send, o.Clock)
 		e.logs.base = o.Context
 	}
@@ -85,10 +88,16 @@ func (e *Extension) Capabilities() []string {
 			out = append(out, capability.ForSnapshot(s.SnapshotKind()))
 		}
 	}
-	if e.logs != nil {
+	if e.logsAvailable() {
 		out = append(out, capability.LogsContainer)
 	}
 	return out
+}
+
+// logsAvailable reports whether log streams can be served now: streaming is
+// on and the containers collector reaches the runtime.
+func (e *Extension) logsAvailable() bool {
+	return e.logs != nil && e.containers.SnapshotSupported()
 }
 
 // OnConnected is called once Welcome has been received.
@@ -113,6 +122,12 @@ func (e *Extension) HandleHub(m *ovpv1.HubMessage) bool {
 		if e.logs == nil {
 			if id := b.LogRequest.GetStreamId(); id != 0 {
 				sendEOF(e.send, id, "container logs are disabled")
+			}
+			return true
+		}
+		if !e.logsAvailable() {
+			if id := b.LogRequest.GetStreamId(); id != 0 {
+				sendEOF(e.send, id, "container runtime is not available")
 			}
 			return true
 		}

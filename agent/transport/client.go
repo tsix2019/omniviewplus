@@ -70,10 +70,15 @@ type Options struct {
 	EnrollToken string
 	Fingerprint string
 	Hello       *ovpv1.Hello
-	HTTPClient  *http.Client
-	Clock       clock.Clock
-	Log         *slog.Logger
-	Rand        func() float64
+	// BuildHello, if set, is called on the loop goroutine before every
+	// connection's Hello, so that what the agent declares (capabilities,
+	// unsupported metrics) is evaluated again on each reconnect. A nil
+	// result sends the previous Hello again; Hello is the first one.
+	BuildHello func() *ovpv1.Hello
+	HTTPClient *http.Client
+	Clock      clock.Clock
+	Log        *slog.Logger
+	Rand       func() float64
 
 	Collect     func(ctx context.Context) []*ovpv1.Sample
 	DrainProbes func() []*ovpv1.ProbeResult
@@ -608,6 +613,12 @@ func (c *Client) handleEvent(ctx context.Context, now time.Time, ev event) {
 		}
 		c.conn = ev.conn
 		c.ready = false
+		if c.o.BuildHello != nil {
+			if h := c.o.BuildHello(); h != nil {
+				c.hello = proto.Clone(h).(*ovpv1.Hello)
+				c.hello.Protocol = protocolVersion
+			}
+		}
 		if err := c.send(ctx, &ovpv1.AgentMessage{Body: &ovpv1.AgentMessage_Hello{Hello: c.hello}}); err != nil {
 			c.disconnect(now, statusNone, err)
 			return

@@ -2,11 +2,14 @@ package ingest
 
 import (
 	"bytes"
+	"context"
 	"log/slog"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/tsix2019/omniviewplus/hub/store"
 	ovpv1 "github.com/tsix2019/omniviewplus/proto/ovp/v1"
 )
@@ -139,5 +142,43 @@ func TestConfigForDeletedDeviceIsEmpty(t *testing.T) {
 	}
 	if out := logs.String(); bytes.Contains([]byte(out), []byte("level=ERROR")) {
 		t.Fatalf("unexpected error log: %s", out)
+	}
+}
+
+// An agent rebuilds its Hello on every reconnect, so its capability list can
+// grow (a container runtime that started after the agent). The hub keeps the
+// latest list: the new connection's Config includes the probes of the new
+// kind, and the stored capabilities are replaced.
+func TestReconnectWithMoreCapabilitiesUpdatesConfig(t *testing.T) {
+	e := newEnv(t)
+	id, tok := e.addDevice(t, "web-1")
+	httpP := e.addProbe(t, id, "web", "http", true)
+	icmpP := e.addProbe(t, id, "ping", "icmp", true)
+
+	c, _, cfg := e.connect(t, bearer(tok), helloMsg())
+	if len(cfg.GetProbes()) != 1 || cfg.GetProbes()[0].GetId() != httpP {
+		t.Fatalf("first config probes = %v, want only %d", cfg.GetProbes(), httpP)
+	}
+	if s := e.waitStatus(t); !s.online {
+		t.Fatalf("status = %+v", s)
+	}
+	c.Close(websocket.StatusNormalClosure, "")
+	if s := e.waitStatus(t); s.online {
+		t.Fatalf("status = %+v", s)
+	}
+
+	hello := helloMsg()
+	hello.GetHello().Capabilities = []string{"probe.icmp", "snapshot.containers"}
+	_, _, cfg = e.connect(t, bearer(tok), hello)
+	var ids []int64
+	for _, p := range cfg.GetProbes() {
+		ids = append(ids, p.GetId())
+	}
+	if len(ids) != 2 || ids[0] != httpP || ids[1] != icmpP {
+		t.Fatalf("config probes after the reconnect = %v, want [%d %d]", ids, httpP, icmpP)
+	}
+	caps, err := e.st.DeviceCapabilities(context.Background(), id)
+	if err != nil || !reflect.DeepEqual(caps, []string{"probe.icmp", "snapshot.containers"}) {
+		t.Fatalf("stored capabilities = %v, %v", caps, err)
 	}
 }

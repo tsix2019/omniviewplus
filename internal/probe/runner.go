@@ -35,8 +35,23 @@ type FamilyPinger interface {
 
 // ContainerInspector reports the state ("running", "exited", ...) and the
 // health ("", "healthy", "unhealthy", "starting") of a container.
+//
+// An inspector whose runtime may come and go (a socket that appears after
+// the agent started) also implements Available() bool; Capabilities then
+// declares probe.container only while it reports true.
 type ContainerInspector interface {
 	InspectContainer(ctx context.Context, name string) (state, health string, err error)
+}
+
+// containersAvailable reports whether container probes can run now.
+func (r *Runner) containersAvailable() bool {
+	if r.Containers == nil {
+		return false
+	}
+	if a, ok := r.Containers.(interface{ Available() bool }); ok {
+		return a.Available()
+	}
+	return true
 }
 
 // Runner executes probes. The zero value runs the phase-1 kinds with every
@@ -256,7 +271,8 @@ func RequiredCapability(kind string, hasJSONPath bool) string {
 }
 
 // Capabilities lists the probe capabilities of this runner: one per
-// registered executor whose backend (Pinger, Containers) is present.
+// registered executor whose backend (Pinger, Containers) is present, and for
+// Containers available now. Ask again for each Hello.
 func (r *Runner) Capabilities() []string {
 	var out []string
 	add := func(key, c string, usable bool) {
@@ -267,7 +283,7 @@ func (r *Runner) Capabilities() []string {
 	add("icmp", capability.ProbeICMP, r.Pinger != nil)
 	add("dns", capability.ProbeDNS, true)
 	add("tls", capability.ProbeTLS, true)
-	add("container", capability.ProbeContainer, r.Containers != nil)
+	add("container", capability.ProbeContainer, r.containersAvailable())
 	add("multistep", capability.ProbeMultistep, true)
 	add("http_json", capability.ProbeHTTPJSON, true)
 	return out

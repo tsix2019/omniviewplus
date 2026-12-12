@@ -49,11 +49,38 @@ func TestDockerInspectorDaemonGone(t *testing.T) {
 }
 
 func TestDockerInspectorUnavailable(t *testing.T) {
-	missing := "unix://" + filepath.Join(t.TempDir(), "docker.sock")
-	for _, host := range []string{"", missing, "npipe:////./pipe/docker_engine", "nonsense"} {
+	for _, host := range []string{"", "npipe:////./pipe/docker_engine", "nonsense"} {
 		if ins := NewDockerInspector(host); ins != nil {
 			t.Errorf("NewDockerInspector(%q) = %v, want nil", host, ins)
 		}
+	}
+}
+
+// A socket that is missing at start-up may appear later (the runtime starts
+// after the agent, or is installed later): probe.container is declared from
+// the moment it can be reached, so the next Hello announces it.
+func TestDockerSocketAppearingLaterIsDeclared(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "docker.sock")
+	r := NewRunner(mustAllowlist(t, "none"), clock.Real(), "unix://"+path, nil)
+	if capability.Has(r.Capabilities(), capability.ProbeContainer) {
+		t.Fatalf("capabilities %v must not include %s while the socket is missing", r.Capabilities(), capability.ProbeContainer)
+	}
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			c.Close()
+		}
+	}()
+	if !capability.Has(r.Capabilities(), capability.ProbeContainer) {
+		t.Fatalf("capabilities %v must include %s once the socket exists", r.Capabilities(), capability.ProbeContainer)
 	}
 }
 

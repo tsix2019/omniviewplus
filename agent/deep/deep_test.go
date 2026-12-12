@@ -382,3 +382,36 @@ func TestLogLimitsWithinProtocol(t *testing.T) {
 		t.Fatal("snapshot cadence outside the protocol limits")
 	}
 }
+
+// A container runtime socket that appears after start-up brings
+// logs.container with it: the capability follows the containers collector on
+// every call (each Hello asks again), and log requests are served once the
+// runtime is there.
+func TestLogsCapabilityFollowsContainerRuntime(t *testing.T) {
+	b, s := newPipeBackend(), newChanSink()
+	containers := &fakeSnap{kind: "containers", supported: false}
+	e := New(Options{
+		Collectors: []collector.Collector{containers}, Send: s.send, Clock: testClock(),
+		Logs: b, ContainerLogs: true,
+	})
+	if got := e.Capabilities(); len(got) != 0 {
+		t.Fatalf("Capabilities without a runtime = %v, want none", got)
+	}
+	e.HandleHub(&ovpv1.HubMessage{Body: &ovpv1.HubMessage_LogRequest{LogRequest: request(1, "web")}})
+	if c := s.next(t); c.GetStreamId() != 1 || !c.GetEof() || c.GetError() != "container runtime is not available" {
+		t.Fatalf("chunk = %v", c)
+	}
+
+	containers.supported = true // the socket showed up
+	want := []string{"snapshot.containers", "logs.container"}
+	if got := e.Capabilities(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("Capabilities = %v, want %v", got, want)
+	}
+	e.HandleHub(&ovpv1.HubMessage{Body: &ovpv1.HubMessage_LogRequest{LogRequest: request(2, "web")}})
+	w := b.writer(t, "web")
+	w.Write([]byte("hello"))
+	if c := s.next(t); c.GetStreamId() != 2 || string(c.GetData()) != "hello" {
+		t.Fatalf("chunk = %v", c)
+	}
+	e.logs.shutdown()
+}

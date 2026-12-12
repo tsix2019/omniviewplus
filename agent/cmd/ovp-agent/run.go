@@ -32,6 +32,7 @@ import (
 	"github.com/tsix2019/omniviewplus/proto/meta"
 	ovpv1 "github.com/tsix2019/omniviewplus/proto/ovp/v1"
 	"github.com/tsix2019/omniviewplus/proto/validate"
+	"google.golang.org/protobuf/proto"
 )
 
 const publicIPTimeout = 10 * time.Second
@@ -152,13 +153,19 @@ func serve(ctx context.Context, cfg *config.Config, clk clock.Clock, exit func(i
 	ext := newExtension(ctx, ds, enabled, func(m *ovpv1.AgentMessage) bool {
 		return client != nil && client.Send(m)
 	}, clk, log)
-	caps := append(ext.Capabilities(), probeRunner.Capabilities()...)
-	if ghrelease.HasKey() {
-		// A release build refuses pushed upgrades without a valid signature;
-		// the hub must know before it pushes one (plan p2-07, D33).
-		caps = append(caps, capability.UpgradeSigned)
+	// What this host can do is asked again for every connection's Hello: a
+	// container runtime that starts after the agent brings its snapshot, log
+	// and probe capabilities with the next reconnect.
+	capabilities := func() []string {
+		caps := append(ext.Capabilities(), probeRunner.Capabilities()...)
+		if ghrelease.HasKey() {
+			// A release build refuses pushed upgrades without a valid signature;
+			// the hub must know before it pushes one (plan p2-07, D33).
+			caps = append(caps, capability.UpgradeSigned)
+		}
+		return caps
 	}
-	hello, err := buildHello(ctx, cfg, runner.Unsupported(), caps)
+	hello, err := buildHello(ctx, cfg, runner.Unsupported(), capabilities())
 	if err != nil {
 		return fail(err)
 	}
@@ -208,9 +215,12 @@ func serve(ctx context.Context, cfg *config.Config, clk clock.Clock, exit func(i
 		EnrollToken: enroll,
 		Fingerprint: fingerprint,
 		Hello:       hello,
-		HTTPClient:  hubClient,
-		Clock:       clk,
-		Log:         log,
+		// Runs on the transport loop, like Collect: the runner is only ever
+		// used from there.
+		BuildHello: helloBuilder(hello, runner.Unsupported, capabilities, log),
+		HTTPClient: hubClient,
+		Clock:      clk,
+		Log:        log,
 		Collect: func(ctx context.Context) []*ovpv1.Sample {
 			collected := runner.Collect(ctx)
 			if metricsExp != nil {
@@ -328,6 +338,27 @@ func buildHello(ctx context.Context, cfg *config.Config, unsupported, capabiliti
 		return nil, fmt.Errorf("cannot describe this host to the hub: %w", err)
 	}
 	return h, nil
+}
+
+// helloBuilder returns the transport's BuildHello: base with the
+// unsupported metrics and capabilities asked for again, validated as the
+// first Hello was. It returns nil, so that the transport sends the previous
+// Hello, if the result does not validate.
+func helloBuilder(base *ovpv1.Hello, unsupported, capabilities func() []string, log *slog.Logger) func() *ovpv1.Hello {
+	if log == nil {
+		log = slog.Default()
+	}
+	return func() *ovpv1.Hello {
+		h := proto.Clone(base).(*ovpv1.Hello)
+		// Copies: validate.Hello filters the lists in place.
+		h.UnsupportedMetrics = append([]string(nil), unsupported()...)
+		h.Capabilities = append([]string(nil), capabilities()...)
+		if err := validate.Hello(h); err != nil {
+			log.Warn("cannot describe this host to the hub again; sending the previous Hello", "err", err)
+			return nil
+		}
+		return h
+	}
 }
 
 // caPool returns the system roots plus the certificates in caFile
