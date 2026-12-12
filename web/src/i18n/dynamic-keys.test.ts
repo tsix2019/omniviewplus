@@ -32,6 +32,7 @@ describe('keys built at run time', () => {
       ...['active', 'scheduled', 'ended'].map((v) => `silences.state.${v}`),
       ...WINDOW_SCOPES.map((s) => `maintenance.scope.${s}`),
       ...['scopeValue', 'days', 'start', 'duration', 'tz', 'from', 'until', 'reason'].map((e) => `maintenance.errors.${e}`),
+      ...['delay', 'channels'].map((e) => `escalation.errors.${e}`),
       ...['d1h', 'd4h', 'd24h', 'd7d', 'custom'].map((v) => `silences.durations.${v}`),
       ...KINDS.flatMap((k) => [`probeHub.kinds.${k.kind}`, `probeHub.kindHelp.${k.kind}`]),
       ...PROBE_STATUSES.map((s) => `probeHub.status.${s}`),
