@@ -26,7 +26,7 @@
 
 ### 2.1 精简构建
 
-发布物新增 `ovp-agent-lite_<version>_linux_<arch>.tar.gz`：带 `ovp_lite` 构建标签（排除 GPU、SMART、存储池、容器、服务采集器）并用 `-ldflags "-s -w"` 构建。OpenWrt 包在 `x86_64` 和 `aarch64_*` 上使用完整版，其余架构使用精简版。
+不新增精简版发布物（用户决定，2026-12-13）：实测精简版只比完整版小约 0.2 MB，OpenWrt 包在所有架构上都使用完整版采集端，文档写明需要的闪存空间。第 2 期的 `ovp_lite` 构建标签（排除 GPU、SMART、存储池、容器、服务采集器，保留路由器采集器）继续保留，供自行构建使用；`ovp-agent diagnose` 显示当前是 `full` 还是 `lite` 构建。
 
 ### 2.2 状态文件
 
@@ -76,11 +76,11 @@ OpenWrt 上设为 `/var/run/ovp-agent/status.json`（内存盘，不写闪存）
 |---|---|
 | `x86_64` | `ovp-agent_…_linux_amd64` |
 | `aarch64` | `ovp-agent_…_linux_arm64` |
-| `arm`（v7） | `ovp-agent-lite_…_linux_armv7` |
-| `mipsel` | `ovp-agent-lite_…_linux_mipsle` |
-| `mips` | `ovp-agent-lite_…_linux_mips` |
-| `riscv64` | `ovp-agent-lite_…_linux_riscv64` |
-| `i386` | `ovp-agent-lite_…_linux_386` |
+| `arm`（v7） | `ovp-agent_…_linux_armv7` |
+| `mipsel` | `ovp-agent_…_linux_mipsle` |
+| `mips` | `ovp-agent_…_linux_mips` |
+| `riscv64` | `ovp-agent_…_linux_riscv64` |
+| `i386` | `ovp-agent_…_linux_386` |
 
 UCI 配置：
 
@@ -220,7 +220,7 @@ procd 脚本要点：`USE_PROCD=1`、`START=95`；`enabled` 为 0 或 `hub` 为�
 
 | 序号 | 计划 | 依赖 |
 |---|---|---|
-| 1 | OpenWrt 采集端：精简构建、状态文件、路由器采集器、`omniviewplus-agent` 包、「路由器」标签页 | 第 1 期；`agent/execx` 与 ICMP 若尚不存在则在本计划内建立（与第 2 期规格 4、5.1 的定义一致） |
+| 1 | OpenWrt 采集端：状态文件、路由器采集器、`omniviewplus-agent` 包、「路由器」标签页 | 第 1 期；`agent/execx` 与 ICMP 若尚不存在则在本计划内建立（与第 2 期规格 4、5.1 的定义一致） |
 | 2 | LuCI 应用、软件源、OpenWrt CI、安装脚本集成、iStore 材料 | 1 |
 | 3 | NAS：群晖、威联通、飞牛、unRAID、CasaOS、TrueNAS | 第 1 期 |
 | 4 | Proxmox、Helm、包管理器、各平台文档 | 第 1 期 |

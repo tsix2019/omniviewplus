@@ -107,7 +107,7 @@ log_level: info
 | `pools` | ZFS 存储池（`zpool`）、btrfs 文件系统（`btrfs`）和 Linux md 阵列（`/proc/mdstat`，只有健康状态）的健康状态、已用与总空间（`pool.*`），另有一份快照。仅 Linux | 5 分钟 |
 | `containers` | 每个容器的状态、CPU（占一个核的百分比，可能超过 100）、内存与上限、网络速率和重启次数（`container.*`），另有一份快照（名称、镜像、状态、健康状态、端口、重启次数）。通过 `OVP_DOCKER_HOST` 所指套接字上的 Docker Engine API 获取；Podman 应能通过它的 Docker 兼容套接字使用，但尚未验证。最多 200 个容器，按名称排序；列表被截断时快照里会注明。仅 Linux | 每次上报，至少 10 秒 |
 | `services` | 失败的 systemd 单元数（`svc.failed`）和可升级的软件包数（`pkg.updates`，来自 `apt`、`dnf`、`yum`、`apk`、`pacman` 或 `opkg`），另有一份列出失败单元的快照。仅 Linux | 5 分钟；软件包每 6 小时 |
-| `router` | `wan.up`、`wan.latency_ms`、`wan.loss_pct`、`wan.mwan3_online`、`conntrack.count`、`conntrack.max`、`wifi.clients`、`dhcp.leases`。仅 OpenWrt（需要 `/bin/ubus`，仅 Linux），其他系统上报为不支持。WAN 指采集端启动以来带过默认路由的接口：它掉线后继续以 `wan.up` 为 0 上报，除非是有意停用的（`ifdown` 或 `option auto '0'`）。采集端启动以来从未连通的备用 WAN 不上报，因此不会触发默认的「WAN 断开」告警；`wan.mwan3_online` 仍显示 mwan3 对它的判断，但 mwan3 不跟踪的接口（没有 `track_ip`）除外。探测经各 WAN 自己的设备发出：有 IPv4 地址的 WAN 探测 IPv4 目标，有 IPv6 地址的 WAN 探测 IPv6 目标；需要 root，或 Linux 5.7 及以上且采集端的组在 `net.ipv4.ping_group_range` 内；OpenWrt 服务以 root 运行。`wifi.clients` 按 radio 和 SSID 统计已连接的终端数，需要 ubus 对象 `iwinfo`：安装 LuCI 或 `rpcd-mod-iwinfo` 并重启采集端后启用，否则上报为不支持。`dhcp.leases` 需要 dnsmasq。不采集任何客户端的 MAC、IP 或主机名。只用录制的 `ubus` 输出测试过，尚未在真实路由器上验证 | 每次上报；`ubus` 最多每 10 秒调用一次；WAN 探测每 30 秒一次 |
+| `router` | `wan.up`、`wan.latency_ms`、`wan.loss_pct`、`wan.mwan3_online`、`conntrack.count`、`conntrack.max`、`wifi.clients`、`dhcp.leases`。仅 OpenWrt（需要 `/bin/ubus`，仅 Linux），其他系统上报为不支持。哪些接口算作 WAN 见[路由器的 WAN](#router-wan)。`wan.mwan3_online` 显示 mwan3 对其管理的每个接口的判断，但 mwan3 不跟踪的接口（没有 `track_ip`）除外。探测经各 WAN 自己的设备发出：有 IPv4 地址的 WAN 探测 IPv4 目标，有 IPv6 地址的 WAN 探测 IPv6 目标；需要 root，或 Linux 5.7 及以上且采集端的组在 `net.ipv4.ping_group_range` 内；OpenWrt 服务以 root 运行。`wifi.clients` 按 radio 和 SSID 统计已连接的终端数，需要 ubus 对象 `iwinfo`：安装 LuCI 或 `rpcd-mod-iwinfo` 并重启采集端后启用，否则上报为不支持。`dhcp.leases` 需要 dnsmasq。不采集任何客户端的 MAC、IP 或主机名。只用录制的 `ubus` 输出测试过，尚未在真实路由器上验证 | 每次上报；`ubus` 最多每 10 秒调用一次；WAN 探测每 30 秒一次 |
 
 采集端还会上报硬件清单（系统、CPU、内存、磁盘、网卡、主板）和本机 IP 地址，不读取任何序列号，`smartctl` 输出里的序列号也不读取。
 
@@ -126,6 +126,19 @@ log_level: info
 - 采集端每 30 分钟读取一次 SMART 数据，这会唤醒处于休眠状态的硬盘。
 - 失败单元的统计需要 systemd。在加固过的 systemd 单元下，`dnf` 和 `yum` 只读取已有的缓存（`-C`），所以 `pkg.updates` 的新旧取决于系统上一次刷新元数据的时间。`btrfs filesystem usage` 在没有 `CAP_SYS_ADMIN` 时能否工作，尚未在真实系统上验证。
 - Docker 镜像中的采集端看不到宿主机的系统服务和软件包，所以那里不支持 `svc.failed` 和 `pkg.updates`。容器中哪些采集器可用，见 [Docker 安装](/zh/guide/install-docker#containers-and-the-docker-socket)。
+
+### 路由器的 WAN {#router-wan}
+
+`router` 采集器为每个 WAN 上报 `wan.up`（1 为连通，0 为断开）；`wan.up` 持续 60 秒低于 1 时，服务端默认的「WAN 断开」规则触发告警。采集端只在内存中记录这些状态，因此每次重启后重新判断。
+
+- 采集端启动以来带过默认路由的接口算作 WAN。它之后断开仍是 WAN，以 0 上报。
+- 采集端启动以来还没有任何接口带过默认路由时，名为 `wan` 的接口也会上报。因此路由器开机或采集端重启时上联已经断开，也会以 0 上报。
+- 其他接口在带上默认路由之前都不算 WAN，由 mwan3 管理的也一样。空闲的备用线路，或者作为无线接入点使用的路由器上闲置的 WAN 口，都不会触发告警。
+- 被有意关闭的接口（`ifdown` 或 `option auto '0'`）在重新启用之前不上报。
+
+多 WAN 路由器上的剩余限制：采集端启动时若一条上联断开、另一条正常，正常的那条带有默认路由，断开的那条要等它连通过一次之后才会上报。
+
+接口停止上报时（`ifdown`，或从网络配置中删除），如果它的「WAN 断开」告警正在触发，该指标即为无数据，而无数据的告警既不触发也不恢复（见[告警](/zh/guide/alerts)）。告警会一直保持，直到该接口再次以连通上报；可以确认该告警以停止重复通知。
 
 ## 容器日志
 
