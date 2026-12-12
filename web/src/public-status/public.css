@@ -1,0 +1,47 @@
+/* Styles of the public status page. The design tokens and base typography
+   (styles/tokens.css, styles/base.css) are loaded by main.ts for both entries. */
+.ps-page { max-width: 880px; margin: 0 auto; padding: 32px 16px 48px; display: flex; flex-direction: column; gap: 16px; color: var(--ovp-text); }
+.ps-head { display: flex; flex-direction: column; gap: 4px; }
+.ps-title { margin: 0; font-size: 1.6rem; }
+.ps-desc { margin: 0; color: var(--ovp-text-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ps-muted { color: var(--ovp-text-2); }
+.ps-card {
+  padding: 16px;
+  border: 1px solid var(--ovp-border);
+  border-radius: var(--ovp-radius-md);
+  background: var(--ovp-surface);
+  backdrop-filter: blur(var(--ovp-blur));
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.ps-overall { flex-direction: row; align-items: center; font-size: 1.1rem; }
+.ps-heading { margin: 8px 0 0; font-size: 1rem; color: var(--ovp-text-2); }
+.ps-item { display: flex; flex-direction: column; gap: 6px; padding-bottom: 12px; border-bottom: 1px solid var(--ovp-border); }
+.ps-item:last-child { border-bottom: 0; padding-bottom: 0; }
+.ps-item__head { display: flex; justify-content: space-between; gap: 8px; }
+.ps-name { font-weight: 500; overflow-wrap: anywhere; }
+.ps-status { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.ps-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--ovp-text-2); }
+.ps-dot[data-status='up'] { background: var(--ovp-ok); }
+.ps-dot[data-status='degraded'] { background: var(--ovp-warn); }
+.ps-dot[data-status='down'] { background: var(--ovp-crit); }
+.ps-bars__row { display: flex; gap: 2px; height: 28px; }
+.ps-bar { flex: 1; border-radius: 2px; background: var(--ovp-border); }
+.ps-bar[data-level='ok'] { background: var(--ovp-ok); }
+.ps-bar[data-level='warn'] { background: var(--ovp-warn); }
+.ps-bar[data-level='crit'] { background: var(--ovp-crit); }
+.ps-uptime { display: flex; flex-wrap: wrap; gap: 16px; margin: 0; font-size: 0.85rem; }
+.ps-uptime div { display: flex; gap: 6px; }
+.ps-uptime dt { color: var(--ovp-text-2); }
+.ps-uptime dd { margin: 0; font-variant-numeric: tabular-nums; }
+.ps-incident h3 { margin: 0; font-size: 1rem; overflow-wrap: anywhere; }
+.ps-incident p { margin: 4px 0 0; }
+.ps-body { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ps-foot { text-align: center; font-size: 0.8rem; }
+.ps-btn { align-self: flex-start; padding: 8px 14px; border: 1px solid var(--ovp-border); border-radius: 8px; background: var(--ovp-surface); color: var(--ovp-text); font: inherit; cursor: pointer; }
+.ps-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+.ps-sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+@media (prefers-reduced-transparency: reduce) {
+  .ps-card { backdrop-filter: none; background: var(--ovp-surface-solid); }
+}
