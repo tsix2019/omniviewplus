@@ -27,11 +27,15 @@ func TestRoleFromClaims(t *testing.T) {
 		{"empty map", map[string]any{"groups": []any{"ovp-admins"}}, "groups", nil, "", false},
 		{"wrong type", map[string]any{"groups": 42}, "groups", roleMap, "", false},
 		{"path through non-object", map[string]any{"a": "x"}, "a.b", roleMap, "", false},
-		// Values are cleaned the way role_map keys were cleaned when saved
-		// (display.Clean, then TrimSpace), so they compare like for like.
-		{"value with spaces", map[string]any{"groups": []any{"  ovp-ops "}}, "groups", roleMap, "operator", true},
-		{"value with bidi controls", map[string]any{"groups": "ovp-\u202eadmins"}, "groups", roleMap, "admin", true},
-		{"value with control characters", map[string]any{"groups": "ovp-\x00ops\x07"}, "groups", roleMap, "operator", true},
+		// Exact match, failing closed: a value that cleaning would change
+		// (spaces, control or bidi characters) is a look-alike and matches
+		// nothing. The keys were stored clean.
+		{"value with spaces", map[string]any{"groups": []any{"  ovp-ops "}}, "groups", roleMap, "", false},
+		{"look-alike with spaces", map[string]any{"groups": " ovp-admins "}, "groups", roleMap, "", false},
+		{"look-alike with bidi controls", map[string]any{"groups": "ovp-\u202eadmins"}, "groups", roleMap, "", false},
+		{"look-alike with a NUL", map[string]any{"groups": "ovp-admins\x00"}, "groups", roleMap, "", false},
+		{"value with control characters", map[string]any{"groups": "ovp-\x00ops\x07"}, "groups", roleMap, "", false},
+		{"look-alike next to the real value", map[string]any{"groups": []any{"ovp-admins\x00", "ovp-ops"}}, "groups", roleMap, "operator", true},
 		{"value is case-sensitive", map[string]any{"groups": "OVP-ADMINS"}, "groups", roleMap, "", false},
 		{"overlong value never matches", map[string]any{"groups": "ovp-admins" + strings.Repeat("\x00", 600)}, "groups", roleMap, "", false},
 		{"not a role in the map", map[string]any{"groups": "g"}, "groups", map[string]string{"g": "owner"}, "", false},

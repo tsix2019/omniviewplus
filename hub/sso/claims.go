@@ -17,21 +17,19 @@ const maxUsernameBase = 60
 // highest matching role. matched is false when claimName is empty, the claim
 // is absent, or no value is in roleMap.
 //
-// Claim values are cleaned like the role_map keys were when they were saved
-// (display.Clean, then TrimSpace, A3-1), so a value with control or bidi
-// characters compares like for like. Values that are too long to be a key
-// never match.
+// Matching is exact and fails closed: the role_map keys were stored clean
+// (display.Clean, then TrimSpace, A3-1), and a claim value that cleaning
+// would change (surrounding spaces, control, bidi or invalid UTF-8
+// characters) matches nothing, so a look-alike such as "ovp-\u202eadmins"
+// or "ovp-admins\x00" cannot map to the role of the clean key.
 func roleFromClaims(claims map[string]any, claimName string, roleMap map[string]string) (string, bool) {
 	if claimName == "" || len(roleMap) == 0 {
 		return "", false
 	}
 	best := ""
 	for _, v := range claimStrings(lookupClaim(claims, claimName)) {
-		if len(v) > 4*maxRoleMapKey {
-			continue
-		}
-		v = strings.TrimSpace(display.Clean(v, 4*maxRoleMapKey))
-		if v == "" || utf8.RuneCountInString(v) > maxRoleMapKey {
+		if v == "" || utf8.RuneCountInString(v) > maxRoleMapKey ||
+			strings.TrimSpace(display.Clean(v, maxRoleMapKey)) != v {
 			continue
 		}
 		if r, ok := roleMap[v]; ok && roleRank[r] > roleRank[best] {
