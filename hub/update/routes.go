@@ -26,9 +26,9 @@ func (s *Service) RegisterRoutes(srv *api.Server) {
 	})
 
 	srv.Handle("POST /api/v1/devices/{id}/upgrade", auth.RoleOperator, func(w http.ResponseWriter, r *http.Request) error {
-		// Same rule as the REST layer's path ids: positive integers only, else 404.
-		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-		if err != nil || id <= 0 {
+		// Same rule as every other route's path ids (api.ParseID), else 404.
+		id, ok := api.ParseID(r.PathValue("id"))
+		if !ok {
 			return api.Error(http.StatusNotFound, "not_found", "no such device")
 		}
 		var req struct {

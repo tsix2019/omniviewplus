@@ -23,11 +23,7 @@ import (
 
 // pathIDExempt lists the {id} routes this test does not hold to api.ParseID
 // yet, with the reason. Keep it empty: an entry is a known bug.
-var pathIDExempt = map[string]string{
-	// hub/update still parses with strconv.ParseInt ("+1" and "01" pass);
-	// it belongs to the signing-chain tasks and is changed there.
-	"POST /api/v1/devices/{id}/upgrade": "hub/update not yet on api.ParseID",
-}
+var pathIDExempt = map[string]string{}
 
 // Every registered route with an {id} wildcard answers a non-canonical id
 // with the same JSON 404 as a missing resource, although the resource with
