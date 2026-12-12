@@ -39,6 +39,7 @@ type fakeS3 struct {
 	parts      int      // part uploads received
 	failParts  bool     // when set, every part upload is answered 500
 	aborts     []string // upload ids of every abort (DELETE ?uploadId) request
+	waiting    int      // stalled PUTs currently waiting
 }
 
 type upload struct {
@@ -136,6 +137,13 @@ func (f *fakeS3) aborted() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]string(nil), f.aborts...)
+}
+
+// putsWaiting returns the number of stalled PUTs currently waiting.
+func (f *fakeS3) putsWaiting() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.waiting
 }
 
 // partCount returns the number of multipart part uploads received.
@@ -380,6 +388,14 @@ func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			// Consume the body first: net/http notices a closed connection,
 			// and cancels the request context, only once the body is read.
 			_, _ = io.Copy(io.Discard, r.Body)
+			f.mu.Lock()
+			f.waiting++
+			f.mu.Unlock()
+			defer func() {
+				f.mu.Lock()
+				f.waiting--
+				f.mu.Unlock()
+			}()
 			select {
 			case <-r.Context().Done(): // the client gave up; nothing is stored
 			case <-stall:

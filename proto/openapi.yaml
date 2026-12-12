@@ -1978,6 +1978,24 @@ paths:
               schema: { $ref: "#/components/schemas/OIDCSettings" }
         default: { $ref: "#/components/responses/Error" }
 
+  /api/v1/system/s3:
+    get:
+      operationId: getS3BackupStatus
+      tags: [system]
+      summary: Read-only status of the S3 backup (admin)
+      x-min-role: admin
+      description: >-
+        S3 backup is configured with backup.s3.* in the config file or OVP_BACKUP_S3_*
+        environment variables, not through the API. Credentials are never returned.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/S3BackupStatus"
+        default: { $ref: "#/components/responses/Error" }
+
   /metrics:
     get:
       operationId: getPrometheusMetrics
@@ -3834,3 +3852,43 @@ components:
         redirect_url:
           type: string
           description: Callback URL to register at the provider; "" when public_url is not configured.
+    S3BackupStatus:
+      type: object
+      additionalProperties: false
+      required:
+        - configured
+        - endpoint
+        - region
+        - bucket
+        - prefix
+        - keep
+        - last_upload_at
+        - last_object
+        - last_error
+      properties:
+        configured:
+          type: boolean
+          description: False when neither endpoint nor bucket is set; endpoint, region, bucket and prefix are then empty.
+        endpoint:
+          type: string
+          description: Scheme and host of the endpoint.
+        region:
+          type: string
+        bucket:
+          type: string
+        prefix:
+          type: string
+          description: Normalised key prefix, either empty or ending in "/".
+        keep:
+          type: integer
+          description: Number of backups kept in the bucket.
+        last_upload_at:
+          type: integer
+          format: int64
+          description: Unix milliseconds of the last successful upload; 0 when there has been none.
+        last_object:
+          type: string
+          description: Object key of the last successful upload.
+        last_error:
+          type: string
+          description: 'Text of the most recent failure (upload, or "prune: ..."), with credentials and the endpoint removed; empty after a success.'

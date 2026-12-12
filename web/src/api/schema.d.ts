@@ -1310,6 +1310,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/system/s3": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read-only status of the S3 backup (admin)
+         * @description S3 backup is configured with backup.s3.* in the config file or OVP_BACKUP_S3_* environment variables, not through the API. Credentials are never returned.
+         */
+        get: operations["getS3BackupStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/metrics": {
         parameters: {
             query?: never;
@@ -2911,6 +2931,27 @@ export interface components {
             disable_password_login: boolean;
             /** @description Callback URL to register at the provider; "" when public_url is not configured. */
             redirect_url: string;
+        };
+        S3BackupStatus: {
+            /** @description False when neither endpoint nor bucket is set; endpoint, region, bucket and prefix are then empty. */
+            configured: boolean;
+            /** @description Scheme and host of the endpoint. */
+            endpoint: string;
+            region: string;
+            bucket: string;
+            /** @description Normalised key prefix, either empty or ending in "/". */
+            prefix: string;
+            /** @description Number of backups kept in the bucket. */
+            keep: number;
+            /**
+             * Format: int64
+             * @description Unix milliseconds of the last successful upload; 0 when there has been none.
+             */
+            last_upload_at: number;
+            /** @description Object key of the last successful upload. */
+            last_object: string;
+            /** @description Text of the most recent failure (upload, or "prune: ..."), with credentials and the endpoint removed; empty after a success. */
+            last_error: string;
         };
     };
     responses: {
@@ -5494,6 +5535,27 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OIDCSettings"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getS3BackupStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["S3BackupStatus"];
                 };
             };
             default: components["responses"]["Error"];
