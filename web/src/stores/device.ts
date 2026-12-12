@@ -4,7 +4,7 @@ import { ApiError, apiFetch } from '@/api/client'
 import { withQuery } from '@/api/query'
 import { openStream } from '@/api/sse'
 import type {
-  Alert, AlertList, DeviceDetail, Inventory, MetricsResponse, Probe, ProbeHistory, ProbeInput, Schemas, StreamDeviceStatus, StreamMetrics, StreamProbe,
+  Alert, AlertList, DeviceDetail, Inventory, MetricsResponse, Probe, ProbeHistory, Schemas, StreamDeviceStatus, StreamMetrics, StreamProbe,
 } from '@/api/types'
 import { isTooManySeries } from '@/composables/useErrorText'
 import { appendLive, applySamples, HISTORY_GROUPS, RANGE_MS, rangeWindow, type RangeKey } from '@/models/metrics'
@@ -196,17 +196,6 @@ export const useDeviceStore = defineStore('device', () => {
     return apiFetch<Schemas['DeviceUpgradeResponse']>('POST', `${base()}/upgrade`, {})
   }
 
-  async function saveProbe(input: ProbeInput, probeId?: number): Promise<Probe> {
-    const gen = generation
-    const saved = probeId
-      ? await apiFetch<Probe>('PUT', `/api/v1/probes/${probeId}`, input)
-      : await apiFetch<Probe>('POST', `${base()}/probes`, input)
-    if (gen !== generation) return saved
-    const others = probes.value.filter((p) => p.id !== saved.id)
-    probes.value = [...others, saved].sort((a, b) => a.name.localeCompare(b.name))
-    return saved
-  }
-
   async function deleteProbe(probeId: number): Promise<void> {
     const gen = generation
     await apiFetch<void>('DELETE', `/api/v1/probes/${probeId}`)
@@ -217,6 +206,6 @@ export const useDeviceStore = defineStore('device', () => {
   return {
     id, detail, notFound, probes, alerts, inventory, range, history, historyLoading, historyTooMany, probeHistory,
     open, close, loadDetail, loadProbes, loadAlerts, loadInventory, loadHistory, loadProbeHistory, setRange, onEvent,
-    refreshInventory, upgradeAgent, saveProbe, deleteProbe,
+    refreshInventory, upgradeAgent, deleteProbe,
   }
 })

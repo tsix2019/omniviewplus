@@ -287,7 +287,6 @@
   "probes": {
     "title": "探测",
     "add": "新建探测",
-    "edit": "编辑探测",
     "delete": "删除探测",
     "deleteConfirm": "删除探测 {name} 及其历史？",
     "empty": "没有探测。",
@@ -299,30 +298,11 @@
       "process": "进程"
     },
     "target": "目标",
-    "targetHint": {
-      "http": "完整网址，例如 https://example.com/health",
-      "tcp": "主机:端口，例如 db.lan:5432 或 [::1]:22",
-      "process": "进程名，例如 nginx"
-    },
-    "targetHttp": "请输入以 http:// 或 https:// 开头的地址。",
-    "targetTcp": "请输入 主机:端口，端口为 1 到 65535。",
-    "interval": "间隔（秒）",
-    "timeout": "超时（秒）",
-    "expectStatus": "期望状态码",
-    "expectStatusHint": "0 表示接受 200 到 399 的任意状态码。",
-    "expect": "期望关键字",
-    "expectHint": "响应内容必须包含这段文字；留空则不检查。",
     "lastChecked": "最近检查",
     "history": "历史",
     "latency": "延迟",
     "success": "成功率",
-    "availability": "{name}：此范围内可用率 {value}",
-    "state": {
-      "ok": "正常",
-      "fail": "失败",
-      "pending": "等待结果",
-      "disabled": "已停用"
-    }
+    "availability": "{name}：此范围内可用率 {value}"
   },
   "inventory": {
     "title": "硬件清单",

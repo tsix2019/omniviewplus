@@ -238,19 +238,8 @@ describe('device store', () => {
     expect(store.detail?.device.id).toBe(4)
   })
 
-  it('does not touch probes when the device changed during save or delete', async () => {
+  it('does not touch probes when the device changed during a delete', async () => {
     const store = useDeviceStore()
-    await store.open(4)
-    const pending = deferred<unknown>()
-    api.mockReset()
-    api.mockReturnValueOnce(pending.promise as never)
-    const save = store.saveProbe({ name: 'x', kind: 'tcp', target: 'a:1', interval_sec: 60, timeout_sec: 10, expect: '', expect_status: 0, severity: 'warning', enabled: true })
-    store.close()
-    pending.resolve({ id: 20, device_id: 4, name: 'x', kind: 'tcp', target: 'a:1', interval_sec: 60, timeout_sec: 10, expect: '', expect_status: 0, severity: 'warning', enabled: true, last_ok: null, last_checked_at: 0, runner: 'agent', params: {}, last_value: null, agent_supported: true, created_at: 0 })
-    await save
-    expect(store.probes).toEqual([])
-
-    api.mockImplementation(async (method, path) => route(method, path) as never)
     await store.open(4)
     const del = deferred<unknown>()
     api.mockReset()

@@ -287,7 +287,6 @@
   "probes": {
     "title": "Probes",
     "add": "Add probe",
-    "edit": "Edit probe",
     "delete": "Delete probe",
     "deleteConfirm": "Delete the probe {name} and its history?",
     "empty": "No probes.",
@@ -299,30 +298,11 @@
       "process": "Process"
     },
     "target": "Target",
-    "targetHint": {
-      "http": "Full URL, for example https://example.com/health",
-      "tcp": "host:port, for example db.lan:5432 or [::1]:22",
-      "process": "Process name, for example nginx"
-    },
-    "targetHttp": "Enter an address that starts with http:// or https://.",
-    "targetTcp": "Enter host:port with a port from 1 to 65535.",
-    "interval": "Interval (seconds)",
-    "timeout": "Timeout (seconds)",
-    "expectStatus": "Expected status",
-    "expectStatusHint": "0 accepts any status from 200 to 399.",
-    "expect": "Expected keyword",
-    "expectHint": "The response body must contain this text. Leave empty to skip.",
     "lastChecked": "Last checked",
     "history": "History",
     "latency": "Latency",
     "success": "Success rate",
-    "availability": "{name}: availability {value} in this range",
-    "state": {
-      "ok": "Up",
-      "fail": "Down",
-      "pending": "Pending",
-      "disabled": "Disabled"
-    }
+    "availability": "{name}: availability {value} in this range"
   },
   "inventory": {
     "title": "Hardware inventory",
