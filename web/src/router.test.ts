@@ -144,8 +144,13 @@ describe('public status pages', () => {
     expect(leave).toHaveBeenCalledWith('/status/main')
     leave.mockReset()
     // Only the slugs the public entry accepts leave the panel, so a full load
-    // can never come back here and loop.
-    for (const p of ['/status/Bad', '/status/a/b', '/status/']) expect((await go(p)).name, p).toBe('not-found')
+    // can never come back here and loop. vue-router matches paths without
+    // regard to case unless a route is sensitive: true. Without it /Status/main
+    // or /status/Bad would leave the panel, the hub (or the Vite dev server)
+    // would answer with the panel shell or a 404, the public entry would refuse
+    // the path (detect.ts is case-sensitive, like the hub's slugs) and the panel
+    // would boot and leave again.
+    for (const p of ['/status/Bad', '/Status/main', '/STATUS/main', '/status/a/b', '/status/']) expect((await go(p)).name, p).toBe('not-found')
     expect(leave).not.toHaveBeenCalled()
   })
 })
