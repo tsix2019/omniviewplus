@@ -154,6 +154,7 @@ async function upgrade(): Promise<void> {
         <HistoryCharts :charts="charts" :loading="store.historyLoading" />
       </GlassCard>
 
+      <p class="row"><RouterLink class="link" :to="{ name: 'probes' }">{{ t('probeHub.nav') }} →</RouterLink></p>
       <div class="grid detail__split">
         <ProbesPanel :can-edit="canOperate" />
         <RecentAlerts :alerts="store.alerts" />

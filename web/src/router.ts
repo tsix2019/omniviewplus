@@ -24,6 +24,7 @@ export const routes: RouteRecordRaw[] = [
   { path: '/devices/:id(\\d+)/containers/:name', name: 'container-detail', component: () => import('./views/ContainerDetailView.vue'), meta: { minRole: 'viewer', titleKey: 'deep.tabs.containers' } },
   { path: '/board', name: 'board', component: () => import('./views/BoardView.vue'), meta: { minRole: 'viewer', titleKey: 'nav.board' } },
   { path: '/alerts', name: 'alerts', component: () => import('./views/AlertsView.vue'), meta: { minRole: 'viewer', titleKey: 'nav.alerts' } },
+  { path: '/probes', name: 'probes', component: () => import('./views/ProbesView.vue'), meta: { minRole: 'viewer', titleKey: 'probeHub.nav' } },
   {
     path: '/settings',
     name: 'settings',
