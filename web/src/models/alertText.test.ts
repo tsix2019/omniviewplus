@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { Alert } from '@/api/types'
 import { createAppI18n } from '@/i18n'
 import { alertDetail } from './alertText'
@@ -68,5 +68,18 @@ describe('alertDetail', () => {
   it('keeps names as plain text and strips direction controls', () => {
     const a = alert({ value: 1, facts: { metric: 'm', label: '<b>x</b>\u202egnp.exe', op: '>', threshold: 0 } })
     expect(render(a, 'en')).toBe('m{<b>x</b>gnp.exe} = 1 (threshold > 0)')
+  })
+
+  it('builds one number format per locale', () => {
+    const spy = vi.spyOn(Intl, 'NumberFormat')
+    try {
+      const t = createAppI18n('en').global.t
+      // fr is not used by the other tests, so its format is not cached yet.
+      expect(alertDetail(offline, t, 'fr')).toBe('No report for 320s (threshold 90s)')
+      expect(alertDetail(metric, t, 'fr')).toBe('disk.usage{/data} = 95,46 (threshold > 90 for 60s)')
+      expect(spy.mock.calls.filter(([loc]) => loc === 'fr')).toHaveLength(1)
+    } finally {
+      spy.mockRestore()
+    }
   })
 })

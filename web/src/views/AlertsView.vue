@@ -38,8 +38,9 @@ const tabs = computed(() => [
   { value: 'history' as const, label: t('alerts.tabHistory') },
 ])
 
-// The panel's own text from the alert's facts, in the reader's language (D38).
-const detail = (a: Alert) => alertDetail(a, t, locale.value)
+// The panel's own text from the alert's facts, in the reader's language
+// (D38), phrased once per firing alert and looked up by id in the table.
+const details = computed(() => new Map(store.firing.map((a) => [a.id, alertDetail(a, t, locale.value)])))
 const duration = (a: Alert) => formatDuration(((a.resolved_at ?? now.value) - a.fired_at) / 1000)
 
 const firingColumns = computed<Column<Alert>[]>(() => [
@@ -102,7 +103,7 @@ async function more(): Promise<void> {
         <template #cell-severity="{ row }"><StatusPill :tone="severityTone(row.severity)">{{ t(`severity.${row.severity}`) }}</StatusPill> <StatusPill v-if="row.escalated_at" tone="warn">{{ t('escalation.escalatedBadge') }}</StatusPill></template>
         <template #cell-title="{ row }">
           <div class="alert__title">{{ row.title }}</div>
-          <div v-if="detail(row)" class="muted alert__detail">{{ detail(row) }}</div>
+          <div v-if="details.get(row.id)" class="muted alert__detail">{{ details.get(row.id) }}</div>
         </template>
         <template #cell-device="{ row }">
           <RouterLink v-if="row.device_id > 0" class="link" :to="{ name: 'device', params: { id: row.device_id } }">{{ row.device_name || `#${row.device_id}` }}</RouterLink>

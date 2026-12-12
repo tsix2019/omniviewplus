@@ -6,7 +6,6 @@ vi.mock('@/api/sse', () => ({ openStream: vi.fn(() => vi.fn()) }))
 
 import { apiFetch } from '@/api/client'
 import type { Alert } from '@/api/types'
-import { createAppI18n } from '@/i18n'
 import { mountOptions } from '@/test/mount'
 import { signInAs } from '@/test/session'
 import AlertsView from './AlertsView.vue'
@@ -42,9 +41,7 @@ describe('AlertsView', () => {
       ],
       next_cursor: null,
     })
-    // mountOptions installs English; this test needs its own zh-CN i18n (review A12-1).
-    const options = mountOptions()
-    options.global.plugins = [options.global.plugins[0]!, createAppI18n('zh-CN')]
+    const options = mountOptions('zh-CN')
     signInAs('viewer')
     const w = mount(AlertsView, options)
     await flushPromises()

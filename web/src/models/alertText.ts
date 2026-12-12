@@ -9,6 +9,19 @@ function plain(s: string | undefined): string {
   return (s ?? '').replace(BIDI, '')
 }
 
+// One number format per locale: building an Intl.NumberFormat is costly, and
+// a table phrases many alerts at once.
+const formats = new Map<string, Intl.NumberFormat>()
+
+function numberFormat(locale: string): Intl.NumberFormat {
+  let nf = formats.get(locale)
+  if (nf === undefined) {
+    nf = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 })
+    formats.set(locale, nf)
+  }
+  return nf
+}
+
 // Translate is the part of vue-i18n's t that alertDetail uses: a key and its
 // named values. Both useI18n().t and i18n.global.t fit it.
 export type Translate = (key: string, named: Record<string, unknown>) => string
@@ -21,7 +34,7 @@ export type Translate = (key: string, named: Record<string, unknown>) => string
 export function alertDetail(a: Alert, t: Translate, locale: string): string {
   const f = a.facts
   if (f === null) return a.detail
-  const nf = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 })
+  const nf = numberFormat(locale)
   const num = (v: number | null | undefined) => (v === null || v === undefined ? '' : nf.format(v))
   switch (a.kind) {
     case 'metric': {
