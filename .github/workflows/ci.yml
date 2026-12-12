@@ -29,11 +29,17 @@ jobs:
       - name: Vet
         run: go vet -tags nowebui ./...
       - name: Test
+        env:
+          # On Linux the runner's OpenSSL 3 must verify Ed25519, so the
+          # install-hub.sh signature tests fail instead of skipping
+          # (deploy/install-hub_sig_test.go).
+          OVP_TEST_OPENSSL: ${{ runner.os == 'Linux' && 'ed25519' || '' }}
         run: go test -tags nowebui ./...
       - name: Test with the race detector
         if: runner.os == 'Linux'
         env:
           CGO_ENABLED: "1"
+          OVP_TEST_OPENSSL: ed25519
         run: go test -race -tags nowebui ./...
 
   generated:
