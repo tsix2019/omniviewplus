@@ -729,6 +729,25 @@ func TestOIDC_RateLimited(t *testing.T) {
 	f.start(t)
 }
 
+// The limit runs before anything else, so throttled requests cost no
+// settings read; it applies while OIDC is disabled too.
+func TestOIDC_RateLimitRunsFirst(t *testing.T) {
+	e, _ := newFixture(t, hubtest.Origin, nil) // disabled
+	for i := range flowRateLimit {
+		path := "/api/v1/auth/oidc/start"
+		if i%2 == 1 {
+			path = "/api/v1/auth/oidc/callback?code=x&state=y"
+		}
+		if resp := e.Do(hubtest.Anonymous, http.MethodGet, path, nil); resp.Status != http.StatusNotFound {
+			t.Fatalf("request %d = %d %s", i, resp.Status, resp.Body)
+		}
+	}
+	resp := e.Do(hubtest.Anonymous, http.MethodGet, "/api/v1/auth/oidc/start", nil)
+	if resp.Status != http.StatusTooManyRequests || resp.ErrorCode() != "rate_limited" {
+		t.Fatalf("over the limit while disabled = %d %s", resp.Status, resp.Body)
+	}
+}
+
 // A hub served under a sub-path scopes the flow cookie to it, so the
 // browser sends it to the callback there.
 func TestOIDC_FlowCookiePathFollowsPublicURL(t *testing.T) {

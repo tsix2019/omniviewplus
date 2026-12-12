@@ -182,11 +182,12 @@ func (s *Service) limit(w http.ResponseWriter, r *http.Request) error {
 
 // GET /api/v1/auth/oidc/start (public)
 func (s *Service) handleStart(w http.ResponseWriter, r *http.Request) error {
-	cfg, err := s.enabledSettings(r.Context())
-	if err != nil {
+	// The limit comes first, so a throttled request costs no settings read.
+	if err := s.limit(w, r); err != nil {
 		return err
 	}
-	if err := s.limit(w, r); err != nil {
+	cfg, err := s.enabledSettings(r.Context())
+	if err != nil {
 		return err
 	}
 	authURL, err := s.beginWith(w, r, cfg, flowState{Return: localReturnPath(r.URL.Query().Get("redirect"))})
@@ -212,11 +213,11 @@ func (s *Service) handleStart(w http.ResponseWriter, r *http.Request) error {
 // the injected clock; the nonce, azp, iat and sub are checked here.
 func (s *Service) handleCallback(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
-	cfg, err := s.enabledSettings(ctx)
-	if err != nil {
+	if err := s.limit(w, r); err != nil {
 		return err
 	}
-	if err := s.limit(w, r); err != nil {
+	cfg, err := s.enabledSettings(ctx)
+	if err != nil {
 		return err
 	}
 
