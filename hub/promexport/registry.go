@@ -19,6 +19,8 @@ func registryNames() []string {
 		metrics.ContainerState, metrics.ContainerCPU, metrics.ContainerMem, metrics.ContainerMemLimit,
 		metrics.ContainerRxBps, metrics.ContainerTxBps, metrics.ContainerRestarts,
 		metrics.SvcFailed, metrics.PkgUpdates,
+		metrics.WANUp, metrics.WANLatencyMS, metrics.WANLossPct, metrics.WANMwan3Online,
+		metrics.ConntrackCount, metrics.ConntrackMax, metrics.WiFiClients, metrics.DHCPLeases,
 	)
 }
 

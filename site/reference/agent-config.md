@@ -40,6 +40,8 @@ Use the flag `--config <path>` to load a different file. A file named this way m
 | `OVP_SMARTCTL` | `--smartctl` | `smartctl` | empty (look up `smartctl` in `PATH`) | Path of the `smartctl` executable for the `smart` collector |
 | `OVP_CONTAINER_LOGS` | `--container-logs` | `container_logs` | `true` | With `false` the agent does not offer container logs and refuses log requests from the hub |
 | `OVP_PROBE_WRITE` | `--probe-write` | `probe_write` | `false` | Let multistep probes send `POST`, `PUT` and `DELETE` requests, request bodies and values extracted from earlier steps. See [Write requests in probes](#probe-write) |
+| `OVP_STATUS_FILE` | `--status-file` | `status_file` | empty | Write the agent's connection status as JSON to this file every 30 seconds and whenever it changes. Empty: no file. The OpenWrt package sets `/var/run/ovp-agent/status.json` |
+| `OVP_WAN_PING_TARGETS` | `--wan-ping-targets` | `wan_ping_targets` | `223.5.5.5,1.1.1.1` | Router collector: up to 4 IP addresses pinged through every WAN interface every 30 seconds, 3 packets each. Host names are not accepted |
 
 Two more switches exist that are not in the table. `--config` is a flag only (see above). `OVP_INSTALL_TYPE` is an environment variable only: `docker`, `package` or unset for a plain binary. The Docker image sets it to `docker`; for `docker` and `package` the agent never replaces its own binary, because the image or the package manager owns it. You normally never set it yourself.
 

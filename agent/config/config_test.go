@@ -144,6 +144,7 @@ func TestLoadAllEnvKeys(t *testing.T) {
 		"OVP_CA_FILE": "ca", "OVP_PUBLIC_IP_URL": "https://ip", "OVP_GITHUB_MIRROR": "https://m",
 		"OVP_LOG_LEVEL": "debug", "OVP_DOCKER_HOST": "unix:///d.sock", "OVP_SMARTCTL": "/sbin/smartctl",
 		"OVP_CONTAINER_LOGS": "false", "OVP_PROBE_WRITE": "true",
+		"OVP_STATUS_FILE": "/run/s.json", "OVP_WAN_PING_TARGETS": "9.9.9.9",
 	}
 	c, err := Load([]string{"--config", writeFile(t, "")}, env(e))
 	if err != nil {
@@ -154,6 +155,7 @@ func TestLoadAllEnvKeys(t *testing.T) {
 		Collectors: "host", ProbeAllow: "any", CAFile: "ca", PublicIPURL: "https://ip",
 		UpdateCheck: true, GitHubMirror: "https://m", LogLevel: "debug", Path: c.Path,
 		DockerHost: "unix:///d.sock", Smartctl: "/sbin/smartctl", ContainerLogs: false, ProbeWrite: true,
+		StatusFile: "/run/s.json", WANPingTargets: "9.9.9.9",
 	}
 	if *c != want {
 		t.Errorf("got %+v\nwant %+v", *c, want)

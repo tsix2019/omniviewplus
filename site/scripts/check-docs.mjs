@@ -88,6 +88,9 @@ const AGENT_CODE_EXTRA = [
   // v0.4 (phase 2, plan 5): the optional local Prometheus endpoint.
   'OVP_METRICS_LISTEN', '--metrics-listen', 'metrics_listen',
   'Host not allowed: scrape by IP, localhost, the machine hostname, or the host in metrics_listen',
+  // phase 3, plan 1: the status file and the router collector's WAN ping targets.
+  'OVP_STATUS_FILE', '--status-file', 'status_file',
+  'OVP_WAN_PING_TARGETS', '--wan-ping-targets', 'wan_ping_targets',
 ]
 
 // Options of hub/installer/install.sh that take no value (the ones with a

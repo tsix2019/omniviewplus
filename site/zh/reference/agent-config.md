@@ -40,6 +40,8 @@
 | `OVP_SMARTCTL` | `--smartctl` | `smartctl` | 空（在 `PATH` 中查找 `smartctl`） | `smart` 采集器使用的 `smartctl` 可执行文件路径 |
 | `OVP_CONTAINER_LOGS` | `--container-logs` | `container_logs` | `true` | 设为 `false` 时采集端不提供容器日志，并拒绝服务端的日志请求 |
 | `OVP_PROBE_WRITE` | `--probe-write` | `probe_write` | `false` | 允许多步骤探测发送 `POST`、`PUT`、`DELETE` 请求、请求体以及从前面步骤提取的值，见[探测中的写请求](#probe-write) |
+| `OVP_STATUS_FILE` | `--status-file` | `status_file` | 空 | 每 30 秒及状态变化时把采集端的连接状态以 JSON 写入该文件；为空时不写。OpenWrt 包设为 `/var/run/ovp-agent/status.json` |
+| `OVP_WAN_PING_TARGETS` | `--wan-ping-targets` | `wan_ping_targets` | `223.5.5.5,1.1.1.1` | 路由器采集器：每 30 秒经每个 WAN 接口 ping 这些 IP（最多 4 个，每个 3 包）；不接受主机名 |
 
 表外还有两个开关。`--config` 只能用命令行参数设置（见上文）。`OVP_INSTALL_TYPE` 只能用环境变量设置：取值 `docker`、`package`，不设置表示直接使用二进制。Docker 镜像会把它设为 `docker`；取值为 `docker` 或 `package` 时，采集端不会替换自身的二进制，因为二进制归镜像或包管理器管理。通常不需要自己设置它。
 

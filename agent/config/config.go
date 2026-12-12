@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -58,6 +59,11 @@ type Config struct {
 	// so the file still loads in an older agent.
 	ProbeWrite bool `yaml:"probe_write,omitempty"`
 
+	// Phase 3 (spec 2.2, 2.3). Left out of the file while empty, so the file
+	// still loads in an older agent.
+	StatusFile     string `yaml:"status_file,omitempty"`      // OVP_STATUS_FILE; empty: no status file
+	WANPingTargets string `yaml:"wan_ping_targets,omitempty"` // OVP_WAN_PING_TARGETS; empty: DefaultWANPingTargets
+
 	// Path is the config file path in effect. It is never written to the file.
 	Path string `yaml:"-"`
 }
@@ -84,6 +90,8 @@ func (c *Config) options() []option {
 		{"OVP_LOG_LEVEL", "log-level", "debug, info, warn or error", &c.LogLevel},
 		{"OVP_DOCKER_HOST", "docker-host", "container runtime socket, e.g. unix:///run/podman/podman.sock", &c.DockerHost},
 		{"OVP_SMARTCTL", "smartctl", "path of the smartctl executable (default: looked up in PATH)", &c.Smartctl},
+		{"OVP_STATUS_FILE", "status-file", "write the agent status as JSON to this file (off when empty)", &c.StatusFile},
+		{"OVP_WAN_PING_TARGETS", "wan-ping-targets", "router collector: comma-separated IPs pinged through every WAN (default " + DefaultWANPingTargets + ")", &c.WANPingTargets},
 	}
 }
 
@@ -268,6 +276,9 @@ func (c *Config) Validate() error {
 	if err := validateMetricsListen(c.MetricsListen); err != nil {
 		return err
 	}
+	if _, err := c.PingTargets(); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -377,4 +388,49 @@ func (c *Config) marshal() ([]byte, error) {
 // (docker, package) or "binary". The rule lives in installtype.FromEnv.
 func InstallType(getenv func(string) string) string {
 	return installtype.FromEnv(getenv("OVP_INSTALL_TYPE"))
+}
+
+// DefaultWANPingTargets are pinged through every WAN when wan_ping_targets
+// is empty (phase 3 spec 2.3).
+const DefaultWANPingTargets = "223.5.5.5,1.1.1.1"
+
+// MaxWANPingTargets bounds the work of one WAN probe round.
+const MaxWANPingTargets = 4
+
+// PingTargets parses WANPingTargets: comma-separated IP literals, at most
+// MaxWANPingTargets after removing duplicates. Host names are not accepted:
+// resolving them would itself depend on one particular WAN.
+func (c *Config) PingTargets() ([]netip.Addr, error) {
+	spec := strings.TrimSpace(c.WANPingTargets)
+	if spec == "" {
+		spec = DefaultWANPingTargets
+	}
+	var out []netip.Addr
+	seen := map[netip.Addr]bool{}
+	for _, part := range strings.Split(spec, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		addr, err := netip.ParseAddr(part)
+		if err != nil {
+			return nil, fmt.Errorf("wan_ping_targets: %q is not an IP address", part)
+		}
+		addr = addr.Unmap()
+		if addr.IsUnspecified() || addr.IsMulticast() || addr.Zone() != "" {
+			return nil, fmt.Errorf("wan_ping_targets: %q cannot be pinged", part)
+		}
+		if seen[addr] {
+			continue
+		}
+		seen[addr] = true
+		out = append(out, addr)
+	}
+	if len(out) == 0 {
+		return nil, errors.New("wan_ping_targets: no address given")
+	}
+	if len(out) > MaxWANPingTargets {
+		return nil, fmt.Errorf("wan_ping_targets: %d addresses, at most %d", len(out), MaxWANPingTargets)
+	}
+	return out, nil
 }
