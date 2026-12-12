@@ -197,3 +197,18 @@ func TestBadgeSVGWidthIsBounded(t *testing.T) {
 		t.Errorf("empty label badge width = %d", w)
 	}
 }
+
+// A badge file name is the item index in canonical form: one name per badge.
+func TestBadgeIndex(t *testing.T) {
+	good := map[string]int{"0.svg": 0, "7.svg": 7, "10.svg": 10, "9999.svg": 9999}
+	for file, want := range good {
+		if got, ok := badgeIndex(file); !ok || got != want {
+			t.Errorf("badgeIndex(%q) = %d, %v; want %d, true", file, got, ok, want)
+		}
+	}
+	for _, file := range []string{"00.svg", "01.svg", "007.svg", "0000.svg", "10000.svg", "+1.svg", "-1.svg", ".svg", "1", "1.png", "1 .svg", "a.svg"} {
+		if got, ok := badgeIndex(file); ok {
+			t.Errorf("badgeIndex(%q) = %d, true; want false", file, got)
+		}
+	}
+}

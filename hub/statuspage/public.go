@@ -468,10 +468,11 @@ func (p *Public) handleBadge(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(badgeSVG(it.Name, it.Status))
 }
 
-// badgeIndex parses "<digits>.svg" (at most four digits).
+// badgeIndex parses "<digits>.svg" (at most four digits) with the index in
+// canonical form: no leading zero, so that each badge has one file name.
 func badgeIndex(file string) (int, bool) {
 	name, ok := strings.CutSuffix(file, ".svg")
-	if !ok || name == "" || len(name) > 4 {
+	if !ok || name == "" || len(name) > 4 || (len(name) > 1 && name[0] == '0') {
 		return 0, false
 	}
 	for i := 0; i < len(name); i++ {
