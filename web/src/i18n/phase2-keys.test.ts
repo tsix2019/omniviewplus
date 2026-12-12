@@ -38,6 +38,30 @@ describe('phase 2 i18n keys', () => {
     expect(zh.board.truncated).toBe('只显示前 {n} 条曲线；请缩小设备范围')
   })
 
+  // alerts.* is a phase 1 block too; p2-07 added alerts.text for the text the
+  // panel phrases from an alert's facts (D38). Probe kind names come from
+  // probeHub.kinds, checked against KINDS in dynamic-keys.test.ts.
+  it('has the alert texts in both languages', () => {
+    expect(en.alerts.text).toEqual({
+      metric: '{metric} = {value} (threshold {op} {threshold}{duration})',
+      duration: ' for {n}s',
+      offline: 'No report for {gap}s (threshold {threshold}s)',
+      probe: '{what} failed {n} times in a row',
+      daysLeft: ' (days left: {v})',
+      loss: ' (packet loss: {v}%)',
+    })
+    expect(zh.alerts.text).toEqual({
+      metric: '{metric} 当前为 {value}（阈值 {op} {threshold}{duration}）',
+      duration: '，持续 {n} 秒',
+      offline: '{gap} 秒没有上报（阈值 {threshold} 秒）',
+      probe: '{what} 连续失败 {n} 次',
+      daysLeft: '（剩余 {v} 天）',
+      loss: '（丢包 {v}%）',
+    })
+    const used = [...(models['../models/alertText.ts'] ?? '').matchAll(/'(alerts\.text\.[A-Za-z]+)'/g)].map((m) => m[1]!)
+    expect(used.sort()).toEqual(Object.keys(en.alerts.text).map((k) => `alerts.text.${k}`).sort())
+  })
+
   it('finds the phase 2 sources', () => {
     expect(Object.keys(components).length).toBeGreaterThan(28)
     expect(Object.keys(components).some((f) => f.endsWith('.test.ts'))).toBe(false)

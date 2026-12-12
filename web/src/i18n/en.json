@@ -383,7 +383,15 @@
     "firing": "Firing",
     "resolvedAfter": "resolved after {duration}",
     "noneFiring": "No alerts are firing.",
-    "noneHistory": "No alerts yet."
+    "noneHistory": "No alerts yet.",
+    "text": {
+      "metric": "{metric} = {value} (threshold {op} {threshold}{duration})",
+      "duration": " for {n}s",
+      "offline": "No report for {gap}s (threshold {threshold}s)",
+      "probe": "{what} failed {n} times in a row",
+      "daysLeft": " (days left: {v})",
+      "loss": " (packet loss: {v}%)"
+    }
   },
   "settings": {
     "title": "Settings",

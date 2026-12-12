@@ -1,0 +1,72 @@
+import { describe, expect, it } from 'vitest'
+import type { Alert } from '@/api/types'
+import { createAppI18n } from '@/i18n'
+import { alertDetail } from './alertText'
+
+function alert(over: Partial<Alert>): Alert {
+  return {
+    id: 1, rule_id: 1, device_id: 2, device_name: 'nas', key: 'k', kind: 'metric', severity: 'warning', title: 'T', detail: 'hub text',
+    value: 95.456, fired_at: 1, resolved_at: null, last_notified_at: 0, acked_by: '', acked_at: null, facts: null, ...over,
+  }
+}
+
+function render(a: Alert, locale: 'en' | 'zh-CN'): string {
+  const i18n = createAppI18n(locale)
+  return alertDetail(a, i18n.global.t, locale)
+}
+
+const metric = alert({ kind: 'metric', value: 95.456, facts: { metric: 'disk.usage', label: '/data', op: '>', threshold: 90, duration_sec: 60 } })
+const offline = alert({ kind: 'offline', value: null, facts: { threshold: 90, gap_sec: 320 } })
+const probe = alert({ kind: 'probe', rule_id: null, value: null, facts: { probe_kind: 'http', probe_target: 'https://example.com/', failures: 3 } })
+
+describe('alertDetail', () => {
+  it('phrases a metric alert', () => {
+    expect(render(metric, 'en')).toBe('disk.usage{/data} = 95.46 (threshold > 90 for 60s)')
+    expect(render(metric, 'zh-CN')).toBe('disk.usage{/data} 当前为 95.46（阈值 > 90，持续 60 秒）')
+  })
+
+  it('leaves out the label and a zero duration', () => {
+    const a = alert({ value: 12, facts: { metric: 'cpu.usage', op: '<', threshold: 0.5 } })
+    expect(render(a, 'en')).toBe('cpu.usage = 12 (threshold < 0.5)')
+    expect(render(a, 'zh-CN')).toBe('cpu.usage 当前为 12（阈值 < 0.5）')
+  })
+
+  it('phrases an offline alert', () => {
+    expect(render(offline, 'en')).toBe('No report for 320s (threshold 90s)')
+    expect(render(offline, 'zh-CN')).toBe('320 秒没有上报（阈值 90 秒）')
+  })
+
+  it('phrases a probe alert with the kind name and target', () => {
+    expect(render(probe, 'en')).toBe('HTTP https://example.com/ failed 3 times in a row')
+    expect(render(probe, 'zh-CN')).toBe('HTTP https://example.com/ 连续失败 3 次')
+  })
+
+  it('adds the days left of a tls probe and the loss of an icmp probe', () => {
+    const tls = alert({ kind: 'probe', value: 5, facts: { probe_kind: 'tls', probe_target: 'example.com:443', failures: 3 } })
+    expect(render(tls, 'en')).toBe('TLS certificate example.com:443 failed 3 times in a row (days left: 5)')
+    expect(render(tls, 'zh-CN')).toBe('TLS 证书 example.com:443 连续失败 3 次（剩余 5 天）')
+    const icmp = alert({ kind: 'probe', value: 12.5, facts: { probe_kind: 'icmp', probe_target: '10.0.0.1', failures: 2 } })
+    expect(render(icmp, 'en')).toBe('Ping (ICMP) 10.0.0.1 failed 2 times in a row (packet loss: 12.5%)')
+    expect(render(icmp, 'zh-CN')).toBe('Ping（ICMP） 10.0.0.1 连续失败 2 次（丢包 12.5%）')
+  })
+
+  it('names a probe without a target by its kind only', () => {
+    const push = alert({ kind: 'probe', value: null, facts: { probe_kind: 'push', failures: 1 } })
+    expect(render(push, 'en')).toBe('Heartbeat (push) failed 1 times in a row')
+  })
+
+  it('shows an unknown probe kind as it is, not as a key path', () => {
+    const odd = alert({ kind: 'probe', value: null, facts: { probe_kind: 'smtp', probe_target: 'mx', failures: 2 } })
+    expect(render(odd, 'en')).toBe('smtp mx failed 2 times in a row')
+  })
+
+  it('falls back to the hub text without facts or for an unknown kind', () => {
+    expect(render(alert({ facts: null }), 'zh-CN')).toBe('hub text')
+    expect(render(alert({ kind: 'other' as Alert['kind'], facts: { threshold: 1 } }), 'zh-CN')).toBe('hub text')
+  })
+
+  it('keeps names as plain text and strips direction controls', () => {
+    const a = alert({ value: 1, facts: { metric: 'm', label: '<b>x</b>\u202egnp.exe', op: '>', threshold: 0 } })
+    expect(render(a, 'en')).toBe('m{<b>x</b>gnp.exe} = 1 (threshold > 0)')
+  })
+})

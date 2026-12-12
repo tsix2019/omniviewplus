@@ -383,7 +383,15 @@
     "firing": "进行中",
     "resolvedAfter": "持续 {duration} 后恢复",
     "noneFiring": "当前没有进行中的告警。",
-    "noneHistory": "还没有告警。"
+    "noneHistory": "还没有告警。",
+    "text": {
+      "metric": "{metric} 当前为 {value}（阈值 {op} {threshold}{duration}）",
+      "duration": "，持续 {n} 秒",
+      "offline": "{gap} 秒没有上报（阈值 {threshold} 秒）",
+      "probe": "{what} 连续失败 {n} 次",
+      "daysLeft": "（剩余 {v} 天）",
+      "loss": "（丢包 {v}%）"
+    }
   },
   "settings": {
     "title": "设置",
