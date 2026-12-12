@@ -79,4 +79,34 @@ describe('probes store', () => {
     expect(vi.mocked(apiFetch).mock.calls[1]).toEqual(['DELETE', '/api/v1/probes/1'])
     expect(store.items).toEqual([])
   })
+
+  it('keeps a probe deleted while a load was in flight', async () => {
+    vi.mocked(apiFetch).mockResolvedValueOnce({ items: [probe], next_cursor: null })
+    const store = useProbesStore()
+    await store.loadAll()
+    let stale: (v: unknown) => void = () => {}
+    vi.mocked(apiFetch)
+      .mockImplementationOnce(() => new Promise((resolve) => (stale = resolve)))
+      .mockResolvedValueOnce(undefined)
+    const poll = store.loadAll()
+    await store.remove(1)
+    expect(store.items).toEqual([])
+    stale({ items: [probe], next_cursor: null })
+    await poll
+    expect(store.items).toEqual([])
+    expect(store.loading).toBe(false)
+  })
+
+  it('keeps a created and an updated probe against a load in flight', async () => {
+    const store = useProbesStore()
+    let stale: (v: unknown) => void = () => {}
+    vi.mocked(apiFetch)
+      .mockImplementationOnce(() => new Promise((resolve) => (stale = resolve)))
+      .mockResolvedValueOnce({ ...probe, id: 2 })
+    const poll = store.loadAll()
+    await store.create({ ...emptyForm(), runner: 'hub' })
+    stale({ items: [], next_cursor: null })
+    await poll
+    expect(store.items.map((p) => p.id)).toEqual([2])
+  })
 })

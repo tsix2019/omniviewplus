@@ -15,6 +15,13 @@ export const useProbesStore = defineStore('p2-probes', () => {
   // a save) write.
   let seq = 0
 
+  // changed drops any load still in flight: its answer may predate the
+  // change and would bring back a deleted probe or hide a new one.
+  function changed(): void {
+    seq++
+    loading.value = false
+  }
+
   // loadAll fetches every probe: those run by agents and those run by the hub.
   async function loadAll(): Promise<void> {
     const mine = ++seq
@@ -41,18 +48,21 @@ export const useProbesStore = defineStore('p2-probes', () => {
     const probe: Partial<ProbeCreated> = { ...created }
     delete probe.push_token
     delete probe.push_url
+    changed()
     items.value = [...items.value, probe as Probe]
     return created
   }
 
   async function update(id: number, form: ProbeForm): Promise<Probe> {
     const updated = await apiFetch<Probe>('PUT', `/api/v1/probes/${id}`, toInput(form))
+    changed()
     items.value = items.value.map((p) => (p.id === id ? updated : p))
     return updated
   }
 
   async function remove(id: number): Promise<void> {
     await apiFetch<void>('DELETE', `/api/v1/probes/${id}`)
+    changed()
     items.value = items.value.filter((p) => p.id !== id)
   }
 

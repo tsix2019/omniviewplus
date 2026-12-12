@@ -6,6 +6,7 @@ vi.mock('@/composables/useConfirm', () => ({ confirmAction: vi.fn(async () => tr
 vi.mock('@/components/toast', () => ({ pushToast: vi.fn() }))
 
 import { ApiError, apiFetch } from '@/api/client'
+import { translate } from '@/i18n'
 import type { Role } from '@/api/types'
 import { pushToast } from '@/components/toast'
 import { confirmAction } from '@/composables/useConfirm'
@@ -126,10 +127,10 @@ describe('TrafficTab', () => {
     vi.mocked(confirmAction).mockResolvedValue(true)
     serve(configured('manual'))
     const w = await mountTab()
-    vi.mocked(apiFetch).mockRejectedValue(new ApiError(409, 'conflict', 'monthly cycles cannot be reset'))
+    vi.mocked(apiFetch).mockRejectedValue(new ApiError(403, 'forbidden', 'raw english refusal'))
     await w.find('[data-action="reset"]').trigger('click')
     await flushPromises()
-    expect(pushToast).toHaveBeenCalledWith({ kind: 'error', message: 'The request failed: monthly cycles cannot be reset' })
+    expect(pushToast).toHaveBeenCalledWith({ kind: 'error', message: translate('errors.forbidden') })
   })
 
   it('deletes the plan only after confirmation', async () => {

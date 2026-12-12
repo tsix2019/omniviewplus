@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { CYCLE_KINDS, DIRECTIONS, emptyPlanForm, planToForm, validatePlanForm, type PlanForm, type TrafficPlan } from '@/models/traffic'
-import { ApiError } from '@/api/client'
+import { errorText } from '@/composables/useErrorText'
 import { pushToast } from '@/components/toast'
 import AppDialog from '@/components/Dialog.vue'
 import { localTimeZone, timeZones } from '@/utils/timezones'
@@ -53,7 +53,7 @@ async function save(): Promise<void> {
     emit('saved')
     open.value = false
   } catch (err) {
-    serverError.value = err instanceof ApiError ? err.message : String(err)
+    serverError.value = errorText(err)
   } finally {
     saving.value = false
   }
@@ -117,7 +117,7 @@ async function save(): Promise<void> {
       </label>
       <ul v-if="errors.length > 0 || serverError !== ''" class="p2-field--wide p2-error" role="alert">
         <li v-for="key in errors" :key="key">{{ t(key) }}</li>
-        <li v-if="serverError !== ''">{{ t('p2common.failed', { message: serverError }) }}</li>
+        <li v-if="serverError !== ''">{{ serverError }}</li>
       </ul>
     </form>
     <template #footer>

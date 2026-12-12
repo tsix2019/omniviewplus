@@ -8,8 +8,8 @@ import { barChart, ringChart } from '@/models/chartOptions'
 import { labelsOf } from '@/models/metricHistory'
 import { canReset, GIB, gibToBytes, historyBars, usageView } from '@/models/traffic'
 import { formatBytes, formatDate, formatNumber, formatPercent } from '@/utils/format'
-import { ApiError } from '@/api/client'
 import { pushToast } from '@/components/toast'
+import { notifyError } from '@/composables/useErrorText'
 import GlassCard from '@/components/GlassCard.vue'
 import AppDialog from '@/components/Dialog.vue'
 import { useAuthStore } from '@/stores/auth'
@@ -67,9 +67,7 @@ watch(
   { immediate: true },
 )
 
-function failed(err: unknown): void {
-  pushToast({ kind: 'error', message: t('p2common.failed', { message: err instanceof ApiError ? err.message : String(err) }) })
-}
+const failed = notifyError
 
 function openCalibrate(): void {
   const used = view.value?.used ?? 0

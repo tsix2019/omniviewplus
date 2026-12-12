@@ -5,6 +5,7 @@ vi.mock('@/api/client', async (importOriginal) => ({ ...(await importOriginal<ty
 
 import { GIB, type TrafficPlan } from '@/models/traffic'
 import { ApiError, apiFetch } from '@/api/client'
+import { translate } from '@/i18n'
 import { mountOptions } from '@/test/mount'
 import TrafficPlanDialog from './TrafficPlanDialog.vue'
 
@@ -85,7 +86,16 @@ describe('TrafficPlanDialog', () => {
     const w = mount(TrafficPlanDialog, { props: { open: true, deviceId: 7, plan: null, ifaces: [] }, ...mountOptions() })
     await w.find('[data-action="save"]').trigger('click')
     await flushPromises()
-    expect(w.text()).toContain('The request failed: tz must be an IANA time zone name')
+    expect(w.text()).toContain(translate('errors.bad_request_detail', { detail: 'tz must be an IANA time zone name' }))
     expect(w.emitted('saved')).toBeUndefined()
+  })
+
+  it('shows a coded refusal in the local language, not the hub text', async () => {
+    vi.mocked(apiFetch).mockRejectedValue(new ApiError(403, 'forbidden', 'raw english refusal'))
+    const w = mount(TrafficPlanDialog, { props: { open: true, deviceId: 7, plan: null, ifaces: [] }, ...mountOptions() })
+    await w.find('[data-action="save"]').trigger('click')
+    await flushPromises()
+    expect(w.text()).toContain(translate('errors.forbidden'))
+    expect(w.text()).not.toContain('raw english refusal')
   })
 })
