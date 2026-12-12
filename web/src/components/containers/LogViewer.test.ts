@@ -237,6 +237,21 @@ describe('LogViewer', () => {
     expect(stop).toHaveBeenCalledTimes(2)
   })
 
+  it('clears its draw and hidden-tab timers on unmount', async () => {
+    const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...options() })
+    const h = lastHandlers()
+    h.onOpen()
+    // A chunk schedules a draw, and hiding the tab schedules the close.
+    h.onText('a\n', 1)
+    setHidden(true)
+    expect(vi.getTimerCount()).toBe(2)
+    w.unmount()
+    expect(vi.getTimerCount()).toBe(0)
+    expect(stop).toHaveBeenCalledTimes(1)
+    vi.advanceTimersByTime(HIDDEN_GRACE_MS)
+    expect(stop).toHaveBeenCalledTimes(1)
+  })
+
   it('reopens the stream for another container', async () => {
     const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...options() })
     lastHandlers().onText('old\n', 1)
