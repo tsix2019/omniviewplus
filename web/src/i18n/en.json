@@ -298,11 +298,6 @@
     "empty": "No probes.",
     "name": "Name",
     "kindLabel": "Type",
-    "kind": {
-      "http": "HTTP",
-      "tcp": "TCP port",
-      "process": "Process"
-    },
     "target": "Target",
     "lastChecked": "Last checked",
     "history": "History",

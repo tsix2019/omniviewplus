@@ -298,11 +298,6 @@
     "empty": "没有探测。",
     "name": "名称",
     "kindLabel": "类型",
-    "kind": {
-      "http": "HTTP",
-      "tcp": "TCP 端口",
-      "process": "进程"
-    },
     "target": "目标",
     "lastChecked": "最近检查",
     "history": "历史",
