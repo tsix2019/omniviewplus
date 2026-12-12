@@ -199,3 +199,39 @@ func TestRun(t *testing.T) {
 		t.Error("a failed run must leave the Makefile unchanged")
 	}
 }
+
+// run replaces the Makefile through a temporary file in the same directory
+// and leaves nothing else behind.
+func TestRunWritesAtomically(t *testing.T) {
+	dir := t.TempDir()
+	mk := filepath.Join(dir, "Makefile")
+	sumsFile := filepath.Join(dir, "SHA256SUMS")
+	if err := os.WriteFile(mk, []byte(sampleMakefile), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var lines []string
+	for name, h := range releaseSums("0.5.0") {
+		lines = append(lines, h+"  "+name)
+	}
+	if err := os.WriteFile(sumsFile, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"-makefile", mk, "-sums", sumsFile, "-version", "0.5.0"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr.String())
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	if !slices.Equal(names, []string{"Makefile", "SHA256SUMS"}) {
+		t.Errorf("directory holds %v, want only Makefile and SHA256SUMS", names)
+	}
+	if fi, err := os.Stat(mk); err != nil || fi.Mode().Perm()&0o444 != 0o444 {
+		t.Errorf("Makefile mode after the rewrite: %v, %v", fi.Mode(), err)
+	}
+}

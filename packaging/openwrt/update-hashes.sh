@@ -27,6 +27,18 @@ case "$1" in
 esac
 version=${1#v}
 shift
+# OpenWrt packages exist only for final X.Y.Z releases (apk-tools 3); the
+# version also ends up in the download URL, so check it first.
+case "$version" in
+"" | *[!0-9.]* | .* | *. | *..*) bad_version=1 ;;
+*.*.*.*) bad_version=1 ;;
+*.*.*) bad_version="" ;;
+*) bad_version=1 ;;
+esac
+if [ -n "$bad_version" ]; then
+	echo "$0: version $version is not X.Y.Z" >&2
+	exit 2
+fi
 sums=""
 sig=""
 while [ $# -gt 0 ]; do
