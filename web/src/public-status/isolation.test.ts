@@ -83,6 +83,10 @@ function problemsIn(rel: string, code: string): { refs: Ref[]; problems: string[
     if (errors.length > 0) problems.push(`${rel} does not parse`)
     for (const block of [descriptor.script, descriptor.scriptSetup]) if (block) addScript(block.content)
     for (const style of descriptor.styles) refs.push(...cssRefs(style.content))
+    // A block can also load its content from another file (src="…").
+    for (const block of [descriptor.template, descriptor.script, descriptor.scriptSetup, ...descriptor.styles]) {
+      if (block?.src) refs.push({ spec: block.src, typeOnly: false })
+    }
   } else addScript(code)
   if (/v-html|innerHTML|outerHTML|insertAdjacentHTML|document\.write/.test(code)) problems.push(`${rel} writes HTML`)
   for (const ref of refs) {
@@ -127,6 +131,10 @@ describe('public-status isolation', () => {
       ['A.vue', "<script setup lang=\"ts\">\nimport App from '../App.vue'\n</script>"],
       ['A.vue', "<template><p v-html=\"x\" /></template>"],
       ['A.vue', "<style>\n@import '../styles/p2.css';\n</style>"],
+      ['A.vue', '<script src="../stores/auth.ts"></script>'],
+      ['A.vue', '<script lang="ts" src="@/router"></script>'],
+      ['A.vue', '<style src="../styles/glass.css"></style>'],
+      ['A.vue', '<template src="../App.vue"></template>'],
       ['public.css', "@import url('../styles/glass.css');"],
       ['public.css', '@import "https://example.com/x.css";'],
     ]
@@ -137,6 +145,7 @@ describe('public-status isolation', () => {
       ['sub/x.ts', "import { a } from '../api'"],
       ['boot.ts', "import type { Schemas } from '@/api/types'\n// a comment saying import('../router') and from '../i18n'"],
       ['public.css', "/* @import '../styles/glass.css'; */\n.x { color: red }"],
+      ['A.vue', '<script src="./api.ts"></script>\n<style src="./public.css"></style>'],
     ]
     for (const [rel, code] of good) expect(problemsIn(rel, code).problems, `${rel}: ${code}`).toEqual([])
   })
