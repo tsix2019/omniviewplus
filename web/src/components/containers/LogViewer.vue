@@ -1,17 +1,18 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRouter } from 'vue-router'
+import { handleApiError } from '@/apiErrorRouting'
 import { HIDDEN_GRACE_MS } from '@/api/sse'
-import { redirectQuery } from '@/models/guard'
-import { filterLines, LineAssembler, LineBuffer, stripAnsi } from '@/models/lineAssembler'
+import { clean, filterLines, LineAssembler, LineBuffer } from '@/models/lineAssembler'
 import { CONNECTION_LOST, END_REASONS, FAIL_CODES, logStreamUrl, openLogStream } from '@/models/logStream'
 import { useAuthStore } from '@/stores/auth'
 import { downloadText } from '@/utils/download'
-import { hardNavigate } from '@/utils/navigation'
 
 const props = defineProps<{ deviceId: number; name: string }>()
 const { t } = useI18n()
 const auth = useAuthStore()
+const router = useRouter()
 
 const TAILS = [100, 500, 1000] as const
 const MAX_LINES = 5000
@@ -65,11 +66,6 @@ function close(): void {
   stop = () => {}
 }
 
-function loginPath(): string {
-  const query = new URLSearchParams(redirectQuery(window.location.pathname + window.location.search)).toString()
-  return query === '' ? '/login' : `/login?${query}`
-}
-
 // connect opens a new stream into a cleared buffer. Every (re)open sends the
 // tail lines again, so the lines of an earlier stream are not kept: that is
 // what keeps a reconnect from showing them twice.
@@ -101,12 +97,10 @@ function connect(): void {
     onFail: (code, httpStatus) => {
       status.value = 'failed'
       reason.value = code
-      // The stream does not go through apiFetch, so its global 401 routing
-      // is done here, the same way: forget the user, reload the login page.
-      if (httpStatus === 401) {
-        auth.clear()
-        hardNavigate(loginPath())
-      }
+      // The stream does not go through apiFetch, so the refusal is handed
+      // to the same global routing: a 401 reloads the login page, and a
+      // required password change or setup goes to its page.
+      handleApiError({ status: httpStatus, code }, router, auth)
     },
   })
 }
@@ -155,7 +149,7 @@ function endText(why: string): string {
   if (why === '') return t('containerLogs.ended')
   if (why === CONNECTION_LOST) return t('containerLogs.lost')
   if (Object.hasOwn(END_REASONS, why)) return t('containerLogs.endedReason', { reason: t(`containerLogs.reason.${END_REASONS[why]}`) })
-  return t('containerLogs.endedReason', { reason: stripAnsi(why) })
+  return t('containerLogs.endedReason', { reason: clean(why) })
 }
 
 const statusText = computed(() => {

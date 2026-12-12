@@ -23,7 +23,9 @@ export function stripAnsi(s: string): string {
   return s.replace(ANSI, '')
 }
 
-function clean(line: string): string {
+// clean makes one line of untrusted text safe to read: no escape sequences,
+// control or bidi characters, and no final carriage return.
+export function clean(line: string): string {
   return stripAnsi(line.endsWith('\r') ? line.slice(0, -1) : line)
     .replace(CONTROLS, '')
     .replace(BIDI, '')

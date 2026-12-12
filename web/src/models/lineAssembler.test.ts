@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { filterLines, LineAssembler, LineBuffer, MAX_LINE_CHARS, stripAnsi } from './lineAssembler'
+import { clean, filterLines, LineAssembler, LineBuffer, MAX_LINE_CHARS, stripAnsi } from './lineAssembler'
 
 describe('LineAssembler', () => {
   it('joins a line that is split across chunks', () => {
@@ -48,6 +48,12 @@ describe('stripAnsi', () => {
     expect(stripAnsi('\u001b]8;;https://evil.example\u001b\\click\u001b]8;;\u001b\\')).toBe('click')
     expect(stripAnsi('\u001b(Bb\u001b7c\u001b8')).toBe('bc')
     expect(stripAnsi('\u001b]0;never terminated')).toBe('')
+  })
+})
+
+describe('clean', () => {
+  it('removes escapes, controls, bidi controls and a final carriage return from one line', () => {
+    expect(clean('\u001b]0;t\u0007No such\u0007 \u202econtainer\r')).toBe('No such container')
   })
 })
 

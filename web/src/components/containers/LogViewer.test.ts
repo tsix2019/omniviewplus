@@ -1,5 +1,6 @@
-import { enableAutoUnmount, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createMemoryHistory, createRouter, type Router } from 'vue-router'
 
 vi.mock('@/api/client', async (importOriginal) => ({ ...(await importOriginal<typeof import('@/api/client')>()), apiFetch: vi.fn() }))
 vi.mock('@/models/logStream', async (importOriginal) => ({
@@ -20,6 +21,28 @@ import { mountOptions } from '@/test/mount'
 import { signInAs } from '@/test/session'
 import { hardNavigate } from '@/utils/navigation'
 import LogViewer from './LogViewer.vue'
+
+const blank = { render: () => null }
+function routerAt(): Router {
+  return createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/', name: 'overview', component: blank },
+      { path: '/devices/:id/containers/:name', name: 'container-detail', component: blank },
+      { path: '/login', name: 'login', component: blank, meta: { public: true } },
+      { path: '/account', name: 'account', component: blank },
+      { path: '/setup', name: 'setup', component: blank, meta: { public: true } },
+    ],
+  })
+}
+
+// options gives the viewer a router as well: refusals go through the
+// global error routing, which needs the current route.
+function options(router: Router = routerAt()): ReturnType<typeof mountOptions> {
+  const o = mountOptions()
+  o.global.plugins.push(router)
+  return o
+}
 
 // Mounted viewers listen on document: unmount each one after its test.
 enableAutoUnmount(afterEach)
@@ -58,7 +81,7 @@ describe('LogViewer', () => {
   })
 
   it('opens the stream and shows assembled lines', async () => {
-    const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...mountOptions() })
+    const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...options() })
     expect(vi.mocked(openLogStream).mock.calls[0]![0]).toBe('/api/v1/devices/7/containers/web/logs?tail=100&follow=true')
     expect(w.text()).toContain('Connecting…')
     const h = lastHandlers()
@@ -72,7 +95,7 @@ describe('LogViewer', () => {
   })
 
   it('announces only stream state changes, not the log text or the line count', async () => {
-    const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...mountOptions() })
+    const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...options() })
     const h = lastHandlers()
     h.onOpen()
     h.onText('a\nb\n', 1)
@@ -89,7 +112,7 @@ describe('LogViewer', () => {
   })
 
   it('draws a burst of chunks once, and does not filter again while paused', async () => {
-    const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...mountOptions() })
+    const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...options() })
     const h = lastHandlers()
     await settle(w)
     vi.mocked(filterLines).mockClear()
@@ -111,7 +134,7 @@ describe('LogViewer', () => {
   })
 
   it('shows log text as plain text, never as markup', async () => {
-    const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...mountOptions() })
+    const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...options() })
     lastHandlers().onText('<img src=x onerror="alert(1)"> <a href="https://evil.example">x</a>\n', 1)
     await settle(w)
     const log = w.find('[data-log]')
@@ -121,7 +144,7 @@ describe('LogViewer', () => {
   })
 
   it('filters by keyword without losing lines', async () => {
-    const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...mountOptions() })
+    const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...options() })
     lastHandlers().onText('GET /a 200\nGET /b 500\n', 1)
     await settle(w)
     await w.find('input[type="search"]').setValue('500')
@@ -130,7 +153,7 @@ describe('LogViewer', () => {
   })
 
   it('freezes the view while paused and catches up on resume', async () => {
-    const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...mountOptions() })
+    const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...options() })
     const h = lastHandlers()
     h.onText('a\n', 1)
     await w.find('[data-action="pause"]').trigger('click')
@@ -143,7 +166,7 @@ describe('LogViewer', () => {
   })
 
   it('shows the end reason, flushes the last partial line and offers to reconnect', async () => {
-    const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...mountOptions() })
+    const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...options() })
     const h = lastHandlers()
     h.onText('partial', 1)
     h.onEnd('time limit reached')
@@ -158,10 +181,11 @@ describe('LogViewer', () => {
   })
 
   it('shows an undocumented end reason as sent, and a lost connection', async () => {
-    const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...mountOptions() })
-    lastHandlers().onEnd('Error: No such container: web')
+    const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...options() })
+    lastHandlers().onEnd('Error: \u001b]0;title\u0007No such \u202econtainer: web')
     await settle(w)
-    expect(w.text()).toContain('The stream ended: Error: No such container: web')
+    // Shown as sent, but cleaned like a log line.
+    expect(w.find('[role="status"]').text()).toBe('The stream ended: Error: No such container: web')
     await w.find('[data-action="reconnect"]').trigger('click')
     lastHandlers().onEnd(CONNECTION_LOST)
     await settle(w)
@@ -169,26 +193,43 @@ describe('LogViewer', () => {
   })
 
   it('explains a refused stream', async () => {
-    const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...mountOptions() })
+    const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...options() })
     lastHandlers().onFail('agent_offline', 409)
     await settle(w)
     expect(w.text()).toContain('The agent is offline.')
     expect(w.find('[data-action="reconnect"]').exists()).toBe(true)
   })
 
-  it('sends the user to the login page when the session has ended', async () => {
-    const options = mountOptions()
+  it('sends the user to the login page, back to this page, when the session has ended', async () => {
+    const router = routerAt()
+    await router.push('/devices/7/containers/web?from=tab')
+    const o = options(router)
     signInAs('operator')
-    const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...options })
+    const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...o })
     lastHandlers().onFail('unauthorized', 401)
     await settle(w)
     expect(useAuthStore().user).toBeNull()
     expect(hardNavigate).toHaveBeenCalledTimes(1)
-    expect(vi.mocked(hardNavigate).mock.calls[0]![0]).toMatch(/^\/login\b/)
+    const target = new URL(vi.mocked(hardNavigate).mock.calls[0]![0], 'http://hub')
+    expect(target.pathname).toBe('/login')
+    expect(target.searchParams.get('redirect')).toBe('/devices/7/containers/web?from=tab')
+  })
+
+  it('routes a required password change like every other request', async () => {
+    const router = routerAt()
+    await router.push('/devices/7/containers/web')
+    const o = options(router)
+    signInAs('operator')
+    mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...o })
+    lastHandlers().onFail('password_change_required', 403)
+    await flushPromises()
+    expect(useAuthStore().user?.must_change_password).toBe(true)
+    expect(router.currentRoute.value.fullPath).toBe('/account?force=1')
+    expect(hardNavigate).not.toHaveBeenCalled()
   })
 
   it('reopens the stream when the tail changes and stops it on unmount', async () => {
-    const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...mountOptions() })
+    const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...options() })
     await w.find('select').setValue('500')
     expect(stop).toHaveBeenCalledTimes(1)
     expect(vi.mocked(openLogStream).mock.calls[1]![0]).toContain('tail=500')
@@ -197,7 +238,7 @@ describe('LogViewer', () => {
   })
 
   it('reopens the stream for another container', async () => {
-    const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...mountOptions() })
+    const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...options() })
     lastHandlers().onText('old\n', 1)
     await w.setProps({ name: 'db' })
     expect(stop).toHaveBeenCalledTimes(1)
@@ -206,7 +247,7 @@ describe('LogViewer', () => {
   })
 
   it('closes the stream while the tab is hidden and reopens it into a cleared buffer', async () => {
-    const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...mountOptions() })
+    const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...options() })
     const h = lastHandlers()
     h.onOpen()
     h.onText('a\nb\n', 1)
@@ -237,7 +278,7 @@ describe('LogViewer', () => {
   })
 
   it('does not reopen a stream that had ended when the tab is shown again', async () => {
-    const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...mountOptions() })
+    const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...options() })
     lastHandlers().onEnd('')
     setHidden(true)
     vi.advanceTimersByTime(HIDDEN_GRACE_MS)
@@ -248,7 +289,7 @@ describe('LogViewer', () => {
   })
 
   it('keeps the end reason of a stream that ends during the hidden grace time', async () => {
-    const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...mountOptions() })
+    const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...options() })
     const h = lastHandlers()
     h.onOpen()
     setHidden(true)
@@ -262,7 +303,7 @@ describe('LogViewer', () => {
   })
 
   it('keeps the frozen lines of a paused viewer that was closed while hidden', async () => {
-    const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...mountOptions() })
+    const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...options() })
     const h = lastHandlers()
     h.onOpen()
     h.onText('a\n', 1)
@@ -290,7 +331,7 @@ describe('LogViewer', () => {
     const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
       name = this.download
     })
-    const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...mountOptions() })
+    const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...options() })
     lastHandlers().onText('a\nb\n', 1)
     await settle(w)
     await w.find('input[type="search"]').setValue('a')
