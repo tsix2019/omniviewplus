@@ -18,23 +18,23 @@ import (
 // declared, so station MACs, client IPs and host names are never decoded.
 // Like the router collector, these parsers are built only on Linux (P3-a).
 
-type ubusAddr struct {
-	Address string `json:"address"`
-}
-
 type ubusRoute struct {
 	Target string `json:"target"`
 	Mask   int    `json:"mask"`
 }
 
+// Addresses are only counted (hasFamily), so their fields are not decoded.
 type ubusInterface struct {
-	Name     string      `json:"interface"`
-	Up       bool        `json:"up"`
-	L3Device string      `json:"l3_device"`
-	Device   string      `json:"device"`
-	IPv4     []ubusAddr  `json:"ipv4-address"`
-	IPv6     []ubusAddr  `json:"ipv6-address"`
-	Routes   []ubusRoute `json:"route"`
+	Name string `json:"interface"`
+	Up   bool   `json:"up"`
+	// Autostart is false after ifdown and for "option auto 0" (netifd's
+	// interface_set_down clears it); see takenDown.
+	Autostart looseBool   `json:"autostart"`
+	L3Device  string      `json:"l3_device"`
+	Device    string      `json:"device"`
+	IPv4      []struct{}  `json:"ipv4-address"`
+	IPv6      []struct{}  `json:"ipv6-address"`
+	Routes    []ubusRoute `json:"route"`
 }
 
 func parseInterfaceDump(b []byte) ([]ubusInterface, error) {
@@ -56,6 +56,12 @@ func (i ubusInterface) hasDefaultRoute() bool {
 		}
 	}
 	return false
+}
+
+// takenDown reports an interface that is down on purpose: ifdown, or not
+// started at boot. Without the autostart field it is not assumed.
+func (i ubusInterface) takenDown() bool {
+	return !i.Up && i.Autostart.set && !i.Autostart.v
 }
 
 // pingDevice is the network device pings are bound to: the layer 3 device
@@ -152,7 +158,10 @@ func (l *looseBool) UnmarshalJSON(b []byte) error {
 }
 
 // parseMwan3Status maps every interface mwan3 manages and has enabled to
-// whether mwan3 reports it online.
+// whether mwan3 reports it online. An interface without track_ip has the
+// status "notracking": mwan3 uses it whenever it is up without checking
+// it, so it is neither online nor offline in mwan3's own terms and is left
+// out (wan.up still reports its state).
 func parseMwan3Status(b []byte) (map[string]bool, error) {
 	var doc struct {
 		Interfaces map[string]struct {
@@ -165,7 +174,7 @@ func parseMwan3Status(b []byte) (map[string]bool, error) {
 	}
 	out := map[string]bool{}
 	for name, i := range doc.Interfaces {
-		if i.Status == "disabled" || (i.Enabled.set && !i.Enabled.v) {
+		if i.Status == "disabled" || i.Status == "notracking" || (i.Enabled.set && !i.Enabled.v) {
 			continue
 		}
 		out[name] = i.Status == "online"

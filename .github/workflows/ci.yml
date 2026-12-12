@@ -28,6 +28,11 @@ jobs:
           go-version-file: go.mod
       - name: Vet
         run: go vet -tags nowebui ./...
+      - name: Vet the agent's optional build tags
+        if: runner.os == 'Linux'
+        run: |
+          go vet -tags ovp_no_router ./agent/...
+          go vet -tags ovp_lite ./agent/...
       - name: Test
         env:
           # On Linux the runner's OpenSSL 3 must verify Ed25519, so the

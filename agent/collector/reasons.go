@@ -38,6 +38,9 @@ var (
 )
 
 func (u unsupportedOnly) UnsupportedReason() string {
+	if u.why != "" {
+		return u.why
+	}
 	if liteBuild {
 		return "left out of the low-resource (ovp_lite) build"
 	}

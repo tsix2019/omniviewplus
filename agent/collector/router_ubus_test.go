@@ -128,6 +128,36 @@ func TestParseMwan3Status(t *testing.T) {
 	if _, err := parseMwan3Status([]byte("Command failed: Not found")); err == nil {
 		t.Error("non-JSON output must fail")
 	}
+	// mwan3 does not track an interface without track_ip: that is not
+	// "offline".
+	got, err = parseMwan3Status([]byte(`{"interfaces": {"wan": {"status": "online", "enabled": true},
+		"lte": {"status": "notracking", "enabled": true, "up": true, "track_ip": []}}}`))
+	if err != nil || !reflect.DeepEqual(got, map[string]bool{"wan": true}) {
+		t.Fatalf("status with notracking = %v, %v", got, err)
+	}
+}
+
+func TestParseInterfaceDumpAutostart(t *testing.T) {
+	ifaces, err := parseInterfaceDump([]byte(fixture(t, "router/interface_dump.json")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, i := range ifaces {
+		if i.takenDown() {
+			t.Errorf("%s: taken down, but the fixture has autostart true", i.Name)
+		}
+	}
+	ifaces, err = parseInterfaceDump([]byte(`{"interface": [
+		{"interface": "a", "up": false, "autostart": false},
+		{"interface": "b", "up": false},
+		{"interface": "c", "up": true, "autostart": false}]}`))
+	if err != nil || len(ifaces) != 3 {
+		t.Fatalf("ifaces = %+v, %v", ifaces, err)
+	}
+	if !ifaces[0].takenDown() || ifaces[1].takenDown() || ifaces[2].takenDown() {
+		t.Errorf("takenDown = %v %v %v; want true only for a down interface with autostart false",
+			ifaces[0].takenDown(), ifaces[1].takenDown(), ifaces[2].takenDown())
+	}
 }
 
 func TestParseUbusListAndLeases(t *testing.T) {

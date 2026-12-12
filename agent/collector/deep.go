@@ -237,6 +237,7 @@ func (c *sampleCache) isDead() bool {
 type unsupportedOnly struct {
 	name    string
 	metrics []string
+	why     string // UnsupportedReason; default: the build or the platform
 }
 
 var _ Collector = unsupportedOnly{}
