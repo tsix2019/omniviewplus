@@ -38,6 +38,8 @@ async function load(): Promise<void> {
   if (o.devices.length === 0) {
     spec.value = null
     missing.value = []
+    truncated.value = false
+    shown.value = 0
     return
   }
   try {

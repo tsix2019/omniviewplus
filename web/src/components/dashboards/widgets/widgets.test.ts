@@ -174,6 +174,12 @@ describe('ChartWidget', () => {
     expect(vi.mocked(apiFetch).mock.calls.filter((c) => c[1].startsWith('/api/v1/metrics?'))).toHaveLength(10)
     expect(w.find('[data-notice="truncated"]').text()).toBe('Showing the first 3000 series; narrow the devices to see the rest.')
     expect(w.findComponent({ name: 'BaseChart' }).props('height')).toBe(176)
+
+    // Clearing the devices forgets the truncation along with the chart.
+    await w.setProps({ options: { devices: [], metric: 'cpu.usage', label: '', range: '24h', stat: 'avg' } })
+    await flushPromises()
+    const state = w.vm as unknown as { truncated: boolean; shown: number }
+    expect([state.truncated, state.shown]).toEqual([false, 0])
   })
 
   it('asks to be set up without devices', () => {
