@@ -17,6 +17,10 @@ const (
 	SnapshotServices   = "snapshot.services"
 
 	LogsContainer = "logs.container"
+
+	// UpgradeSigned: the agent has a real release key and accepts a pushed
+	// Upgrade only with a valid signed SHA256SUMS (Upgrade.sums, sums_sig).
+	UpgradeSigned = "upgrade.signed"
 )
 
 // Snapshot kinds carried by ovpv1.Snapshot.kind.

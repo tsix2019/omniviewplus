@@ -235,7 +235,7 @@ func TestFieldNumbers(t *testing.T) {
 		"ovp.v1.Config":          {"interval_sec": 1, "probes": 2},
 		"ovp.v1.SetRate":         {"interval_sec": 1, "ttl_sec": 2},
 		"ovp.v1.RefreshHardware": {},
-		"ovp.v1.Upgrade":         {"version": 1, "url": 2, "sha256": 3, "size": 4},
+		"ovp.v1.Upgrade":         {"version": 1, "url": 2, "sha256": 3, "size": 4, "sums": 5, "sums_sig": 6},
 		"ovp.v1.Snapshot":        {"kind": 1, "json": 2},
 		"ovp.v1.LogChunk":        {"stream_id": 1, "data": 2, "eof": 3, "error": 4},
 		"ovp.v1.LogRequest":      {"stream_id": 1, "source": 2, "name": 3, "tail": 4, "follow": 5},

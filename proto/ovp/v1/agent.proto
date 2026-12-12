@@ -132,6 +132,12 @@ message Upgrade {
   string url = 2;                   // address under the hub's /dl/
   string sha256 = 3;
   uint64 size = 4;
+  // v0.4: sums is the release's SHA256SUMS, byte for byte, and sums_sig its
+  // SHA256SUMS.sig (at most 64KiB and 128 bytes). The agent trusts only what
+  // its embedded release key verifies in them. Both are empty from hubs
+  // before v0.4 and when the hub has no signed list for the version.
+  bytes sums = 5;
+  bytes sums_sig = 6;
 }
 
 // ---------- v0.2 additions ----------

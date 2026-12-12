@@ -84,3 +84,14 @@ func TestMetricName(t *testing.T) {
 		}
 	}
 }
+
+func TestUpgradeLimits(t *testing.T) {
+	if MaxUpgradeSums != 64<<10 || MaxUpgradeSig != 128 {
+		t.Errorf("MaxUpgradeSums, MaxUpgradeSig = %d, %d; want 65536, 128", MaxUpgradeSums, MaxUpgradeSig)
+	}
+	// Version, URL, sha256, size and framing take far less than 4 KiB, so an
+	// Upgrade with both lists at their limits stays well inside one frame.
+	if MaxUpgradeSums+MaxUpgradeSig+4<<10 > MaxFrameBytes/8 {
+		t.Errorf("an Upgrade at the limits (%d bytes) is too close to MaxFrameBytes", MaxUpgradeSums+MaxUpgradeSig+4<<10)
+	}
+}

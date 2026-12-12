@@ -39,3 +39,12 @@ func TestForSnapshotAndHas(t *testing.T) {
 		t.Error("Has must find an existing capability")
 	}
 }
+
+func TestUpgradeSignedCapability(t *testing.T) {
+	if UpgradeSigned != "upgrade.signed" {
+		t.Errorf("UpgradeSigned = %q, want upgrade.signed", UpgradeSigned)
+	}
+	if !regexp.MustCompile(`^[a-z][a-z0-9_.]{0,63}$`).MatchString(UpgradeSigned) {
+		t.Errorf("%q does not match the capability pattern", UpgradeSigned)
+	}
+}

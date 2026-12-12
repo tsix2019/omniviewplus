@@ -18,6 +18,14 @@ const (
 	MaxProbeResults = 500     // probe results in one Report
 )
 
+// Upgrade limits, shared by the hub (what it stores and sends) and the agent
+// (what it accepts): the signed SHA256SUMS and SHA256SUMS.sig carried by
+// Upgrade.sums and Upgrade.sums_sig.
+const (
+	MaxUpgradeSums = 64 << 10
+	MaxUpgradeSig  = 128
+)
+
 // ErrInvalid is wrapped by every error this package returns. A message that
 // fails validation must be dropped by the caller.
 var ErrInvalid = errors.New("validate: invalid")

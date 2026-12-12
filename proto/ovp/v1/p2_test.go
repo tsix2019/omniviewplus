@@ -1,8 +1,10 @@
 package ovpv1_test
 
 import (
+	"strings"
 	"testing"
 
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
 	ovpv1 "github.com/tsix2019/omniviewplus/proto/ovp/v1"
@@ -94,5 +96,36 @@ func TestHelloCapabilitiesBackwardCompatible(t *testing.T) {
 	}
 	if len(h2.GetCapabilities()) != 2 || h2.GetCapabilities()[1] != "logs.container" {
 		t.Fatalf("capabilities lost: %v", h2.GetCapabilities())
+	}
+}
+
+func TestUpgradeSumsRoundTrip(t *testing.T) {
+	in := &ovpv1.HubMessage{Body: &ovpv1.HubMessage_Upgrade{Upgrade: &ovpv1.Upgrade{
+		Version: "1.2.3", Url: "/dl/x", Sha256: "ab", Size: 7,
+		Sums: []byte("aa  ovp-agent_1.2.3_linux_amd64\n"), SumsSig: []byte("sig\n"),
+	}}}
+	got := roundTripHub(t, in).GetUpgrade()
+	if string(got.GetSums()) != "aa  ovp-agent_1.2.3_linux_amd64\n" || string(got.GetSumsSig()) != "sig\n" {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+// An Upgrade from a hub that predates fields 5 and 6 decodes with empty sums.
+func TestUpgradeWithoutSumsBackwardCompatible(t *testing.T) {
+	var old []byte
+	old = protowire.AppendTag(old, 1, protowire.BytesType)
+	old = protowire.AppendString(old, "1.2.3")
+	old = protowire.AppendTag(old, 2, protowire.BytesType)
+	old = protowire.AppendString(old, "/dl/ovp-agent_1.2.3_linux_amd64")
+	old = protowire.AppendTag(old, 3, protowire.BytesType)
+	old = protowire.AppendString(old, strings.Repeat("a", 64))
+	old = protowire.AppendTag(old, 4, protowire.VarintType)
+	old = protowire.AppendVarint(old, 42)
+	u := &ovpv1.Upgrade{}
+	if err := proto.Unmarshal(old, u); err != nil {
+		t.Fatal(err)
+	}
+	if u.GetVersion() != "1.2.3" || u.GetSize() != 42 || len(u.GetSums()) != 0 || len(u.GetSumsSig()) != 0 {
+		t.Fatalf("got %+v", u)
 	}
 }

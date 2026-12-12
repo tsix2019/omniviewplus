@@ -1296,11 +1296,17 @@ func (*RefreshHardware) Descriptor() ([]byte, []int) {
 }
 
 type Upgrade struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Version       string                 `protobuf:"bytes,1,opt,name=version,proto3" json:"version,omitempty"`
-	Url           string                 `protobuf:"bytes,2,opt,name=url,proto3" json:"url,omitempty"` // address under the hub's /dl/
-	Sha256        string                 `protobuf:"bytes,3,opt,name=sha256,proto3" json:"sha256,omitempty"`
-	Size          uint64                 `protobuf:"varint,4,opt,name=size,proto3" json:"size,omitempty"`
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Version string                 `protobuf:"bytes,1,opt,name=version,proto3" json:"version,omitempty"`
+	Url     string                 `protobuf:"bytes,2,opt,name=url,proto3" json:"url,omitempty"` // address under the hub's /dl/
+	Sha256  string                 `protobuf:"bytes,3,opt,name=sha256,proto3" json:"sha256,omitempty"`
+	Size    uint64                 `protobuf:"varint,4,opt,name=size,proto3" json:"size,omitempty"`
+	// v0.4: sums is the release's SHA256SUMS, byte for byte, and sums_sig its
+	// SHA256SUMS.sig (at most 64KiB and 128 bytes). The agent trusts only what
+	// its embedded release key verifies in them. Both are empty from hubs
+	// before v0.4 and when the hub has no signed list for the version.
+	Sums          []byte `protobuf:"bytes,5,opt,name=sums,proto3" json:"sums,omitempty"`
+	SumsSig       []byte `protobuf:"bytes,6,opt,name=sums_sig,json=sumsSig,proto3" json:"sums_sig,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1361,6 +1367,20 @@ func (x *Upgrade) GetSize() uint64 {
 		return x.Size
 	}
 	return 0
+}
+
+func (x *Upgrade) GetSums() []byte {
+	if x != nil {
+		return x.Sums
+	}
+	return nil
+}
+
+func (x *Upgrade) GetSumsSig() []byte {
+	if x != nil {
+		return x.SumsSig
+	}
+	return nil
 }
 
 // Snapshot carries a non-numeric state snapshot (agent → hub).
@@ -1719,12 +1739,14 @@ const file_ovp_v1_agent_proto_rawDesc = "" +
 	"\aSetRate\x12!\n" +
 	"\finterval_sec\x18\x01 \x01(\rR\vintervalSec\x12\x17\n" +
 	"\attl_sec\x18\x02 \x01(\rR\x06ttlSec\"\x11\n" +
-	"\x0fRefreshHardware\"a\n" +
+	"\x0fRefreshHardware\"\x90\x01\n" +
 	"\aUpgrade\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\tR\aversion\x12\x10\n" +
 	"\x03url\x18\x02 \x01(\tR\x03url\x12\x16\n" +
 	"\x06sha256\x18\x03 \x01(\tR\x06sha256\x12\x12\n" +
-	"\x04size\x18\x04 \x01(\x04R\x04size\"2\n" +
+	"\x04size\x18\x04 \x01(\x04R\x04size\x12\x12\n" +
+	"\x04sums\x18\x05 \x01(\fR\x04sums\x12\x19\n" +
+	"\bsums_sig\x18\x06 \x01(\fR\asumsSig\"2\n" +
 	"\bSnapshot\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x12\n" +
 	"\x04json\x18\x02 \x01(\fR\x04json\"c\n" +
