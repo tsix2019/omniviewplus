@@ -1003,11 +1003,32 @@ WantedBy=multi-user.target
 `
 }
 
+// helperGuard is the shell script of the helper unit's ExecStartPre=, run by
+// /bin/sh: it fails unless /opt/ovp-agent is a directory and its ovp-agent a
+// regular file, neither a symlink, both owned by uid 0 and writable by
+// neither group nor others. It uses only sh and stat, so it works on every
+// systemd host (ExecCondition= needs systemd 243; RHEL 8 has 239). It is
+// written with systemd's escapes: $$ for $ and %% for %, and it contains no
+// single quote, as it is single-quoted in the unit.
+const helperGuard = `d=` + ownedBinDir + `; f=$$d/ovp-agent; ` +
+	`for p in "$$d" "$$f"; do ` +
+	`if [ -L "$$p" ]; then echo "refusing to run the upgrade helper: $$p is a symlink" >&2; exit 1; fi; ` +
+	`set -- $$(stat -c "%%u %%a" "$$p"); ` +
+	`if [ "$$1" != 0 ] || [ $$((0$$2 & 022)) -ne 0 ]; then echo "refusing to run the upgrade helper: $$p must belong to root and be writable only by root (owner uid $$1, mode $$2); run the install command again" >&2; exit 1; fi; ` +
+	`done; [ -d "$$d" ] && [ -f "$$f" ]`
+
 // helperServiceUnit returns ovp-agent-upgrade.service, the root oneshot that
 // runs the installed, root-owned binary as the upgrade helper. Root keeps
 // only CAP_DAC_OVERRIDE, to enter the service user's 0700 spool; renaming,
 // linking and chmod in its own /opt/ovp-agent need no capability. It may
 // write only there and in the spool, and has no network.
+//
+// ExecStartPre= (helperGuard) checks with a fixed system tool, before the
+// agent binary runs at all, that root owns /opt/ovp-agent and the binary and
+// that no one else can write them. The binary's own check cannot be relied
+// on: if the directory went back to the service user while these units stay
+// enabled (an older installer run again, a chown, a restored backup), the
+// file run here would be the service user's.
 func helperServiceUnit(stateDir string) string {
 	spool := filepath.Join(stateDir, spoolName)
 	return `[Unit]
@@ -1018,6 +1039,7 @@ StartLimitBurst=10
 
 [Service]
 Type=oneshot
+ExecStartPre=/bin/sh -c '` + helperGuard + `'
 ExecStart=` + strconv.Quote(ownedBinPath) + ` upgrade-helper --spool ` + strconv.Quote(spool) + `
 TimeoutStartSec=5min
 UMask=0022

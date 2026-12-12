@@ -1026,6 +1026,7 @@ StartLimitBurst=10
 
 [Service]
 Type=oneshot
+ExecStartPre=/bin/sh -c 'd=/opt/ovp-agent; f=$$d/ovp-agent; for p in "$$d" "$$f"; do if [ -L "$$p" ]; then echo "refusing to run the upgrade helper: $$p is a symlink" >&2; exit 1; fi; set -- $$(stat -c "%%u %%a" "$$p"); if [ "$$1" != 0 ] || [ $$((0$$2 & 022)) -ne 0 ]; then echo "refusing to run the upgrade helper: $$p must belong to root and be writable only by root (owner uid $$1, mode $$2); run the install command again" >&2; exit 1; fi; done; [ -d "$$d" ] && [ -f "$$f" ]'
 ExecStart="/opt/ovp-agent/ovp-agent" upgrade-helper --spool "/var/lib/ovp-agent/upgrade"
 TimeoutStartSec=5min
 UMask=0022
