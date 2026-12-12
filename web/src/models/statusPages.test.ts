@@ -27,7 +27,8 @@ describe('status page helpers', () => {
 
   it('builds the public path', () => {
     expect(publicPath('main')).toBe('/status/main')
-  })
+    // The hub only stores [a-z0-9-], but the path must stay one segment whatever it gets.
+    expect(publicPath('a/b?c#d')).toBe('/status/a%2Fb%3Fc%23d')  })
 
   it('copies a page into an input', () => {
     const page: StatusPage = {

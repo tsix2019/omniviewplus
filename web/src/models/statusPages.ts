@@ -69,7 +69,7 @@ export function normalizeDomain(d: string): string {
 }
 
 export function publicPath(slug: string): string {
-  return `/status/${slug}`
+  return `/status/${encodeURIComponent(slug)}`
 }
 
 function domainError(domain: string, panelHost: string): string | null {
