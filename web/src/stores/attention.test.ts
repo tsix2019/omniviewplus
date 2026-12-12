@@ -55,6 +55,18 @@ describe('attention store', () => {
     expect(store.loading).toBe(false)
   })
 
+  it('is loaded from the first answer on, even when a later load fails', async () => {
+    const store = useAttentionStore()
+    vi.mocked(apiFetch).mockRejectedValueOnce(new Error('down'))
+    await store.load()
+    expect(store.loaded).toBe(false)
+    await store.load(true)
+    expect(store.loaded).toBe(true)
+    vi.mocked(apiFetch).mockRejectedValueOnce(new Error('down'))
+    await store.load(true)
+    expect(store.loaded).toBe(true)
+  })
+
   it('flags a failure and keeps the old items', async () => {
     const store = useAttentionStore()
     await store.load()

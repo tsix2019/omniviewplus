@@ -14,6 +14,9 @@ export const useAttentionStore = defineStore('p2-attention', () => {
   const generatedAt = ref(0)
   const loading = ref(false)
   const failed = ref(false)
+  // loaded turns true with the first list and stays true: before it, an
+  // empty list means "not known yet", not "nothing needs attention".
+  const loaded = ref(false)
   let fetchedAt = 0
   let pending: Promise<void> | null = null
 
@@ -30,6 +33,7 @@ export const useAttentionStore = defineStore('p2-attention', () => {
         items.value = sortItems(list.items)
         generatedAt.value = list.generated_at
         fetchedAt = Date.now()
+        loaded.value = true
         failed.value = false
       })
       .catch(() => {
@@ -75,5 +79,5 @@ export const useAttentionStore = defineStore('p2-attention', () => {
     document.removeEventListener('visibilitychange', onVisibility)
   }
 
-  return { items, generatedAt, loading, failed, counts, load, startPolling, stopPolling }
+  return { items, generatedAt, loading, failed, loaded, counts, load, startPolling, stopPolling }
 })

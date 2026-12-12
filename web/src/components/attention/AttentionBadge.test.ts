@@ -5,6 +5,7 @@ vi.mock('@/api/client', async (importOriginal) => ({ ...(await importOriginal<ty
 
 import { apiFetch } from '@/api/client'
 import { mountOptions } from '@/test/mount'
+import { useAttentionStore } from '@/stores/attention'
 import AttentionBadge from './AttentionBadge.vue'
 
 describe('AttentionBadge', () => {
@@ -44,6 +45,21 @@ describe('AttentionBadge', () => {
     const w = mount(AttentionBadge, mountOptions())
     await flushPromises()
     expect(w.text()).toContain('Nothing needs attention.')
+  })
+
+  it('keeps saying nothing needs attention while the list reloads', async () => {
+    const w = mount(AttentionBadge, mountOptions())
+    await flushPromises()
+    vi.mocked(apiFetch).mockReturnValue(new Promise(() => {}))
+    void useAttentionStore().load(true)
+    await flushPromises()
+    expect(w.text()).toContain('Nothing needs attention.')
+  })
+
+  it('says nothing before the first answer', () => {
+    vi.mocked(apiFetch).mockReturnValue(new Promise(() => {}))
+    const w = mount(AttentionBadge, mountOptions())
+    expect(w.text()).toBe('')
   })
 
   it('shows nothing when the list cannot be loaded', async () => {

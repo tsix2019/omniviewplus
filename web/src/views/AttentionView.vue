@@ -21,9 +21,6 @@ const groups = computed(() =>
     rows: g.items.map((item) => ({ item, route: itemRoute(item) })),
   })),
 )
-// generatedAt stays 0 until the first list arrives: "not loaded yet" is not
-// "nothing needs attention".
-const loaded = computed(() => store.generatedAt > 0)
 
 function detail(item: AttentionItem): string {
   const d = detailKey(item)
@@ -68,8 +65,8 @@ onBeforeUnmount(() => store.stopPolling())
     </div>
 
     <!-- A failed refresh keeps the list it already has and says it may be stale. -->
-    <HintBox v-if="!loaded && store.failed" kind="error" />
-    <p v-else-if="!loaded" class="muted" role="status">{{ t('p2common.state.loading') }}</p>
+    <HintBox v-if="!store.loaded && store.failed" kind="error" />
+    <p v-else-if="!store.loaded" class="muted" role="status">{{ t('p2common.state.loading') }}</p>
     <template v-else>
       <p v-if="store.failed" class="notice notice--warn" role="status" data-notice="stale">{{ t('attention.stale') }}</p>
       <GlassCard v-if="groups.length === 0">

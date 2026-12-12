@@ -27,7 +27,7 @@ onBeforeUnmount(() => store.stopPolling())
       <span v-if="store.counts.critical > 0" class="muted">{{ t('attention.badgeCritical', { n: store.counts.critical }) }}</span>
     </span>
   </RouterLink>
-  <p v-else-if="!store.loading && !store.failed" class="muted attention-badge--quiet">{{ t('attention.empty') }}</p>
+  <p v-else-if="store.loaded && !store.failed" class="muted attention-badge--quiet">{{ t('attention.empty') }}</p>
 </template>
 
 <style scoped>
