@@ -100,6 +100,14 @@ type Options struct {
 	OnConnected    func()
 	OnDisconnected func()
 	HandleHub      func(m *ovpv1.HubMessage) bool
+
+	// v0.5 hooks for the status file, optional, on the loop goroutine, must
+	// not block. OnConnError runs right after OnDisconnected, in the same
+	// cases, with the error that ended the attempt or the connection.
+	// OnReportSent runs after a Report frame was written (live or
+	// backfilled); at is when that report was collected.
+	OnConnError  func(err error)
+	OnReportSent func(at time.Time)
 }
 
 type eventKind int
@@ -425,6 +433,9 @@ func (c *Client) writeReport(ctx context.Context, now time.Time, it item) bool {
 		return false
 	}
 	c.sent++
+	if c.o.OnReportSent != nil {
+		c.o.OnReportSent(it.at)
+	}
 	return true
 }
 
@@ -731,6 +742,9 @@ func (c *Client) afterFailure(now time.Time, code websocket.StatusCode, err erro
 	c.online.Store(false)
 	if c.o.OnDisconnected != nil {
 		c.o.OnDisconnected()
+	}
+	if c.o.OnConnError != nil {
+		c.o.OnConnError(err)
 	}
 	c.gen++
 	c.nextFlush, c.nextNetInfo = time.Time{}, time.Time{}
