@@ -33,6 +33,7 @@ describe('SettingsSilencesView', () => {
     })
   })
   afterEach(() => {
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => false })
     for (const w of mounted) w.unmount()
     mounted = []
     vi.useRealTimers()
@@ -79,5 +80,35 @@ describe('SettingsSilencesView', () => {
     document.dispatchEvent(new Event('visibilitychange'))
     await flushPromises()
     expect(silenceGets()).toBe(3)
+  })
+
+  it('skips the reload while the tab is hidden', async () => {
+    await mountView()
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => true })
+    vi.advanceTimersByTime(60_000)
+    await flushPromises()
+    expect(silenceGets()).toBe(1)
+  })
+
+  it('skips the reload while a load is still running', async () => {
+    let release: (v: unknown) => void = () => {}
+    vi.mocked(apiFetch).mockImplementation(async (_method, path) => {
+      if (path === '/api/v1/overview') return { summary: {}, groups: [], devices: [] }
+      if (path.startsWith('/api/v1/probes')) return { items: [] }
+      return new Promise((resolve) => {
+        release = resolve
+      })
+    })
+    await mountView()
+    expect(silenceGets()).toBe(1)
+    vi.advanceTimersByTime(60_000)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flushPromises()
+    expect(silenceGets()).toBe(1)
+    release({ items: [], next_cursor: null })
+    await flushPromises()
+    vi.advanceTimersByTime(60_000)
+    await flushPromises()
+    expect(silenceGets()).toBe(2)
   })
 })

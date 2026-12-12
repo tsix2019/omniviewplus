@@ -1,7 +1,7 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { apiFetch } from '@/api/client'
-import type { Rule } from '@/api/types'
+import type { Rule, Silence } from '@/api/types'
 import { useSettingsStore } from './settings'
 
 vi.mock('@/api/client', async (importOriginal) => ({ ...(await importOriginal<typeof import('@/api/client')>()), apiFetch: vi.fn() }))
@@ -81,5 +81,66 @@ describe('settings store', () => {
     api.mockResolvedValueOnce({ id: 2, username: 'bob', role: 'operator', locale: '', totp_enabled: false, must_change_password: true, disabled: false, created_at: 1 })
     await s.patchUser(2, { role: 'operator' })
     expect(s.users[0]!.role).toBe('operator')
+  })
+
+  describe('silences', () => {
+    const silence = (id: number): Silence => ({
+      id, scope_type: 'global', scope_value: '', starts_at: 1, ends_at: 9e12, reason: '', created_by: 'a', created_at: 1,
+      recur: '', weekdays: 0, start_minute: 0, duration_min: 0, tz: 'UTC', active: true,
+    })
+
+    function deferred<T>() {
+      let resolve!: (v: T) => void
+      let reject!: (e: unknown) => void
+      const promise = new Promise<T>((res, rej) => {
+        resolve = res
+        reject = rej
+      })
+      return { promise, resolve, reject }
+    }
+
+    it('reports loading and failure', async () => {
+      const s = useSettingsStore()
+      const get = deferred<unknown>()
+      api.mockReturnValueOnce(get.promise as never)
+      const load = s.loadSilences()
+      expect(s.silencesLoading).toBe(true)
+      get.reject(new Error('down'))
+      await expect(load).rejects.toThrow('down')
+      expect(s.silencesLoading).toBe(false)
+      expect(s.silencesFailed).toBe(true)
+      api.mockResolvedValueOnce({ items: [silence(1)], next_cursor: null })
+      await s.loadSilences()
+      expect(s.silencesFailed).toBe(false)
+      expect(s.silences.map((x) => x.id)).toEqual([1])
+    })
+
+    it('drops a list that was in flight when a silence was created', async () => {
+      const s = useSettingsStore()
+      const get = deferred<unknown>()
+      api.mockReturnValueOnce(get.promise as never)
+      const load = s.loadSilences()
+      api.mockResolvedValueOnce(silence(2))
+      await s.createSilence({ scope_type: 'global', scope_value: '', starts_at: 0, ends_at: 9e12, reason: '', recur: '', weekdays: 0, start_minute: 0, duration_min: 0, tz: 'UTC' })
+      expect(s.silencesLoading).toBe(false)
+      get.resolve({ items: [silence(1)], next_cursor: null })
+      await load
+      expect(s.silences.map((x) => x.id)).toEqual([2])
+      expect(s.silencesLoading).toBe(false)
+    })
+
+    it('drops a list that was in flight when a silence was deleted', async () => {
+      const s = useSettingsStore()
+      api.mockResolvedValueOnce({ items: [silence(1), silence(2)], next_cursor: null })
+      await s.loadSilences()
+      const get = deferred<unknown>()
+      api.mockReturnValueOnce(get.promise as never)
+      const load = s.loadSilences()
+      api.mockResolvedValueOnce(undefined)
+      await s.deleteSilence(1)
+      get.resolve({ items: [silence(1), silence(2)], next_cursor: null })
+      await load
+      expect(s.silences.map((x) => x.id)).toEqual([2])
+    })
   })
 })

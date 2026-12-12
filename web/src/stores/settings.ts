@@ -21,6 +21,8 @@ export const useSettingsStore = defineStore('settings', () => {
   const rules = ref<Rule[]>([])
   const channels = ref<Channel[]>([])
   const silences = ref<Silence[]>([])
+  const silencesLoading = ref(false)
+  const silencesFailed = ref(false)
   const users = ref<User[]>([])
   const audit = ref<AuditEntry[]>([])
   const auditCursor = ref('')
@@ -76,17 +78,39 @@ export const useSettingsStore = defineStore('settings', () => {
   }
   const testChannel = (id: number) => apiFetch<Schemas['ChannelTestResult']>('POST', `/api/v1/channels/${id}/test`)
 
-  // Silences
+  // Silences. The silences page reloads the list on a timer, so a list
+  // that was in flight when the user created or deleted one is stale: every
+  // load and every change takes a new silencesSeq, and only the latest
+  // load writes.
+  let silencesSeq = 0
+  function changedSilences(): void {
+    silencesSeq++
+    silencesLoading.value = false
+  }
   async function loadSilences(): Promise<void> {
-    silences.value = (await apiFetch<Page<Silence>>('GET', '/api/v1/silences')).items
+    const mine = ++silencesSeq
+    silencesLoading.value = true
+    try {
+      const items = (await apiFetch<Page<Silence>>('GET', '/api/v1/silences')).items
+      if (mine !== silencesSeq) return
+      silences.value = items
+      silencesFailed.value = false
+    } catch (err) {
+      if (mine === silencesSeq) silencesFailed.value = true
+      throw err
+    } finally {
+      if (mine === silencesSeq) silencesLoading.value = false
+    }
   }
   async function createSilence(input: SilenceInput): Promise<Silence> {
     const created = await apiFetch<Silence>('POST', '/api/v1/silences', input)
+    changedSilences()
     upsert(silences, created, true)
     return created
   }
   async function deleteSilence(id: number): Promise<void> {
     await apiFetch<void>('DELETE', `/api/v1/silences/${id}`)
+    changedSilences()
     drop(silences, id)
   }
 
@@ -129,7 +153,7 @@ export const useSettingsStore = defineStore('settings', () => {
   }
 
   return {
-    enrollTokens, rules, channels, silences, users, audit, auditCursor, backups,
+    enrollTokens, rules, channels, silences, silencesLoading, silencesFailed, users, audit, auditCursor, backups,
     createDevice, patchDevice, deleteDevice, rotateDeviceToken,
     loadEnrollTokens, createEnrollToken, deleteEnrollToken,
     loadRules, saveRule, deleteRule,

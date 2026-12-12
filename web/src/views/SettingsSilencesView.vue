@@ -21,7 +21,8 @@ import { useSettingsStore } from '@/stores/settings'
 import { formatDateTime } from '@/utils/format'
 
 // The hub's `active` flag is a snapshot taken by the list request, so the
-// list is reloaded every minute and when the tab becomes visible again.
+// list is reloaded every minute and when the tab becomes visible again,
+// but not while the tab is hidden or a load is still running.
 const RELOAD_MS = 60_000
 const STATE_TONE: Record<SilenceState, Tone> = { active: 'warn', scheduled: 'info', ended: 'muted' }
 
@@ -34,11 +35,8 @@ const now = useNow()
 const open = ref(false)
 
 function reload(): void {
+  if (document.hidden || store.silencesLoading) return
   store.loadSilences().catch(() => {})
-}
-
-function onVisibility(): void {
-  if (document.visibilityState === 'visible') reload()
 }
 
 let timer: ReturnType<typeof setInterval> | undefined
@@ -47,11 +45,11 @@ onMounted(() => {
   overview.ensureLoaded().catch(notifyError)
   void probes.loadAll()
   timer = setInterval(reload, RELOAD_MS)
-  document.addEventListener('visibilitychange', onVisibility)
+  document.addEventListener('visibilitychange', reload)
 })
 onBeforeUnmount(() => {
   clearInterval(timer)
-  document.removeEventListener('visibilitychange', onVisibility)
+  document.removeEventListener('visibilitychange', reload)
 })
 
 // Recurring windows are listed by MaintenanceWindows: their starts_at and
