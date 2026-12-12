@@ -406,13 +406,14 @@ SHA-256(`machine-id` + 主网卡 MAC) 的十六进制。`machine-id` 来源：Li
 
 | 系统 | 二进制位置 | 说明 |
 |---|---|---|
-| systemd、OpenRC | `/opt/ovp-agent/ovp-agent` | 目录属主为 `ovp-agent` 用户；`/usr/local/bin/ovp-agent` 是指向它的符号链接；systemd 单元加 `ReadWritePaths=/opt/ovp-agent` |
+| systemd | `/opt/ovp-agent/ovp-agent`，root 所有；升级经特权助手（第 2 期计划 7） | 目录与程序属主为 root、权限 `0755`；`/usr/local/bin/ovp-agent` 是指向它的符号链接；主单元只有 `ReadWritePaths=<state_dir>`。推送的升级由 `ovp-agent-upgrade.path` 触发以 root 运行的 `ovp-agent-upgrade.service`（`ovp-agent upgrade-helper`），投递目录为 `<state_dir>/upgrade`。已有安装重跑 `install.sh` 时转换（D34–D36、D47） |
+| OpenRC | `/opt/ovp-agent/ovp-agent` | 目录属主为 `ovp-agent` 用户；`/usr/local/bin/ovp-agent` 是指向它的符号链接（第 1 期布局，D35） |
 | procd、launchd | `/usr/local/bin/ovp-agent`（OpenWrt 为 `/usr/bin/ovp-agent`） | 以 root 运行，无需调整 |
 | Windows | `%ProgramFiles%\OmniViewPlus\agent\ovp-agent.exe` | 安装时授予服务的虚拟账户对该目录的修改权限，并移除早期版本授予 LocalService 的权限 |
 
 `ovp-agent install` 负责把自身复制到上述位置并设置属主与权限；`install.sh`、`install.ps1` 只负责下载、校验并调用它。服务端二进制同理安装在 `/opt/ovp-hub/`。
 
-安全约束（维护者决定见 10.1）：程序目录归服务账户所有，意味着服务账户可以改写日后被 root 运行的程序（例如 `sudo ovp-agent uninstall`）。因此：`install.sh` 必须把下载放在 root 所有的临时目录，替换 `/usr/local/bin/ovp-agent` 与 `/opt/ovp-agent/ovp-agent` 只用改名，绝不顺着符号链接写入；安装脚本从不以 root 或管理员身份运行已安装的二进制，`install.sh --uninstall`、`install.ps1 -Uninstall` 自己通过服务管理器移除服务，`install.sh` 以服务用户身份清空 `/opt/ovp-agent`，root 只删除清空后的目录。以 root 身份运行 `install`、`uninstall`、`update`、`diagnose` 时，若可执行文件或其目录不归 root 所有、或可被所属组或其他用户写入，命令拒绝执行并给出替代做法，除非带 `--force`（此时只打印警告）。Windows 上的规则按位置判断：在管理员提示符下从程序目录运行这些命令会被拒绝，除非带 `--force`。「程序归 root、升级经特权助手」留到第 2 期。
+安全约束（维护者决定见 10.1）：程序目录归服务账户所有，意味着服务账户可以改写日后被 root 运行的程序（例如 `sudo ovp-agent uninstall`）。因此：`install.sh` 必须把下载放在 root 所有的临时目录，替换 `/usr/local/bin/ovp-agent` 与 `/opt/ovp-agent/ovp-agent` 只用改名，绝不顺着符号链接写入；安装脚本从不以 root 或管理员身份运行已安装的二进制，`install.sh --uninstall`、`install.ps1 -Uninstall` 自己通过服务管理器移除服务，`install.sh` 以服务用户身份清空 `/opt/ovp-agent`，root 只删除清空后的目录。以 root 身份运行 `install`、`uninstall`、`update`、`diagnose` 时，若可执行文件或其目录不归 root 所有、或可被所属组或其他用户写入，命令拒绝执行并给出替代做法，除非带 `--force`（此时只打印警告）。Windows 上的规则按位置判断：在管理员提示符下从程序目录运行这些命令会被拒绝，除非带 `--force`。「程序归 root、升级经特权助手」已由第 2 期计划 7 完成，范围只限 systemd（D34–D36）：systemd 下程序与目录归 root，上述 `--force` 规则对已安装的程序不再触发；OpenRC 与 Windows 保持本节所述的布局与规则，procd、launchd 本来以 root 运行，不变。
 
 ### 7.8 自升级
 
@@ -422,6 +423,8 @@ SHA-256(`machine-id` + 主网卡 MAC) 的十六进制。`machine-id` 来源：Li
 4. 当前文件改名为 `.bak`，新文件原子改名到位。
 5. 以退出码 10 退出，由服务管理器重启。
 6. 新进程启动时若存在 `.bak`：60 秒内成功收到 `Welcome` 则删除 `.bak` 并发 `UpgradeResult{ok:true}`；否则恢复 `.bak` 并以退出码 11 退出。
+
+systemd 上（第 2 期计划 7，D34）推送的升级把新文件放进投递目录 `<state_dir>/upgrade`，第 2–4 步的替换以及第 6 步的删除或恢复 `.bak` 由以 root 运行的特权助手完成，助手自己重新验签；第 3 步试运行与退出码不变。内置正式公钥的采集端还要求推送带有效签名（D33）。
 
 ## 8. 服务端
 
@@ -807,15 +810,15 @@ func Get(typ string) (Channel, bool)
 
 ### 10.1 第 1 期安全行为的维护者决定（2026-12-11）
 
-以下各项由维护者于 2026-12-11 决定：
+以下各项由维护者于 2026-12-11 决定。标为「第 2 期」的各项已由第 2 期计划 7（2026-12-12）处理，括号中是该计划的决定编号：
 
-- **程序目录归属（见 7.7）**：第 1 期保持现有布局，程序目录仍归服务账户所有；以 root 运行 `install`/`uninstall` 等命令时，若可执行文件不归 root 所有，命令拒绝执行，除非带 `--force`。Windows 服务以虚拟账户 `NT SERVICE\OmniViewPlusAgent` 运行。「程序归 root、升级经特权助手」留到第 2 期。
-- **推送升级的签名校验**：第 1 期中，服务端推送的升级只校验服务端公布的 sha256，只有 `ovp-agent update` 校验发布物签名；采集端侧的签名校验留到第 2 期。
+- **程序目录归属（见 7.7）**：第 1 期保持现有布局，程序目录仍归服务账户所有；以 root 运行 `install`/`uninstall` 等命令时，若可执行文件不归 root 所有，命令拒绝执行，除非带 `--force`。Windows 服务以虚拟账户 `NT SERVICE\OmniViewPlusAgent` 运行。「程序归 root、升级经特权助手」留到第 2 期。**已完成（D34–D36、D47）**：只改 systemd，见 7.7。
+- **推送升级的签名校验**：第 1 期中，服务端推送的升级只校验服务端公布的 sha256，只有 `ovp-agent update` 校验发布物签名；采集端侧的签名校验留到第 2 期。**已完成（D31–D33、D46）**：服务端在 `Upgrade` 中转发发布的 `SHA256SUMS` 与 `.sig`（清单也列出未压缩的采集端），内置正式公钥的采集端只接受验签通过的推送。
 - **首个管理员**：创建首个管理员须提供一次性安装码（打印在服务端日志中）。
 - **重新绑定设备**：重新绑定同一设备时，除原有校验外，还须出示同一分组下有效、未过期、未用尽的注册令牌。重新绑定和登记新机器一样占用令牌的一次使用次数（它同样签发一个可用的设备令牌，`max_uses` 因此限定一个注册令牌总共能签发多少设备令牌）；不满足条件时与无效令牌一样以 4003 拒绝。
-- **`install-hub.sh` 的 `.sig` 校验**：暂不做，以后由解压出的 `ovp-hub` 自行校验。
-- **指标接口的 300 序列上限**：第 1 期接受，第 2 期再评估。
-- **告警标题本地化**：留到第 2 期。
+- **`install-hub.sh` 的 `.sig` 校验**：暂不做，以后由解压出的 `ovp-hub` 自行校验。**已完成，做法改变（D42 (b)、D43、D44）**：脚本内嵌发布公钥，用 `openssl pkeyutl -verify -rawin`（OpenSSL 3.0 起）自己验签；版本号只向 `api.github.com` 查询；带 `--github-mirror` 时验签为强制。不让 `ovp-hub` 自己验签的原因见第 2 期规格 1.1。
+- **指标接口的 300 序列上限**：第 1 期接受，第 2 期再评估。**已完成（D37、D45）**：`GET /api/v1/metrics` 改为按序列的游标分页（每页 300 条，`cursor` / `next_cursor`），网页最多取 3000 条。
+- **告警标题本地化**：留到第 2 期。**已完成（D38–D40）**：告警带结构化的 `facts`，面板按读者语言生成说明；默认规则按 `install.locale` 命名；通知渠道仍发服务端文字。
 
 ## 11. REST 接口
 
@@ -941,6 +944,8 @@ func VerifySums(sums, sig []byte) error   // 用内置 Ed25519 公钥验证 SHA2
 | `ovp-hub_<version>_<os>_<arch>.tar.gz`（Windows 为 `.zip`） | 服务端（含 `agents/` 目录下全部架构的采集端） |
 | `SHA256SUMS`、`SHA256SUMS.sig` | 校验和与签名 |
 
+从 v0.4 起（第 2 期计划 7，D31），`SHA256SUMS` 也列出未压缩的采集端文件 `ovp-agent_<version>_<os>_<arch>[.exe]`，即服务端 `/dl/` 提供、推送给采集端的文件；它们不作为单独的发布物上传。
+
 `<arch>` 取值：`amd64`、`arm64`、`armv7`、`386`、`riscv64`、`mipsle`、`mips`。服务端只构建 `linux/amd64`、`linux/arm64`、`linux/armv7`、`windows/amd64`、`darwin/amd64`、`darwin/arm64`。
 
 ## 14. 网页面板
@@ -996,7 +1001,7 @@ func VerifySums(sums, sig []byte) error   // 用内置 Ed25519 公钥验证 SHA2
 ### 15.1 安装脚本
 
 - `install.sh`（POSIX sh）：检测系统与架构 → 从服务端 `/dl/` 下载采集端（失败则回退到 GitHub Releases，支持 `--github-mirror`）→ 校验 SHA-256 → 安装到 `/usr/local/bin/ovp-agent` → 执行 `ovp-agent install`。参数：`--hub`、`--token`、`--enroll-token`、`--name`、`--no-service`、`--uninstall`、`--dry-run`。支持 systemd、OpenRC、procd、launchd。
-- `install.ps1`：同等功能，安装到 `%ProgramFiles%\OmniViewPlus\agent\`。
+- `install.ps1`：同等功能，安装到 `%ProgramFiles%\OmniViewPlus\agent\`。参数为 PowerShell 写法，含 `-ProbeWrite`（对应 `--probe-write`；`-ProbeWrite:$false` 关闭，不写则保留已保存的选择；第 2 期计划 7 Task 14）。
 - 面板「添加设备」对话框生成的命令：
   `curl -fsSL https://<hub>/install.sh | sh -s -- --hub https://<hub> --token <token>`
 - 服务端安装：`deploy/install-hub.sh`（systemd）和 `docker-compose.yml`。

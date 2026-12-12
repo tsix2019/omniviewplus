@@ -17,11 +17,11 @@
 
 以下事项由维护者于 2026-12-11 决定，第 1 期不做，列入第 2 期（最后一项不绑定期次）：
 
-- **采集端校验推送的升级签名**：服务端在 `Upgrade` 消息中转发已签名的 `SHA256SUMS` 与 `.sig`，采集端用编译进程序的公钥校验。第 1 期只校验服务端公布的 sha256。
-- **特权更新助手**：使 `/opt/ovp-agent` 可归 root 所有而自升级仍可用（第 1 期规格 7.7）。第 1 期中，以 root 运行的命令在可执行文件不归 root 所有时拒绝执行，除非带 `--force`。
-- **指标接口的 300 序列上限**：为更大规模的设备群取消上限或加分页，供总览看板使用。
-- **告警标题本地化**：面板根据告警的类型、规则和数值生成告警文字；服务端按安装时选择的语言预置默认规则名。
-- **不绑定期次，以后再做**：`deploy/install-hub.sh` 校验 `SHA256SUMS.sig`，做法是安装前让解压出的 `ovp-hub` 自行校验。
+- **采集端校验推送的升级签名**：服务端在 `Upgrade` 消息中转发已签名的 `SHA256SUMS` 与 `.sig`，采集端用编译进程序的公钥校验。第 1 期只校验服务端公布的 sha256。**已由计划 7 完成（D31–D33、D46）**：`SHA256SUMS` 经 GoReleaser `checksum.extra_files` 也列出未压缩的采集端；服务端从 GitHub 下载时、按版本号补取时或由管理员离线放入 `<data_dir>/agents/<version>/` 取得清单；采集端只在内置正式公钥时声明能力 `upgrade.signed` 并要求有效签名；服务端拿不到清单时对这类设备返回 `409 signature_unavailable`，存的清单与文件不符时返回 `502 signature_mismatch`；发布构建可复现（`meta.Date` 取提交日期）。
+- **特权更新助手**：使 `/opt/ovp-agent` 可归 root 所有而自升级仍可用（第 1 期规格 7.7）。第 1 期中，以 root 运行的命令在可执行文件不归 root 所有时拒绝执行，除非带 `--force`。**已由计划 7 完成（D34–D36、D47）**：只改 systemd：`/opt/ovp-agent` 归 root，`ovp-agent-upgrade.path` 触发以 root 运行的 `ovp-agent-upgrade.service`（`ovp-agent upgrade-helper`，自己验签，单元先用 `sh` 与 `stat` 核对程序归 root）；重跑 `install.sh` 时转换已有安装。OpenRC 与 Windows 不变。
+- **指标接口的 300 序列上限**：为更大规模的设备群取消上限或加分页，供总览看板使用。**已由计划 7 完成（D37、D45）**：`GET /api/v1/metrics` 按 `(device_id, metric, label)` 键集分页，每页最多 300 条，响应带 `next_cursor`；性能看板与看板图表组件跟随游标，最多 3000 条并提示。单设备接口保持 300 上限。
+- **告警标题本地化**：面板根据告警的类型、规则和数值生成告警文字；服务端按安装时选择的语言预置默认规则名。**已由计划 7 完成（D38–D40）**：告警新增 `facts`（追加在未发布的 `0004_v04.sql` 末尾），面板按读者语言生成说明；通知渠道与「需要关注」保留服务端文字；`install.locale` 取首个管理员的语言，只改名未修改过的默认规则。
+- **不绑定期次，以后再做**：`deploy/install-hub.sh` 校验 `SHA256SUMS.sig`，做法是安装前让解压出的 `ovp-hub` 自行校验。**已由计划 7 完成，但没有按原文的做法（D42 (b)、D43、D44）**：让解压出的 `ovp-hub` 自己验签没有安全意义：被篡改的压缩包里的 `ovp-hub` 同样可以谎报「签名有效」，它只能发现传输损坏，而这已由 sha256 发现。因此改由脚本自己验签：脚本内嵌发布公钥（测试保证与 `internal/ghrelease/pubkey.go` 一致），先用内置的已知签名自检本机 `openssl`，再用 `openssl pkeyutl -verify -rawin`（OpenSSL 3.0 起）验证。版本号只向 `api.github.com` 查询（新增 `--version` 固定版本），清单中必须恰好有该版本的压缩包，以防镜像重放较旧的已签名发布（D43）。带 `--github-mirror` 时验签为强制，没有跳过的参数（D44）；不带镜像时缺少可用的 OpenSSL 3 只给出警告。
 
 ## 2. 依赖白名单增量
 
@@ -417,6 +417,11 @@ func ExpectedInterval(name string) time.Duration
 | 状态页管理与公开路由（8.3） | operator / 公开 | v0.4 |
 | OIDC 路由（8.4）、`GET/PUT /api/v1/system/oidc` | 公开 / admin | v0.4 |
 | `GET /metrics` | API 令牌 | v0.4 |
+| `GET /api/v1/metrics` 新增查询参数 `cursor`（上一页的 `next_cursor`，最长 1200 字节），响应新增 `next_cursor`；不再以 400 拒绝超过 300 条序列的查询。格式错误的游标为 `400 bad_request`。`GET /api/v1/devices/{id}/metrics` 忽略 `cursor`，`next_cursor` 恒为 `null`（计划 7，D37、D45） | viewer | v0.4 |
+| `POST /api/v1/devices/{id}/upgrade` 新增错误码 `409 signature_unavailable`、`502 signature_mismatch`（计划 7，D33） | operator | v0.4 |
+| 告警响应新增字段 `facts`（对象或 `null`，计划 7，D38） | viewer | v0.4 |
+
+路径中的数字 id 一律按规范的十进制形式解析（`api.ParseID`）：`+5`、`007` 等写法在所有路由上返回 `404`（计划 7 Task 13a）。
 
 容器日志可能包含敏感信息，因此要求 operator；每次打开日志流写一条审计日志。
 
