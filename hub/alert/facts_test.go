@@ -141,3 +141,44 @@ func sameFacts(t *testing.T, got json.RawMessage, want string) bool {
 	}
 	return reflect.DeepEqual(g, w)
 }
+
+// A probe the hub runs itself (key probe:<id>, no device) and a rule on a
+// traffic.* metric of the traffic ledger store their facts like the others.
+func TestHubProbeAndTrafficAlertsCarryFacts(t *testing.T) {
+	e := newEngEnv(t)
+	dev := e.device("vps-1", "")
+	traffic := store.AlertRule{Name: "Traffic quota", Kind: "metric", Metric: "traffic.quota_pct", Label: "", Op: ">",
+		Threshold: 90}
+	e.rule(traffic)
+	e.rule(store.AlertRule{Name: "Probe failed", Kind: "probe", Label: "*", Threshold: 2})
+	e.hubProbe(31, "tls", "site cert", "example.com:443", 5)
+	e.probeResult(31, false)
+	e.probeResult(31, false)
+	e.sample(dev, "traffic.quota_pct", "", 97.5)
+	e.tick()
+
+	byKey := map[string]store.Alert{}
+	for _, a := range e.firing() {
+		byKey[a.Key] = a
+	}
+	if len(byKey) != 2 {
+		t.Fatalf("firing: %+v", e.firing())
+	}
+	hub, ok := byKey["probe:31"]
+	if !ok || hub.DeviceID != 0 {
+		t.Fatalf("hub probe alert: %+v", byKey)
+	}
+	if want := `{"probe_kind":"tls","probe_target":"example.com:443","failures":2}`; hub.Facts != want {
+		t.Errorf("hub probe facts: got %s, want %s", hub.Facts, want)
+	}
+	tr, ok := byKey["rule:1:dev:1:"]
+	if !ok {
+		t.Fatalf("no traffic alert: %+v", byKey)
+	}
+	if want := `{"metric":"traffic.quota_pct","op":">","threshold":90}`; tr.Facts != want {
+		t.Errorf("traffic facts: got %s, want %s", tr.Facts, want)
+	}
+	if tr.Value == nil || *tr.Value != 97.5 {
+		t.Errorf("traffic value %v, want 97.5", tr.Value)
+	}
+}
