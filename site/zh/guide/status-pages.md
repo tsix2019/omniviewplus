@@ -121,7 +121,7 @@ JSON 和徽章按客户端每分钟限 60 次；IPv6 客户端按 /64 网段计�
 - 删除设备时，这台设备及其探测的条目从所有状态页中移除，范围是这台设备的告警规则也被删除；
 - 删除探测时，它的条目从所有状态页中移除，它的告警被标记为恢复。
 
-看板会保留已删除设备的 ID，见[看板](/zh/guide/dashboards#deleted-devices)。
+自定义看板会保留已删除设备的 ID，见[自定义看板](/zh/guide/dashboards#deleted-devices)。
 
 ## 从 v0.3 或更早版本升级之后 {#after-upgrading}
 
