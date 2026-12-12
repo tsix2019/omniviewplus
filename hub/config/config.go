@@ -31,6 +31,7 @@ type Backup struct {
 	Dir      string
 	Interval time.Duration // 0 disables scheduled backups
 	Keep     int
+	S3       S3Config // backup.s3.* / OVP_BACKUP_S3_*; off while Endpoint and Bucket are empty
 }
 
 type Update struct {
@@ -53,6 +54,7 @@ type Config struct {
 	Update         Update
 	HubProbeAllow  string // allowlist for probes the hub runs itself; same syntax as the agent's probe allowlist
 	ProbeWrite     bool   // hub-run multistep probes may use write methods, bodies and extract (decision D12)
+	S3AllowHTTP    bool   // accept a plain http S3 endpoint on a non-loopback host (decision D27)
 	LogLevel       string
 	ConfigFile     string
 }
@@ -157,6 +159,14 @@ var keys = []key{
 	{"backup.dir", "OVP_BACKUP_DIR", "backup-dir", "backup directory (default <data_dir>/backups)", setString(func(c *Config) *string { return &c.Backup.Dir })},
 	{"backup.interval", "OVP_BACKUP_INTERVAL", "backup-interval", "scheduled backup interval, 0 disables (default 24h)", setDuration(func(c *Config) *time.Duration { return &c.Backup.Interval })},
 	{"backup.keep", "OVP_BACKUP_KEEP", "backup-keep", "number of backups to keep (default 7)", setInt(func(c *Config) *int { return &c.Backup.Keep })},
+	{"backup.s3.endpoint", "OVP_BACKUP_S3_ENDPOINT", "", "", setString(func(c *Config) *string { return &c.Backup.S3.Endpoint })},
+	{"backup.s3.region", "OVP_BACKUP_S3_REGION", "", "", setString(func(c *Config) *string { return &c.Backup.S3.Region })},
+	{"backup.s3.bucket", "OVP_BACKUP_S3_BUCKET", "", "", setString(func(c *Config) *string { return &c.Backup.S3.Bucket })},
+	{"backup.s3.prefix", "OVP_BACKUP_S3_PREFIX", "", "", setString(func(c *Config) *string { return &c.Backup.S3.Prefix })},
+	{"backup.s3.access_key", "OVP_BACKUP_S3_ACCESS_KEY", "", "", setString(func(c *Config) *string { return &c.Backup.S3.AccessKey })},
+	{"backup.s3.secret_key", "OVP_BACKUP_S3_SECRET_KEY", "", "", setString(func(c *Config) *string { return &c.Backup.S3.SecretKey })},
+	{"backup.s3.keep", "OVP_BACKUP_S3_KEEP", "", "", setInt(func(c *Config) *int { return &c.Backup.S3.Keep })},
+	{"s3_allow_http", "OVP_S3_ALLOW_HTTP", "s3-allow-http", "allow a plain http S3 backup endpoint on a non-loopback host; the backup then travels unencrypted (default false)", setBool(func(c *Config) *bool { return &c.S3AllowHTTP })},
 	{"", "OVP_MASTER_KEY", "", "", setString(func(c *Config) *string { return &c.MasterKey })},
 	{"update.check", "OVP_UPDATE_CHECK", "update-check", "check GitHub for new releases (default true)", setBool(func(c *Config) *bool { return &c.Update.Check })},
 	{"update.github_mirror", "OVP_GITHUB_MIRROR", "github-mirror", "GitHub download mirror prefix", setString(func(c *Config) *string { return &c.Update.GitHubMirror })},
@@ -270,6 +280,9 @@ func Load(args []string, getenv func(string) string) (*Config, []string, error) 
 		return nil, nil, fmt.Errorf("config: %s: unknown keys: %s", c.ConfigFile, strings.Join(unknown, ", "))
 	}
 
+	if err := c.Backup.S3.ApplyEnv(getenv); err != nil {
+		return nil, nil, fmt.Errorf("config: %w", err)
+	}
 	if err := c.validate(); err != nil {
 		return nil, nil, fmt.Errorf("config: %w", err)
 	}
