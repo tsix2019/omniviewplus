@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"crypto/ed25519"
+	"crypto/x509"
 	"encoding/base64"
+	"encoding/pem"
 	"errors"
 	"io/fs"
 	"os"
@@ -312,5 +314,29 @@ func TestUnknownCommand(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	if code := run([]string{"bogus"}, env(nil), &stdout, &stderr); code != 2 {
 		t.Fatalf("exit %d, want 2", code)
+	}
+}
+
+// pem prints the embedded public key as the SubjectPublicKeyInfo PEM that
+// deploy/install-hub.sh embeds between its key markers.
+func TestPemPrintsEmbeddedKey(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"pem"}, env(nil), &stdout, &stderr); code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr.String())
+	}
+	block, rest := pem.Decode(stdout.Bytes())
+	if block == nil || block.Type != "PUBLIC KEY" || len(rest) != 0 {
+		t.Fatalf("not one PUBLIC KEY block:\n%s", stdout.String())
+	}
+	key, err := x509.ParsePKIXPublicKey(block.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, _ := base64.StdEncoding.DecodeString(ghrelease.PublicKeyBase64)
+	if pub, ok := key.(ed25519.PublicKey); !ok || !bytes.Equal(pub, want) {
+		t.Fatalf("pem printed %v, want the embedded key", key)
+	}
+	if code := run([]string{"pem", "extra"}, env(nil), &stdout, &stderr); code != 2 {
+		t.Errorf("pem with an argument: exit %d, want 2", code)
 	}
 }

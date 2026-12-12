@@ -4,12 +4,21 @@
 //	relsign sign -in FILE -out FILE   sign FILE with $OVP_RELEASE_SIGNING_KEY
 //	relsign verify -in FILE -sig FILE verify with the embedded public key
 //	relsign check                     confirm $OVP_RELEASE_SIGNING_KEY matches the embedded public key
+//	relsign pem                       print the embedded public key as PEM
+//
+// After keygen -write, put the output of "relsign pem" into
+// deploy/install-hub.sh between "# BEGIN OVP RELEASE KEY" and
+// "# END OVP RELEASE KEY" (deploy/install-hub_sig_test.go checks it).
 //
 // The private seed is shown exactly once, on stdout, by a successful keygen.
 // No other output, file or error message ever contains it.
 package main
 
 import (
+	"crypto/ed25519"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/pem"
 	"flag"
 	"fmt"
 	"io"
@@ -27,7 +36,7 @@ func main() {
 
 func run(args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: relsign keygen|sign|verify|check [flags]")
+		fmt.Fprintln(stderr, "usage: relsign keygen|sign|verify|check|pem [flags]")
 		return 2
 	}
 	fs := flag.NewFlagSet("relsign "+args[0], flag.ContinueOnError)
@@ -127,10 +136,39 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 		}
 		fmt.Fprintln(stdout, "signing key matches the embedded public key")
 		return 0
+	case "pem":
+		if err := fs.Parse(args[1:]); err != nil {
+			return 2
+		}
+		if fs.NArg() != 0 {
+			return usage("unexpected arguments")
+		}
+		out, err := publicKeyPEM(ghrelease.PublicKeyBase64)
+		if err != nil {
+			return fail(err)
+		}
+		if _, err := io.WriteString(stdout, out); err != nil {
+			return fail(err)
+		}
+		return 0
 	default:
 		fmt.Fprintf(stderr, "relsign: unknown command %q\n", args[0])
 		return 2
 	}
+}
+
+// publicKeyPEM returns the base64 Ed25519 public key pubB64 as a
+// SubjectPublicKeyInfo PEM block, the form openssl reads.
+func publicKeyPEM(pubB64 string) (string, error) {
+	raw, err := base64.StdEncoding.DecodeString(pubB64)
+	if err != nil || len(raw) != ed25519.PublicKeySize {
+		return "", fmt.Errorf("the embedded public key is not a base64 Ed25519 key")
+	}
+	der, err := x509.MarshalPKIXPublicKey(ed25519.PublicKey(raw))
+	if err != nil {
+		return "", err
+	}
+	return string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})), nil
 }
 
 // checkKey reports whether seedB64 is the private half of wantPubB64. Its

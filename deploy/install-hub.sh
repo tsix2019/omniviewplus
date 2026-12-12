@@ -3,8 +3,9 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/tsix2019/omniviewplus/main/deploy/install-hub.sh | sudo sh
 #
-# Downloads the latest release from GitHub, verifies its SHA-256, installs it
-# to /opt/ovp-hub and starts the ovp-hub service. Running it again upgrades.
+# Downloads the latest release from GitHub, verifies the signature of its
+# SHA256SUMS and the SHA-256 of the archive, installs it to /opt/ovp-hub and
+# starts the ovp-hub service. Running it again upgrades.
 set -eu
 
 REPO='tsix2019/omniviewplus'
@@ -13,14 +14,48 @@ DATA_DIR=/var/lib/ovp-hub
 ENV_DIR=/etc/ovp-hub
 UNIT=/etc/systemd/system/ovp-hub.service
 LINK=/usr/local/bin/ovp-hub
+# The release tag always comes from the API, never through a mirror (D43);
+# the mirror only serves downloads.
+GITHUB_API='https://api.github.com'
+GITHUB_WEB='https://github.com'
 
 MIRROR=''
+VERSION=''
 UNINSTALL=0
 PURGE=0
 DRY_RUN=0
 TMP=''
 STAGE=''
 ARCH=''
+TAG=''
+BASE=''
+file=''
+
+# Release signing key (Ed25519, SubjectPublicKeyInfo PEM). Kept equal to
+# internal/ghrelease/pubkey.go by deploy/install-hub_sig_test.go.
+# BEGIN OVP RELEASE KEY
+RELEASE_KEY_PEM='-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+-----END PUBLIC KEY-----'
+# END OVP RELEASE KEY
+
+# The all-zero placeholder key of development builds: no signature verifies
+# against it.
+PLACEHOLDER_KEY_PEM='-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+-----END PUBLIC KEY-----'
+
+# A known Ed25519 signature of SELFTEST_MSG, made with a test key (not the
+# release key), checked by deploy/install-hub_sig_test.go. openssl is only
+# trusted with the release key once it accepts this signature and rejects
+# it for a changed message.
+SELFTEST_KEY_PEM='-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAA5AIPmOjU/HaZipcN4Zh+mrP7WBPCQFAjkL5kAyEmo8=
+-----END PUBLIC KEY-----'
+SELFTEST_MSG='OmniViewPlus install-hub.sh: this openssl verifies Ed25519 signatures'
+SELFTEST_SIG_B64='k4lG9S8u42n0eiz1S9j1vfVWdxPR9hC2ozkrZtWOVXO6r7Cs4Dejv3jRoI4EmIZIkbGO+hy2TqXJA1TtVROEDQ=='
+
+WAYS_OUT='run without --github-mirror, install or upgrade to OpenSSL 3.0 or newer, or verify SHA256SUMS.sig by hand (openssl pkeyutl -verify -rawin with OpenSSL 3 on another machine) and install from there'
 
 log() { printf 'ovp-install-hub: %s\n' "$*"; }
 die() {
@@ -32,7 +67,11 @@ usage() {
   cat <<'EOF'
 Usage: install-hub.sh [options]
 
-  --github-mirror URL   prefix for GitHub download URLs
+  --github-mirror URL   prefix for GitHub download URLs. The release is still
+                        looked up at api.github.com, and SHA256SUMS.sig must
+                        verify, which needs OpenSSL 3.0 or newer
+  --version X.Y.Z       install this release instead of the latest (needed
+                        with --github-mirror when api.github.com is unreachable)
   --uninstall           stop and remove the service and program files
   --purge               with --uninstall: also delete the data directory and env file
                         (the ovp-hub user and group are left in place)
@@ -40,23 +79,6 @@ Usage: install-hub.sh [options]
   -h, --help            show this help
 EOF
 }
-
-while [ $# -gt 0 ]; do
-  case "$1" in
-    --github-mirror)
-      [ $# -ge 2 ] || die "--github-mirror needs a value"
-      MIRROR="$2"
-      shift 2
-      ;;
-    --github-mirror=*) MIRROR="${1#*=}"; shift ;;
-    --uninstall) UNINSTALL=1; shift ;;
-    --purge) PURGE=1; shift ;;
-    --dry-run) DRY_RUN=1; shift ;;
-    -h | --help) usage; exit 0 ;;
-    *) die "unknown option: $1 (see --help)" ;;
-  esac
-done
-MIRROR="${MIRROR%/}"
 
 run() {
   if [ "$DRY_RUN" -eq 1 ]; then
@@ -86,6 +108,170 @@ sha256_of() {
   fi
 }
 
+# size_of prints the size of a file in bytes.
+size_of() {
+  wc -c <"$1" | tr -d ' '
+}
+
+# valid_version: whether $1 is a release version X.Y.Z[-pre][+build], the
+# part of a tag after "v".
+valid_version() {
+  case "$1" in
+    '' | *[!0-9A-Za-z.+-]*) return 1 ;;
+  esac
+  printf '%s\n' "$1" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$'
+}
+
+# ossl_verify KEY MSG SIG: openssl's Ed25519 check of the file MSG against
+# the binary signature SIG; only its exit status counts.
+ossl_verify() {
+  openssl pkeyutl -verify -pubin -inkey "$1" -rawin -in "$2" -sigfile "$3" >/dev/null 2>&1
+}
+
+# ed25519_ok: whether this openssl verifies Ed25519 signatures (pkeyutl
+# -rawin needs OpenSSL 3.0 or newer). The self-test signature must verify,
+# and must not verify a changed message.
+ed25519_ok() {
+  command -v openssl >/dev/null 2>&1 || return 1
+  printf '%s\n' "$SELFTEST_KEY_PEM" >"$TMP/st.pem" || return 1
+  printf '%s' "$SELFTEST_MSG" >"$TMP/st.msg" || return 1
+  printf '%s.' "$SELFTEST_MSG" >"$TMP/st.bad" || return 1
+  printf '%s' "$SELFTEST_SIG_B64" | openssl base64 -d -A >"$TMP/st.sig" 2>/dev/null || return 1
+  [ "$(size_of "$TMP/st.sig")" = 64 ] || return 1
+  ossl_verify "$TMP/st.pem" "$TMP/st.msg" "$TMP/st.sig" || return 1
+  if ossl_verify "$TMP/st.pem" "$TMP/st.bad" "$TMP/st.sig"; then
+    return 1
+  fi
+  return 0
+}
+
+# verify_sums_sig checks $BASE/SHA256SUMS.sig against $TMP/sums with the
+# release key (D42, D44). With --github-mirror it must verify: the mirror is
+# what the signature guards against. Without one, the files come from
+# github.com over TLS, and a missing key or an openssl that cannot check
+# Ed25519 leaves only the SHA-256 check, as before.
+verify_sums_sig() {
+  if [ "$RELEASE_KEY_PEM" = "$PLACEHOLDER_KEY_PEM" ]; then
+    [ -z "$MIRROR" ] || die "release key not set: this install-hub.sh has no release signing key embedded, so downloads through --github-mirror cannot be verified; run it without --github-mirror"
+    log "no release key is embedded in this script; skipping the SHA256SUMS signature check"
+    return 0
+  fi
+  fetch "$BASE/SHA256SUMS.sig" "$TMP/sums.sig" || die "could not download SHA256SUMS.sig from $BASE"
+  # Exactly 88 base64 characters (64 bytes, canonical padding) and at most
+  # one final newline, as ghrelease.VerifySums accepts.
+  case "$(size_of "$TMP/sums.sig")" in
+    88) lines=0 ;;
+    89) lines=1 ;;
+    *) lines=x ;;
+  esac
+  if [ "$lines" = x ] || [ "$(wc -l <"$TMP/sums.sig" | tr -d ' ')" != "$lines" ] ||
+    ! head -n 1 "$TMP/sums.sig" | grep -Eq '^[A-Za-z0-9+/]{85}[AQgw]==$'; then
+    die "SHA256SUMS.sig is not a base64 Ed25519 signature: refusing to install"
+  fi
+  if ! command -v openssl >/dev/null 2>&1; then
+    [ -z "$MIRROR" ] || die "--github-mirror needs a signature check, but openssl is not installed; $WAYS_OUT"
+    log "warning: openssl is not installed; SHA256SUMS is checked by its SHA-256 only"
+    return 0
+  fi
+  if ! ed25519_ok; then
+    [ -z "$MIRROR" ] || die "--github-mirror needs a signature check, but this openssl cannot verify Ed25519 signatures (OpenSSL 3.0 or newer is needed; found: $(openssl version 2>&1 | head -n 1)); $WAYS_OUT"
+    log "warning: this openssl cannot verify Ed25519 signatures; SHA256SUMS is checked by its SHA-256 only"
+    return 0
+  fi
+  printf '%s\n' "$RELEASE_KEY_PEM" >"$TMP/release.pem"
+  openssl base64 -d -A -in "$TMP/sums.sig" -out "$TMP/sums.sig.bin" 2>/dev/null &&
+    [ "$(size_of "$TMP/sums.sig.bin")" = 64 ] ||
+    die "SHA256SUMS.sig is not a base64 Ed25519 signature: refusing to install"
+  ossl_verify "$TMP/release.pem" "$TMP/sums" "$TMP/sums.sig.bin" ||
+    die "SHA256SUMS.sig does not match SHA256SUMS: refusing to install"
+  log "verified SHA256SUMS.sig with the release key"
+}
+
+# download_release downloads and verifies the ovp-hub archive for $ARCH into
+# $TMP/$file.
+#
+# A valid signature only shows that the release key signed that SHA256SUMS
+# once, not for which release, so a mirror could replay an older one (D43).
+# The version comes from --version or from api.github.com, never through
+# the mirror, and SHA256SUMS must list exactly ovp-hub_<version>_linux_<arch>.
+# Only without a mirror, when the API cannot be reached, is the newest
+# archive listed under releases/latest taken, as before.
+download_release() {
+  if [ -n "$VERSION" ]; then
+    valid_version "$VERSION" || die "invalid --version: $VERSION (want X.Y.Z)"
+    TAG="v$VERSION"
+  elif fetch "$GITHUB_API/repos/$REPO/releases/latest" "$TMP/release.json"; then
+    TAG=$(sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$TMP/release.json" | head -n 1)
+    VERSION=${TAG#v}
+    if [ "$TAG" != "v$VERSION" ] || ! valid_version "$VERSION"; then
+      die "api.github.com named an invalid release tag for the latest release"
+    fi
+  elif [ -n "$MIRROR" ]; then
+    die "could not ask api.github.com for the latest release, and --github-mirror is not trusted to name it; pin the release with --version X.Y.Z"
+  else
+    log "warning: could not ask api.github.com for the latest release; using the newest ovp-hub listed under releases/latest"
+  fi
+  if [ -n "$TAG" ]; then
+    BASE="$GITHUB_WEB/$REPO/releases/download/$TAG"
+  else
+    BASE="$GITHUB_WEB/$REPO/releases/latest/download"
+  fi
+  if [ -n "$MIRROR" ]; then
+    BASE="$MIRROR/$BASE"
+  fi
+
+  fetch "$BASE/SHA256SUMS" "$TMP/sums" || die "could not download SHA256SUMS from $BASE"
+  verify_sums_sig
+  if [ -n "$TAG" ]; then
+    file="ovp-hub_${VERSION}_linux_${ARCH}.tar.gz"
+    pattern="^[0-9a-f]{64}  $(printf '%s' "$file" | sed 's/[.+]/\\&/g')\$"
+    n=$(grep -Ec "$pattern" "$TMP/sums") || n=0
+    [ "$n" = 1 ] || die "the release $TAG lists no $file in its SHA256SUMS (or lists it more than once)"
+    line=$(grep -E "$pattern" "$TMP/sums")
+  else
+    line=$(grep -E "^[0-9a-f]{64}  ovp-hub_[^ /]+_linux_${ARCH}\\.tar\\.gz\$" "$TMP/sums" | tail -n 1) || line=''
+    [ -n "$line" ] || die "the latest release has no ovp-hub for linux_$ARCH"
+  fi
+  want=${line%% *}
+  file=${line##* }
+  fetch "$BASE/$file" "$TMP/$file" || die "could not download $file"
+  got=$(sha256_of "$TMP/$file")
+  [ "$got" = "$want" ] || die "SHA-256 mismatch for $file: want $want, got $got"
+}
+
+# Test hook: sourced with OVP_INSTALL_HUB_LIB=1, the script only defines its
+# variables and functions (deploy/install-hub_sig_test.go) and changes
+# nothing.
+if [ "${OVP_INSTALL_HUB_LIB:-}" = 1 ]; then
+  return 0
+fi
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --github-mirror)
+      [ $# -ge 2 ] || die "--github-mirror needs a value"
+      MIRROR="$2"
+      shift 2
+      ;;
+    --github-mirror=*) MIRROR="${1#*=}"; shift ;;
+    --version)
+      [ $# -ge 2 ] || die "--version needs a value"
+      VERSION="${2#v}"
+      shift 2
+      ;;
+    --version=*) VERSION="${1#*=}"; VERSION="${VERSION#v}"; shift ;;
+    --uninstall) UNINSTALL=1; shift ;;
+    --purge) PURGE=1; shift ;;
+    --dry-run) DRY_RUN=1; shift ;;
+    -h | --help) usage; exit 0 ;;
+    *) die "unknown option: $1 (see --help)" ;;
+  esac
+done
+MIRROR="${MIRROR%/}"
+if [ -n "$VERSION" ]; then
+  valid_version "$VERSION" || die "invalid --version: $VERSION (want X.Y.Z)"
+fi
+
 [ "$(uname -s)" = Linux ] || die "this installer supports Linux only; use Docker on other systems"
 case "$(uname -m)" in
   x86_64 | amd64) ARCH=amd64 ;;
@@ -112,13 +298,28 @@ if [ "$UNINSTALL" -eq 1 ]; then
   exit 0
 fi
 
-BASE="https://github.com/$REPO/releases/latest/download"
-if [ -n "$MIRROR" ]; then
-  BASE="$MIRROR/$BASE"
+# Refused before anything is downloaded: through a mirror, only a signature
+# can show the files are the release's.
+if [ -n "$MIRROR" ] && [ "$RELEASE_KEY_PEM" = "$PLACEHOLDER_KEY_PEM" ]; then
+  die "release key not set: this install-hub.sh has no release signing key embedded, so downloads through --github-mirror cannot be verified; run it without --github-mirror"
 fi
 
 if [ "$DRY_RUN" -eq 1 ]; then
-  log "[dry-run] download $BASE/SHA256SUMS and the newest ovp-hub for linux_$ARCH"
+  if [ -n "$VERSION" ]; then
+    log "[dry-run] install release v$VERSION (--version)"
+  else
+    log "[dry-run] ask $GITHUB_API for the latest release (never through the mirror)"
+  fi
+  dl="$GITHUB_WEB/$REPO/releases/download/<tag>"
+  [ -z "$MIRROR" ] || dl="$MIRROR/$dl"
+  log "[dry-run] download $dl/SHA256SUMS and ovp-hub_<version>_linux_$ARCH.tar.gz"
+  if [ "$RELEASE_KEY_PEM" = "$PLACEHOLDER_KEY_PEM" ]; then
+    log "[dry-run] no release key is embedded in this script: SHA256SUMS.sig is not checked"
+  elif [ -n "$MIRROR" ]; then
+    log "[dry-run] verify SHA256SUMS.sig with the embedded release key and openssl (required with --github-mirror: OpenSSL 3.0 or newer)"
+  else
+    log "[dry-run] verify SHA256SUMS.sig with the embedded release key and openssl (skipped with a warning without OpenSSL 3.0 or newer)"
+  fi
   log "[dry-run] verify SHA-256, install to $PREFIX, create user ovp-hub"
   log "[dry-run] install $UNIT, then: systemctl enable --now ovp-hub.service"
   exit 0
@@ -132,14 +333,7 @@ TMP=$(mktemp -d)
 trap cleanup EXIT
 trap 'exit 1' INT TERM
 
-fetch "$BASE/SHA256SUMS" "$TMP/sums" || die "could not download SHA256SUMS from $BASE"
-line=$(grep -E "^[0-9a-f]{64}  ovp-hub_[^ /]+_linux_${ARCH}\\.tar\\.gz\$" "$TMP/sums" | tail -n 1) || line=''
-[ -n "$line" ] || die "the latest release has no ovp-hub for linux_$ARCH"
-want=${line%% *}
-file=${line##* }
-fetch "$BASE/$file" "$TMP/$file" || die "could not download $file"
-got=$(sha256_of "$TMP/$file")
-[ "$got" = "$want" ] || die "SHA-256 mismatch for $file: want $want, got $got"
+download_release
 
 mkdir "$TMP/x"
 tar -xzf "$TMP/$file" -C "$TMP/x"
