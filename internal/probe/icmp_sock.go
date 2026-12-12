@@ -84,12 +84,10 @@ func (p *sockPinger) CanPing(ip net.IP) bool {
 }
 
 func (p *sockPinger) Ping(ctx context.Context, ip net.IP, count int, per time.Duration) (int, time.Duration, error) {
-	network, listen, proto := p.v4, "0.0.0.0", protoICMPv4
-	var request, reply icmp.Type = ipv4.ICMPTypeEcho, ipv4.ICMPTypeEchoReply
+	network, listen, v6 := p.v4, "0.0.0.0", false
 	family := "IPv4"
 	if ip.To4() == nil {
-		network, listen, proto = p.v6, "::", protoICMPv6
-		request, reply = ipv6.ICMPTypeEchoRequest, ipv6.ICMPTypeEchoReply
+		network, listen, v6 = p.v6, "::", true
 		family = "IPv6"
 	}
 	if network == "" {
@@ -106,23 +104,39 @@ func (p *sockPinger) Ping(ctx context.Context, ip net.IP, count int, per time.Du
 	if strings.HasPrefix(network, "udp") {
 		dst = &net.UDPAddr{IP: ip}
 	}
+	return Echo(ctx, c, dst, v6, count, per)
+}
 
-	// Replies are matched on the payload: the kernel rewrites the echo ID of
-	// datagram endpoints, and a raw endpoint also sees replies meant for
-	// other processes.
+// Echo sends count echo requests over c to dst and waits at most per for each
+// reply. c is an ICMP endpoint of dst's family (v6 for ICMPv6) whose reads
+// return bare ICMP messages: a datagram endpoint, whose dst is a
+// *net.UDPAddr, or a raw one, whose dst is a *net.IPAddr. The caller owns c.
+//
+// A failed send counts as a lost packet, and avg is the mean round trip of
+// the replies received. Replies are matched on a random payload: the kernel
+// rewrites the echo ID of datagram endpoints, and a raw endpoint also sees
+// replies meant for other processes. When nothing came back and a send
+// failed, the error names the last send failure and IsLost reports true for
+// it; the packets still count as lost.
+func Echo(ctx context.Context, c net.PacketConn, dst net.Addr, v6 bool, count int, per time.Duration) (received int, avg time.Duration, err error) {
+	proto := protoICMPv4
+	var request, reply icmp.Type = ipv4.ICMPTypeEcho, ipv4.ICMPTypeEchoReply
+	if v6 {
+		proto = protoICMPv6
+		request, reply = ipv6.ICMPTypeEchoRequest, ipv6.ICMPTypeEchoReply
+	}
 	token := make([]byte, 8)
 	if _, err := rand.Read(token); err != nil {
 		return 0, 0, err
 	}
 	id := int(binary.BigEndian.Uint16(token))
 	buf := make([]byte, 1500)
-	received := 0
 	var total time.Duration
 	var sendErr error // the last failed send, reported when nothing came back
 	for seq := 1; seq <= count && ctx.Err() == nil; seq++ {
 		payload := append(append([]byte(nil), token...), byte(seq))
 		msg := icmp.Message{Type: request, Code: 0, Body: &icmp.Echo{ID: id, Seq: seq, Data: payload}}
-		wb, err := msg.Marshal(nil)
+		wb, err := msg.Marshal(nil) // the kernel fills in the ICMPv6 checksum
 		if err != nil {
 			return received, 0, err
 		}
@@ -163,6 +177,13 @@ func (p *sockPinger) Ping(ctx context.Context, ip net.IP, count int, per time.Du
 		return 0, 0, nil
 	}
 	return received, total / time.Duration(received), nil
+}
+
+// IsLost reports whether err, returned by Echo, only explains why every
+// packet was lost: the echo itself ran and the loss is 100%.
+func IsLost(err error) bool {
+	var lost *lostError
+	return errors.As(err, &lost)
 }
 
 // sendError drops the addresses a *net.OpError adds ("write ip4

@@ -12,6 +12,10 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/net/icmp"
+	"golang.org/x/net/ipv4"
+	"golang.org/x/net/ipv6"
 )
 
 // Where this process may not open ICMP sockets (no CAP_NET_RAW and a group
@@ -71,4 +75,71 @@ func TestSockPingerReportsSendFailure(t *testing.T) {
 		t.Fatalf("Ping(broadcast) error = %v, want a lostError naming the send failure", err)
 	}
 	t.Logf("cause: %v", lost)
+}
+
+// echoConn answers every echo request it is sent. First it delivers a reply
+// with a foreign payload, as a raw endpoint sees for other processes' pings,
+// then the matching reply. failWrites makes every send fail.
+type echoConn struct {
+	net.PacketConn // nil: only the methods below are used
+	v6             bool
+	failWrites     bool
+	queue          [][]byte
+	sent           int
+}
+
+func (c *echoConn) WriteTo(b []byte, _ net.Addr) (int, error) {
+	c.sent++
+	if c.failWrites {
+		return 0, &net.OpError{Op: "write", Net: "ip4", Err: os.NewSyscallError("sendto", syscall.ENETUNREACH)}
+	}
+	proto, reply := protoICMPv4, icmp.Type(ipv4.ICMPTypeEchoReply)
+	if c.v6 {
+		proto, reply = protoICMPv6, ipv6.ICMPTypeEchoReply
+	}
+	m, err := icmp.ParseMessage(proto, b)
+	if err != nil {
+		return 0, err
+	}
+	req := m.Body.(*icmp.Echo)
+	for _, data := range [][]byte{[]byte("someone else"), req.Data} {
+		wb, err := (&icmp.Message{Type: reply, Body: &icmp.Echo{ID: req.ID, Seq: req.Seq, Data: data}}).Marshal(nil)
+		if err != nil {
+			return 0, err
+		}
+		c.queue = append(c.queue, wb)
+	}
+	return len(b), nil
+}
+
+func (c *echoConn) ReadFrom(b []byte) (int, net.Addr, error) {
+	if len(c.queue) == 0 {
+		return 0, nil, os.ErrDeadlineExceeded
+	}
+	n := copy(b, c.queue[0])
+	c.queue = c.queue[1:]
+	return n, &net.IPAddr{}, nil
+}
+
+func (c *echoConn) SetReadDeadline(time.Time) error { return nil }
+
+func TestEchoMatchesRepliesOnPayload(t *testing.T) {
+	for _, v6 := range []bool{false, true} {
+		c := &echoConn{v6: v6}
+		got, avg, err := Echo(context.Background(), c, &net.IPAddr{}, v6, 3, time.Second)
+		if err != nil || got != 3 || avg < 0 || c.sent != 3 {
+			t.Fatalf("v6=%v: Echo() = %d, %v, %v after %d sends; want 3 replies", v6, got, avg, err, c.sent)
+		}
+	}
+}
+
+func TestEchoCountsFailedSendsAsLost(t *testing.T) {
+	c := &echoConn{failWrites: true}
+	got, _, err := Echo(context.Background(), c, &net.IPAddr{}, false, 2, time.Second)
+	if got != 0 || c.sent != 2 || !IsLost(err) || err.Error() != "sendto: network is unreachable" {
+		t.Fatalf("Echo() = %d, %v after %d sends; want 0 and a lost error", got, err, c.sent)
+	}
+	if IsLost(errors.New("bind: permission denied")) || IsLost(nil) {
+		t.Fatal("IsLost accepted an error that is not a lost echo")
+	}
 }
