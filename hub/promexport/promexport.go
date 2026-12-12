@@ -64,6 +64,14 @@ type build struct {
 	err  error
 }
 
+// buildTimeout bounds a shared build. The build is detached from the
+// request that started it (others may be waiting for it), so without a
+// bound a stuck store read would hold the flight, and every later scrape,
+// forever. Like network deadlines it is real time, not the injected clock:
+// it limits wall-clock work, and a fake clock that never advances would
+// never fire it. A variable so tests can shorten it.
+var buildTimeout = 60 * time.Second
+
 var errBuildPanicked = errors.New("promexport: building the exposition panicked")
 
 // New returns an Exporter.
@@ -104,8 +112,8 @@ func (e *Exporter) Export(ctx context.Context, out io.Writer) error {
 
 // shared returns the body of the build in flight, or starts one. The build
 // runs without the starting request's cancellation, because other scrapes
-// may be waiting for it; a waiting scrape still gives up when its own ctx
-// ends. The returned body is shared and must not be modified.
+// may be waiting for it, but for at most buildTimeout; a waiting scrape
+// still gives up when its own ctx ends. The returned body is shared and must not be modified.
 func (e *Exporter) shared(ctx context.Context) ([]byte, error) {
 	e.mu.Lock()
 	if b := e.flight; b != nil {
@@ -129,8 +137,12 @@ func (e *Exporter) shared(ctx context.Context) ([]byte, error) {
 		e.mu.Unlock()
 		close(b.done)
 	}()
+	// Detached from the starting request (others may wait for this build),
+	// but bounded by buildTimeout.
+	bctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), buildTimeout)
+	defer cancel()
 	var buf bytes.Buffer
-	if err := e.render(context.WithoutCancel(ctx), &buf); err != nil {
+	if err := e.render(bctx, &buf); err != nil {
 		b.body, b.err = nil, err
 	} else {
 		b.body, b.err = buf.Bytes(), nil

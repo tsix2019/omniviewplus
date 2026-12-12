@@ -631,3 +631,26 @@ func TestExport_WaiterHonoursItsContext(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// The shared build is detached from the requests but bounded: a build that
+// does not finish within buildTimeout fails with DeadlineExceeded.
+func TestExport_BuildIsBounded(t *testing.T) {
+	s := seed(t)
+	old := buildTimeout
+	buildTimeout = 20 * time.Millisecond
+	t.Cleanup(func() { buildTimeout = old })
+	s.exp.load = func(ctx context.Context, sinceMS int64) (*store.PromData, error) {
+		<-ctx.Done() // a store read that never finishes on its own
+		return nil, ctx.Err()
+	}
+	done := make(chan error, 1)
+	go func() { done <- s.exp.Export(context.Background(), io.Discard) }()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("Export = %v, want context.DeadlineExceeded", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the build was not bounded")
+	}
+}
