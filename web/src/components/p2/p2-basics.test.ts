@@ -26,10 +26,14 @@ describe('KeyValueRows', () => {
         'onUpdate:modelValue': (v: KV[]) => w.setProps({ modelValue: v }),
       },
     })
+    // Each remove button names its row for screen readers.
+    expect(w.findAll('button').find((b) => b.text() === 'Remove')!.attributes('aria-label')).toBe('Remove a')
     await w.findAll('input')[1]!.setValue('2')
     expect(w.props('modelValue')).toEqual([{ k: 'a', v: '2' }])
     await w.findAll('button').find((b) => b.text() === 'Add header')!.trigger('click')
     expect(w.props('modelValue')).toEqual([{ k: 'a', v: '2' }, { k: '', v: '' }])
+    // A row without a key yet falls back to the plain label.
+    expect(w.findAll('button').filter((b) => b.text() === 'Remove')[1]!.attributes('aria-label')).toBe('Remove')
     await w.findAll('button').find((b) => b.text() === 'Remove')!.trigger('click')
     expect(w.props('modelValue')).toEqual([{ k: '', v: '' }])
   })

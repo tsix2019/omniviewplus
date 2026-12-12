@@ -749,7 +749,8 @@
       "next": "Next",
       "open": "Open",
       "moveUp": "Move up",
-      "moveDown": "Move down"
+      "moveDown": "Move down",
+      "removeNamed": "Remove {name}"
     },
     "state": {
       "loading": "Loading…",

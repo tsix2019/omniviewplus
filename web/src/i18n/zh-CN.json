@@ -749,7 +749,8 @@
       "next": "下一步",
       "open": "打开",
       "moveUp": "上移",
-      "moveDown": "下移"
+      "moveDown": "下移",
+      "removeNamed": "移除 {name}"
     },
     "state": {
       "loading": "加载中…",
