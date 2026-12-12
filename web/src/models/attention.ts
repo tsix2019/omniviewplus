@@ -68,13 +68,18 @@ export function detailKey(item: AttentionItem): { key: string; params: Record<st
     case 'cert_expiring':
     case 'domain_expiring':
       if (v !== null && v < 0) return { key: 'attention.detail.expired', params: {} }
-      // The hub sends fractions of a day; flooring them would say "in 0 days".
+      // Days left before a deadline are floored: 9.9 days is not yet 10, and
+      // rounding up would promise time that is not there. Below one day the
+      // floor would say "in 0 days", so that case has its own text.
       if (v === null || v < 1) return { key: 'attention.detail.lessThanDay', params: {} }
       return counted(item.kind, Math.floor(v))
     case 'pool_degraded':
       return { key: v === 2 ? 'attention.detail.pool_faulted' : 'attention.detail.pool_degraded', params: {} }
     case 'agent_offline':
     case 'pkg_updates':
+      // Offline minutes are time already passed, not a deadline, so they are
+      // rounded to the nearest minute, as the hub's own detail does (%.0f);
+      // update counts are whole numbers anyway.
       return counted(item.kind, v === null ? 0 : Math.round(v))
     case 'traffic_high':
       return { key: 'attention.detail.traffic_high', params: { n: formatNumber(v, 1) } }
