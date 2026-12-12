@@ -460,6 +460,35 @@ func TestSpoolIsSymlink(t *testing.T) {
 	}
 }
 
+// Every spool file the helper reads must belong to the service user. A hard
+// link to a root-owned or other foreign file is then refused, whatever the
+// race between open and fstat does (the link count alone could change in
+// between).
+func TestRefusesSpoolFilesOfAnotherOwner(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("needs root to give a file another owner")
+	}
+	payload := []byte("the released 0.2.0 agent")
+	for _, name := range []string{RequestName, BinaryName, SumsName, SigName} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			e.stageApply("0.2.0", payload)
+			if err := os.Lchown(filepath.Join(e.spool, name), e.h.Owner+1, e.h.Owner+1); err != nil {
+				t.Fatal(err)
+			}
+			if err := e.h.Run(); err != nil {
+				t.Fatal(err)
+			}
+			if r := e.result(); r.OK || !strings.Contains(r.Error, "owned by uid") || !strings.Contains(r.Error, name) {
+				t.Errorf("result = %+v, want a refusal naming %s and its owner", r, name)
+			}
+			if len(e.replaced) != 0 {
+				t.Errorf("Replace was called: %+v", e.replaced)
+			}
+		})
+	}
+}
+
 func TestSpoolMustBePrivateToTheServiceUser(t *testing.T) {
 	e := newEnv(t)
 	e.stageApply("0.2.0", []byte("new"))

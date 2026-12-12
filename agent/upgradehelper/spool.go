@@ -159,11 +159,14 @@ func writeResult(spool *os.Root, res Result) error {
 }
 
 // openChecked opens name in the spool for reading only if it is a regular
-// file with a single link and at most max bytes. os.Root follows a symlink
+// file owned by uid owner (the service user), with a single link and at
+// most max bytes. The owner is checked on the opened file (fstat): a hard
+// link to a root-owned or other foreign file is refused even if the link
+// count changes between open and fstat. os.Root follows a symlink
 // whose target stays inside the root even with O_NOFOLLOW, so the entry is
 // checked with Lstat first and the opened file must be that same file.
 // O_NONBLOCK keeps a FIFO swapped in between from blocking the open.
-func openChecked(spool *os.Root, name string, max int64) (*os.File, error) {
+func openChecked(spool *os.Root, name string, max int64, owner int) (*os.File, error) {
 	lfi, err := spool.Lstat(name)
 	if err != nil {
 		return nil, pathErr(name, err)
@@ -182,6 +185,9 @@ func openChecked(spool *os.Root, name string, max int64) (*os.File, error) {
 		err = fmt.Errorf("%s is not a regular file (it changed while it was opened)", name)
 	case links(fi) != 1:
 		err = fmt.Errorf("%s has more than one link", name)
+	case !ownedBy(fi, owner):
+		uid, _ := ownerOf(fi)
+		err = fmt.Errorf("%s is owned by uid %d, not by the service user (uid %d)", name, uid, owner)
 	case fi.Size() > max:
 		err = fmt.Errorf("%s is too large (%d bytes, at most %d)", name, fi.Size(), max)
 	}
@@ -194,8 +200,8 @@ func openChecked(spool *os.Root, name string, max int64) (*os.File, error) {
 
 // readChecked reads a file opened by openChecked, within the same limit (the
 // service user can still append to it).
-func readChecked(spool *os.Root, name string, max int64) ([]byte, error) {
-	f, err := openChecked(spool, name, max)
+func readChecked(spool *os.Root, name string, max int64, owner int) ([]byte, error) {
+	f, err := openChecked(spool, name, max, owner)
 	if err != nil {
 		return nil, err
 	}
@@ -215,6 +221,12 @@ func links(fi fs.FileInfo) uint64 {
 		return uint64(st.Nlink)
 	}
 	return 0
+}
+
+// ownedBy reports whether fi belongs to uid owner.
+func ownedBy(fi fs.FileInfo, owner int) bool {
+	uid, ok := ownerOf(fi)
+	return ok && owner >= 0 && uint64(uid) == uint64(owner)
 }
 
 func ownerOf(fi fs.FileInfo) (uint32, bool) {

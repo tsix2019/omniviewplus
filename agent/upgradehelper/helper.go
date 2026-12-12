@@ -72,7 +72,7 @@ func (h *Helper) Run() error {
 	} else if err != nil {
 		return fmt.Errorf("upgrade spool %s: %w", h.Spool, err)
 	}
-	data, readErr := readChecked(spool, RequestName, MaxRequestBytes)
+	data, readErr := readChecked(spool, RequestName, MaxRequestBytes, h.Owner)
 	// Whatever the request turned out to be, it goes first: the path unit
 	// starts the helper again for as long as it exists. RemoveAll inside the
 	// root never follows a symlink.
@@ -248,11 +248,11 @@ func (h *Helper) apply(spool *os.Root, version string) error {
 	if h.Pending() {
 		return errors.New(ErrTextPending)
 	}
-	sums, err := readChecked(spool, SumsName, maxSumsBytes)
+	sums, err := readChecked(spool, SumsName, maxSumsBytes, h.Owner)
 	if err != nil {
 		return err
 	}
-	sig, err := readChecked(spool, SigName, maxSigBytes)
+	sig, err := readChecked(spool, SigName, maxSigBytes, h.Owner)
 	if err != nil {
 		return err
 	}
@@ -276,7 +276,7 @@ func (h *Helper) apply(spool *os.Root, version string) error {
 	if err != nil {
 		return fmt.Errorf("locate the installed binary: %w", err)
 	}
-	tmp, err := copyVerified(spool, filepath.Dir(exe), want)
+	tmp, err := copyVerified(spool, filepath.Dir(exe), want, h.Owner)
 	if err != nil {
 		return err
 	}
@@ -307,8 +307,8 @@ func handleLinks(f *os.File) uint64 {
 // root-owned install directory, hashing it while it is copied, and returns
 // the copy only if the hash is want. What was checked is what gets installed,
 // whatever the service user does to the staged file meanwhile.
-func copyVerified(spool *os.Root, dir string, want []byte) (string, error) {
-	src, err := openChecked(spool, BinaryName, maxBinaryBytes)
+func copyVerified(spool *os.Root, dir string, want []byte, owner int) (string, error) {
+	src, err := openChecked(spool, BinaryName, maxBinaryBytes, owner)
 	if err != nil {
 		return "", err
 	}
