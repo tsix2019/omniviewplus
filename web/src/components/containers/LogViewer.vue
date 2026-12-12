@@ -17,6 +17,9 @@ const TAILS = [100, 500, 1000] as const
 const MAX_LINES = 5000
 // Lines are at most MAX_LINE_CHARS long; this also bounds a buffer of long lines.
 const MAX_CHARS = 4_000_000
+// New lines are drawn at most this often: a busy container sends many small
+// chunks, and each drawing filters and joins up to MAX_LINES lines.
+const RENDER_MS = 150
 
 // hidden: closed while the tab was hidden, reopens when it is shown again.
 // stopped: closed while hidden and paused; it waits for Reconnect, so the
@@ -37,11 +40,24 @@ const buffer = new LineBuffer(MAX_LINES, MAX_CHARS)
 let assembler = new LineAssembler()
 let stop: () => void = () => {}
 let hiddenTimer: ReturnType<typeof setTimeout> | null = null
+let renderTimer: ReturnType<typeof setTimeout> | null = null
+
+// render draws the buffer now; scheduleRender within RENDER_MS.
+function render(): void {
+  if (renderTimer !== null) clearTimeout(renderTimer)
+  renderTimer = null
+  version.value++
+}
+
+function scheduleRender(): void {
+  if (renderTimer !== null) return
+  renderTimer = setTimeout(render, RENDER_MS)
+}
 
 function append(lines: string[]): void {
   if (lines.length === 0) return
   buffer.add(lines)
-  version.value++
+  scheduleRender()
 }
 
 function close(): void {
@@ -61,7 +77,7 @@ function connect(): void {
   close()
   assembler = new LineAssembler()
   buffer.clear()
-  version.value++
+  render()
   paused.value = false
   frozen.value = null
   reason.value = ''
@@ -78,6 +94,7 @@ function connect(): void {
     onText: (text) => append(assembler.push(text)),
     onEnd: (why) => {
       append(assembler.flush())
+      render()
       status.value = 'ended'
       reason.value = why
     },
@@ -107,6 +124,7 @@ function onVisibility(): void {
         if (status.value !== 'connecting' && status.value !== 'live') return
         close()
         append(assembler.flush())
+        render()
         status.value = paused.value ? 'stopped' : 'hidden'
       }, HIDDEN_GRACE_MS)
     }
@@ -125,9 +143,11 @@ const dropped = computed(() => {
   void version.value
   return buffer.dropped
 })
+// While paused the view shows the frozen copy and does not depend on new lines.
 const visible = computed(() => {
+  if (frozen.value !== null) return filterLines(frozen.value, keyword.value)
   void version.value
-  return filterLines(frozen.value ?? buffer.lines, keyword.value)
+  return filterLines(buffer.lines, keyword.value)
 })
 const text = computed(() => visible.value.join('\n'))
 
@@ -178,6 +198,8 @@ onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', onVisibility)
   if (hiddenTimer !== null) clearTimeout(hiddenTimer)
   hiddenTimer = null
+  if (renderTimer !== null) clearTimeout(renderTimer)
+  renderTimer = null
   close()
 })
 </script>

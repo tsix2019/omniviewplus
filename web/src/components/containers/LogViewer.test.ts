@@ -7,8 +7,13 @@ vi.mock('@/models/logStream', async (importOriginal) => ({
   openLogStream: vi.fn(),
 }))
 vi.mock('@/utils/navigation', () => ({ hardNavigate: vi.fn() }))
+vi.mock('@/models/lineAssembler', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/models/lineAssembler')>()
+  return { ...actual, filterLines: vi.fn(actual.filterLines) }
+})
 
 import { HIDDEN_GRACE_MS } from '@/api/sse'
+import { filterLines } from '@/models/lineAssembler'
 import { CONNECTION_LOST, openLogStream, type LogStreamHandlers } from '@/models/logStream'
 import { useAuthStore } from '@/stores/auth'
 import { mountOptions } from '@/test/mount'
@@ -26,6 +31,13 @@ function lastHandlers(): LogStreamHandlers {
   return calls[calls.length - 1]![1]
 }
 
+// New lines are drawn at most every 150 ms; FRAME is a little more.
+const FRAME = 200
+async function settle(w: { vm: { $nextTick(): Promise<void> } }): Promise<void> {
+  vi.advanceTimersByTime(FRAME)
+  await w.vm.$nextTick()
+}
+
 let hidden = false
 function setHidden(value: boolean): void {
   hidden = value
@@ -39,6 +51,7 @@ describe('LogViewer', () => {
     vi.mocked(openLogStream).mockReturnValue(stop)
     hidden = false
     Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden })
+    vi.useFakeTimers()
   })
   afterEach(() => {
     vi.useRealTimers()
@@ -52,7 +65,7 @@ describe('LogViewer', () => {
     h.onOpen()
     h.onText('one\ntw', 1)
     h.onText('o\n', 2)
-    await w.vm.$nextTick()
+    await settle(w)
     expect(w.find('[data-log]').text()).toBe('one\ntwo')
     expect(w.text()).toContain('Live')
     expect(w.text()).toContain('Showing 2 of 2 lines')
@@ -63,7 +76,7 @@ describe('LogViewer', () => {
     const h = lastHandlers()
     h.onOpen()
     h.onText('a\nb\n', 1)
-    await w.vm.$nextTick()
+    await settle(w)
     const log = w.find('[data-log]')
     // The body is rewritten on every chunk: it must not be a live region.
     expect(log.attributes('aria-live')).toBe('off')
@@ -75,10 +88,32 @@ describe('LogViewer', () => {
     expect(w.text()).toContain('Showing 2 of 2 lines')
   })
 
+  it('draws a burst of chunks once, and does not filter again while paused', async () => {
+    const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...mountOptions() })
+    const h = lastHandlers()
+    await settle(w)
+    vi.mocked(filterLines).mockClear()
+    for (let i = 0; i < 20; i++) {
+      h.onText(`line ${i}\n`, i)
+      await w.vm.$nextTick()
+    }
+    await settle(w)
+    expect(filterLines).toHaveBeenCalledTimes(1)
+    expect(w.text()).toContain('Showing 20 of 20 lines')
+    await w.find('[data-action="pause"]').trigger('click')
+    vi.mocked(filterLines).mockClear()
+    for (let i = 0; i < 20; i++) {
+      h.onText(`more ${i}\n`, i)
+      await settle(w)
+    }
+    expect(filterLines).not.toHaveBeenCalled()
+    expect(w.text()).toContain('Showing 20 of 40 lines')
+  })
+
   it('shows log text as plain text, never as markup', async () => {
     const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...mountOptions() })
     lastHandlers().onText('<img src=x onerror="alert(1)"> <a href="https://evil.example">x</a>\n', 1)
-    await w.vm.$nextTick()
+    await settle(w)
     const log = w.find('[data-log]')
     expect(log.find('img').exists()).toBe(false)
     expect(log.find('a').exists()).toBe(false)
@@ -88,6 +123,7 @@ describe('LogViewer', () => {
   it('filters by keyword without losing lines', async () => {
     const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...mountOptions() })
     lastHandlers().onText('GET /a 200\nGET /b 500\n', 1)
+    await settle(w)
     await w.find('input[type="search"]').setValue('500')
     expect(w.find('[data-log]').text()).toBe('GET /b 500')
     expect(w.text()).toContain('Showing 1 of 2 lines')
@@ -99,7 +135,7 @@ describe('LogViewer', () => {
     h.onText('a\n', 1)
     await w.find('[data-action="pause"]').trigger('click')
     h.onText('b\n', 2)
-    await w.vm.$nextTick()
+    await settle(w)
     expect(w.find('[data-log]').text()).toBe('a')
     expect(w.text()).toContain('Paused')
     await w.find('[data-action="pause"]').trigger('click')
@@ -111,7 +147,7 @@ describe('LogViewer', () => {
     const h = lastHandlers()
     h.onText('partial', 1)
     h.onEnd('time limit reached')
-    await w.vm.$nextTick()
+    await settle(w)
     expect(w.find('[data-log]').text()).toBe('partial')
     // A documented reason is translated (A8-3).
     expect(w.text()).toContain('The stream ended: the 30-minute limit was reached.')
@@ -124,18 +160,18 @@ describe('LogViewer', () => {
   it('shows an undocumented end reason as sent, and a lost connection', async () => {
     const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...mountOptions() })
     lastHandlers().onEnd('Error: No such container: web')
-    await w.vm.$nextTick()
+    await settle(w)
     expect(w.text()).toContain('The stream ended: Error: No such container: web')
     await w.find('[data-action="reconnect"]').trigger('click')
     lastHandlers().onEnd(CONNECTION_LOST)
-    await w.vm.$nextTick()
+    await settle(w)
     expect(w.text()).toContain('The connection was lost.')
   })
 
   it('explains a refused stream', async () => {
     const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...mountOptions() })
     lastHandlers().onFail('agent_offline', 409)
-    await w.vm.$nextTick()
+    await settle(w)
     expect(w.text()).toContain('The agent is offline.')
     expect(w.find('[data-action="reconnect"]').exists()).toBe(true)
   })
@@ -145,7 +181,7 @@ describe('LogViewer', () => {
     signInAs('operator')
     const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...options })
     lastHandlers().onFail('unauthorized', 401)
-    await w.vm.$nextTick()
+    await settle(w)
     expect(useAuthStore().user).toBeNull()
     expect(hardNavigate).toHaveBeenCalledTimes(1)
     expect(vi.mocked(hardNavigate).mock.calls[0]![0]).toMatch(/^\/login\b/)
@@ -170,7 +206,6 @@ describe('LogViewer', () => {
   })
 
   it('closes the stream while the tab is hidden and reopens it into a cleared buffer', async () => {
-    vi.useFakeTimers()
     const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...mountOptions() })
     const h = lastHandlers()
     h.onOpen()
@@ -185,11 +220,11 @@ describe('LogViewer', () => {
     setHidden(true)
     vi.advanceTimersByTime(HIDDEN_GRACE_MS)
     expect(stop).toHaveBeenCalledTimes(1)
-    await w.vm.$nextTick()
+    await settle(w)
     expect(w.text()).toContain('The stream was closed while the tab was hidden.')
     expect(w.find('[data-log]').text()).toBe('a\nb')
     setHidden(false)
-    await w.vm.$nextTick()
+    await settle(w)
     expect(openLogStream).toHaveBeenCalledTimes(2)
     // The tail lines come again, so the old ones are not kept twice.
     expect(w.find('[data-log]').text()).toBe('')
@@ -202,19 +237,17 @@ describe('LogViewer', () => {
   })
 
   it('does not reopen a stream that had ended when the tab is shown again', async () => {
-    vi.useFakeTimers()
     const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...mountOptions() })
     lastHandlers().onEnd('')
     setHidden(true)
     vi.advanceTimersByTime(HIDDEN_GRACE_MS)
     setHidden(false)
-    await w.vm.$nextTick()
+    await settle(w)
     expect(openLogStream).toHaveBeenCalledTimes(1)
     expect(w.text()).toContain('The stream ended.')
   })
 
   it('keeps the end reason of a stream that ends during the hidden grace time', async () => {
-    vi.useFakeTimers()
     const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...mountOptions() })
     const h = lastHandlers()
     h.onOpen()
@@ -222,14 +255,13 @@ describe('LogViewer', () => {
     h.onEnd('time limit reached')
     vi.advanceTimersByTime(HIDDEN_GRACE_MS)
     setHidden(false)
-    await w.vm.$nextTick()
+    await settle(w)
     expect(openLogStream).toHaveBeenCalledTimes(1)
     expect(w.find('[role="status"]').text()).toBe('The stream ended: the 30-minute limit was reached.')
     expect(w.find('[data-action="reconnect"]').exists()).toBe(true)
   })
 
   it('keeps the frozen lines of a paused viewer that was closed while hidden', async () => {
-    vi.useFakeTimers()
     const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...mountOptions() })
     const h = lastHandlers()
     h.onOpen()
@@ -240,7 +272,7 @@ describe('LogViewer', () => {
     vi.advanceTimersByTime(HIDDEN_GRACE_MS)
     expect(stop).toHaveBeenCalledTimes(1)
     setHidden(false)
-    await w.vm.$nextTick()
+    await settle(w)
     // No automatic reopen: that would replace what the user was reading.
     expect(openLogStream).toHaveBeenCalledTimes(1)
     expect(w.find('[data-log]').text()).toBe('a')
@@ -260,6 +292,7 @@ describe('LogViewer', () => {
     })
     const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...mountOptions() })
     lastHandlers().onText('a\nb\n', 1)
+    await settle(w)
     await w.find('input[type="search"]').setValue('a')
     await w.find('[data-action="pause"]').trigger('click')
     lastHandlers().onText('c\n', 2)
