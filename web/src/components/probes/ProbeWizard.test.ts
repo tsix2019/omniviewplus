@@ -120,6 +120,29 @@ describe('ProbeWizard', () => {
     expect(w.text()).not.toContain('needs an agent upgrade')
   })
 
+  it('says support is unknown while the capabilities cannot be read, until a retry works', async () => {
+    let fail = true
+    vi.mocked(apiFetch).mockImplementation(async (_m, path) => {
+      if (path === '/api/v1/overview') return { summary: {}, groups: [], devices: [{ id: 5, name: 'nas', group: '' }] }
+      if (fail) throw new ApiError(500, 'internal', 'boom')
+      return { device: { id: 5, capabilities: ['probe.dns', 'probe.icmp'] }, latest: [] }
+    })
+    const w = await open()
+    await w.find('input[name="probe-runner"][value="agent"]').setValue(true)
+    await w.find('[data-field="device"]').setValue('5')
+    await flushPromises()
+    expect(w.text()).toContain('Select Retry')
+    expect(w.text()).toContain('support unknown')
+    expect(w.text()).not.toContain('needs an agent upgrade')
+    expect(w.find('input[name="probe-kind"][value="icmp"]').attributes('disabled')).toBeDefined()
+    expect(w.find('input[name="probe-kind"][value="tcp"]').attributes('disabled')).toBeUndefined()
+    fail = false
+    await w.find('[data-action="retry-caps"]').trigger('click')
+    await flushPromises()
+    expect(w.text()).not.toContain('support unknown')
+    expect(w.find('input[name="probe-kind"][value="icmp"]').attributes('disabled')).toBeUndefined()
+  })
+
   it('uses the capabilities of the device chosen last', async () => {
     let release: () => void = () => {}
     const slow = new Promise<void>((resolve) => (release = resolve))

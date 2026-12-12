@@ -986,7 +986,8 @@
       "kind": "Type",
       "kindNeedsUpgrade": "needs an agent upgrade",
       "kindNotAvailable": "not available on this device: ICMP needs net.ipv4.ping_group_range, containers need --enable-docker",
-      "capsFailed": "Could not read what this device supports. Choose the device again to retry."
+      "capsFailed": "Could not read what this device supports, so the types it can run are unknown. Select Retry to read them again.",
+      "kindUnknown": "support unknown"
     },
     "field": {
       "name": "Name",

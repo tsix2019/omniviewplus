@@ -986,7 +986,8 @@
       "kind": "类型",
       "kindNeedsUpgrade": "需要升级采集端",
       "kindNotAvailable": "这台设备上不可用：ICMP 需要 net.ipv4.ping_group_range，容器需要 --enable-docker",
-      "capsFailed": "无法读取这台设备支持的功能。请重新选择设备再试。"
+      "capsFailed": "无法读取这台设备支持的功能，暂时无法判断哪些类型可用。点击“重试”再读取一次。",
+      "kindUnknown": "尚不确定是否支持"
     },
     "field": {
       "name": "名称",

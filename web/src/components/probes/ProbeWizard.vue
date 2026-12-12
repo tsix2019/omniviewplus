@@ -51,9 +51,12 @@ const TARGET_LABEL: Record<Exclude<TargetKind, 'none'>, string> = {
   process: 'probeHub.field.targetProcess',
   container: 'probeHub.field.targetContainer',
 }
-const REASON_LABEL: Record<KindReason, string> = {
+// unknown: the device's capabilities could not be read, so a kind that
+// needs one is neither offered nor blamed on the agent until a retry works.
+const REASON_LABEL: Record<KindReason | 'unknown', string> = {
   needsUpgrade: 'probeHub.wizard.kindNeedsUpgrade',
   notAvailable: 'probeHub.wizard.kindNotAvailable',
+  unknown: 'probeHub.wizard.kindUnknown',
 }
 const REASON_ERROR: Record<KindReason, string> = {
   needsUpgrade: 'probeHub.errors.needsUpgrade',
@@ -64,7 +67,9 @@ const SEVERITIES = ['info', 'warning', 'critical'] as const
 
 const editing = computed(() => props.probe !== null)
 const presetDevice = computed(() => props.device !== null)
-const kinds = computed(() => kindsFor(form.runner, caps.value))
+const kinds = computed(() =>
+  kindsFor(form.runner, caps.value).map((k) => (capsFailed.value && k.reason ? { ...k, reason: 'unknown' as const } : k)),
+)
 const meta = computed(() => kindMeta(form.kind))
 const title = computed(() => {
   if (step.value === 'token') return t('probeHub.wizard.stepToken')
@@ -135,6 +140,8 @@ function next(): void {
   const chosen = kinds.value.find((k) => k.kind === form.kind)
   if (form.runner === 'agent' && form.deviceId === null) {
     errors.value = ['probeHub.errors.deviceRequired']
+  } else if (chosen?.reason === 'unknown') {
+    errors.value = ['probeHub.wizard.capsFailed']
   } else if (chosen?.reason) {
     errors.value = [REASON_ERROR[chosen.reason]]
   } else {
@@ -196,7 +203,7 @@ async function save(): Promise<void> {
       <p v-if="capsLoading" class="muted" role="status">{{ t('p2common.state.loading') }}</p>
       <div v-if="capsFailed" class="notice notice--crit row" role="alert">
         <span>{{ t('probeHub.wizard.capsFailed') }}</span>
-        <button type="button" class="btn btn--sm" @click="syncRunner">{{ t('p2common.actions.retry') }}</button>
+        <button type="button" class="btn btn--sm" data-action="retry-caps" @click="syncRunner">{{ t('p2common.actions.retry') }}</button>
       </div>
       <fieldset class="p2-field">
         <legend>{{ t('probeHub.wizard.kind') }}</legend>
