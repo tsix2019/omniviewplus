@@ -9,6 +9,7 @@ on:
       - "proto/meta/meta.go"
       - "*.md"
       - "lychee.toml"
+      - "scripts/site-add-openwrt-feed.sh"
       - ".github/workflows/site.yml"
   pull_request:
     paths:
@@ -17,6 +18,7 @@ on:
       - "proto/meta/meta.go"
       - "*.md"
       - "lychee.toml"
+      - "scripts/site-add-openwrt-feed.sh"
       - ".github/workflows/site.yml"
   workflow_dispatch:
 
@@ -83,6 +85,17 @@ jobs:
             '_linkcheck/omniviewplus/**/*.html'
             README.md README.zh-CN.md CONTRIBUTING.md SECURITY.md
           fail: true
+
+      # openwrt.yml and release.yml attach the OpenWrt package feed to releases as
+      # openwrt-feed.tar.gz; the site serves it under /openwrt/ (phase 3 spec,
+      # section 3.3). Added after the link check, which has no business crawling
+      # package files, and checked against the release SHA256SUMS before it is
+      # unpacked. Only the deploying run needs it, like the Pages artifact.
+      - name: Add the OpenWrt package feed
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh scripts/site-add-openwrt-feed.sh site/.vitepress/dist
 
       - name: Upload Pages artifact
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
