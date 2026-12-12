@@ -983,6 +983,34 @@ func TestInstallShOpenWrtUninstall(t *testing.T) {
 	}
 }
 
+// opkg removes a package's files but not the directories that held them;
+// --uninstall removes those three, when empty, with rmdir: a directory with
+// a file in it, or a symlink, stays.
+func TestInstallShOpenWrtUninstallEmptyDirs(t *testing.T) {
+	o := installedOpenWrt(t, "opkg", "mipsel_24kc", true)
+	for _, d := range []string{"usr/share/ovp-agent", "www/luci-static/resources/view/omniviewplus"} {
+		if err := os.MkdirAll(o.path(d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustWrite(t, o.path("www/luci-static/resources/view/omniviewplus/keep.js"), "x", 0o644)
+	if err := os.MkdirAll(o.path("www/luci-static/resources/other"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("other", o.path("www/luci-static/resources/omniviewplus")); err != nil {
+		t.Skipf("no symlinks: %v", err)
+	}
+	if r := o.install(t, "--uninstall"); r.code != 0 {
+		t.Fatalf("uninstall: exit %d\n%s", r.code, r.out)
+	}
+	o.gone(t, "usr/share/ovp-agent")
+	o.exists(t, "www/luci-static/resources/view/omniviewplus/keep.js")
+	if _, err := os.Lstat(o.path("www/luci-static/resources/omniviewplus")); err != nil {
+		t.Errorf("the symlink was removed: %v", err)
+	}
+	o.exists(t, "www/luci-static/resources/other")
+}
+
 func TestInstallShOpenWrtUninstallPurge(t *testing.T) {
 	o := installedOpenWrt(t, "opkg", "mipsel_24kc", false)
 	mustWrite(t, o.path("etc/config/omniviewplus-opkg"), "x", 0o600)

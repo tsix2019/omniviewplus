@@ -41,6 +41,7 @@ All four live in `packaging/openwrt/scripts/`.
 | `sdk-build.sh SERIES ARCH SRC DL OUT` | Builds both packages for one line of `targets.txt` in the pinned OpenWrt SDK image and signs the index with the key of the series, given as `KEY_BUILD` (24.10) or `PRIVATE_KEY` (25.12). The agent archives come from `DL` and must match the hashes in the agent Makefile. Used by the workflows. |
 
 `gen-keys.sh` and `check-keys.sh` need a local Docker daemon and openssl.
+Under Git Bash on Windows, run `gen-keys.sh` with `MSYS2_ARG_CONV_EXCL="/tmp;/bin/sh"`, or Git Bash rewrites the container paths it passes to `docker run`.
 usign comes from the OpenWrt SDK image pinned by tag and digest in both
 scripts, `ghcr.io/openwrt/sdk:x86_64-24.10.8@sha256:…` (the program the SDK
 signs the feed with); the EC key is made with the openssl commands the

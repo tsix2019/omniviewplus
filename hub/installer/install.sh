@@ -1494,6 +1494,14 @@ openwrt_uninstall_packages() {
   if openwrt_pkg_owned; then
     die "the omniviewplus-agent package is still installed; remove it with $PM and run this again"
   fi
+  # opkg removes a package's files but not the directories that held them.
+  # Only these exact, empty directories, with rmdir and no recursion: one
+  # that has anything in it, or is a symlink, stays.
+  for d in usr/share/ovp-agent www/luci-static/resources/view/omniviewplus www/luci-static/resources/omniviewplus; do
+    if [ -d "$ROOT/$d" ] && [ ! -L "$ROOT/$d" ]; then
+      rmdir "$ROOT/$d" 2>/dev/null || :
+    fi
+  done
   # A script install left next to the package.
   remove_service "$ROOT"
   # The status file and the credentials the service wrote on the RAM disk.

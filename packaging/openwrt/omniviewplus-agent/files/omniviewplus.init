@@ -169,8 +169,22 @@ start_service() {
 	procd_close_instance
 }
 
+# stop_service runs just before rc.common's procd_kill. When procd no longer
+# knows the service (install.sh --uninstall has stopped it before the package
+# is removed, and the package's pre-remove stops it again), procd_kill would
+# print "Command failed: ubus call service delete ... (Not found)". Then
+# procd_kill is replaced by a no-op for this run. If ubus itself fails, it
+# stays, and its error shows.
 stop_service() {
+	local registered
+
 	rm -f "$SECRETS_FILE"
+	registered=$(ubus call service list '{"name":"omniviewplus"}' 2>/dev/null) || return 0
+	# shellcheck disable=SC2317 # procd_kill is called by rc.common's stop
+	case "$registered" in
+	*'"omniviewplus"'*) ;;
+	*) procd_kill() { :; } ;;
+	esac
 }
 
 service_triggers() {

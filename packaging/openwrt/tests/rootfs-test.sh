@@ -24,13 +24,18 @@
 #              of its pinned one (signatures are still checked). Unset for a
 #              feed signed with the real keys.
 #   OVP_TEST_HUB_ADDR
-#              IP address at which the container reaches this machine's hub
-#              (default: docker's host-gateway), e.g. when this script itself
-#              runs in a container
+#              IPv4 address of this machine at which the container reaches
+#              the hub, e.g. when this script itself runs in a container
+#              (default on Linux: the address of docker's default bridge)
 #
 # The feed is served inside the container by uhttpd on 127.0.0.1, so
 # install.sh runs with its test hook OVP_TEST_FEED_HTTP=1. The hub runs on
-# this machine and the router reaches it as hub.test (docker's host-gateway).
+# this machine and the router reaches it as hub.test. The hub listens only
+# on the one address the container uses (docker's bridge address on Linux,
+# 127.0.0.1 with Docker Desktop), on a random free port, with an
+# administrator password made for this run and never printed. The container
+# name has this script's process id in it, so runs for 24.10 and 25.12 can
+# go in parallel.
 #
 # Needs docker with privileged containers, curl, jq and network access to the
 # official OpenWrt package feeds (the packages' dependencies and
@@ -47,16 +52,18 @@ if [ $# -ne 4 ]; then
 fi
 SERIES=$1
 VERSION=$2
-FEED_ROOT=$(cd "$3" && pwd)
+FEED_ROOT=$(cd "$3" 2>/dev/null && pwd) || {
+  echo "rootfs-test: FAIL: FEED_ROOT $3 is not a directory" >&2
+  exit 2
+}
 HUB_BIN=$(cd "$(dirname "$4")" && pwd)/$(basename "$4")
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 REPO=$(cd "$HERE/../.." && pwd)
-HUB_PORT=14399
 FEED_PORT=18080
-HUB_URL="http://hub.test:$HUB_PORT"
 FEED_URL="http://127.0.0.1:$FEED_PORT/openwrt"
-NAME="ovp-rootfs-test-$(printf '%s' "$SERIES" | tr . -)"
-PASSWORD='rootfs-test-password-1'
+NAME="ovp-rootfs-test-$(printf '%s' "$SERIES" | tr . -)-$$"
+# Made for this run, only handed to jq and the hub's setup call.
+PASSWORD=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')
 DEVICE=rootfs-test
 # Every path docker gets is a container path or comes from hostpath, so
 # Git Bash must not rewrite arguments that start with a slash.
@@ -86,6 +93,8 @@ cleanup() {
     tail -n 100 "$WORK/hub.log" 2>/dev/null || true
     echo "--- router log (last 150 lines)"
     docker exec "$NAME" logread 2>/dev/null | tail -n 150 || true
+    echo "--- container output (last 30 lines)"
+    docker logs "$NAME" 2>&1 | tail -n 30 || true
   fi
   docker rm -f "$NAME" >/dev/null 2>&1 || true
   if [ -n "$HUB_PID" ]; then
@@ -98,13 +107,17 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' INT TERM
 
-# wait_for SECONDS WHAT COMMAND... runs COMMAND once a second until it succeeds.
+# wait_for SECONDS WHAT COMMAND... runs COMMAND once a second until it
+# succeeds. COMMAND returns 99 when what it waits on is gone for good (the
+# container or the hub died, docker exec itself failed): that fails the test
+# at once, with a message.
 wait_for() {
   limit=$1
   what=$2
   shift 2
   i=0
   until "$@" >/dev/null 2>&1; do
+    [ "$?" -ne 99 ] || fail "while waiting for $what: the container or process is gone, or docker exec failed"
     i=$((i + 1))
     [ "$i" -lt "$limit" ] || fail "timed out after $limit s waiting for $what"
     sleep 1
@@ -114,11 +127,46 @@ wait_for() {
 # The hub's CSRF rule: JSON body plus a same-origin Origin header.
 api_post() {
   curl -fsS -X POST -b "$COOKIES" -c "$COOKIES" \
-    -H 'Content-Type: application/json' -H "Origin: http://127.0.0.1:$HUB_PORT" \
-    --data-binary "$2" "http://127.0.0.1:$HUB_PORT$1"
+    -H 'Content-Type: application/json' -H "Origin: http://$HUB_HOST:$HUB_PORT" \
+    --data-binary "$2" "http://$HUB_HOST:$HUB_PORT$1"
 }
 api_get() {
-  curl -fsS -b "$COOKIES" "http://127.0.0.1:$HUB_PORT$1"
+  curl -fsS -b "$COOKIES" "http://$HUB_HOST:$HUB_PORT$1"
+}
+
+# hub_up: our own hub process is alive and answers; 99 when it has died (a
+# busy port, a failed bind), so that another listener on the port cannot
+# stand in for it.
+hub_up() {
+  kill -0 "$HUB_PID" 2>/dev/null || return 99
+  curl -fsS -m 2 "http://$HUB_HOST:$HUB_PORT/healthz"
+}
+# box_up COMMAND...: COMMAND in the container; 99 when the container is not
+# running any more.
+box_up() {
+  [ "$(docker inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null)" = true ] || return 99
+  docker exec "$NAME" "$@"
+}
+# box_exit COMMAND: runs the shell command in the container, output dropped,
+# and returns its exit status; 99 when docker exec itself failed, so that a
+# dead container does not read as "the command failed".
+box_exit() {
+  r=$(docker exec "$NAME" sh -c "$1 >/dev/null 2>&1; echo \$?") || return 99
+  case "$r" in '' | *[!0-9]*) return 99 ;; esac
+  [ "$r" -ne 99 ] || r=98
+  return "$r"
+}
+# agent_gone: ovp-agent is not running (pidof exits 1); anything but 0 and 1
+# is an error.
+agent_gone() {
+  box_exit 'pidof ovp-agent' && return 1
+  case $? in 1) return 0 ;; *) return 99 ;; esac
+}
+# ubus_object_gone: "ubus list" does not show luci.omniviewplus.
+ubus_object_gone() {
+  objs=$(docker exec "$NAME" ubus list) || return 99
+  case "$objs" in *luci.omniviewplus*) return 1 ;; esac
+  return 0
 }
 
 # no_token WHERE TEXT
@@ -168,6 +216,21 @@ HUB_ADDR=${OVP_TEST_HUB_ADDR:-host-gateway}
 case "$HUB_ADDR" in
   '' | *[!0-9A-Za-z.:-]*) fail "OVP_TEST_HUB_ADDR must be an IP address or host-gateway" ;;
 esac
+# The hub listens on one address: the one the container reaches it at. Docker
+# Engine on Linux sends host-gateway to the bridge's address; Docker Desktop
+# forwards it to this machine's loopback.
+case "$(uname -s)" in
+  Linux)
+    if [ "$HUB_ADDR" = host-gateway ]; then
+      HUB_ADDR=$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}' 2>/dev/null) || HUB_ADDR=''
+    fi
+    case "$HUB_ADDR" in
+      '' | *[!0-9.]*) fail "cannot tell an IPv4 address of this machine that the container reaches; set OVP_TEST_HUB_ADDR" ;;
+    esac
+    HUB_HOST=$HUB_ADDR
+    ;;
+  *) HUB_HOST=127.0.0.1 ;;
+esac
 [ -x "$HUB_BIN" ] || fail "$HUB_BIN is not an executable file"
 SDK=$(awk -v s="$SERIES" '$1 == s && $3 == "x86_64" { print $2 }' "$HERE/targets.txt")
 [ -n "$SDK" ] || fail "no x86_64 line for $SERIES in targets.txt"
@@ -182,17 +245,34 @@ done
 
 step "start the hub"
 COOKIES=$(hostpath "$WORK/cookies")
-# Docker Engine on Linux sends host-gateway to the bridge's address; Docker
-# Desktop forwards it to this machine's loopback.
-case "$(uname -s)" in
-  Linux) listen=":$HUB_PORT" ;;
-  *) listen="127.0.0.1:$HUB_PORT" ;;
-esac
 mkdir "$WORK/hub"
-OVP_LISTEN=$listen OVP_DATA_DIR=$(hostpath "$WORK/hub") OVP_UPDATE_CHECK=false OVP_BACKUP_INTERVAL=0 \
-  OVP_LOG_LEVEL=debug "$HUB_BIN" serve >"$WORK/hub.log" 2>&1 &
-HUB_PID=$!
-wait_for 30 "the hub" curl -fsS "http://127.0.0.1:$HUB_PORT/healthz"
+# A random port; if the hub cannot bind it (it exits at once), another one.
+attempt=0
+while :; do
+  attempt=$((attempt + 1))
+  HUB_PORT=$((20000 + $(od -An -N2 -tu2 /dev/urandom | tr -d ' ') % 12000))
+  HUB_URL="http://hub.test:$HUB_PORT"
+  listen="$HUB_HOST:$HUB_PORT"
+  OVP_LISTEN=$listen OVP_DATA_DIR=$(hostpath "$WORK/hub") OVP_UPDATE_CHECK=false OVP_BACKUP_INTERVAL=0 \
+    OVP_LOG_LEVEL=debug "$HUB_BIN" serve >"$WORK/hub.log" 2>&1 &
+  HUB_PID=$!
+  sleep 1
+  i=0
+  while :; do
+    rc=0
+    hub_up >/dev/null 2>&1 || rc=$?
+    [ "$rc" -ne 0 ] || break 2
+    if [ "$rc" -eq 99 ]; then
+      wait "$HUB_PID" 2>/dev/null || true
+      HUB_PID=''
+      [ "$attempt" -lt 5 ] || fail "the hub did not start on $listen (see the hub log)"
+      continue 2
+    fi
+    i=$((i + 1))
+    [ "$i" -lt 30 ] || fail "timed out after 30 s waiting for the hub"
+    sleep 1
+  done
+done
 # The one-time setup code the hub writes while no administrator exists.
 wait_for 10 "the setup code" test -s "$WORK/hub/setup-code"
 code=$(tr -d ' \r\n' <"$WORK/hub/setup-code")
@@ -201,7 +281,7 @@ api_post /api/v1/setup "$(jq -nc --arg u admin --arg p "$PASSWORD" --arg c "$cod
 api_post /api/v1/auth/login "$(jq -nc --arg u admin --arg p "$PASSWORD" '{username: $u, password: $p}')" >/dev/null
 ENROLL=$(api_post /api/v1/enroll-tokens "$(jq -nc --arg n "$DEVICE" '{name: $n}')" | jq -r .token)
 case "$ENROLL" in
-  ovp_enr_*) ok "hub on port $HUB_PORT, administrator created, enrollment token issued" ;;
+  ovp_enr_*) ok "hub on $listen, administrator created, enrollment token issued" ;;
   *) fail "no enrollment token from the hub" ;;
 esac
 
@@ -216,14 +296,18 @@ docker run -d --name "$NAME" --privileged --add-host "hub.test:$HUB_ADDR" \
   -v "$(hostpath "$REPO/hub/installer/install.sh"):/srv/ovp-install.sh:ro" \
   --entrypoint /bin/sh "$IMAGE" -c \
   'rm -f /etc/rc.d/S*network /etc/rc.d/K*network /etc/rc.d/S*firewall /etc/rc.d/K*firewall
+  if ! grep -q "^pi_preinit_no_failsafe=" /lib/preinit/00_preinit.conf; then
+    echo "rootfs-test: this image'"'"'s /lib/preinit/00_preinit.conf has no pi_preinit_no_failsafe line" >&2
+    exit 1
+  fi
   sed -i "s/^pi_preinit_no_failsafe=.*/pi_preinit_no_failsafe=y/" /lib/preinit/00_preinit.conf
   exec /sbin/init' \
   >/dev/null
-wait_for 60 "procd and ubus" docker exec "$NAME" ubus call system board
-wait_for 30 "rpcd" docker exec "$NAME" ubus list session
-wait_for 30 "the hub from inside the router" docker exec "$NAME" uclient-fetch -q -O /dev/null "$HUB_URL/healthz"
+wait_for 60 "procd and ubus" box_up ubus call system board
+wait_for 30 "rpcd" box_up ubus list session
+wait_for 30 "the hub from inside the router" box_up uclient-fetch -q -O /dev/null "$HUB_URL/healthz"
 in_box "uhttpd -p 127.0.0.1:$FEED_PORT -h /srv/ovp-feed"
-wait_for 15 "the feed server" docker exec "$NAME" uclient-fetch -q -O /dev/null "$FEED_URL/$SERIES/x86_64/"
+wait_for 15 "the feed server" box_up uclient-fetch -q -O /dev/null "$FEED_URL/$SERIES/x86_64/"
 ok "$(in_box '. /etc/openwrt_release; echo "$DISTRIB_DESCRIPTION"'), procd, ubus and rpcd running"
 
 step "LuCI and its Chinese translation"
@@ -237,7 +321,7 @@ else
 fi
 in_box '[ -f /usr/lib/lua/luci/i18n/base.zh-cn.lmo ]' || fail "luci-i18n-base-zh-cn did not install base.zh-cn.lmo"
 ok "luci-i18n-base-zh-cn installed"
-before=$(snapshot)
+before=$(snapshot) || fail "could not take the snapshot before the install"
 
 step "install with install.sh from the feed"
 set -- -e OVP_TEST_FEED_HTTP=1 -e OVP_ENROLL_TOKEN
@@ -263,7 +347,8 @@ step "packages, configuration and service"
 # Status that ends in " installed".
 installed_version() {
   if [ "$PM" = apk ]; then
-    in_box "apk list -I $1" | sed -n "s/^$1-\([0-9][^ ]*\) .*\[installed\]\$/\1/p"
+    iv=$(in_box "apk list -I $1") || return 1
+    printf '%s\n' "$iv" | sed -n "s/^$1-\([0-9][^ ]*\) .*\[installed\]\$/\1/p"
   else
     in_box "awk -v p=$1 '
       /^Package: / { n = \$2; v = \"\"; st = \"\" }
@@ -274,11 +359,13 @@ installed_version() {
   fi
 }
 for p in omniviewplus-agent luci-app-omniviewplus luci-i18n-omniviewplus-zh-cn; do
-  got=$(installed_version "$p")
+  got=$(installed_version "$p") || fail "could not read the state of $p in the container"
   case "$p:$got" in
     *:) fail "$p is not installed" ;;
-    # luci.mk numbers the translation package itself, not with PKG_VERSION.
-    luci-i18n-*) ;;
+    # luci.mk gives the translation package PKG_PO_VERSION, which the LuCI
+    # Makefile sets to the release version, with no -rN.
+    luci-i18n-*:"$VERSION") ;;
+    luci-i18n-*) fail "$p $got is installed, want $VERSION" ;;
     *:"$VERSION"-r*) ;;
     *) fail "$p $got is installed, want $VERSION" ;;
   esac
@@ -307,8 +394,10 @@ printf '%s' "$sf" | jq -e '.device_id > 0' >/dev/null || fail "status file: devi
 [ "$(printf '%s' "$sf" | jq -r .version)" = "$VERSION" ] || fail "status file: version is not $VERSION"
 [ "$(printf '%s' "$sf" | jq -r .hub)" = "$HUB_URL" ] || fail "status file: hub is not $HUB_URL"
 no_token "the status file" "$sf"
-no_token "ps" "$(in_box 'ps w')"
-no_token "ubus call service list" "$(in_box 'ubus call service list')"
+out=$(in_box 'ps w') || fail "ps w failed in the container"
+no_token "ps" "$out"
+out=$(in_box 'ubus call service list') || fail "ubus call service list failed in the container"
+no_token "ubus call service list" "$out"
 ok "status file: connected=true, device_id=$DEVICE_ID, version $VERSION; the token is not in it, in ps or in procd's service list"
 
 step "ubus call luci.omniviewplus"
@@ -330,7 +419,7 @@ ok "status: running, connected, device_id, version, hub, pid, enrolled; version:
 
 step "the hub knows the device"
 wait_for 30 "the hub to show device $DEVICE_ID online" sh -c \
-  "curl -fsS -b '$COOKIES' http://127.0.0.1:$HUB_PORT/api/v1/devices/$DEVICE_ID | jq -e '.device.online' >/dev/null"
+  "curl -fsS -b '$COOKIES' http://$HUB_HOST:$HUB_PORT/api/v1/devices/$DEVICE_ID | jq -e '.device.online' >/dev/null"
 dev=$(api_get "/api/v1/devices/$DEVICE_ID")
 [ "$(printf '%s' "$dev" | jq -r .device.name)" = "$DEVICE" ] || fail "the hub names device $DEVICE_ID $(printf '%s' "$dev" | jq -r .device.name), want $DEVICE"
 [ "$(printf '%s' "$dev" | jq -r .device.agent_version)" = "$VERSION" ] || fail "the hub has agent version $(printf '%s' "$dev" | jq -r .device.agent_version), want $VERSION"
@@ -343,40 +432,29 @@ if ! in_box 'sh /srv/ovp-install.sh --uninstall --purge' >"$WORK/uninstall.log" 
   fail "install.sh --uninstall --purge failed"
 fi
 cat "$WORK/uninstall.log"
-wait_for 15 "ovp-agent to stop" sh -c "! docker exec $NAME pidof ovp-agent"
-wait_for 15 "the ubus object to go away" sh -c "! docker exec $NAME ubus list luci.omniviewplus"
-if in_box 'ubus call service list' | grep -q '"omniviewplus"'; then
-  fail "procd still has the omniviewplus service"
-fi
+wait_for 15 "ovp-agent to stop" agent_gone
+wait_for 15 "the ubus object to go away" ubus_object_gone
+svc=$(in_box 'ubus call service list') || fail "ubus call service list failed after the uninstall"
+case "$svc" in
+  *'"omniviewplus"'*) fail "procd still has the omniviewplus service" ;;
+esac
 for p in omniviewplus-agent luci-app-omniviewplus luci-i18n-omniviewplus-zh-cn; do
-  [ -z "$(installed_version "$p")" ] || fail "$p is still installed"
+  got=$(installed_version "$p") || fail "could not read the state of $p in the container"
+  [ -z "$got" ] || fail "$p is still installed"
 done
-# opkg (24.10) removes a package's files but not its directories; it leaves
-# these three behind, empty. apk (25.12) removes them. Empty, they are
-# tolerated; with anything in them, or under any other name, they are not.
-empty=''
-if [ "$PM" = opkg ]; then
-  for d in /usr/share/ovp-agent /www/luci-static/resources/view/omniviewplus /www/luci-static/resources/omniviewplus; do
-    if in_box "[ -d $d ] && [ ! -L $d ] && [ -z \"\$(ls -A $d)\" ]"; then
-      empty="$empty $d"
-      printf 'info  opkg left the empty directory %s\n' "$d"
-    fi
-  done
-fi
 for f in /usr/bin/ovp-agent /usr/share/ovp-agent /etc/init.d/omniviewplus /etc/config/omniviewplus \
   /etc/omniviewplus /etc/ovp-agent /var/run/ovp-agent /www/luci-static/resources/view/omniviewplus \
   /www/luci-static/resources/omniviewplus /usr/share/luci/menu.d/luci-app-omniviewplus.json \
   /usr/share/rpcd/acl.d/luci-app-omniviewplus.json /usr/share/rpcd/ucode/luci.omniviewplus.uc \
   /usr/lib/lua/luci/i18n/omniviewplus.zh-cn.lmo /etc/apk/keys/omniviewplus.pem \
   /etc/apk/repositories.d/omniviewplus.list; do
-  case " $empty " in *" $f "*) continue ;; esac
   in_box "[ ! -e $f ] && [ ! -L $f ]" || fail "$f is still there after --uninstall --purge"
 done
-if in_box 'ls /etc/rc.d' | grep -q omniviewplus; then fail "the service is still enabled in /etc/rc.d"; fi
-after=$(snapshot)
-for d in $empty; do
-  after=$(printf '%s\n' "$after" | grep -vxF "$d")
-done
+rcd=$(in_box 'ls /etc/rc.d') || fail "could not list /etc/rc.d"
+case "$rcd" in
+  *omniviewplus*) fail "the service is still enabled in /etc/rc.d" ;;
+esac
+after=$(snapshot) || fail "could not take the snapshot after the uninstall"
 if [ "$before" != "$after" ]; then
   printf '%s\n' "$before" >"$WORK/before"
   printf '%s\n' "$after" >"$WORK/after"

@@ -50,6 +50,14 @@ procd_set_param() {
 procd_append_param() { procd_set_param "$@"; }
 procd_add_reload_trigger() { echo "trigger $*" >>"$tmp/log"; }
 logger() { echo "logger $*" >>"$tmp/log"; }
+# ubus_out and ubus_rc are what "ubus call service list" prints and returns.
+ubus() {
+	echo "ubus $*" >>"$tmp/log"
+	printf '%s\n' "$ubus_out"
+	return "$ubus_rc"
+}
+ubus_out='{ }'
+ubus_rc=0
 
 fail() {
 	echo "FAIL [$tc]: $1"
@@ -318,6 +326,39 @@ start
 [ -e "$SECRETS_FILE" ] || fail "no secrets file after start"
 stop_service
 [ ! -e "$SECRETS_FILE" ] || fail "secrets file left after stop"
+
+# stop_service replaces rc.common's procd_kill by a no-op, only when procd
+# does not know the service (which would print "Command failed: ubus call
+# service delete"). procd_kill is a stub that logs, as rc.common's is
+# defined after the init script is sourced.
+kill_calls() {
+	procd_kill() { echo "kill" >>"$tmp/log"; }
+	stop_service
+	procd_kill
+}
+tc="stop: service unknown to procd, no procd_kill"
+reset
+uci enabled 1
+ubus_out='{ }'
+ubus_rc=0
+kill_calls
+has "ubus call service list {\"name\":\"omniviewplus\"}"
+hasnt "kill"
+
+tc="stop: service registered, procd_kill runs"
+reset
+ubus_out='{ "omniviewplus": { "instances": { } } }'
+kill_calls
+has "kill"
+
+tc="stop: ubus fails, procd_kill runs and reports"
+reset
+ubus_out=''
+ubus_rc=1
+kill_calls
+has "kill"
+ubus_out='{ }'
+ubus_rc=0
 
 tc="triggers"
 reset
