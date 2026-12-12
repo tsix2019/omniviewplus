@@ -24,7 +24,7 @@ const oneShot = { ...base, id: 2, scope_type: 'global', scope_value: '', recur: 
 async function mountAs(role: Role = 'operator') {
   const options = mountOptions()
   signInAs(role)
-  await Promise.all([useSettingsStore().loadSilences(), useOverviewStore().ensureLoaded(), useProbesStore().loadAll()])
+  await Promise.all([useSettingsStore().loadSilences().catch(() => {}), useOverviewStore().ensureLoaded(), useProbesStore().loadAll()])
   const w = mount(MaintenanceWindows, options)
   await flushPromises()
   return w
@@ -107,5 +107,29 @@ describe('MaintenanceWindows', () => {
     const w = await mountAs('viewer')
     expect(w.findAll('tbody tr')).toHaveLength(2)
     expect(w.find('[data-action]').exists()).toBe(false)
+  })
+
+  it('uses the one-shot table tones for its states', async () => {
+    const w = await mountAs()
+    const rows = w.findAll('tbody tr')
+    expect(rows[0].find('.pill').classes()).toContain('pill--warn')
+    expect(rows[1].find('.pill').classes()).toContain('pill--info')
+  })
+
+  it('says the list could not be loaded instead of showing it empty', async () => {
+    vi.mocked(apiFetch).mockImplementation(async (_method, path) => {
+      if (path === '/api/v1/overview') return { summary: {}, groups: [], devices: [] }
+      if (path.startsWith('/api/v1/probes')) return { items: [] }
+      throw new Error('down')
+    })
+    const w = await mountAs()
+    expect(w.find('.p2-hint[data-kind="error"]').exists()).toBe(true)
+    expect(w.text()).not.toContain('No maintenance windows.')
+  })
+
+  it('explains daylight saving time under the zone', async () => {
+    const w = await mountAs()
+    await w.find('[data-action="add"]').trigger('click')
+    expect(w.text()).toContain('daylight saving')
   })
 })

@@ -8,13 +8,13 @@ import SilenceDialog from '@/components/settings/SilenceDialog.vue'
 import MaintenanceWindows from '@/components/silences/MaintenanceWindows.vue'
 import StatusPill from '@/components/StatusPill.vue'
 import type { Column } from '@/components/table'
-import type { Tone } from '@/components/tone'
+import { silenceStateTone } from '@/components/tone'
 import { confirmAction } from '@/composables/useConfirm'
 import { notifyError } from '@/composables/useErrorText'
 import { useNow } from '@/composables/useNow'
 import { useSilenceScope } from '@/composables/useSilenceScope'
 import { isRecurring } from '@/models/maintenance'
-import { silenceState, type SilenceState } from '@/models/silences'
+import { silenceState } from '@/models/silences'
 import { useOverviewStore } from '@/stores/overview'
 import { useProbesStore } from '@/stores/probes'
 import { useSettingsStore } from '@/stores/settings'
@@ -24,7 +24,6 @@ import { formatDateTime } from '@/utils/format'
 // list is reloaded every minute and when the tab becomes visible again,
 // but not while the tab is hidden or a load is still running.
 const RELOAD_MS = 60_000
-const STATE_TONE: Record<SilenceState, Tone> = { active: 'warn', scheduled: 'info', ended: 'muted' }
 
 const { t, locale } = useI18n()
 const store = useSettingsStore()
@@ -82,7 +81,7 @@ async function end(s: Silence): Promise<void> {
       <p class="muted">{{ t('silences.explain') }}</p>
       <DataTable :columns="columns" :rows="oneShot" :row-key="(s: Silence) => s.id" :caption="t('silences.title')" :empty-text="t('silences.empty')">
         <template #cell-state="{ row }">
-          <StatusPill :tone="STATE_TONE[silenceState(row, now)]">{{ t(`silences.state.${silenceState(row, now)}`) }}</StatusPill>
+          <StatusPill :tone="silenceStateTone(silenceState(row, now))">{{ t(`silences.state.${silenceState(row, now)}`) }}</StatusPill>
         </template>
         <template #cell-actions="{ row }">
           <button type="button" class="btn btn--sm btn--ghost" @click="end(row)">{{ t('silences.end') }}</button>

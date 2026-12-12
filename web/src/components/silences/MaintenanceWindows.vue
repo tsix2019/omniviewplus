@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import HintBox from '@/components/p2/HintBox.vue'
 import StatusPill from '@/components/StatusPill.vue'
+import { silenceStateTone } from '@/components/tone'
 import {
   emptyWindowForm,
   isRecurring,
@@ -127,7 +129,8 @@ async function remove(s: Silence): Promise<void> {
       <button type="button" class="btn btn--primary btn--sm" data-action="add" @click="openDialog">{{ t('maintenance.add') }}</button>
     </template>
     <p class="muted">{{ t('maintenance.intro') }}</p>
-    <p v-if="windows.length === 0" class="muted">{{ t('maintenance.empty') }}</p>
+    <HintBox v-if="windows.length === 0 && store.silencesFailed" kind="error" />
+    <p v-else-if="windows.length === 0" class="muted">{{ t('maintenance.empty') }}</p>
     <div v-else class="p2-table-wrap">
       <table class="p2-table">
         <caption class="sr-only">{{ t('maintenance.title') }}</caption>
@@ -148,7 +151,7 @@ async function remove(s: Silence): Promise<void> {
             <td>{{ validText(s) }}</td>
             <td>{{ s.reason || DASH }}</td>
             <td>
-              <StatusPill :tone="silenceState(s, now) === 'active' ? 'warn' : 'muted'">{{ stateText(s) }}</StatusPill>
+              <StatusPill :tone="silenceStateTone(silenceState(s, now))">{{ stateText(s) }}</StatusPill>
             </td>
             <td v-if="canEdit">
               <button type="button" class="btn btn--sm btn--danger" data-action="delete" @click="remove(s)">{{ t('p2common.actions.delete') }}</button>
@@ -213,6 +216,7 @@ async function remove(s: Silence): Promise<void> {
           <datalist id="maintenance-zones">
             <option v-for="z in zones" :key="z" :value="z" />
           </datalist>
+          <small>{{ t('maintenance.tzHint') }}</small>
         </label>
         <label class="p2-field">
           <span>{{ t('maintenance.from') }}</span>

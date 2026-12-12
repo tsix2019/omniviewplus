@@ -1221,6 +1221,7 @@
     "start": "Starts at (local time of the zone below)",
     "duration": "Length (minutes)",
     "tz": "Time zone",
+    "tzHint": "On the day clocks change for daylight saving time, a window can be an hour shorter or longer.",
     "from": "Valid from (your time; empty = now)",
     "until": "Valid until (your time; empty = no end)",
     "reason": "Reason",
