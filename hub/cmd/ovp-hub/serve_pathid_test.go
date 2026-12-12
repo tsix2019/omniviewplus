@@ -59,6 +59,8 @@ func TestServeRefusesNonCanonicalPathIDs(t *testing.T) {
 	registered := <-routes
 	base = "http://" + s.addr
 
+	// Assumes every numeric path wildcard is named {id} and registered
+	// through api.Server (openapi.yaml's other wildcards are names or tokens).
 	var withID []string
 	for _, rt := range registered {
 		if strings.Contains(rt.Pattern, "{id}") {
@@ -71,6 +73,18 @@ func TestServeRefusesNonCanonicalPathIDs(t *testing.T) {
 	}
 
 	bad := []string{"+1", "01", "1%20", "%201", "0", "-1", "1.0", "0x1", "9223372036854775808"}
+	// canonical checks that the canonical id names an existing resource:
+	// whatever the answer, it is not the malformed-id 404, so those 404s
+	// come from the id rule.
+	canonical := func(method, path, refused string) {
+		t.Helper()
+		p := strings.Replace(path, "{id}", "1", 1)
+		if code, body := send(t, c, base, method, p, "{}"); code == http.StatusNotFound && body == refused {
+			t.Errorf("%s %s = %d %s; the seeded resource 1 should exist", method, p, code, body)
+		}
+	}
+	type pending struct{ path, refused string }
+	var deletes []pending // checked last: they remove the resource
 	for _, pattern := range withID {
 		if reason, ok := pathIDExempt[pattern]; ok {
 			t.Logf("skipped %s: %s", pattern, reason)
@@ -87,16 +101,20 @@ func TestServeRefusesNonCanonicalPathIDs(t *testing.T) {
 			}
 			refused = body
 		}
-		// The canonical id names an existing resource: whatever the answer
-		// (DELETE is left out, it would remove the resource), it is not the
-		// malformed-id 404, so the 404s above come from the id rule.
-		if method == http.MethodDelete || strings.HasSuffix(path, "/channels/{id}/test") {
-			continue
+		switch {
+		case method == http.MethodDelete:
+			deletes = append(deletes, pending{path, refused})
+		case strings.HasSuffix(path, "/channels/{id}/test"): // would send a notification
+		default:
+			canonical(method, path, refused)
 		}
-		p := strings.Replace(path, "{id}", "1", 1)
-		if code, body := send(t, c, base, method, p, "{}"); code == http.StatusNotFound && body == refused {
-			t.Errorf("%s %s = %d %s; the seeded resource 1 should exist", method, p, code, body)
-		}
+	}
+	// Deleting a device or a status page also removes what hangs below it
+	// (traffic plan, probes, incidents), so those two go last.
+	parent := func(p string) bool { return p == "/api/v1/devices/{id}" || p == "/api/v1/status-pages/{id}" }
+	sort.SliceStable(deletes, func(i, j int) bool { return !parent(deletes[i].path) && parent(deletes[j].path) })
+	for _, d := range deletes {
+		canonical(http.MethodDelete, d.path, d.refused)
 	}
 	if code := s.stop(t); code != 0 {
 		t.Fatalf("serve exited with code %d:\n%s", code, s.logs.String())
