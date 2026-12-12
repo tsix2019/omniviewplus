@@ -13,6 +13,11 @@
 #    hash of every dependency the SDK builds (p3-01 preflight C6).
 # 3. Builds the package in each SDK and runs rootfs_check.sh on it.
 #
+# With OVP_SDK_ARCH set to another OpenWrt package architecture, such as
+# mipsel_24kc, it builds the package for a real router of that architecture
+# instead and skips step 3's rootfs check, which needs an x86_64 image
+# (docs/verification/p3-openwrt-agent.md).
+#
 # Needs Go, Docker and network access to the OpenWrt feeds and download
 # servers (SDK feeds, ca-certificates source, opkg/apk package feeds) and to
 # the Go module proxy.
@@ -23,10 +28,19 @@
 #   OVP_TEST_VERSION   fake release version (default 0.5.0)
 #   OVP_OPENWRT_TAGS   OpenWrt releases to test (default "24.10.8 25.12.6");
 #                      images: see images.sh (pinned by tag and digest)
+#   OVP_SDK_ARCH       OpenWrt package architecture of the SDK image
+#                      (default x86_64; others are pinned by tag only)
 # shellcheck shell=dash source-path=SCRIPTDIR
 set -eu
 version=${OVP_TEST_VERSION:-0.5.0}
 tags=${OVP_OPENWRT_TAGS:-24.10.8 25.12.6}
+sdk_arch=${OVP_SDK_ARCH:-x86_64}
+case "$sdk_arch" in
+'' | *[!a-z0-9_-]*)
+	echo "OVP_SDK_ARCH must be an OpenWrt package architecture such as mipsel_24kc" >&2
+	exit 2
+	;;
+esac
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../../../.." && pwd)
 work=${1:-$(mktemp -d)}
@@ -73,7 +87,8 @@ done
 	printf '%s  %s\n' "$(sha256sum <"$f" | cut -d' ' -f1)" "${f#./}"
 done >SHA256SUMS)
 bin_sha=$(sha256sum "$work/stage/amd64/ovp-agent" | cut -d' ' -f1)
-cp "$work/rel/ovp-agent_${version}_linux_amd64.tar.gz" "$work/dl/"
+# The SDK takes the archive of its own architecture from dl/.
+cp "$work/rel/"*.tar.gz "$work/dl/"
 
 # ---- 2. package copy with this release's version and hashes ----
 cp -R "$repo/packaging/openwrt/omniviewplus-agent" "$work/pkg/"
@@ -85,19 +100,19 @@ chmod -R a+rwX "$work"
 
 fails=0
 for tag in $tags; do
-	out="$work/bin-$tag"
+	out="$work/bin-$sdk_arch-$tag"
 	rm -rf "$out"
 	mkdir -p "$out"
 	chmod a+rwx "$out"
 	# ---- 3a. SDK build ----
-	log "$(sdk_image "$tag"): building"
-	build="ovp-sdk-build-$tag"
+	log "$(sdk_image "$tag" "$sdk_arch"): building"
+	build="ovp-sdk-build-$sdk_arch-$tag"
 	containers="$containers $build"
 	if ! MSYS_NO_PATHCONV=1 docker run --rm --name "$build" \
 		-v "$(hostpath "$work/pkg/omniviewplus-agent"):/builder/package/omniviewplus-agent:ro" \
 		-v "$(hostpath "$work/dl"):/builder/dl" \
 		-v "$(hostpath "$out"):/builder/bin" \
-		"$(sdk_image "$tag")" \
+		"$(sdk_image "$tag" "$sdk_arch")" \
 		sh -c '[ -d ./scripts ] || ./setup.sh
 			set -e
 			./scripts/feeds update base
@@ -121,6 +136,10 @@ for tag in $tags; do
 		continue
 	fi
 	log "built ${pkgfile#"$work"/} ($(wc -c <"$pkgfile") bytes)"
+	if [ "$sdk_arch" != x86_64 ]; then
+		log "package for a $sdk_arch router: $pkgfile (no rootfs check for $sdk_arch)"
+		continue
+	fi
 
 	# ---- 3b. install and check under procd ----
 	name="ovp-rootfs-check-$tag"
@@ -139,7 +158,7 @@ for tag in $tags; do
 done
 
 if [ "$fails" -eq 0 ]; then
-	echo "PASS: sdk_test ($tags; work dir $work)"
+	echo "PASS: sdk_test ($sdk_arch: $tags; work dir $work)"
 else
 	echo "$fails failure(s); work dir $work"
 	exit 1
