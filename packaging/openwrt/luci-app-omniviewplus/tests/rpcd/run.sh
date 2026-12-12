@@ -1,0 +1,139 @@
+#!/bin/sh
+# Tests the rpcd ucode plugin luci.omniviewplus inside an OpenWrt rootfs
+# container (no init system needed), e.g. with the image pinned in
+# packaging/openwrt/omniviewplus-agent/test/images.sh:
+#
+#   docker run --rm -v "$PWD/packaging/openwrt/luci-app-omniviewplus:/app:ro" \
+#     openwrt/rootfs:x86_64-v24.10.8 sh /app/tests/rpcd/run.sh
+#
+# The container is thrown away afterwards, so the test writes to the real
+# status file path and installs a fake /usr/bin/ovp-agent.
+set -eu
+
+APP=/app
+PLUGIN=$APP/root/usr/share/rpcd/ucode/luci.omniviewplus.uc
+STATUS=/var/run/ovp-agent/status.json
+
+fail() {
+  printf 'rpcd-test: FAIL: %s\n' "$*" >&2
+  exit 1
+}
+
+# The official rootfs images ship ucode and its fs module; install them
+# only on an image without them.
+if ! command -v ucode >/dev/null 2>&1 || [ ! -e /usr/lib/ucode/fs.so ]; then
+  mkdir -p /var/lock
+  if command -v apk >/dev/null 2>&1; then
+    apk update >/dev/null && apk add ucode ucode-mod-fs >/dev/null
+  else
+    opkg update >/dev/null && opkg install ucode ucode-mod-fs >/dev/null
+  fi
+fi
+
+# call METHOD: prints the reply as JSON on one line.
+call() {
+  ucode "$APP/tests/rpcd/call.uc" "$PLUGIN" "$1" | tr -d '\n'
+}
+
+# squeeze METHOD: prints the reply with all whitespace removed, for replies
+# whose strings hold no blanks.
+squeeze() {
+  call "$1" | tr -d ' \t'
+}
+
+# field JSON PATH
+field() {
+  printf '%s' "$1" | jsonfilter -e "@.$2" 2>/dev/null || true
+}
+
+ucode -c -o /dev/null "$PLUGIN" || fail "ucode -c reports a syntax error"
+echo "ok   ucode -c"
+
+mkdir -p /var/run/ovp-agent /tmp/fake
+rm -f "$STATUS"
+got=$(squeeze status)
+[ "$got" = '{"running":false}' ] || fail "no status file: got $got"
+echo "ok   status without a status file"
+
+# A process whose /proc/<pid>/comm is "ovp-agent": a script of that name.
+printf '#!/bin/sh\nsleep 120\n' > /tmp/fake/ovp-agent
+chmod 755 /tmp/fake/ovp-agent
+/tmp/fake/ovp-agent &
+pid=$!
+sleep 1
+[ "$(cat "/proc/$pid/comm")" = ovp-agent ] || fail "the fake agent's comm is $(cat "/proc/$pid/comm")"
+
+cat > "$STATUS" <<EOF
+{"version": "0.5.0", "pid": $pid, "connected": true, "device_id": 12,
+ "hub": "https://mon.example.com", "last_error": "<b>dial-tcp:timeout</b>", "last_report_at": 1790000000,
+ "updated_at": 1790000005, "extra": "ignored"}
+EOF
+got=$(call status)
+[ "$(field "$got" running)" = true ] || fail "running agent: $got"
+[ "$(field "$got" connected)" = true ] || fail "connected: $got"
+[ "$(field "$got" device_id)" = 12 ] || fail "device_id: $got"
+[ "$(field "$got" version)" = 0.5.0 ] || fail "version: $got"
+[ "$(field "$got" hub)" = https://mon.example.com ] || fail "hub: $got"
+[ "$(field "$got" pid)" = "$pid" ] || fail "pid: $got"
+[ "$(field "$got" last_error)" = '<b>dial-tcp:timeout</b>' ] || fail "last_error: $got"
+[ "$(field "$got" last_report_at)" = 1790000000 ] || fail "last_report_at: $got"
+[ "$(field "$got" updated_at)" = 1790000005 ] || fail "updated_at: $got"
+[ -z "$(field "$got" extra)" ] || fail "unknown keys are passed on: $got"
+echo "ok   status of a running agent"
+
+# A pid that now belongs to another program (pid reuse) is not the agent.
+cat > "$STATUS" <<EOF
+{"version": "0.5.0", "pid": $$, "connected": true, "device_id": 12}
+EOF
+got=$(call status)
+[ "$(field "$got" running)" = false ] || fail "another process reported as the agent: $got"
+[ "$(field "$got" connected)" = false ] || fail "another process reported as connected: $got"
+echo "ok   status when the pid belongs to another program"
+
+# Wrong types become 0 / "" / false.
+cat > "$STATUS" <<EOF
+{"version": 5, "pid": "$pid", "connected": "yes", "device_id": "12", "hub": [], "last_error": {}}
+EOF
+got=$(squeeze status)
+[ "$got" = '{"running":false,"connected":false,"pid":0,"device_id":0,"version":"","hub":"","last_error":"","last_report_at":0,"updated_at":0}' ] ||
+  fail "wrong types: $got"
+echo "ok   status with wrong types"
+
+kill "$pid"
+wait "$pid" 2>/dev/null || true
+cat > "$STATUS" <<EOF
+{"version": "0.5.0", "pid": $pid, "connected": true, "device_id": 12}
+EOF
+got=$(call status)
+[ "$(field "$got" running)" = false ] || fail "stopped agent reported as running: $got"
+[ "$(field "$got" connected)" = false ] || fail "stopped agent reported as connected: $got"
+echo "ok   status of a stopped agent with a stale file"
+
+printf 'not json' > "$STATUS"
+got=$(call status)
+[ "$(field "$got" running)" = false ] || fail "invalid file: $got"
+[ "$(field "$got" last_error)" = 'unreadable status file' ] || fail "invalid file: $got"
+printf '[1,2]' > "$STATUS"
+got=$(call status)
+[ "$(field "$got" last_error)" = 'unreadable status file' ] || fail "JSON array: $got"
+echo "ok   status with an unreadable file"
+
+rm -f /usr/bin/ovp-agent
+got=$(squeeze version)
+[ "$got" = '{"version":""}' ] || fail "no agent binary: $got"
+printf '#!/bin/sh\necho "ovp-agent 0.5.0 (commit abc1234, built 2027-01-15)"\necho "OmniViewPlus"\necho "Contact: tsix2019@gmail.com"\n' > /usr/bin/ovp-agent
+chmod 755 /usr/bin/ovp-agent
+got=$(squeeze version)
+[ "$got" = '{"version":"0.5.0"}' ] || fail "version: $got"
+# The version method passes no arguments and takes nothing from the request.
+# shellcheck disable=SC2016 # $# and $1 belong to the fake agent
+printf '#!/bin/sh\n[ "$#" = 1 ] && [ "$1" = version ] || exit 3\necho "ovp-agent 0.5.0-rc.1 (commit abc1234, built 2027-01-15)"\n' > /usr/bin/ovp-agent
+got=$(squeeze version)
+[ "$got" = '{"version":"0.5.0-rc.1"}' ] || fail "arguments of ovp-agent: $got"
+# Output that is not a version line gives "".
+printf '#!/bin/sh\necho "<script>alert(1)</script>"\n' > /usr/bin/ovp-agent
+got=$(squeeze version)
+[ "$got" = '{"version":""}' ] || fail "unexpected output: $got"
+echo "ok   version"
+
+echo "rpcd-test: PASS"
