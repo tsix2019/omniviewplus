@@ -168,14 +168,14 @@ func TestHubProbeAndTrafficAlertsCarryFacts(t *testing.T) {
 	if !ok || hub.DeviceID != 0 {
 		t.Fatalf("hub probe alert: %+v", byKey)
 	}
-	if want := `{"probe_kind":"tls","probe_target":"example.com:443","failures":2}`; hub.Facts != want {
+	if want := `{"probe_kind":"tls","probe_target":"example.com:443","failures":2}`; !sameFacts(t, json.RawMessage(hub.Facts), want) {
 		t.Errorf("hub probe facts: got %s, want %s", hub.Facts, want)
 	}
 	tr, ok := byKey["rule:1:dev:1:"]
 	if !ok {
 		t.Fatalf("no traffic alert: %+v", byKey)
 	}
-	if want := `{"metric":"traffic.quota_pct","op":">","threshold":90}`; tr.Facts != want {
+	if want := `{"metric":"traffic.quota_pct","op":">","threshold":90}`; !sameFacts(t, json.RawMessage(tr.Facts), want) {
 		t.Errorf("traffic facts: got %s, want %s", tr.Facts, want)
 	}
 	if tr.Value == nil || *tr.Value != 97.5 {
