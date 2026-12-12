@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -272,10 +274,90 @@ type smartCollector struct {
 
 	detect  sync.Once
 	present bool
+
+	// devGlob lists device nodes (filepath.Glob); tests replace it.
+	devGlob func(pattern string) ([]string, error)
 }
 
 func newSmart() *smartCollector {
-	return &smartCollector{ref: refresher{interval: smartInterval}}
+	return &smartCollector{ref: refresher{interval: smartInterval}, devGlob: filepath.Glob}
+}
+
+var (
+	nvmeControllerRE = regexp.MustCompile(`^/dev/nvme([0-9]+)$`)
+	nvmeNamespaceRE  = regexp.MustCompile(`^/dev/nvme[0-9]+n([0-9]+)$`)
+)
+
+// smartQueryName returns the device to pass to smartctl for a name from
+// smartctl --scan. The scan names an NVMe drive by its controller, /dev/nvmeN,
+// a character device the kernel creates root:root 0600; --enable-smart grants
+// the disk group and CAP_SYS_ADMIN but not CAP_DAC_OVERRIDE, so that open
+// fails. The namespace block device /dev/nvmeNnM is root:disk 0660, and
+// smartctl reads the drive's SMART log (which covers the whole controller)
+// through it. The lowest namespace is used; without one, or for any other
+// name, the scanned name is returned unchanged. glob is filepath.Glob.
+func smartQueryName(name string, glob func(string) ([]string, error)) string {
+	m := nvmeControllerRE.FindStringSubmatch(name)
+	if m == nil {
+		return name
+	}
+	matches, err := glob(name + "n*")
+	if err != nil {
+		return name
+	}
+	best, bestNS := name, -1
+	for _, cand := range matches {
+		ns := nvmeNamespaceRE.FindStringSubmatch(cand)
+		if ns == nil || !strings.HasPrefix(cand, name+"n") { // partitions (nvme0n1p1) do not match
+			continue
+		}
+		n, err := strconv.Atoi(ns[1])
+		if err != nil {
+			continue
+		}
+		if bestNS < 0 || n < bestNS {
+			best, bestNS = cand, n
+		}
+	}
+	return best
+}
+
+// queryNames maps the scanned device names to the names smartctl is run on
+// (smartQueryName). It skips names that could pass for an option and
+// duplicates, and keeps the scan order.
+func (c *smartCollector) queryNames(scanned []string) []string {
+	seen := map[string]bool{}
+	out := make([]string, 0, len(scanned))
+	for _, n := range scanned {
+		// The name goes back to smartctl as an argument: never let it look like an option.
+		if n == "" || strings.HasPrefix(n, "-") {
+			continue
+		}
+		q := smartQueryName(n, c.devGlob)
+		if seen[q] {
+			continue
+		}
+		seen[q] = true
+		out = append(out, q)
+	}
+	return out
+}
+
+// scanNames parses the output of smartctl --scan --json.
+func scanNames(stdout []byte) ([]string, bool) {
+	var scan struct {
+		Devices []struct {
+			Name string `json:"name"`
+		} `json:"devices"`
+	}
+	if json.Unmarshal(stdout, &scan) != nil {
+		return nil, false
+	}
+	names := make([]string, 0, len(scan.Devices))
+	for _, d := range scan.Devices {
+		names = append(names, d.Name)
+	}
+	return names, true
 }
 
 func (c *smartCollector) Name() string { return "smart" }
@@ -305,26 +387,19 @@ func (c *smartCollector) probeDenied(o DeepOptions) bool {
 	if err != nil {
 		return false
 	}
-	var scan struct {
-		Devices []struct {
-			Name string `json:"name"`
-		} `json:"devices"`
-	}
-	if json.Unmarshal(res.Stdout, &scan) != nil {
+	scanned, ok := scanNames(res.Stdout)
+	if !ok {
 		return false
 	}
 	// One odd device (USB bridge, NVMe under a partial grant) must not
 	// disable SMART for every disk: only "every probed device denied" counts.
 	probed := 0
-	for _, dev := range scan.Devices {
+	for _, name := range c.queryNames(scanned) {
 		if probed == smartProbeDevices {
 			break
 		}
-		if dev.Name == "" || strings.HasPrefix(dev.Name, "-") {
-			continue
-		}
 		probed++
-		r, err := o.Runner.Run(ctx, o.Smartctl, "-i", "--json", dev.Name)
+		r, err := o.Runner.Run(ctx, o.Smartctl, "-i", "--json", name)
 		if errors.Is(err, execx.ErrNotFound) {
 			return true
 		}
@@ -365,26 +440,18 @@ func (c *smartCollector) refresh(ctx context.Context) {
 	if err != nil {
 		return // keep the previous data; try again next interval
 	}
-	var scan struct {
-		Devices []struct {
-			Name string `json:"name"`
-		} `json:"devices"`
-	}
-	if json.Unmarshal(res.Stdout, &scan) != nil {
+	scanned, ok := scanNames(res.Stdout)
+	if !ok {
 		return
+	}
+	if len(scanned) > smartMaxDisks {
+		scanned = scanned[:smartMaxDisks]
 	}
 	disks := []smartDisk{}
 	var samples []Sample
 	tried, denied := 0, 0
-	for i, dev := range scan.Devices {
-		if i == smartMaxDisks {
-			break
-		}
-		// The name goes back to smartctl as an argument: never let it look like an option.
-		if dev.Name == "" || strings.HasPrefix(dev.Name, "-") {
-			continue
-		}
-		r, err := o.Runner.Run(ctx, o.Smartctl, "-a", "--json", dev.Name)
+	for _, name := range c.queryNames(scanned) {
+		r, err := o.Runner.Run(ctx, o.Smartctl, "-a", "--json", name)
 		if errors.Is(err, execx.ErrNotFound) {
 			c.cache.kill()
 			return
@@ -396,7 +463,7 @@ func (c *smartCollector) refresh(ctx context.Context) {
 		if smartDenied(r.Stdout) {
 			denied++
 		}
-		disk, ss, err := parseSmart(dev.Name, r.Stdout)
+		disk, ss, err := parseSmart(name, r.Stdout)
 		if err != nil {
 			continue
 		}

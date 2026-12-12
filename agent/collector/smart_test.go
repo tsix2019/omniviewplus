@@ -3,6 +3,7 @@ package collector
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -112,7 +113,114 @@ func TestAtaWear(t *testing.T) {
 func newTestSmart(r *execxtest.Fake, clk clock.Clock) *smartCollector {
 	c := newSmart()
 	c.preset = &DeepOptions{Runner: r, Clock: clk, Inline: true}
+	c.devGlob = fakeDevGlob() // no namespace devices: the test host's /dev must not matter
 	return c
+}
+
+// fakeDevGlob answers filepath.Glob from a fixed list of device paths.
+func fakeDevGlob(devs ...string) func(string) ([]string, error) {
+	return func(pattern string) ([]string, error) {
+		var out []string
+		for _, d := range devs {
+			if ok, err := filepath.Match(pattern, d); err != nil {
+				return nil, err
+			} else if ok {
+				out = append(out, d)
+			}
+		}
+		return out, nil
+	}
+}
+
+// smartctl --scan names an NVMe drive by its controller, /dev/nvmeN, a
+// root-only character device. The collector queries the drive's first
+// namespace block device instead (group disk, which --enable-smart grants).
+func TestSmartQueryNameMapsNVMeControllerToNamespace(t *testing.T) {
+	glob := fakeDevGlob(
+		"/dev/nvme0", "/dev/nvme0n1", "/dev/nvme0n1p1", "/dev/nvme0n1p2", "/dev/nvme0n2",
+		"/dev/nvme1", "/dev/nvme1n3", "/dev/nvme1n10",
+		"/dev/nvme2", // a controller without a namespace device
+		"/dev/nvme12", "/dev/nvme12n1",
+		"/dev/sda", "/dev/sda1",
+	)
+	for _, tc := range []struct{ in, want string }{
+		{"/dev/nvme0", "/dev/nvme0n1"},
+		{"/dev/nvme1", "/dev/nvme1n3"}, // the lowest namespace, compared as a number
+		{"/dev/nvme2", "/dev/nvme2"},   // nothing to map to: keep the scanned name
+		{"/dev/nvme12", "/dev/nvme12n1"},
+		{"/dev/nvme0n1", "/dev/nvme0n1"}, // already a namespace
+		{"/dev/sda", "/dev/sda"},         // SATA and SCSI are unchanged
+		{"/dev/sdc", "/dev/sdc"},
+		{"/dev/bus/0", "/dev/bus/0"},
+		{"/dev/nvme", "/dev/nvme"},
+		{"/dev/nvme0x", "/dev/nvme0x"},
+		{"nvme0", "nvme0"},
+	} {
+		if got := smartQueryName(tc.in, glob); got != tc.want {
+			t.Errorf("smartQueryName(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+	failing := func(string) ([]string, error) { return nil, filepath.ErrBadPattern }
+	if got := smartQueryName("/dev/nvme0", failing); got != "/dev/nvme0" {
+		t.Errorf("with a failing glob: %q, want the scanned name", got)
+	}
+}
+
+func TestSmartCollectorQueriesNVMeNamespace(t *testing.T) {
+	r, clk := execxtest.New(), testClock()
+	r.Set("smartctl --scan --json", fixture(t, "smart-scan.json"), 0)
+	r.Set("smartctl -a --json /dev/sda", fixture(t, "smart-sata.json"), 0)
+	r.Set("smartctl -a --json /dev/sdc", fixture(t, "smart-unsupported.json"), 1)
+	// The controller would be denied under --enable-smart; the namespace is readable.
+	r.Set("smartctl -a --json /dev/nvme0", fixture(t, "smart-denied.json"), 2)
+	r.Set("smartctl -i --json /dev/nvme0", fixture(t, "smart-denied-i.json"), 2)
+	r.Set("smartctl -a --json /dev/nvme0n1", fixture(t, "smart-nvme.json"), 4)
+	c := newTestSmart(r, clk)
+	c.devGlob = fakeDevGlob("/dev/nvme0", "/dev/nvme0n1", "/dev/nvme0n1p1")
+	if u := c.Unsupported(); len(u) != 0 {
+		t.Fatalf("Unsupported = %v", u)
+	}
+	out, err := c.Collect(context.Background(), 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out) != 10 {
+		t.Fatalf("samples = %d, want 10 (5 SATA + 5 NVMe): %v", len(out), out)
+	}
+	if n := r.Count("smartctl -a --json /dev/nvme0n1"); n != 1 {
+		t.Fatalf("namespace queried %d times, want 1", n)
+	}
+	if n := r.Count("smartctl -a --json /dev/nvme0") - r.Count("smartctl -a --json /dev/nvme0n1"); n != 0 {
+		t.Fatalf("the controller device was queried %d times", n)
+	}
+	var v smartSnapshot
+	if err := json.Unmarshal(c.Snapshot(), &v); err != nil {
+		t.Fatal(err)
+	}
+	names := []string{}
+	for _, d := range v.Disks {
+		names = append(names, d.Name)
+	}
+	if !reflect.DeepEqual(names, []string{"nvme0n1", "sda", "sdc"}) {
+		t.Fatalf("disks = %v", names)
+	}
+}
+
+// The probe before the Hello opens the namespace too, so an NVMe-only host
+// whose controller node is root-only still reports SMART as supported.
+func TestSmartProbeUsesNVMeNamespace(t *testing.T) {
+	r := execxtest.New()
+	r.Set("smartctl --scan --json", `{"devices":[{"name":"/dev/nvme0","type":"nvme"}]}`, 0)
+	r.Set("smartctl -i --json /dev/nvme0", fixture(t, "smart-denied-i.json"), 2)
+	r.Set("smartctl -i --json /dev/nvme0n1", fixture(t, "smart-nvme.json"), 0)
+	c := newTestSmart(r, testClock())
+	c.devGlob = fakeDevGlob("/dev/nvme0", "/dev/nvme0n1")
+	if u := c.Unsupported(); len(u) != 0 {
+		t.Fatalf("Unsupported = %v, want none: the namespace device is readable", u)
+	}
+	if n := r.Count("smartctl -i --json /dev/nvme0n1"); n != 1 {
+		t.Fatalf("probe opened the namespace %d times, want 1", n)
+	}
 }
 
 func smartFake(t *testing.T) *execxtest.Fake {

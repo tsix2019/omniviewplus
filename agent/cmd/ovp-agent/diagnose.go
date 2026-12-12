@@ -170,7 +170,7 @@ func grantHint(name string, cfg *config.Config) string {
 	switch name {
 	case "smart":
 		if cfg.EnableSmart {
-			return "the service has --enable-smart already; NVMe controller nodes (/dev/nvme*) may still need root or a udev rule"
+			return "the service has --enable-smart already; check that the disk devices (for NVMe the namespace devices, /dev/nvme*n*) belong to the disk group"
 		}
 		return "for the service, re-run the install script with --enable-smart (makes the agent root-equivalent)"
 	case "containers":
