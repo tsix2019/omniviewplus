@@ -38,17 +38,22 @@ func RegisterRoutes(srv *api.Server, cfg Config, st SettingsReader) {
 			return err
 		}
 		at, _ := strconv.ParseInt(kv[KeyLastUploadAt], 10, 64)
-		api.WriteJSON(w, http.StatusOK, statusView{
-			Configured:   cfg.Enabled(),
-			Endpoint:     config.RedactEndpoint(cfg.Endpoint),
-			Region:       cfg.Region,
-			Bucket:       cfg.Bucket,
-			Prefix:       normalizePrefix(cfg.Prefix),
+		view := statusView{
 			Keep:         cfg.Keep,
 			LastUploadAt: at,
 			LastObject:   kv[KeyLastObject],
 			LastError:    kv[KeyLastError],
-		})
+		}
+		// Without endpoint and bucket S3 is off: settings that are set
+		// anyway (region, prefix) are not shown.
+		if cfg.Enabled() {
+			view.Configured = true
+			view.Endpoint = config.RedactEndpoint(cfg.Endpoint)
+			view.Region = cfg.Region
+			view.Bucket = cfg.Bucket
+			view.Prefix = normalizePrefix(cfg.Prefix)
+		}
+		api.WriteJSON(w, http.StatusOK, view)
 		return nil
 	})
 }

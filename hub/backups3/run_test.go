@@ -345,11 +345,13 @@ func TestStatusRoute(t *testing.T) {
 
 func TestStatusRoute_NotConfigured(t *testing.T) {
 	e := hubtest.New(t)
-	RegisterRoutes(e.Server, Config{Keep: 30}, e.Store)
+	// Region and prefix alone do not turn S3 on, and are not shown.
+	RegisterRoutes(e.Server, Config{Region: "eu-central-1", Prefix: "hub", Keep: 30}, e.Store)
 	resp := e.Do(hubtest.ReadOnly, http.MethodGet, "/api/v1/system/s3", nil)
 	var body s3StatusBody
 	resp.JSON(&body)
-	if resp.Status != http.StatusOK || body.Configured || body.Endpoint != "" || body.Keep != 30 {
+	if resp.Status != http.StatusOK || body.Configured || body.Endpoint != "" || body.Bucket != "" ||
+		body.Region != "" || body.Prefix != "" || body.Keep != 30 {
 		t.Fatalf("unconfigured status = %d %+v", resp.Status, body)
 	}
 }

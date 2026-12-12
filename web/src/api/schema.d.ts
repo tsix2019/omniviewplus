@@ -2992,7 +2992,7 @@ export interface components {
             redirect_url: string;
         };
         S3BackupStatus: {
-            /** @description False when neither endpoint nor bucket is set; endpoint, region, bucket and prefix are then empty. */
+            /** @description False when neither endpoint nor bucket is set; endpoint, region, bucket and prefix are then empty. last_upload_at, last_object and last_error may still show the result of an earlier run made while S3 was configured. */
             configured: boolean;
             /** @description Scheme and host of the endpoint. */
             endpoint: string;
