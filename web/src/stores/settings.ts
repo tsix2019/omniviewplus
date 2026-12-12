@@ -23,6 +23,8 @@ export const useSettingsStore = defineStore('settings', () => {
   const silences = ref<Silence[]>([])
   const silencesLoading = ref(false)
   const silencesFailed = ref(false)
+  // silencesLoadedAt is when the list last arrived (0: never), for the stale notice.
+  const silencesLoadedAt = ref(0)
   const users = ref<User[]>([])
   const audit = ref<AuditEntry[]>([])
   const auditCursor = ref('')
@@ -94,6 +96,7 @@ export const useSettingsStore = defineStore('settings', () => {
       const items = (await apiFetch<Page<Silence>>('GET', '/api/v1/silences')).items
       if (mine !== silencesSeq) return
       silences.value = items
+      silencesLoadedAt.value = Date.now()
       silencesFailed.value = false
     } catch (err) {
       // A stale load's failure is nobody's business: a newer load or change
@@ -156,7 +159,7 @@ export const useSettingsStore = defineStore('settings', () => {
   }
 
   return {
-    enrollTokens, rules, channels, silences, silencesLoading, silencesFailed, users, audit, auditCursor, backups,
+    enrollTokens, rules, channels, silences, silencesLoading, silencesFailed, silencesLoadedAt, users, audit, auditCursor, backups,
     createDevice, patchDevice, deleteDevice, rotateDeviceToken,
     loadEnrollTokens, createEnrollToken, deleteEnrollToken,
     loadRules, saveRule, deleteRule,

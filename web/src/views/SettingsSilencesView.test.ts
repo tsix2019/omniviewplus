@@ -111,4 +111,28 @@ describe('SettingsSilencesView', () => {
     await flushPromises()
     expect(silenceGets()).toBe(2)
   })
+
+  it('keeps the rows and says they are stale when a reload fails, until one succeeds', async () => {
+    const w = await mountView()
+    expect(w.find('[data-notice="stale"]').exists()).toBe(false)
+    let fail = true
+    vi.mocked(apiFetch).mockImplementation(async (_method, path) => {
+      if (path === '/api/v1/overview') return { summary: {}, groups: [], devices: [] }
+      if (path.startsWith('/api/v1/probes')) return { items: [] }
+      if (fail) throw new Error('down')
+      return { items: [probeOneShot], next_cursor: null }
+    })
+    vi.advanceTimersByTime(60_000)
+    await flushPromises()
+    const notice = w.find('[data-notice="stale"]')
+    expect(notice.attributes('role')).toBe('status')
+    expect(notice.text()).toContain('Could not refresh; showing the last loaded list.')
+    expect(notice.text()).toContain('Last updated')
+    expect(oneShotRows(w)).toHaveLength(2)
+    fail = false
+    vi.advanceTimersByTime(60_000)
+    await flushPromises()
+    expect(w.find('[data-notice="stale"]').exists()).toBe(false)
+    expect(oneShotRows(w)).toHaveLength(1)
+  })
 })

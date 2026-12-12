@@ -574,6 +574,8 @@
   "silences": {
     "title": "Silences",
     "explain": "Alerts that fire during a silence are recorded but not notified.",
+    "stale": "Could not refresh; showing the last loaded list.",
+    "lastUpdated": "Last updated {time}.",
     "add": "New silence",
     "create": "Create",
     "empty": "No active or scheduled silences.",

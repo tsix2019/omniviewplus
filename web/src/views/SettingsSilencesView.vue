@@ -79,6 +79,7 @@ async function end(s: Silence): Promise<void> {
         <button type="button" class="btn btn--primary btn--sm" @click="open = true">{{ t('silences.add') }}</button>
       </template>
       <p class="muted">{{ t('silences.explain') }}</p>
+      <p v-if="store.silencesFailed && store.silencesLoadedAt > 0" class="notice notice--warn" role="status" data-notice="stale">{{ t('silences.stale') }} {{ t('silences.lastUpdated', { time: formatDateTime(store.silencesLoadedAt, locale) }) }}</p>
       <DataTable :columns="columns" :rows="oneShot" :row-key="(s: Silence) => s.id" :caption="t('silences.title')" :empty-text="t('silences.empty')">
         <template #cell-state="{ row }">
           <StatusPill :tone="silenceStateTone(silenceState(row, now))">{{ t(`silences.state.${silenceState(row, now)}`) }}</StatusPill>
