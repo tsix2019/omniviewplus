@@ -47,10 +47,26 @@ func ensurePrivateDir(dir string) error {
 	return fsperm.RestrictDir(dir, fsperm.PrivateDirSDDL)
 }
 
-// Backup writes a consistent snapshot to dir/ovp-YYYYMMDD-HHMMSS.db (UTC)
+// Backup writes a consistent snapshot into dir, keeps the newest keep files and,
+// when an offsite hook is registered (SetOffsite), hands the new file to it.
+// The hook runs in the background and cannot fail the local backup. It also
+// runs when the snapshot was written but pruning older local files failed;
+// that error is still returned.
+func Backup(ctx context.Context, st *store.Store, dir string, keep int, clk clock.Clock) (BackupInfo, error) {
+	info, err := backupLocalFn(ctx, st, dir, keep, clk)
+	if info.Name != "" {
+		runOffsite(ctx, info, dir)
+	}
+	return info, err
+}
+
+// backupLocalFn is a seam for tests.
+var backupLocalFn = backupLocal
+
+// backupLocal writes a consistent snapshot to dir/ovp-YYYYMMDD-HHMMSS.db (UTC)
 // and then prunes all but the newest keep snapshots. Pruning only removes
 // regular files whose names match the backup pattern exactly.
-func Backup(ctx context.Context, st *store.Store, dir string, keep int, clk clock.Clock) (BackupInfo, error) {
+func backupLocal(ctx context.Context, st *store.Store, dir string, keep int, clk clock.Clock) (BackupInfo, error) {
 	backupMu.Lock()
 	defer backupMu.Unlock()
 	if err := ensurePrivateDir(dir); err != nil {
