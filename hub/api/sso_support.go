@@ -46,13 +46,24 @@ func RequireSession(r *http.Request) error { return requireSession(r) }
 // code is audited as failAction with the reason; the detail never holds
 // the password or the code.
 //
-// It returns nil when both are right, otherwise an error Handle renders:
+// Only a cookie session can re-authenticate: for an API token it returns
+// RequireSession's 403 session_required before anything is checked or
+// counted. Without a signed-in caller (a route registered with
+// HandlePublic) it returns 401 unauthorized and checks nothing.
+//
+// Otherwise it returns nil when both are right, or an error Handle renders:
 // 400 invalid_password, 400 invalid_totp (a missing, wrong or reused code)
-// or 429 locked with Retry-After. A 401 is never used: the caller is signed
-// in, and the panel treats 401 as the end of the session.
+// or 429 locked with Retry-After. For a signed-in caller a 401 is never
+// used: the panel treats 401 as the end of the session.
 func (s *Server) Reauthenticate(r *http.Request, password, totp, failAction string) error {
 	ctx := r.Context()
-	p := principal(r)
+	p, ok := auth.FromContext(ctx)
+	if !ok {
+		return Error(http.StatusUnauthorized, "unauthorized", "sign in or send a valid API token")
+	}
+	if err := requireSession(r); err != nil {
+		return err
+	}
 	u, err := s.d.Store.UserByID(ctx, p.UserID)
 	if err != nil {
 		return err
