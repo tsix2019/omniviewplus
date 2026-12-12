@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -364,5 +365,32 @@ func TestSettingsBulkAndPasswordPolicy(t *testing.T) {
 		if err != nil || got != c.want {
 			t.Fatalf("enabled=%s disable=%s: got %v, %v; want %v", c.enabled, c.disable, got, err, c.want)
 		}
+	}
+}
+
+// Only the three user roles may be stored; anything else ("none", the D23
+// default_role that refuses sign-in, included) is a clear error rather than
+// a raw CHECK constraint failure, and nothing is written.
+func TestOIDCRoleIsValidated(t *testing.T) {
+	ctx := context.Background()
+	st := openOIDCTestStore(t)
+	now := oidcTestStart.UnixMilli()
+	id := insertLocalUser(t, st, "v", "viewer")
+	for _, role := range []string{"none", "root", "", "Admin"} {
+		if _, err := st.CreateOIDCUser(ctx, "x", role, "sub-"+role, now); err == nil ||
+			!strings.Contains(err.Error(), "invalid role") {
+			t.Fatalf("CreateOIDCUser role %q: err = %v, want invalid role", role, err)
+		}
+		if changed, err := st.SyncOIDCRole(ctx, id, role); changed || err == nil ||
+			!strings.Contains(err.Error(), "invalid role") {
+			t.Fatalf("SyncOIDCRole role %q: changed=%v err=%v, want invalid role", role, changed, err)
+		}
+	}
+	var n int
+	if err := st.Reader().QueryRow(`SELECT COUNT(*) FROM users`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("users = %d, %v; want 1", n, err)
+	}
+	if u, err := st.OIDCUserByID(ctx, id); err != nil || u.Role != "viewer" {
+		t.Fatalf("user after refused syncs = %+v, %v", u, err)
 	}
 }

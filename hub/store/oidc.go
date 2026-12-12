@@ -23,6 +23,16 @@ var ErrSubjectInUse = errors.New("store: oidc subject already linked")
 // errEmptySubject refuses to store "", which means "not linked".
 var errEmptySubject = errors.New("store: empty oidc subject")
 
+// checkUserRole refuses anything but the three user roles before the
+// users.role CHECK constraint would, with an error that names the value.
+func checkUserRole(role string) error {
+	switch role {
+	case "admin", "operator", "viewer":
+		return nil
+	}
+	return fmt.Errorf("store: invalid role %q (want admin, operator or viewer)", role)
+}
+
 // The subject is an opaque key to the store. The sso package composes it as
 // "<issuer> <sub>" (decision D21), because a sub is unique only per issuer.
 const oidcUserCols = `id, username, role, disabled, oidc_subject, password_hash <> '!'`
@@ -68,6 +78,9 @@ func (s *Store) OIDCUserByID(ctx context.Context, id int64) (*OIDCUser, error) {
 func (s *Store) CreateOIDCUser(ctx context.Context, username, role, subject string, nowMS int64) (*OIDCUser, error) {
 	if subject == "" {
 		return nil, errEmptySubject
+	}
+	if err := checkUserRole(role); err != nil {
+		return nil, err
 	}
 	u := &OIDCUser{Role: role, Subject: subject}
 	err := s.Write(ctx, func(tx *sql.Tx) error {
@@ -145,6 +158,9 @@ func (s *Store) UnlinkOIDCSubject(ctx context.Context, userID int64) error {
 // (changed=false, err=nil), so a wrong role mapping at the identity provider
 // cannot lock everyone out. An unknown user returns ErrNotFound.
 func (s *Store) SyncOIDCRole(ctx context.Context, userID int64, role string) (changed bool, err error) {
+	if err := checkUserRole(role); err != nil {
+		return false, err
+	}
 	err = s.Write(ctx, func(tx *sql.Tx) error {
 		var curRole string
 		var curDisabled bool
