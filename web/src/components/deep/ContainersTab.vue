@@ -4,10 +4,10 @@ import { useI18n } from 'vue-i18n'
 import HintBox from '@/components/p2/HintBox.vue'
 import StatusPill from '@/components/StatusPill.vue'
 import type { Device, LatestValue } from '@/models/capabilities'
+import { healthTone, portText, stateTone } from '@/models/containers'
 import { valueOf } from '@/models/metricHistory'
 import { formatBytes, formatPercent, formatRate } from '@/utils/format'
 import GlassCard from '@/components/GlassCard.vue'
-import type { Schemas } from '@/api/types'
 import { useSnapshotStore } from '@/stores/snapshots'
 
 const props = defineProps<{ device: Device; latest: LatestValue[] }>()
@@ -17,22 +17,6 @@ const store = useSnapshotStore()
 const entry = computed(() => store.get(props.device.id, 'containers'))
 watch(() => props.device.id, (id) => void store.load(id, 'containers'), { immediate: true })
 
-type Tone = 'ok' | 'warn' | 'crit' | 'muted'
-
-function stateTone(state: string): Tone {
-  if (state === 'running') return 'ok'
-  if (state === 'restarting' || state === 'paused') return 'warn'
-  if (state === 'dead') return 'crit'
-  return 'muted'
-}
-function healthTone(health: string): Tone {
-  if (health === 'healthy') return 'ok'
-  if (health === 'unhealthy') return 'crit'
-  return 'warn'
-}
-function portText(p: Schemas['ContainerPort']): string {
-  return p.public > 0 ? `${p.ip}:${p.public}→${p.private}/${p.proto}` : `${p.private}/${p.proto}`
-}
 function m(metric: string, name: string): number | undefined {
   return valueOf(props.latest, metric, name)
 }

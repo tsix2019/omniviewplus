@@ -7,9 +7,9 @@ import MetricPanel from '@/components/deep/MetricPanel.vue'
 import HintBox from '@/components/p2/HintBox.vue'
 import RangeSelect from '@/components/RangeSelect.vue'
 import StatusPill from '@/components/StatusPill.vue'
-import type { Tone } from '@/components/tone'
 import { CAP, hasCap, type LatestValue } from '@/models/capabilities'
 import { isContainerName } from '@/models/logStream'
+import { healthTone, portText, stateTone } from '@/models/containers'
 import { valueOf } from '@/models/metricHistory'
 import type { RangeKey } from '@/models/metrics'
 import { apiFetch } from '@/api/client'
@@ -110,20 +110,6 @@ const hasLogs = computed(() => detail.value !== null && hasCap(detail.value.devi
 
 function m(metric: string): number | undefined {
   return valueOf(live.value, metric, name.value)
-}
-function stateTone(state: string): Tone {
-  if (state === 'running') return 'ok'
-  if (state === 'restarting' || state === 'paused') return 'warn'
-  if (state === 'dead') return 'crit'
-  return 'muted'
-}
-function healthTone(health: string): Tone {
-  if (health === 'healthy') return 'ok'
-  if (health === 'unhealthy') return 'crit'
-  return 'warn'
-}
-function portText(p: Schemas['ContainerPort']): string {
-  return p.public > 0 ? `${p.ip}:${p.public}→${p.private}/${p.proto}` : `${p.private}/${p.proto}`
 }
 </script>
 
