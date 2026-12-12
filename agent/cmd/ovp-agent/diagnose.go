@@ -63,6 +63,11 @@ func diagnose(ctx context.Context, w io.Writer, cfg *config.Config, clk clock.Cl
 	fmt.Fprintf(w, "ovp-agent %s (%s/%s)\n", meta.Version, runtime.GOOS, runtime.GOARCH)
 	platform, kernel := inventory.Platform(ctx)
 	fmt.Fprintf(w, "platform:   %s, kernel %s\n", platform, kernel)
+	build := "full"
+	if collector.Lite() {
+		build = "lite"
+	}
+	fmt.Fprintf(w, "build:      %s\n", build)
 
 	// Before any collector runs: the slow v0.2 collectors refresh inline here,
 	// so that one run prints their data.

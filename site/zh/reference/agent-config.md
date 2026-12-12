@@ -113,7 +113,7 @@ log_level: info
 
 平台无法提供的指标会以「不支持」上报，并在面板中如实显示：Windows 上的负载均值，Windows 和 macOS 上的磁盘繁忙度。超过 64 核的机器不上报每核 CPU 使用率。采集器所需的工具、sysfs 目录或套接字不存在或无权使用时，它的指标同样报告为「不支持」，不会用 0 代替。`ovp-agent diagnose` 会给出每一项的原因。
 
-低资源构建（构建标签 `ovp_lite`）不包含 `gpu`、`smart`、`pools`、`containers` 和 `services`，它们的指标报告为「不支持」。它保留 `router`。
+低资源构建（构建标签 `ovp_lite`）不包含 `gpu`、`smart`、`pools`、`containers` 和 `services`，它们的指标报告为「不支持」。它保留 `router`。`ovp-agent diagnose` 会显示是哪种构建（`build: full` 或 `build: lite`）。
 
 `smart`、`pools`、`containers` 和 `services` 采集器还会发送快照，即整体的当前状态，例如容器列表。快照在内容变化时发送，且至少每 10 分钟一次。服务端保存每种快照的最新一份，通过 `GET /api/v1/devices/{id}/snapshots/{kind}` 返回（`containers`、`smart`、`pools` 或 `services`；viewer 角色即可）。设备在 `capabilities` 中声明自己发送哪些快照。
 

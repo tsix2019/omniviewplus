@@ -37,6 +37,9 @@ var (
 	_ Denier = (*containersCollector)(nil)
 )
 
+// Lite reports whether this is the low-resource build (-tags ovp_lite).
+func Lite() bool { return liteBuild }
+
 func (u unsupportedOnly) UnsupportedReason() string {
 	if u.why != "" {
 		return u.why

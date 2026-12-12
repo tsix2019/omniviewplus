@@ -113,7 +113,7 @@ The agent also sends a hardware inventory (system, CPU, memory, disks, network i
 
 Metrics a platform cannot provide are reported as not supported and shown that way in the panel: load averages on Windows, and disk busy time on Windows and macOS. Per-core CPU usage is not reported on machines with more than 64 cores. A collector whose tool, sysfs directory or socket is missing, or which may not use it, reports its metrics as not supported too. It never sends zeros instead. `ovp-agent diagnose` names the reason for each one.
 
-The low-resource build (build tag `ovp_lite`) leaves out `gpu`, `smart`, `pools`, `containers` and `services`. It reports their metrics as not supported. It keeps `router`.
+The low-resource build (build tag `ovp_lite`) leaves out `gpu`, `smart`, `pools`, `containers` and `services`. It reports their metrics as not supported. It keeps `router`. `ovp-agent diagnose` prints which build it is (`build: full` or `build: lite`).
 
 The `smart`, `pools`, `containers` and `services` collectors also send a snapshot, the current state as a whole, such as the list of containers. It is sent when it changes and at least every 10 minutes. The hub keeps the latest snapshot of each kind and returns it at `GET /api/v1/devices/{id}/snapshots/{kind}` (`containers`, `smart`, `pools` or `services`; viewer role). A device announces which snapshots it sends in its `capabilities`.
 

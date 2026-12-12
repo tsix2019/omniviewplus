@@ -93,6 +93,8 @@ func TestDiagnosePrintsSamplesAndInventory(t *testing.T) {
 		// v0.2: every new collector has a status line, and the capabilities close the output.
 		"collector status:",
 		"\n  sensors ", "\n  gpu ", "\n  smart ", "\n  pools ", "\n  containers ", "\n  services ",
+		// v0.5: the build flavour.
+		buildLine(),
 		"\ncapabilities: ",
 		"probe.dns", "probe.tls", // probe kinds, as in the Hello
 	} {
@@ -105,4 +107,12 @@ func TestDiagnosePrintsSamplesAndInventory(t *testing.T) {
 	if len(collector.Unknown("router")) == 0 && !strings.Contains(out.String(), "\n  router ") {
 		t.Errorf("diagnose output lacks the router collector:\n%s", out)
 	}
+}
+
+// buildLine is the "build:" line diagnose prints for this test binary.
+func buildLine() string {
+	if collector.Lite() {
+		return "\nbuild:      lite\n"
+	}
+	return "\nbuild:      full\n"
 }
