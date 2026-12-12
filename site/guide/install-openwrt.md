@@ -35,7 +35,7 @@ grep DISTRIB_ARCH /etc/openwrt_release
 apk --print-arch
 ```
 
-The agent binary is about 11 MB; on a router whose overlay compresses files (JFFS2) it takes less flash. Check the free space with `df -h /overlay` first; the install script stops with a message when the package does not fit. The agent is meant to stay at about 15 MB of RAM on MIPS and ARMv7 routers, which has not been measured on a real router yet.
+The agent binary is about 11 MB; on a router whose overlay compresses files (JFFS2) it takes less flash. Check the free space with `df -h /overlay` first. When the package does not fit, the install script says so and does not install it; it installs the plain binary instead (see below), which needs about as much space. The agent is meant to stay at about 15 MB of RAM on MIPS and ARMv7 routers, which has not been measured on a real router yet.
 
 ### Targets without the agent {#unsupported}
 
@@ -62,14 +62,14 @@ Replace `https://<hub>` with the hub address from the panel's command and `<toke
 On OpenWrt the script:
 
 1. finds the package manager (opkg or apk) and the package architecture;
-2. downloads the feed's public key and uses it only if its SHA-256 equals the value pinned in the script (`FEED_USIGN_SHA256` for opkg, `FEED_APK_SHA256` for apk). Any other key stops the script;
-3. checks that the package manager verifies signatures: opkg needs `option check_signature` (the default), and apk must not be set to `allow-untrusted` or to another `keys-dir`;
+2. checks that the package manager verifies signatures. opkg needs `option check_signature` (the default) and must not set `force_checksum` or `verify_program` in `/etc/opkg.conf` or `/etc/opkg/*.conf`. apk must not have an `allow-untrusted` or `keys-dir` line in `/etc/apk/config`, `/lib/apk/config` or the file `APK_CONFIG` names. Otherwise the script stops;
+3. downloads the feed's public key and uses it only if its SHA-256 equals the value pinned in the script (`FEED_USIGN_SHA256` for opkg, `FEED_APK_SHA256` for apk). Any other key stops the script;
 4. adds the key and the feed, keeps both over system upgrades (`/etc/sysupgrade.conf`), updates the package lists and checks that the agent package can be installed, before it changes anything else;
 5. takes over an earlier script install, if there is one (see [Moving from a script install](#from-script-install));
 6. installs `omniviewplus-agent`, plus `luci-app-omniviewplus` when LuCI is installed and `luci-i18n-omniviewplus-zh-cn` when LuCI's Chinese translation is installed;
 7. writes the hub address and the token to `/etc/config/omniviewplus` (mode `0600`), then enables and starts the service.
 
-The device shows up in the panel within 30 seconds. If it does not, `logread -e omniviewplus` shows why.
+The device shows up in the panel within 30 seconds. If it does not, **Last error** on the LuCI page, `cat /var/run/ovp-agent/status.json` or `logread | grep -E 'ovp-agent|omniviewplus'` shows why: the agent logs as `ovp-agent`, and the init script logs why it did not start the service as `omniviewplus`.
 
 #### When the script installs the plain binary instead
 
@@ -125,69 +125,116 @@ uclient-fetch -qO- https://<hub>/install.sh | sh -s -- --uninstall
 uclient-fetch -qO- https://<hub>/install.sh | sh -s -- --hub https://<hub>
 ```
 
-`/etc/ovp-agent` stays on the router afterwards, and `config.yaml.replaced-by-package` in it still holds the old device token, readable by root only. Once the router shows as online in the panel, delete the directory with `rm -r /etc/ovp-agent`; `--uninstall --purge` also removes it later. To make the move by hand instead, see [Moving to the OpenWrt package](/guide/install-script#openwrt-package).
+`/etc/ovp-agent` stays on the router afterwards, and `config.yaml.replaced-by-package` in it still holds the old device token, readable by root only. If the package install failed, the script has put the old install back, and it runs from `/etc/ovp-agent` again: keep the directory then. Delete it only once the package's service runs and the old service is gone, and the router shows as online in the panel. This command checks the first two and deletes it only then; `--uninstall --purge` also removes it later:
+
+```sh
+if [ ! -e /etc/init.d/ovp-agent ] && /etc/init.d/omniviewplus running; then rm -r /etc/ovp-agent; else echo "the package's service is not running: keep /etc/ovp-agent"; fi
+```
+
+To make the move by hand instead, see [Moving to the OpenWrt package](/guide/install-script#openwrt-package).
 
 ### By hand with opkg (OpenWrt 24.10) {#by-hand-opkg}
 
-The feed key must have the SHA-256 that the install script of your hub pins. This block reads the pin from your hub, downloads the key and compares the two:
+First check that opkg verifies signatures. `/etc/opkg.conf` must have the line `option check_signature`, which it has by default. Neither it nor `/etc/opkg/*.conf` may set `force_checksum` or `verify_program`, which skip or replace the check; the install script refuses such a router.
+
+The feed key must have the SHA-256 that the install script of your hub pins. This block reads the pin from your hub, downloads the key and compares the two. Only when they are equal does it add the key and the feed and install the packages; otherwise it prints `key NOT OK: stop here` and changes nothing:
 
 ```sh
 FEED=https://tsix2019.github.io/omniviewplus/openwrt
 PIN=$(uclient-fetch -qO- https://<hub>/install.sh | sed -n "s/^FEED_USIGN_SHA256='\([0-9a-f]*\)'$/\1/p")
 uclient-fetch -qO /tmp/omniviewplus-usign.pub "$FEED/omniviewplus-usign.pub"
-if [ "$(sha256sum /tmp/omniviewplus-usign.pub | cut -d ' ' -f 1)" = "$PIN" ]; then echo "key OK"; else echo "key NOT OK: stop here"; fi
+if [ -n "$PIN" ] && [ "$(sha256sum /tmp/omniviewplus-usign.pub | cut -d ' ' -f 1)" = "$PIN" ]; then
+  ARCH=$(sed -n "s/^DISTRIB_ARCH='\(.*\)'$/\1/p" /etc/openwrt_release)
+  FP=$(usign -F -p /tmp/omniviewplus-usign.pub)
+  cp /tmp/omniviewplus-usign.pub "/etc/opkg/keys/$FP"
+  printf '# omniviewplus key %s\nsrc/gz omniviewplus %s\n' "$FP" "$FEED/24.10/$ARCH" >> /etc/opkg/customfeeds.conf
+  echo "/etc/opkg/keys/$FP" >> /etc/sysupgrade.conf
+  opkg update && opkg install luci-app-omniviewplus luci-i18n-omniviewplus-zh-cn
+else
+  echo "key NOT OK: stop here"
+fi
 ```
 
-Go on only after `key OK`. If `echo "$PIN"` prints 64 zeros, your hub's release has no feed key yet: use the install script, which installs the plain binary. Do not compare the key's fingerprint (`usign -F`) instead of its SHA-256: usign picks the fingerprint at random when it makes a key, and anyone can copy it into a key of their own. The fingerprint only names the key file. In the same shell:
-
-```sh
-ARCH=$(sed -n "s/^DISTRIB_ARCH='\(.*\)'$/\1/p" /etc/openwrt_release)
-FP=$(usign -F -p /tmp/omniviewplus-usign.pub)
-cp /tmp/omniviewplus-usign.pub "/etc/opkg/keys/$FP"
-printf '# omniviewplus key %s\nsrc/gz omniviewplus %s\n' "$FP" "$FEED/24.10/$ARCH" >> /etc/opkg/customfeeds.conf
-echo "/etc/opkg/keys/$FP" >> /etc/sysupgrade.conf
-opkg update
-opkg install luci-app-omniviewplus luci-i18n-omniviewplus-zh-cn
-```
-
-opkg checks the feed's signature only when `/etc/opkg.conf` has the line `option check_signature`, which it has by default. The comment line above the feed line is the one the install script writes; with it, `install.sh --uninstall` also removes a feed added by hand. Then set up the agent as described under [Configuration](#configuration).
+`key NOT OK` also comes when `echo "$PIN"` prints 64 zeros, the placeholder of a release made before the feed was set up, or nothing at all, from a hub older than v0.5.0, whose install script has no feed pin. Use the install script then, which installs the plain binary. Do not compare the key's fingerprint (`usign -F`) instead of its SHA-256: usign picks the fingerprint at random when it makes a key, and anyone can copy it into a key of their own. The fingerprint only names the key file. The comment line above the feed line is the one the install script writes; with it, `install.sh --uninstall` also removes a feed added by hand. Then set up the agent as described under [Configuration](#configuration).
 
 ### By hand with apk (OpenWrt 25.12) {#by-hand-apk}
 
-The same check for the apk key, against `FEED_APK_SHA256`:
+First check that apk verifies signatures: `/etc/apk/config`, `/lib/apk/config` and the file `APK_CONFIG` names, if any, must not have an `allow-untrusted` line, which turns the check off, or a `keys-dir` line, which takes the keys from another directory than `/etc/apk/keys`. The install script refuses such a router.
+
+The same gated check for the apk key, against `FEED_APK_SHA256`:
 
 ```sh
 FEED=https://tsix2019.github.io/omniviewplus/openwrt
 PIN=$(uclient-fetch -qO- https://<hub>/install.sh | sed -n "s/^FEED_APK_SHA256='\([0-9a-f]*\)'$/\1/p")
 uclient-fetch -qO /tmp/omniviewplus-apk.pem "$FEED/omniviewplus-apk.pem"
-if [ "$(sha256sum /tmp/omniviewplus-apk.pem | cut -d ' ' -f 1)" = "$PIN" ]; then echo "key OK"; else echo "key NOT OK: stop here"; fi
+if [ -n "$PIN" ] && [ "$(sha256sum /tmp/omniviewplus-apk.pem | cut -d ' ' -f 1)" = "$PIN" ]; then
+  cp /tmp/omniviewplus-apk.pem /etc/apk/keys/omniviewplus.pem
+  echo "$FEED/25.12/$(apk --print-arch)/packages.adb" > /etc/apk/repositories.d/omniviewplus.list
+  echo /etc/apk/keys/omniviewplus.pem >> /etc/sysupgrade.conf
+  echo /etc/apk/repositories.d/omniviewplus.list >> /etc/sysupgrade.conf
+  apk update && apk add luci-app-omniviewplus luci-i18n-omniviewplus-zh-cn
+else
+  echo "key NOT OK: stop here"
+fi
 ```
 
-Go on only after `key OK`, in the same shell:
-
-```sh
-cp /tmp/omniviewplus-apk.pem /etc/apk/keys/omniviewplus.pem
-echo "$FEED/25.12/$(apk --print-arch)/packages.adb" > /etc/apk/repositories.d/omniviewplus.list
-echo /etc/apk/keys/omniviewplus.pem >> /etc/sysupgrade.conf
-echo /etc/apk/repositories.d/omniviewplus.list >> /etc/sysupgrade.conf
-apk update
-apk add luci-app-omniviewplus luci-i18n-omniviewplus-zh-cn
-```
-
-Then set up the agent as described under [Configuration](#configuration).
+As with opkg, an empty or all-zero pin means that your hub has no feed key. Then set up the agent as described under [Configuration](#configuration).
 
 With either package manager, leave out `luci-i18n-omniviewplus-zh-cn` if you do not need the Chinese page. Without LuCI, install only `omniviewplus-agent`. The lines added to `/etc/sysupgrade.conf` keep the key (and for apk the feed file) over a system upgrade that keeps the settings; `/etc/opkg/customfeeds.conf` is kept anyway.
 
 ### Single package files {#single-files}
 
-Every release that has OpenWrt packages also carries them as single files, for routers that cannot reach the feed: for example `openwrt-24.10_mipsel_24kc_omniviewplus-agent_0.5.0-r1_mipsel_24kc.ipk`, `openwrt-25.12_mipsel_24kc_omniviewplus-agent-0.5.0-r1.apk`, and the architecture-independent LuCI packages whose names start with `openwrt-24.10_luci-` and `openwrt-25.12_luci-`. Only the feed's index is signed with the feed key, not the single packages. They are listed in the release's signed `SHA256SUMS` instead: check the files on a computer as described in [How the script verifies the release](/guide/install-script#hub-signature) (steps 1 and 2, with the package files in place of the hub archive), then copy them to the router (`scp -O`) and install them:
+Every release that has OpenWrt packages also carries them as single files, for routers that cannot reach the feed. Examples are `openwrt-24.10_mipsel_24kc_omniviewplus-agent_0.5.0-r1_mipsel_24kc.ipk` and `openwrt-25.12_mipsel_24kc_omniviewplus-agent-0.5.0-r1.apk`. The architecture-independent LuCI packages have names that start with `openwrt-24.10_luci-` and `openwrt-25.12_luci-`. Only the feed's index is signed with the feed key, not these files, and neither opkg nor apk checks a signature when it installs a local file. What vouches for them is the release's `SHA256SUMS`, signed with the release key. Check that signature before you install anything, because a mirror serves both the files and `SHA256SUMS`.
+
+The check runs on a computer, not on the router: OpenWrt has no OpenSSL by default. It needs Linux, or WSL on Windows, with OpenSSL 3.0 or newer (`openssl version`) and GNU `sha256sum`. Put these files in one empty directory:
+
+- `SHA256SUMS` and `SHA256SUMS.sig` of the release, and the package files you need;
+- `install-hub.sh` of the same release, taken from the repository you trust and never from the mirror. It holds the release key. For example, use `deploy/install-hub.sh` from a checkout of the release tag, or `https://raw.githubusercontent.com/tsix2019/omniviewplus/v0.5.0/deploy/install-hub.sh`.
+
+In that directory, set `FILES` to the package files you downloaded and run the block as a whole. It stops at the first failed check, and prints `verified` for each file only when all checks pass. The checks are:
+
+- `install-hub.sh` holds a real release key;
+- the signature of `SHA256SUMS` verifies with that key;
+- `SHA256SUMS` lists each file under exactly this name, so with this version and architecture: an older signed file cannot pass for the one you asked for;
+- each file matches its line.
+
+For each file, the block also writes a one-line `.sha256` file for the router.
 
 ```sh
-opkg install /tmp/openwrt-24.10_mipsel_24kc_omniviewplus-agent_0.5.0-r1_mipsel_24kc.ipk
-apk add --allow-untrusted /tmp/openwrt-25.12_mipsel_24kc_omniviewplus-agent-0.5.0-r1.apk
+(
+set -e
+FILES='openwrt-25.12_mipsel_24kc_omniviewplus-agent-0.5.0-r1.apk'
+sed -n "/^RELEASE_KEY_PEM='/,/-----END PUBLIC KEY-----'/{s/^RELEASE_KEY_PEM='//;s/'\$//;p;}" install-hub.sh > release-key.pem
+grep -q 'BEGIN PUBLIC KEY' release-key.pem
+if grep -q 'MCowBQYDK2VwAyEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=' release-key.pem; then echo "install-hub.sh has no release key: stop here"; exit 1; fi
+openssl base64 -d -A -in SHA256SUMS.sig -out SHA256SUMS.sig.bin
+openssl pkeyutl -verify -pubin -inkey release-key.pem -rawin -in SHA256SUMS -sigfile SHA256SUMS.sig.bin
+for F in $FILES; do
+  awk -v f="$F" '$2 == f && $1 ~ /^[0-9a-f]+$/ && length($1) == 64' SHA256SUMS > "$F.sha256"
+  if [ "$(wc -l < "$F.sha256")" -ne 1 ]; then echo "$F is not listed once in SHA256SUMS: stop here"; exit 1; fi
+  sha256sum --check "$F.sha256"
+  echo "verified: $F"
+done
+)
 ```
 
-apk installs a package without a signature only with `--allow-untrusted`, which turns its signature check off for that one command; do not use it with a file you have not checked. Packages installed this way do not get updates: install the next release's files the same way.
+`pkeyutl` must print `Signature Verified Successfully`. If the block stops, or `openssl` is older than 3.0 and does not know `-rawin`, do not install the files. Then copy each package file together with its `.sha256` file to the router, for example with `scp -O openwrt-25.12_mipsel_24kc_omniviewplus-agent-0.5.0-r1.apk* root@192.168.1.1:/tmp/`. On the router, the install runs only if the file still matches. On opkg:
+
+```sh
+cd /tmp
+F=openwrt-24.10_mipsel_24kc_omniviewplus-agent_0.5.0-r1_mipsel_24kc.ipk
+if sha256sum -c "$F.sha256"; then opkg install "./$F"; else echo "checksum NOT OK: stop here"; fi
+```
+
+On apk:
+
+```sh
+cd /tmp
+F=openwrt-25.12_mipsel_24kc_omniviewplus-agent-0.5.0-r1.apk
+if sha256sum -c "$F.sha256"; then apk add ca-bundle && apk add --allow-untrusted "./$F"; else echo "checksum NOT OK: stop here"; fi
+```
+
+apk installs a package without a signature only with `--allow-untrusted`. The flag turns the signature check off for everything that command installs, including any dependency it fetches from the configured repositories at the same time. That is why the block first installs the agent's dependency `ca-bundle` with a normal `apk add`, so that the second command installs only the checked file. For the LuCI file, install `omniviewplus-agent` first, then `apk add luci-base rpcd-mod-ucode` without the flag, then the LuCI file the same way. Do not use `--allow-untrusted` with a file that has not passed both checks. Packages installed this way do not get updates: install the next release's files the same way.
 
 ### iStoreOS
 
@@ -222,15 +269,29 @@ Open **Services → OmniViewPlus** in LuCI, enter the hub address and a device t
 
 **Changing the hub.** The device token saved at enrollment belongs to the hub the router enrolled with. If you change `hub` on an enrolled router and enter no token, the agent cannot sign in at the new hub and shows the error under **Last error**. When you move a router to another hub, enter a token from the new hub's panel as well.
 
-Without LuCI, set the options with `uci`:
+Without LuCI, set the options with `uci`. A token typed on a `uci set` command line can be seen in the process list and stays in the shell history. Like the install script, pass it to `uci batch` through a here-document instead. First run this line on its own, then type or paste the token (it is not shown) and press Enter:
 
 ```sh
-uci set omniviewplus.main.hub='https://mon.example.com'
-uci set omniviewplus.main.enroll_token='<token>'
-uci set omniviewplus.main.enabled='1'
-uci commit omniviewplus
-/etc/init.d/omniviewplus restart
+read -rs TOKEN
 ```
+
+Then, in the same shell, run this block. It refuses anything but letters, digits, `_` and `-`:
+
+```sh
+case "$TOKEN" in
+  '' | *[!A-Za-z0-9_-]*) echo "not a token: nothing changed" ;;
+  *) uci batch <<EOF
+set omniviewplus.main.hub='https://mon.example.com'
+set omniviewplus.main.enroll_token='$TOKEN'
+set omniviewplus.main.enabled='1'
+commit omniviewplus
+EOF
+     /etc/init.d/omniviewplus restart ;;
+esac
+unset TOKEN
+```
+
+For a device token, write `token` in place of `enroll_token`.
 
 To check the agent from a shell (the `ubus` object comes with the LuCI page):
 
@@ -307,7 +368,7 @@ rm -f /etc/apk/keys/omniviewplus.pem /etc/apk/repositories.d/omniviewplus.list
 sed -i '/^\/etc\/apk\/keys\/omniviewplus\.pem$/d; /^\/etc\/apk\/repositories\.d\/omniviewplus\.list$/d' /etc/sysupgrade.conf
 ```
 
-Removing the packages by hand keeps the configuration and the device token too. To delete them, and the files of an earlier script install:
+Removing the packages by hand keeps the configuration and the device token too. The next command deletes them, and the files of an earlier script install. Like `--purge`, it cannot be undone: the device token is lost, and a new install needs a new token and shows up as a new device in the panel. Run it only after the packages are removed:
 
 ```sh
 rm -rf /etc/config/omniviewplus /etc/omniviewplus /etc/ovp-agent

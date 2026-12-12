@@ -152,7 +152,7 @@ procd 脚本要点：
 
 | SDK | 包格式 | 架构 |
 |---|---|---|
-| 24.10 | ipk | `x86_64`、`aarch64_generic`、`aarch64_cortex-a53`、`arm_cortex-a7_neon-vfpv4`、`arm_cortex-a9`、`mipsel_24kc`、`mips_24kc`、`riscv64_riscv64` |
+| 24.10 | ipk | `x86_64`、`aarch64_generic`、`aarch64_cortex-a53`、`arm_cortex-a7_neon-vfpv4`、`arm_cortex-a9_vfpv3-d16`（`mvebu`；没有 FPU 的 `arm_cortex-a9` 即 `bcm53xx` 不受支持，决定 P3-s）、`mipsel_24kc`、`mips_24kc`、`riscv64_riscv64` |
 | 25.12 | apk | 同上，但 RISC-V 在 25.12 改名为 `riscv64_generic` |
 
 构建矩阵只在 `packaging/openwrt/targets.txt` 中定义（计划 2）。软件源目录按包管理器选择：apk 用 `25.12/`，opkg 用 `24.10/`。
