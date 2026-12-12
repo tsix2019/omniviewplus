@@ -150,6 +150,19 @@ describe('ChartWidget', () => {
     expect(names(b)).toEqual(['nas'])
   })
 
+  it('fails as a whole when a later page fails', async () => {
+    pagedMetrics()
+    const paged = vi.mocked(apiFetch).getMockImplementation()!
+    vi.mocked(apiFetch).mockImplementation(async (method, path, ...rest) => {
+      if (path.includes('cursor=')) throw new ApiError(400, 'bad_request', 'invalid cursor')
+      return paged(method, path, ...rest)
+    })
+    const w = mount(ChartWidget, { props: { options: { devices: [1, 2], metric: 'cpu.usage', label: '', range: '24h', stat: 'avg' }, title: '', height: 200 }, ...withStubs() })
+    await flushPromises()
+    expect(w.findComponent({ name: 'BaseChart' }).exists()).toBe(false)
+    expect(w.findComponent({ name: 'HintBox' }).props('kind')).toBe('error')
+  })
+
   it('says when it stopped at the series limit', async () => {
     vi.mocked(apiFetch).mockImplementation(async (_method, path) => {
       if (path === '/api/v1/overview') return overview

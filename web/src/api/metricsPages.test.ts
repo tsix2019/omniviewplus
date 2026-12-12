@@ -36,12 +36,12 @@ describe('fetchAllSeries', () => {
     const get = pager(page([1, 2], null), {})
     const got = await fetchAllSeries(BASE, asGet(get))
     expect(get).toHaveBeenCalledTimes(1)
-    expect(got).toEqual({ resp: page([1, 2], null), truncated: false })
+    expect(got).toEqual({ resp: page([1, 2], null), truncated: false, error: null })
   })
 
   it('treats a response without next_cursor as the last page', async () => {
     const get = mock(async () => ({ from: 1, to: 2, series: [series(1)] }) as unknown as MetricsResponse)
-    expect(await fetchAllSeries(BASE, asGet(get))).toEqual({ resp: page([1], null), truncated: false })
+    expect(await fetchAllSeries(BASE, asGet(get))).toEqual({ resp: page([1], null), truncated: false, error: null })
   })
 
   it('merges three pages in order, keeping the window of the first', async () => {
@@ -82,9 +82,19 @@ describe('fetchAllSeries', () => {
     expect(got.resp.series).toEqual([])
   })
 
-  it('fails as a whole when any page fails', async () => {
-    const err = new ApiError(400, 'bad_request', 'invalid cursor')
-    const get = pager(page([1], 'c1'), { c1: page([2], 'c2'), c2: err })
+  it('fails when the first page fails', async () => {
+    const err = new ApiError(400, 'bad_request', 'invalid metric')
+    const get = mock(async () => {
+      throw err
+    })
     await expect(fetchAllSeries(BASE, asGet(get))).rejects.toBe(err)
+  })
+
+  it('keeps the pages before a later page that failed, and stops there', async () => {
+    const err = new ApiError(400, 'bad_request', 'invalid cursor')
+    const get = pager(page([1], 'c1'), { c1: page([2], 'c2'), c2: err, c3: page([3], null) })
+    const got = await fetchAllSeries(BASE, asGet(get))
+    expect(get).toHaveBeenCalledTimes(3)
+    expect(got).toEqual({ resp: page([1, 2], null), truncated: true, error: err })
   })
 })

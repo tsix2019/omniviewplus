@@ -21,7 +21,7 @@ async function mountBoard() {
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/board', name: 'board', component: BoardView }, { path: '/devices/:id', name: 'device', component: BoardView }, { path: '/dashboards', name: 'dashboards', component: BoardView }] })
   await router.push('/board')
   const opts = mountOptions()
-  const w = mount(BoardView, { global: { ...opts.global, plugins: [...opts.global.plugins, router], stubs: { teleport: true } } })
+  const w = mount(BoardView, { global: { ...opts.global, plugins: [...opts.global.plugins, router], stubs: { teleport: true, MetricChart: true } } })
   await flushPromises()
   return w
 }
@@ -63,7 +63,7 @@ describe('BoardView', () => {
     expect(notice.text()).toBe('Showing the first 3000 series; narrow the devices to see the rest.')
   })
 
-  it('shows a failed page as an error and keeps refreshing', async () => {
+  it('keeps the pages it has when a later page fails, and keeps refreshing', async () => {
     api.mockImplementation(async (_m, path) => {
       const p = String(path)
       if (!p.startsWith('/api/v1/metrics')) return overview
@@ -72,9 +72,42 @@ describe('BoardView', () => {
     })
     const w = await mountBoard()
     expect(w.find('[role="alert"]').text()).toBe('The request was not accepted: invalid cursor')
-    expect(w.findComponent({ name: 'MetricChart' }).exists()).toBe(false)
+    expect(w.find('[data-notice="truncated"]').text()).toBe('Showing the first 2 series; narrow the devices to see the rest.')
+    const chart = w.findComponent({ name: 'MetricChart' })
+    expect((chart.props('series') as Array<{ name: string }>).map((s) => s.name)).toEqual(['a', 'b'])
+    expect(w.findComponent({ name: 'DataTable' }).findAll('tbody tr').map((r) => r.find('td').text())).toEqual(['b', 'a'])
     expect(metricsCalls()).toHaveLength(2)
 
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(metricsCalls()).toHaveLength(4)
+  })
+
+  it('shows only the error when the first page fails', async () => {
+    api.mockImplementation(async (_m, path) => {
+      if (String(path).startsWith('/api/v1/metrics')) throw new ApiError(400, 'bad_request', 'invalid metric')
+      return overview
+    })
+    const w = await mountBoard()
+    expect(w.find('[role="alert"]').text()).toBe('The request was not accepted: invalid metric')
+    expect(w.findComponent({ name: 'MetricChart' }).exists()).toBe(false)
+    expect(w.find('[data-notice="truncated"]').exists()).toBe(false)
+  })
+
+  it('skips the refresh tick while a load is still running', async () => {
+    let release: (v: unknown) => void = () => {}
+    api.mockImplementation(async (_m, path) => {
+      const p = String(path)
+      if (!p.startsWith('/api/v1/metrics')) return overview
+      if (p.includes('cursor=')) return new Promise((resolve) => (release = resolve))
+      return first
+    })
+    await mountBoard()
+    expect(metricsCalls()).toHaveLength(2) // the second page hangs
+    await vi.advanceTimersByTimeAsync(180_000)
+    expect(metricsCalls()).toHaveLength(2)
+
+    release(second)
+    await flushPromises()
     await vi.advanceTimersByTimeAsync(60_000)
     expect(metricsCalls()).toHaveLength(4)
   })

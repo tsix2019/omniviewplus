@@ -37,9 +37,12 @@ async function load(): Promise<void> {
   try {
     const r = await fetchAllSeries(boardPath(metric.value, state.devices, state.range, Date.now()), (p) => apiFetch('GET', p))
     if (gen !== generation) return
+    // A later page that failed leaves the pages before it on screen, with
+    // both the error and the truncation notice.
     resp.value = r.resp
     truncated.value = r.truncated
-    loadError.value = ''
+    loadError.value = r.error === null ? '' : errorText(r.error)
+    if (r.error !== null) notifyError(r.error)
   } catch (e) {
     if (gen !== generation) return
     resp.value = null
@@ -64,7 +67,11 @@ let timer: ReturnType<typeof setInterval> | null = null
 onMounted(() => {
   overview.ensureLoaded().catch(notifyError)
   void load()
-  timer = setInterval(() => void load(), 60_000)
+  // A load still following its pages makes the tick wait for the next one,
+  // so slow chains never pile up.
+  timer = setInterval(() => {
+    if (!loading.value) void load()
+  }, 60_000)
 })
 onBeforeUnmount(() => {
   if (timer) clearInterval(timer)
@@ -124,8 +131,8 @@ const columns = computed<Column<RankRow>[]>(() => [
 
     <GlassCard :title="t(`board.metric.${metric.key}`)">
       <p v-if="loadError" class="notice notice--crit" role="alert">{{ loadError }}</p>
-      <p v-else-if="truncated" class="notice notice--warn" data-notice="truncated">{{ t('board.truncated', { n: resp?.series.length ?? 0 }) }}</p>
-      <MetricChart v-if="!loadError" :title="t(`board.metric.${metric.key}`)" :series="series" :unit="metric.unit" :y-max="metric.yMax" :height="360" :loading="loading" />
+      <p v-if="truncated" class="notice notice--warn" data-notice="truncated">{{ t('board.truncated', { n: resp?.series.length ?? 0 }) }}</p>
+      <MetricChart v-if="resp || !loadError" :title="t(`board.metric.${metric.key}`)" :series="series" :unit="metric.unit" :y-max="metric.yMax" :height="360" :loading="loading" />
     </GlassCard>
 
     <GlassCard :title="t('board.ranking')" :padded="true">

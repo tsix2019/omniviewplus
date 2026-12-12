@@ -46,6 +46,7 @@ async function load(): Promise<void> {
     // Without the device names the lines are named #id; that is no reason to fail.
     const [, paged] = await Promise.all([directory.ensureLoaded().catch(() => undefined), fetchAllSeries(path, sharedGet)])
     if (mine !== seq) return
+    if (paged.error !== null) throw paged.error // a chart fails as a whole
     const res: MetricsResponse = paged.resp
     truncated.value = paged.truncated
     shown.value = res.series.length
