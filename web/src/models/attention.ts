@@ -1,6 +1,8 @@
 import { formatNumber } from '@/utils/format'
 import type { Schemas } from '@/api/types'
 
+export { severityTone } from '@/components/tone'
+
 export type AttentionItem = Schemas['AttentionItem']
 export type AttentionKind = AttentionItem['kind']
 export type Severity = AttentionItem['severity']
@@ -99,9 +101,4 @@ export function itemRoute(item: AttentionItem): ItemRoute | null {
   if (item.device_id !== null) return { name: 'device', params: { id: item.device_id } }
   if (item.kind === 'cert_expiring' || item.kind === 'domain_expiring') return { name: 'probes' }
   return null
-}
-
-export function severityTone(s: Severity): 'crit' | 'warn' | 'info' {
-  if (s === 'critical') return 'crit'
-  return s === 'warning' ? 'warn' : 'info'
 }
