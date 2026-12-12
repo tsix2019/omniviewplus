@@ -106,11 +106,17 @@ async function remove(p: Probe): Promise<void> {
   }
 }
 
+// poll skips a tick while the tab is hidden or a load is still running.
+function poll(): void {
+  if (document.hidden || store.loading) return
+  void store.loadAll()
+}
+
 let timer: ReturnType<typeof setInterval> | undefined
 onMounted(() => {
   void store.loadAll()
   void directory.ensureLoaded().catch(() => {})
-  timer = setInterval(() => void store.loadAll(), REFRESH_MS)
+  timer = setInterval(poll, REFRESH_MS)
 })
 onBeforeUnmount(() => clearInterval(timer))
 </script>
@@ -120,7 +126,7 @@ onBeforeUnmount(() => clearInterval(timer))
     <header class="page__head">
       <h1>{{ t('probeHub.title') }}</h1>
       <div class="row">
-        <button type="button" class="btn" :disabled="store.loading" @click="store.loadAll()">{{ t('p2common.actions.refresh') }}</button>
+        <button type="button" class="btn" data-action="refresh" :disabled="store.loading" @click="store.loadAll()">{{ t('p2common.actions.refresh') }}</button>
         <button v-if="canEdit" type="button" class="btn btn--primary" data-action="new" @click="openNew">{{ t('probeHub.new') }}</button>
       </div>
     </header>
@@ -145,49 +151,53 @@ onBeforeUnmount(() => clearInterval(timer))
     </div>
 
     <GlassCard>
-      <HintBox v-if="store.failed" kind="error" />
-      <p v-else-if="rows.length === 0" class="muted">{{ store.loading ? t('p2common.state.loading') : t('probeHub.empty') }}</p>
-      <div v-else class="p2-table-wrap">
-        <table class="p2-table">
-          <thead>
-            <tr>
-              <th scope="col">{{ t('probeHub.col.status') }}</th>
-              <th scope="col">{{ t('probeHub.col.name') }}</th>
-              <th scope="col">{{ t('probeHub.col.kind') }}</th>
-              <th scope="col">{{ t('probeHub.col.runsOn') }}</th>
-              <th scope="col">{{ t('probeHub.col.target') }}</th>
-              <th scope="col" class="p2-num">{{ t('probeHub.col.interval') }}</th>
-              <th scope="col">{{ t('probeHub.col.value') }}</th>
-              <th scope="col">{{ t('probeHub.col.checked') }}</th>
-              <th scope="col">{{ t('probeHub.col.actions') }}</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="p in rows" :key="p.id">
-              <td><StatusPill :tone="probeStatusTone(statusOf(p))">{{ t(`probeHub.status.${statusOf(p)}`) }}</StatusPill></td>
-              <th scope="row" data-col="name">{{ p.name }}</th>
-              <td>{{ t(`probeHub.kinds.${p.kind}`) }}</td>
-              <td>
-                <span v-if="p.runner === 'hub' || p.device_id === null">{{ t('probeHub.hub') }}</span>
-                <RouterLink v-else class="link" :to="{ name: 'device', params: { id: p.device_id } }">{{ directory.deviceName(p.device_id) }}</RouterLink>
-              </td>
-              <td class="mono">{{ p.target || DASH }}</td>
-              <td class="p2-num">{{ formatDuration(p.interval_sec) }}</td>
-              <td>{{ valueText(p) }}</td>
-              <td>{{ p.last_checked_at > 0 ? formatDateTime(p.last_checked_at, locale) : DASH }}</td>
-              <td>
-                <span class="row">
-                  <button type="button" class="btn btn--ghost btn--sm" data-action="details" @click="openDetails(p)">{{ t('probeHub.details.action') }}</button>
-                  <template v-if="canEdit">
-                    <button type="button" class="btn btn--ghost btn--sm" data-action="edit" @click="openEdit(p)">{{ t('p2common.actions.edit') }}</button>
-                    <button type="button" class="btn btn--danger btn--sm" data-action="delete" @click="remove(p)">{{ t('p2common.actions.delete') }}</button>
-                  </template>
-                </span>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+      <!-- A failed poll keeps the rows it already has and says they are stale. -->
+      <HintBox v-if="store.failed && store.items.length === 0" kind="error" />
+      <template v-else>
+        <p v-if="store.failed" class="notice notice--warn" role="status" data-notice="stale">{{ t('probeHub.stale') }}</p>
+        <p v-if="rows.length === 0" class="muted">{{ store.loading ? t('p2common.state.loading') : t('probeHub.empty') }}</p>
+        <div v-else class="p2-table-wrap">
+          <table class="p2-table">
+            <thead>
+              <tr>
+                <th scope="col">{{ t('probeHub.col.status') }}</th>
+                <th scope="col">{{ t('probeHub.col.name') }}</th>
+                <th scope="col">{{ t('probeHub.col.kind') }}</th>
+                <th scope="col">{{ t('probeHub.col.runsOn') }}</th>
+                <th scope="col">{{ t('probeHub.col.target') }}</th>
+                <th scope="col" class="p2-num">{{ t('probeHub.col.interval') }}</th>
+                <th scope="col">{{ t('probeHub.col.value') }}</th>
+                <th scope="col">{{ t('probeHub.col.checked') }}</th>
+                <th scope="col">{{ t('probeHub.col.actions') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="p in rows" :key="p.id">
+                <td><StatusPill :tone="probeStatusTone(statusOf(p))">{{ t(`probeHub.status.${statusOf(p)}`) }}</StatusPill></td>
+                <th scope="row" data-col="name">{{ p.name }}</th>
+                <td>{{ t(`probeHub.kinds.${p.kind}`) }}</td>
+                <td>
+                  <span v-if="p.runner === 'hub' || p.device_id === null">{{ t('probeHub.hub') }}</span>
+                  <RouterLink v-else class="link" :to="{ name: 'device', params: { id: p.device_id } }">{{ directory.deviceName(p.device_id) }}</RouterLink>
+                </td>
+                <td class="mono">{{ p.target || DASH }}</td>
+                <td class="p2-num">{{ formatDuration(p.interval_sec) }}</td>
+                <td>{{ valueText(p) }}</td>
+                <td>{{ p.last_checked_at > 0 ? formatDateTime(p.last_checked_at, locale) : DASH }}</td>
+                <td>
+                  <span class="row">
+                    <button type="button" class="btn btn--ghost btn--sm" data-action="details" @click="openDetails(p)">{{ t('probeHub.details.action') }}</button>
+                    <template v-if="canEdit">
+                      <button type="button" class="btn btn--ghost btn--sm" data-action="edit" @click="openEdit(p)">{{ t('p2common.actions.edit') }}</button>
+                      <button type="button" class="btn btn--danger btn--sm" data-action="delete" @click="remove(p)">{{ t('p2common.actions.delete') }}</button>
+                    </template>
+                  </span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </template>
     </GlassCard>
 
     <ProbeWizard v-if="canEdit" v-model:open="wizardOpen" :probe="editing" @saved="store.loadAll()" />

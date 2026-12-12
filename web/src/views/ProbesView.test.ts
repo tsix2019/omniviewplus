@@ -132,6 +132,62 @@ describe('ProbesView', () => {
   })
 })
 
+describe('ProbesView polling', () => {
+  const lists = () => vi.mocked(apiFetch).mock.calls.filter((c) => c[1] === '/api/v1/probes?runner=all').length
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.mocked(apiFetch).mockReset()
+    vi.mocked(apiFetch).mockImplementation(async (_method, path) => {
+      if (path === '/api/v1/overview') return { summary: {}, groups: [], devices: [{ id: 5, name: 'nas', group: '' }] }
+      if (path.startsWith('/api/v1/devices/')) return { device: { id: 5, capabilities: ['probe.dns'] }, latest: [] }
+      return { items: items.map((p) => ({ ...p })), next_cursor: null }
+    })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('skips a tick while the tab is hidden', async () => {
+    await mountView()
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(lists()).toBe(1)
+    hidden.mockReturnValue(false)
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(lists()).toBe(2)
+  })
+
+  it('skips a tick while a load is still running', async () => {
+    const w = await mountView()
+    vi.mocked(apiFetch).mockImplementationOnce(() => new Promise(() => {}))
+    await w.find('[data-action="refresh"]').trigger('click')
+    expect(lists()).toBe(2)
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(lists()).toBe(2)
+  })
+
+  it('keeps the rows and says they are stale when a poll fails', async () => {
+    const w = await mountView()
+    vi.mocked(apiFetch).mockRejectedValueOnce(new ApiError(502, 'bad_gateway', 'down'))
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(w.findAll('tbody tr')).toHaveLength(3)
+    expect(w.find('[data-notice="stale"]').exists()).toBe(true)
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(w.find('[data-notice="stale"]').exists()).toBe(false)
+  })
+
+  it('shows the error alone when nothing was loaded yet', async () => {
+    vi.mocked(apiFetch).mockImplementation(async (_method, path) => {
+      if (path === '/api/v1/overview') return { summary: {}, groups: [], devices: [] }
+      throw new ApiError(502, 'bad_gateway', 'down')
+    })
+    const w = await mountView()
+    expect(w.find('table').exists()).toBe(false)
+    expect(w.find('.p2-hint[data-kind="error"]').exists()).toBe(true)
+  })
+})
+
 describe('ProbesView details', () => {
   const NOW = 1_790_000_000_000
   const HOUR = 3_600_000

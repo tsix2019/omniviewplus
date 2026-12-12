@@ -1077,7 +1077,8 @@
       "maskReenter": "A hidden header value or body cannot be kept for a new step, a new header or a changed method or URL. Enter the real value.",
       "needsUpgrade": "The agent on this device must be upgraded to run this type.",
       "notAvailable": "This type is not available on this device. ICMP needs net.ipv4.ping_group_range; containers need the agent installed with --enable-docker."
-    }
+    },
+    "stale": "Could not refresh the list. These results may be out of date."
   },
   "traffic": {
     "notConfigured": "This device has no traffic plan yet.",
