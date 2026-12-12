@@ -351,8 +351,9 @@ jobs:
           path: feed-dl
 
       # Each build gets only the key of its own series (24.10: usign, 25.12:
-      # EC). sdk-build.sh hands it to the SDK container over standard input,
-      # for the signing step only (docs/maintainers/openwrt-feed.md).
+      # EC). sdk-build.sh builds without any key and hands it only to a
+      # separate signing container without network, over standard input
+      # (docs/maintainers/openwrt-feed.md).
       - name: Build and sign with the OpenWrt SDK
         env:
           KEY_BUILD: ${{ matrix.series == '24.10' && secrets.OVP_OPENWRT_USIGN_KEY || '' }}

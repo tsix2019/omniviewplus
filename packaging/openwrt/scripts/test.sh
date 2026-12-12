@@ -322,8 +322,9 @@ else
   echo "skip gen-keys.sh, check-keys.sh (docker stub): no openssl"
 fi
 
-# --- sdk-build.sh with a docker stub: which key reaches the container and how,
-# the checks before the build, and the checks of what the SDK wrote.
+# --- sdk-build.sh with a docker stub: the build container gets no key, the
+# signing container gets only the series' key on standard input and sees only
+# the index; the checks before the build and of what comes out.
 sb="$work/sb"
 mkdir -p "$sb/bin" "$sb/src/omniviewplus-agent/test" "$sb/src/luci-app-omniviewplus" "$sb/dl"
 echo 'fake agent archive' >"$sb/dl/ovp-agent_1.2.3_linux_amd64.tar.gz"
@@ -332,47 +333,65 @@ printf 'PKG_VERSION:=1.2.3\nPKG_RELEASE:=1\nOVP_HASH_amd64:=%s\nOVP_HASH_arm64:=
 printf 'PKG_VERSION:=1.2.3\n' >"$sb/src/luci-app-omniviewplus/Makefile"
 cat >"$sb/bin/docker" <<'STUB'
 #!/bin/sh
-# Records the arguments, whether the keys are in docker's environment and
-# what comes on standard input; for "run", writes what the SDK would into the
-# /builder/bin mount.
+# docker stub. "run" with --network none is the signing container: it
+# records its standard input and its mount's contents and writes the signed
+# index. Any other "run" is the build container: it writes the packages and
+# the unsigned index into the /builder/bin mount. Every call records its
+# arguments and whether a key is in docker's environment.
 printf '%s\n' "$*" >>"$OVP_STUB_ARGS"
 case "$1" in
   context) echo "${OVP_STUB_ENDPOINT:-unix:///var/run/docker.sock}" ;;
   run)
-    {
-      echo "env KEY_BUILD=${KEY_BUILD:+set}"
-      echo "env PRIVATE_KEY=${PRIVATE_KEY:+set}"
-    } >>"$OVP_STUB_ENV"
-    cat >"$OVP_STUB_STDIN"
-    bin=''
-    feed=''
-    for a in "$@"; do
-      case "$a" in
-        *:/builder/bin) bin=${a%:/builder/bin} ;;
-        *:/feed:ro) feed=${a%:/feed:ro} ;;
-      esac
-    done
-    if [ -e "$feed/omniviewplus-agent/test" ]; then
-      echo "stub: the package tests reached the feed" >&2
-      exit 1
-    fi
-    [ -z "${OVP_STUB_FAIL:-}" ] || exit 1
-    d="$bin/packages/$OVP_STUB_ARCH/omniviewplus"
-    mkdir -p "$d"
-    if [ "$OVP_STUB_FORMAT" = ipk ]; then
-      : >"$d/omniviewplus-agent_1.2.3-r1_x86_64.ipk"
-      : >"$d/luci-app-omniviewplus_1.2.3-r1_all.ipk"
-      : >"$d/luci-i18n-omniviewplus-zh-cn_1.2.3_all.ipk"
-      [ -n "${OVP_STUB_NOINDEX:-}" ] || echo sig >"$d/Packages.sig"
-    else
-      : >"$d/omniviewplus-agent-1.2.3-r1.apk"
-      : >"$d/luci-app-omniviewplus-1.2.3-r1.apk"
-      : >"$d/luci-i18n-omniviewplus-zh-cn-1.2.3.apk"
-      [ -n "${OVP_STUB_NOINDEX:-}" ] || echo adb >"$d/packages.adb"
-    fi
-    [ -z "${OVP_STUB_LEAK:-}" ] || echo key >"$d/key-build"
-    # The key's bytes, without its comment line, in an index file.
-    [ -z "${OVP_STUB_LEAK_BYTES:-}" ] || sed -n 2p "$OVP_STUB_STDIN" >"$d/index.json"
+    echo "env KEY_BUILD=${KEY_BUILD:+set} PRIVATE_KEY=${PRIVATE_KEY:+set}" >>"$OVP_STUB_ENV"
+    case " $* " in
+      *' --network none '*)
+        cat >"$OVP_STUB_STDIN"
+        sign=''
+        for a in "$@"; do
+          case "$a" in *:/sign) sign=${a%:/sign} ;; esac
+        done
+        ls -A "$sign" >"$OVP_STUB_SIGNDIR"
+        [ -z "${OVP_STUB_SIGNFAIL:-}" ] || exit 1
+        if [ -f "$sign/Packages" ]; then
+          out="$sign/Packages.sig"
+          echo sig >"$out"
+        else
+          out="$sign/packages.adb"
+          echo signed >>"$out"
+        fi
+        # The key's bytes, without its comment line, in the signed index.
+        [ -z "${OVP_STUB_LEAK_BYTES:-}" ] || sed -n 2p "$OVP_STUB_STDIN" >>"$out"
+        ;;
+      *)
+        bin=''
+        feed=''
+        for a in "$@"; do
+          case "$a" in
+            *:/builder/bin) bin=${a%:/builder/bin} ;;
+            *:/feed:ro) feed=${a%:/feed:ro} ;;
+          esac
+        done
+        if [ -e "$feed/omniviewplus-agent/test" ]; then
+          echo "stub: the package tests reached the feed" >&2
+          exit 1
+        fi
+        [ -z "${OVP_STUB_FAIL:-}" ] || exit 1
+        d="$bin/packages/$OVP_STUB_ARCH/omniviewplus"
+        mkdir -p "$d"
+        if [ "$OVP_STUB_FORMAT" = ipk ]; then
+          : >"$d/omniviewplus-agent_1.2.3-r1_x86_64.ipk"
+          : >"$d/luci-app-omniviewplus_1.2.3-r1_all.ipk"
+          : >"$d/luci-i18n-omniviewplus-zh-cn_1.2.3_all.ipk"
+          [ -n "${OVP_STUB_NOINDEX:-}" ] || echo 'Package: omniviewplus-agent' >"$d/Packages"
+        else
+          : >"$d/omniviewplus-agent-1.2.3-r1.apk"
+          : >"$d/luci-app-omniviewplus-1.2.3-r1.apk"
+          : >"$d/luci-i18n-omniviewplus-zh-cn-1.2.3.apk"
+          [ -n "${OVP_STUB_NOINDEX:-}" ] || echo adb >"$d/packages.adb"
+        fi
+        [ -z "${OVP_STUB_LEAK:-}" ] || echo key >"$d/key-build"
+        ;;
+    esac
     ;;
   *) exit 1 ;;
 esac
@@ -388,37 +407,60 @@ sdkb() {
   : >"$sb/args"
   : >"$sb/env"
   : >"$sb/stdin"
+  : >"$sb/signdir"
   PATH="$sb/bin:$PATH" OVP_STUB_ARGS="$sb/args" OVP_STUB_ENV="$sb/env" OVP_STUB_STDIN="$sb/stdin" \
-    KEY_BUILD="$sbkey_usign" PRIVATE_KEY="$sbkey_apk" \
+    OVP_STUB_SIGNDIR="$sb/signdir" KEY_BUILD="$sbkey_usign" PRIVATE_KEY="$sbkey_apk" \
     sh -x "$here/sdk-build.sh" "$2" "${3:-x86_64}" "$sb/src" "$sb/dl" "$1"
 }
 # sbnokeys FILE: FILE holds no part of either key.
 sbnokeys() {
   if grep -q -e testusignsecretkeybytes -e testecprivatekeybytes "$1"; then fail "a key appeared in $1"; fi
 }
+# sbruns: the build run first, then the signing run, nothing else; their
+# docker options (before the image) in $sb/build-opts and $sb/sign-opts.
+sbruns() {
+  grep '^run ' "$sb/args" >"$sb/runs"
+  [ "$(wc -l <"$sb/runs" | tr -d ' ')" = 2 ] || fail "sdk-build.sh: want two docker runs: $(cat "$sb/runs")"
+  sed -n '1s/^run \(.*\) openwrt\/sdk:.*/\1/p' "$sb/runs" >"$sb/build-opts"
+  sed -n '2s/^run \(.*\) openwrt\/sdk:.*/\1/p' "$sb/runs" >"$sb/sign-opts"
+  if [ ! -s "$sb/build-opts" ] || [ ! -s "$sb/sign-opts" ]; then fail "sdk-build.sh: unexpected docker runs: $(cat "$sb/runs")"; fi
+  for o in build sign; do
+    if grep -q -E -- '(^| )(-e|--env|--env-file)( |=|$)' "$sb/$o-opts"; then
+      fail "sdk-build.sh passed an environment variable to the $o container: $(cat "$sb/$o-opts")"
+    fi
+  done
+  if grep -q -E -- '(^| )(-i|--interactive)( |$)' "$sb/build-opts"; then
+    fail "the build container gets standard input: $(cat "$sb/build-opts")"
+  fi
+  for o in '--rm' '-i' '--network none' '--read-only' '--log-driver none' '--cap-drop ALL' \
+    '--security-opt no-new-privileges' '--entrypoint /bin/sh'; do
+    case " $(cat "$sb/sign-opts") " in
+      *" $o "*) ;;
+      *) fail "the signing container lacks $o: $(cat "$sb/sign-opts")" ;;
+    esac
+  done
+  [ "$(grep -o -- ' -v ' "$sb/sign-opts" | wc -l | tr -d ' ')" = 1 ] || fail "the signing container has more than one mount: $(cat "$sb/sign-opts")"
+  grep -qx 'env KEY_BUILD= PRIVATE_KEY=' "$sb/env" || fail "a key was in docker's environment: $(cat "$sb/env")"
+  [ "$(grep -c -v -x 'env KEY_BUILD= PRIVATE_KEY=' "$sb/env" || true)" = 0 ] || fail "a key was in docker's environment: $(cat "$sb/env")"
+}
 OVP_STUB_ARCH=x86_64 OVP_STUB_FORMAT=ipk sdkb "$sb/out1" 24.10 >"$sb/log" 2>&1 || fail "sdk-build.sh 24.10: $(cat "$sb/log")"
-for f in omniviewplus-agent_1.2.3-r1_x86_64.ipk luci-app-omniviewplus_1.2.3-r1_all.ipk luci-i18n-omniviewplus-zh-cn_1.2.3_all.ipk Packages.sig; do
+for f in omniviewplus-agent_1.2.3-r1_x86_64.ipk luci-app-omniviewplus_1.2.3-r1_all.ipk luci-i18n-omniviewplus-zh-cn_1.2.3_all.ipk Packages Packages.sig; do
   [ -f "$sb/out1/$f" ] || fail "sdk-build.sh 24.10 did not copy $f"
 done
-# The key goes over standard input only: not in docker's environment, not in
-# an argument.
-[ "$(cat "$sb/stdin")" = "$sbkey_usign" ] || fail "sdk-build.sh 24.10 did not send exactly KEY_BUILD on standard input"
-grep -qx 'env KEY_BUILD=' "$sb/env" || fail "sdk-build.sh 24.10 left KEY_BUILD in docker's environment"
-grep -qx 'env PRIVATE_KEY=' "$sb/env" || fail "sdk-build.sh 24.10 left PRIVATE_KEY in docker's environment"
-grep -q -- '^run --rm -i --log-driver none ' "$sb/args" || fail "sdk-build.sh: docker run without -i or with a log: $(cat "$sb/args")"
-grep -q -- ' sdk-build key-build$' "$sb/args" || fail "sdk-build.sh 24.10: the container does not write key-build: $(cat "$sb/args")"
-sed -n 's/^run \(.*\) openwrt\/sdk:.*/\1/p' "$sb/args" >"$sb/opts"
-[ -s "$sb/opts" ] || fail "sdk-build.sh: no docker run: $(cat "$sb/args")"
-if grep -q -E -- '(^| )(-e|--env|--env-file)( |=|$)' "$sb/opts"; then fail "sdk-build.sh passed an environment variable to the container: $(cat "$sb/opts")"; fi
-grep -q 'openwrt/sdk:x86_64-v24.10.8@sha256:' "$sb/args" || fail "sdk-build.sh did not use the pinned SDK image: $(cat "$sb/args")"
+sbruns
+[ "$(cat "$sb/stdin")" = "$sbkey_usign" ] || fail "the 24.10 signing container did not get exactly KEY_BUILD on standard input"
+[ "$(cat "$sb/signdir")" = Packages ] || fail "the 24.10 signing container saw more than Packages: $(cat "$sb/signdir")"
+grep -q 'usign -S -m Packages -s - -x Packages.sig' "$sb/args" || fail "the 24.10 signing container does not run usign on Packages"
+grep -q 'openwrt/sdk:x86_64-v24.10.8@sha256:' "$sb/build-opts" "$sb/runs" || fail "sdk-build.sh did not use the pinned SDK image: $(cat "$sb/runs")"
 sbnokeys "$sb/args"
 sbnokeys "$sb/log"
 OVP_STUB_ARCH=x86_64 OVP_STUB_FORMAT=apk sdkb "$sb/out2" 25.12 >"$sb/log" 2>&1 || fail "sdk-build.sh 25.12: $(cat "$sb/log")"
-[ -f "$sb/out2/packages.adb" ] || fail "sdk-build.sh 25.12 did not copy packages.adb"
-[ "$(cat "$sb/stdin")" = "$sbkey_apk" ] || fail "sdk-build.sh 25.12 did not send exactly PRIVATE_KEY on standard input"
-grep -qx 'env KEY_BUILD=' "$sb/env" || fail "sdk-build.sh 25.12 left KEY_BUILD in docker's environment"
-grep -qx 'env PRIVATE_KEY=' "$sb/env" || fail "sdk-build.sh 25.12 left PRIVATE_KEY in docker's environment"
-grep -q -- ' sdk-build private-key.pem$' "$sb/args" || fail "sdk-build.sh 25.12: the container does not write private-key.pem: $(cat "$sb/args")"
+grep -qx signed "$sb/out2/packages.adb" || fail "sdk-build.sh 25.12 did not copy the signed packages.adb"
+sbruns
+[ "$(cat "$sb/stdin")" = "$sbkey_apk" ] || fail "the 25.12 signing container did not get exactly PRIVATE_KEY on standard input"
+[ "$(cat "$sb/signdir")" = packages.adb ] || fail "the 25.12 signing container saw more than packages.adb: $(cat "$sb/signdir")"
+grep -q 'apk adbsign --allow-untrusted --reset-signatures --sign-key /tmp/key packages.adb' "$sb/args" ||
+  fail "the 25.12 signing container does not run apk adbsign on packages.adb"
 sbnokeys "$sb/args"
 sbnokeys "$sb/log"
 # expect_sb OUT REASON SERIES [ARCH]: sdk-build.sh fails for REASON and
@@ -442,14 +484,17 @@ expect_sb "$sb/x" 'ARCH must be' 24.10 '../x86_64'
 expect_sb "$sb/out1" 'already exists' 24.10
 OVP_STUB_LEAK=1 expect_sb "$sb/x" 'looks like a private key' 24.10
 OVP_STUB_LEAK_BYTES=1 expect_sb "$sb/x" 'holds the signing key' 24.10
-OVP_STUB_NOINDEX=1 expect_sb "$sb/x" 'no signed index Packages.sig' 24.10
+OVP_STUB_NOINDEX=1 expect_sb "$sb/x" 'the SDK wrote no index Packages' 24.10
+[ ! -s "$sb/stdin" ] || fail "sdk-build.sh sent the key although the build wrote no index"
 OVP_STUB_FAIL=1 expect_sb "$sb/x" 'the SDK build failed' 24.10
+[ ! -s "$sb/stdin" ] || fail "sdk-build.sh sent the key after a failed build"
+OVP_STUB_SIGNFAIL=1 expect_sb "$sb/x" 'signing failed' 24.10
 OVP_STUB_ENDPOINT=tcp://192.0.2.1:2375 expect_sb "$sb/x" 'use a local one' 24.10
 if grep -q '^run' "$sb/args"; then fail "sdk-build.sh ran docker with a remote daemon"; fi
 # Without the key of its series, docker is not even asked.
 : >"$sb/args"
 if PATH="$sb/bin:$PATH" OVP_STUB_ARGS="$sb/args" OVP_STUB_ENV="$sb/env" OVP_STUB_STDIN="$sb/stdin" \
-  KEY_BUILD='' PRIVATE_KEY="$sbkey_apk" \
+  OVP_STUB_SIGNDIR="$sb/signdir" KEY_BUILD='' PRIVATE_KEY="$sbkey_apk" \
   sh "$here/sdk-build.sh" 24.10 x86_64 "$sb/src" "$sb/dl" "$sb/x" 2>"$sb/err"; then
   fail "sdk-build.sh ran without KEY_BUILD"
 fi
@@ -460,14 +505,13 @@ grep -q 'KEY_BUILD (the usign secret key) is empty' "$sb/err" || fail "sdk-build
 echo 'other bytes' >"$sb/dl/ovp-agent_1.2.3_linux_amd64.tar.gz"
 expect_sb "$sb/x" 'does not match OVP_HASH_amd64' 24.10
 echo 'fake agent archive' >"$sb/dl/ovp-agent_1.2.3_linux_amd64.tar.gz"
-: >"$sb/dl/ovp-agent_1.2.3_linux_amd64.tar.gz.part"
 : >"$sb/dl/ovp-agent_1.2.4_linux_amd64.tar.gz"
 expect_sb "$sb/x" 'is not an archive of version 1.2.3' 24.10
-rm "$sb/dl/ovp-agent_1.2.4_linux_amd64.tar.gz" "$sb/dl/ovp-agent_1.2.3_linux_amd64.tar.gz.part"
+rm "$sb/dl/ovp-agent_1.2.4_linux_amd64.tar.gz"
 : >"$sb/dl/ovp-agent_1.2.3_linux_mips.tar.gz"
 expect_sb "$sb/x" 'has no OVP_HASH_mips' 24.10
 rm "$sb/dl/ovp-agent_1.2.3_linux_mips.tar.gz"
-# The image gets the key, so it must be pinned by digest: every line of
+# The images get the key, so they must be pinned by digest: every line of
 # targets.txt is, and a line images.sh does not pin is refused.
 # shellcheck source=../omniviewplus-agent/test/images.sh disable=SC1091
 . "$here/../omniviewplus-agent/test/images.sh"
@@ -482,8 +526,10 @@ mkdir -p "$tt/scripts" "$tt/omniviewplus-agent/test"
 cp "$here/sdk-build.sh" "$tt/scripts/"
 cp "$here/../omniviewplus-agent/test/images.sh" "$tt/omniviewplus-agent/test/"
 printf '24.10 24.10.8 x86_64\n24.10 24.10.8 mipsel_74kc\n' >"$tt/targets.txt"
+: >"$sb/args"
 if PATH="$sb/bin:$PATH" OVP_STUB_ARGS="$sb/args" OVP_STUB_ENV="$sb/env" OVP_STUB_STDIN="$sb/stdin" \
-  KEY_BUILD="$sbkey_usign" sh "$tt/scripts/sdk-build.sh" 24.10 mipsel_74kc "$sb/src" "$sb/dl" "$sb/x" >"$sb/log" 2>&1; then
+  OVP_STUB_SIGNDIR="$sb/signdir" KEY_BUILD="$sbkey_usign" \
+  sh "$tt/scripts/sdk-build.sh" 24.10 mipsel_74kc "$sb/src" "$sb/dl" "$sb/x" >"$sb/log" 2>&1; then
   fail "sdk-build.sh used an SDK image without a digest"
 fi
 grep -q 'is not pinned by digest' "$sb/log" || fail "sdk-build.sh: wrong reason: $(cat "$sb/log")"
