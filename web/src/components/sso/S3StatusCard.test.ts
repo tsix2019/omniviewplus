@@ -44,6 +44,7 @@ describe('S3StatusCard', () => {
     expect(text).toContain('AccessDenied <b>x</b>')
     expect(w.find('dd b').exists()).toBe(false)
     expect(text).toContain('Failing')
+    expect(text).not.toContain('Not yet run')
     expect(w.find('input').exists()).toBe(false)
   })
 
@@ -52,7 +53,17 @@ describe('S3StatusCard', () => {
     const w = mount(S3StatusCard, mountOptions())
     await flushPromises()
     expect(w.text()).toContain('None yet')
-    expect(w.text()).toContain('OK')
+    expect(w.text()).toContain('Not yet run')
+    expect(w.find('.pill--muted').text()).toBe('Not yet run')
+    expect(w.text()).not.toContain('OK')
+    expect(w.text()).not.toContain('Failing')
+  })
+
+  it('says OK after a successful upload', async () => {
+    vi.mocked(apiFetch).mockResolvedValue({ ...off, configured: true, endpoint: 'https://s3.example.com', bucket: 'b', last_upload_at: 1790000000000, last_object: 'ovp-1.db' })
+    const w = mount(S3StatusCard, mountOptions())
+    await flushPromises()
+    expect(w.find('.pill--ok').text()).toBe('OK')
   })
 
   it('marks a plain-http endpoint', async () => {

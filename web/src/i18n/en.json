@@ -821,6 +821,7 @@
     "never": "None yet",
     "ok": "OK",
     "failing": "Failing",
+    "notRun": "Not yet run",
     "insecure": "Unencrypted HTTP"
   },
   "p2common": {

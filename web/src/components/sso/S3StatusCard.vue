@@ -31,7 +31,9 @@ onMounted(async () => {
   <GlassCard :title="t('s3.title')">
     <template v-if="status?.configured" #actions>
       <StatusPill v-if="plainHttp" tone="warn">{{ t('s3.insecure') }}</StatusPill>
-      <StatusPill :tone="status.last_error === '' ? 'ok' : 'crit'">{{ status.last_error === '' ? t('s3.ok') : t('s3.failing') }}</StatusPill>
+      <StatusPill v-if="status.last_error !== ''" tone="crit">{{ t('s3.failing') }}</StatusPill>
+      <StatusPill v-else-if="status.last_upload_at > 0" tone="ok">{{ t('s3.ok') }}</StatusPill>
+      <StatusPill v-else tone="muted">{{ t('s3.notRun') }}</StatusPill>
     </template>
     <HintBox v-if="failed" kind="error" />
     <p v-else-if="!status" class="muted">{{ t('p2common.state.loading') }}</p>

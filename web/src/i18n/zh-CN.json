@@ -821,6 +821,7 @@
     "never": "尚无",
     "ok": "正常",
     "failing": "失败",
+    "notRun": "尚未运行",
     "insecure": "未加密的 HTTP"
   },
   "p2common": {
