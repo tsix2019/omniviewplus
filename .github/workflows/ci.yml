@@ -174,6 +174,8 @@ jobs:
           shellcheck -s sh hub/installer/install.sh deploy/install-hub.sh scripts/embed-web.sh packaging/openwrt/update-hashes.sh packaging/openwrt/scripts/*.sh
           # The OpenWrt init script and its test declare shell=dash: BusyBox ash has local.
           shellcheck -x packaging/openwrt/omniviewplus-agent/files/omniviewplus.init packaging/openwrt/omniviewplus-agent/test/init_test.sh packaging/openwrt/omniviewplus-agent/test/sdk_test.sh packaging/openwrt/omniviewplus-agent/test/rootfs_check.sh packaging/openwrt/omniviewplus-agent/test/depends_test.sh packaging/openwrt/omniviewplus-agent/test/images.sh
+          # The OpenWrt feed, LuCI and iStore test and helper scripts, and the site's feed script.
+          shellcheck -s sh packaging/openwrt/tests/rootfs-test.sh packaging/openwrt/luci-app-omniviewplus/tests/rpcd/run.sh packaging/istore/check.sh packaging/istore/make-logo.sh packaging/istore/app-meta-omniviewplus/config.sh scripts/site-add-openwrt-feed.sh scripts/test-site-add-openwrt-feed.sh
       - name: Syntax check with dash and busybox ash
         run: |
           set -eu
@@ -191,6 +193,11 @@ jobs:
           set -eu
           dash packaging/openwrt/scripts/test.sh
           busybox sh packaging/openwrt/scripts/test.sh
+      - name: Site feed script and iStore metadata tests (dash)
+        run: |
+          set -eu
+          dash scripts/test-site-add-openwrt-feed.sh
+          dash packaging/istore/check.sh
       - name: Dry run under busybox ash
         run: |
           set -eu

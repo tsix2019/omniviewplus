@@ -13,7 +13,7 @@ LUCI_URL:=https://github.com/tsix2019/omniviewplus
 LUCI_MAINTAINER:=OmniViewPlus <tsix2019@gmail.com>
 
 # Replaced with the release version by packaging/openwrt/scripts/set-luci-version.sh
-# in .github/workflows/openwrt.yml.
+# in .github/workflows/release.yml (and openwrt.yml).
 PKG_VERSION:=0.0.0
 PKG_RELEASE:=1
 PKG_LICENSE:=Apache-2.0

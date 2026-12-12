@@ -322,6 +322,142 @@ else
   echo "skip gen-keys.sh, check-keys.sh (docker stub): no openssl"
 fi
 
+# --- sdk-build.sh with a docker stub: which key reaches the container and how,
+# the checks before the build, and the checks of what the SDK wrote.
+sb="$work/sb"
+mkdir -p "$sb/bin" "$sb/src/omniviewplus-agent/test" "$sb/src/luci-app-omniviewplus" "$sb/dl"
+echo 'fake agent archive' >"$sb/dl/ovp-agent_1.2.3_linux_amd64.tar.gz"
+sbhash=$(sha256sum "$sb/dl/ovp-agent_1.2.3_linux_amd64.tar.gz" | cut -d ' ' -f 1)
+printf 'PKG_VERSION:=1.2.3\nPKG_RELEASE:=1\nOVP_HASH_amd64:=%s\nOVP_HASH_arm64:=%064d\n' "$sbhash" 0 >"$sb/src/omniviewplus-agent/Makefile"
+printf 'PKG_VERSION:=1.2.3\n' >"$sb/src/luci-app-omniviewplus/Makefile"
+cat >"$sb/bin/docker" <<'STUB'
+#!/bin/sh
+# Records the arguments and whether the keys are in the environment; for
+# "run", writes what the SDK would into the /builder/bin mount.
+printf '%s\n' "$*" >>"$OVP_STUB_ARGS"
+case "$1" in
+  context) echo "${OVP_STUB_ENDPOINT:-unix:///var/run/docker.sock}" ;;
+  run)
+    {
+      echo "KEY_BUILD=${KEY_BUILD:+set}"
+      echo "PRIVATE_KEY=${PRIVATE_KEY:+set}"
+      [ -z "${KEY_BUILD:-}" ] || printf '%s\n' "$KEY_BUILD"
+      [ -z "${PRIVATE_KEY:-}" ] || printf '%s\n' "$PRIVATE_KEY"
+    } >>"$OVP_STUB_KEYS"
+    bin=''
+    feed=''
+    for a in "$@"; do
+      case "$a" in
+        *:/builder/bin) bin=${a%:/builder/bin} ;;
+        *:/feed:ro) feed=${a%:/feed:ro} ;;
+      esac
+    done
+    if [ -e "$feed/omniviewplus-agent/test" ]; then
+      echo "stub: the package tests reached the feed" >&2
+      exit 1
+    fi
+    [ -z "${OVP_STUB_FAIL:-}" ] || exit 1
+    d="$bin/packages/$OVP_STUB_ARCH/omniviewplus"
+    mkdir -p "$d"
+    if [ "$OVP_STUB_FORMAT" = ipk ]; then
+      : >"$d/omniviewplus-agent_1.2.3-r1_x86_64.ipk"
+      : >"$d/luci-app-omniviewplus_1.2.3-r1_all.ipk"
+      : >"$d/luci-i18n-omniviewplus-zh-cn_0.1.2_all.ipk"
+      [ -n "${OVP_STUB_NOINDEX:-}" ] || echo sig >"$d/Packages.sig"
+    else
+      : >"$d/omniviewplus-agent-1.2.3-r1.apk"
+      : >"$d/luci-app-omniviewplus-1.2.3-r1.apk"
+      : >"$d/luci-i18n-omniviewplus-zh-cn-0.1.2.apk"
+      [ -n "${OVP_STUB_NOINDEX:-}" ] || echo adb >"$d/packages.adb"
+    fi
+    [ -z "${OVP_STUB_LEAK:-}" ] || echo key >"$d/key-build"
+    ;;
+  *) exit 1 ;;
+esac
+STUB
+chmod 755 "$sb/bin/docker"
+sbkey_usign='untrusted comment: test secret key
+RWRCSwAAAAtestusignsecretkeybytes'
+sbkey_apk='-----BEGIN EC PRIVATE KEY-----
+testecprivatekeybytes
+-----END EC PRIVATE KEY-----'
+# sdkb OUT SERIES [ARCH] runs sdk-build.sh with both keys set and tracing on.
+sdkb() {
+  : >"$sb/args"
+  : >"$sb/keys"
+  PATH="$sb/bin:$PATH" OVP_STUB_ARGS="$sb/args" OVP_STUB_KEYS="$sb/keys" \
+    KEY_BUILD="$sbkey_usign" PRIVATE_KEY="$sbkey_apk" \
+    sh -x "$here/sdk-build.sh" "$2" "${3:-x86_64}" "$sb/src" "$sb/dl" "$1"
+}
+# sbnokeys FILE: FILE holds no part of either key.
+sbnokeys() {
+  if grep -q -e testusignsecretkeybytes -e testecprivatekeybytes "$1"; then fail "a key appeared in $1"; fi
+}
+OVP_STUB_ARCH=x86_64 OVP_STUB_FORMAT=ipk sdkb "$sb/out1" 24.10 >"$sb/log" 2>&1 || fail "sdk-build.sh 24.10: $(cat "$sb/log")"
+for f in omniviewplus-agent_1.2.3-r1_x86_64.ipk luci-app-omniviewplus_1.2.3-r1_all.ipk luci-i18n-omniviewplus-zh-cn_0.1.2_all.ipk Packages.sig; do
+  [ -f "$sb/out1/$f" ] || fail "sdk-build.sh 24.10 did not copy $f"
+done
+grep -qx 'KEY_BUILD=set' "$sb/keys" || fail "sdk-build.sh 24.10 did not hand KEY_BUILD to the container"
+grep -qx 'PRIVATE_KEY=' "$sb/keys" || fail "sdk-build.sh 24.10 handed PRIVATE_KEY to the container"
+grep -q testusignsecretkeybytes "$sb/keys" || fail "the container got another KEY_BUILD"
+grep -q -- '-e KEY_BUILD ' "$sb/args" || fail "sdk-build.sh did not pass KEY_BUILD by name: $(cat "$sb/args")"
+grep -q -- '--log-driver none' "$sb/args" || fail "sdk-build.sh kept a container log: $(cat "$sb/args")"
+grep -q 'openwrt/sdk:x86_64-v24.10.8@sha256:' "$sb/args" || fail "sdk-build.sh did not use the pinned SDK image: $(cat "$sb/args")"
+sbnokeys "$sb/args"
+sbnokeys "$sb/log"
+OVP_STUB_ARCH=x86_64 OVP_STUB_FORMAT=apk sdkb "$sb/out2" 25.12 >"$sb/log" 2>&1 || fail "sdk-build.sh 25.12: $(cat "$sb/log")"
+[ -f "$sb/out2/packages.adb" ] || fail "sdk-build.sh 25.12 did not copy packages.adb"
+grep -qx 'PRIVATE_KEY=set' "$sb/keys" || fail "sdk-build.sh 25.12 did not hand PRIVATE_KEY to the container"
+grep -qx 'KEY_BUILD=' "$sb/keys" || fail "sdk-build.sh 25.12 handed KEY_BUILD to the container"
+grep -q testecprivatekeybytes "$sb/keys" || fail "the container got another PRIVATE_KEY"
+grep -q -- '-e PRIVATE_KEY ' "$sb/args" || fail "sdk-build.sh did not pass PRIVATE_KEY by name: $(cat "$sb/args")"
+sbnokeys "$sb/args"
+sbnokeys "$sb/log"
+# expect_sb OUT REASON SERIES [ARCH]: sdk-build.sh fails for REASON and
+# creates no OUT.
+expect_sb() {
+  sbout=$1
+  reason=$2
+  shift 2
+  existed=0
+  [ ! -e "$sbout" ] || existed=1
+  if OVP_STUB_ARCH=x86_64 OVP_STUB_FORMAT=ipk sdkb "$sbout" "$@" >"$sb/log" 2>&1; then
+    fail "sdk-build.sh did not fail: $reason"
+  fi
+  grep -q -- "$reason" "$sb/log" || fail "sdk-build.sh: wrong reason, want '$reason': $(cat "$sb/log")"
+  [ "$existed" = 1 ] || [ ! -e "$sbout" ] || fail "sdk-build.sh left $sbout after: $reason"
+  sbnokeys "$sb/log"
+}
+expect_sb "$sb/x" 'SERIES must be 24.10 or 25.12' 23.05
+expect_sb "$sb/x" 'is not a line of' 24.10 arm_cortex-a9
+expect_sb "$sb/x" 'ARCH must be' 24.10 '../x86_64'
+expect_sb "$sb/out1" 'already exists' 24.10
+OVP_STUB_LEAK=1 expect_sb "$sb/x" 'looks like a private key' 24.10
+OVP_STUB_NOINDEX=1 expect_sb "$sb/x" 'no signed index Packages.sig' 24.10
+OVP_STUB_FAIL=1 expect_sb "$sb/x" 'the SDK build failed' 24.10
+OVP_STUB_ENDPOINT=tcp://192.0.2.1:2375 expect_sb "$sb/x" 'use a local one' 24.10
+if grep -q '^run' "$sb/args"; then fail "sdk-build.sh ran docker with a remote daemon"; fi
+# Without the key of its series, docker is not even asked.
+: >"$sb/args"
+if PATH="$sb/bin:$PATH" OVP_STUB_ARGS="$sb/args" OVP_STUB_KEYS="$sb/keys" KEY_BUILD='' PRIVATE_KEY="$sbkey_apk" \
+  sh "$here/sdk-build.sh" 24.10 x86_64 "$sb/src" "$sb/dl" "$sb/x" 2>"$sb/err"; then
+  fail "sdk-build.sh ran without KEY_BUILD"
+fi
+grep -q 'KEY_BUILD (the usign secret key) is empty' "$sb/err" || fail "sdk-build.sh: wrong reason: $(cat "$sb/err")"
+[ ! -s "$sb/args" ] || fail "sdk-build.sh called docker without KEY_BUILD"
+# The SDK takes whatever it finds in dl/ unchecked, so the archives are
+# checked against the agent Makefile first.
+echo 'other bytes' >"$sb/dl/ovp-agent_1.2.3_linux_amd64.tar.gz"
+expect_sb "$sb/x" 'does not match OVP_HASH_amd64' 24.10
+echo 'fake agent archive' >"$sb/dl/ovp-agent_1.2.3_linux_amd64.tar.gz"
+: >"$sb/dl/ovp-agent_1.2.4_linux_amd64.tar.gz"
+expect_sb "$sb/x" 'is not an archive of version 1.2.3' 24.10
+rm "$sb/dl/ovp-agent_1.2.4_linux_amd64.tar.gz"
+: >"$sb/dl/ovp-agent_1.2.3_linux_mips.tar.gz"
+expect_sb "$sb/x" 'has no OVP_HASH_mips' 24.10
+rm "$sb/dl/ovp-agent_1.2.3_linux_mips.tar.gz"
+ok "sdk-build.sh (docker stub)"
+
 # --- pins.sh (only once the maintainer has generated the keys, Task 8)
 if [ -f "$here/../keys/omniviewplus-usign.pub" ] && [ -f "$here/pins.sh" ]; then
   sh "$here/pins.sh" check

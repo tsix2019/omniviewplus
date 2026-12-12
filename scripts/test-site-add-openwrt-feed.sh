@@ -77,7 +77,7 @@ expect_refused() {
   grep -q "$3" "$work/out" || fail "$2 was refused for another reason: $(cat "$work/out")"
   [ "$(cat "$work/dist/marker")" = old ] || fail "$2 changed dist"
   [ ! -e "$work/dist/openwrt" ] || fail "$2 left openwrt/ in dist"
-  [ ! -e "$work/dist/index.html" ] && [ ! -e "$work/dist/evil" ] || fail "$2 unpacked something"
+  if [ -e "$work/dist/index.html" ] || [ -e "$work/dist/evil" ]; then fail "$2 unpacked something"; fi
   echo "ok   refuses $2"
 }
 

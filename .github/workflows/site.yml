@@ -10,6 +10,7 @@ on:
       - "*.md"
       - "lychee.toml"
       - "scripts/site-add-openwrt-feed.sh"
+      - "scripts/test-site-add-openwrt-feed.sh"
       - ".github/workflows/site.yml"
   pull_request:
     paths:
@@ -19,6 +20,7 @@ on:
       - "*.md"
       - "lychee.toml"
       - "scripts/site-add-openwrt-feed.sh"
+      - "scripts/test-site-add-openwrt-feed.sh"
       - ".github/workflows/site.yml"
   workflow_dispatch:
 
@@ -59,6 +61,9 @@ jobs:
         working-directory: site
         run: pnpm test
 
+      - name: Test the OpenWrt feed script
+        run: sh scripts/test-site-add-openwrt-feed.sh
+
       - name: Check metadata and docs structure
         working-directory: site
         run: pnpm run check
@@ -86,7 +91,7 @@ jobs:
             README.md README.zh-CN.md CONTRIBUTING.md SECURITY.md
           fail: true
 
-      # openwrt.yml and release.yml attach the OpenWrt package feed to releases as
+      # release.yml attaches the OpenWrt package feed to releases as
       # openwrt-feed.tar.gz; the site serves it under /openwrt/ (phase 3 spec,
       # section 3.3). Added after the link check, which has no business crawling
       # package files, and checked against the release SHA256SUMS before it is

@@ -1,6 +1,8 @@
-# OpenWrt package builds of .github/workflows/openwrt.yml, one per line:
+# OpenWrt package builds, one per line (release.yml builds them all,
+# openwrt.yml only x86_64):
 #   <feed series> <SDK version> <package architecture>
-# The SDK image is ghcr.io/openwrt/sdk:<package architecture>-<SDK version>.
+# The SDK image is openwrt/sdk:<package architecture>-v<SDK version>, see
+# sdk_image in omniviewplus-agent/test/images.sh.
 # 25.12 renamed the RISC-V package architecture to riscv64_generic.
 # arm_cortex-a9_vfpv3-d16 is mvebu (Cortex-A9 with VFPv3-D16, so HAS_FPU is set);
 # the package selection is checked with omniviewplus-agent/test/depends_test.sh,

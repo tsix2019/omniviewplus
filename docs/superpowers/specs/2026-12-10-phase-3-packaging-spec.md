@@ -148,7 +148,7 @@ procd 脚本要点：
 
 ### 3.3 构建与软件源
 
-- 工作流 `.github/workflows/openwrt.yml`（由发布工作流在发布物上传后触发）：用 `openwrt/gh-action-sdk` 矩阵构建。
+- 正式发布（`vX.Y.Z`，预发布不出 OpenWrt 包）由发布工作流 `.github/workflows/release.yml` 在草稿阶段构建（决定 P3-e）：用固定的官方 SDK 镜像按矩阵构建（`packaging/openwrt/scripts/sdk-build.sh`），签名软件源，在 rootfs 容器中测试，再把软件源归档和单包加进草稿和签名的 `SHA256SUMS`，之后才发布。拉取请求由 `.github/workflows/openwrt.yml` 用一次性密钥只构建并测试 `x86_64`，不使用任何机密。
 
 | SDK | 包格式 | 架构 |
 |---|---|---|

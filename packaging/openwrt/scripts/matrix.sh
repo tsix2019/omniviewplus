@@ -1,5 +1,6 @@
 #!/bin/sh
-# Prints the build matrix of .github/workflows/openwrt.yml as JSON, read from
+# Prints the OpenWrt build matrix of .github/workflows/release.yml (all) and
+# openwrt.yml (x86_64) as JSON, read from
 # packaging/openwrt/targets.txt. Nothing is printed unless the whole file is
 # valid.
 # Usage: matrix.sh all|x86_64

@@ -51,13 +51,32 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # Builds, signs and uploads everything GoReleaser makes to the draft
+  # release and checks it. The draft is published by the publish job, after
+  # the OpenWrt jobs (phase 3, decision P3-e) have added their files.
   release:
     needs: web
     runs-on: ubuntu-latest
     permissions:
       contents: write
       packages: write
+    outputs:
+      openwrt: ${{ steps.kind.outputs.openwrt }}
     steps:
+      # OpenWrt packages exist only for plain vMAJOR.MINOR.PATCH releases
+      # (apk-tools 3 versions; phase 3 spec, section 3.3). A pre-release
+      # (v1.0.0-rc.1) or a version with build metadata gets none.
+      - name: Decide whether this release gets OpenWrt packages
+        id: kind
+        run: |
+          set -eu
+          if printf '%s\n' "$GITHUB_REF_NAME" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+'; then
+            echo "openwrt=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "$GITHUB_REF_NAME is not vMAJOR.MINOR.PATCH: no OpenWrt packages"
+            echo "openwrt=false" >>"$GITHUB_OUTPUT"
+          fi
+
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
@@ -100,10 +119,12 @@ jobs:
       # relsign (see "signs" in .goreleaser.yaml) and uploads everything to the
       # draft release that release-please created. The GitHub release stays a
       # draft (see "release" in .goreleaser.yaml), which update checks never
-      # see, until the next two steps have checked it; if any step fails, it is
-      # never published. The container images are different: this step pushes
-      # them to ghcr.io with their version tag before any check. Only "latest",
-      # which the install guides use, waits for the last step.
+      # see, until the publish job has checked it; if any job fails, it is
+      # never published. For a release with OpenWrt packages, the publish job
+      # adds them to the draft and replaces SHA256SUMS and its signature with
+      # ones that also cover them. The container images are different: this
+      # step pushes them to ghcr.io with their version tag before any check.
+      # Only "latest", which the install guides use, waits for the publish job.
       - name: Build, sign and upload
         uses: goreleaser/goreleaser-action@v7
         with:
@@ -115,8 +136,8 @@ jobs:
           OVP_RELEASE_SIGNING_KEY: ${{ secrets.OVP_RELEASE_SIGNING_KEY }}
 
       # verify uses only the embedded public key; no private key here. The
-      # files are downloaded from the draft, so this checks what will be
-      # published.
+      # files are downloaded from the draft, so this checks what GoReleaser
+      # uploaded.
       - name: Verify the uploaded signature and SHA256SUMS
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -138,6 +159,409 @@ jobs:
           (cd build/agents && sha256sum ovp-agent_*) | sort -k2 |
             diff - <(grep -E '  ovp-agent_[^ ]+_(linux|windows|darwin)_[a-z0-9]+(\.exe)?$' published/SHA256SUMS | sort -k2)
 
+      # The OpenWrt agent package repackages these archives. The draft's
+      # assets cannot be downloaded without a token, so the SDK gets them from
+      # here, with the signed SHA256SUMS they are checked against.
+      - name: Keep the Linux agent archives for the OpenWrt packages
+        if: steps.kind.outputs.openwrt == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: openwrt-input
+          path: |
+            published/SHA256SUMS
+            published/SHA256SUMS.sig
+            dist/ovp-agent_*_linux_*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  # OpenWrt packages (phase 3 spec, sections 3.3 and 3.4; decision P3-e): the
+  # SDK repackages the release's own agent archives, signs the package feeds
+  # with the release keys, and the feed is tested in OpenWrt rootfs
+  # containers, all while the release is still a draft. The publish job then
+  # adds openwrt-feed.tar.gz and the single packages to the draft and to the
+  # signed SHA256SUMS. These jobs follow the "Rules for the workflow" in
+  # docs/maintainers/openwrt-feed.md: the feed keys appear only in the env of
+  # the check-keys.sh step and of the SDK build step, never in $GITHUB_ENV,
+  # outputs, files or artifacts; jobs that hold a key restore no cache, keep
+  # no git credentials and run no npm code.
+  openwrt-prepare:
+    name: OpenWrt packages (prepare)
+    needs: release
+    if: needs.release.outputs.openwrt == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.sources.outputs.version }}
+      matrix: ${{ steps.matrix.outputs.matrix }}
+      assets: ${{ steps.matrix.outputs.assets }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      # Before anything is built: the secrets must belong to the public keys
+      # in packaging/openwrt/keys/, and install.sh must pin those keys. Fails
+      # until the maintainer has done the one-time setup of
+      # docs/maintainers/openwrt-feed.md.
+      - name: Check the feed signing keys
+        env:
+          OVP_OPENWRT_USIGN_KEY: ${{ secrets.OVP_OPENWRT_USIGN_KEY }}
+          OVP_OPENWRT_APK_KEY: ${{ secrets.OVP_OPENWRT_APK_KEY }}
+        run: sh packaging/openwrt/scripts/check-keys.sh
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: openwrt-input
+          path: openwrt-input
+
+      # update-hashes.sh verifies the signature of SHA256SUMS before it
+      # writes the hashes into the agent package; every archive the SDK gets
+      # must match its signed line.
+      - name: Write the release version and hashes into the packages
+        id: sources
+        run: |
+          set -eu
+          version=${GITHUB_REF_NAME#v}
+          sums=openwrt-input/published/SHA256SUMS
+          sh packaging/openwrt/update-hashes.sh "$version" --sums "$sums" --sig openwrt-input/published/SHA256SUMS.sig
+          sh packaging/openwrt/scripts/set-luci-version.sh "$version"
+          mkdir feed-dl feed-src
+          for f in openwrt-input/dist/ovp-agent_*_linux_*.tar.gz; do
+            name=${f##*/}
+            want=$(awk -v n="$name" '$2 == n { print $1 }' "$sums")
+            have=$(sha256sum "$f" | cut -d ' ' -f 1)
+            if [ -z "$want" ] || [ "$want" != "$have" ]; then
+              echo "::error::$name does not match the signed SHA256SUMS"
+              exit 1
+            fi
+            cp "$f" feed-dl/
+          done
+          # One archive per architecture the agent package knows.
+          want=$(grep -c '^OVP_HASH_' packaging/openwrt/omniviewplus-agent/Makefile)
+          test "$(find feed-dl -type f -name "ovp-agent_${version}_linux_*.tar.gz" | wc -l)" -eq "$want"
+          cp -R packaging/openwrt/omniviewplus-agent packaging/openwrt/luci-app-omniviewplus feed-src/
+          grep -E '^PKG_VERSION:=' feed-src/*/Makefile
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+
+      # The number of OpenWrt release files follows from targets.txt: one
+      # agent package per build, luci-app-omniviewplus and its zh-cn
+      # translation once per feed series, and openwrt-feed.tar.gz.
+      - name: Build matrix
+        id: matrix
+        run: |
+          set -eu
+          matrix=$(sh packaging/openwrt/scripts/matrix.sh all)
+          builds=$(printf '%s' "$matrix" | jq '.include | length')
+          series=$(printf '%s' "$matrix" | jq '[.include[].series] | unique | length')
+          echo "$builds builds in $series feed series"
+          {
+            echo "matrix=$matrix"
+            echo "assets=$((builds + 2 * series + 1))"
+          } >>"$GITHUB_OUTPUT"
+
+      - name: Collect the public keys
+        run: |
+          set -eu
+          mkdir feed-keys
+          cp packaging/openwrt/keys/omniviewplus-usign.pub packaging/openwrt/keys/omniviewplus-apk.pem feed-keys/
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: openwrt-feed-src
+          path: feed-src/
+          if-no-files-found: error
+          retention-days: 7
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: openwrt-feed-dl
+          path: feed-dl/
+          if-no-files-found: error
+          retention-days: 7
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: openwrt-feed-keys
+          path: feed-keys/
+          if-no-files-found: error
+          retention-days: 7
+
+  openwrt-build:
+    name: OpenWrt SDK ${{ matrix.sdk }} ${{ matrix.arch }}
+    needs: openwrt-prepare
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.openwrt-prepare.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: openwrt-feed-src
+          path: feed-src
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: openwrt-feed-dl
+          path: feed-dl
+
+      # sdk-build.sh hands the SDK container only the key of this series and
+      # writes it nowhere else (docs/maintainers/openwrt-feed.md).
+      - name: Build and sign with the OpenWrt SDK
+        env:
+          KEY_BUILD: ${{ secrets.OVP_OPENWRT_USIGN_KEY }}
+          PRIVATE_KEY: ${{ secrets.OVP_OPENWRT_APK_KEY }}
+          SERIES: ${{ matrix.series }}
+          ARCH: ${{ matrix.arch }}
+        run: sh packaging/openwrt/scripts/sdk-build.sh "$SERIES" "$ARCH" feed-src feed-dl "pkgs-$SERIES-$ARCH"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pkgs-${{ matrix.series }}-${{ matrix.arch }}
+          path: pkgs-${{ matrix.series }}-${{ matrix.arch }}/
+          if-no-files-found: error
+          retention-days: 7
+
+  openwrt-feed:
+    name: OpenWrt feed (assemble)
+    needs: [openwrt-prepare, openwrt-build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: pkgs-*
+          path: artifacts
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: openwrt-feed-keys
+          path: feed-keys
+
+      # assemble-feed.sh archives the feed with "tar -C OUT openwrt", so every
+      # path starts with openwrt/, as scripts/site-add-openwrt-feed.sh needs.
+      - name: Assemble
+        env:
+          MATRIX: ${{ needs.openwrt-prepare.outputs.matrix }}
+          ASSETS: ${{ needs.openwrt-prepare.outputs.assets }}
+        run: |
+          set -eu
+          want=$(printf '%s' "$MATRIX" | jq '.include | length')
+          got=$(find artifacts -mindepth 1 -maxdepth 1 -type d -name 'pkgs-*' | wc -l)
+          if [ "$got" -ne "$want" ]; then
+            echo "::error::$got package builds, want $want"
+            exit 1
+          fi
+          sh packaging/openwrt/scripts/assemble-feed.sh artifacts feed-keys out
+          ls -l out out/assets
+          files=$(($(find out/assets -type f | wc -l) + 1))
+          if [ "$files" -ne "$ASSETS" ]; then
+            echo "::error::$files OpenWrt release files, want $ASSETS"
+            exit 1
+          fi
+          if find out/assets -type f ! -name 'openwrt-*' | grep -q .; then
+            echo "::error::a single package file name does not start with openwrt-"
+            exit 1
+          fi
+          if tar -tzf out/openwrt-feed.tar.gz | grep -v -E '^openwrt(/|$)'; then
+            echo "::error::openwrt-feed.tar.gz has paths outside openwrt/"
+            exit 1
+          fi
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: openwrt-feed
+          path: |
+            out/openwrt-feed.tar.gz
+            out/assets/
+          if-no-files-found: error
+          retention-days: 7
+
+  # The release keys are pinned in install.sh, so install.sh gets no test
+  # key hooks here: this fails until the pins of the committed public keys
+  # are in install.sh (docs/maintainers/openwrt-feed.md).
+  openwrt-e2e:
+    name: OpenWrt rootfs test ${{ matrix.series }}
+    needs: [openwrt-prepare, openwrt-feed]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        series: ["24.10", "25.12"]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Build the test hub
+        run: go build -tags nowebui -o "$RUNNER_TEMP/ovp-hub" ./hub/cmd/ovp-hub
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: openwrt-feed
+          path: out
+
+      - name: Unpack the feed
+        run: mkdir feedroot && tar -xzf out/openwrt-feed.tar.gz -C feedroot
+
+      # Needs network: the rootfs image, and the packages' dependencies from
+      # the official OpenWrt feeds.
+      - name: Install, connect, query and uninstall
+        env:
+          SERIES: ${{ matrix.series }}
+          VERSION: ${{ needs.openwrt-prepare.outputs.version }}
+        run: sh packaging/openwrt/tests/rootfs-test.sh "$SERIES" "$VERSION" feedroot "$RUNNER_TEMP/ovp-hub"
+
+  # Publishes the draft once everything is checked. For a release with
+  # OpenWrt packages that is after the rootfs tests: their files are added to
+  # the draft, and SHA256SUMS is extended by their lines and signed again, so
+  # the signature covers them; a re-run replaces what an earlier attempt added.
+  # A release without them (a pre-release) is published as GoReleaser left it.
+  publish:
+    needs: [release, openwrt-prepare, openwrt-feed, openwrt-e2e]
+    if: >-
+      !cancelled() && needs.release.result == 'success' &&
+      (needs.release.outputs.openwrt != 'true' || needs.openwrt-e2e.result == 'success')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+      actions: write
+    env:
+      OPENWRT: ${{ needs.release.outputs.openwrt }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # No cache, as in the release job.
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Check that the signing key matches the embedded public key
+        if: env.OPENWRT == 'true'
+        env:
+          OVP_RELEASE_SIGNING_KEY: ${{ secrets.OVP_RELEASE_SIGNING_KEY }}
+        run: go run ./internal/ghrelease/cmd/relsign check
+
+      - uses: actions/download-artifact@v8
+        if: env.OPENWRT == 'true'
+        with:
+          name: openwrt-feed
+          path: openwrt
+
+      # Only a draft is ever changed. The lines of an earlier attempt are
+      # dropped (they start with "openwrt-", which no GoReleaser file does)
+      # and made again from this run's files.
+      - name: Add the OpenWrt files to SHA256SUMS
+        if: env.OPENWRT == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          draft=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)
+          if [ "$draft" != true ]; then
+            echo "::error::release $GITHUB_REF_NAME is not a draft any more; its files are not changed"
+            exit 1
+          fi
+          mkdir draft signed
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --pattern SHA256SUMS --pattern SHA256SUMS.sig --dir draft
+          go run ./internal/ghrelease/cmd/relsign verify -in draft/SHA256SUMS -sig draft/SHA256SUMS.sig
+          grep -v -E '^[0-9a-f]{64}  openwrt-' draft/SHA256SUMS >signed/SHA256SUMS || true
+          test "$(wc -l < signed/SHA256SUMS)" -eq 28
+          # Written in GoReleaser's format, "<sha256>  <name>", which
+          # scripts/site-add-openwrt-feed.sh and the checks below expect.
+          for f in openwrt/openwrt-feed.tar.gz openwrt/assets/openwrt-*; do
+            printf '%s  %s\n' "$(sha256sum <"$f" | cut -d ' ' -f 1)" "${f##*/}"
+          done >>signed/SHA256SUMS
+          cat signed/SHA256SUMS
+
+      - name: Sign the new SHA256SUMS
+        if: env.OPENWRT == 'true'
+        env:
+          OVP_RELEASE_SIGNING_KEY: ${{ secrets.OVP_RELEASE_SIGNING_KEY }}
+        run: go run ./internal/ghrelease/cmd/relsign sign -in signed/SHA256SUMS -out signed/SHA256SUMS.sig
+
+      # The OpenWrt files first, then SHA256SUMS and its signature. openwrt-*
+      # files of an earlier attempt that this one did not make again (the
+      # translation package's version is generated by luci.mk) are deleted
+      # from the draft.
+      - name: Upload the OpenWrt files and the new SHA256SUMS to the draft
+        if: env.OPENWRT == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber \
+            openwrt/openwrt-feed.tar.gz openwrt/assets/openwrt-*
+          sed -n 's/^[0-9a-f]\{64\}  //p' signed/SHA256SUMS >draft/wanted-names
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' |
+            { grep '^openwrt-' || true; } >draft/openwrt-names
+          while IFS= read -r name; do
+            if ! grep -q -F -x -- "$name" draft/wanted-names; then
+              echo "deleting $name, left by an earlier attempt"
+              gh release delete-asset "$GITHUB_REF_NAME" "$name" --repo "$GITHUB_REPOSITORY" --yes </dev/null
+            fi
+          done <draft/openwrt-names
+          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber \
+            signed/SHA256SUMS signed/SHA256SUMS.sig
+
+      # verify uses only the embedded public key. Everything is downloaded
+      # from the draft, so this checks what will be published: the signature,
+      # the number of lines (GoReleaser's 28 plus the OpenWrt files, counted
+      # from targets.txt by openwrt-prepare), and that the OpenWrt files on
+      # the draft are exactly those of SHA256SUMS, with matching hashes.
+      - name: Verify the uploaded signature and SHA256SUMS
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ASSETS: ${{ needs.openwrt-prepare.outputs.assets }}
+        run: |
+          set -eu
+          mkdir published
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --pattern SHA256SUMS --pattern SHA256SUMS.sig --dir published
+          go run ./internal/ghrelease/cmd/relsign verify -in published/SHA256SUMS -sig published/SHA256SUMS.sig
+          extra=0
+          if [ "$OPENWRT" = true ]; then extra=$ASSETS; fi
+          test "$(wc -l < published/SHA256SUMS)" -eq $((28 + extra))
+          test "$(grep -c -E '^[0-9a-f]{64}  openwrt-' published/SHA256SUMS || true)" -eq "$extra"
+          grep -E '^[0-9a-f]{64}  ovp-agent_[^ /]+_linux_amd64$' published/SHA256SUMS
+          grep -E '^[0-9a-f]{64}  ovp-agent_[^ /]+_windows_amd64\.exe$' published/SHA256SUMS
+          if [ "$OPENWRT" = true ]; then
+            grep -E '^[0-9a-f]{64}  openwrt-feed\.tar\.gz$' published/SHA256SUMS
+            mkdir published/openwrt
+            gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+              --pattern 'openwrt-*' --dir published/openwrt
+            test "$(find published/openwrt -type f | wc -l)" -eq "$extra"
+            grep -E '^[0-9a-f]{64}  openwrt-' published/SHA256SUMS | (cd published/openwrt && sha256sum -c --strict -)
+          fi
+
       # A pre-release (a version with a "-" part, the same rule as GoReleaser's
       # "prerelease: auto") is published as a pre-release and never marked
       # "Latest": /releases/latest, which hub update checks and both install
@@ -158,6 +582,14 @@ jobs:
               ;;
           esac
 
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
       # GoReleaser pushed the images with their version tag only. "latest"
       # moves now that the release is checked and published, by copying the
       # version's multi-platform manifest; pre-releases never move it.
@@ -174,3 +606,12 @@ jobs:
           for image in ghcr.io/tsix2019/omniviewplus-hub ghcr.io/tsix2019/omniviewplus-agent; do
             docker buildx imagetools create --tag "$image:latest" "$image:$version"
           done
+
+      # The site serves the feed of the newest release that has one under
+      # /openwrt/ (scripts/site-add-openwrt-feed.sh). A workflow_dispatch made
+      # with GITHUB_TOKEN does start a run.
+      - name: Redeploy the site with the new OpenWrt feed
+        if: env.OPENWRT == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh workflow run site.yml --repo "$GITHUB_REPOSITORY" --ref main

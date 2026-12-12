@@ -1,0 +1,334 @@
+name: openwrt
+
+# Check mode for the OpenWrt packages (phase 3 spec, sections 3.3 and 3.4).
+# Tests the LuCI app, then builds omniviewplus-agent and luci-app-omniviewplus
+# for x86_64 with the OpenWrt SDK (24.10: ipk, 25.12: apk) from an agent
+# built from this commit, signs both feeds with throwaway keys, and installs
+# them with install.sh in OpenWrt rootfs containers against a hub built from
+# this commit. Nothing is published.
+#
+# This workflow uses no secrets at all. Releases build every architecture of
+# packaging/openwrt/targets.txt with the real keys in release.yml, while the
+# release is still a draft (decision P3-e). Both follow the "Rules for the
+# workflow" in docs/maintainers/openwrt-feed.md.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "packaging/openwrt/**"
+      - "packaging/istore/**"
+      - "hub/installer/install.sh"
+      - "scripts/openwrthash/**"
+      - "scripts/site-add-openwrt-feed.sh"
+      - "scripts/test-site-add-openwrt-feed.sh"
+      - ".github/workflows/openwrt.yml"
+  pull_request:
+    paths:
+      - "packaging/openwrt/**"
+      - "packaging/istore/**"
+      - "hub/installer/install.sh"
+      - "scripts/openwrthash/**"
+      - "scripts/site-add-openwrt-feed.sh"
+      - "scripts/test-site-add-openwrt-feed.sh"
+      - ".github/workflows/openwrt.yml"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: openwrt-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # The version the check-mode packages carry; any MAJOR.MINOR.PATCH works.
+  CHECK_VERSION: "0.5.0"
+
+jobs:
+  lint:
+    name: LuCI app
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      # The spec reporter prints the "ℹ pass N" and "ℹ fail N" summary also
+      # when the output is not a terminal.
+      - name: Unit tests of the LuCI app
+        run: |
+          set -eu
+          if ! node --test --test-reporter=spec 'packaging/openwrt/luci-app-omniviewplus/tests/*.test.mjs' >node-test.log 2>&1; then
+            cat node-test.log
+            exit 1
+          fi
+          cat node-test.log
+          grep -qx 'ℹ fail 0' node-test.log
+          grep -Eqx 'ℹ pass [1-9][0-9]*' node-test.log
+
+      - name: ESLint
+        working-directory: packaging/openwrt
+        run: npx --yes eslint@10.16.0 luci-app-omniviewplus/htdocs
+
+      - name: Install gettext
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gettext
+
+      - name: Translation
+        run: msgfmt --check -o /dev/null packaging/openwrt/luci-app-omniviewplus/po/zh_Hans/omniviewplus.po
+
+      - name: rpcd plugin in the OpenWrt rootfs images
+        run: |
+          set -eu
+          # shellcheck source=/dev/null
+          . packaging/openwrt/omniviewplus-agent/test/images.sh
+          for series in 24.10 25.12; do
+            sdk=$(awk -v s="$series" '$1 == s && $3 == "x86_64" { print $2 }' packaging/openwrt/targets.txt)
+            docker run --rm -v "$PWD/packaging/openwrt/luci-app-omniviewplus:/app:ro" \
+              "$(rootfs_image "$sdk")" sh /app/tests/rpcd/run.sh
+          done
+
+  # A stand-in for a release: the agent of this commit for amd64, packed like
+  # a release archive, and a SHA256SUMS for it. Check mode builds only x86_64,
+  # so the other architectures get placeholder lines that no build uses.
+  prepare:
+    name: Package sources
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+      assets: ${{ steps.matrix.outputs.assets }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Build the agent and write the version and hashes into the packages
+        env:
+          VERSION: ${{ env.CHECK_VERSION }}
+        run: |
+          set -eu
+          mkdir stage feed-dl feed-src
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath \
+            -ldflags "-s -w -X github.com/tsix2019/omniviewplus/proto/meta.Version=$VERSION" \
+            -o stage/ovp-agent ./agent/cmd/ovp-agent
+          cp LICENSE stage/
+          tar -czf "feed-dl/ovp-agent_${VERSION}_linux_amd64.tar.gz" -C stage ovp-agent LICENSE
+          {
+            (cd feed-dl && sha256sum "ovp-agent_${VERSION}_linux_amd64.tar.gz")
+            for a in arm64 armv7 mipsle mips riscv64 386; do
+              printf '%s  %s\n' "$(printf 'not built in check mode: %s' "$a" | sha256sum | cut -d ' ' -f 1)" \
+                "ovp-agent_${VERSION}_linux_$a.tar.gz"
+            done
+          } >"$RUNNER_TEMP/SHA256SUMS"
+          go run ./scripts/openwrthash -makefile packaging/openwrt/omniviewplus-agent/Makefile \
+            -sums "$RUNNER_TEMP/SHA256SUMS" -version "$VERSION"
+          sh packaging/openwrt/scripts/set-luci-version.sh "$VERSION"
+          cp -R packaging/openwrt/omniviewplus-agent packaging/openwrt/luci-app-omniviewplus feed-src/
+
+      # The number of OpenWrt release files, as release.yml counts them: one
+      # agent package per build, luci-app-omniviewplus and its zh-cn
+      # translation once per feed series, and openwrt-feed.tar.gz.
+      - name: Build matrix
+        id: matrix
+        run: |
+          set -eu
+          matrix=$(sh packaging/openwrt/scripts/matrix.sh x86_64)
+          builds=$(printf '%s' "$matrix" | jq '.include | length')
+          series=$(printf '%s' "$matrix" | jq '[.include[].series] | unique | length')
+          echo "$builds builds in $series feed series"
+          {
+            echo "matrix=$matrix"
+            echo "assets=$((builds + 2 * series + 1))"
+          } >>"$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: openwrt-feed-src
+          path: feed-src/
+          if-no-files-found: error
+          retention-days: 1
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: openwrt-feed-dl
+          path: feed-dl/
+          if-no-files-found: error
+          retention-days: 1
+
+  # Each build makes its own throwaway keys in $RUNNER_TEMP; only the public
+  # keys leave the job. This job holds a key, so: no git credentials, no
+  # cache, no npm code.
+  build:
+    name: SDK ${{ matrix.sdk }} ${{ matrix.arch }}
+    needs: prepare
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: openwrt-feed-src
+          path: feed-src
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: openwrt-feed-dl
+          path: feed-dl
+
+      - name: Build and sign with throwaway keys
+        env:
+          SERIES: ${{ matrix.series }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -eu
+          keys="$RUNNER_TEMP/throwaway-keys"
+          trap 'rm -f "$keys/key-build" "$keys/private-key.pem"' EXIT
+          sh packaging/openwrt/scripts/gen-keys.sh "$keys"
+          KEY_BUILD=$(cat "$keys/key-build") PRIVATE_KEY=$(cat "$keys/private-key.pem") \
+            sh packaging/openwrt/scripts/sdk-build.sh "$SERIES" "$ARCH" feed-src feed-dl "pkgs-$SERIES-$ARCH"
+          rm -f "$keys/key-build" "$keys/private-key.pem"
+          mkdir "pubkeys-$SERIES-$ARCH"
+          cp "$keys/omniviewplus-usign.pub" "$keys/omniviewplus-apk.pem" "pubkeys-$SERIES-$ARCH/"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pkgs-${{ matrix.series }}-${{ matrix.arch }}
+          path: pkgs-${{ matrix.series }}-${{ matrix.arch }}/
+          if-no-files-found: error
+          retention-days: 1
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pubkeys-${{ matrix.series }}-${{ matrix.arch }}
+          path: pubkeys-${{ matrix.series }}-${{ matrix.arch }}/
+          if-no-files-found: error
+          retention-days: 1
+
+  feed:
+    name: Assemble the feed
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: pkgs-*
+          path: artifacts
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: pubkeys-*
+          path: pubkeys
+
+      # Each series was signed with the keys of its own build: the 24.10 feed
+      # with a usign key, the 25.12 feed with an EC key. assemble-feed.sh
+      # archives the feed with "tar -C OUT openwrt", so every path starts with
+      # openwrt/, as scripts/site-add-openwrt-feed.sh needs.
+      - name: Assemble
+        env:
+          MATRIX: ${{ needs.prepare.outputs.matrix }}
+          ASSETS: ${{ needs.prepare.outputs.assets }}
+        run: |
+          set -eu
+          mkdir feed-keys
+          cp pubkeys/pubkeys-24.10-x86_64/omniviewplus-usign.pub pubkeys/pubkeys-25.12-x86_64/omniviewplus-apk.pem feed-keys/
+          want=$(printf '%s' "$MATRIX" | jq '.include | length')
+          got=$(find artifacts -mindepth 1 -maxdepth 1 -type d -name 'pkgs-*' | wc -l)
+          if [ "$got" -ne "$want" ]; then
+            echo "::error::$got package builds, want $want"
+            exit 1
+          fi
+          sh packaging/openwrt/scripts/assemble-feed.sh artifacts feed-keys out
+          ls -l out out/assets
+          files=$(($(find out/assets -type f | wc -l) + 1))
+          if [ "$files" -ne "$ASSETS" ]; then
+            echo "::error::$files OpenWrt release files, want $ASSETS"
+            exit 1
+          fi
+          if find out/assets -type f ! -name 'openwrt-*' | grep -q .; then
+            echo "::error::a single package file name does not start with openwrt-"
+            exit 1
+          fi
+          if tar -tzf out/openwrt-feed.tar.gz | grep -v -E '^openwrt(/|$)'; then
+            echo "::error::openwrt-feed.tar.gz has paths outside openwrt/"
+            exit 1
+          fi
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: openwrt-feed
+          path: |
+            out/openwrt-feed.tar.gz
+            out/assets/
+          if-no-files-found: error
+          retention-days: 1
+
+  e2e:
+    name: Rootfs test ${{ matrix.series }}
+    needs: [prepare, feed]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        series: ["24.10", "25.12"]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Build the test hub
+        run: go build -tags nowebui -o "$RUNNER_TEMP/ovp-hub" ./hub/cmd/ovp-hub
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: openwrt-feed
+          path: out
+
+      - name: Unpack the feed
+        run: mkdir feedroot && tar -xzf out/openwrt-feed.tar.gz -C feedroot
+
+      # The feed is signed with throwaway keys, so install.sh trusts them
+      # through its test hooks instead of its pins (it still checks the
+      # signatures). Needs network: the rootfs image and the packages'
+      # dependencies from the official OpenWrt feeds.
+      - name: Install, connect, query and uninstall
+        env:
+          SERIES: ${{ matrix.series }}
+          VERSION: ${{ env.CHECK_VERSION }}
+        run: |
+          set -eu
+          OVP_TEST_FEED_USIGN_SHA256=$(sha256sum feedroot/openwrt/omniviewplus-usign.pub | cut -d ' ' -f 1)
+          OVP_TEST_FEED_APK_SHA256=$(sha256sum feedroot/openwrt/omniviewplus-apk.pem | cut -d ' ' -f 1)
+          export OVP_TEST_FEED_USIGN_SHA256 OVP_TEST_FEED_APK_SHA256
+          sh packaging/openwrt/tests/rootfs-test.sh "$SERIES" "$VERSION" feedroot "$RUNNER_TEMP/ovp-hub"

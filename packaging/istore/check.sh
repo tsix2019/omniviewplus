@@ -37,7 +37,7 @@ grep -qx 'include ../../meta.mk' "$app/Makefile" || fail "the Makefile must incl
 set -- $(od -An -tu1 -j16 -N8 "$app/logo.png")
 width=$((($1 << 24) + ($2 << 16) + ($3 << 8) + $4))
 height=$((($5 << 24) + ($6 << 16) + ($7 << 8) + $8))
-[ "$width" -le 256 ] && [ "$height" -le 256 ] || fail "logo.png is ${width}x${height}, at most 256x256"
+if [ "$width" -gt 256 ] || [ "$height" -gt 256 ]; then fail "logo.png is ${width}x${height}, at most 256x256"; fi
 size=$(wc -c <"$app/logo.png" | tr -d ' ')
 [ "$size" -le 51200 ] || fail "logo.png has $size bytes, at most 51200"
 
