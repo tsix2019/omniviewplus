@@ -61,7 +61,7 @@ curl -fsSL https://mon.example.com/install.sh | sh -s -- --hub https://mon.examp
 
 ### 从 v0.1 升级采集端 {#upgrade-from-v01}
 
-从面板推送的升级和 `ovp-agent update` 只替换采集端二进制，服务定义仍是 v0.1 安装时写的那份。新采集器照样会运行，不需要额外权限的（例如温度、大多数 GPU、存储池和系统服务）会开始上报。要采集容器指标和日志、SMART 数据，请在那台机器上带 `--enable-docker` 或 `--enable-smart` 重新运行安装脚本，这是把权限写进 systemd 单元的唯一途径。脚本和首次安装时一样需要令牌（`--token`、`--enroll-token` 或 `OVP_TOKEN`）；用注册令牌再运行一次会怎样，见[多台机器用同一条命令](#多台机器用同一条命令)。
+从面板推送的升级和 `ovp-agent update` 只替换采集端二进制，服务定义仍是 v0.1 安装时写的那份。新采集器照样会运行，不需要额外权限的（例如温度、大多数 GPU、存储池和系统服务）会开始上报。要采集容器指标和日志、SMART 数据，请在那台机器上带 `--enable-docker` 或 `--enable-smart` 重新运行安装脚本，这是把权限写进 systemd 单元的唯一途径。脚本和首次安装时一样需要令牌（`--token`、`--enroll-token` 或 `OVP_TOKEN`），但不要用**添加设备**给出的命令，它会为这台机器再建一台设备：请用设备所在行的**轮换令牌**，或设备所在分组的注册令牌，见[转换已有的安装](#switch-to-root-layout)。用注册令牌再运行一次会怎样，见[多台机器用同一条命令](#多台机器用同一条命令)。
 
 以后若要把采集端回退到 v0.1，请注意[配置文件与旧版采集端](/zh/reference/agent-config#older-agents)。
 
@@ -243,8 +243,8 @@ sudo sh install-hub.sh
 |---|---|
 | `--github-mirror URL` | GitHub 下载地址的前缀。发布版本仍然向 `api.github.com` 查询，并且签名必须通过校验（见下文） |
 | `--version X.Y.Z` | 安装这个版本而不是最新版本，可以带前缀 `v`。使用 `--github-mirror` 且无法访问 `api.github.com` 时必须指定 |
-| `--uninstall` | 停止并删除服务与程序文件 |
-| `--purge` | 与 `--uninstall` 一起使用：同时删除数据目录和配置文件 |
+| `--uninstall` | 停止并删除服务与程序文件。`/opt/ovp-hub` 属于 `ovp-hub` 用户，所以脚本以该用户的身份删除其中的内容，再以 root 删除已清空的目录，并列出未能删除的内容 |
+| `--purge` | 与 `--uninstall` 一起使用：用同样的方式删除数据目录，并删除配置文件 |
 | `--dry-run` | 只打印将要执行的操作，不做任何改动；使用镜像时还会说明本机的 OpenSSL 能否校验签名 |
 
 脚本完成后，打开 `http://<this-host>:4399` 创建管理员。初始化向导会要求输入一次性安装码：`sudo cat /var/lib/ovp-hub/setup-code`，或在 `journalctl -u ovp-hub` 中查找包含 `setup_code=` 的那一行。脚本结束时也会打印这两个位置。在管理员创建之前，每次重启都会生成新的安装码，见[常见问题](/zh/guide/faq)。

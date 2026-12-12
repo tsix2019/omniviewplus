@@ -6,7 +6,7 @@
 
 ## 需要开放哪些端口？
 
-只需要服务端的端口，默认 `4399`。采集端通过 WebSocket 主动连到服务端，自身不监听任何端口。
+只需要服务端的端口，默认 `4399`。采集端通过 WebSocket 主动连到服务端，自身不监听任何端口，除非你为某个采集端开启了可选的[本机 Prometheus 端点](/zh/reference/agent-config#metrics)（`metrics_listen`）。
 
 ## 怎样把服务端放在反向代理后面？
 
@@ -32,7 +32,7 @@
 
 ## 装好采集端后设备一直离线，该检查什么？
 
-1. 在机器上运行 `ovp-agent diagnose`。在 systemd 或 OpenRC 下，请以采集端的服务用户运行，看到的就是服务所见的结果：`sudo -u ovp-agent /opt/ovp-agent/ovp-agent diagnose`。以自己的用户运行时，请加上 `--config /dev/null`：只有 root 和服务用户可以读取配置文件，而 `diagnose` 不需要令牌。不要以 root 运行。和 `install`、`uninstall`、`update` 一样，以 root 运行的 `diagnose` 会拒绝运行已安装的二进制，因为服务用户可能替换过它。不要为这个二进制加上 `--force`，见[以 root 身份运行采集端](/zh/guide/install-script#root-and-force)。它会输出一次采集的结果、本平台无法提供的指标和硬件清单。它不会连接服务端，所以只能确认采集是否正常，不能确认连接是否正常。
+1. 在机器上运行 `ovp-agent diagnose`。在 systemd 或 OpenRC 下，请以采集端的服务用户运行，看到的就是服务所见的结果：`sudo -u ovp-agent /opt/ovp-agent/ovp-agent diagnose`。以自己的用户运行时，请加上 `--config /dev/null`：只有 root 和服务用户可以读取配置文件，而 `diagnose` 不需要令牌。在 OpenRC 下，以及 v0.4 之前安装、尚未转换的 systemd 安装中，不要以 root 运行：和 `install`、`uninstall`、`update` 一样，以 root 运行的 `diagnose` 在那里会拒绝运行已安装的二进制，因为服务用户可能替换过它。不要为这个二进制加上 `--force`，见[以 root 身份运行采集端](/zh/guide/install-script#root-and-force)。v0.4 起的 systemd 上二进制属于 root，`sudo /opt/ovp-agent/ovp-agent diagnose` 也可以运行，但以服务用户运行仍最能反映服务能访问到什么。它会输出一次采集的结果、本平台无法提供的指标和硬件清单。它不会连接服务端，所以只能确认采集是否正常，不能确认连接是否正常。
 2. 查看采集端的日志（systemd 下用 `journalctl -u ovp-agent`）。服务端拒绝令牌时采集端会记录下来，此后每 5 分钟才重试一次。
 3. 确认这台机器能访问 `OVP_HUB` 指定的服务端地址，并且信任服务端的证书（见上一个问题）。
 4. 如果轮换过设备令牌或删除过设备，请用新的令牌重新安装，或在修正配置后重启采集端。
@@ -93,7 +93,7 @@ docker exec -it ovp-hub /opt/ovp-hub/ovp-hub user reset-password <name>
 
 只能把备份恢复到相同或更新版本的服务端：服务端启动时会升级数据库，但旧版本无法读取新版本写过的数据库。
 
-数据目录中的 `master.key` 也要备份。它被有意排除在数据库快照之外。恢复数据库时如果没有它，通知渠道的密钥需要重新填写，用户需要重新设置两步验证。在此之前，启用了两步验证的用户完全无法登录：管理员要先用 `ovp-hub user disable-totp <name>` 为他们逐个关闭两步验证。
+数据目录中的 `master.key` 也要备份。它被有意排除在数据库快照之外。恢复数据库时如果没有它，通知渠道的密钥和 OIDC 客户端密钥需要重新填写，用户需要重新设置两步验证。在此之前，启用了两步验证的用户完全无法登录：管理员要先用 `ovp-hub user disable-totp <name>` 为他们逐个关闭两步验证。
 
 ## 服务端磁盘快满时会怎样？
 
@@ -105,7 +105,15 @@ docker exec -it ovp-hub /opt/ovp-hub/ovp-hub user reset-password <name>
 
 ## OmniViewPlus 会向外发送数据吗？
 
-除了你自己配置的通知渠道，服务端只会访问 GitHub，而且只在开启检查更新时：每天一次的[检查更新](/zh/guide/update-checks)，以及升级时下载发布文件。这些请求不带任何设备或用户信息，设置 `OVP_UPDATE_CHECK=false` 即可关闭。查询机器公网 IP 的功能默认关闭，只有在采集端设置了 `OVP_PUBLIC_IP_URL` 后才会查询。
+不会。服务端只访问你的配置（或它的检查更新）指向的地方：
+
+- GitHub，而且只在开启检查更新时：每天一次的[检查更新](/zh/guide/update-checks)，以及升级时下载发布文件。这些请求不带任何设备或用户信息，设置 `OVP_UPDATE_CHECK=false` 即可关闭。
+- 你配置的通知渠道，包括其中一些渠道在服务器字段留空时使用的固定服务地址（列在 [SECURITY.md](https://github.com/tsix2019/omniviewplus/blob/main/SECURITY.md) 中）。
+- 由服务端自己执行的探测（`runner` 为 `hub`）的目标，受 `OVP_HUB_PROBE_ALLOW` 限制。`domain` 探测会询问 `rdap.org`，它再把服务端转到该域名注册局自己的 RDAP 服务器，所以两者都会知道你在监控哪些域名。
+- 开启[单点登录](/zh/guide/sso)时，你的 OpenID Connect 身份提供方。
+- 配置了 [S3 备份](/zh/reference/hub-config#s3-backup)时，你的 S3 兼容存储。
+
+采集端访问服务端、它自己的探测目标，以及在你运行 `ovp-agent update` 时访问 GitHub。查询机器公网 IP 的功能默认关闭，只有在采集端设置了 `OVP_PUBLIC_IP_URL` 后才会查询。
 
 ## 可以调整采集端的上报频率吗？
 

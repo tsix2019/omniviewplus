@@ -246,5 +246,6 @@ docker exec -it ovp-hub /opt/ovp-hub/ovp-hub user reset-password admin
 | `/install.sh`、`/install.ps1` | 已填好服务端地址的采集端安装脚本 |
 | `/dl/` | 采集端二进制和 `SHA256SUMS`，供安装脚本和采集端升级使用。校验清单由服务端自己生成，没有签名，所以请给服务端配置 `https` 地址。v0.4 及更新的采集端则按发布的签名清单校验推送的升级（见[推送升级的签名校验](/zh/guide/update-checks#signed-push)） |
 | `/metrics` | 以 Prometheus 格式导出最新的值，需要 API 令牌，见 [Prometheus](/zh/guide/prometheus) |
+| `/api/v1/auth/providers` | 登录页需要的登录方式，不需要登录：密码登录是否只限管理员、是否开启了[单点登录](/zh/guide/sso)以及它的按钮文字 |
 | `/api/v1/auth/oidc/start`、`/api/v1/auth/oidc/callback` | [单点登录](/zh/guide/sso)。在身份提供方登记回调地址 `<public_url>/api/v1/auth/oidc/callback` |
 | `/status/<slug>`、`/api/v1/public/status/<slug>` | 已发布的[状态页](/zh/guide/status-pages)及其 JSON 和徽章，不需要登录。JSON 和徽章按客户端每分钟限 60 次 |

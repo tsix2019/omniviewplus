@@ -5,7 +5,7 @@ This page takes you from nothing to a monitored machine with a working alert cha
 ## How the pieces fit
 
 - The **hub** (`ovp-hub`) is the central server. It stores the data in SQLite, evaluates alerts, sends notifications and serves the web panel. It listens on port `4399`.
-- The **agent** (`ovp-agent`) runs on every machine you want to monitor. It opens an outbound WebSocket connection to the hub and never listens on a port itself.
+- The **agent** (`ovp-agent`) runs on every machine you want to monitor. It opens an outbound WebSocket connection to the hub and listens on no port itself, unless you turn on its optional local Prometheus endpoint.
 - The **web panel** is built into the hub. There is nothing else to deploy.
 
 ## What you need
@@ -64,7 +64,7 @@ Click **New enrollment token** under **Settings → Devices** and use the same c
 
 ## 4. Get notified
 
-A fresh installation already has default alert rules: device offline, high CPU, high memory, disk almost full and probe failure. They do nothing visible until at least one notification channel exists.
+A fresh installation already has default alert rules: device offline, high CPU, high memory, disk almost full and probe failure, plus rules for traffic quotas and service expiry, SMART health, degraded storage pools, failed system services and high temperatures (see [Alerts and notifications](/guide/alerts)). They do nothing visible until at least one notification channel exists.
 
 1. Go to **Settings → Channels** and click **New channel**. Add a channel, for example Telegram, ntfy or email.
 2. Click **Send test** to send a test message.

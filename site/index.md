@@ -9,8 +9,9 @@ ovp:
     tagline: Lightweight self-hosted server monitoring
     text: >-
       A hub you host yourself, a tiny agent on every machine, and a web panel that
-      updates live. Metrics, service probes, alerts and notifications for one to a
-      hundred devices, without an external database.
+      updates live. Metrics, hardware and container health, probes, alerts,
+      dashboards and status pages for one to a hundred devices, without an
+      external database.
     primary:
       text: Quick start
       link: /guide/quick-start
@@ -28,27 +29,33 @@ ovp:
     items:
       - title: Host metrics with history
         details: CPU (total and per core), memory, swap, load, uptime, disk usage per mount point, disk I/O and traffic per network interface. By default raw samples are kept for 24 hours, 1-minute averages for 7 days and 1-hour averages for 1 year.
+      - title: Hardware and containers
+        details: Temperatures, fans, GPUs, SMART disk health and ZFS, btrfs and mdraid pools. Containers with their own metrics and a live log view, failed systemd units and pending package updates. Access to Docker and to SMART data is off by default and granted at install time. SMART, GPU and container logs have not yet been checked on real hardware.
       - title: Service probes
-        details: HTTP, TCP and process checks run by the agent, next to the services they watch. A local allowlist on each agent decides which targets it may probe.
+        details: HTTP with JSON conditions, TCP, process, ICMP, DNS, TLS certificate, container and multistep checks run by the agent next to the services they watch, plus probes the hub runs itself, including domain expiry and heartbeat checks. Allowlists on each agent and on the hub decide what may be probed.
       - title: Alerts that do not flap
-        details: Offline, metric threshold and probe failure rules with a hold duration and a separate recovery threshold, three severities, repeat reminders and silences.
+        details: Offline, metric threshold and probe failure rules with a hold duration and a separate recovery threshold, three severities, repeat reminders, escalation of unacknowledged alerts, silences and recurring maintenance windows.
+      - title: Traffic ledger
+        details: Traffic per device and billing cycle, with a quota, an expiry date and calibration to your provider's figure, and alerts on both.
       - title: Thirteen notification channels
-        details: Feishu, WeCom, DingTalk, Bark, generic webhook, email (SMTP), Telegram, ntfy, Discord, Slack, Gotify, Server酱 (ServerChan) and PushPlus. Channel secrets are encrypted before they are stored.
+        details: Feishu, WeCom, DingTalk, Bark, generic webhook, email (SMTP), Telegram, ntfy, Discord, Slack, Gotify, Server酱 (ServerChan) and PushPlus. Channel secrets are encrypted before they are stored. The last five have not yet been checked against the real services.
+      - title: Attention, dashboards and status pages
+        details: One list of what needs a look soon, such as disks about to fill up, expiring certificates and offline agents. Dashboards you arrange yourself. Public status pages with uptime, incident notes, badges and an optional custom domain, showing only the names you choose.
       - title: One command per machine
         details: The panel generates the install command. One enrollment token can register many machines, and each machine then receives its own device token.
       - title: Live when you look
         details: The panel receives updates over server-sent events. While a device page is open its agent reports every second, then returns to the normal 30-second interval.
       - title: Users and access control
-        details: Several users with three roles (admin, operator, viewer), TOTP two-step verification, API tokens and an audit log.
+        details: Several users with three roles (admin, operator, viewer), TOTP two-step verification, single sign-on through OpenID Connect, API tokens and an audit log.
       - title: One binary, one SQLite file
-        details: The hub is a single static binary with the web panel embedded. No MongoDB, InfluxDB or Redis. Scheduled local backups are built in.
+        details: The hub is a single static binary with the web panel embedded. No MongoDB, InfluxDB or Redis. Scheduled local backups are built in and can be uploaded to S3-compatible storage. Prometheus can scrape the hub and, optionally, each agent.
       - title: Verified updates
         details: The hub checks GitHub Releases once a day and tells you when a new version exists. `ovp-hub update`, `ovp-agent update` and agents receiving a pushed upgrade verify the signature of the checksum file. The check can be turned off.
       - title: English and Chinese
         details: The panel and this documentation are maintained in English and Simplified Chinese. Light and dark themes, usable on phones, installable as a PWA.
   screenshots:
     title: Screenshots
-    note: These are placeholder images. Real screenshots are added when v0.1 is released.
+    note: These are placeholder images; real screenshots are not available yet.
     items:
       - src: /screenshots/overview.svg
         alt: Placeholder for the overview page screenshot

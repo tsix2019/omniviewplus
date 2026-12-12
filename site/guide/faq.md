@@ -6,7 +6,7 @@ No, and there will not be. The agent reports metrics and runs the probes you con
 
 ## Which ports do I have to open?
 
-Only the hub's port, `4399` by default. Agents connect out to the hub over WebSocket and do not listen on any port.
+Only the hub's port, `4399` by default. Agents connect out to the hub over WebSocket and do not listen on any port, unless you turn on an agent's optional [local Prometheus endpoint](/reference/agent-config#metrics) (`metrics_listen`).
 
 ## How do I run the hub behind a reverse proxy?
 
@@ -32,7 +32,7 @@ Point the agent at your CA certificate with `OVP_CA_FILE` (or `--ca-file`). The 
 
 ## A device stays offline after installing the agent. What do I check?
 
-1. On the machine, run `ovp-agent diagnose`. With systemd or OpenRC, run it as the agent's service user, which sees what the service sees: `sudo -u ovp-agent /opt/ovp-agent/ovp-agent diagnose`. As your own user, add `--config /dev/null`: only root and the service user may read the configuration file, and `diagnose` needs no token. Do not run it as root. Like `install`, `uninstall` and `update`, `diagnose` run as root refuses the installed binary, which the service user could have replaced. Do not add `--force` for that binary; see [Running the agent as root](/guide/install-script#root-and-force). It prints one collection run, the metrics this platform cannot provide and the hardware inventory. It does not contact the hub, so it tells you whether collection works, not whether the connection does.
+1. On the machine, run `ovp-agent diagnose`. With systemd or OpenRC, run it as the agent's service user, which sees what the service sees: `sudo -u ovp-agent /opt/ovp-agent/ovp-agent diagnose`. As your own user, add `--config /dev/null`: only root and the service user may read the configuration file, and `diagnose` needs no token. Under OpenRC, and on a systemd install that was made before v0.4 and not yet converted, do not run it as root: like `install`, `uninstall` and `update`, `diagnose` run as root refuses the installed binary there, which the service user could have replaced. Do not add `--force` for that binary; see [Running the agent as root](/guide/install-script#root-and-force). On systemd from v0.4 on, root owns the binary and `sudo /opt/ovp-agent/ovp-agent diagnose` works as well, but the service user still shows best what the service can reach. It prints one collection run, the metrics this platform cannot provide and the hardware inventory. It does not contact the hub, so it tells you whether collection works, not whether the connection does.
 2. Check the agent's log (`journalctl -u ovp-agent` with systemd). If the hub rejected the token, the agent logs it and tries again only every 5 minutes.
 3. Make sure the machine can reach the hub address given in `OVP_HUB`, and that the hub's certificate is trusted (see the previous question).
 4. If you rotated the device token or deleted the device, install again with a new token, or restart the agent after correcting its configuration.
@@ -93,7 +93,7 @@ There is no restore command. A backup is a complete SQLite database file, so res
 
 Restore a backup into the same or a newer hub version only: a hub upgrades the database when it starts, but an older hub cannot read a database written by a newer one.
 
-Back up `master.key` as well. It is deliberately not inside the database snapshots. If you restore a database without it, you have to enter notification channel secrets again and users have to set up two-step verification again. Until then, users with two-step verification cannot sign in at all: an administrator first turns it off for each of them with `ovp-hub user disable-totp <name>`.
+Back up `master.key` as well. It is deliberately not inside the database snapshots. If you restore a database without it, you have to enter notification channel secrets and the OIDC client secret again, and users have to set up two-step verification again. Until then, users with two-step verification cannot sign in at all: an administrator first turns it off for each of them with `ovp-hub user disable-totp <name>`.
 
 ## What happens when the hub's disk is almost full?
 
@@ -105,7 +105,15 @@ It is not meant to. A router's flash and memory are a poor fit for storing histo
 
 ## Does OmniViewPlus phone home?
 
-Apart from the notification channels you configure, the hub contacts only GitHub, and only when update checks are on: for the daily [update check](/guide/update-checks) and, when you upgrade, to download release files. Those requests carry no device or user information, and `OVP_UPDATE_CHECK=false` turns them off. Looking up a machine's public IP address is off unless you set `OVP_PUBLIC_IP_URL` on the agent.
+No. The hub contacts only the places that you, or its update check, point it to:
+
+- GitHub, and only while update checks are on: for the daily [update check](/guide/update-checks) and, when you upgrade, to download release files. Those requests carry no device or user information, and `OVP_UPDATE_CHECK=false` turns them off.
+- The notification channels you configure, including the fixed service hosts some of them use when their server field is empty (listed in [SECURITY.md](https://github.com/tsix2019/omniviewplus/blob/main/SECURITY.md)).
+- The targets of probes that the hub runs itself (`runner` `hub`), within `OVP_HUB_PROBE_ALLOW`. A `domain` probe asks `rdap.org`, which refers the hub to the domain registry's own RDAP server, so both learn which domains you monitor.
+- Your OpenID Connect provider, while [single sign-on](/guide/sso) is enabled.
+- Your S3-compatible storage, while [S3 backup](/reference/hub-config#s3-backup) is configured.
+
+Agents contact the hub, the targets of their own probes and, when you run `ovp-agent update`, GitHub. Looking up a machine's public IP address is off unless you set `OVP_PUBLIC_IP_URL` on the agent.
 
 ## Can I change how often agents report?
 

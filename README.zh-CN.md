@@ -5,7 +5,7 @@
 面向个人和小团队（1–100 台设备）的轻量自托管服务器监控。自己部署的服务端，每台机器上一个小巧的采集端，加上实时更新的网页面板。
 
 - **服务端**（`ovp-hub`）：单个静态 Go 二进制，内嵌网页面板，用 SQLite 存储，不需要外部数据库。
-- **采集端**（`ovp-agent`）：每台机器一个静态 Go 二进制，主动连到服务端，自身不监听任何端口。
+- **采集端**（`ovp-agent`）：每台机器一个静态 Go 二进制，主动连到服务端，自身不监听任何端口，除非开启可选的本机 Prometheus 端点。
 - **网页面板**：Vue 3，简体中文和英文，浅色与深色主题，手机可用，可安装为 PWA。
 
 文档：<https://tsix2019.github.io/omniviewplus/zh/>（[English](https://tsix2019.github.io/omniviewplus/)）
@@ -14,6 +14,8 @@
 
 - **主机指标与历史**：CPU（总体与每核）、内存、交换、负载、运行时间、各挂载点磁盘用量、磁盘 IO、各网卡流量。默认原始样本保留 24 小时，1 分钟均值保留 7 天，1 小时均值保留 1 年。
 - **硬件清单**：系统、CPU、内存、磁盘、网卡、主板。不读取任何序列号。
+- **硬件健康**：温度与风扇转速，GPU 使用率、显存、温度与功耗（Nvidia 与 AMD；Intel 只有使用率和功耗），通过 SMART（`smartctl`）读取的磁盘健康，以及 ZFS、btrfs、mdraid 存储池。
+- **容器与系统服务**：通过 Docker Engine API 采集每个容器的状态、CPU、内存、网络与重启次数，操作员可实时查看容器日志；另有失败的 systemd 单元数和可更新的软件包数。访问 Docker 套接字和 SMART 数据默认关闭，在安装时授予。
 - **服务探测**：HTTP（可带 JSON 条件）、TCP、进程、ICMP、DNS、TLS 证书、容器和多步骤检查，由采集端执行；服务端也可以自己执行探测，包括域名到期（RDAP）和心跳（push）检查。采集端和服务端各自用本地白名单限制可探测的目标。
 - **告警**：离线、指标阈值、探测失败三类规则，带持续时间和独立的恢复阈值，三个级别，支持重复提醒、未确认告警的升级和静默（包括周期性维护窗口）。全局规则可以按分组或按设备覆盖。
 - **流量账本**：按计费周期（按月、每 N 天或手动）统计每台设备的流量，支持额度、到期时间、按服务商数据校准，并可对两者告警。
@@ -21,9 +23,12 @@
 - **登记简单**：面板生成一行安装命令；一个注册令牌可以登记多台机器。
 - **实时更新**：面板通过 SSE 获得更新；打开设备详情页时，该设备的采集端每秒上报一次。
 - **断线不丢数据**：断线期间的上报缓存在内存中，重连后补发。
-- **用户与权限**：多用户，三种角色（管理员、操作员、只读），TOTP 两步验证，API 令牌，审计日志。
+- **需要关注**：一个列表汇总近期需要处理的事项：预计将满的磁盘、将到期的证书和域名、SMART 预警、降级的存储池、离线或待升级的采集端、流量额度、待更新的软件包和未确认的告警。
+- **看板与状态页**：自己排布的看板，可放图表、数值、状态列表、告警列表和备注；公开状态页，带可用率历史、事件公告、徽章和可选的独立域名，只显示你选定的名称。
+- **用户与权限**：多用户，三种角色（管理员、操作员、只读），TOTP 两步验证，OpenID Connect 单点登录，API 令牌，审计日志。
 - **REST 接口**：以 OpenAPI 描述。
-- **运维**：定时本地备份，保留期可配置，磁盘空间保护。
+- **集成**：服务端提供 Prometheus 端点（需要 API 令牌，`read` 范围即可），每个采集端可选开启本机端点。
+- **运维**：定时本地备份，可选上传到 S3 兼容存储；保留期可配置；磁盘空间保护。
 - **经过校验的更新**：从 GitHub Releases 检查更新。`ovp-hub update`、`ovp-agent update` 以及收到服务端推送升级的采集端都会校验校验和文件的 Ed25519 签名；采集端自升级失败时自动回滚。检查更新可以关闭。
 
 ### 明确不做的事
@@ -78,7 +83,7 @@ curl -fsSL https://mon.example.com/install.sh | sh -s -- --hub https://mon.examp
 
 ### 已测试的平台
 
-systemd 和 Docker 路径由 CI 与自动化测试覆盖。Windows 服务、launchd、procd 和 OpenRC 的安装路径，在本版本中尚未在真实系统上测试过，欢迎在这些平台上试用并反馈（请提交 issue）。
+systemd 和 Docker 路径由 CI 与自动化测试覆盖。Windows 服务、launchd、procd 和 OpenRC 的安装路径，在本版本中尚未在真实系统上测试过。另有一些功能只有自动化测试覆盖，尚未在真实硬件或真实服务上验证：SMART 与 GPU 采集、真实主机上的容器日志、Podman、Discord、Slack、Gotify、Server酱和 PushPlus 渠道、真实网络中的 ICMP、DNS 与域名探测、真实身份提供方的单点登录、S3 上传和 Prometheus 抓取。文档中对它们有标注。欢迎在这些平台和服务上试用并反馈（请提交 issue）。
 
 ## 文档
 
@@ -86,7 +91,12 @@ systemd 和 Docker 路径由 CI 与自动化测试覆盖。Windows 服务、laun
 - [Docker 安装](https://tsix2019.github.io/omniviewplus/zh/guide/install-docker.html)
 - [脚本安装](https://tsix2019.github.io/omniviewplus/zh/guide/install-script.html)
 - [服务端配置](https://tsix2019.github.io/omniviewplus/zh/reference/hub-config.html)与[采集端配置](https://tsix2019.github.io/omniviewplus/zh/reference/agent-config.html)
-- [告警与通知](https://tsix2019.github.io/omniviewplus/zh/guide/alerts.html)
+- [告警与通知](https://tsix2019.github.io/omniviewplus/zh/guide/alerts.html)，包括探测和流量账本
+- [需要关注](https://tsix2019.github.io/omniviewplus/zh/guide/attention.html)
+- [看板](https://tsix2019.github.io/omniviewplus/zh/guide/dashboards.html)
+- [状态页](https://tsix2019.github.io/omniviewplus/zh/guide/status-pages.html)
+- [单点登录（OIDC）](https://tsix2019.github.io/omniviewplus/zh/guide/sso.html)
+- [Prometheus](https://tsix2019.github.io/omniviewplus/zh/guide/prometheus.html)
 - [检查更新](https://tsix2019.github.io/omniviewplus/zh/guide/update-checks.html)
 - [REST 接口](https://tsix2019.github.io/omniviewplus/zh/api/)
 - [常见问题](https://tsix2019.github.io/omniviewplus/zh/guide/faq.html)

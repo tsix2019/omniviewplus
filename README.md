@@ -5,7 +5,7 @@ English | [简体中文](README.zh-CN.md)
 Lightweight self-hosted server monitoring for individuals and small teams (1 to 100 devices). A hub you host yourself, a tiny agent on every machine, and a web panel that updates live.
 
 - **Hub** (`ovp-hub`): one static Go binary with the web panel embedded and SQLite for storage. No external database.
-- **Agent** (`ovp-agent`): one static Go binary per machine. It connects out to the hub and never listens on a port.
+- **Agent** (`ovp-agent`): one static Go binary per machine. It connects out to the hub and listens on no port, unless you turn on its optional local Prometheus endpoint.
 - **Web panel**: Vue 3, English and Simplified Chinese, light and dark, works on phones, installable as a PWA.
 
 Documentation: <https://tsix2019.github.io/omniviewplus/> ([中文](https://tsix2019.github.io/omniviewplus/zh/))
@@ -14,6 +14,8 @@ Documentation: <https://tsix2019.github.io/omniviewplus/> ([中文](https://tsix
 
 - **Host metrics with history**: CPU (total and per core), memory, swap, load, uptime, disk usage per mount point, disk I/O and traffic per network interface. Raw samples are kept for 24 hours, 1-minute averages for 7 days and 1-hour averages for 1 year by default.
 - **Hardware inventory**: system, CPU, memory, disks, network interfaces and mainboard. No serial numbers are read.
+- **Hardware health**: temperatures and fan speeds, GPU usage, memory, temperature and power (Nvidia and AMD; Intel usage and power only), disk health from SMART (`smartctl`), and ZFS, btrfs and mdraid pools.
+- **Containers and services**: per-container state, CPU, memory, network and restarts through the Docker Engine API, a live log view for operators, failed systemd units and the number of pending package updates. Access to the Docker socket and to SMART data is off by default and granted at install time.
 - **Service probes**: HTTP (with JSON conditions), TCP, process, ICMP, DNS, TLS certificate, container and multistep checks run by the agent, and probes run by the hub itself, including domain expiry (RDAP) and heartbeat (push) checks. A local allowlist on each agent, and one on the hub, limits what they may probe.
 - **Alerts**: offline, metric threshold and probe failure rules with a hold duration and a separate recovery threshold, three severities, repeat reminders, escalation of unacknowledged alerts, and silences, including recurring maintenance windows. Global rules can be overridden per group or per device.
 - **Traffic ledger**: per-device traffic per billing cycle (monthly, every N days or manual) with a quota, an expiry date, calibration to the provider's figure and alerts on both.
@@ -21,9 +23,12 @@ Documentation: <https://tsix2019.github.io/omniviewplus/> ([中文](https://tsix
 - **Easy enrollment**: the panel generates a one-line install command. One enrollment token can register many machines.
 - **Live updates**: the panel is fed over server-sent events. While a device page is open its agent reports every second.
 - **Resilient agents**: reports are buffered in memory during an outage and sent after reconnecting.
-- **Users and access control**: several users, three roles (admin, operator, viewer), TOTP two-step verification, API tokens and an audit log.
+- **Needs attention**: one list of what needs a look soon: disks predicted to fill up, expiring certificates and domains, SMART warnings, degraded pools, offline or outdated agents, traffic quotas, pending updates and unacknowledged alerts.
+- **Dashboards and status pages**: dashboards you arrange yourself with charts, values, status lists, alert lists and notes; public status pages with uptime history, incident notes, badges and an optional custom domain, showing only the names you choose.
+- **Users and access control**: several users, three roles (admin, operator, viewer), TOTP two-step verification, single sign-on through OpenID Connect, API tokens and an audit log.
 - **REST API** described with OpenAPI.
-- **Operations**: scheduled local backups, configurable retention, disk-space protection.
+- **Integrations**: a Prometheus endpoint on the hub (an API token is required; `read` scope is enough) and an optional local one on each agent.
+- **Operations**: scheduled local backups with optional upload to S3-compatible storage, configurable retention, disk-space protection.
 - **Verified updates**: update checks against GitHub Releases. `ovp-hub update`, `ovp-agent update` and agents receiving an upgrade pushed by the hub verify the Ed25519 signature of the checksum file; agent self-upgrade rolls back automatically. The check can be turned off.
 
 ### What it deliberately does not do
@@ -78,7 +83,7 @@ Default alert rules exist from the start. Add a channel under **Settings → Cha
 
 ### Tested platforms
 
-The systemd and Docker paths are exercised by CI and automated tests. The Windows service, launchd, procd and OpenRC install paths have not yet been tested on real systems for this release. Reports from those platforms are welcome: please open an issue.
+The systemd and Docker paths are exercised by CI and automated tests. The Windows service, launchd, procd and OpenRC install paths have not yet been tested on real systems for this release. Several features are covered by automated tests only and have not yet been checked on real hardware or against the real services: SMART and GPU collection, container logs on a real host, Podman, the Discord, Slack, Gotify, Server酱 and PushPlus channels, ICMP, DNS and domain probes on real networks, single sign-on with a real identity provider, S3 uploads and Prometheus scrapes. The documentation marks them. Reports from those platforms and services are welcome: please open an issue.
 
 ## Documentation
 
@@ -86,7 +91,12 @@ The systemd and Docker paths are exercised by CI and automated tests. The Window
 - [Install with Docker](https://tsix2019.github.io/omniviewplus/guide/install-docker.html)
 - [Install with the script](https://tsix2019.github.io/omniviewplus/guide/install-script.html)
 - [Hub configuration](https://tsix2019.github.io/omniviewplus/reference/hub-config.html) and [agent configuration](https://tsix2019.github.io/omniviewplus/reference/agent-config.html)
-- [Alerts and notifications](https://tsix2019.github.io/omniviewplus/guide/alerts.html)
+- [Alerts and notifications](https://tsix2019.github.io/omniviewplus/guide/alerts.html), including probes and the traffic ledger
+- [Needs attention](https://tsix2019.github.io/omniviewplus/guide/attention.html)
+- [Dashboards](https://tsix2019.github.io/omniviewplus/guide/dashboards.html)
+- [Status pages](https://tsix2019.github.io/omniviewplus/guide/status-pages.html)
+- [Single sign-on (OIDC)](https://tsix2019.github.io/omniviewplus/guide/sso.html)
+- [Prometheus](https://tsix2019.github.io/omniviewplus/guide/prometheus.html)
 - [Update checks](https://tsix2019.github.io/omniviewplus/guide/update-checks.html)
 - [REST API](https://tsix2019.github.io/omniviewplus/api/)
 - [FAQ](https://tsix2019.github.io/omniviewplus/guide/faq.html)

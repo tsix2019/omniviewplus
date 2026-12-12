@@ -61,7 +61,7 @@ To take them back, run the script again with `--disable-docker` and/or `--disabl
 
 ### Upgrading an agent from v0.1 {#upgrade-from-v01}
 
-An upgrade pushed from the panel, or `ovp-agent update`, replaces only the agent binary. The service definition stays as the v0.1 install wrote it. The new collectors run anyway, and those that need no extra permission, such as temperatures, most GPUs, pools and services, start reporting. For container metrics and logs, and for SMART data, re-run the install script on that machine with `--enable-docker` or `--enable-smart`. That is the only way to get the permissions into the systemd unit. The script asks for a token as on a first install (`--token`, `--enroll-token` or `OVP_TOKEN`); see [One command for many machines](#one-command-for-many-machines) for what a second run with an enrollment token does.
+An upgrade pushed from the panel, or `ovp-agent update`, replaces only the agent binary. The service definition stays as the v0.1 install wrote it. The new collectors run anyway, and those that need no extra permission, such as temperatures, most GPUs, pools and services, start reporting. For container metrics and logs, and for SMART data, re-run the install script on that machine with `--enable-docker` or `--enable-smart`. That is the only way to get the permissions into the systemd unit. The script asks for a token as on a first install (`--token`, `--enroll-token` or `OVP_TOKEN`), but do not use the command of **Add device**, which would create a second device for the machine: use **New token** on the device's row or an enrollment token of the device's group, as described in [Switching an existing install](#switch-to-root-layout). See [One command for many machines](#one-command-for-many-machines) for what a second run with an enrollment token does.
 
 Keep this in mind if you later roll the agent back to v0.1: see [Configuration files and older agents](/reference/agent-config#older-agents).
 
@@ -243,8 +243,8 @@ It downloads the latest release, verifies it (below), installs it to `/opt/ovp-h
 |---|---|
 | `--github-mirror URL` | Prefix for GitHub download URLs. The release is still looked up at `api.github.com`, and the signature must verify (below) |
 | `--version X.Y.Z` | Install this release instead of the latest; a leading `v` is accepted. Needed with `--github-mirror` when `api.github.com` cannot be reached |
-| `--uninstall` | Stop and remove the service and the program files |
-| `--purge` | With `--uninstall`: also delete the data directory and the settings file |
+| `--uninstall` | Stop and remove the service and the program files. `/opt/ovp-hub` belongs to the `ovp-hub` user, so the script deletes its contents as that user and then removes the emptied directory as root, and names anything it could not remove |
+| `--purge` | With `--uninstall`: also delete the data directory, in the same way, and the settings file |
 | `--dry-run` | Print what would be done without changing anything, including whether this host's OpenSSL could verify the signature for a mirror install |
 
 When the script is done, open `http://<this-host>:4399` and create the administrator. The setup wizard asks for a one-time setup code: `sudo cat /var/lib/ovp-hub/setup-code`, or the line containing `setup_code=` in `journalctl -u ovp-hub`. The script prints both places when it finishes. Every restart makes a new code until the administrator exists; see the [FAQ](/guide/faq).

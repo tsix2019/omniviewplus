@@ -71,7 +71,7 @@ Default rules that existed before the language was known are renamed once. Only 
 Every combination of rule, device and label has its own state: **ok → pending → firing → ok**.
 
 - **Metric rules** read the latest value of the metric. Crossing the threshold puts the alert in *pending*; when the condition has held for the rule's duration it becomes *firing*. A rule with no duration fires at once. If the condition stops before the duration is over, the alert goes back to ok. A firing alert resolves once the value has crossed the recovery threshold. Keeping the two thresholds apart stops an alert from firing and resolving over and over when a value hovers around the limit.
-- If the latest value is older than three times the metric's update interval, the metric counts as having **no data**: the alert neither fires nor resolves. The update interval is the report interval, or longer for metrics the agent collects less often: 30 minutes for `smart.*`, 5 minutes for `pool.*` and `svc.*`, 6 hours for `pkg.*` and 1 minute for `traffic.*`. With the default 30-second report interval, `cpu.usage` has no data after 90 seconds and `smart.health` after 90 minutes.
+- If the latest value is older than three times the metric's update interval, the metric counts as having **no data**: the alert neither fires nor resolves. The update interval is the report interval, or longer for metrics the agent collects less often: 30 minutes for `smart.*`, 5 minutes for `pool.*` and `svc.*`, 6 hours for `pkg.*`, 1 minute for `traffic.*`, and at least 10 seconds for `container.*`, so with a 5-second report interval a container metric has no data after 30 seconds, not 15. With the default 30-second report interval, `cpu.usage` has no data after 90 seconds and `smart.health` after 90 minutes.
 - **Offline rules** fire when a device has not reported for longer than the threshold (90 seconds by default). The hub never uses less than three report intervals, so with a 60-second `report_interval` a device counts as offline after 180 seconds at the earliest. A device that has never connected does not trigger it. For the first 120 seconds after the hub starts, no device is declared offline, so agents have time to reconnect.
 - **Probe rules** fire after the configured number of consecutive failures (3 by default) and resolve on the first success. Disabled probes are not evaluated.
 - Deleting a device, a probe or a rule resolves its active alerts without sending a notification.
@@ -128,6 +128,8 @@ Probes check a service from the outside. Most of them run on an agent, from the 
 | `push` | hub | (none) | A heartbeat arrives within `interval_sec` plus `grace_sec` | |
 
 The interval can be 10 to 3600 seconds (default 60) and the timeout 1 to 30 seconds (default 10). `push` probes accept intervals of up to 31 days, and `domain` probes ignore the interval: the hub looks a domain up every 12 hours, and 15 minutes after a failed lookup. Each probe has its own severity, which the default probe rule uses. Where a probe has a value, alert details include it, for example the days left of a certificate.
+
+So far `icmp`, `dns` and `domain` probes have been tested only in containers on a development network whose DNS proxy got in the way, not on ordinary networks, and the `domain` lookup could not be checked there at all. `icmp` and `container` probes have not yet been verified with an agent installed as a service (systemd on a physical Linux machine, or a Windows service). Reports are welcome.
 
 In the panel, the **Probes** page (`/probes`, in the side navigation) lists every probe, those of the agents and those the hub runs, with their status, last value and last check; it can filter by where a probe runs, by kind and by name or target, and reloads the list every 30 seconds. **Details** shows a probe's last 6 hours and the detail of its newest failure, such as `probe_write is off` or an allowlist block. Operators create, edit and delete probes there with a wizard: first where the probe runs (the hub or a device) and its kind, then its settings, including the JSON condition, the DNS record type, the days for `tls` and `domain`, and the steps of a `multistep` probe. Kinds the chosen agent cannot run are shown but cannot be picked, with the reason (an agent upgrade, or a missing permission for `icmp` and `container`). A `push` probe shows its heartbeat URL once, right after it is created. The **Probes** section of a device page lists that device's probes and opens the same wizard. Through the [REST API](/api/), probes are created with `POST /api/v1/devices/{id}/probes` for an agent and `POST /api/v1/probes` for the hub (both need the operator role); `GET /api/v1/probes?runner=hub|agent|all` lists them.
 
@@ -291,6 +293,8 @@ Notes on the newer types:
 - `serverchan`: the SendKey decides the service. A Server酱 Turbo key (`SCT…`) sends to `sctapi.ftqq.com`; a Server酱³ key (`sctp<uid>t…`) sends to `<uid>.push.ft07.com`. Keys may only contain letters, digits, `-` and `_`. The title is cut to 32 characters and repeated in full in the message body.
 - `pushplus`: `token` is your PushPlus token. `topic` (optional, at most 64 characters) is a group code: without it the message goes to the token's owner only. Messages are sent as plain text.
 
+The request formats of these five types follow each service's documentation and are covered by tests against simulated services. They have not yet been verified against real Discord, Slack, Gotify, Server酱 or PushPlus accounts; use **Send test** after setting one up.
+
 ### Webhook request body
 
 A `webhook` channel sends a `POST` request with `Content-Type: application/json; charset=utf-8` and a body like this:
@@ -322,7 +326,7 @@ The value is the HMAC-SHA256 of the raw request body, keyed with the secret. Com
 | Test | You clicked **Send test** |
 | Security | A login was locked after repeated failures, or an administrator's password was reset. Sent to all enabled channels, whatever their minimum severity |
 
-Messages contain a link to the device page when `OVP_PUBLIC_URL` is set; escalation messages link to the **Alerts** page instead.
+Messages contain a link to the device page when `OVP_PUBLIC_URL` is set; escalation messages link to the **Alerts** page instead, or to the probes page for probes the hub runs itself.
 
 ### Alert text and language {#alert-text}
 

@@ -121,6 +121,8 @@ Device and probe ids can be reused: after the newest device is deleted, the next
 - deleting a device removes the items of that device and of its probes from every status page, and deletes the alert rules scoped to that device;
 - deleting a probe removes its items from every status page and resolves its alert.
 
+An edit form that was opened before the deletion still holds the old items, and saving it puts them back; if a new device or probe has taken the id by then, the page shows it under the old public name. Reload the status page settings after deleting devices or probes.
+
 Dashboards keep the ids of deleted devices; see [Dashboards](/guide/dashboards#deleted-devices).
 
 ## After upgrading from v0.3 or earlier {#after-upgrading}

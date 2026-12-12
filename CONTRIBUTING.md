@@ -50,6 +50,10 @@ The `nowebui` build tag embeds a placeholder page instead of the web panel, so t
 
 CI runs the same tests with the race detector (`go test -race -tags nowebui ./...`), which needs cgo.
 
+A few tests of the agent's installer and update helper need root and skip otherwise, so they never run on GitHub's runners (for example `agent/cmd/ovp-agent/helperguard_linux_test.go`). If you change the install script, the systemd units or the update helper, run them as root, or in a container as root, as well.
+
+The agent binary has a size limit (`-trimpath -ldflags "-s -w"`, `CGO_ENABLED=0`): 11 MiB (11,534,336 bytes) for mips, mipsle and darwin, 10 MiB (10,485,760 bytes) for every other target. CI builds all 11 release targets and fails when one is over its limit. windows/amd64 has the least headroom.
+
 Migrations of a version that is not released yet may still change: `hub/store/migrations/0004_v04.sql` gets additions until v0.4 is released. A development database that an earlier commit already migrated to that version does not get them, so delete it and start again.
 
 ### The release signing key
@@ -88,7 +92,7 @@ pnpm --dir site run build    # production build, fails on dead internal links
 
 ### Commits and pull requests
 
-- Use [Conventional Commits](https://www.conventionalcommits.org/): `feat:`, `fix:`, `docs:`, `refactor:`, `test:`, `chore:` and so on. The changelog and version numbers are generated from commit messages by release-please, so do not edit `CHANGELOG.md` by hand.
+- Use [Conventional Commits](https://www.conventionalcommits.org/): `feat:`, `fix:`, `docs:`, `refactor:`, `test:`, `chore:` and so on. The changelog and version numbers are generated from commit messages by release-please, so do not edit `CHANGELOG.md` by hand. Nothing has been released yet; the first public release is v0.4.0, which the maintainer sets with a `Release-As: 0.4.0` footer on a commit to `main`.
 - Release builds are reproducible: a re-run of a release workflow must produce byte-identical agents, because hubs check bundled agents against the signed `SHA256SUMS` (so `meta.Date` is the commit date, never the build date).
 - Keep a pull request to one topic. Fill in the pull request template.
 - Commit messages, code identifiers, comments and log messages are written in English.

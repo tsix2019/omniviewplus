@@ -36,7 +36,7 @@
 | `OVP_UPDATE_CHECK` | `--update-check` | `update_check` | `true` | 是否允许服务端推送升级以及本机检查更新。参数要写成 `--update-check=false` |
 | `OVP_GITHUB_MIRROR` | `--github-mirror` | `github_mirror` | 空 | 从 GitHub 下载时使用的镜像前缀 |
 | `OVP_LOG_LEVEL` | `--log-level` | `log_level` | `info` | `debug`、`info`、`warn` 或 `error` |
-| `OVP_DOCKER_HOST` | `--docker-host` | `docker_host` | `unix:///var/run/docker.sock` | `containers` 采集器和容器日志使用的容器运行时套接字。Podman 请填它的兼容套接字，例如 `unix:///run/podman/podman.sock` |
+| `OVP_DOCKER_HOST` | `--docker-host` | `docker_host` | `unix:///var/run/docker.sock` | `containers` 采集器和容器日志使用的容器运行时套接字。Podman 请填它的兼容套接字，例如 `unix:///run/podman/podman.sock`（尚未用 Podman 验证） |
 | `OVP_SMARTCTL` | `--smartctl` | `smartctl` | 空（在 `PATH` 中查找 `smartctl`） | `smart` 采集器使用的 `smartctl` 可执行文件路径 |
 | `OVP_CONTAINER_LOGS` | `--container-logs` | `container_logs` | `true` | 设为 `false` 时采集端不提供容器日志，并拒绝服务端的日志请求 |
 | `OVP_PROBE_WRITE` | `--probe-write` | `probe_write` | `false` | 允许多步骤探测发送 `POST`、`PUT`、`DELETE` 请求、请求体以及从前面步骤提取的值，见[探测中的写请求](#probe-write) |
@@ -55,14 +55,14 @@ Docker 镜像读取宿主机指标所用的路径由另外的变量 `HOST_PROC`�
 | `--enable-smart` | `SupplementaryGroups=disk`（组存在时），以及同时写入 `AmbientCapabilities` 和 `CapabilityBoundingSet` 的 `CAP_SYS_RAWIO`、`CAP_SYS_ADMIN` | `smartctl` 可以打开磁盘。`CAP_SYS_RAWIO` 用于 SATA 和 SAS，`CAP_SYS_ADMIN` 用于 NVMe 的管理命令 |
 
 ::: warning 两个参数都会让采集端等同于 root
-能使用 Docker 套接字的人可以启动特权容器，从而控制宿主机。`disk` 组可以直接读写所有磁盘，`CAP_SYS_ADMIN` 也接近完整的 root 权限。采集端的服务用户还能替换自己的二进制（见[以 root 身份运行采集端](/zh/guide/install-script#root-and-force)），所以控制了采集端的人会一直保有这些权限。只在能接受这一点的机器上开启。
+能使用 Docker 套接字的人可以启动特权容器，从而控制宿主机。`disk` 组可以直接读写所有磁盘，`CAP_SYS_ADMIN` 也接近完整的 root 权限。在 v0.4 之前安装、尚未转换的 systemd 安装中，采集端的服务用户还能替换自己的二进制（见[以 root 身份运行采集端](/zh/guide/install-script#root-and-force)），所以控制了采集端的人会一直保有这些权限；[转换](/zh/guide/install-script#switch-to-root-layout)后的安装中二进制属于 root。只在能接受这一点的机器上开启。
 :::
 
 - 安装脚本接受同样的参数并原样传递：`--enable-docker`、`--enable-smart`，以及用于收回授权的 `--disable-docker`、`--disable-smart`。`ovp-agent install` 也可以用 `--enable-docker=false`、`--enable-smart=false` 收回。
 - 选择以 `enable_docker`、`enable_smart` 保存在配置文件里。之后不带参数重新安装会保留它，所以收回必须明确指定。以 root 身份运行时，`ovp-agent install` 会拒绝已安装的二进制（服务用户可能改动过它），所以授予和收回都请重新运行安装脚本，脚本以 root 运行新下载的副本。
 - 它们只改 systemd 单元；OpenRC、procd、launchd、Windows 和 Docker 镜像都不受影响。在 OpenRC 下采集端没有这些权限，容器和 SMART 显示为「不支持」。在 procd（OpenWrt）和 launchd（macOS）下采集端本来就以 root 运行。Docker 中的情况见 [Docker 安装](/zh/guide/install-docker#containers-and-the-docker-socket)。
 - 它们没有对应的环境变量，也不是 `run` 的参数，只有 `install` 读取它们。
-- NVMe 控制器节点（`/dev/nvme*`）通常属于 `root`、权限为 `0600`，不属于 `disk` 组。这时即使加了 `--enable-smart`，采集端也可能读不到 NVMe 的 SMART 数据，除非以 root 运行，或者用 udev 规则把这些节点交给 `disk` 组。`ovp-agent diagnose` 会指出这种情况。这一点尚未在真实的 NVMe 硬件上验证。
+- 对 NVMe 盘，采集端让 `smartctl` 查询命名空间块设备（`/dev/nvme0n1` 等），它和其他磁盘一样通常属于 `disk` 组；而不是查询 `smartctl --scan` 列出的控制器节点（`/dev/nvme0`），后者通常属于 `root`、权限为 `0600`。所以加了 `--enable-smart` 后，采集端不必以 root 运行也能读取 NVMe 盘。这一点尚未在真实的 NVMe 硬件上验证。
 - 如果先装采集端、后装 Docker，请带 `--enable-docker` 重新运行安装脚本：第一次安装时 `docker` 组还不存在，单元里没法写上它。脚本会重写单元并重启采集端。
 - 通过面板或 `ovp-agent update` 从 v0.1 升级上来的采集端，仍使用 v0.1 安装时写的单元。要授予任一权限，请重新运行安装脚本，见[从 v0.1 升级采集端](/zh/guide/install-script#upgrade-from-v01)。
 
@@ -100,10 +100,10 @@ log_level: info
 | `diskio` | 每块整盘（不含分区）的读写速率和繁忙度 | 每次上报 |
 | `net` | 每个网卡以及合计的收发速率和累计流量。不含回环和虚拟网卡（`lo`、`docker*`、`veth*`、`br-*` 等） | 每次上报 |
 | `sensors` | 温度（`temp.celsius`）和风扇转速（`fan.rpm`）。Linux 上读取 `/sys/class/hwmon` 和 `/sys/class/thermal`。Windows 上只有温度，来自 ACPI 温度区（WMI `MSAcpi_ThermalZoneTemperature`），很多主板不提供。macOS 不支持 | 每次上报 |
-| `gpu` | 每块 GPU 的利用率、已用与总显存、温度和功耗（`gpu.*`）。Nvidia 通过 `nvidia-smi`，AMD 读取 sysfs，Intel 通过 `intel_gpu_top`（只有利用率和功耗） | 每次上报 |
-| `smart` | 磁盘健康、温度、通电时间、重映射与待映射扇区、磨损、NVMe 介质错误（`smart.*`），另有一份包含每块盘详情的快照。需要 `smartctl` | 30 分钟 |
+| `gpu` | 每块 GPU 的利用率、已用与总显存、温度和功耗（`gpu.*`）。Nvidia 通过 `nvidia-smi`，AMD 读取 sysfs，Intel 通过 `intel_gpu_top`（只有利用率和功耗）。只用录制的工具输出测试过，尚未在真实 GPU 上验证 | 每次上报 |
+| `smart` | 磁盘健康、温度、通电时间、重映射与待映射扇区、磨损、NVMe 介质错误（`smart.*`），另有一份包含每块盘详情的快照。需要 `smartctl`。只用录制的 `smartctl` 输出测试过，尚未在真实的 SATA 或 NVMe 盘上验证 | 30 分钟 |
 | `pools` | ZFS 存储池（`zpool`）、btrfs 文件系统（`btrfs`）和 Linux md 阵列（`/proc/mdstat`，只有健康状态）的健康状态、已用与总空间（`pool.*`），另有一份快照。仅 Linux | 5 分钟 |
-| `containers` | 每个容器的状态、CPU（占一个核的百分比，可能超过 100）、内存与上限、网络速率和重启次数（`container.*`），另有一份快照（名称、镜像、状态、健康状态、端口、重启次数）。通过 `OVP_DOCKER_HOST` 所指套接字上的 Docker Engine API 获取；Podman 通过它的 Docker 兼容套接字使用。最多 200 个容器，按名称排序；列表被截断时快照里会注明。仅 Linux | 每次上报，至少 10 秒 |
+| `containers` | 每个容器的状态、CPU（占一个核的百分比，可能超过 100）、内存与上限、网络速率和重启次数（`container.*`），另有一份快照（名称、镜像、状态、健康状态、端口、重启次数）。通过 `OVP_DOCKER_HOST` 所指套接字上的 Docker Engine API 获取；Podman 应能通过它的 Docker 兼容套接字使用，但尚未验证。最多 200 个容器，按名称排序；列表被截断时快照里会注明。仅 Linux | 每次上报，至少 10 秒 |
 | `services` | 失败的 systemd 单元数（`svc.failed`）和可升级的软件包数（`pkg.updates`，来自 `apt`、`dnf`、`yum`、`apk`、`pacman` 或 `opkg`），另有一份列出失败单元的快照。仅 Linux | 5 分钟；软件包每 6 小时 |
 
 采集端还会上报硬件清单（系统、CPU、内存、磁盘、网卡、主板）和本机 IP 地址，不读取任何序列号，`smartctl` 输出里的序列号也不读取。
@@ -126,7 +126,7 @@ log_level: info
 
 ## 容器日志
 
-`containers` 采集器正常工作、且 `OVP_CONTAINER_LOGS` 保持为 `true` 时，用户可以在服务端查看某个容器的实时日志：`GET /api/v1/devices/{id}/containers/{name}/logs` 返回 server-sent events。服务端向采集端请求，采集端从容器运行时读取日志并转发，服务端再转给浏览器。服务端不保存任何日志内容。
+`containers` 采集器正常工作、且 `OVP_CONTAINER_LOGS` 保持为 `true` 时，用户可以在服务端查看某个容器的实时日志：`GET /api/v1/devices/{id}/containers/{name}/logs` 返回 server-sent events。服务端向采集端请求，采集端从容器运行时读取日志并转发，服务端再转给浏览器。服务端不保存任何日志内容。到目前为止，日志只在开发机上以 Docker 容器运行的采集端测试过，还没有在真实主机上以 systemd 加 `--enable-docker` 安装的采集端上验证。
 
 - 在面板中，打开设备详情页，在**硬件与容器**的**容器**标签页里点击一个容器。容器页显示它的信息和历史曲线，并向 operator 显示日志：开始时显示最近 100、500 或 1000 行，之后跟随新的输出，可以暂停、按关键字过滤、自动滚动，以及下载已收到的日志（最多 5000 行）。标签页隐藏 10 秒后面板关闭日志，再次显示时重新打开、从头开始；每次打开以及每次修改起始行数都会打开一路新的日志，并写一条新的审计日志。viewer 能看到容器页，但看不到日志。
 - 打开日志需要 operator 角色，通过已登录的会话或带 `write` 权限的 API 令牌。viewer 和只有 `read` 权限的令牌会被拒绝（`403`）。已登录的会话只能在面板内使用：不是同站点事件流的会话请求会被拒绝（`403 event_stream_required`），所以脚本和 `curl` 要用带 `write` 权限的 API 令牌。日志里可能有机密信息，例如应用打印出来的连接字符串。
