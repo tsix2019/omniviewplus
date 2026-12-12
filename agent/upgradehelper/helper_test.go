@@ -604,6 +604,71 @@ func TestRollbackRestoresOnlyTheHelpersBackup(t *testing.T) {
 	})
 }
 
+// The copy in the install directory becomes executable only once its hash
+// matched (fix round 1, Minor 1).
+func TestCopyIsExecutableOnlyAfterTheHashMatched(t *testing.T) {
+	var chmods []os.FileMode
+	orig := chmodTemp
+	chmodTemp = func(f *os.File, mode os.FileMode) error {
+		chmods = append(chmods, mode)
+		return orig(f, mode)
+	}
+	t.Cleanup(func() { chmodTemp = orig })
+
+	e := newEnv(t)
+	e.stageApply("0.2.0", []byte("new"))
+	e.put(BinaryName, []byte("something else"))
+	if err := e.h.Run(); err != nil {
+		t.Fatal(err)
+	}
+	if r := e.result(); r.OK || !strings.Contains(r.Error, "sha256") {
+		t.Errorf("result = %+v", r)
+	}
+	if len(chmods) != 0 {
+		t.Errorf("a copy that failed the hash check was made executable: %v", chmods)
+	}
+
+	e = newEnv(t)
+	e.stageApply("0.2.0", []byte("new"))
+	if err := e.h.Run(); err != nil {
+		t.Fatal(err)
+	}
+	if r := e.result(); !r.OK || len(chmods) != 1 || chmods[0] != 0o755 {
+		t.Errorf("result %+v, chmods %v", r, chmods)
+	}
+}
+
+// A hard link made to the staged binary or to the copy after they were
+// opened is refused: the open handles are checked again (fstat).
+func TestCopyRefusesLinksAddedAfterOpening(t *testing.T) {
+	for _, which := range []string{"staged binary", "copy"} {
+		t.Run(which, func(t *testing.T) {
+			e := newEnv(t)
+			e.stageApply("0.2.0", []byte("new"))
+			orig := afterOpen
+			afterOpen = func(temp string) {
+				src := filepath.Join(e.spool, BinaryName)
+				if which == "copy" {
+					src = temp
+				}
+				if err := os.Link(src, filepath.Join(e.state, "second-name")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Cleanup(func() { afterOpen = orig })
+			if err := e.h.Run(); err != nil {
+				t.Fatal(err)
+			}
+			if r := e.result(); r.OK || !strings.Contains(r.Error, "more than one link") || len(e.replaced) != 0 {
+				t.Errorf("result %+v, replaced %v", r, e.replaced)
+			}
+			if got := names(t, e.binDir); !slices.Equal(got, []string{"ovp-agent"}) {
+				t.Errorf("install directory holds %v", got)
+			}
+		})
+	}
+}
+
 // A failing Replace leaves no temporary file behind.
 func TestApplyReplaceFailureCleansUp(t *testing.T) {
 	e := newEnv(t)

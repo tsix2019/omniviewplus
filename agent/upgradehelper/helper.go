@@ -288,6 +288,21 @@ func (h *Helper) apply(spool *os.Root, version string) error {
 	return nil
 }
 
+// Seams for tests.
+var (
+	chmodTemp = (*os.File).Chmod
+	afterOpen = func(temp string) {} // called once the staged binary and the copy are open
+)
+
+// handleLinks is the link count of an open file (fstat); 0 if unknown.
+func handleLinks(f *os.File) uint64 {
+	fi, err := f.Stat()
+	if err != nil {
+		return 0
+	}
+	return links(fi)
+}
+
 // copyVerified copies the staged binary into a new file in dir, the
 // root-owned install directory, hashing it while it is copied, and returns
 // the copy only if the hash is want. What was checked is what gets installed,
@@ -303,6 +318,7 @@ func copyVerified(spool *os.Root, dir string, want []byte) (string, error) {
 		return "", fmt.Errorf("cannot write to %s: %w", dir, err)
 	}
 	tmp := f.Name()
+	afterOpen(tmp)
 	sum := sha256.New()
 	n, err := io.Copy(io.MultiWriter(f, sum), io.LimitReader(src, maxBinaryBytes+1))
 	switch {
@@ -312,8 +328,16 @@ func copyVerified(spool *os.Root, dir string, want []byte) (string, error) {
 		err = fmt.Errorf("%s is too large (more than %d bytes)", BinaryName, maxBinaryBytes)
 	case subtle.ConstantTimeCompare(sum.Sum(nil), want) != 1:
 		err = fmt.Errorf("the sha256 of %s differs from the signed checksum list", BinaryName)
+	case handleLinks(src) != 1:
+		err = fmt.Errorf("%s has more than one link", BinaryName)
+	case handleLinks(f) != 1:
+		err = fmt.Errorf("the copy of %s has more than one link", BinaryName)
 	}
-	if err = errors.Join(err, f.Chmod(0o755), f.Sync(), f.Close()); err != nil {
+	// Executable only once the bytes are known to be the release's.
+	if err == nil {
+		err = chmodTemp(f, 0o755)
+	}
+	if err = errors.Join(err, f.Sync(), f.Close()); err != nil {
 		os.Remove(tmp)
 		return "", err
 	}
