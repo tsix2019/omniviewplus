@@ -1251,6 +1251,7 @@
     "channels": "Send the escalation to",
     "channelsHelp": "Nothing selected sends it to every enabled channel. If the selected channels are deleted later, escalations go to every enabled channel too.",
     "escalatedBadge": "Escalated",
+    "secondsNote": "Currently {n} seconds, set through the API. Changing the delay stores whole minutes.",
     "errors": {
       "delay": "The delay must be a whole number of minutes between 1 and 10080 (7 days).",
       "channels": "Choose at most 20 channels."

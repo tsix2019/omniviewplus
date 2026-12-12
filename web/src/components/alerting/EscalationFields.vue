@@ -16,14 +16,23 @@ const MIN_SEC = 60
 const MAX_SEC = MAX_ESCALATION_MIN * 60
 
 const enabled = ref(afterSec.value > 0)
-const text = ref(String(Math.round((afterSec.value > 0 ? afterSec.value : DEFAULT_ESCALATION_SEC) / 60)))
+// The API also accepts delays that are not whole minutes. Such a delay is
+// shown floored, with a note, and is kept as it is until the user edits it.
+const storedSeconds = afterSec.value > 0 && afterSec.value % 60 !== 0 ? afterSec.value : 0
+const text = ref(String(Math.max(1, Math.floor((afterSec.value > 0 ? afterSec.value : DEFAULT_ESCALATION_SEC) / 60))))
+const edited = ref(false)
 const delayError = computed(() => enabled.value && !validMinutes(text.value))
 
-watch(delayError, (bad) => {
-  invalid.value = bad
-})
+watch(
+  delayError,
+  (bad) => {
+    invalid.value = bad
+  },
+  { immediate: true },
+)
 
 function toggle(on: boolean): void {
+  edited.value = true
   enabled.value = on
   if (on) {
     text.value = String(DEFAULT_ESCALATION_SEC / 60)
@@ -35,6 +44,7 @@ function toggle(on: boolean): void {
 }
 
 function setMinutes(raw: string): void {
+  edited.value = true
   text.value = raw
   const n = Number(raw.trim())
   const sec = Number.isFinite(n) ? Math.round(n * 60) : MIN_SEC
@@ -69,6 +79,7 @@ function toggleChannel(id: number, on: boolean): void {
           @input="setMinutes(($event.target as HTMLInputElement).value)"
         />
       </label>
+      <small v-if="storedSeconds > 0 && !edited">{{ t('escalation.secondsNote', { n: storedSeconds }) }}</small>
       <p v-if="delayError" class="p2-error" role="alert">{{ t('escalation.errors.delay') }}</p>
       <div class="p2-field">
         <span>{{ t('escalation.channels') }}</span>

@@ -63,6 +63,15 @@ describe('RuleDialog escalation', () => {
     expect(sentBody()).not.toHaveProperty('escalate_channel_ids')
   })
 
+  it('saves a rule whose delay was set in seconds through the API, keeping it', async () => {
+    const w = mountDialog({ ...rule, escalate_after_sec: 90 })
+    await flushPromises()
+    await w.find('form').trigger('submit')
+    await flushPromises()
+    expect(apiFetch).toHaveBeenCalledWith('PUT', '/api/v1/rules/9', expect.anything())
+    expect(sentBody()).not.toHaveProperty('escalate_after_sec')
+  })
+
   it('sends the escalation once the user edits it', async () => {
     const w = mountDialog()
     await flushPromises()

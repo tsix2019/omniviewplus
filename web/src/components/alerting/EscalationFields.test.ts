@@ -65,4 +65,22 @@ describe('EscalationFields', () => {
     const w = mountFields(1800, [])
     expect(w.text()).toContain('every enabled channel')
   })
+
+  it('starts valid and keeps a delay set in seconds through the API', async () => {
+    const w = mountFields(90, [])
+    // A model that stays at its default (false) emits nothing.
+    expect(w.emitted('update:invalid')?.at(-1) ?? [false]).toEqual([false])
+    expect((w.find('[data-field="escalate-delay"]').element as HTMLInputElement).value).toBe('1')
+    expect(w.text()).toContain('Currently 90 seconds')
+    expect(w.find('[role="alert"]').exists()).toBe(false)
+    expect(w.emitted('update:afterSec')).toBeUndefined()
+    await w.find('[data-field="escalate-delay"]').setValue('2')
+    expect(w.emitted('update:afterSec')?.at(-1)).toEqual([120])
+    expect(w.text()).not.toContain('Currently 90 seconds')
+  })
+
+  it('shows whole minutes without a note', () => {
+    const w = mountFields(1800, [])
+    expect(w.text()).not.toContain('Currently')
+  })
 })
