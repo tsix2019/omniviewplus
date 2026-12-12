@@ -158,3 +158,18 @@ func TestS3AllowHTTP(t *testing.T) {
 		t.Errorf("file: S3AllowHTTP = %v, %v", c.S3AllowHTTP, err)
 	}
 }
+
+// TestRedactEndpoint: only scheme and host are printed.
+func TestRedactEndpoint(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://u:p@s3.example.com": "https://s3.example.com",
+		"minio.lan:9000":             "minio.lan:9000",
+		"http://127.0.0.1:9000/":     "http://127.0.0.1:9000",
+		"":                           "",
+		"https://u:p@[":              "(invalid)",
+	} {
+		if got := RedactEndpoint(in); got != want {
+			t.Errorf("RedactEndpoint(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

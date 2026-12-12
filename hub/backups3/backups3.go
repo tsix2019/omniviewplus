@@ -21,6 +21,7 @@ import (
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
 
+	"github.com/tsix2019/omniviewplus/hub/config"
 	"github.com/tsix2019/omniviewplus/hub/display"
 	"github.com/tsix2019/omniviewplus/internal/probe"
 )
@@ -87,7 +88,7 @@ func (c Config) redacted() map[string]any {
 		return "********"
 	}
 	return map[string]any{
-		"endpoint": redactEndpoint(c.Endpoint), "region": c.Region, "bucket": c.Bucket, "prefix": c.Prefix,
+		"endpoint": config.RedactEndpoint(c.Endpoint), "region": c.Region, "bucket": c.Bucket, "prefix": c.Prefix,
 		"access_key": mask(c.AccessKey), "secret_key": mask(c.SecretKey), "keep": c.Keep,
 	}
 }
@@ -105,7 +106,7 @@ func (c Config) GoString() string { return "backups3.Config" + c.String() }
 // LogValue keeps the keys out of logs.
 func (c Config) LogValue() slog.Value {
 	return slog.GroupValue(
-		slog.String("endpoint", redactEndpoint(c.Endpoint)),
+		slog.String("endpoint", config.RedactEndpoint(c.Endpoint)),
 		slog.String("region", c.Region),
 		slog.String("bucket", c.Bucket),
 		slog.String("prefix", c.Prefix),
@@ -113,29 +114,6 @@ func (c Config) LogValue() slog.Value {
 		slog.Bool("secret_key_set", c.SecretKey != ""),
 		slog.Int("keep", c.Keep),
 	)
-}
-
-// redactEndpoint returns the endpoint for printing: scheme and host only (or
-// the host alone when no scheme was written), so user info, a path or a query
-// written into it are never printed. An endpoint that does not parse prints
-// as "(invalid)".
-func redactEndpoint(raw string) string {
-	s := strings.TrimSpace(raw)
-	if s == "" {
-		return ""
-	}
-	withScheme := strings.Contains(s, "://")
-	if !withScheme {
-		s = "https://" + s
-	}
-	u, err := url.Parse(s)
-	if err != nil || u.Host == "" {
-		return "(invalid)"
-	}
-	if !withScheme {
-		return u.Host
-	}
-	return strings.ToLower(u.Scheme) + "://" + u.Host
 }
 
 // parseEndpoint accepts "https://host[:port]", "host[:port]" (HTTPS) or, for

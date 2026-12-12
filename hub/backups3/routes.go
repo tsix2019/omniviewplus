@@ -7,6 +7,7 @@ import (
 
 	"github.com/tsix2019/omniviewplus/hub/api"
 	"github.com/tsix2019/omniviewplus/hub/auth"
+	"github.com/tsix2019/omniviewplus/hub/config"
 )
 
 // SettingsReader reads the recorded outcome. *store.Store implements it.
@@ -39,7 +40,7 @@ func RegisterRoutes(srv *api.Server, cfg Config, st SettingsReader) {
 		at, _ := strconv.ParseInt(kv[KeyLastUploadAt], 10, 64)
 		api.WriteJSON(w, http.StatusOK, statusView{
 			Configured:   cfg.Enabled(),
-			Endpoint:     redactEndpoint(cfg.Endpoint),
+			Endpoint:     config.RedactEndpoint(cfg.Endpoint),
 			Region:       cfg.Region,
 			Bucket:       cfg.Bucket,
 			Prefix:       normalizePrefix(cfg.Prefix),

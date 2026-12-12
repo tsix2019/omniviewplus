@@ -623,18 +623,3 @@ func TestPrune_OrdersByParsedTime(t *testing.T) {
 		t.Fatal("a name with an invalid time was deleted")
 	}
 }
-
-// TestRedactEndpoint: only scheme and host are printed.
-func TestRedactEndpoint(t *testing.T) {
-	for in, want := range map[string]string{
-		"https://u:p@s3.example.com": "https://s3.example.com",
-		"minio.lan:9000":             "minio.lan:9000",
-		"http://127.0.0.1:9000/":     "http://127.0.0.1:9000",
-		"":                           "",
-		"https://u:p@[":              "(invalid)",
-	} {
-		if got := redactEndpoint(in); got != want {
-			t.Errorf("redactEndpoint(%q) = %q, want %q", in, got, want)
-		}
-	}
-}

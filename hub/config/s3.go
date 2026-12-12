@@ -62,7 +62,7 @@ func (c *S3Config) ApplyEnv(getenv func(string) string) error {
 // logged as scheme and host only, so user info written into it is not logged.
 func (c S3Config) LogValue() slog.Value {
 	return slog.GroupValue(
-		slog.String("endpoint", redactEndpoint(c.Endpoint)),
+		slog.String("endpoint", RedactEndpoint(c.Endpoint)),
 		slog.String("region", c.Region),
 		slog.String("bucket", c.Bucket),
 		slog.String("prefix", c.Prefix),
@@ -71,9 +71,11 @@ func (c S3Config) LogValue() slog.Value {
 	)
 }
 
-// redactEndpoint returns scheme and host of an endpoint (the host alone when
-// no scheme was written), or "(invalid)" when it does not parse.
-func redactEndpoint(raw string) string {
+// RedactEndpoint returns an S3 endpoint for printing: scheme and host only
+// (the host alone when no scheme was written), so user info, a path or a
+// query written into it are never printed; "(invalid)" when it does not
+// parse. hub/backups3 uses it too, so there is one copy.
+func RedactEndpoint(raw string) string {
 	s := strings.TrimSpace(raw)
 	if s == "" {
 		return ""
