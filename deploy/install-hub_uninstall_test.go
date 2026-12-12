@@ -218,15 +218,20 @@ func libCall(t *testing.T, call string, env []string, args ...string) (string, e
 // it. Runs as any user (world-writable directories match for everyone).
 func TestInstallHubForeignDirsDoesNotDescend(t *testing.T) {
 	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o755); err != nil { // whatever the umask made of it
+		t.Fatal(err)
+	}
 	for _, rel := range []string{"open", "open/inner", "open/inner/deeper", "plain"} {
 		p := filepath.Join(dir, rel)
 		if err := os.Mkdir(p, 0o755); err != nil {
 			t.Fatal(err)
 		}
+		mode := os.FileMode(0o755)
 		if strings.HasPrefix(rel, "open") {
-			if err := os.Chmod(p, 0o777); err != nil {
-				t.Fatal(err)
-			}
+			mode = 0o777
+		}
+		if err := os.Chmod(p, mode); err != nil {
+			t.Fatal(err)
 		}
 	}
 	out, err := libCall(t, `foreign_dirs "$1" "$(id -u)"`, nil, dir)
