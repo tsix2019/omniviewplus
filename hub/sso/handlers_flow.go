@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -96,7 +97,10 @@ func (s *Service) beginWith(w http.ResponseWriter, r *http.Request, cfg Settings
 // localReturnPath accepts the path the panel wants to show after sign-in
 // (its ?redirect=) only when it is a path on this hub: it starts with one
 // "/", has no backslash, no control or space characters, no scheme or
-// host, and is not an API path. Anything else gives "" (the dashboard).
+// host, is not an API path, and its decoded path is already clean: no "."
+// or ".." segment (raw or percent-encoded, which url.Parse decodes), no
+// empty segment and no trailing slash, so it cannot be resolved into an
+// API path afterwards. Anything else gives "" (the dashboard).
 // The browser is later sent to public_url + this path, which keeps it on
 // the hub's origin whatever the path says.
 func localReturnPath(p string) string {
@@ -108,7 +112,8 @@ func localReturnPath(p string) string {
 	u, err := url.Parse(p)
 	if err != nil || u.Scheme != "" || u.Host != "" || u.User != nil || u.Opaque != "" ||
 		!strings.HasPrefix(u.Path, "/") || strings.HasPrefix(u.Path, "//") ||
-		u.Path == "/api" || strings.HasPrefix(u.Path, "/api/") {
+		u.Path == "/api" || strings.HasPrefix(u.Path, "/api/") ||
+		path.Clean(u.Path) != u.Path {
 		return ""
 	}
 	return p
