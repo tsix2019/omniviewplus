@@ -4,6 +4,9 @@
 #
 #   curl -fsSL https://<hub>/install.sh | sh -s -- --hub https://<hub> --token <token>
 #
+# On OpenWrt the agent is installed from the signed OmniViewPlus package
+# feed with opkg or apk; --no-feed installs the plain binary instead.
+#
 # https://github.com/tsix2019/omniviewplus
 #
 # This script runs as root. Every value that comes from the command line or
@@ -23,16 +26,29 @@
 #   cannot be told from the outside), so for https it is used only when no
 #   curl, GNU wget or uclient-fetch exists and --insecure-download is given.
 #   Any wget whose --version does not say "GNU Wget" counts as BusyBox wget.
+# - From the OpenWrt package feed: opkg and apk check every index and package
+#   against the feed's public key, and that key is used only if its SHA-256
+#   equals the value pinned in this script (FEED_USIGN_SHA256,
+#   FEED_APK_SHA256). The trust is anchored in this script, not in the key
+#   the feed serves.
 #
 # Test hooks, for the repository's own tests only; never set them on a real
 # install. Each one logs a line when it changes what the script does.
 #   OVP_INSTALL_DIR  put the binary there and do not require root; with
 #                    --uninstall only that binary is removed, and the service
-#                    and /opt/ovp-agent are left alone
-#   OVP_TEST_ROOT    with OVP_INSTALL_DIR and --uninstall: remove the service
-#                    files and /opt/ovp-agent below this existing absolute
-#                    directory (one that does not resolve to /) instead of
-#                    below /
+#                    and /opt/ovp-agent are left alone. Without OVP_TEST_ROOT
+#                    OpenWrt is not looked for.
+#   OVP_TEST_ROOT    with OVP_INSTALL_DIR: look for OpenWrt and the service
+#                    manager, install from the feed and, with --uninstall,
+#                    remove the service files, /opt/ovp-agent and the
+#                    OpenWrt files below this existing absolute directory
+#                    (one that does not resolve to /) instead of below /.
+#                    The tests put fake opkg, apk, uci and init scripts there
+#                    and on PATH.
+#   OVP_TEST_FEED_USIGN_SHA256, OVP_TEST_FEED_APK_SHA256
+#                    trust the OpenWrt feed key with this SHA-256 instead of
+#                    the pinned one, for feeds signed with throwaway keys
+#                    (logged as a WARNING on stderr)
 set -eu
 umask 022
 LC_ALL=C
@@ -44,6 +60,17 @@ HUB_DEFAULT='@@HUB_URL@@'
 case "$HUB_DEFAULT" in @@*) HUB_DEFAULT='' ;; esac
 
 REPO='tsix2019/omniviewplus'
+FEED_DEFAULT='https://tsix2019.github.io/omniviewplus/openwrt'
+# The pinned keys of the OpenWrt package feed (P3-f): the SHA-256 of the
+# public key files omniviewplus-usign.pub (opkg) and omniviewplus-apk.pem
+# (apk) in packaging/openwrt/keys/, which the feed serves from its root.
+# All zeros is the placeholder until the maintainer generates the keys
+# (docs/maintainers/openwrt-feed.md): no key matches it, so the feed is not
+# used and OpenWrt gets the plain binary, or, with --feed-url, the script
+# stops.
+FEED_USIGN_SHA256='0000000000000000000000000000000000000000000000000000000000000000'
+FEED_APK_SHA256='0000000000000000000000000000000000000000000000000000000000000000'
+FEED_PLACEHOLDER='0000000000000000000000000000000000000000000000000000000000000000'
 # Where --no-service puts the binary. When a service is registered,
 # "ovp-agent install" copies itself to its own location instead
 # (/opt/ovp-agent on systemd and OpenRC). Set after the system is detected.
@@ -54,9 +81,16 @@ HUB=''
 # Taken from the environment unless --token or --enroll-token is given.
 TOKEN="${OVP_TOKEN:-}"
 ENROLL="${OVP_ENROLL_TOKEN:-}"
+# The values are kept in TOKEN and ENROLL. Unset, they no longer reach every
+# command this script runs (opkg, apk and their package scripts, uci); the
+# agent gets them for its one "install" call below.
+unset OVP_TOKEN OVP_ENROLL_TOKEN
 NAME=''
 MIRROR=''
+FEED_URL=''
+FEED_URL_GIVEN=0
 NO_SERVICE=0
+NO_FEED=0
 # '' = not given (the agent keeps the stored choice), 1 = grant, 0 = revoke.
 ENABLE_DOCKER=''
 ENABLE_SMART=''
@@ -76,6 +110,16 @@ WGET_KIND=''
 INSECURE_WARNED=0
 PLACING=''
 SHA_TOOL=''
+# Prefix of every system path that is looked at or changed: '' on a real
+# system, the OVP_TEST_ROOT directory in the tests.
+ROOT=''
+OPENWRT=0
+PM=''       # opkg or apk
+SERIES=''   # feed directory: 24.10 (opkg) or 25.12 (apk)
+PKG_ARCH='' # OpenWrt package architecture, e.g. mipsel_24kc
+FEED=0      # 1: install from the OpenWrt package feed
+FEED_PIN='' # SHA-256 the feed key must have
+KEY_FP=''   # usign fingerprint of the feed key (opkg), names its key file
 
 log() { printf 'ovp-install: %s\n' "$*"; }
 die() {
@@ -93,6 +137,12 @@ Usage: install.sh [options]
   --name NAME           display name used when the device first registers
   --github-mirror URL   prefix for GitHub downloads when the hub has no binary
   --no-service          install the binary only, do not register a service
+                        (on OpenWrt: not the packages either)
+  --no-feed             OpenWrt: install the plain binary and its own service
+                        instead of the packages from the OmniViewPlus feed
+  --feed-url URL        OpenWrt: the package feed to use instead of
+                        https://tsix2019.github.io/omniviewplus/openwrt
+                        (its key must still be the pinned one)
   --enable-docker       let the agent read the container runtime socket
                         (systemd only: the service joins the docker group)
   --enable-smart        let the agent read SMART data with smartctl
@@ -106,7 +156,8 @@ Usage: install.sh [options]
   --probe-write         let multistep probes send POST, PUT and DELETE
                         requests, request bodies and extracted values to the
                         targets the probe allowlist permits (off by default:
-                        GET and HEAD only). Kept in the configuration file;
+                        GET and HEAD only). Kept in the configuration file
+                        (on OpenWrt the UCI option probe_write);
                         --probe-write=false turns it off again
   --uninstall           remove the service and the binary; the installed
                         binary is not run, and the configuration file, the
@@ -158,7 +209,10 @@ while [ $# -gt 0 ]; do
     --name=*) NAME="${1#*=}"; shift ;;
     --github-mirror) need_value "$1" $#; MIRROR="$2"; shift 2 ;;
     --github-mirror=*) MIRROR="${1#*=}"; shift ;;
+    --feed-url) need_value "$1" $#; FEED_URL="$2"; FEED_URL_GIVEN=1; shift 2 ;;
+    --feed-url=*) FEED_URL="${1#*=}"; FEED_URL_GIVEN=1; shift ;;
     --no-service) NO_SERVICE=1; shift ;;
+    --no-feed) NO_FEED=1; shift ;;
     --enable-docker) ENABLE_DOCKER=1; shift ;;
     --enable-docker=*) grant_value --enable-docker "${1#*=}"; ENABLE_DOCKER=$GRANT; shift ;;
     --disable-docker) ENABLE_DOCKER=0; shift ;;
@@ -179,6 +233,8 @@ done
 [ -n "$HUB" ] || HUB="$HUB_DEFAULT"
 HUB="${HUB%/}"
 MIRROR="${MIRROR%/}"
+[ -n "$FEED_URL" ] || FEED_URL="$FEED_DEFAULT"
+FEED_URL="${FEED_URL%/}"
 
 detect_os() {
   case "$(uname -s)" in
@@ -257,14 +313,15 @@ detect_arch() {
   fi
 }
 
+# The files looked at are below ROOT, like OpenWrt's (A15).
 detect_init() {
   if [ "$OS" = darwin ]; then
     INIT=launchd
-  elif [ -d /run/systemd/system ]; then
+  elif [ -d "$ROOT/run/systemd/system" ]; then
     INIT=systemd
-  elif [ -x /sbin/procd ] || [ -f /etc/openwrt_release ]; then
+  elif [ -x "$ROOT/sbin/procd" ] || [ -f "$ROOT/etc/openwrt_release" ]; then
     INIT=procd
-  elif command -v rc-service >/dev/null 2>&1 || [ -x /sbin/openrc-run ]; then
+  elif command -v rc-service >/dev/null 2>&1 || [ -x "$ROOT/sbin/openrc-run" ]; then
     INIT=openrc
   else
     INIT=none
@@ -585,29 +642,36 @@ by_hand_hint() {
   printf '%s' "Remove it by hand, but not with a plain rm -rf as root while processes of the ovp-agent user may run: they could swap a directory in $1 for a symlink, and rm would then delete files outside it. Either kill every process of that user (pkill -KILL -u ovp-agent, then check that pgrep -u ovp-agent prints nothing) and delete $1 as root, or empty it as the ovp-agent user, who can only empty it, and then rmdir $1 as root."
 }
 
+# set_test_root: sets ROOT from the OVP_TEST_ROOT test hook, which counts
+# only together with OVP_INSTALL_DIR (see the top of the script).
+set_test_root() {
+  [ -n "${OVP_INSTALL_DIR:-}" ] && [ -n "${OVP_TEST_ROOT:-}" ] || return 0
+  case "$OVP_TEST_ROOT" in
+    /*) ;;
+    *) die "OVP_TEST_ROOT must be an absolute path" ;;
+  esac
+  # Resolve it, so that //, /./, /tmp/.. or a symlink cannot stand for /.
+  ROOT=$(cd -P -- "$OVP_TEST_ROOT" 2>/dev/null && pwd -P) ||
+    die "OVP_TEST_ROOT must be an existing directory"
+  case "$ROOT" in
+    *[!/]*) ;;
+    *) die "OVP_TEST_ROOT must not be /" ;;
+  esac
+  log "test hook OVP_TEST_ROOT: the system files are below $ROOT"
+}
+
 # uninstall_agent: the --uninstall steps. Test hooks (see the top of the
 # script): with OVP_INSTALL_DIR only $BIN is removed and the service is left
 # alone, unless OVP_TEST_ROOT is set too, which puts every system path below
-# that directory.
+# that directory (ROOT).
 uninstall_agent() {
-  root=''
+  root="$ROOT"
   if [ -n "${OVP_INSTALL_DIR:-}" ]; then
     remove_known "$BIN"
-    if [ -z "${OVP_TEST_ROOT:-}" ]; then
+    if [ -z "$root" ]; then
       log "test hook OVP_INSTALL_DIR: only $BIN was removed; the service and /opt/ovp-agent were left alone"
       return 0
     fi
-    case "$OVP_TEST_ROOT" in
-      /*) ;;
-      *) die "OVP_TEST_ROOT must be an absolute path" ;;
-    esac
-    # Resolve it, so that //, /./, /tmp/.. or a symlink cannot stand for /.
-    root=$(cd -P -- "$OVP_TEST_ROOT" 2>/dev/null && pwd -P) ||
-      die "OVP_TEST_ROOT must be an existing directory"
-    case "$root" in
-      *[!/]*) ;;
-      *) die "OVP_TEST_ROOT must not be /" ;;
-    esac
     log "test hook OVP_TEST_ROOT: removing the service and the files below $root"
   fi
   remove_service "$root"
@@ -705,8 +769,432 @@ need_root() {
   fi
 }
 
+# ---------------------------------------------------------------- OpenWrt --
+# On OpenWrt the packages omniviewplus-agent (and luci-app-omniviewplus when
+# LuCI is installed) come from the OmniViewPlus feed: opkg on 24.10 and
+# older, apk from 25.12 on. The feed directory is picked by the package
+# manager, not by the release: the packages hold a static binary, scripts
+# and JavaScript, so 23.05, ImmortalWrt and iStoreOS can use them too.
+#
+# The agent runs as root under procd, and every path used here
+# (/etc/config/omniviewplus, /etc/omniviewplus, /etc/ovp-agent,
+# /var/run/ovp-agent, /usr/bin) belongs to root: no service user owns
+# anything that root deletes or reads below. If the package ever runs the
+# agent as its own user, these steps must go through remove_owned_dir.
+
+# Prints DISTRIB_ARCH from /etc/openwrt_release, which is not run.
+openwrt_release_arch() {
+  sed -n "s/^DISTRIB_ARCH=['\"]\{0,1\}\([^'\"]*\)['\"]\{0,1\}\$/\1/p" "$ROOT/etc/openwrt_release" | head -n 1
+}
+
+# openwrt_detect: sets OPENWRT, PM, SERIES and PKG_ARCH. PM stays empty
+# when there is neither apk nor opkg.
+openwrt_detect() {
+  OPENWRT=1
+  if command -v apk >/dev/null 2>&1 && [ -d "$ROOT/etc/apk" ]; then
+    PM=apk
+    SERIES=25.12
+    PKG_ARCH=$(apk --print-arch 2>/dev/null) || PKG_ARCH=''
+  elif command -v opkg >/dev/null 2>&1; then
+    PM=opkg
+    SERIES=24.10
+  fi
+  [ -n "$PKG_ARCH" ] || PKG_ARCH=$(openwrt_release_arch) || PKG_ARCH=''
+  # It becomes part of a URL and of file contents.
+  case "$PKG_ARCH" in
+    *[!A-Za-z0-9_-]*) PKG_ARCH='' ;;
+  esac
+}
+
+# openwrt_unsupported: the release binary cannot run on this router (P3-s).
+# It needs a VFP unit on ARMv7 (GOARM=7) and SSE2 on x86 (GO386=sse2), and
+# OpenWrt names its ARM package architectures after the FPU: one without
+# "_vfp" or "_neon" has none (arm_cortex-a9 of bcm53xx). i386_pentium-mmx
+# is x86 legacy and geode, without SSE2. Older ARM and x86 CPUs, MIPS64 and
+# PowerPC are already refused by detect_arch.
+openwrt_unsupported() {
+  case "$PKG_ARCH" in
+    arm_*_vfp* | arm_*_neon*) return 1 ;;
+    arm_*) return 0 ;;
+    i386_pentium-mmx) return 0 ;;
+  esac
+  return 1
+}
+
+# openwrt_pkg_owned: the omniviewplus-agent package is installed. Its
+# marker file says so without asking the package manager; ovp-agent goes by
+# the same file.
+openwrt_pkg_owned() {
+  m="$ROOT/usr/share/ovp-agent/install-type"
+  [ -f "$m" ] && [ ! -L "$m" ] || return 1
+  [ "$(cat "$m" 2>/dev/null)" = package ]
+}
+
+# openwrt_no_binary_over_package: the plain binary would replace the
+# package's /usr/bin/ovp-agent and add a second service.
+openwrt_no_binary_over_package() {
+  if [ "$OPENWRT" -eq 1 ] && openwrt_pkg_owned; then
+    die "the omniviewplus-agent package is installed, so the plain binary is not installed over it; update the package with ${PM:-the package manager}, or remove it first with install.sh --uninstall"
+  fi
+}
+
+# is_state FILE: a non-empty regular file, not a symlink.
+is_state() {
+  [ -f "$1" ] && [ ! -L "$1" ] && [ -s "$1" ]
+}
+
+# openwrt_enrolled: the router already has a device token, the package's or
+# the script install's, which the package takes over (P3-u). The file's
+# contents are never read here.
+openwrt_enrolled() {
+  is_state "$ROOT/etc/omniviewplus/state.json" || is_state "$ROOT/etc/ovp-agent/state.json"
+}
+
+openwrt_feed_dir() {
+  printf '%s/%s/%s' "$FEED_URL" "$SERIES" "$PKG_ARCH"
+}
+
+openwrt_index_name() {
+  if [ "$PM" = apk ]; then
+    printf 'packages.adb'
+  else
+    printf 'Packages.gz'
+  fi
+}
+
+openwrt_key_name() {
+  if [ "$PM" = apk ]; then
+    printf 'omniviewplus-apk.pem'
+  else
+    printf 'omniviewplus-usign.pub'
+  fi
+}
+
+# Prints the packages to install: the agent; the LuCI app when LuCI is
+# installed; its Chinese translation when LuCI's Chinese translation is.
+openwrt_packages() {
+  pkgs='omniviewplus-agent'
+  if [ -d "$ROOT/www/luci-static/resources" ]; then
+    pkgs="$pkgs luci-app-omniviewplus"
+    if [ -f "$ROOT/usr/lib/lua/luci/i18n/base.zh-cn.lmo" ]; then
+      pkgs="$pkgs luci-i18n-omniviewplus-zh-cn"
+    fi
+  fi
+  printf '%s' "$pkgs"
+}
+
+# pkg_installed NAME
+pkg_installed() {
+  if [ "$PM" = apk ]; then
+    apk info -e "$1" >/dev/null 2>&1
+  else
+    opkg list-installed "$1" 2>/dev/null | grep -q "^$1 "
+  fi
+}
+
+# keep_add PATH: keep PATH over a system upgrade (sysupgrade).
+keep_add() {
+  f="$ROOT/etc/sysupgrade.conf"
+  [ -f "$f" ] || : >>"$f" || die "could not create $f"
+  grep -qxF "$1" "$f" || printf '%s\n' "$1" >>"$f" || die "could not add $1 to $f"
+}
+
+# keep_remove PATH: the line keep_add added. The file is rewritten in place,
+# so it keeps its owner and mode.
+keep_remove() {
+  f="$ROOT/etc/sysupgrade.conf"
+  [ -f "$f" ] || return 0
+  grep -qxF "$1" "$f" || return 0
+  grep -vxF "$1" "$f" >"$TMP/keep" || true
+  cat "$TMP/keep" >"$f" || die "could not rewrite $f"
+}
+
+# Removes our feed and key from opkg's configuration. The key file is named
+# after its usign fingerprint, which a comment line just above the feed line
+# records: exactly 16 hex digits, so that the name is never empty (C13).
+openwrt_drop_feed_opkg() {
+  conf="$ROOT/etc/opkg/customfeeds.conf"
+  [ -f "$conf" ] || return 0
+  # shellcheck disable=SC2013 # one fingerprint per line, no spaces
+  for fp in $(sed -n 's/^# omniviewplus key \([0-9a-f]\{16\}\)$/\1/p' "$conf"); do
+    remove_known "$ROOT/etc/opkg/keys/$fp"
+    keep_remove "/etc/opkg/keys/$fp"
+  done
+  if grep -q -e '^# omniviewplus key ' -e '^src/gz omniviewplus ' "$conf"; then
+    grep -v -e '^# omniviewplus key ' -e '^src/gz omniviewplus ' "$conf" >"$TMP/feeds" || true
+    cat "$TMP/feeds" >"$conf" || die "could not rewrite $conf"
+  fi
+}
+
+openwrt_drop_feed_apk() {
+  remove_known "$ROOT/etc/apk/keys/omniviewplus.pem"
+  remove_known "$ROOT/etc/apk/repositories.d/omniviewplus.list"
+  keep_remove /etc/apk/keys/omniviewplus.pem
+  keep_remove /etc/apk/repositories.d/omniviewplus.list
+}
+
+openwrt_drop_feeds() {
+  openwrt_drop_feed_opkg
+  openwrt_drop_feed_apk
+}
+
+# usign_fingerprint FILE: prints the fingerprint ("usign -F") of the usign
+# public key in FILE: the 8-byte key number after "Ed" in the base64 line,
+# in hex. It is picked at random when the key is made, so it only names the
+# key file; the key itself is checked by its SHA-256 (P3-f, C1).
+usign_fingerprint() {
+  awk '
+    NR == 1 && index($0, "untrusted comment: ") != 1 { exit 1 }
+    NR == 2 {
+      b = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+      # 42 bytes: "Ed", the key number and the 32-byte key.
+      if (length($0) != 56) exit 1
+      for (i = 1; i <= 56; i++) if (index(b, substr($0, i, 1)) == 0) exit 1
+      n = 0
+      for (i = 1; i <= 16; i += 4) {
+        v = 0
+        for (j = 0; j < 4; j++) v = v * 64 + index(b, substr($0, i + j, 1)) - 1
+        by[n++] = int(v / 65536); by[n++] = int(v / 256) % 256; by[n++] = v % 256
+      }
+      if (by[0] != 69 || by[1] != 100) exit 1
+      for (k = 2; k < 10; k++) fp = fp sprintf("%02x", by[k])
+      print fp
+      found = 1
+      exit 0
+    }
+    END { if (!found) exit 1 }
+  ' "$1"
+}
+
+# is_fp VALUE: exactly 16 lower-case hex digits.
+is_fp() {
+  f=$1
+  [ "${#f}" -eq 16 ] || return 1
+  case "$f" in *[!0-9a-f]*) return 1 ;; esac
+  return 0
+}
+
+# openwrt_pick_pin: sets FEED_PIN, the SHA-256 the feed key must have, or
+# leaves it empty when the feed cannot be checked and is not used. With
+# --feed-url the user asked for the feed, so an unpinned one stops the
+# script instead.
+openwrt_pick_pin() {
+  if [ "$PM" = apk ]; then
+    hook=OVP_TEST_FEED_APK_SHA256
+    hook_value=${OVP_TEST_FEED_APK_SHA256:-}
+    FEED_PIN=$FEED_APK_SHA256
+  else
+    hook=OVP_TEST_FEED_USIGN_SHA256
+    hook_value=${OVP_TEST_FEED_USIGN_SHA256:-}
+    FEED_PIN=$FEED_USIGN_SHA256
+  fi
+  if [ -n "$hook_value" ]; then
+    is_hex64 "$hook_value" || die "$hook must be 64 lower-case hex digits"
+    printf 'ovp-install: WARNING: test hook %s: trusting the feed key with this SHA-256 instead of the key pinned in install.sh\n' "$hook" >&2
+    FEED_PIN=$hook_value
+    return 0
+  fi
+  if [ "$FEED_PIN" = "$FEED_PLACEHOLDER" ]; then
+    FEED_PIN=''
+    if [ "$FEED_URL_GIVEN" -eq 1 ]; then
+      die "feed key not set: this install.sh has no pinned key for the OpenWrt package feed yet, so the packages from $FEED_URL cannot be verified; run it without --feed-url, or with --no-feed"
+    fi
+    log "this install.sh has no pinned feed key yet, so the OpenWrt package feed cannot be verified"
+  fi
+}
+
+# openwrt_feed_ready: downloads the feed key into $TMP and checks it against
+# FEED_PIN. Returns 1 (fall back to the plain binary) when the feed has no
+# packages for this architecture; dies when the key does not match, since
+# that is never a reason to trust another source more. The index is only
+# fetched to see whether it exists: opkg and apk check its signature.
+openwrt_feed_ready() {
+  dir=$(openwrt_feed_dir)
+  if ! fetch "$dir/$(openwrt_index_name)" "$TMP/feed.index" 2>/dev/null; then
+    log "the feed has no packages for $PKG_ARCH: $dir/"
+    return 1
+  fi
+  key=$(openwrt_key_name)
+  if ! fetch "$FEED_URL/$key" "$TMP/feed.key" 2>/dev/null; then
+    log "could not download the feed key $FEED_URL/$key"
+    return 1
+  fi
+  got=$(sha256_of "$TMP/feed.key") || got=''
+  got=$(printf '%s' "$got" | tr 'A-F' 'a-f')
+  is_hex64 "$got" || die "could not compute the SHA-256 of the feed key with $SHA_TOOL"
+  [ "$got" = "$FEED_PIN" ] || die "the key served by $FEED_URL does not match the key pinned in install.sh"
+  if [ "$PM" = opkg ]; then
+    KEY_FP=$(usign_fingerprint "$TMP/feed.key") || KEY_FP=''
+    is_fp "$KEY_FP" || die "$FEED_URL/$key is not a usign public key"
+  fi
+  return 0
+}
+
+# opkg checks signatures only with "option check_signature" in
+# /etc/opkg.conf (the default); without it the pinned key would guard
+# nothing.
+openwrt_check_signatures() {
+  [ "$PM" = opkg ] || return 0
+  if ! grep -Eq '^[[:space:]]*option[[:space:]]+check_signature([[:space:]]|$)' "$ROOT/etc/opkg.conf" 2>/dev/null; then
+    die "opkg does not check package signatures on this router (/etc/opkg.conf has no \"option check_signature\" line), so the packages from the feed could not be verified; add that line, or run this with --no-feed"
+  fi
+}
+
+openwrt_add_feed() {
+  if [ "$PM" = apk ]; then
+    openwrt_drop_feed_apk
+    mkdir -p "$ROOT/etc/apk/keys" "$ROOT/etc/apk/repositories.d" || die "could not create the apk directories"
+    cp "$TMP/feed.key" "$ROOT/etc/apk/keys/omniviewplus.pem" || die "could not add the feed key"
+    printf '%s/packages.adb\n' "$(openwrt_feed_dir)" >"$ROOT/etc/apk/repositories.d/omniviewplus.list" ||
+      die "could not add the feed"
+    # Neither file belongs to a package, so sysupgrade would drop them.
+    keep_add /etc/apk/keys/omniviewplus.pem
+    keep_add /etc/apk/repositories.d/omniviewplus.list
+  else
+    openwrt_drop_feed_opkg
+    mkdir -p "$ROOT/etc/opkg/keys" || die "could not create $ROOT/etc/opkg/keys"
+    # As "opkg-key add" does: the key file is named after its fingerprint.
+    cp "$TMP/feed.key" "$ROOT/etc/opkg/keys/$KEY_FP" || die "could not add the feed key"
+    printf '# omniviewplus key %s\nsrc/gz omniviewplus %s\n' "$KEY_FP" "$(openwrt_feed_dir)" \
+      >>"$ROOT/etc/opkg/customfeeds.conf" || die "could not add the feed"
+    # customfeeds.conf is a conffile of opkg; the key file is not.
+    keep_add "/etc/opkg/keys/$KEY_FP"
+  fi
+  log "added the feed $(openwrt_feed_dir)/ and its key"
+}
+
+# uci_quote VALUE: VALUE as one single-quoted word for "uci batch". Only
+# for values that are not secret: where printf is not a shell builtin, the
+# value is on its command line.
+uci_quote() {
+  printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+}
+
+openwrt_uci() {
+  uci -q -c "$ROOT/etc/config" "$@"
+}
+
+# has_ctrl VALUE: VALUE holds a control character, such as a line break,
+# that would end a line of "uci batch".
+has_ctrl() {
+  case "$1" in
+    *[[:cntrl:]]*) return 0 ;;
+  esac
+  return 1
+}
+
+# is_token VALUE: the characters the hub issues tokens of, and the only
+# ones the init script accepts.
+is_token() {
+  case "$1" in
+    '' | *[!A-Za-z0-9_-]*) return 1 ;;
+  esac
+  return 0
+}
+
+# openwrt_check_values: what /etc/config/omniviewplus and the init script
+# accept. No value is echoed: a mistyped option may hold a token.
+openwrt_check_values() {
+  # The init script refuses any "@" in the hub address (P3-r).
+  case "$HUB" in
+    *@*) die "--hub must not contain \"@\" on OpenWrt: the service refuses an address that may hold a user name or password" ;;
+  esac
+  for v in "$HUB" "$NAME" "$MIRROR"; do
+    if has_ctrl "$v"; then
+      die "--hub, --name and --github-mirror must not contain control characters"
+    fi
+  done
+  if [ -n "$TOKEN" ] && ! is_token "$TOKEN"; then
+    die "the device token is not one the hub issues (letters, digits, _ and - only)"
+  fi
+  if [ -n "$ENROLL" ] && ! is_token "$ENROLL"; then
+    die "the enrollment token is not one the hub issues (letters, digits, _ and - only)"
+  fi
+}
+
+# openwrt_configure: writes the settings into /etc/config/omniviewplus, then
+# enables and (re)starts the service. The tokens never reach a command line
+# or an environment (C2): the shell itself writes the here-document that
+# "uci batch" reads, and is_token has checked that a token needs no quoting.
+# The file is made 0600 before any token goes in; uci keeps the mode.
+openwrt_configure() {
+  conf="$ROOT/etc/config/omniviewplus"
+  if [ -L "$conf" ] || { [ -e "$conf" ] && [ ! -f "$conf" ]; }; then
+    die "$conf is not a regular file"
+  fi
+  if [ ! -f "$conf" ]; then
+    # uci does not create a configuration file.
+    (umask 077 && mkdir -p "$ROOT/etc/config" && : >>"$conf") || die "could not create $conf"
+  fi
+  chmod 0600 "$conf" || die "could not make $conf private"
+  batch="set omniviewplus.main=agent
+set omniviewplus.main.hub=$(uci_quote "$HUB")"
+  # A token given replaces the stored ones; without one (an enrolled
+  # router, P3-u) both stay as they are.
+  if [ -n "$TOKEN" ]; then
+    batch="$batch
+set omniviewplus.main.token='$TOKEN'"
+  fi
+  if [ -n "$ENROLL" ]; then
+    batch="$batch
+set omniviewplus.main.enroll_token='$ENROLL'"
+  fi
+  if [ -n "$TOKEN" ] && [ -z "$ENROLL" ]; then
+    batch="$batch
+delete omniviewplus.main.enroll_token"
+  elif [ -z "$TOKEN" ] && [ -n "$ENROLL" ]; then
+    batch="$batch
+delete omniviewplus.main.token"
+  fi
+  if [ -n "$NAME" ]; then
+    batch="$batch
+set omniviewplus.main.name=$(uci_quote "$NAME")"
+  fi
+  if [ -n "$MIRROR" ]; then
+    batch="$batch
+set omniviewplus.main.github_mirror=$(uci_quote "$MIRROR")"
+  fi
+  if [ -n "$PROBE_WRITE" ]; then
+    batch="$batch
+set omniviewplus.main.probe_write='$PROBE_WRITE'"
+  fi
+  batch="$batch
+set omniviewplus.main.enabled='1'
+commit omniviewplus"
+  openwrt_uci batch <<EOF || die "uci batch failed"
+$batch
+EOF
+  # "uci batch" succeeds even when a line fails, so check what it stored.
+  if [ "$(openwrt_uci get omniviewplus.main.hub)" != "$HUB" ] ||
+    [ "$(openwrt_uci get omniviewplus.main.enabled)" != 1 ]; then
+    die "uci did not store the settings in $conf"
+  fi
+  init="$ROOT/etc/init.d/omniviewplus"
+  if [ ! -f "$init" ] || [ -L "$init" ]; then
+    die "the omniviewplus-agent package did not install /etc/init.d/omniviewplus"
+  fi
+  "$init" enable || die "could not enable the omniviewplus service"
+  "$init" restart || die "could not start the omniviewplus service"
+}
+
+openwrt_install() {
+  openwrt_add_feed
+  # shellcheck disable=SC2046 # the package list is meant to be split
+  set -- $(openwrt_packages)
+  if [ "$PM" = apk ]; then
+    apk update || log "apk update reported errors; continuing"
+    apk add "$@" || die "apk add $* failed"
+  else
+    opkg update || log "opkg update reported errors; continuing"
+    opkg install "$@" || die "opkg install $* failed"
+  fi
+  openwrt_configure
+  log "installed $*; the omniviewplus service is running and the device will appear on the hub within 30 seconds (logread -e omniviewplus shows why it does not)"
+}
+
 detect_os
 detect_arch
+set_test_root
 detect_init
 log "system: $OS/$ARCH, service manager: $INIT"
 
@@ -719,6 +1207,17 @@ else
   INSTALL_DIR=/usr/local/bin
 fi
 BIN="$INSTALL_DIR/ovp-agent"
+
+# OpenWrt is looked for on a real system and, in the tests, below
+# OVP_TEST_ROOT; OVP_INSTALL_DIR alone never looks at the system.
+if [ -f "$ROOT/etc/openwrt_release" ] && { [ -z "${OVP_INSTALL_DIR:-}" ] || [ -n "$ROOT" ]; }; then
+  openwrt_detect
+  if [ -n "$PM" ]; then
+    log "OpenWrt: package manager $PM, package architecture ${PKG_ARCH:-unknown}"
+  else
+    log "OpenWrt without opkg or apk"
+  fi
+fi
 
 if [ "$UNINSTALL" -eq 1 ]; then
   if [ "$DRY_RUN" -eq 1 ]; then
@@ -745,11 +1244,67 @@ case "$MIRROR" in
   '' | http://* | https://*) ;;
   *) die "--github-mirror must start with http:// or https://" ;;
 esac
+# A user name or password in the address (P3-r): the hub authenticates with
+# tokens, and the address reaches logs and the service's environment. The
+# address is not shown.
+hub_authority=${HUB#*://}
+hub_authority=${hub_authority%%[/?#]*}
+case "$hub_authority" in
+  *@*) die "--hub must not contain a user name or password" ;;
+esac
+case "$FEED_URL" in
+  http://* | https://*) ;;
+  *) die "--feed-url must start with http:// or https://" ;;
+esac
+# It becomes a line of opkg's or apk's configuration.
+case "$FEED_URL" in
+  *[!A-Za-z0-9._~:/%+-]*) die "--feed-url may only hold letters, digits and . _ ~ : / % + -" ;;
+esac
+
+if [ "$OPENWRT" -eq 1 ]; then
+  if [ -n "$PKG_ARCH" ] && openwrt_unsupported; then
+    die "ovp-agent cannot run on this router's CPU ($PKG_ARCH): it needs an FPU on ARMv7 and SSE2 on x86; see the OpenWrt guide for the supported targets"
+  fi
+  if [ "$NO_FEED" -eq 1 ]; then
+    log "--no-feed: installing the plain binary"
+  elif [ "$NO_SERVICE" -eq 1 ]; then
+    log "--no-service: installing the plain binary, not the packages"
+  elif [ -z "$PM" ] || [ -z "$PKG_ARCH" ]; then
+    log "cannot use the package feed here; installing the plain binary instead (as with --no-feed)"
+  else
+    openwrt_pick_pin
+    if [ -n "$FEED_PIN" ]; then
+      FEED=1
+    else
+      log "installing the plain binary instead (as with --no-feed)"
+    fi
+  fi
+  [ "$FEED" -eq 1 ] || openwrt_no_binary_over_package
+fi
+if [ "$FEED" -eq 1 ]; then
+  openwrt_check_values
+  openwrt_check_signatures
+  if [ -n "$ENABLE_DOCKER$ENABLE_SMART" ]; then
+    log "--enable-docker, --enable-smart and their --disable forms do nothing on OpenWrt, where the agent runs as root"
+  fi
+fi
 if [ "$NO_SERVICE" -eq 0 ] && [ -z "$TOKEN" ] && [ -z "$ENROLL" ]; then
-  die "one of --token or --enroll-token is required"
+  # An enrolled router keeps its device token (P3-u).
+  if [ "$FEED" -eq 1 ] && openwrt_enrolled; then
+    log "no token given: the agent uses the device token saved at enrollment, which works only with the hub it enrolled with"
+  else
+    die "one of --token or --enroll-token is required"
+  fi
 fi
 
 if [ "$DRY_RUN" -eq 1 ]; then
+  if [ "$FEED" -eq 1 ]; then
+    log "[dry-run] check the feed key $FEED_URL/$(openwrt_key_name) against the SHA-256 pinned in install.sh"
+    log "[dry-run] add the feed $(openwrt_feed_dir)/ and its key, keep both over sysupgrade"
+    log "[dry-run] $PM: install $(openwrt_packages)"
+    log "[dry-run] set omniviewplus.main.hub=$HUB (token not shown) in /etc/config/omniviewplus, enable and start the omniviewplus service"
+    log "[dry-run] if the feed has no packages for $PKG_ARCH, install the plain binary:"
+  fi
   log "[dry-run] download $HUB/dl/SHA256SUMS and the newest ovp-agent for ${OS}_${ARCH}"
   log "[dry-run] if the hub cannot provide it: $(github_base)/"
   log "[dry-run] verify SHA-256"
@@ -777,12 +1332,33 @@ fi
 need_root
 pick_tools
 # Refuses an unverified https download, or warns about it, before anything
-# is fetched (the hub's SHA256SUMS is fetched with its errors hidden).
-choose_fetch "$HUB/"
+# is fetched (the hub's SHA256SUMS and the feed index are fetched with their
+# errors hidden).
+if [ "$FEED" -eq 1 ]; then
+  choose_fetch "$FEED_URL/"
+else
+  choose_fetch "$HUB/"
+fi
 
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 make_tmp
+
+if [ "$FEED" -eq 1 ]; then
+  # openwrt_feed_ready runs as a condition, where set -e does not apply:
+  # it handles each failure itself. openwrt_install, which changes the
+  # system, runs with set -e.
+  if openwrt_feed_ready; then
+    openwrt_install
+    exit 0
+  fi
+  log "installing the plain binary instead (as with --no-feed)"
+  openwrt_no_binary_over_package
+  if [ -z "$TOKEN" ] && [ -z "$ENROLL" ]; then
+    die "one of --token or --enroll-token is required for the plain binary"
+  fi
+  choose_fetch "$HUB/"
+fi
 
 if ! from_hub; then
   log "could not get ovp-agent for ${OS}_${ARCH} from the hub; trying GitHub"
