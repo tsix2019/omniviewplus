@@ -132,3 +132,44 @@ func TestQueryRangePageExactMultiple(t *testing.T) {
 		t.Fatalf("after the last key: %+v, %v, %v", data, next, err)
 	}
 }
+
+// A series inserted between two pages shows up only if it sorts after the
+// cursor; the series that existed are neither repeated nor skipped.
+func TestQueryRangePageInsertsWhilePaging(t *testing.T) {
+	st, _ := openTest(t)
+	ctx := context.Background()
+	d1, d2 := mustDevice(t, st, "a"), mustDevice(t, st, "b")
+	seedSeries(t, st, 1, d1, "disk.usage", "/b")
+	seedSeries(t, st, 2, d1, "disk.usage", "/d")
+	seedSeries(t, st, 3, d2, "disk.usage", "/b")
+	seedSeries(t, st, 4, d2, "disk.usage", "/d")
+	devs, m := []int64{d1, d2}, []string{"disk.usage"}
+
+	first, next, err := st.QueryRangePage(ctx, devs, m, nil, t0, t0+hourMS, nil, 2)
+	if err != nil || len(first) != 2 || next == nil || *next != (SeriesKey{d1, "disk.usage", "/d"}) {
+		t.Fatalf("first page = %+v, next %v, %v", first, next, err)
+	}
+	seedSeries(t, st, 5, d1, "disk.usage", "/a") // sorts before the cursor
+	seedSeries(t, st, 6, d2, "disk.usage", "/c") // sorts after it
+
+	var rest []SeriesData
+	for after := next; after != nil; {
+		var data []SeriesData
+		data, after, err = st.QueryRangePage(ctx, devs, m, nil, t0, t0+hourMS, after, 2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rest = append(rest, data...)
+	}
+	var got []SeriesKey
+	for _, s := range append(first, rest...) {
+		got = append(got, SeriesKey{s.DeviceID, s.Metric, s.Label})
+	}
+	want := []SeriesKey{
+		{d1, "disk.usage", "/b"}, {d1, "disk.usage", "/d"},
+		{d2, "disk.usage", "/b"}, {d2, "disk.usage", "/c"}, {d2, "disk.usage", "/d"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("walk = %v; want %v", got, want)
+	}
+}
