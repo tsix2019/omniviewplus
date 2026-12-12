@@ -474,3 +474,21 @@ func TestSignatureReadsNeverMixTwoSaves(t *testing.T) {
 		t.Fatalf("%d of %d reads failed while saves were running", bad, reads)
 	}
 }
+
+// A stored list that does not name the pushed file at all (here it lists only
+// another architecture of the same version) is a mismatch, not a pass.
+func TestUpgradeSignatureNotListingTheFile(t *testing.T) {
+	e := newUpgradeEnv(t, false, "")
+	e.devices.caps = []string{capability.UpgradeSigned}
+	e.gh.PublishListed("0.2.0", nil, map[string][]byte{"ovp-agent_0.2.0_linux_arm64": []byte("agent-0.2.0-arm64")})
+	sums, sig := releaseSums(e.gh, "0.2.0")
+	if err := e.svc.repo.SaveSignature("0.2.0", sums, sig); err != nil {
+		t.Fatal(err)
+	}
+	e.svc.log = slog.New(slog.DiscardHandler)
+	_, err := e.svc.Upgrade(context.Background(), 7, "0.2.0") // linux/amd64
+	wantOpError(t, err, http.StatusBadGateway, "signature_mismatch")
+	if len(e.agents.sent) != 0 {
+		t.Error("an upgrade was sent")
+	}
+}
