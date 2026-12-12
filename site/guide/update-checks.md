@@ -46,7 +46,7 @@ There are two ways:
 
 For an upgrade from the panel, the agent downloads the new binary from your hub, runs it once to confirm it reports the expected version, keeps the old binary as a backup, and exits with code 10 so that the service manager starts the new version. The agent services installed by `ovp-agent install` are set up to restart on any exit. Under systemd the root-owned upgrade helper does the replacing, see [The upgrade helper on systemd](/guide/install-script#upgrade-helper).
 
-The new binary then has 60 seconds to connect to the hub and be accepted. If it does not, the agent puts the old binary back and exits with code 11, and the service manager starts the old version again. Otherwise the backup is deleted.
+The new binary then has 60 seconds to connect to the hub and be accepted. If it does not, the agent puts the old binary back and exits with code 11, and the service manager starts the old version again. Otherwise the backup is deleted. From v0.5.0 on, a new binary that refuses the configuration the old one ran with (for example a hub address with a user name or password, refused since v0.5.0) does not wait: it puts the old binary back at once and exits with code 11 too.
 
 An agent never downgrades, and never starts an upgrade while a previous one is still waiting for confirmation.
 

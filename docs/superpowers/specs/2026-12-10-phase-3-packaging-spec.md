@@ -26,7 +26,7 @@
 
 ### 2.1 精简构建
 
-不新增精简版发布物（用户决定，2026-12-13）：实测精简版只比完整版小约 0.2 MB，OpenWrt 包在所有架构上都使用完整版采集端，文档写明需要的闪存空间。第 2 期的 `ovp_lite` 构建标签（排除 GPU、SMART、存储池、容器、服务采集器，保留路由器采集器）继续保留，供自行构建使用；`ovp-agent diagnose` 显示当前是 `full` 还是 `lite` 构建。
+不新增精简版发布物（用户决定，2026-12-13）：实测精简版只比完整版小约 0.2 MB，OpenWrt 包在所有架构上都使用完整版采集端，文档写明需要的闪存空间。第 2 期的 `ovp_lite` 构建标签（排除 GPU、SMART、存储池、容器、服务采集器，保留路由器采集器）继续保留，供自行构建使用；`ovp-agent diagnose` 显示当前是 `full` 还是 `lite` 构建，发布的采集端一律为 `full`。闪存需求以 mips/mipsle 为准：二进制约 11.5 MB（体积检查上限 11,534,336 字节），软件包约 4.2 MB（第 3 期计划 1 Task 15 实测的 x86_64 包：ipk 4,224,501 字节、apk 4,198,866 字节）。
 
 ### 2.2 状态文件
 
@@ -40,20 +40,25 @@
 
 OpenWrt 上设为 `/var/run/ovp-agent/status.json`（内存盘，不写闪存），供 LuCI 页面读取。Windows 不支持：在 Windows 上设置了 `OVP_STATUS_FILE` 时只记录一条警告并忽略（决定 P3-p）。
 
+- 文件权限 0644，不含机密：`hub` 与 `last_error` 中的地址去掉用户信息、查询与片段。服务端地址本身也不允许带用户信息（`user@`、`user:pass@`）：`Config.Validate` 在所有平台上拒绝，报错不回显地址（决定 P3-r）。
+- `last_report_at` 是最近一次已发出的报告的采集时间（Unix 秒，首报前为 0）；它的变化不算状态变化，随下一次 30 秒写入落盘。
+- 采集端正常退出时删除该文件。读取方的约定：文件不存在即「已停止」；文件存在但 `pid` 对应的进程已不存在，说明进程异常退出，同样显示「已停止」。`last_error` 只经过控制字符清理，读取方必须按纯文本显示。
+
 ### 2.3 路由器采集器 `router`
 
 仅当 `/bin/ubus` 存在时启用。通过 `agent/execx` 调用 `ubus` 命令行（固定参数、JSON 输出），不解析 ubus 二进制协议。
 
 | 指标（标签） | 来源 |
 |---|---|
-| `wan.up`（接口名）：1 或 0 | `ubus call network.interface dump` 中带默认路由的接口 |
+| `wan.up`（接口名）：1 或 0 | `ubus call network.interface dump`；哪些接口算 WAN 见下文（决定 P3-q） |
 | `wan.latency_ms`、`wan.loss_pct`（`接口名:目标`） | 绑定到该接口向 `OVP_WAN_PING_TARGETS` 发 ICMP（每目标 3 包） |
 | `wan.mwan3_online`（接口名） | `ubus call mwan3 status`（存在时） |
 | `conntrack.count`、`conntrack.max` | `/proc/sys/net/netfilter/nf_conntrack_count`、`nf_conntrack_max` |
 | `wifi.clients`（`radio:ssid`） | `ubus call iwinfo assoclist`（按 `ubus call network.wireless status` 列出的接口） |
 | `dhcp.leases` | `/tmp/dhcp.leases` 行数 |
 
-- `OVP_WAN_PING_TARGETS` 默认 `223.5.5.5,1.1.1.1`；WAN 探测每 30 秒一次，与上报间隔无关。
+- WAN 的判定（决定 P3-q，取代计划 1 的规格澄清 4）：采集端启动以来带过默认路由的接口算作 WAN，之后断开仍以 0 上报；启动以来还没有任何接口带过默认路由时，名为 `wan` 的接口也上报；mwan3 管理但从未带过默认路由的备用线路不上报；被人为关闭的接口（netifd 显示 `autostart` 为 false，即 `ifdown` 或 `option auto '0'`）在重新启用前不上报。状态只在内存中。作为接入点的路由器若 `lan` 没有网关，闲置的 `wan` 会一直以 0 上报，文档要求删除该接口或设 `option auto '0'`。
+- `OVP_WAN_PING_TARGETS` 默认 `223.5.5.5,1.1.1.1`，只接受 IP 字面量，最多 4 个，只在 Linux 上校验（决定 P3-p）；WAN 探测每 30 秒一次，与上报间隔无关；探测经 `SO_BINDTODEVICE` 绑定到各 WAN 的三层设备发出。
 - 不采集任何客户端的 MAC、IP、主机名（按设备流量是第 5 期的可选功能）。
 - 新增默认全局规则：`wan.up` < 1（critical）、`wan.loss_pct` > 20（warning，持续 120 秒）。
 - 设备详情页新增「路由器」标签页（WAN 状态、延迟与丢包曲线、连接数、Wi-Fi 客户端数）。
@@ -69,6 +74,7 @@ OpenWrt 上设为 `/var/run/ovp-agent/status.json`（内存盘，不写闪存）
 | `Makefile` | 预编译二进制包：按 `ARCH` 映射到发布物文件名，`PKG_SOURCE_URL` 指向 GitHub Releases，逐架构 `PKG_HASH`；不在 SDK 内编译 Go |
 | `files/omniviewplus.config` | 安装为 `/etc/config/omniviewplus` |
 | `files/omniviewplus.init` | 安装为 `/etc/init.d/omniviewplus` |
+| `files/install-type` | 安装为 `/usr/share/ovp-agent/install-type`，内容 `package`：`OVP_INSTALL_TYPE` 未设置时采集端读取它，因此在登录 shell 中运行的 `ovp-agent update` 也不替换包管理的二进制，`ovp-agent install`、`uninstall` 拒绝运行 |
 
 架构映射：
 
@@ -76,11 +82,13 @@ OpenWrt 上设为 `/var/run/ovp-agent/status.json`（内存盘，不写闪存）
 |---|---|
 | `x86_64` | `ovp-agent_…_linux_amd64` |
 | `aarch64` | `ovp-agent_…_linux_arm64` |
-| `arm`（v7） | `ovp-agent_…_linux_armv7` |
+| `arm`（v7，带 FPU） | `ovp-agent_…_linux_armv7` |
 | `mipsel` | `ovp-agent_…_linux_mipsle` |
 | `mips` | `ovp-agent_…_linux_mips` |
 | `riscv64` | `ovp-agent_…_linux_riscv64` |
-| `i386` | `ovp-agent_…_linux_386` |
+| `i386`（仅 `x86/generic`） | `ovp-agent_…_linux_386` |
+
+不支持的目标（决定 P3-s）：armv7 发布物需要 VFPv3 FPU（`GOARM=7`），386 发布物需要 SSE2（`GO386=sse2`），因此 `DEPENDS:=@(x86_64||aarch64||(arm_v7&&HAS_FPU)||mipsel||mips||riscv64||(i386&&TARGET_x86_generic)) +ca-bundle`：没有 FPU 的 ARMv7 目标（例如 `bcm53xx`）、`x86/legacy` 与 `x86/geode` 上不出这个包；ARMv5/v6 目标同样没有。OpenWrt 安装文档页（计划 2）必须列出这些目标。
 
 UCI 配置：
 
@@ -93,15 +101,28 @@ config agent 'main'
 	option name ''
 	option collectors 'all'
 	option probe_allow 'local'
+	option probe_write '0'
 	option ca_file ''
 	option github_mirror ''
 	option wan_ping_targets '223.5.5.5,1.1.1.1'
 	option log_level 'info'
 ```
 
-procd 脚本要点：`USE_PROCD=1`、`START=95`；`enabled` 为 0 或 `hub` 为空时不启动；把各选项导出为 `OVP_*` 环境变量；固定设置 `OVP_INSTALL_TYPE=package`、`OVP_STATE_DIR=/etc/omniviewplus`、`OVP_STATUS_FILE=/var/run/ovp-agent/status.json`；`procd_set_param respawn 3600 5 0`；`service_triggers` 中 `procd_add_reload_trigger omniviewplus`；标准输出与错误输出进系统日志。
+`probe_write` 为 1 时导出 `OVP_PROBE_WRITE=true`（决定 P3-d；软件源安装路径上的 `--probe-write` 写入这个选项）。
 
-- 包的 `conffiles`：`/etc/config/omniviewplus`、`/etc/omniviewplus/`（使系统升级时保留配置与设备令牌）。
+procd 脚本要点：
+
+- `USE_PROCD=1`、`START=95`；`NO_EXPORT=1`，使 `config_load` 不把 UCI 值（包括令牌）导出给脚本运行的子命令。
+- 下列情况不启动，并写一条不含选项值的系统日志（`logger -t omniviewplus`）：`enabled` 为 0（不写日志）；旧的脚本安装 `/etc/init.d/ovp-agent` 仍启用或仍在运行（决定 P3-b，日志给出迁移步骤：复制 `state.json` 与 `machine-id` 到 `/etc/omniviewplus`，再 `stop`、`disable` 旧服务并启动本服务）；`hub` 为空、含 `@`（决定 P3-r）或不以 `http://`、`https://` 开头；`token`、`enroll_token` 都为空且 `/etc/omniviewplus/state.json` 不存在；令牌含 `[A-Za-z0-9_-]` 以外的字符。
+- 令牌不进 procd 环境（`ubus call service list` 会显示实例环境）：脚本把 `token`、`enroll_token` 写入内存盘上的 `/var/run/ovp-agent/credentials.yaml`（`mktemp` 建立、0600、写完后改名替换；`/var/run/ovp-agent` 是符号链接时拒绝），以 `ovp-agent run --config /var/run/ovp-agent/credentials.yaml` 启动。显式的 `--config` 同时使采集端不读旧脚本安装的 `/etc/ovp-agent/config.yaml`。停用、拒绝启动和 `stop` 时删除该文件。
+- 其余选项导出为 `OVP_*` 环境变量，空值不导出；固定设置 `OVP_INSTALL_TYPE=package`、`OVP_STATE_DIR=/etc/omniviewplus`、`OVP_STATUS_FILE=/var/run/ovp-agent/status.json`。
+- `procd_set_param respawn 3600 5 5`（决定 P3-t）：采集端遇到网络问题不退出，只有配置错误或崩溃会退出；procd 在退出 5 秒后重启它，运行不足一小时的退出连续第 6 次时停止重启（运行超过一小时则计数清零），重启服务、改 UCI 后的重载或重新开机会再次尝试。
+- `procd_set_param file /etc/config/omniviewplus`；`service_triggers` 中 `procd_add_reload_trigger omniviewplus`；标准输出与错误输出进系统日志。
+
+
+- 包的 `conffiles`：`/etc/config/omniviewplus`、`/etc/omniviewplus/`（使系统升级时保留配置与设备令牌）。其中的 `state.json`、`machine-id` 不是包内文件，构建系统把 `/etc/omniviewplus/` 写进 `/lib/upgrade/keep.d/omniviewplus-agent`，24.10（ipk）与 25.12（apk）都已在 SDK 与 rootfs 容器中确认。`/etc/config/omniviewplus` 以 0600 安装。
+- 卸载（`opkg remove`、`apk del`）保留 `/etc/omniviewplus/`（决定 P3-c）。
+- 二进制已用 `-s -w` 去除符号，Makefile 设 `STRIP:=:`、`RSTRIP:=:`，避免 sstrip 损坏 Go 二进制。
 - 状态目录 `/etc/omniviewplus` 在闪存上，但只在首次登记时写一次令牌；运行期不写。
 - 依赖：`ca-bundle`。
 
@@ -146,7 +167,7 @@ procd 脚本要点：`USE_PROCD=1`、`START=95`；`enabled` 为 0 或 `hub` 为�
 
 - CI 中用 `openwrt/rootfs` 容器镜像（`x86_64`，24.10 与 25.12 各一）安装构建出的包，启动一个测试服务端，断言：服务启动、状态文件出现且 `connected=true`、`ubus call luci.omniviewplus status` 返回正确、卸载后文件清理干净。
 - `settings.js` 用 ESLint 检查；ucode 脚本用 `ucode -c` 做语法检查。
-- 发布前真机清单：一台 24.10 设备、一台 25.12 设备、其中至少一台为 MIPS 或 ARMv7；记录内存占用和运行 24 小时后的闪存写入量（`/proc/diskstats` 或 `ubinfo`）。
+- 发布前真机清单：一台 24.10 设备、一台 25.12 设备、其中至少一台为 MIPS 或 ARMv7；记录内存占用和运行 24 小时后的闪存写入量（`/proc/diskstats` 或 `ubinfo`）。清单与记录见 `docs/verification/p3-openwrt-agent.md`。
 
 ## 4. NAS
 

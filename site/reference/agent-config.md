@@ -133,7 +133,8 @@ The `router` collector reports `wan.up` (1 up, 0 down) for each WAN, and the hub
 
 - An interface that has carried a default route since the agent started is a WAN. It stays one when it goes down, so a failed uplink is reported as 0.
 - While no interface has carried a default route since the agent started, the interface named `wan` is reported too. An uplink that is already down when the router boots or the agent restarts is therefore reported as 0.
-- Any other interface is not a WAN until it has carried a default route, also when mwan3 manages it. An idle backup line or the unused WAN port of a router run as an access point does not trigger the alert.
+- Any other interface is not a WAN until it has carried a default route, also when mwan3 manages it. An idle backup line does not trigger the alert.
+- On a router run as an access point, the unused `wan` interface does not trigger the alert as long as `lan` has a gateway (a default route), set by hand or by DHCP. Without one, the `wan` interface is reported as 0 for good. Delete the unused `wan` interface, as OpenWrt's guide for access points does, or set `option auto '0'` on it. The same applies when the access point gets its `lan` address by DHCP and comes up before the DHCP server, for example after a power cut: until the lease arrives, `wan` is reported as 0, and the alert can fire and stay firing.
 - An interface taken down on purpose (`ifdown`, or `option auto '0'`) is not reported until it is up again.
 
 Remaining limit on routers with several WANs: when the agent starts while one uplink is down and another works, the working one carries the default route, and the down one is not reported until it has been up once.
