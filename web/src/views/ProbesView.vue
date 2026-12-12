@@ -72,6 +72,14 @@ function askCaps(): void {
 }
 watch(() => store.items, askCaps)
 
+// A manual refresh also forgets what was learned about the devices, so an
+// agent upgraded during the visit is noticed.
+function refresh(): void {
+  deviceCaps.value = {}
+  asking.clear()
+  void store.loadAll()
+}
+
 function statusOf(p: Probe): ProbeStatus {
   return probeStatus(p, p.device_id === null ? null : (deviceCaps.value[p.device_id] ?? null))
 }
@@ -126,7 +134,7 @@ onBeforeUnmount(() => clearInterval(timer))
     <header class="page__head">
       <h1>{{ t('probeHub.title') }}</h1>
       <div class="row">
-        <button type="button" class="btn" data-action="refresh" :disabled="store.loading" @click="store.loadAll()">{{ t('p2common.actions.refresh') }}</button>
+        <button type="button" class="btn" data-action="refresh" :disabled="store.loading" @click="refresh()">{{ t('p2common.actions.refresh') }}</button>
         <button v-if="canEdit" type="button" class="btn btn--primary" data-action="new" @click="openNew">{{ t('probeHub.new') }}</button>
       </div>
     </header>

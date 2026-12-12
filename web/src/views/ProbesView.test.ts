@@ -268,4 +268,13 @@ describe('ProbesView capabilities', () => {
     // Known capabilities are kept; the failed device is tried again.
     expect(asked().sort()).toEqual(['/api/v1/devices/5', '/api/v1/devices/6', '/api/v1/devices/6'])
   })
+
+  it('forgets the cached capabilities on a manual refresh', async () => {
+    const w = await mountView('viewer')
+    const asked = () => vi.mocked(apiFetch).mock.calls.map((c) => c[1]).filter((p) => p === '/api/v1/devices/5')
+    expect(asked()).toHaveLength(1)
+    await w.find('[data-action="refresh"]').trigger('click')
+    await flushPromises()
+    expect(asked()).toHaveLength(2)
+  })
 })
