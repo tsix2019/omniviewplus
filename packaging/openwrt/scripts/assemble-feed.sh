@@ -24,10 +24,17 @@ art=$1
 keys=$2
 out=$3
 [ ! -e "$out" ] || fail "$out already exists"
+[ -d "$art" ] || fail "$art is not a directory"
 for k in omniviewplus-usign.pub omniviewplus-apk.pem; do
   [ -s "$keys/$k" ] || fail "missing key $keys/$k"
+  # Only public keys are published: refuse a mis-pointed KEYS directory.
+  if grep -q -i -E 'PRIVATE KEY|secret key' "$keys/$k"; then
+    fail "$keys/$k looks like a private key"
+  fi
 done
 
+# From here on a failure must not leave a half-built OUT behind.
+trap 'rm -rf "$out"' EXIT
 mkdir -p "$out/openwrt" "$out/assets"
 cp "$keys/omniviewplus-usign.pub" "$keys/omniviewplus-apk.pem" "$out/openwrt/"
 
@@ -72,4 +79,5 @@ done
 [ "$count" -gt 0 ] || fail "no pkgs-* directories in $art"
 
 tar -czf "$out/openwrt-feed.tar.gz" -C "$out" openwrt
+trap - EXIT
 echo "assemble-feed.sh: $count feed directories, $(find "$out/assets" -type f | wc -l | tr -d ' ') single packages"

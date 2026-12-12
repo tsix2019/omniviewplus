@@ -2,6 +2,9 @@
 #   <feed series> <SDK version> <package architecture>
 # The SDK image is ghcr.io/openwrt/sdk:<package architecture>-<SDK version>.
 # 25.12 renamed the RISC-V package architecture to riscv64_generic.
+# arm_cortex-a9_vfpv3-d16 is mvebu (Cortex-A9 with VFPv3-D16, so HAS_FPU is set);
+# the package selection is checked with omniviewplus-agent/test/depends_test.sh,
+# but no mvebu device has run the package yet (unverified on hardware).
 # Left out on purpose (P3-s, see DEPENDS in omniviewplus-agent/Makefile): the
 # release binary cannot run on ARMv7 without an FPU (arm_cortex-a9 is the
 # bcm53xx architecture) nor on x86 without SSE2 (legacy, geode).
@@ -9,6 +12,7 @@
 24.10 24.10.8 aarch64_generic
 24.10 24.10.8 aarch64_cortex-a53
 24.10 24.10.8 arm_cortex-a7_neon-vfpv4
+24.10 24.10.8 arm_cortex-a9_vfpv3-d16
 24.10 24.10.8 mipsel_24kc
 24.10 24.10.8 mips_24kc
 24.10 24.10.8 riscv64_riscv64
@@ -16,6 +20,7 @@
 25.12 25.12.6 aarch64_generic
 25.12 25.12.6 aarch64_cortex-a53
 25.12 25.12.6 arm_cortex-a7_neon-vfpv4
+25.12 25.12.6 arm_cortex-a9_vfpv3-d16
 25.12 25.12.6 mipsel_24kc
 25.12 25.12.6 mips_24kc
 25.12 25.12.6 riscv64_generic

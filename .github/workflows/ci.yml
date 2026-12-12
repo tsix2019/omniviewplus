@@ -171,7 +171,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends shellcheck dash busybox-static
       - name: shellcheck
         run: |
-          shellcheck -s sh hub/installer/install.sh deploy/install-hub.sh scripts/embed-web.sh packaging/openwrt/update-hashes.sh
+          shellcheck -s sh hub/installer/install.sh deploy/install-hub.sh scripts/embed-web.sh packaging/openwrt/update-hashes.sh packaging/openwrt/scripts/*.sh
           # The OpenWrt init script and its test declare shell=dash: BusyBox ash has local.
           shellcheck -x packaging/openwrt/omniviewplus-agent/files/omniviewplus.init packaging/openwrt/omniviewplus-agent/test/init_test.sh packaging/openwrt/omniviewplus-agent/test/sdk_test.sh packaging/openwrt/omniviewplus-agent/test/rootfs_check.sh packaging/openwrt/omniviewplus-agent/test/depends_test.sh packaging/openwrt/omniviewplus-agent/test/images.sh
       - name: Syntax check with dash and busybox ash
@@ -186,6 +186,11 @@ jobs:
           set -eu
           dash packaging/openwrt/omniviewplus-agent/test/init_test.sh
           busybox sh packaging/openwrt/omniviewplus-agent/test/init_test.sh
+      - name: OpenWrt packaging script tests (dash, busybox ash)
+        run: |
+          set -eu
+          dash packaging/openwrt/scripts/test.sh
+          busybox sh packaging/openwrt/scripts/test.sh
       - name: Dry run under busybox ash
         run: |
           set -eu

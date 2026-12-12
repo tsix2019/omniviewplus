@@ -1,6 +1,7 @@
 #!/bin/sh
 # Prints the build matrix of .github/workflows/openwrt.yml as JSON, read from
-# packaging/openwrt/targets.txt.
+# packaging/openwrt/targets.txt. Nothing is printed unless the whole file is
+# valid.
 # Usage: matrix.sh all|x86_64
 set -eu
 
@@ -13,10 +14,13 @@ case "$filter" in
     exit 2
     ;;
 esac
+[ -r "$here/targets.txt" ] || {
+  echo "matrix.sh: cannot read $here/targets.txt" >&2
+  exit 1
+}
 
-first=1
-printf '{"include":['
-while read -r series sdk arch rest; do
+body=
+while read -r series sdk arch rest || [ -n "$series" ]; do
   case "$series" in '' | '#'*) continue ;; esac
   if [ -n "$rest" ] || [ -z "$arch" ]; then
     echo "matrix.sh: bad line in targets.txt: $series $sdk $arch $rest" >&2
@@ -31,8 +35,7 @@ while read -r series sdk arch rest; do
       exit 1
       ;;
   esac
-  [ "$first" -eq 1 ] || printf ','
-  first=0
-  printf '{"series":"%s","sdk":"%s","arch":"%s","format":"%s"}' "$series" "$sdk" "$arch" "$format"
+  [ -z "$body" ] || body="$body,"
+  body="$body{\"series\":\"$series\",\"sdk\":\"$sdk\",\"arch\":\"$arch\",\"format\":\"$format\"}"
 done <"$here/targets.txt"
-printf ']}\n'
+printf '{"include":[%s]}\n' "$body"

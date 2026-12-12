@@ -13,7 +13,15 @@ fail() {
 
 [ -n "$version" ] || fail "usage: set-luci-version.sh VERSION [MAKEFILE]"
 # apk (OpenWrt 25.12) only accepts digits and dots before the -rN release.
-printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || fail "$version is not MAJOR.MINOR.PATCH"
+# case, not grep: a value with an embedded newline must not pass.
+case "$version" in
+  *[!0-9.]* | .* | *. | *..* | *.*.*.*) fail "version is not MAJOR.MINOR.PATCH" ;;
+  *.*.*) ;;
+  *) fail "version is not MAJOR.MINOR.PATCH" ;;
+esac
 grep -q '^PKG_VERSION:=' "$mk" || fail "$mk has no PKG_VERSION line"
-sed "s/^PKG_VERSION:=.*/PKG_VERSION:=$version/" "$mk" >"$mk.tmp"
+if ! sed "s/^PKG_VERSION:=.*/PKG_VERSION:=$version/" "$mk" >"$mk.tmp"; then
+  rm -f "$mk.tmp"
+  fail "could not rewrite $mk"
+fi
 mv "$mk.tmp" "$mk"
