@@ -29,6 +29,11 @@ const callVersion = rpc.declare({
 // Options whose validity depends on other options of the section.
 const LINKED = ['hub', 'token', 'enroll_token'];
 
+// What the last status reply said about the agent. enrolled: the agent has
+// saved a device token in its state file and can start without a token in
+// UCI (P3-u).
+const agent = { enrolled: false };
+
 function revalidate(section, sectionId) {
 	LINKED.forEach(function(name) {
 		const el = section.getUIElement(sectionId, name);
@@ -72,11 +77,15 @@ function tokenOption(s, name, title, description, clearTitle) {
 			return _('Use only letters, digits, _ and -');
 		if (s.formvalue(sectionId, 'enabled') !== '1')
 			return true;
-		if (tokenKept(s, sectionId, 'token') || tokenKept(s, sectionId, 'enroll_token'))
+		if (util.canEnable(agent.enrolled, tokenKept(s, sectionId, 'token'), tokenKept(s, sectionId, 'enroll_token')))
 			return true;
 		return _('Enter a device token or an enrollment token');
 	};
+	// LuCI calls write for any value other than '', blanks included. Blanks
+	// keep the stored token, as validate assumed.
 	o.write = function(sectionId, value) {
+		if (trimmed(value) === '')
+			return this.remove(sectionId);
 		uci.set('omniviewplus', sectionId, name, trimmed(value));
 	};
 	o.remove = function(sectionId) {
@@ -103,6 +112,20 @@ function tokenOption(s, name, title, description, clearTitle) {
 	return o;
 }
 
+// urlError returns the message for util.urlProblem's answer, or true.
+function urlError(value, anyAt) {
+	switch (util.urlProblem(value, anyAt)) {
+	case '':
+		return true;
+	case 'case':
+		return _('Write http:// or https:// in lower case');
+	case 'userinfo':
+		return _('The address must not contain a user name or password');
+	default:
+		return _('The address must start with http:// or https://');
+	}
+}
+
 // urlOption adds an optional http(s) address, stored without surrounding
 // blanks.
 function urlOption(s, name, title, description, placeholder) {
@@ -122,10 +145,18 @@ function statusRow(label, node) {
 }
 
 return view.extend({
+	// load asks for the installed version only when the status file does
+	// not name it: "ovp-agent version" starts the agent binary, which is
+	// slow on a small router. The 5 s poll asks for the status only.
 	load: function() {
 		return Promise.all([
-			L.resolveDefault(callStatus(), {}),
-			L.resolveDefault(callVersion(), ''),
+			L.resolveDefault(callStatus(), {}).then(function(reply) {
+				if (util.statusView(reply).version !== '')
+					return [reply, ''];
+				return L.resolveDefault(callVersion(), '').then(function(installed) {
+					return [reply, installed];
+				});
+			}),
 			uci.load('omniviewplus')
 		]);
 	},
@@ -135,6 +166,7 @@ return view.extend({
 			state: E('span', {}, ['-']),
 			connection: E('span', {}, ['-']),
 			device: E('span', {}, ['-']),
+			enrolled: E('span', {}, ['-']),
 			version: E('span', {}, ['-']),
 			error: E('span', {}, ['-'])
 		};
@@ -147,9 +179,11 @@ return view.extend({
 
 		const update = function(reply) {
 			const st = util.statusView(reply);
+			agent.enrolled = st.enrolled;
 			fields.state.textContent = st.running ? _('Running') : _('Stopped');
 			fields.connection.textContent = st.connected ? _('Connected') : _('Not connected');
 			fields.device.textContent = st.deviceId != null ? String(st.deviceId) : '-';
+			fields.enrolled.textContent = st.enrolled ? _('Enrolled: device token saved on this router') : _('Not enrolled');
 			fields.version.textContent = st.version || installedVersion || '-';
 			fields.error.textContent = st.lastError || '-';
 			const hub = st.hub || util.panelURL(uci.get('omniviewplus', 'main', 'hub'));
@@ -173,6 +207,7 @@ return view.extend({
 				statusRow(_('Service'), fields.state),
 				statusRow(_('Hub connection'), fields.connection),
 				statusRow(_('Device ID'), fields.device),
+				statusRow(_('Enrollment'), fields.enrolled),
 				statusRow(_('Agent version'), fields.version),
 				statusRow(_('Last error'), fields.error)
 			]),
@@ -212,9 +247,7 @@ return view.extend({
 		o.validate = function(sectionId, value) {
 			if (trimmed(value) === '')
 				return s.formvalue(sectionId, 'enabled') === '1' ? _('Enter the hub address to enable the agent') : true;
-			if (util.hasUserInfo(value))
-				return _('The address must not contain a user name or password');
-			return util.isHTTPURL(value) ? true : _('The address must start with http:// or https://');
+			return urlError(value, true);
 		};
 
 		tokenOption(s, 'token', _('Device token'),
@@ -222,7 +255,7 @@ return view.extend({
 			_('Remove the stored device token'));
 
 		tokenOption(s, 'enroll_token', _('Enrollment token'),
-			_('Token that can register many devices. Used only when there is no device token.'),
+			_('Token that can register many devices. Used only when there is no device token. Not needed once the agent has enrolled.'),
 			_('Remove the stored enrollment token'));
 
 		o = s.option(form.Value, 'name', _('Display name'), _('Name shown in the panel when the device registers for the first time. Empty: the host name.'));
@@ -278,9 +311,7 @@ return view.extend({
 			_('Prefix for GitHub download addresses, for example a mirror that is reachable from your network.'),
 			'https://mirror.example.com');
 		o.validate = function(sectionId, value) {
-			if (trimmed(value) === '' || util.isHTTPURL(value))
-				return true;
-			return _('The address must start with http:// or https://');
+			return trimmed(value) === '' ? true : urlError(value, false);
 		};
 
 		o = s.option(form.Value, 'wan_ping_targets', _('WAN probe targets'),
@@ -300,7 +331,7 @@ return view.extend({
 		o.value('error', _('Error'));
 		o.default = 'info';
 
-		const statusNode = this.renderStatus(data[0], data[1]);
+		const statusNode = this.renderStatus(data[0][0], data[0][1]);
 		const footer = this.renderFooter();
 
 		return m.render().then(function(formNode) {

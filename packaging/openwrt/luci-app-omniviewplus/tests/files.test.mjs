@@ -77,9 +77,16 @@ test('the page never puts status or UCI text into HTML', () => {
   assert.match(settings, /fields\.error\.textContent = /)
 })
 
-test('the status file path is the one the agent package configures', () => {
-  assert.match(plugin, /const STATUS_FILE = '\/var\/run\/ovp-agent\/status\.json';/)
+test('the status and state file paths are the ones the agent package uses', () => {
   const init = readFileSync(new URL('../omniviewplus-agent/files/omniviewplus.init', app), 'utf8')
+  assert.match(plugin, /const STATUS_FILE = '\/var\/run\/ovp-agent\/status\.json';/)
+  // The state file holds the device token: only lstat looks at it (P3-u).
+  assert.match(plugin, /const STATE_FILE = '\/etc\/omniviewplus\/state\.json';/)
+  assert.deepEqual([...plugin.matchAll(/\w+\(STATE_FILE/g)].map((m) => m[0]), ['lstat(STATE_FILE'])
+  assert.match(init, /^STATE_DIR=\/etc\/omniviewplus$/m)
+  assert.match(init, /\[ ! -s "\$STATE_DIR\/state\.json" \]/)
+  // The status file is only read after lstat found a regular file.
+  assert.match(plugin, /info\.type != 'file' \|\| info\.size > MAX_STATUS_BYTES/)
   assert.match(init, /^STATUS_FILE=\/var\/run\/ovp-agent\/status\.json$/m)
 })
 

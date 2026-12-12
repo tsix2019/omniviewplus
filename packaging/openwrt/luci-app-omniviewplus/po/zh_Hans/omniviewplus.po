@@ -28,6 +28,15 @@ msgstr "只能包含字母、数字、_ 和 -"
 msgid "Enter a device token or an enrollment token"
 msgstr "请填写设备令牌或注册令牌"
 
+msgid "Write http:// or https:// in lower case"
+msgstr "请用小写的 http:// 或 https://"
+
+msgid "The address must not contain a user name or password"
+msgstr "地址中不能包含用户名或密码"
+
+msgid "The address must start with http:// or https://"
+msgstr "地址必须以 http:// 或 https:// 开头"
+
 msgid "Open panel"
 msgstr "打开面板"
 
@@ -43,6 +52,12 @@ msgstr "已连接"
 msgid "Not connected"
 msgstr "未连接"
 
+msgid "Enrolled: device token saved on this router"
+msgstr "已登记：设备令牌已保存在本路由器上"
+
+msgid "Not enrolled"
+msgstr "未登记"
+
 msgid "Status"
 msgstr "状态"
 
@@ -54,6 +69,9 @@ msgstr "服务端连接"
 
 msgid "Device ID"
 msgstr "设备 ID"
+
+msgid "Enrollment"
+msgstr "登记状态"
 
 msgid "Agent version"
 msgstr "采集端版本"
@@ -85,12 +103,6 @@ msgstr "例如 https://mon.example.com。不要包含用户名或密码：采集
 msgid "Enter the hub address to enable the agent"
 msgstr "启用采集端前请填写服务端地址"
 
-msgid "The address must not contain a user name or password"
-msgstr "地址中不能包含用户名或密码"
-
-msgid "The address must start with http:// or https://"
-msgstr "地址必须以 http:// 或 https:// 开头"
-
 msgid "Device token"
 msgstr "设备令牌"
 
@@ -103,8 +115,8 @@ msgstr "删除已保存的设备令牌"
 msgid "Enrollment token"
 msgstr "注册令牌"
 
-msgid "Token that can register many devices. Used only when there is no device token."
-msgstr "可用于登记多台设备的令牌，仅在没有设备令牌时使用。"
+msgid "Token that can register many devices. Used only when there is no device token. Not needed once the agent has enrolled."
+msgstr "可用于登记多台设备的令牌，仅在没有设备令牌时使用。采集端登记完成后不再需要。"
 
 msgid "Remove the stored enrollment token"
 msgstr "删除已保存的注册令牌"

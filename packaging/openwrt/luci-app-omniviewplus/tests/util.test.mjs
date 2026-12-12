@@ -73,11 +73,13 @@ test('parseCollectors(formatCollectors(x)) round-trips', () => {
 
 test('isHTTPURL and panelURL', () => {
   for (const ok of ['http://hub.lan:4399', 'https://mon.example.com/', 'https://mon.example.com/ovp/', ' https://a.b ',
-    'http://[fd00::1]:4399', 'HTTPS://MON.EXAMPLE.COM']) {
+    'http://[fd00::1]:4399', 'https://MON.EXAMPLE.COM']) {
     assert.equal(util.isHTTPURL(ok), true, ok)
   }
   for (const bad of ['', 'mon.example.com', 'ftp://x', 'https://', 'https://a b', 'https:///path', null, 12,
-    'https://user@mon.example.com', 'https://user:pass@mon.example.com/', 'javascript:alert(1)']) {
+    'https://user@mon.example.com', 'https://user:pass@mon.example.com/', 'javascript:alert(1)',
+    // The init script compares the scheme case-sensitively.
+    'HTTPS://MON.EXAMPLE.COM', 'Http://hub.lan']) {
     assert.equal(util.isHTTPURL(bad), false, String(bad))
   }
   assert.equal(util.panelURL('https://mon.example.com//'), 'https://mon.example.com')
@@ -87,12 +89,20 @@ test('isHTTPURL and panelURL', () => {
   assert.equal(util.panelURL(undefined), '')
 })
 
-test('hasUserInfo flags every "@", as the init script refuses it (P3-r)', () => {
-  assert.equal(util.hasUserInfo('https://user:pass@mon.example.com'), true)
-  assert.equal(util.hasUserInfo('https://user@mon.example.com'), true)
-  assert.equal(util.hasUserInfo('https://mon.example.com/@x'), true)
-  assert.equal(util.hasUserInfo('https://mon.example.com'), false)
-  assert.equal(util.hasUserInfo(null), false)
+test('urlProblem tells what is wrong with an address', () => {
+  assert.equal(util.urlProblem('https://mon.example.com', true), '')
+  assert.equal(util.urlProblem(' http://hub.lan:4399/ ', true), '')
+  assert.equal(util.urlProblem('HTTPS://mon.example.com', true), 'case')
+  assert.equal(util.urlProblem('Http://hub.lan', false), 'case')
+  assert.equal(util.urlProblem('https://u:p@mon.example.com', true), 'userinfo')
+  assert.equal(util.urlProblem('https://u:p@mirror.example.com', false), 'userinfo')
+  assert.equal(util.urlProblem('u@mirror.example.com', false), 'scheme')
+  // Only the hub refuses "@" in the path, as the init script does.
+  assert.equal(util.urlProblem('https://mon.example.com/@x', true), 'userinfo')
+  assert.equal(util.urlProblem('https://mirror.example.com/@x', false), '')
+  assert.equal(util.urlProblem('mon.example.com', true), 'scheme')
+  assert.equal(util.urlProblem('ftp://x', true), 'scheme')
+  assert.equal(util.urlProblem(null, true), 'scheme')
 })
 
 test('isProbeAllow', () => {
@@ -144,16 +154,26 @@ test('tokenAfterSave: a typed token replaces, an empty field keeps, clearing rem
   assert.equal(util.tokenAfterSave(undefined, null, false), false)
 })
 
+test('canEnable: a kept token, or an agent that has enrolled already (P3-u)', () => {
+  assert.equal(util.canEnable(false, false, false), false)
+  assert.equal(util.canEnable(true, false, false), true)
+  assert.equal(util.canEnable(false, true, false), true)
+  assert.equal(util.canEnable(false, false, true), true)
+  assert.equal(util.canEnable('true', false, false), false)
+})
+
 test('statusView normalises the ubus reply', () => {
   assert.deepEqual(util.statusView({ running: false }), {
-    running: false, connected: false, deviceId: null, version: '', lastError: '', hub: '',
+    running: false, connected: false, deviceId: null, version: '', lastError: '', hub: '', enrolled: false,
   })
+  assert.equal(util.statusView({ running: false, enrolled: true }).enrolled, true)
+  assert.equal(util.statusView({ running: false, enrolled: 'yes' }).enrolled, false)
   assert.deepEqual(
     util.statusView({
       running: true, connected: true, device_id: 12, version: '0.5.0',
-      last_error: '', hub: 'https://mon.example.com/', pid: 1234,
+      last_error: '', hub: 'https://mon.example.com/', pid: 1234, enrolled: true,
     }),
-    { running: true, connected: true, deviceId: 12, version: '0.5.0', lastError: '', hub: 'https://mon.example.com' },
+    { running: true, connected: true, deviceId: 12, version: '0.5.0', lastError: '', hub: 'https://mon.example.com', enrolled: true },
   )
   // A stopped agent is never shown as connected, whatever the file says.
   assert.equal(util.statusView({ running: false, connected: true }).connected, false)
@@ -162,7 +182,7 @@ test('statusView normalises the ubus reply', () => {
   assert.equal(util.statusView(null).running, false)
   // Odd types are dropped, a hub that is not http(s) gives no link.
   const odd = util.statusView({ running: 'yes', device_id: '12', version: 5, last_error: {}, hub: 'javascript:alert(1)' })
-  assert.deepEqual(odd, { running: false, connected: false, deviceId: null, version: '', lastError: '', hub: '' })
+  assert.deepEqual(odd, { running: false, connected: false, deviceId: null, version: '', lastError: '', hub: '', enrolled: false })
   // last_error is returned as text, never interpreted.
   assert.equal(util.statusView({ running: true, last_error: '<img src=x onerror=alert(1)>' }).lastError,
     '<img src=x onerror=alert(1)>')

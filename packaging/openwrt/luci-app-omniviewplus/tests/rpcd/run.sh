@@ -13,6 +13,7 @@ set -eu
 APP=/app
 PLUGIN=$APP/root/usr/share/rpcd/ucode/luci.omniviewplus.uc
 STATUS=/var/run/ovp-agent/status.json
+STATE=/etc/omniviewplus/state.json
 
 fail() {
   printf 'rpcd-test: FAIL: %s\n' "$*" >&2
@@ -41,6 +42,20 @@ squeeze() {
   call "$1" | tr -d ' \t'
 }
 
+# call_within SECONDS METHOD: like call, but fails when the plugin has not
+# answered after SECONDS (busybox here has no timeout command).
+call_within() {
+  call "$2" > /tmp/call.out &
+  cpid=$!
+  i=0
+  while kill -0 "$cpid" 2>/dev/null; do
+    i=$((i + 1))
+    [ "$i" -le "$1" ] || fail "$2 did not answer within $1 s"
+    sleep 1
+  done
+  cat /tmp/call.out
+}
+
 # field JSON PATH
 field() {
   printf '%s' "$1" | jsonfilter -e "@.$2" 2>/dev/null || true
@@ -51,8 +66,9 @@ echo "ok   ucode -c"
 
 mkdir -p /var/run/ovp-agent /tmp/fake
 rm -f "$STATUS"
+rm -rf /etc/omniviewplus
 got=$(squeeze status)
-[ "$got" = '{"running":false}' ] || fail "no status file: got $got"
+[ "$got" = '{"running":false,"enrolled":false}' ] || fail "no status file: got $got"
 echo "ok   status without a status file"
 
 # A process whose /proc/<pid>/comm is "ovp-agent": a script of that name.
@@ -79,6 +95,7 @@ got=$(call status)
 [ "$(field "$got" last_report_at)" = 1790000000 ] || fail "last_report_at: $got"
 [ "$(field "$got" updated_at)" = 1790000005 ] || fail "updated_at: $got"
 [ -z "$(field "$got" extra)" ] || fail "unknown keys are passed on: $got"
+[ "$(field "$got" enrolled)" = false ] || fail "enrolled without a state file: $got"
 echo "ok   status of a running agent"
 
 # A pid that now belongs to another program (pid reuse) is not the agent.
@@ -95,7 +112,7 @@ cat > "$STATUS" <<EOF
 {"version": 5, "pid": "$pid", "connected": "yes", "device_id": "12", "hub": [], "last_error": {}}
 EOF
 got=$(squeeze status)
-[ "$got" = '{"running":false,"connected":false,"pid":0,"device_id":0,"version":"","hub":"","last_error":"","last_report_at":0,"updated_at":0}' ] ||
+[ "$got" = '{"running":false,"connected":false,"pid":0,"device_id":0,"version":"","hub":"","last_error":"","last_report_at":0,"updated_at":0,"enrolled":false}' ] ||
   fail "wrong types: $got"
 echo "ok   status with wrong types"
 
@@ -117,6 +134,61 @@ printf '[1,2]' > "$STATUS"
 got=$(call status)
 [ "$(field "$got" last_error)" = 'unreadable status file' ] || fail "JSON array: $got"
 echo "ok   status with an unreadable file"
+
+# Only a regular file is read: not a symlink (even to a valid status file),
+# not a directory, not a FIFO (reading it would block rpcd), and not a file
+# larger than the agent ever writes.
+printf '{"version":"0.5.0","pid":1,"connected":true}' > /tmp/fake/status.json
+for kind in symlink directory fifo oversized; do
+  rm -rf "$STATUS"
+  case $kind in
+  symlink) ln -s /tmp/fake/status.json "$STATUS" ;;
+  directory) mkdir "$STATUS" ;;
+  fifo) mkfifo "$STATUS" ;;
+  oversized)
+    { printf '{"version":"0.5.0","pad":"'; head -c 70000 /dev/zero | tr '\0' x; printf '"}'; } > "$STATUS"
+    ;;
+  esac
+  got=$(call_within 5 status)
+  [ "$(field "$got" running)" = false ] || fail "$kind: $got"
+  [ "$(field "$got" last_error)" = 'unreadable status file' ] || fail "$kind: $got"
+  [ -z "$(field "$got" version)" ] || fail "$kind was read: $got"
+  echo "ok   status refuses: $kind"
+done
+rm -rf "$STATUS"
+
+# enrolled mirrors the init script's [ -s state.json ] without following a
+# symlink, and never returns anything from the file.
+enrolled_is() {
+  got=$(call_within 5 status)
+  [ "$(field "$got" enrolled)" = "$1" ] || fail "$2: enrolled in $got, want $1"
+  case $got in
+  *ovp_dev_SECRET*) fail "$2: the state file leaked: $got" ;;
+  esac
+  echo "ok   enrolled=$1 for $2"
+}
+mkdir -p /etc/omniviewplus
+: > "$STATE"
+enrolled_is false "an empty state file"
+printf '{"device_id":12,"token":"ovp_dev_SECRETstate"}' > "$STATE"
+enrolled_is true "a non-empty state file"
+cp "$STATE" /tmp/fake/state.json
+rm -f "$STATE"
+ln -s /tmp/fake/state.json "$STATE"
+enrolled_is false "a symlinked state file"
+rm -f "$STATE"
+mkdir "$STATE"
+enrolled_is false "a state directory"
+rm -rf "$STATE"
+mkfifo "$STATE"
+enrolled_is false "a state FIFO"
+rm -f "$STATE"
+printf '{"device_id":12,"token":"ovp_dev_SECRETstate"}' > "$STATE"
+printf 'not json' > "$STATUS"
+enrolled_is true "an unreadable status file"
+rm -f "$STATUS"
+enrolled_is true "no status file"
+rm -rf /etc/omniviewplus
 
 rm -f /usr/bin/ovp-agent
 got=$(squeeze version)

@@ -35,31 +35,51 @@ async function page(config, reply = { running: false }) {
   }
   const polls = []
   const poll = { add: (fn, interval) => polls.push({ fn, interval }) }
+  const calls = { status: 0, version: 0 }
   const rpc = {
-    declare: (o) => () => Promise.resolve(o.method === 'status' ? reply : '0.5.0'),
+    declare: (o) => () => {
+      calls[o.method]++
+      return Promise.resolve(o.method === 'status' ? reply : '0.5.0')
+    },
   }
   const L = {
     resolveDefault: (p, d) => Promise.resolve(p).catch(() => d),
     toArray: (v) => (Array.isArray(v) ? v : v == null ? [] : String(v).split(/\s+/).filter(Boolean)),
   }
-  const form = makeForm(E)
+  const form = makeForm(E, uci)
   const view = { extend: (proto) => proto }
   const _ = (s) => s
   const proto = new Function('view', 'form', 'poll', 'rpc', 'uci', 'util', 'E', '_', 'L', viewSource)(
     view, form, poll, rpc, uci, util, E, _, L)
   const data = await proto.load()
   const root = await proto.render(data)
-  return { root, nodes, state, polls, map: form.lastMap, section: form.lastMap.s }
+  return { root, nodes, state, polls, calls, map: form.lastMap, section: form.lastMap.s }
 }
 
-function makeForm(E) {
+function makeForm(E, uci) {
   const form = {}
   class AbstractValue {
     constructor(section, option, title, description) {
-      Object.assign(this, { section, option, title, description, choices: [] })
+      Object.assign(this, { section, option, title, description, choices: [], rmempty: true })
     }
     value(key, label) { this.choices.push([key, label]) }
-    cfgvalue() { return null }
+    cfgvalue(sid) { return uci.get('omniviewplus', sid, this.option) }
+    formvalue(sid) { return this.section.formvalue(sid, this.option) }
+    write(sid, value) { uci.set('omniviewplus', sid, this.option, value) }
+    remove(sid) { uci.unset('omniviewplus', sid, this.option) }
+    // The save decision of CBIAbstractValue.parse in LuCI 24.10.8 and
+    // 25.12.6 (form.js) for an active, valid option: an empty value
+    // (null or '', compared with ==) is removed, any other value is
+    // written when it differs from cfgvalue.
+    parse(sid) {
+      const cval = this.cfgvalue(sid)
+      const fval = this.formvalue(sid)
+      if (fval == null || fval == '') {
+        if (this.rmempty || this.optional) return this.remove(sid)
+        throw new TypeError(`${this.option} must not be empty`)
+      }
+      if (this.forcewrite || JSON.stringify(cval) !== JSON.stringify(fval)) return this.write(sid, fval)
+    }
     renderWidget(sid, index, cfgvalue) { return { placeholder: this.placeholder, value: cfgvalue } }
     checkDepends() { return true }
   }
@@ -191,7 +211,72 @@ test('the hub address must be http(s) without a user name or password (P3-r)', a
   assert.equal(p.state.omniviewplus.main.hub, 'https://mon.example.com/')
   const mirror = p.section.options.github_mirror
   assert.equal(mirror.validate('main', ''), true)
-  assert.equal(mirror.validate('main', 'https://u:p@mirror.example.com'), 'The address must start with http:// or https://')
+  assert.equal(mirror.validate('main', 'https://u:p@mirror.example.com'),
+    'The address must not contain a user name or password')
+  assert.equal(mirror.validate('main', 'mirror.example.com'), 'The address must start with http:// or https://')
+  assert.equal(mirror.validate('main', 'https://mirror.example.com/gh/@x'), true)
+})
+
+test('an upper-case scheme is refused, as the init script would refuse it', async () => {
+  const p = await page({})
+  const o = p.section.options
+  p.section.form = { enabled: '1' }
+  assert.equal(o.hub.validate('main', 'HTTPS://mon.example.com'), 'Write http:// or https:// in lower case')
+  assert.equal(o.github_mirror.validate('main', 'Https://mirror.example.com'), 'Write http:// or https:// in lower case')
+})
+
+test('saving writes what validation decided for every token field entry', async () => {
+  const cases = [
+    { typed: '', clear: '0', want: SECRET },
+    { typed: '   ', clear: '0', want: SECRET },
+    { typed: '\t', clear: '0', want: SECRET },
+    { typed: ' ovp_dev_new ', clear: '0', want: 'ovp_dev_new' },
+    { typed: '', clear: '1', want: undefined },
+    { typed: '  ', clear: '1', want: undefined },
+    { typed: 'ovp_dev_new', clear: '1', want: 'ovp_dev_new' },
+  ]
+  for (const c of cases) {
+    for (const name of ['token', 'enroll_token']) {
+      const p = await page({ enabled: '1', hub: 'https://mon.example.com', [name]: SECRET })
+      const s = p.section
+      s.form = { enabled: '1', [name]: c.typed, [`${name}_clear`]: c.clear }
+      const label = `${name} ${JSON.stringify(c)}`
+      // The same save step LuCI runs: parse() of every option of the section.
+      for (const o of Object.values(s.options)) if (o.option.startsWith(name.split('_')[0])) o.parse('main')
+      assert.equal(p.state.omniviewplus.main[name], c.want, label)
+      assert.equal(util.tokenAfterSave(SECRET, c.typed, c.clear === '1'), c.want !== undefined, label)
+    }
+  }
+})
+
+test('an enrolled agent may be enabled without a token (P3-u)', async () => {
+  const p = await page({ enabled: '1', hub: 'https://mon.example.com' }, { running: false, enrolled: true })
+  const s = p.section
+  s.form = { enabled: '1', token: '', enroll_token: '', token_clear: '0', enroll_token_clear: '0' }
+  assert.equal(s.options.token.validate('main', ''), true)
+  assert.equal(s.options.enroll_token.validate('main', ''), true)
+  assert.ok(p.nodes.some((n) => n.textContent === 'Enrolled: device token saved on this router'))
+  // A token typed in must still be a token.
+  assert.equal(s.options.token.validate('main', 'a b'), 'Use only letters, digits, _ and -')
+
+  const q = await page({ enabled: '1', hub: 'https://mon.example.com' }, { running: false, enrolled: false })
+  q.section.form = { enabled: '1', token: '', enroll_token: '' }
+  assert.equal(q.section.options.token.validate('main', ''), 'Enter a device token or an enrollment token')
+  assert.ok(q.nodes.some((n) => n.textContent === 'Not enrolled'))
+})
+
+test('ovp-agent version runs only when the status has no version, never in the poll', async () => {
+  const p = await page({}, { running: true, version: '0.5.0' })
+  assert.deepEqual(p.calls, { status: 1, version: 0 })
+  await p.polls[0].fn()
+  await p.polls[0].fn()
+  assert.deepEqual(p.calls, { status: 3, version: 0 })
+
+  const q = await page({}, { running: false })
+  assert.deepEqual(q.calls, { status: 1, version: 1 })
+  assert.ok(q.nodes.some((n) => n.textContent === '0.5.0'))
+  await q.polls[0].fn()
+  assert.deepEqual(q.calls, { status: 2, version: 1 })
 })
 
 test('the other fields use the util checks', async () => {

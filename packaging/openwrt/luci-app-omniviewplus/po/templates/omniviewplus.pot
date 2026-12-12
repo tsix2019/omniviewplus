@@ -19,6 +19,15 @@ msgstr ""
 msgid "Enter a device token or an enrollment token"
 msgstr ""
 
+msgid "Write http:// or https:// in lower case"
+msgstr ""
+
+msgid "The address must not contain a user name or password"
+msgstr ""
+
+msgid "The address must start with http:// or https://"
+msgstr ""
+
 msgid "Open panel"
 msgstr ""
 
@@ -34,6 +43,12 @@ msgstr ""
 msgid "Not connected"
 msgstr ""
 
+msgid "Enrolled: device token saved on this router"
+msgstr ""
+
+msgid "Not enrolled"
+msgstr ""
+
 msgid "Status"
 msgstr ""
 
@@ -44,6 +59,9 @@ msgid "Hub connection"
 msgstr ""
 
 msgid "Device ID"
+msgstr ""
+
+msgid "Enrollment"
 msgstr ""
 
 msgid "Agent version"
@@ -76,12 +94,6 @@ msgstr ""
 msgid "Enter the hub address to enable the agent"
 msgstr ""
 
-msgid "The address must not contain a user name or password"
-msgstr ""
-
-msgid "The address must start with http:// or https://"
-msgstr ""
-
 msgid "Device token"
 msgstr ""
 
@@ -94,7 +106,7 @@ msgstr ""
 msgid "Enrollment token"
 msgstr ""
 
-msgid "Token that can register many devices. Used only when there is no device token."
+msgid "Token that can register many devices. Used only when there is no device token. Not needed once the agent has enrolled."
 msgstr ""
 
 msgid "Remove the stored enrollment token"

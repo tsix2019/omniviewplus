@@ -15,7 +15,9 @@ const COLLECTORS = ['host', 'disk', 'diskio', 'net', 'sensors', 'router'];
 const MAX_PING_TARGETS = 4;
 
 // http(s), a non-empty authority without user info, then an optional path.
-const HTTP_URL = /^https?:\/\/[^\s/?#@]+(?:[/?#]\S*)?$/i;
+// The scheme is lower case only: the init script's hub check is case
+// sensitive.
+const HTTP_URL = /^https?:\/\/[^\s/?#@]+(?:[/?#]\S*)?$/;
 const NET_TOKEN = /^[A-Za-z0-9._:/-]+$/;
 const IPV4 = /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
 // Hub tokens are letters, digits, "_" and "-": the init script refuses
@@ -133,16 +135,27 @@ return baseclass.extend({
 		return out.join(',');
 	},
 
-	// isHTTPURL accepts an http(s) address with a host and without a user
-	// name or password.
+	// isHTTPURL accepts an http(s) address (scheme in lower case) with a host
+	// and without a user name or password.
 	isHTTPURL: function(value) {
 		return typeof value === 'string' && HTTP_URL.test(value.trim());
 	},
 
-	// hasUserInfo is true for any "@" in value: the init script refuses a
-	// hub address with one, as it may hold a user name or password (P3-r).
-	hasUserInfo: function(value) {
-		return typeof value === 'string' && value.indexOf('@') !== -1;
+	// urlProblem checks an http(s) address. It returns '' when the address
+	// is fine, 'case' for a scheme not in lower case (HTTPS://), 'userinfo'
+	// for a user name or password, and 'scheme' for anything else. With
+	// anyAt every "@" counts as user info, as in the init script's hub check
+	// (P3-r); otherwise only one before the path does.
+	urlProblem: function(value, anyAt) {
+		const v = text(value).trim();
+		if (!/^https?:\/\//i.test(v))
+			return 'scheme';
+		if (!/^https?:\/\//.test(v))
+			return 'case';
+		const authority = v.replace(/^https?:\/\//, '').split(/[/?#]/)[0];
+		if (anyAt ? v.indexOf('@') !== -1 : authority.indexOf('@') !== -1)
+			return 'userinfo';
+		return HTTP_URL.test(v) ? '' : 'scheme';
 	},
 
 	// panelURL returns the hub address without trailing slashes, or '' when
@@ -195,6 +208,13 @@ return baseclass.extend({
 		return clearing !== true && text(stored).trim() !== '';
 	},
 
+	// canEnable tells whether the agent can start with the tokens kept after
+	// saving: it needs one of them, unless it has enrolled already and uses
+	// the device token saved in its state file (P3-u, as the init script).
+	canEnable: function(enrolled, tokenKept, enrollKept) {
+		return enrolled === true || tokenKept === true || enrollKept === true;
+	},
+
 	// statusView normalises the reply of ubus luci.omniviewplus status.
 	statusView: function(reply) {
 		const st = (reply != null && typeof reply === 'object') ? reply : {};
@@ -205,7 +225,8 @@ return baseclass.extend({
 			deviceId: (typeof st.device_id === 'number' && st.device_id > 0) ? st.device_id : null,
 			version: typeof st.version === 'string' ? st.version : '',
 			lastError: typeof st.last_error === 'string' ? st.last_error : '',
-			hub: this.panelURL(st.hub)
+			hub: this.panelURL(st.hub),
+			enrolled: st.enrolled === true
 		};
 	}
 });
