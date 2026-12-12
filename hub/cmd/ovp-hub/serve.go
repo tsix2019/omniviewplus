@@ -53,6 +53,10 @@ const idleTimeout = 120 * time.Second
 // testOnListen, when set by a test, receives the listening address.
 var testOnListen func(net.Addr)
 
+// testOnAPI, when set by a test, receives the API server once every route
+// is registered, before the hub listens.
+var testOnAPI func(*api.Server)
+
 // testOnBundledImport, when set by a test, is called when the import of the
 // bundled agents has finished (or was skipped).
 var testOnBundledImport func()
@@ -468,6 +472,9 @@ func (a *app) serve(ctx context.Context) (err error) {
 	})
 	a.background(m.Run)
 
+	if testOnAPI != nil {
+		testOnAPI(a.api)
+	}
 	return a.listenAndServe(ctx)
 }
 

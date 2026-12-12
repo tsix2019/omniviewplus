@@ -119,23 +119,6 @@ func decode(r *http.Request) (name string, shared bool, layout string, err error
 	return name, in.Shared, layout, nil
 }
 
-// parseID accepts only the canonical decimal form of a positive int64, as
-// hub/api's pathID does for its values, and also refuses the spellings
-// strconv accepts for the same number ("+5", "007"), so that one dashboard
-// has one path.
-func parseID(s string) (int64, bool) {
-	if s == "" || s[0] < '1' || s[0] > '9' {
-		return 0, false
-	}
-	for i := 1; i < len(s); i++ {
-		if s[i] < '0' || s[i] > '9' {
-			return 0, false
-		}
-	}
-	id, err := strconv.ParseInt(s, 10, 64)
-	return id, err == nil
-}
-
 // visible loads the dashboard named in the path and hides it (404) from
 // callers who may not see it, with the same answer as a missing id, so its
 // existence does not leak. A malformed id is also 404.
@@ -144,7 +127,7 @@ func (h *handler) visible(r *http.Request) (*store.Dashboard, *auth.Principal, e
 	if err != nil {
 		return nil, nil, err
 	}
-	id, ok := parseID(r.PathValue("id"))
+	id, ok := api.ParseID(r.PathValue("id"))
 	if !ok {
 		return nil, nil, errNotFound
 	}

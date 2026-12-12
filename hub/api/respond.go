@@ -147,10 +147,10 @@ func newList[T any](items []T) list[T] {
 	return list[T]{Items: items}
 }
 
-// pathID parses a positive integer path wildcard; anything else is a 404.
+// pathID parses a path wildcard with ParseID; anything else is a 404.
 func pathID(r *http.Request, name string) (int64, error) {
-	id, err := strconv.ParseInt(r.PathValue(name), 10, 64)
-	if err != nil || id <= 0 {
+	id, ok := ParseID(r.PathValue(name))
+	if !ok {
 		return 0, notFound()
 	}
 	return id, nil

@@ -49,10 +49,10 @@ func notFound(what string) error {
 	return api.Error(http.StatusNotFound, "not_found", what+" not found")
 }
 
-// pathID reads the {id} path value; anything but a positive integer is a 404.
+// pathID reads the {id} path value with api.ParseID; anything else is a 404.
 func pathID(r *http.Request) (int64, error) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil || id <= 0 {
+	id, ok := api.ParseID(r.PathValue("id"))
+	if !ok {
 		return 0, notFound("resource")
 	}
 	return id, nil

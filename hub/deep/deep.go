@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"strconv"
 	"sync"
 
 	"github.com/tsix2019/omniviewplus/hub/api"
@@ -72,8 +71,8 @@ func errDeviceNotFound() error {
 
 // deviceID parses {id} and makes sure the device exists.
 func (s *Service) deviceID(r *http.Request) (int64, error) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil || id <= 0 {
+	id, ok := api.ParseID(r.PathValue("id"))
+	if !ok {
 		return 0, errDeviceNotFound()
 	}
 	if _, err := s.st.GetDevice(r.Context(), id); err != nil {

@@ -296,10 +296,10 @@ func (l *Ledger) RegisterRoutes(s *api.Server) {
 }
 
 // pathDevice parses {id} and makes sure the device exists. Like every other
-// {id} route, anything but a positive integer is a 404.
+// {id} route, anything api.ParseID refuses is a 404.
 func (l *Ledger) pathDevice(r *http.Request) (int64, error) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil || id <= 0 {
+	id, ok := api.ParseID(r.PathValue("id"))
+	if !ok {
 		return 0, notFound("device not found")
 	}
 	if _, err := l.st.GetDevice(r.Context(), id); err != nil {

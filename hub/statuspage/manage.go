@@ -125,8 +125,8 @@ func notFound(what string) error {
 }
 
 func pathID(r *http.Request, what string) (int64, error) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil || id < 1 {
+	id, ok := api.ParseID(r.PathValue("id"))
+	if !ok {
 		return 0, notFound(what)
 	}
 	return id, nil
