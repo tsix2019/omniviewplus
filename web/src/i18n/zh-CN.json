@@ -1113,17 +1113,22 @@
     },
     "detail": {
       "disk_forecast": "预计 {n} 天后写满",
+      "disk_forecastOne": "预计 {n} 天后写满",
       "cert_expiring": "证书 {n} 天后到期",
+      "cert_expiringOne": "证书 {n} 天后到期",
       "domain_expiring": "域名 {n} 天后到期",
+      "domain_expiringOne": "域名 {n} 天后到期",
       "expired": "已经到期",
       "lessThanDay": "剩余不到一天",
       "smart_warning": "磁盘报告健康问题",
       "pool_degraded": "存储池已降级",
       "pool_faulted": "存储池故障",
       "agent_offline": "已离线 {n} 分钟",
+      "agent_offlineOne": "已离线 {n} 分钟",
       "agent_outdated": "采集端版本低于服务端",
       "traffic_high": "流量配额已用 {n}%",
       "pkg_updates": "{n} 个软件包可更新",
+      "pkg_updatesOne": "{n} 个软件包可更新",
       "firing_alert": "进行中且未确认"
     }
   },

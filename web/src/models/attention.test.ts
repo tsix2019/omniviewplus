@@ -38,7 +38,16 @@ describe('attention model', () => {
   it('says less than a day instead of zero days', () => {
     expect(detailKey(item({ kind: 'disk_forecast', value: 0.4 }))).toEqual({ key: 'attention.detail.lessThanDay', params: {} })
     expect(detailKey(item({ kind: 'cert_expiring', value: 0 }))).toEqual({ key: 'attention.detail.lessThanDay', params: {} })
-    expect(detailKey(item({ kind: 'domain_expiring', value: 1 }))).toEqual({ key: 'attention.detail.domain_expiring', params: { n: 1 } })
+    expect(detailKey(item({ kind: 'domain_expiring', value: null }))).toEqual({ key: 'attention.detail.lessThanDay', params: {} })
+  })
+
+  it('uses the singular text when the count is one', () => {
+    expect(detailKey(item({ kind: 'disk_forecast', value: 1.7 }))).toEqual({ key: 'attention.detail.disk_forecastOne', params: { n: 1 } })
+    expect(detailKey(item({ kind: 'cert_expiring', value: 1 }))).toEqual({ key: 'attention.detail.cert_expiringOne', params: { n: 1 } })
+    expect(detailKey(item({ kind: 'domain_expiring', value: 1 }))).toEqual({ key: 'attention.detail.domain_expiringOne', params: { n: 1 } })
+    expect(detailKey(item({ kind: 'agent_offline', value: 1.2 }))).toEqual({ key: 'attention.detail.agent_offlineOne', params: { n: 1 } })
+    expect(detailKey(item({ kind: 'pkg_updates', value: 1 }))).toEqual({ key: 'attention.detail.pkg_updatesOne', params: { n: 1 } })
+    expect(detailKey(item({ kind: 'domain_expiring', value: 2 }))).toEqual({ key: 'attention.detail.domain_expiring', params: { n: 2 } })
   })
 
   it('keeps the hub detail only where the localised text drops it', () => {

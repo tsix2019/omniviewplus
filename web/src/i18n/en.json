@@ -1113,17 +1113,22 @@
     },
     "detail": {
       "disk_forecast": "Expected to be full in {n} days",
+      "disk_forecastOne": "Expected to be full in {n} day",
       "cert_expiring": "Certificate expires in {n} days",
+      "cert_expiringOne": "Certificate expires in {n} day",
       "domain_expiring": "Domain expires in {n} days",
+      "domain_expiringOne": "Domain expires in {n} day",
       "expired": "Already expired",
       "lessThanDay": "Less than a day left",
       "smart_warning": "The disk reports health problems",
       "pool_degraded": "The pool is degraded",
       "pool_faulted": "The pool is faulted",
       "agent_offline": "Offline for {n} minutes",
+      "agent_offlineOne": "Offline for {n} minute",
       "agent_outdated": "The agent is older than the hub",
       "traffic_high": "{n}% of the traffic quota used",
       "pkg_updates": "{n} package updates available",
+      "pkg_updatesOne": "{n} package update available",
       "firing_alert": "Firing and not acknowledged"
     }
   },

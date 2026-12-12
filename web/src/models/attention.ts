@@ -21,12 +21,17 @@ export const KINDS: AttentionKind[] = [
   'pkg_updates',
 ]
 
+// The kinds whose detail counts something; each has a singular key "<kind>One"
+// for a count of one (the language files cannot hold plural forms).
+const COUNTED = ['disk_forecast', 'cert_expiring', 'domain_expiring', 'agent_offline', 'pkg_updates'] as const
+
 // Every key detailKey can return (for the language-file test).
 export const DETAIL_KEYS: string[] = [
   ...KINDS.map((k) => `attention.detail.${k}`),
   'attention.detail.expired',
   'attention.detail.lessThanDay',
   'attention.detail.pool_faulted',
+  ...COUNTED.map((k) => `attention.detail.${k}One`),
 ]
 
 export function sortItems(items: AttentionItem[]): AttentionItem[] {
@@ -48,6 +53,10 @@ export function countBySeverity(items: AttentionItem[]): Record<Severity, number
   return counts
 }
 
+function counted(kind: (typeof COUNTED)[number], n: number): { key: string; params: Record<string, number> } {
+  return { key: `attention.detail.${kind}${n === 1 ? 'One' : ''}`, params: { n } }
+}
+
 // detailKey picks the i18n key and parameters that replace the hub's English
 // detail, based on kind and value (plan 4, AttentionItem.value).
 export function detailKey(item: AttentionItem): { key: string; params: Record<string, string | number> } {
@@ -58,13 +67,13 @@ export function detailKey(item: AttentionItem): { key: string; params: Record<st
     case 'domain_expiring':
       if (v !== null && v < 0) return { key: 'attention.detail.expired', params: {} }
       // The hub sends fractions of a day; flooring them would say "in 0 days".
-      if (v !== null && v < 1) return { key: 'attention.detail.lessThanDay', params: {} }
-      return { key: `attention.detail.${item.kind}`, params: { n: v === null ? 0 : Math.floor(v) } }
+      if (v === null || v < 1) return { key: 'attention.detail.lessThanDay', params: {} }
+      return counted(item.kind, Math.floor(v))
     case 'pool_degraded':
       return { key: v === 2 ? 'attention.detail.pool_faulted' : 'attention.detail.pool_degraded', params: {} }
     case 'agent_offline':
     case 'pkg_updates':
-      return { key: `attention.detail.${item.kind}`, params: { n: v === null ? 0 : Math.round(v) } }
+      return counted(item.kind, v === null ? 0 : Math.round(v))
     case 'traffic_high':
       return { key: 'attention.detail.traffic_high', params: { n: formatNumber(v, 1) } }
     default:
