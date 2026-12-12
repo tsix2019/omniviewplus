@@ -855,7 +855,13 @@
       "updates": "软件包更新",
       "updatesCount": "有 {count} 个软件包可以升级（{manager}）。",
       "updatesNone": "所有软件包都是最新的（{manager}）。",
-      "updatesUnknown": "可升级的软件包数量未知。"
+      "updatesUnknown": "可升级的软件包数量未知。",
+      "failedNotReported": "这台设备不上报失败的单元。",
+      "updatesNotReported": "这台设备不上报软件包更新。"
+    },
+    "hint": {
+      "smartUnavailable": "这台设备上不可用。如果已安装 smartctl，请带 --enable-smart 重新运行安装脚本。这会让采集端拥有相当于 root 的权限，详见采集端配置文档。",
+      "containersUnavailable": "这台设备上不可用。如果已安装 Docker，请带 --enable-docker 重新运行安装脚本。这会让采集端拥有相当于 root 的权限，详见采集端配置文档。"
     }
   }
 }

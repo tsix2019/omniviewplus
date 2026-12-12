@@ -855,7 +855,13 @@
       "updates": "Package updates",
       "updatesCount": "{count} packages can be upgraded ({manager}).",
       "updatesNone": "All packages are up to date ({manager}).",
-      "updatesUnknown": "The number of upgradable packages is unknown."
+      "updatesUnknown": "The number of upgradable packages is unknown.",
+      "failedNotReported": "This device does not report failed units.",
+      "updatesNotReported": "This device does not report package updates."
+    },
+    "hint": {
+      "smartUnavailable": "Not available on this device. If smartctl is installed, re-run the install script with --enable-smart. That makes the agent root-equivalent; see the agent configuration docs.",
+      "containersUnavailable": "Not available on this device. If Docker is installed, re-run the install script with --enable-docker. That makes the agent root-equivalent; see the agent configuration docs."
     }
   }
 }
