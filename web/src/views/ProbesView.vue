@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import HintBox from '@/components/p2/HintBox.vue'
 import StatusPill from '@/components/StatusPill.vue'
 import ProbeDetailsDialog from '@/components/probes/ProbeDetailsDialog.vue'
 import ProbeWizard from '@/components/probes/ProbeWizard.vue'
 import { probeStatusTone } from '@/components/tone'
-import { KINDS, probeStatus, type Probe, type ProbeKind } from '@/models/probeWizard'
+import { apiFetch } from '@/api/client'
+import type { Schemas } from '@/api/types'
+import { KINDS, probeStatus, type Probe, type ProbeKind, type ProbeStatus } from '@/models/probeWizard'
 import { DASH, formatDateTime, formatDuration } from '@/utils/format'
 import { pushToast } from '@/components/toast'
 import GlassCard from '@/components/GlassCard.vue'
@@ -42,6 +44,37 @@ const rows = computed(() => {
     .filter((p) => needle === '' || p.name.toLowerCase().includes(needle) || p.target.toLowerCase().includes(needle))
     .sort((a, b) => a.name.localeCompare(b.name))
 })
+
+// For icmp and container the kind alone does not tell an old agent from a
+// missing permission, so the capabilities of those devices are fetched, once
+// per device; a failed fetch is tried again on the next load and the status
+// is guessed meanwhile.
+const deviceCaps = ref<Record<number, string[]>>({})
+const asking = new Set<number>()
+
+function askCaps(): void {
+  const ids = new Set<number>()
+  for (const p of store.items) {
+    if (p.device_id !== null && !p.agent_supported && (p.kind === 'icmp' || p.kind === 'container')) ids.add(p.device_id)
+  }
+  for (const id of ids) {
+    if (id in deviceCaps.value || asking.has(id)) continue
+    asking.add(id)
+    apiFetch<Schemas['DeviceDetail']>('GET', `/api/v1/devices/${id}`)
+      .then(
+        (d) => {
+          deviceCaps.value = { ...deviceCaps.value, [id]: d.device.capabilities }
+        },
+        () => {},
+      )
+      .finally(() => asking.delete(id))
+  }
+}
+watch(() => store.items, askCaps)
+
+function statusOf(p: Probe): ProbeStatus {
+  return probeStatus(p, p.device_id === null ? null : (deviceCaps.value[p.device_id] ?? null))
+}
 
 function valueText(p: Probe): string {
   if (p.last_value === null) return DASH
@@ -131,7 +164,7 @@ onBeforeUnmount(() => clearInterval(timer))
           </thead>
           <tbody>
             <tr v-for="p in rows" :key="p.id">
-              <td><StatusPill :tone="probeStatusTone(probeStatus(p))">{{ t(`probeHub.status.${probeStatus(p)}`) }}</StatusPill></td>
+              <td><StatusPill :tone="probeStatusTone(statusOf(p))">{{ t(`probeHub.status.${statusOf(p)}`) }}</StatusPill></td>
               <th scope="row" data-col="name">{{ p.name }}</th>
               <td>{{ t(`probeHub.kinds.${p.kind}`) }}</td>
               <td>

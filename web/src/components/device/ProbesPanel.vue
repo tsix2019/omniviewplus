@@ -5,7 +5,7 @@ import type { Probe } from '@/api/types'
 import { confirmAction } from '@/composables/useConfirm'
 import { notifyError } from '@/composables/useErrorText'
 import { useNow } from '@/composables/useNow'
-import { probeStatus } from '@/models/probeWizard'
+import { probeStatus, type ProbeStatus } from '@/models/probeWizard'
 import { availability, probeSeries } from '@/models/probes'
 import { useDeviceStore } from '@/stores/device'
 import { formatPercent, formatRelative } from '@/utils/format'
@@ -51,6 +51,11 @@ watch(
   },
 )
 
+// The device's own capabilities say why its agent does not run a probe.
+function statusOf(p: Probe): ProbeStatus {
+  return probeStatus(p, store.detail?.device.capabilities ?? null)
+}
+
 // The wizard edits every kind and keeps its params (D30); the list is the
 // device store's, so it is reloaded after a save.
 function reload(): void {
@@ -87,7 +92,7 @@ async function remove(p: Probe): Promise<void> {
     <DataTable v-model:sort="sort" :columns="columns" :rows="store.probes" :row-key="(p: Probe) => p.id" :caption="t('probes.title')" :empty-text="t('probes.empty')">
       <template #cell-target="{ row }"><span class="mono">{{ row.target }}</span></template>
       <template #cell-state="{ row }">
-        <StatusPill :tone="probeStatusTone(probeStatus(row))">{{ t(`probeHub.status.${probeStatus(row)}`) }}</StatusPill>
+        <StatusPill :tone="probeStatusTone(statusOf(row))">{{ t(`probeHub.status.${statusOf(row)}`) }}</StatusPill>
       </template>
       <template #cell-actions="{ row }">
         <div class="row">

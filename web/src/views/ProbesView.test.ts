@@ -170,3 +170,43 @@ describe('ProbesView details', () => {
     expect(w.text()).toContain('3 checks, 2 failed')
   })
 })
+
+describe('ProbesView capabilities', () => {
+  const list = [
+    probe({ id: 1, name: 'ping a', kind: 'icmp', runner: 'agent', device_id: 5, agent_supported: false }),
+    probe({ id: 2, name: 'ping b', kind: 'icmp', runner: 'agent', device_id: 5, agent_supported: false }),
+    probe({ id: 3, name: 'web', kind: 'container', runner: 'agent', device_id: 6, agent_supported: false }),
+    probe({ id: 4, name: 'dns', kind: 'dns', runner: 'agent', device_id: 7, agent_supported: false }),
+    probe({ id: 5, name: 'zz ok', kind: 'icmp', runner: 'agent', device_id: 8, agent_supported: true }),
+  ]
+
+  beforeEach(() => {
+    vi.mocked(apiFetch).mockReset()
+    vi.mocked(apiFetch).mockImplementation(async (_method, path) => {
+      if (path === '/api/v1/overview') return { summary: {}, groups: [], devices: [] }
+      // Device 5 runs an agent older than phase 2; device 6 cannot be read.
+      if (path === '/api/v1/devices/5') return { device: { id: 5, capabilities: [] }, latest: [] }
+      if (path === '/api/v1/devices/6') throw new ApiError(500, 'internal', 'boom')
+      if (path.startsWith('/api/v1/devices/')) throw new Error(`unexpected ${path}`)
+      return { items: list.map((p) => ({ ...p })), next_cursor: null }
+    })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('asks each affected device once and falls back to the guess', async () => {
+    vi.useFakeTimers()
+    const w = await mountView('viewer')
+    const text = (name: string) => w.findAll('tbody tr').find((r) => r.find('[data-col="name"]').text() === name)!.text()
+    expect(text('ping a')).toContain('Agent upgrade needed')
+    expect(text('ping b')).toContain('Agent upgrade needed')
+    expect(text('web')).toContain('Not available on the device')
+    expect(text('dns')).toContain('Agent upgrade needed')
+    const asked = () => vi.mocked(apiFetch).mock.calls.map((c) => c[1]).filter((p) => /^\/api\/v1\/devices\/\d+$/.test(p))
+    expect(asked().sort()).toEqual(['/api/v1/devices/5', '/api/v1/devices/6'])
+    await vi.advanceTimersByTimeAsync(30_000)
+    // Known capabilities are kept; the failed device is tried again.
+    expect(asked().sort()).toEqual(['/api/v1/devices/5', '/api/v1/devices/6', '/api/v1/devices/6'])
+  })
+})

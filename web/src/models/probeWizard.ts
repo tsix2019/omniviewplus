@@ -55,7 +55,9 @@ export function kindMeta(kind: ProbeKind): KindMeta {
   return KINDS.find((k) => k.kind === kind) ?? KINDS[0]
 }
 
-function missingReason(cap: string | null, caps: string[]): KindReason | null {
+// missingReason says why an agent announcing caps cannot run what needs
+// cap, or null when it can.
+export function missingReason(cap: string | null, caps: string[]): KindReason | null {
   if (cap === null || caps.includes(cap)) return null
   return caps.includes(CAP.probeDns) ? 'notAvailable' : 'needsUpgrade'
 }
@@ -348,13 +350,24 @@ export function validateForm(f: ProbeForm, caps: string[] | null, original: Prob
 export const PROBE_STATUSES = ['up', 'down', 'pending', 'needsUpgrade', 'notAvailable', 'disabled'] as const
 export type ProbeStatus = (typeof PROBE_STATUSES)[number]
 
+// probeCapability is the agent capability a probe needs: its kind's, or
+// probe.http_json for an http probe with a JSON condition.
+function probeCapability(p: Probe): string | null {
+  if (p.kind === 'http' && p.params?.json_path) return CAP.probeHttpJson
+  return kindMeta(p.kind).capability
+}
+
 // probeStatus: a disabled probe first; then a probe the agent does not run
-// (agent_supported false), where ICMP and containers usually lack a
-// permission on a phase 2 agent and every other kind needs a newer agent;
-// then the last result.
-export function probeStatus(p: Probe): ProbeStatus {
+// (agent_supported false); then the last result. With the device's
+// capabilities (caps) the reason comes from them. Without, it is guessed
+// from the kind: ICMP and containers usually lack a permission on a phase 2
+// agent, every other kind needs a newer agent.
+export function probeStatus(p: Probe, caps: string[] | null = null): ProbeStatus {
   if (!p.enabled) return 'disabled'
-  if (!p.agent_supported) return p.kind === 'icmp' || p.kind === 'container' ? 'notAvailable' : 'needsUpgrade'
+  if (!p.agent_supported) {
+    const known = caps === null ? null : missingReason(probeCapability(p), caps)
+    return known ?? (p.kind === 'icmp' || p.kind === 'container' ? 'notAvailable' : 'needsUpgrade')
+  }
   if (p.last_ok === null) return 'pending'
   return p.last_ok ? 'up' : 'down'
 }

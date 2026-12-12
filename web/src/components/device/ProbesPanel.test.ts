@@ -19,11 +19,12 @@ function probe(part: Record<string, unknown>): Probe {
 
 const list = [probe({}), probe({ id: 6, name: 'dns', kind: 'dns', target: 'example.com', params: { dns_type: 'MX' }, agent_supported: false })]
 
-async function mountPanel() {
+async function mountPanel(probes: Probe[] = list, caps: string[] | null = null) {
   const options = mountOptions()
   const store = useDeviceStore()
   store.id = 5
-  store.probes = list
+  store.probes = probes
+  if (caps) store.detail = { device: { id: 5, capabilities: caps }, latest: [] } as never
   const w = mount(ProbesPanel, { props: { canEdit: true }, ...options })
   await flushPromises()
   return w
@@ -51,6 +52,16 @@ describe('ProbesPanel', () => {
     expect(rows[1].text()).toContain('DNS')
     expect(rows[1].text()).toContain('Agent upgrade needed')
     expect(w.text()).not.toContain('probes.kind.')
+  })
+
+  it('reads why the agent cannot run a probe from the device capabilities', async () => {
+    const ping = probe({ id: 7, name: 'ping', kind: 'icmp', target: '10.0.0.1', params: {}, agent_supported: false })
+    // Without probe.dns the agent predates phase 2: an upgrade, not a permission.
+    let w = await mountPanel([ping], [])
+    expect(w.find('tbody tr').text()).toContain('Agent upgrade needed')
+    w.unmount()
+    w = await mountPanel([ping], ['probe.dns', 'probe.tls'])
+    expect(w.find('tbody tr').text()).toContain('Not available on the device')
   })
 
   it('edits a tls probe with the wizard and keeps its params (D30)', async () => {

@@ -233,4 +233,12 @@ describe('probeStatus', () => {
     expect(probeStatus(p({ last_ok: true }))).toBe('up')
     expect(probeStatus(p({ last_ok: false }))).toBe('down')
   })
+  it('uses the device capabilities when they are known', () => {
+    // An icmp probe on an agent older than phase 2 needs an upgrade, not a permission.
+    expect(probeStatus(p({ kind: 'icmp', agent_supported: false }), [])).toBe('needsUpgrade')
+    expect(probeStatus(p({ kind: 'icmp', agent_supported: false }), ['probe.dns'])).toBe('notAvailable')
+    expect(probeStatus(p({ kind: 'dns', agent_supported: false }), ['probe.dns', 'probe.icmp'])).toBe('needsUpgrade')
+    expect(probeStatus(p({ kind: 'http', agent_supported: false, params: { json_path: 'a' } }), [])).toBe('needsUpgrade')
+    expect(probeStatus(p({ kind: 'icmp', agent_supported: false }), null)).toBe('notAvailable')
+  })
 })
