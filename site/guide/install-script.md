@@ -120,7 +120,12 @@ OpenRC and Windows keep the earlier layout, in which the service account owns th
 
 #### Switching an existing install {#switch-to-root-layout}
 
-An agent installed under systemd before v0.4 keeps its old layout after a pushed upgrade: a pushed upgrade never changes the layout. To switch, first upgrade the hub to v0.4 or later, then run the install command again on the machine, with a token as on a first install (see [Upgrading an agent from v0.1](#upgrade-from-v01)). The script downloads and verifies the agent from the hub and runs its `install`, which:
+An agent installed under systemd before v0.4 keeps its old layout after a pushed upgrade: a pushed upgrade never changes the layout. To switch, first upgrade the hub to v0.4 or later, then run the install command again on the machine. The script needs a token, and the command of **Add device** is the wrong one here: it creates a new device, so the machine would then appear twice. Use one of these instead:
+
+- **New token** on the device's row under **Settings → Devices**. It issues a new token for this device and shows the install commands with it. The old token stops working at once, so the agent stays disconnected until you run the new command on the machine; run it right away.
+- An enrollment token of the device's current group, with `--enroll-token`. The hub recognises the machine by its fingerprint and keeps the device; one use of the token is spent (see [One command for many machines](#one-command-for-many-machines)).
+
+The same applies whenever this page says to run the install command again. The script downloads and verifies the agent from the hub and runs its `install`, which:
 
 - makes `/opt/ovp-agent` root's and sets it to `0755`, then deletes only what the agent itself leaves there (`ovp-agent.bak`, `ovp-agent.failed` and temporary files); the binary is replaced with a fresh root-owned copy;
 - creates the spool `<state_dir>/upgrade` for the service user without following symlinks;
@@ -263,7 +268,13 @@ OpenSSL 3 is installed by default on Debian 12, Ubuntu 22.04 and later and RHEL 
 
 For a mirror install on a host that cannot verify, the ways out are: run without `--github-mirror`; install or upgrade to OpenSSL 3.0 or newer; or verify by hand on another machine and install the archive by hand, as follows.
 
-1. On a machine with OpenSSL 3, download the release's `SHA256SUMS`, `SHA256SUMS.sig` and `ovp-hub_<version>_linux_<arch>.tar.gz`. Save the public key from the block between `# BEGIN OVP RELEASE KEY` and `# END OVP RELEASE KEY` in `install-hub.sh` (the lines from `-----BEGIN PUBLIC KEY-----` to `-----END PUBLIC KEY-----`) as `release-key.pem`. Take the script from the repository you trust, not from the mirror.
+1. On a machine with OpenSSL 3, download the release's `SHA256SUMS`, `SHA256SUMS.sig` and `ovp-hub_<version>_linux_<arch>.tar.gz`. Save the release public key as `release-key.pem`, taking `install-hub.sh` from the repository you trust, not from the mirror. The key is the value of `RELEASE_KEY_PEM` between `# BEGIN OVP RELEASE KEY` and `# END OVP RELEASE KEY`; strip the shell quoting (`RELEASE_KEY_PEM='` and the closing `'`), so that the file holds only the lines from `-----BEGIN PUBLIC KEY-----` to `-----END PUBLIC KEY-----`. This does it:
+
+   ```sh
+   sed -n "/^RELEASE_KEY_PEM='/,/-----END PUBLIC KEY-----'/{s/^RELEASE_KEY_PEM='//;s/'\$//;p;}" install-hub.sh > release-key.pem
+   ```
+
+   In a checkout of the release tag, `go run ./internal/ghrelease/cmd/relsign pem > release-key.pem` writes the same file.
 2. Verify the signature, check that the list names the version you want, and check the archive:
 
    ```sh
@@ -274,32 +285,60 @@ For a mirror install on a host that cannot verify, the ways out are: run without
    ```
 
    `pkeyutl` must print "Signature Verified Successfully" and exit with status 0, and `sha256sum` must report the archive as `OK`. Stop if any of them fails.
-3. Copy the archive to the hub machine and install it as root. On a first install:
+3. Copy the archive and `SHA256SUMS` to the hub machine. There, as root and in the directory that holds them, replace `<version>` and `<arch>` and run the block below as a whole: the parentheses run it in a subshell, so `set -e` stops the block at the first failing command without closing your shell. It checks the archive's SHA-256 again after the copy and unpacks it into a fresh temporary directory, which is removed at the end. On a first install:
 
    ```sh
-   mkdir /tmp/ovp-hub-x && tar -xzf ovp-hub_<version>_linux_<arch>.tar.gz -C /tmp/ovp-hub-x
+   (
+   set -e
+   f=ovp-hub_<version>_linux_<arch>.tar.gz
+   [ ! -e /opt/ovp-hub ] || { echo "/opt/ovp-hub exists: use the upgrade steps" >&2; exit 1; }
+   line=$(grep " $f\$" SHA256SUMS)
+   printf '%s\n' "$line" | sha256sum -c -
+   x=$(mktemp -d)
+   trap 'rm -rf "$x"' EXIT
+   tar -xzf "$f" -C "$x"
    id ovp-hub >/dev/null 2>&1 || useradd --system --user-group --home-dir /var/lib/ovp-hub --no-create-home --shell /usr/sbin/nologin ovp-hub
    mkdir -p /opt/ovp-hub /etc/ovp-hub /var/lib/ovp-hub
-   chmod 0700 /var/lib/ovp-hub && chown ovp-hub:ovp-hub /var/lib/ovp-hub
-   install -m 0755 -o ovp-hub -g ovp-hub /tmp/ovp-hub-x/ovp-hub /opt/ovp-hub/ovp-hub
-   cp -R /tmp/ovp-hub-x/agents /opt/ovp-hub/agents && chown -R -h ovp-hub:ovp-hub /opt/ovp-hub
+   chmod 0700 /var/lib/ovp-hub
+   chown ovp-hub:ovp-hub /var/lib/ovp-hub
+   install -m 0755 -o ovp-hub -g ovp-hub "$x/ovp-hub" /opt/ovp-hub/ovp-hub
+   if [ -d "$x/agents" ]; then cp -R "$x/agents" /opt/ovp-hub/agents; fi
+   chown -R -h ovp-hub:ovp-hub /opt/ovp-hub
    ln -sf /opt/ovp-hub/ovp-hub /usr/local/bin/ovp-hub
-   install -m 0644 /tmp/ovp-hub-x/deploy/ovp-hub.service /etc/systemd/system/ovp-hub.service
-   systemctl daemon-reload && systemctl enable --now ovp-hub.service
+   install -m 0644 "$x/deploy/ovp-hub.service" /etc/systemd/system/ovp-hub.service
+   systemctl daemon-reload
+   systemctl enable --now ovp-hub.service
+   )
    ```
 
    On Alpine without `useradd`, create the user with `addgroup -S ovp-hub` and `adduser -S -D -H -h /var/lib/ovp-hub -s /sbin/nologin -G ovp-hub ovp-hub`. Settings go into `/etc/ovp-hub/ovp-hub.env` as above (create it with mode `0640`, owner `root:ovp-hub`).
 
-   To upgrade an existing install by hand, unpack the archive into `/tmp/ovp-hub-x` as in the first line above, but never copy into `/opt/ovp-hub`: the service user owns it and could have put a symlink there, which `cp` or `install` would follow. Do what the script does, preparing the files in a root-owned directory next to it and moving them in by rename:
+   To upgrade an existing install by hand, never copy into `/opt/ovp-hub`: the service user owns it and could have put a symlink there, which `cp` or `install` would follow. Do what the script does: prepare the files in a root-owned directory next to it, move them in by rename, and install the new systemd unit:
 
    ```sh
+   (
+   set -e
+   f=ovp-hub_<version>_linux_<arch>.tar.gz
+   line=$(grep " $f\$" SHA256SUMS)
+   printf '%s\n' "$line" | sha256sum -c -
+   x=$(mktemp -d)
    stage=$(mktemp -d /opt/.ovp-hub-stage.XXXXXX)
-   install -m 0755 -o ovp-hub -g ovp-hub /tmp/ovp-hub-x/ovp-hub "$stage/ovp-hub"
-   cp -R /tmp/ovp-hub-x/agents "$stage/agents" && chown -R -h ovp-hub:ovp-hub "$stage/agents"
+   trap 'rm -rf "$x" "$stage"' EXIT
+   tar -xzf "$f" -C "$x"
+   install -m 0755 -o ovp-hub -g ovp-hub "$x/ovp-hub" "$stage/ovp-hub"
    mv -fT "$stage/ovp-hub" /opt/ovp-hub/ovp-hub
-   mv -T /opt/ovp-hub/agents "$stage/old-agents" && mv -T "$stage/agents" /opt/ovp-hub/agents
-   rm -rf "$stage" /tmp/ovp-hub-x
-   systemctl restart ovp-hub
+   if [ -d "$x/agents" ]; then
+     cp -R "$x/agents" "$stage/agents"
+     chown -R -h ovp-hub:ovp-hub "$stage/agents"
+     if [ -e /opt/ovp-hub/agents ] || [ -L /opt/ovp-hub/agents ]; then
+       mv -T /opt/ovp-hub/agents "$stage/old-agents"
+     fi
+     mv -T "$stage/agents" /opt/ovp-hub/agents
+   fi
+   install -m 0644 "$x/deploy/ovp-hub.service" /etc/systemd/system/ovp-hub.service
+   systemctl daemon-reload
+   systemctl restart ovp-hub.service
+   )
    ```
 
    Once a hub is installed, `ovp-hub update` verifies releases with its own built-in key, also through a mirror, so only the first install needs this.

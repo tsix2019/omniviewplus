@@ -120,7 +120,12 @@ OpenRC 和 Windows 保持原来的布局：程序目录归服务账户所有，�
 
 #### 转换已有的安装 {#switch-to-root-layout}
 
-v0.4 之前在 systemd 上安装的采集端，收到推送的升级后仍保持旧布局：推送升级从不改变布局。要转换，先把服务端升级到 v0.4 或更新版本，然后在这台机器上重新执行安装命令，并像首次安装一样提供令牌（见[从 v0.1 升级采集端](#upgrade-from-v01)）。脚本从服务端下载并校验采集端，再运行它的 `install`，它会：
+v0.4 之前在 systemd 上安装的采集端，收到推送的升级后仍保持旧布局：推送升级从不改变布局。要转换，先把服务端升级到 v0.4 或更新版本，然后在这台机器上重新执行安装命令。脚本需要令牌，而**添加设备**给出的命令在这里不适用：它会新建一台设备，这台机器随后就会出现两次。请改用以下任一方式：
+
+- 在**设置 → 设备**中该设备所在行点击**轮换令牌**。它为这台设备签发新令牌，并给出带新令牌的安装命令。旧令牌立即失效，采集端在你于这台机器上执行新命令之前一直处于断开状态，所以请马上执行。
+- 用该设备当前分组的注册令牌，配合 `--enroll-token`。服务端按指纹识别这台机器，保留原设备，并占用该令牌的一次使用次数（见[多台机器用同一条命令](#多台机器用同一条命令)）。
+
+本页其他地方说「重新执行安装命令」时也是如此。脚本从服务端下载并校验采集端，再运行它的 `install`，它会：
 
 - 把 `/opt/ovp-agent` 改归 root、权限设为 `0755`，然后只删除采集端自己留在其中的内容（`ovp-agent.bak`、`ovp-agent.failed` 和临时文件），并用一份新的、归 root 所有的副本替换二进制；
 - 在不跟随符号链接的前提下，为服务用户创建投递目录 `<state_dir>/upgrade`；
@@ -263,7 +268,13 @@ Debian 12、Ubuntu 22.04 及更新版本、RHEL 9 默认装有 OpenSSL 3；Alpin
 
 本机无法校验时，要经镜像安装，有以下办法：不用 `--github-mirror`；安装或升级到 OpenSSL 3.0 或更新版本；或者在另一台机器上手动校验，再手动安装压缩包，步骤如下。
 
-1. 在装有 OpenSSL 3 的机器上，下载该发布的 `SHA256SUMS`、`SHA256SUMS.sig` 和 `ovp-hub_<version>_linux_<arch>.tar.gz`。把 `install-hub.sh` 中 `# BEGIN OVP RELEASE KEY` 与 `# END OVP RELEASE KEY` 之间的公钥（从 `-----BEGIN PUBLIC KEY-----` 到 `-----END PUBLIC KEY-----` 的几行）保存为 `release-key.pem`。脚本要取自你信任的仓库，而不是镜像。
+1. 在装有 OpenSSL 3 的机器上，下载该发布的 `SHA256SUMS`、`SHA256SUMS.sig` 和 `ovp-hub_<version>_linux_<arch>.tar.gz`。把发布公钥保存为 `release-key.pem`；`install-hub.sh` 要取自你信任的仓库，而不是镜像。公钥是 `# BEGIN OVP RELEASE KEY` 与 `# END OVP RELEASE KEY` 之间 `RELEASE_KEY_PEM` 的值；要去掉 shell 的引号（`RELEASE_KEY_PEM='` 和结尾的 `'`），让文件里只有从 `-----BEGIN PUBLIC KEY-----` 到 `-----END PUBLIC KEY-----` 的几行。可以这样做：
+
+   ```sh
+   sed -n "/^RELEASE_KEY_PEM='/,/-----END PUBLIC KEY-----'/{s/^RELEASE_KEY_PEM='//;s/'\$//;p;}" install-hub.sh > release-key.pem
+   ```
+
+   在发布标签的代码检出中，`go run ./internal/ghrelease/cmd/relsign pem > release-key.pem` 会写出同样的文件。
 2. 验证签名，确认清单中有你要的版本，再校验压缩包：
 
    ```sh
@@ -274,32 +285,60 @@ Debian 12、Ubuntu 22.04 及更新版本、RHEL 9 默认装有 OpenSSL 3；Alpin
    ```
 
    `pkeyutl` 必须输出 "Signature Verified Successfully" 并以状态 0 退出，`sha256sum` 必须报告压缩包为 `OK`。任何一步失败都请停止。
-3. 把压缩包复制到服务端所在的机器，以 root 身份安装。首次安装：
+3. 把压缩包和 `SHA256SUMS` 复制到服务端所在的机器。在那台机器上以 root 身份进入存放它们的目录，替换 `<version>` 和 `<arch>`，然后把下面的代码块整体执行：括号让它在子 shell 中运行，所以 `set -e` 会在第一条失败的命令处停止这段代码，而不会关闭你的 shell。它在复制之后再次校验压缩包的 SHA-256，并解压到一个新建的临时目录，结束时删除。首次安装：
 
    ```sh
-   mkdir /tmp/ovp-hub-x && tar -xzf ovp-hub_<version>_linux_<arch>.tar.gz -C /tmp/ovp-hub-x
+   (
+   set -e
+   f=ovp-hub_<version>_linux_<arch>.tar.gz
+   [ ! -e /opt/ovp-hub ] || { echo "/opt/ovp-hub exists: use the upgrade steps" >&2; exit 1; }
+   line=$(grep " $f\$" SHA256SUMS)
+   printf '%s\n' "$line" | sha256sum -c -
+   x=$(mktemp -d)
+   trap 'rm -rf "$x"' EXIT
+   tar -xzf "$f" -C "$x"
    id ovp-hub >/dev/null 2>&1 || useradd --system --user-group --home-dir /var/lib/ovp-hub --no-create-home --shell /usr/sbin/nologin ovp-hub
    mkdir -p /opt/ovp-hub /etc/ovp-hub /var/lib/ovp-hub
-   chmod 0700 /var/lib/ovp-hub && chown ovp-hub:ovp-hub /var/lib/ovp-hub
-   install -m 0755 -o ovp-hub -g ovp-hub /tmp/ovp-hub-x/ovp-hub /opt/ovp-hub/ovp-hub
-   cp -R /tmp/ovp-hub-x/agents /opt/ovp-hub/agents && chown -R -h ovp-hub:ovp-hub /opt/ovp-hub
+   chmod 0700 /var/lib/ovp-hub
+   chown ovp-hub:ovp-hub /var/lib/ovp-hub
+   install -m 0755 -o ovp-hub -g ovp-hub "$x/ovp-hub" /opt/ovp-hub/ovp-hub
+   if [ -d "$x/agents" ]; then cp -R "$x/agents" /opt/ovp-hub/agents; fi
+   chown -R -h ovp-hub:ovp-hub /opt/ovp-hub
    ln -sf /opt/ovp-hub/ovp-hub /usr/local/bin/ovp-hub
-   install -m 0644 /tmp/ovp-hub-x/deploy/ovp-hub.service /etc/systemd/system/ovp-hub.service
-   systemctl daemon-reload && systemctl enable --now ovp-hub.service
+   install -m 0644 "$x/deploy/ovp-hub.service" /etc/systemd/system/ovp-hub.service
+   systemctl daemon-reload
+   systemctl enable --now ovp-hub.service
+   )
    ```
 
    在没有 `useradd` 的 Alpine 上，用 `addgroup -S ovp-hub` 和 `adduser -S -D -H -h /var/lib/ovp-hub -s /sbin/nologin -G ovp-hub ovp-hub` 创建用户。配置同样写在 `/etc/ovp-hub/ovp-hub.env` 中（权限 `0640`，属主 `root:ovp-hub`）。
 
-   手动升级已有的安装时，同样按上面第一行把压缩包解压到 `/tmp/ovp-hub-x`，但绝不要直接复制进 `/opt/ovp-hub`：它属于服务用户，服务用户可能在其中放了符号链接，`cp` 或 `install` 会跟随它。请照脚本的做法，在旁边一个归 root 所有的目录里准备好文件，再用改名的方式放进去：
+   手动升级已有的安装时，绝不要直接复制进 `/opt/ovp-hub`：它属于服务用户，服务用户可能在其中放了符号链接，`cp` 或 `install` 会跟随它。请照脚本的做法：在旁边一个归 root 所有的目录里准备好文件，用改名的方式放进去，并安装新的 systemd 单元：
 
    ```sh
+   (
+   set -e
+   f=ovp-hub_<version>_linux_<arch>.tar.gz
+   line=$(grep " $f\$" SHA256SUMS)
+   printf '%s\n' "$line" | sha256sum -c -
+   x=$(mktemp -d)
    stage=$(mktemp -d /opt/.ovp-hub-stage.XXXXXX)
-   install -m 0755 -o ovp-hub -g ovp-hub /tmp/ovp-hub-x/ovp-hub "$stage/ovp-hub"
-   cp -R /tmp/ovp-hub-x/agents "$stage/agents" && chown -R -h ovp-hub:ovp-hub "$stage/agents"
+   trap 'rm -rf "$x" "$stage"' EXIT
+   tar -xzf "$f" -C "$x"
+   install -m 0755 -o ovp-hub -g ovp-hub "$x/ovp-hub" "$stage/ovp-hub"
    mv -fT "$stage/ovp-hub" /opt/ovp-hub/ovp-hub
-   mv -T /opt/ovp-hub/agents "$stage/old-agents" && mv -T "$stage/agents" /opt/ovp-hub/agents
-   rm -rf "$stage" /tmp/ovp-hub-x
-   systemctl restart ovp-hub
+   if [ -d "$x/agents" ]; then
+     cp -R "$x/agents" "$stage/agents"
+     chown -R -h ovp-hub:ovp-hub "$stage/agents"
+     if [ -e /opt/ovp-hub/agents ] || [ -L /opt/ovp-hub/agents ]; then
+       mv -T /opt/ovp-hub/agents "$stage/old-agents"
+     fi
+     mv -T "$stage/agents" /opt/ovp-hub/agents
+   fi
+   install -m 0644 "$x/deploy/ovp-hub.service" /etc/systemd/system/ovp-hub.service
+   systemctl daemon-reload
+   systemctl restart ovp-hub.service
+   )
    ```
 
    服务端装好之后，`ovp-hub update` 会用它自己内置的公钥校验发布版本，经镜像下载也是如此，所以只有首次安装需要这样做。
