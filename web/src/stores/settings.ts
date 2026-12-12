@@ -96,7 +96,10 @@ export const useSettingsStore = defineStore('settings', () => {
       silences.value = items
       silencesFailed.value = false
     } catch (err) {
-      if (mine === silencesSeq) silencesFailed.value = true
+      // A stale load's failure is nobody's business: a newer load or change
+      // owns the list, so the caller (the page's toast) is not told.
+      if (mine !== silencesSeq) return
+      silencesFailed.value = true
       throw err
     } finally {
       if (mine === silencesSeq) silencesLoading.value = false

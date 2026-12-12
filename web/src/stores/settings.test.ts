@@ -129,6 +129,19 @@ describe('settings store', () => {
       expect(s.silencesLoading).toBe(false)
     })
 
+    it('does not report the failure of a load that a change made stale', async () => {
+      const s = useSettingsStore()
+      const get = deferred<unknown>()
+      api.mockReturnValueOnce(get.promise as never)
+      const load = s.loadSilences()
+      api.mockResolvedValueOnce(silence(2))
+      await s.createSilence({ scope_type: 'global', scope_value: '', starts_at: 0, ends_at: 9e12, reason: '', recur: '', weekdays: 0, start_minute: 0, duration_min: 0, tz: 'UTC' })
+      get.reject(new Error('down'))
+      await expect(load).resolves.toBeUndefined()
+      expect(s.silencesFailed).toBe(false)
+      expect(s.silences.map((x) => x.id)).toEqual([2])
+    })
+
     it('drops a list that was in flight when a silence was deleted', async () => {
       const s = useSettingsStore()
       api.mockResolvedValueOnce({ items: [silence(1), silence(2)], next_cursor: null })
