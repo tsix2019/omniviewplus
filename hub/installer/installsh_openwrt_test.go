@@ -1570,3 +1570,59 @@ func TestInstallShOpenWrtPackageManagerSettings(t *testing.T) {
 		}
 	}
 }
+
+// RR-2: a second signal while the rollback runs (an impatient second
+// Ctrl-C) does not cut it short: the old service ends up enabled and
+// running, the feed and its key are gone, the temporary directory is
+// removed and the outcome is reported.
+func TestInstallShOpenWrtRollbackIgnoresASecondSignal(t *testing.T) {
+	for _, second := range []string{"enable", "start", "running"} {
+		o := takeoverRouter(t, "opkg", "mipsel_24kc")
+		script := `#!/bin/sh
+printf 'legacy-init %s\n' "$*" >>"$OVP_FAKE_CMDS"
+st="$OVP_TEST_ROOT/.legacy-stopped"
+dis="$OVP_TEST_ROOT/.legacy-disabled"
+case "$1" in
+  stop) : >"$st"; : >"$OVP_TEST_ROOT/.first"; kill -TERM $PPID; sleep 1 ;;
+  disable) : >"$dis" ;;
+  enable) rm -f "$dis" ;;
+  enabled) [ ! -f "$dis" ] || exit 1 ;;
+  start) rm -f "$st" ;;
+  running) [ ! -f "$st" ] || exit 1 ;;
+esac
+# The second signal, once the rollback runs (after the first one).
+if [ "$1" = ` + second + ` ] && [ -f "$OVP_TEST_ROOT/.first" ] && [ ! -f "$OVP_TEST_ROOT/.second" ]; then
+  : >"$OVP_TEST_ROOT/.second"
+  kill -TERM $PPID
+  sleep 1
+fi
+exit 0
+`
+		mustWrite(t, o.path("etc/init.d/ovp-agent"), script, 0o755)
+		tmp := t.TempDir()
+		r := o.run(t, render(installSh, ""), []string{"TMPDIR=" + tmp}, "--hub", "http://hub.test", "--token", "t", "--feed-url", o.feedURL())
+		what := "second signal during " + second
+		o.exists(t, ".second")
+		if r.code != 1 || !strings.Contains(r.out, "the script install (/etc/init.d/ovp-agent) was put back as it was") {
+			t.Fatalf("%s: exit %d\n%s\ncalls:\n%s", what, r.code, r.out, r.cmds)
+		}
+		if !inOrder(r.cmds, "legacy-init stop", "legacy-init enable", "legacy-init start", "legacy-init running") {
+			t.Errorf("%s: calls:\n%s", what, r.cmds)
+		}
+		o.gone(t, ".legacy-stopped")  // running
+		o.gone(t, ".legacy-disabled") // enabled
+		for _, p := range []string{"etc/init.d/ovp-agent", "usr/bin/ovp-agent", "etc/ovp-agent/config.yaml"} {
+			o.exists(t, p)
+		}
+		o.gone(t, "etc/opkg/keys/"+fakeFP)
+		if got := o.read(t, "etc/opkg/customfeeds.conf"); got != "src/gz other http://x\n" {
+			t.Errorf("%s: customfeeds.conf = %q", what, got)
+		}
+		if got := o.read(t, "etc/sysupgrade.conf"); got != "/etc/foo\n" {
+			t.Errorf("%s: sysupgrade.conf = %q", what, got)
+		}
+		if entries, _ := os.ReadDir(tmp); len(entries) != 0 {
+			t.Errorf("%s: the temporary directory is left: %v", what, entries)
+		}
+	}
+}

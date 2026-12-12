@@ -66,8 +66,8 @@ unset ARCH BIN CARRIED CFG_MODE CFG_MOVED DRY_RUN ENABLE_DOCKER ENABLE_SMART \
   INSTALL_DIR KEY_FP LEGACY_ENABLED LEGACY_RUNNING LEGACY_STOPPED MIRROR \
   NAME NO_FEED NO_SERVICE OPENWRT OS PKG PKGS PKG_ARCH PLACING PM \
   PROBE_WRITE PURGE REPO ROLLBACK ROOT SERIES SHA_TOOL TAKEOVER TMP TOKEN \
-  UNINSTALL WGET_KIND b back base batch bin c cfg conf d data dir f file \
-  foreign fp got gw h hdr helper_path helper_service hook hook_value \
+  UNINSTALL WGET_KIND b back base batch bin c cfg cleanup_rc conf d data dir \
+  f file foreign fp got gw h hdr helper_path helper_service hook hook_value \
   hub_authority info init initscript is_root key left legacy m machine me \
   mine n new old p pkgs plist pm_bits rnd root sig svc_uid unit v want \
   wget_version ww
@@ -745,6 +745,10 @@ make_tmp() {
 }
 
 cleanup() {
+  cleanup_rc=$?
+  # Nothing may cut the clean-up short, the rollback above all: a second
+  # Ctrl-C would leave the old service down and the feed in place (RR-2).
+  trap '' HUP INT TERM
   if [ -n "$PLACING" ]; then
     rm -f "$PLACING"
   fi
@@ -759,6 +763,7 @@ cleanup() {
   if [ -n "$TMP" ]; then
     rm -rf "$TMP"
   fi
+  exit "$cleanup_rc"
 }
 
 # place_binary: copies the verified binary to $BIN with mode 0755; run as
