@@ -42,4 +42,25 @@ describe('MetricPanel', () => {
     expect(w.text()).toContain('Could not load the data.')
     expect(w.text()).not.toContain('Loading…')
   })
+
+  it('shows a loading overlay while the range switches, and drops it on success or failure', async () => {
+    vi.mocked(apiFetch).mockResolvedValueOnce({ series: [{ label: 'cpu', points: [{ ts: 1, avg: 40, max: 41 }] }] })
+    const w = mountPanel()
+    await flushPromises()
+    expect(w.find('[data-loading]').exists()).toBe(false)
+    let answer: (v: unknown) => void = () => {}
+    vi.mocked(apiFetch).mockReturnValueOnce(new Promise((resolve) => (answer = resolve)) as never)
+    await w.setProps({ range: '6h' })
+    expect(w.find('[data-loading]').attributes('aria-busy')).toBe('true')
+    answer({ series: [{ label: 'cpu', points: [{ ts: 1, avg: 40, max: 41 }] }] })
+    await flushPromises()
+    expect(w.find('[data-loading]').exists()).toBe(false)
+    let fail: (e: unknown) => void = () => {}
+    vi.mocked(apiFetch).mockReturnValueOnce(new Promise((_r, reject) => (fail = reject)) as never)
+    await w.setProps({ range: '24h' })
+    expect(w.find('[data-loading]').exists()).toBe(true)
+    fail(new ApiError(500, 'internal', 'boom'))
+    await flushPromises()
+    expect(w.find('[data-loading]').exists()).toBe(false)
+  })
 })
