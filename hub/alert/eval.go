@@ -293,7 +293,7 @@ func probeDetail(p *store.Probe, need int) string {
 // alert is resolved without a notification, a pending state is dropped; the
 // new owner then starts from ok. Created_at is compared for identity, never
 // against the clock, so a wall clock stepping backward changes nothing. A
-// state without a stamp (restored by load or adopt) takes own. The caller
+// state without a stamp (adopted, see state.owner) takes own. The caller
 // holds e.mu.
 func (e *Engine) dropReused(ctx context.Context, nowMS int64, key string, own owner) {
 	s := e.states[key]

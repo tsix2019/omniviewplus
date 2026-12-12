@@ -27,8 +27,9 @@ type state struct {
 	since int64        // pending: when the condition first held, Unix ms
 	alert *store.Alert // firing: the unresolved row
 	// owner identifies the objects the key belongs to, so that a new object
-	// that reuses a deleted one's id is told apart. States restored by load
-	// or adopt have none until the next cycle stamps them (stamped false).
+	// that reuses a deleted one's id is told apart. load stamps the states
+	// it restores; a state adopted, or restored under a key format load does
+	// not parse, has none until the next cycle stamps it (stamped false).
 	owner   owner
 	stamped bool
 }
@@ -38,6 +39,77 @@ type state struct {
 // or the probe (probe keys); rule is the metric rule, whose id the key
 // embeds, and 0 for keys without a rule id.
 type owner struct{ obj, rule int64 }
+
+// owners holds the created_at of every rule, device and probe by id, read
+// at load to stamp the restored states.
+type owners struct{ rules, devices, probes map[int64]int64 }
+
+func (e *Engine) readOwners(ctx context.Context) (owners, error) {
+	o := owners{rules: map[int64]int64{}, devices: map[int64]int64{}, probes: map[int64]int64{}}
+	rules, err := e.rules(ctx)
+	if err != nil {
+		return o, err
+	}
+	for _, r := range rules {
+		o.rules[r.ID] = r.CreatedAt
+	}
+	devices, err := e.listDevices(ctx)
+	if err != nil {
+		return o, err
+	}
+	for _, d := range devices {
+		o.devices[d.ID] = d.CreatedAt
+	}
+	probes, err := e.listProbes(ctx, 0)
+	if err != nil {
+		return o, err
+	}
+	for _, p := range probes {
+		o.probes[p.ID] = p.CreatedAt
+	}
+	return o, nil
+}
+
+// of returns the owner of a dedup key as the evaluation stamps it (see
+// evalMetric, evalOffline and evalProbes). known is false for a key it does
+// not parse; alive is false when an object the key names no longer exists.
+func (o owners) of(key string) (own owner, known, alive bool) {
+	id := func(s string) (int64, bool) {
+		n, err := strconv.ParseInt(s, 10, 64)
+		return n, err == nil
+	}
+	if rest, ok := strings.CutPrefix(key, "rule:"); ok { // rule:<rule>:dev:<device>:<label>
+		parts := strings.SplitN(rest, ":", 4)
+		if len(parts) != 4 || parts[1] != "dev" {
+			return owner{}, false, false
+		}
+		rid, ok1 := id(parts[0])
+		did, ok2 := id(parts[2])
+		if !ok1 || !ok2 {
+			return owner{}, false, false
+		}
+		rc, rok := o.rules[rid]
+		dc, dok := o.devices[did]
+		return owner{obj: dc, rule: rc}, true, rok && dok
+	}
+	if rest, ok := strings.CutPrefix(key, "offline:dev:"); ok {
+		did, ok := id(rest)
+		if !ok {
+			return owner{}, false, false
+		}
+		dc, dok := o.devices[did]
+		return owner{obj: dc}, true, dok
+	}
+	if rest, ok := strings.CutPrefix(key, "probe:"); ok {
+		pid, ok := id(rest)
+		if !ok {
+			return owner{}, false, false
+		}
+		pc, pok := o.probes[pid]
+		return owner{obj: pc}, true, pok
+	}
+	return owner{}, false, false
+}
 
 // input is one observation of one key in one evaluation cycle.
 type input struct {

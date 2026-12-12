@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -331,5 +332,115 @@ func TestRuleDeletedBeforeRestartDoesNotLeaveFiringRow(t *testing.T) {
 	}
 	if got := eventsOf(out2.take()); !reflect.DeepEqual(got, []string{"fired"}) {
 		t.Fatalf("sent %v, want one [fired] for the new rule", got)
+	}
+}
+
+// restart loads the firing alerts into a new engine, as a restarted hub does.
+func (e *engEnv) restart() (*Engine, *fakeSender) {
+	e.t.Helper()
+	eng := NewEngine(e.st, nil, nil, e.bus, e.clk, "")
+	out := &fakeSender{}
+	eng.n = out
+	if err := eng.load(context.Background()); err != nil {
+		e.t.Fatal(err)
+	}
+	return eng, out
+}
+
+// load stamps a restored state with its owner at once. A rule deleted and
+// recreated with the same id in the first seconds after a restart, before
+// any cycle ran, is then told apart: its breach fires a new alert instead of
+// continuing the old state, whose row the delete already resolved.
+func TestRuleReusedRightAfterRestartFiresANewAlert(t *testing.T) {
+	e := newEngEnv(t)
+	ctx := context.Background()
+	if err := e.eng.load(ctx); err != nil { // seeds the default rules first
+		t.Fatal(err)
+	}
+	dev := e.device("web-1", "")
+	ruleID := e.rule(store.AlertRule{Name: "Old CPU", Kind: "metric", Metric: "cpu", Label: "", Threshold: 90,
+		ChannelIDs: []int64{4}, CreatedAt: e.clk.Now().UnixMilli()})
+	e.sample(dev, "cpu", "", 95)
+	e.tick()
+	old := e.firing()
+	if len(old) != 1 {
+		t.Fatalf("setup: firing %+v", old)
+	}
+
+	eng2, out2 := e.restart()
+	e.clk.Advance(time.Second) // inside the first evaluation interval
+	if err := e.st.DeleteAlertRule(ctx, ruleID); err != nil {
+		t.Fatal(err)
+	}
+	again := e.rule(store.AlertRule{Name: "New CPU", Kind: "metric", Metric: "cpu", Label: "", Threshold: 80,
+		ChannelIDs: []int64{4}, CreatedAt: e.clk.Now().UnixMilli()})
+	if again != ruleID {
+		t.Fatalf("recreated rule got id %d, want the reused id %d", again, ruleID)
+	}
+	e.clk.Advance(time.Second)
+	e.sample(dev, "cpu", "", 95)
+	if err := eng2.evalOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	firing := e.firing()
+	if len(firing) != 1 || firing[0].ID == old[0].ID || firing[0].Title != "New CPU: web-1" {
+		t.Fatalf("firing %+v, want one new row of the new rule (old row %d)", firing, old[0].ID)
+	}
+	if got := eventsOf(out2.take()); !reflect.DeepEqual(got, []string{"fired"}) {
+		t.Fatalf("sent %v, want one [fired] for the new rule", got)
+	}
+}
+
+// A firing row whose rule, device or probe is gone by the time the hub
+// starts is resolved by load, without a notification; rows whose owners
+// exist stay firing.
+func TestLoadResolvesAlertsOfGoneOwners(t *testing.T) {
+	e := newEngEnv(t)
+	ctx := context.Background()
+	if err := e.eng.load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	kept := e.device("kept", "")
+	gone := e.device("gone", "")
+	cpu := e.rule(store.AlertRule{Name: "CPU", Kind: "metric", Metric: "cpu", Label: "", Threshold: 90, CreatedAt: 1})
+	mem := e.rule(store.AlertRule{Name: "Mem", Kind: "metric", Metric: "mem", Label: "", Threshold: 90, CreatedAt: 1})
+	e.rule(store.AlertRule{Name: "Probe failed", Kind: "probe", Label: "*", Threshold: 1})
+	e.probe(7, kept, "web", "warning", true)
+	e.probe(8, kept, "api", "warning", true)
+	e.probeResult(7, false)
+	e.probeResult(8, false)
+	for _, d := range []int64{kept, gone} {
+		e.sample(d, "cpu", "", 95)
+		e.sample(d, "mem", "", 95)
+	}
+	e.tick()
+	if n := len(e.firing()); n != 6 {
+		t.Fatalf("setup: %d firing, want 6: %+v", n, e.firing())
+	}
+	e.out.take()
+
+	// While the hub is down: raw deletes, as an older hub or a restore
+	// leaves them (DeleteAlertRule would resolve the rule's alerts itself).
+	e.exec(`DELETE FROM alert_rules WHERE id=?`, mem)
+	e.exec(`DELETE FROM probes WHERE id=8`)
+	e.exec(`UPDATE alerts SET device_id=NULL WHERE device_id=?`, gone) // keep the rows past the cascade
+	e.exec(`DELETE FROM devices WHERE id=?`, gone)
+
+	eng2, out2 := e.restart()
+	var keys []string
+	for _, a := range e.firing() {
+		keys = append(keys, a.Key)
+	}
+	sort.Strings(keys)
+	want := []string{fmt.Sprintf("probe:%d", 7), fmt.Sprintf("rule:%d:dev:%d:", cpu, kept)}
+	if !reflect.DeepEqual(keys, want) {
+		t.Fatalf("firing after load %v, want %v", keys, want)
+	}
+	if len(eng2.states) != 2 {
+		t.Fatalf("states after load: %d, want 2", len(eng2.states))
+	}
+	if sent := out2.take(); len(sent) != 0 {
+		t.Fatalf("load sent %+v", sent)
 	}
 }

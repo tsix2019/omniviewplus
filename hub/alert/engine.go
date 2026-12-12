@@ -154,7 +154,9 @@ func (e *Engine) Run(ctx context.Context) {
 
 // load writes the default rules (first start only) and rebuilds the firing
 // states from the unresolved rows of the alerts table: both are needed before
-// the first evaluation. A failure is returned so the next tick retries; the
+// the first evaluation. Each restored state is stamped with its owner, and a
+// row whose rule, device or probe no longer exists is resolved without a
+// notification. A failure is returned so the next tick retries; the
 // seed is idempotent. The v0.3 default rules are not written here but by
 // seedV2, so a seed that keeps failing cannot stop evaluation.
 func (e *Engine) load(ctx context.Context) error {
@@ -165,11 +167,28 @@ func (e *Engine) load(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	owners, err := e.readOwners(ctx)
+	if err != nil {
+		return err
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	nowMS := e.clk.Now().UnixMilli()
 	for i := range firing {
 		a := firing[i]
-		e.states[a.Key] = &state{phase: phaseFiring, alert: &a}
+		s := &state{phase: phaseFiring, alert: &a}
+		e.states[a.Key] = s
+		// Stamp the state now rather than in the first cycle: an owner
+		// deleted and recreated with the same id before that cycle would
+		// otherwise inherit it (dropReused).
+		own, known, alive := owners.of(a.Key)
+		switch {
+		case !known: // a key format this version does not parse: the first cycle stamps it
+		case !alive:
+			e.resolve(ctx, nowMS, a.Key, s, nil, false) // as the sweep would, without a notification
+		default:
+			s.owner, s.stamped = own, true
+		}
 	}
 	e.loaded = true
 	return nil
