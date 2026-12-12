@@ -64,17 +64,50 @@ describe('usePolling', () => {
     expect(load).toHaveBeenCalledTimes(1)
   })
 
-  it('skips ticks in a hidden tab and catches up once it is shown again', () => {
+  it('skips ticks in a hidden tab and catches up, after a random delay, once it is shown again', () => {
     const load = vi.fn()
     poller(load)
     setHidden(true)
-    vi.advanceTimersByTime(5 * 60_000)
+    vi.advanceTimersByTime(270_000) // ticks at 65, 125, 185 and 245 s were missed
     expect(load).not.toHaveBeenCalled()
     setHidden(false)
+    // Widgets of one dashboard spread their catch-up over up to 10 s.
+    vi.advanceTimersByTime(4_999)
+    expect(load).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(1)
     expect(load).toHaveBeenCalledTimes(1)
     // Shown again without a missed tick: nothing to catch up.
     setHidden(true)
     setHidden(false)
+    vi.advanceTimersByTime(MAX_JITTER_MS)
+    expect(load).toHaveBeenCalledTimes(1)
+    // The regular tick at 305 s still comes.
+    vi.advanceTimersByTime(20_000)
+    expect(load).toHaveBeenCalledTimes(2)
+  })
+
+  it('cancels a pending catch-up when the tab is hidden again', () => {
+    const load = vi.fn()
+    poller(load)
+    setHidden(true)
+    vi.advanceTimersByTime(70_000)
+    setHidden(false)
+    vi.advanceTimersByTime(2_000)
+    setHidden(true)
+    vi.advanceTimersByTime(10_000)
+    expect(load).not.toHaveBeenCalled()
+    setHidden(false)
+    vi.advanceTimersByTime(5_000)
+    expect(load).toHaveBeenCalledTimes(1)
+  })
+
+  it('makes up a missed tick once when the regular tick comes first', () => {
+    const load = vi.fn()
+    poller(load)
+    setHidden(true)
+    vi.advanceTimersByTime(122_000) // the tick at 65 s was missed
+    setHidden(false) // catch-up due at 127 s, the regular tick at 125 s
+    vi.advanceTimersByTime(10_000)
     expect(load).toHaveBeenCalledTimes(1)
   })
 
@@ -83,8 +116,8 @@ describe('usePolling', () => {
     const w = poller(load)
     setHidden(true)
     vi.advanceTimersByTime(65_000)
+    setHidden(false) // a catch-up is now pending
     w.unmount()
-    setHidden(false)
     vi.advanceTimersByTime(10 * 60_000)
     expect(load).not.toHaveBeenCalled()
     expect(vi.getTimerCount()).toBe(0)
