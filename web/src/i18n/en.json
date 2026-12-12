@@ -120,7 +120,7 @@
     "oidc_provider_unreachable": "The single sign-on provider cannot be reached. Try again later.",
     "public_url_required": "Single sign-on needs the hub's public URL. Set OVP_PUBLIC_URL and restart the hub.",
     "password_login_disabled": "Password sign-in is limited to administrators. Sign in with single sign-on.",
-    "rate_limited": "Too many requests. Wait a few seconds and try again."
+    "rate_limited": "Too many requests. Please wait a minute and try again."
   },
   "live": {
     "disconnected": "Live connection lost. Reconnecting; data refreshes every 15 seconds meanwhile."

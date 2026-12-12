@@ -121,6 +121,19 @@ describe('OidcLinkCard', () => {
     expect(field(w, '[role="alert"]').text()).toContain('cannot be reached')
   })
 
+  it('asks to wait a minute when the OIDC routes are rate limited', async () => {
+    vi.mocked(apiFetch).mockImplementation(async (method) => {
+      if (method === 'POST') throw new ApiError(429, 'rate_limited', 'slow down')
+      return { enabled: true, linked: false, can_unlink: false }
+    })
+    const w = mountCard()
+    await flushPromises()
+    await openLinkDialog(w)
+    await field(w, 'input[autocomplete="current-password"]').setValue('pw')
+    await submit(w)
+    expect(field(w, '[role="alert"]').text()).toBe('Too many requests. Please wait a minute and try again.')
+  })
+
   it('does not follow a redirect that is not an http(s) URL', async () => {
     const navigate = vi.fn()
     vi.mocked(apiFetch).mockImplementation(async (method) =>

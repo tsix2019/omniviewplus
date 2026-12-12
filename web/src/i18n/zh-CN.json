@@ -120,7 +120,7 @@
     "oidc_provider_unreachable": "无法连接单点登录提供方，请稍后再试。",
     "public_url_required": "单点登录需要服务端的公开地址。请设置 OVP_PUBLIC_URL 后重启服务端。",
     "password_login_disabled": "密码登录仅限管理员，请使用单点登录。",
-    "rate_limited": "请求过于频繁，请稍等几秒后再试。"
+    "rate_limited": "请求过于频繁，请稍等一分钟后再试。"
   },
   "live": {
     "disconnected": "实时连接已断开，正在重连；期间数据每 15 秒刷新一次。"

@@ -170,6 +170,18 @@ describe('OidcSettingsCard', () => {
     expect(putBody()?.role_map).toEqual({ 'ovp-admins': 'admin', 'Ops Team': 'operator' })
   })
 
+  it('keeps each role row on its own element when a row above is removed', async () => {
+    serve({ ...stored, role_claim: 'groups', role_map: { first: 'viewer', second: 'admin' } })
+    const w = mount(OidcSettingsCard, mountOptions())
+    await flushPromises()
+    const second = w.findAll('[data-role-row]')[1]!.get('input').element
+    await w.findAll('[data-role-row]')[0]!.get('button').trigger('click')
+    const rows = w.findAll('[data-role-row]')
+    expect(rows).toHaveLength(1)
+    expect(rows[0]!.get('input').element).toBe(second)
+    expect((rows[0]!.get('input').element as HTMLInputElement).value).toBe('second')
+  })
+
   it('refuses a claim value mapped twice', async () => {
     serve({ ...stored, role_claim: 'groups', role_map: { ops: 'viewer' } })
     const w = mount(OidcSettingsCard, mountOptions())

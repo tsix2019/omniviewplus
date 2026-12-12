@@ -103,6 +103,19 @@ function clearSecret(): void {
   clearedByFocus.value = false
 }
 
+// Rows are keyed by a stable id, so removing a row never moves another
+// row's text, focus or select state onto a different element.
+const rowIds = new WeakMap<object, number>()
+let nextRowId = 0
+function rowKey(row: object): number {
+  let id = rowIds.get(row)
+  if (id === undefined) {
+    id = ++nextRowId
+    rowIds.set(row, id)
+  }
+  return id
+}
+
 function addRole(): void {
   form.value?.roleRows.push({ k: '', v: 'viewer' })
 }
@@ -203,7 +216,7 @@ async function save(): Promise<void> {
       <fieldset class="p2-field--wide stack sso-roles">
         <legend>{{ t('sso.settings.roleMap') }}</legend>
         <p class="muted sso-note">{{ t('sso.settings.roleMapHint') }}</p>
-        <div v-for="(row, i) in form.roleRows" :key="i" class="row" data-role-row>
+        <div v-for="(row, i) in form.roleRows" :key="rowKey(row)" class="row" data-role-row>
           <input v-model="row.k" class="input sso-roles__key" spellcheck="false" :aria-label="t('sso.settings.roleMapKey')" :placeholder="t('sso.settings.roleMapKey')" />
           <select v-model="row.v" class="select" :aria-label="t('sso.settings.roleMapValue')">
             <option v-for="r in OIDC_ROLES" :key="r" :value="r">{{ t(`roles.${r}`) }}</option>
