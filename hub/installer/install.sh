@@ -559,7 +559,7 @@ remove_owned_dir() {
     foreign=$(find "$1" -type d \( ! -user "$me" -o -perm -0002 -o -perm -0020 \) -print) ||
       die "could not check the directories in $1"
     if [ -n "$foreign" ]; then
-      die "another account can write to $(printf '%s' "$foreign" | sed -n 1p) in $1; remove $1 by hand"
+      die "another account can write to $(printf '%s' "$foreign" | sed -n 1p) in $1. $(by_hand_hint "$1")"
     fi
     rm -rf "$1" || die "could not remove $1"
     return 0

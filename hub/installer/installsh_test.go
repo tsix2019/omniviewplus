@@ -923,6 +923,13 @@ func TestInstallShUninstallRefusesSharedDirInOwnedDir(t *testing.T) {
 	if err == nil || !strings.Contains(out, "another account can write") {
 		t.Errorf("err = %v, want a refusal naming the shared directory\n%s", err, out)
 	}
+	// The refusal says how to remove it safely: a plain rm -rf as root is
+	// the race this check avoids.
+	for _, want := range []string{"not with a plain rm -rf as root", "pkill -KILL -u ovp-agent"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the refusal lacks %q\n%s", want, out)
+		}
+	}
 	if _, err := os.Stat(filepath.Join(shared, "keep")); err != nil {
 		t.Errorf("the shared directory was emptied: %v", err)
 	}
