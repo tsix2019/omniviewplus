@@ -76,6 +76,7 @@ pnpm --dir site run build    # production build, fails on dead internal links
 ### Commits and pull requests
 
 - Use [Conventional Commits](https://www.conventionalcommits.org/): `feat:`, `fix:`, `docs:`, `refactor:`, `test:`, `chore:` and so on. The changelog and version numbers are generated from commit messages by release-please, so do not edit `CHANGELOG.md` by hand.
+- Release builds are reproducible: a re-run of a release workflow must produce byte-identical agents, because hubs check bundled agents against the signed `SHA256SUMS` (so `meta.Date` is the commit date, never the build date).
 - Keep a pull request to one topic. Fill in the pull request template.
 - Commit messages, code identifiers, comments and log messages are written in English.
 

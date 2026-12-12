@@ -20,7 +20,10 @@ builds:
       - -s -w
       - -X github.com/tsix2019/omniviewplus/proto/meta.Version={{ .Version }}
       - -X github.com/tsix2019/omniviewplus/proto/meta.Commit={{ .ShortCommit }}
-      - -X github.com/tsix2019/omniviewplus/proto/meta.Date={{ time "2006-01-02" }}
+      # The commit date (YYYY-MM-DD, UTC), not the build date: a re-run of a
+      # release must produce byte-identical agents, because hubs check them
+      # against the signed SHA256SUMS (plan p2-07, D46).
+      - -X github.com/tsix2019/omniviewplus/proto/meta.Date={{ slice .CommitDate 0 10 }}
     goos:
       - linux
       - windows
@@ -79,7 +82,7 @@ builds:
       - -s -w
       - -X github.com/tsix2019/omniviewplus/proto/meta.Version={{ .Version }}
       - -X github.com/tsix2019/omniviewplus/proto/meta.Commit={{ .ShortCommit }}
-      - -X github.com/tsix2019/omniviewplus/proto/meta.Date={{ time "2006-01-02" }}
+      - -X github.com/tsix2019/omniviewplus/proto/meta.Date={{ slice .CommitDate 0 10 }}
     goos:
       - linux
       - windows
