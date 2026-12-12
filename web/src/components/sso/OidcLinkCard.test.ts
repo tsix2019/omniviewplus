@@ -135,6 +135,47 @@ describe('OidcLinkCard', () => {
     expect(field(w, '[role="alert"]').text()).toBe('Single sign-on failed.')
   })
 
+  it('does not leave the page when the dialog was closed while the request ran', async () => {
+    const navigate = vi.fn()
+    let answer: (v: unknown) => void = () => {}
+    vi.mocked(apiFetch).mockImplementation((method) =>
+      method === 'POST' ? new Promise((resolve) => (answer = resolve)) : Promise.resolve({ enabled: true, linked: false, can_unlink: false }),
+    )
+    const w = mountCard({ navigate })
+    await flushPromises()
+    await openLinkDialog(w)
+    await field(w, 'input[autocomplete="current-password"]').setValue('pw')
+    await w.get('#oidc-link-form').trigger('submit')
+    await w.findAll('button').find((b) => b.text() === 'Cancel')!.trigger('click')
+    answer({ redirect_url: 'https://id.example.com/auth' })
+    await flushPromises()
+    expect(linkCalls()).toHaveLength(1)
+    expect(navigate).not.toHaveBeenCalled()
+  })
+
+  it('asks for the code when the hub wants one, even if the stored user says two-step is off', async () => {
+    const navigate = vi.fn()
+    let calls = 0
+    vi.mocked(apiFetch).mockImplementation(async (method) => {
+      if (method !== 'POST') return { enabled: true, linked: false, can_unlink: false }
+      calls++
+      if (calls === 1) throw new ApiError(400, 'invalid_totp', 'code required')
+      return { redirect_url: 'https://id.example.com/auth' }
+    })
+    const w = mountCard({ navigate })
+    await flushPromises()
+    await openLinkDialog(w)
+    expect(w.find('#oidc-link-form input[autocomplete="one-time-code"]').exists()).toBe(false)
+    await field(w, 'input[autocomplete="current-password"]').setValue('pw')
+    await submit(w)
+    expect(field(w, '[role="alert"]').text()).toBe('The verification code is not valid.')
+    expect(submitDisabled(w)).toBe(true)
+    await field(w, 'input[autocomplete="one-time-code"]').setValue('123456')
+    await submit(w)
+    expect(apiFetch).toHaveBeenLastCalledWith('POST', '/api/v1/me/oidc/link', { current_password: 'pw', totp: '123456' })
+    expect(navigate).toHaveBeenCalledWith('https://id.example.com/auth')
+  })
+
   it('unlinks after confirmation', async () => {
     vi.mocked(confirmAction).mockResolvedValue(true)
     vi.mocked(apiFetch).mockImplementation(async (method) =>

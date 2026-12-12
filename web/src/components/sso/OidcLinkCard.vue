@@ -23,7 +23,10 @@ const error = ref(props.oidcError ? t(oidcErrorKey(props.oidcError, 'account')) 
 const busy = ref(false)
 // A stored link of an earlier issuer (D21): it signs in nobody but can be removed.
 const dormant = computed(() => state.value !== null && !state.value.linked && state.value.can_unlink)
-const needsCode = computed(() => auth.user?.totp_enabled === true)
+// The stored user can be stale (two-step turned on in another tab): once the
+// hub answers invalid_totp, the code field stays.
+const codeAsked = ref(false)
+const needsCode = computed(() => auth.user?.totp_enabled === true || codeAsked.value)
 
 // The password and code live only in this dialog's local state, never in a store.
 const dialog = reactive({ open: false, password: '', code: '', busy: false, error: '' })
@@ -62,6 +65,8 @@ async function link(): Promise<void> {
   if (needsCode.value) body.totp = dialog.code.trim()
   try {
     const res = await apiFetch<{ redirect_url: string }>('POST', '/api/v1/me/oidc/link', body)
+    // Closed while the request ran: the user cancelled, so stay on the page.
+    if (!dialog.open) return
     if (!isNavigableUrl(res.redirect_url)) {
       dialog.error = t('sso.errors.unknown')
       return
@@ -69,8 +74,12 @@ async function link(): Promise<void> {
     dialog.open = false
     props.navigate(res.redirect_url)
   } catch (err) {
+    if (!dialog.open) return
     dialog.error = errorText(err)
-    if (err instanceof ApiError && err.code === 'invalid_totp') dialog.code = ''
+    if (err instanceof ApiError && err.code === 'invalid_totp') {
+      dialog.code = ''
+      codeAsked.value = true
+    }
   } finally {
     dialog.busy = false
   }
