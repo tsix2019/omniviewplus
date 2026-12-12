@@ -58,6 +58,14 @@ function settingsError(name: SettingsError): string {
   return `sso.settings.errors.${name}`
 }
 
+// cleanText mirrors the hub's cleaning of the button text, the role claim
+// and role_map keys (display.Clean, then TrimSpace): control characters
+// (C0, DEL, C1) and the bidi controls U+202A-U+202E and U+2066-U+2069 are
+// removed before lengths and duplicates are judged.
+export function cleanText(s: string): string {
+  return s.replace(/[\u0000-\u001F\u007F-\u009F\u202A-\u202E\u2066-\u2069]/g, '').trim()
+}
+
 function chars(s: string): number {
   return [...s].length
 }
@@ -126,7 +134,7 @@ export function settingsToForm(s: OIDCSettings): OidcForm {
 export function formToUpdate(f: OidcForm): OIDCSettingsUpdate {
   const roleMap: Record<string, OidcRole> = {}
   for (const row of f.roleRows) {
-    const k = row.k.trim()
+    const k = cleanText(row.k)
     if (k !== '') roleMap[k] = row.v as OidcRole
   }
   return {
@@ -135,10 +143,10 @@ export function formToUpdate(f: OidcForm): OIDCSettingsUpdate {
     client_id: f.client_id.trim(),
     client_secret: f.client_secret,
     scopes: f.scopes.trim(),
-    button_label: f.button_label.trim(),
+    button_label: cleanText(f.button_label),
     auto_create: f.auto_create,
     default_role: f.default_role,
-    role_claim: f.role_claim.trim(),
+    role_claim: cleanText(f.role_claim),
     role_map: roleMap,
     disable_password_login: f.disable_password_login,
   }
@@ -189,10 +197,11 @@ export function validateOidcForm(f: OidcForm, stored?: StoredSecret): string[] {
   }
   const scopes = f.scopes.trim()
   if (scopes !== '' && !scopes.split(/\s+/).includes('openid')) errors.push(settingsError('scopes'))
-  if (chars(f.button_label.trim()) > MAX_BUTTON_LABEL) errors.push(settingsError('buttonLabel'))
-  if (chars(f.role_claim.trim()) > MAX_ROLE_CLAIM) errors.push(settingsError('roleClaim'))
-  if (f.default_role === 'none' && f.role_claim.trim() === '') errors.push(settingsError('noneNeedsClaim'))
-  const rows = f.roleRows.map((r) => ({ k: r.k.trim(), v: r.v })).filter((r) => r.k !== '')
+  if (chars(cleanText(f.button_label)) > MAX_BUTTON_LABEL) errors.push(settingsError('buttonLabel'))
+  const roleClaim = cleanText(f.role_claim)
+  if (chars(roleClaim) > MAX_ROLE_CLAIM) errors.push(settingsError('roleClaim'))
+  if (f.default_role === 'none' && roleClaim === '') errors.push(settingsError('noneNeedsClaim'))
+  const rows = f.roleRows.map((r) => ({ k: cleanText(r.k), v: r.v })).filter((r) => r.k !== '')
   if (
     rows.length > MAX_ROLE_MAP ||
     rows.some((r) => chars(r.k) > MAX_ROLE_MAP_KEY || !(OIDC_ROLES as readonly string[]).includes(r.v))

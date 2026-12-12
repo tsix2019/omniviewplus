@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  cleanText,
   formToUpdate,
   isNavigableUrl,
   MASK,
@@ -126,6 +127,21 @@ describe('sso helpers', () => {
     expect(validateOidcForm({ ...ok, roleRows: many })).toEqual(['sso.settings.errors.roleMap'])
     expect(validateOidcForm({ ...ok, roleRows: many.slice(0, 50) })).toEqual([])
     expect(validateOidcForm({ ...ok, roleRows: [{ k: 'ops', v: 'viewer' }, { k: ' ops ', v: 'admin' }] })).toEqual(['sso.settings.errors.roleMapDuplicate'])
+  })
+
+  it('cleans text like the hub: control and bidi characters go, then spaces are trimmed', () => {
+    expect(cleanText(' a\u0007b\u202Ec\u2066d\u0085 ')).toBe('abcd')
+    expect(cleanText('\u200Bzero-width stays')).toBe('\u200Bzero-width stays')
+  })
+
+  it('checks role_map keys and the button text after cleaning', () => {
+    const ok = settingsToForm(settings)
+    expect(validateOidcForm({ ...ok, roleRows: [{ k: 'ops', v: 'viewer' }, { k: 'o\u202Eps', v: 'admin' }] })).toEqual(['sso.settings.errors.roleMapDuplicate'])
+    expect(validateOidcForm({ ...ok, roleRows: [{ k: 'x'.repeat(128) + '\u0007\u2066', v: 'admin' }] })).toEqual([])
+    expect(validateOidcForm({ ...ok, button_label: 'x'.repeat(64) + '\u202E\u0001' })).toEqual([])
+    const update = formToUpdate({ ...ok, button_label: 'SSO\u202E', roleRows: [{ k: 'o\u0007ps', v: 'operator' }, { k: '\u202E', v: 'admin' }] })
+    expect(update.button_label).toBe('SSO')
+    expect(update.role_map).toEqual({ ops: 'operator' })
   })
 
   it('keeps the masked secret only for the stored issuer (D10 mask rule)', () => {
