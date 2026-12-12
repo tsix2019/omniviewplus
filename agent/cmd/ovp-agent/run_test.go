@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
 	"encoding/pem"
 	"errors"
 	"net/http"
@@ -20,6 +21,7 @@ import (
 	"github.com/tsix2019/omniviewplus/agent/config"
 	"github.com/tsix2019/omniviewplus/agent/state"
 	"github.com/tsix2019/omniviewplus/internal/clock"
+	"github.com/tsix2019/omniviewplus/internal/ghrelease"
 	"github.com/tsix2019/omniviewplus/internal/selfupdate"
 	"github.com/tsix2019/omniviewplus/proto/capability"
 	"github.com/tsix2019/omniviewplus/proto/meta"
@@ -395,5 +397,41 @@ func TestCAPoolFromFile(t *testing.T) {
 	os.WriteFile(bad, []byte("not a certificate"), 0o600)
 	if _, err := caPool(bad); err == nil {
 		t.Error("a file without PEM certificates must be an error")
+	}
+}
+
+// upgrade.signed is declared only by a build with a real release key: such an
+// agent refuses pushed upgrades without a valid signature, and the hub must
+// know that before it pushes one (plan p2-07, D33).
+func TestHelloAnnouncesUpgradeSignedOnlyWithKey(t *testing.T) {
+	for _, withKey := range []bool{false, true} {
+		t.Run(map[bool]string{false: "placeholder key", true: "release key"}[withKey], func(t *testing.T) {
+			pub, _, err := ed25519.GenerateKey(nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !withKey {
+				pub = make(ed25519.PublicKey, ed25519.PublicKeySize)
+			}
+			ghrelease.SetPublicKeyForTesting(t, pub)
+			resetDeep(t)
+			_, errOut := capture(t)
+			hub := newMiniHub(t, "ovp_dev_issued")
+			cfg := &config.Config{
+				Hub: hub.srv.URL, EnrollToken: "ovp_enr_test", StateDir: t.TempDir(), Collectors: "all",
+				ProbeAllow: "local", UpdateCheck: true, LogLevel: "warn",
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			done := make(chan int, 1)
+			go func() { done <- serve(ctx, cfg, clock.Real(), func(int) {}) }()
+			hello := wait(t, hub.hellos, "Hello")
+			if got := capability.Has(hello.GetCapabilities(), capability.UpgradeSigned); got != withKey {
+				t.Errorf("Hello.Capabilities = %v; upgrade.signed declared = %v, want %v", hello.GetCapabilities(), got, withKey)
+			}
+			cancel()
+			if code := wait(t, done, "serve to return"); code != 0 {
+				t.Errorf("exit code %d, stderr:\n%s", code, errOut)
+			}
+		})
 	}
 }

@@ -26,7 +26,9 @@ import (
 	"github.com/tsix2019/omniviewplus/agent/transport"
 	"github.com/tsix2019/omniviewplus/agent/upgrade"
 	"github.com/tsix2019/omniviewplus/internal/clock"
+	"github.com/tsix2019/omniviewplus/internal/ghrelease"
 	iprobe "github.com/tsix2019/omniviewplus/internal/probe"
+	"github.com/tsix2019/omniviewplus/proto/capability"
 	"github.com/tsix2019/omniviewplus/proto/meta"
 	ovpv1 "github.com/tsix2019/omniviewplus/proto/ovp/v1"
 	"github.com/tsix2019/omniviewplus/proto/validate"
@@ -150,7 +152,13 @@ func serve(ctx context.Context, cfg *config.Config, clk clock.Clock, exit func(i
 	ext := newExtension(ctx, ds, enabled, func(m *ovpv1.AgentMessage) bool {
 		return client != nil && client.Send(m)
 	}, clk, log)
-	hello, err := buildHello(ctx, cfg, runner.Unsupported(), append(ext.Capabilities(), probeRunner.Capabilities()...))
+	caps := append(ext.Capabilities(), probeRunner.Capabilities()...)
+	if ghrelease.HasKey() {
+		// A release build refuses pushed upgrades without a valid signature;
+		// the hub must know before it pushes one (plan p2-07, D33).
+		caps = append(caps, capability.UpgradeSigned)
+	}
+	hello, err := buildHello(ctx, cfg, runner.Unsupported(), caps)
 	if err != nil {
 		return fail(err)
 	}

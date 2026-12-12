@@ -59,6 +59,8 @@ type Upgrader struct {
 	hub  *url.URL
 	busy atomic.Bool
 
+	warnedNoKey atomic.Bool // the sha256-only warning of development builds was logged
+
 	// Seams for tests; New points them at internal/selfupdate.
 	executable func() (string, error)
 	replace    func(newPath, wantVersion string) error
@@ -167,9 +169,20 @@ func (g *Upgrader) apply(ctx context.Context, u *ovpv1.Upgrade) (bool, error) {
 	if size == 0 || size > maxBinaryBytes {
 		return false, fmt.Errorf("invalid size %d in the upgrade request", size)
 	}
-	src, err := g.resolve(u.GetUrl(), want)
+	src, name, err := g.resolve(u.GetUrl(), want)
 	if err != nil {
 		return false, err
+	}
+	// Before anything is downloaded: a release build accepts only the digest
+	// of the signed SHA256SUMS (see signed.go).
+	signed, err := signedDigest(u, name)
+	if err != nil {
+		return false, err
+	}
+	if signed != nil {
+		sum = signed
+	} else if !g.warnedNoKey.Swap(true) {
+		g.o.Log.Warn("development build without a release key: pushed upgrades are checked against the hub's sha256 only")
 	}
 	exe, err := g.executable()
 	if err != nil {
@@ -192,26 +205,26 @@ func (g *Upgrader) apply(ctx context.Context, u *ovpv1.Upgrade) (bool, error) {
 // hub announces its public_url, which the agent may not be configured with
 // (a LAN address, docker-compose). The download always goes to <hub>/dl/<name>
 // on the hub this agent is configured for, and name must be the agent file
-// for the target version.
-func (g *Upgrader) resolve(raw, version string) (string, error) {
+// for the target version, which resolve also returns.
+func (g *Upgrader) resolve(raw, version string) (src, name string, err error) {
 	ref, err := url.Parse(raw)
 	if err != nil || raw == "" {
-		return "", errors.New("invalid download URL")
+		return "", "", errors.New("invalid download URL")
 	}
 	dir, name := path.Split(ref.Path)
 	if name == "" || (dir != "/dl/" && !strings.HasSuffix(dir, "/dl/")) {
-		return "", errors.New("download URL is not under /dl/")
+		return "", "", errors.New("download URL is not under /dl/")
 	}
 	// The version must match exactly: semver.Compare ignores build metadata, so
 	// 0.2.0+a and 0.2.0+b would pass it. The file must also be for this platform.
 	v, goos, arch, ok := ghrelease.ParseAgentFileName(name)
 	if !ok || v != version || goos != g.goos || arch != g.goarch {
-		return "", fmt.Errorf("download URL has no agent file name for %s on %s/%s", version, g.goos, g.goarch)
+		return "", "", fmt.Errorf("download URL has no agent file name for %s on %s/%s", version, g.goos, g.goarch)
 	}
 	u := *g.hub
 	u.Path = strings.TrimRight(u.Path, "/") + "/dl/" + name
 	u.RawPath, u.RawQuery, u.Fragment, u.ForceQuery = "", "", "", false
-	return u.String(), nil
+	return u.String(), name, nil
 }
 
 // download fetches src into a temporary file next to exe (so the later

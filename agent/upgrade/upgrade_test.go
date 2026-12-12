@@ -39,9 +39,15 @@ type fixture struct {
 	paths           []string
 	confirmed       atomic.Int32
 	rolledBack      atomic.Int32
+
+	seed string // release key seed once useReleaseKey was called
 }
 
+// newFixture builds an Upgrader with the placeholder release key of a
+// development build, whatever key this build embeds; useReleaseKey switches
+// to a real one.
 func newFixture(t *testing.T, mod func(o *Options)) *fixture {
+	placeholderKey(t)
 	f := &fixture{
 		t:       t,
 		payload: []byte("pretend this is the new ovp-agent binary"),
@@ -100,15 +106,25 @@ func newFixture(t *testing.T, mod func(o *Options)) *fixture {
 	return f
 }
 
+// useReleaseKey gives the agent a real release key, as in a release build:
+// msg then attaches a SHA256SUMS signed with it that lists the payload.
+func (f *fixture) useReleaseKey() { f.seed = testReleaseKey(f.t) }
+
 // msg builds a correct Upgrade message for the fixture's payload.
 func (f *fixture) msg(version string) *ovpv1.Upgrade {
 	sum := sha256.Sum256(f.payload)
-	return &ovpv1.Upgrade{
+	u := &ovpv1.Upgrade{
 		Version: version,
 		Url:     f.srv.URL + "/dl/ovp-agent_" + version + "_linux_amd64",
 		Sha256:  hex.EncodeToString(sum[:]),
 		Size:    uint64(len(f.payload)),
 	}
+	if f.seed != "" {
+		u.Sums = []byte(hexSum([]byte("archive")) + "  ovp-agent_" + version + "_linux_amd64.tar.gz\n" +
+			u.Sha256 + "  ovp-agent_" + version + "_linux_amd64\n")
+		u.SumsSig = sign(f.t, f.seed, u.Sums)
+	}
+	return u
 }
 
 // leftovers lists what remains in the executable's directory.
@@ -506,13 +522,100 @@ func TestHandleMatchesReleaseFileNamesOfThePlatform(t *testing.T) {
 		{"windows", "amd64", "ovp-agent_0.2.0_windows_amd64.exe"},
 	} {
 		g.goos, g.goarch = c.goos, c.goarch
-		got, err := g.resolve("/dl/"+c.name, "0.2.0")
-		if err != nil || !strings.HasSuffix(got, "/dl/"+c.name) {
-			t.Errorf("%s: got %q, %v", c.name, got, err)
+		got, name, err := g.resolve("/dl/"+c.name, "0.2.0")
+		if err != nil || !strings.HasSuffix(got, "/dl/"+c.name) || name != c.name {
+			t.Errorf("%s: got %q, %q, %v", c.name, got, name, err)
 		}
 	}
 	g.goos, g.goarch = "linux", "armv7"
-	if _, err := g.resolve("/dl/ovp-agent_0.2.0_linux_amd64", "0.2.0"); err == nil {
+	if _, _, err := g.resolve("/dl/ovp-agent_0.2.0_linux_amd64", "0.2.0"); err == nil {
 		t.Error("an amd64 file was accepted on armv7")
+	}
+}
+
+func TestHandleRequiresSignatureWithReleaseKey(t *testing.T) {
+	f := newFixture(t, nil)
+	f.useReleaseKey()
+	u := f.msg("0.2.0")
+	u.Sums, u.SumsSig = nil, nil // an older hub, or one without the signed list
+	f.wantFailure(u, "no signed checksum list")
+	if f.hits.Load() != 0 {
+		t.Errorf("%d downloads before the signature check", f.hits.Load())
+	}
+	if f.replacedVersion != "" {
+		t.Error("the binary was replaced")
+	}
+}
+
+func TestHandleVerifiesSignedDigest(t *testing.T) {
+	f := newFixture(t, nil)
+	f.useReleaseKey()
+	if res := f.g.Handle(context.Background(), f.msg("0.2.0")); res != nil {
+		t.Fatalf("Handle = %v, want nil (replaced)", res)
+	}
+	if f.replacedData != string(f.payload) || f.replacedVersion != "0.2.0" {
+		t.Errorf("replaced with %q, %q", f.replacedData, f.replacedVersion)
+	}
+}
+
+// The hub sends a signed list and a sha256 that agree with each other but not
+// with what it serves: the download is checked against the signed digest.
+func TestHandleSignedDigestMismatch(t *testing.T) {
+	f := newFixture(t, nil)
+	f.useReleaseKey()
+	u := f.msg("0.2.0")
+	u.Sha256 = hexSum([]byte("the released agent"))
+	u.Sums = []byte(u.Sha256 + "  ovp-agent_0.2.0_linux_amd64\n")
+	u.SumsSig = sign(t, f.seed, u.Sums)
+	f.wantFailure(u, "sha256 mismatch")
+	if f.replacedVersion != "" {
+		t.Error("the binary was replaced")
+	}
+	if l := f.leftovers(); len(l) != 0 {
+		t.Errorf("leftovers: %v", l)
+	}
+}
+
+// A signed list of an older release (replayed by a dishonest hub) does not
+// name the requested version's file.
+func TestHandleRejectsReplayedOlderList(t *testing.T) {
+	f := newFixture(t, nil)
+	f.useReleaseKey()
+	old := f.msg("0.1.5")
+	u := f.msg("0.2.0")
+	u.Sums, u.SumsSig = old.Sums, old.SumsSig
+	f.wantFailure(u, "does not list ovp-agent_0.2.0_linux_amd64")
+	if f.hits.Load() != 0 {
+		t.Errorf("%d downloads", f.hits.Load())
+	}
+}
+
+// A valid signature does not make an older version acceptable.
+func TestHandleSignedDowngradeIsRefused(t *testing.T) {
+	f := newFixture(t, func(o *Options) { o.CurrentVersion = "0.3.0" })
+	f.useReleaseKey()
+	f.wantFailure(f.msg("0.2.0"), "refusing to downgrade")
+	if f.hits.Load() != 0 {
+		t.Errorf("%d downloads", f.hits.Load())
+	}
+}
+
+func TestHandleWithoutKeyKeepsShaOnly(t *testing.T) {
+	var logs strings.Builder
+	f := newFixture(t, func(o *Options) { o.Log = slog.New(slog.NewTextHandler(&logs, nil)) })
+	u := f.msg("0.2.0") // no signed list: the placeholder key is in place
+	if res := f.g.Handle(context.Background(), u); res != nil {
+		t.Fatalf("Handle = %v, want nil (replaced)", res)
+	}
+	if f.replacedVersion != "0.2.0" {
+		t.Fatal("not replaced")
+	}
+	f.pending = false
+	f.g.o.CurrentVersion = "0.2.0"
+	if res := f.g.Handle(context.Background(), f.msg("0.3.0")); res != nil {
+		t.Fatalf("second Handle = %v", res)
+	}
+	if n := strings.Count(logs.String(), "development build without a release key"); n != 1 {
+		t.Errorf("%d warnings about the missing release key, want 1:\n%s", n, logs.String())
 	}
 }
