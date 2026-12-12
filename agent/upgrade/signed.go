@@ -36,7 +36,7 @@ func signedDigest(u *ovpv1.Upgrade, name string) ([]byte, error) {
 	}
 	sums, sig := u.GetSums(), u.GetSumsSig()
 	if len(sums) == 0 || len(sig) == 0 {
-		return nil, errors.New("the hub sent no signed checksum list; upgrade the hub, or put SHA256SUMS and SHA256SUMS.sig of this release on it")
+		return nil, errors.New("the hub sent no signed checksum list; upgrade the hub, or put SHA256SUMS and SHA256SUMS.sig of this release on it; a development build of the hub never sends one")
 	}
 	if len(sums) > validate.MaxUpgradeSums || len(sig) > validate.MaxUpgradeSig {
 		return nil, errors.New("invalid signed checksum list")

@@ -75,7 +75,7 @@ func TestSignedDigest(t *testing.T) {
 	}{
 		{"valid", msg(sums, sig, digest), ""},
 		{"valid, upper-case sha256 from the hub", msg(sums, sig, strings.ToUpper(digest)), ""},
-		{"no list", msg(nil, nil, digest), "the hub sent no signed checksum list"},
+		{"no list", msg(nil, nil, digest), "the hub sent no signed checksum list; upgrade the hub, or put SHA256SUMS and SHA256SUMS.sig of this release on it; a development build of the hub never sends one"},
 		{"list without signature", msg(sums, nil, digest), "the hub sent no signed checksum list"},
 		{"signature without list", msg(nil, sig, digest), "the hub sent no signed checksum list"},
 		{"bad signature", msg(sums, sign(t, seed, []byte("other")), digest), "signature check failed"},
