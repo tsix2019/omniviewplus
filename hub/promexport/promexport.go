@@ -4,10 +4,12 @@ package promexport
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"sort"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/tsix2019/omniviewplus/hub/api"
@@ -40,10 +42,34 @@ type Options struct {
 }
 
 // Exporter renders the latest value of every series in the text exposition format.
-type Exporter struct{ opt Options }
+//
+// Scrapes that overlap share one build: while a build is in flight, further
+// scrapes wait for it and write the same body, so parallel scrapes by any
+// number of token holders cost one set of store reads and one buffer. There
+// is no cache: a scrape that starts after a build has finished reads again.
+type Exporter struct {
+	opt  Options
+	load func(ctx context.Context, sinceMS int64) (*store.PromData, error)
+
+	mu     sync.Mutex
+	flight *build // the build in flight, nil if none
+
+	onJoin func() // test hook: a scrape joined the build in flight
+}
+
+// build is one shared rendering of the exposition.
+type build struct {
+	done chan struct{} // closed when body and err are set
+	body []byte
+	err  error
+}
+
+var errBuildPanicked = errors.New("promexport: building the exposition panicked")
 
 // New returns an Exporter.
-func New(o Options) *Exporter { return &Exporter{opt: o} }
+func New(o Options) *Exporter {
+	return &Exporter{opt: o, load: o.Store.PromSnapshot}
+}
 
 // RegisterRoutes adds GET /metrics. Any role may scrape, but only with an API token.
 func (e *Exporter) RegisterRoutes(srv *api.Server) {
@@ -56,20 +82,66 @@ func (e *Exporter) handle(w http.ResponseWriter, r *http.Request) error {
 		return api.Error(http.StatusForbidden, "token_required",
 			"GET /metrics needs an API token: Authorization: Bearer ovp_pat_...")
 	}
-	var buf bytes.Buffer
-	if err := e.Export(r.Context(), &buf); err != nil {
+	body, err := e.shared(r.Context())
+	if err != nil {
 		return err
 	}
 	w.Header().Set("Content-Type", promtext.ContentType)
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(buf.Bytes())
+	_, _ = w.Write(body)
 	return nil
 }
 
-// Export writes the whole exposition to w.
+// Export writes the whole exposition to out.
 func (e *Exporter) Export(ctx context.Context, out io.Writer) error {
+	body, err := e.shared(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = out.Write(body)
+	return err
+}
+
+// shared returns the body of the build in flight, or starts one. The build
+// runs without the starting request's cancellation, because other scrapes
+// may be waiting for it; a waiting scrape still gives up when its own ctx
+// ends. The returned body is shared and must not be modified.
+func (e *Exporter) shared(ctx context.Context) ([]byte, error) {
+	e.mu.Lock()
+	if b := e.flight; b != nil {
+		e.mu.Unlock()
+		if e.onJoin != nil {
+			e.onJoin()
+		}
+		select {
+		case <-b.done:
+			return b.body, b.err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	b := &build{done: make(chan struct{}), err: errBuildPanicked}
+	e.flight = b
+	e.mu.Unlock()
+	defer func() {
+		e.mu.Lock()
+		e.flight = nil
+		e.mu.Unlock()
+		close(b.done)
+	}()
+	var buf bytes.Buffer
+	if err := e.render(context.WithoutCancel(ctx), &buf); err != nil {
+		b.body, b.err = nil, err
+	} else {
+		b.body, b.err = buf.Bytes(), nil
+	}
+	return b.body, b.err
+}
+
+// render writes the whole exposition to out.
+func (e *Exporter) render(ctx context.Context, out io.Writer) error {
 	// One read transaction, so devices, probes and series agree.
-	snap, err := e.opt.Store.PromSnapshot(ctx, e.opt.Clock.Now().Add(-MaxAge).UnixMilli())
+	snap, err := e.load(ctx, e.opt.Clock.Now().Add(-MaxAge).UnixMilli())
 	if err != nil {
 		return err
 	}

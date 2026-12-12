@@ -5,11 +5,16 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/tsix2019/omniviewplus/hub/auth"
 	"github.com/tsix2019/omniviewplus/hub/hubtest"
@@ -449,5 +454,131 @@ func TestExport_LookAlikeNameDoesNotSetType(t *testing.T) {
 	}
 	if len(f.Samples) != 1 || f.Samples[0].Labels["device_id"] != strconv.FormatInt(high, 10) || f.Samples[0].Value != 2 {
 		t.Fatalf("samples = %+v, want only the counter of device %d", f.Samples, high)
+	}
+}
+
+// Concurrent scrapes share one build: one set of store reads, one body.
+// A scrape after the build has finished reads again (no stale cache).
+func TestExport_ConcurrentScrapesShareOneRead(t *testing.T) {
+	s := seed(t)
+	var reads atomic.Int32
+	started, release := make(chan struct{}), make(chan struct{})
+	load := s.exp.load
+	s.exp.load = func(ctx context.Context, sinceMS int64) (*store.PromData, error) {
+		if reads.Add(1) == 1 {
+			close(started)
+			<-release
+		}
+		return load(ctx, sinceMS)
+	}
+	const n = 8
+	joined := make(chan struct{}, n)
+	s.exp.onJoin = func() { joined <- struct{}{} }
+
+	wait := func(ch <-chan struct{}, what string) {
+		t.Helper()
+		select {
+		case <-ch:
+		case <-time.After(10 * time.Second):
+			t.Fatalf("timed out waiting for %s", what)
+		}
+	}
+	outs := make([]bytes.Buffer, n)
+	errs := make([]error, n)
+	var wg sync.WaitGroup
+	scrape := func(i int) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			errs[i] = s.exp.Export(context.Background(), &outs[i])
+		}()
+	}
+	scrape(0)
+	wait(started, "the first build")
+	for i := 1; i < n; i++ {
+		scrape(i)
+	}
+	for i := 1; i < n; i++ {
+		wait(joined, "a scrape to join the build")
+	}
+	close(release)
+	wg.Wait()
+
+	if got := reads.Load(); got != 1 {
+		t.Fatalf("%d concurrent scrapes made %d store reads, want 1", n, got)
+	}
+	for i := range outs {
+		if errs[i] != nil {
+			t.Fatalf("scrape %d: %v", i, errs[i])
+		}
+		if outs[i].String() != outs[0].String() {
+			t.Fatalf("scrape %d got a different body", i)
+		}
+	}
+	if fams, err := promtext.Parse(&outs[0]); err != nil || !hasFamily(fams, "ovp_cpu_usage") {
+		t.Fatalf("shared body does not parse or lacks ovp_cpu_usage: %v", err)
+	}
+
+	var again bytes.Buffer
+	if err := s.exp.Export(context.Background(), &again); err != nil {
+		t.Fatal(err)
+	}
+	if got := reads.Load(); got != 2 {
+		t.Fatalf("a later scrape made %d reads in total, want 2", got)
+	}
+}
+
+// A scrape waiting for another scrape's build gives up when its own request
+// is cancelled; the build itself is not cancelled by any one request.
+func TestExport_WaiterHonoursItsContext(t *testing.T) {
+	s := seed(t)
+	started, release := make(chan struct{}), make(chan struct{})
+	load := s.exp.load
+	var once sync.Once
+	s.exp.load = func(ctx context.Context, sinceMS int64) (*store.PromData, error) {
+		once.Do(func() { close(started); <-release })
+		return load(ctx, sinceMS)
+	}
+	joined := make(chan struct{}, 1)
+	s.exp.onJoin = func() { joined <- struct{}{} }
+
+	leaderCtx, cancelLeader := context.WithCancel(context.Background())
+	leaderErr := make(chan error, 1)
+	var leaderOut bytes.Buffer
+	go func() { leaderErr <- s.exp.Export(leaderCtx, &leaderOut) }()
+	select {
+	case <-started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for the build")
+	}
+	waiterCtx, cancelWaiter := context.WithCancel(context.Background())
+	waiterErr := make(chan error, 1)
+	go func() { waiterErr <- s.exp.Export(waiterCtx, io.Discard) }()
+	select {
+	case <-joined:
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for the second scrape to join")
+	}
+	cancelWaiter()
+	select {
+	case err := <-waiterErr:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("cancelled waiter = %v, want context.Canceled", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("a cancelled waiter kept waiting")
+	}
+	cancelLeader() // must not abort the shared build
+	close(release)
+	select {
+	case err := <-leaderErr:
+		if err != nil {
+			t.Fatalf("leader = %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for the leader")
+	}
+	if _, err := promtext.Parse(&leaderOut); err != nil {
+		t.Fatal(err)
 	}
 }
