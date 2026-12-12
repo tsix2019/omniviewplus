@@ -75,7 +75,7 @@ The browser opens `/api/v1/auth/oidc/start`, is sent to the provider, and comes 
 - A disabled user is refused.
 - Local two-step verification is not asked for. The provider is responsible for the second factor, so require MFA there. A user's TOTP applies only to password sign-in.
 - Failed single sign-on attempts do not count towards the password lockout, and a user name locked by password guessing can still sign in through the provider.
-- While single sign-on is off, `/start` and `/callback` answer `404` `oidc_disabled`.
+- While single sign-on is off, `/start` and `/callback` send the browser back to the login page with `oidc_error=oidc_disabled`.
 - Turning single sign-on off or unlinking an identity does not end existing sessions. There is no back-channel logout from the provider.
 
 When a sign-in fails, the browser comes back to `/login?oidc_error=<code>` (to `/account?oidc_error=<code>` for a [link](#linking)), without a session:
@@ -90,6 +90,8 @@ When a sign-in fails, the browser comes back to `/login?oidc_error=<code>` (to `
 | `not_authorized` | No user is linked to this identity and `auto_create` is off, or no role matched while `default_role` is `none`, or a link callback came without the linking user's session |
 | `account_disabled` | The linked user is disabled |
 | `subject_in_use` | Linking only: the identity is already linked to another user |
+| `oidc_disabled` | Single sign-on is off. Always sent to `/login` |
+| `rate_limited` | Too many requests from this client address; see [Rate limits](#rate-limits). Always sent to `/login` |
 
 ## Linking an existing account {#linking}
 
@@ -139,7 +141,7 @@ With `disable_password_login` on, only administrators can still sign in with a p
 
 ## Rate limits and other limits {#rate-limits}
 
-- `/start`, `/callback` and `POST /api/v1/me/oidc/link` together allow 60 requests a minute per client address (IPv6 per /64), even while single sign-on is off. A sign-in takes two. Beyond that they answer `429` `rate_limited` with `Retry-After`.
+- `/start`, `/callback` and `POST /api/v1/me/oidc/link` together allow 60 requests a minute per client address (IPv6 per /64), even while single sign-on is off. A sign-in takes two. Beyond that, a throttled sign-in, like one while single sign-on is off, returns the user to the login page with a message (`/login?oidc_error=rate_limited` with `Retry-After`, or `oidc_error=oidc_disabled`), not an error page; these refusals are not written to the audit log. The link request answers `429` `rate_limited` with `Retry-After`.
 - Behind a reverse proxy or CDN, set `OVP_TRUSTED_PROXIES` (see [Behind a reverse proxy](/reference/hub-config#behind-a-reverse-proxy)). Without it every visitor has the proxy's address and all of them share one budget, about 30 sign-ins a minute for the whole site.
 - Used flow cookies are remembered until they expire, up to 50,000. If that many sign-ins are under way, further callbacks fail with `flow_expired` until older entries expire, at most 10 minutes. Password sign-in is not affected.
 - A callback without a valid flow cookie is only logged, at most once a minute, and not written to the audit log, so anonymous requests cannot fill the audit log.

@@ -751,24 +751,44 @@ func TestOIDC_DiscoveredEndpointsMustBeHTTPS(t *testing.T) {
 	}
 }
 
-func TestOIDC_DisabledReturns404(t *testing.T) {
-	e, _ := newFixture(t, hubtest.Origin, nil) // settings never saved: disabled
-	for _, path := range []string{"/api/v1/auth/oidc/start", "/api/v1/auth/oidc/callback?code=x&state=y"} {
-		resp := e.Do(hubtest.Anonymous, http.MethodGet, path, nil)
-		if resp.Status != http.StatusNotFound || resp.ErrorCode() != "oidc_disabled" {
-			t.Fatalf("%s = %d %s", path, resp.Status, resp.Body)
-		}
+// wantRefused asserts that a flow route the hub will not serve sent the
+// browser back to base/login with the code: a 302, no-store, no session.
+func wantRefused(t *testing.T, status int, h http.Header, base, code string) {
+	t.Helper()
+	u := redirectTo(t, status, h)
+	if want := base + "/login?oidc_error=" + code; u.String() != want {
+		t.Fatalf("Location = %s, want %s", u, want)
+	}
+	if cc := h.Get("Cache-Control"); cc != "no-store" {
+		t.Fatalf("Cache-Control = %q, want no-store", cc)
+	}
+	if sessionCookie(h) != nil || findCookie(h, flowCookieName) != nil {
+		t.Fatal("a refused request set a cookie")
 	}
 }
 
-// Enabled settings but no public_url on the hub: the routes are off.
-func TestOIDC_WithoutPublicURLReturns404(t *testing.T) {
+// Both routes are browser navigations, so while OIDC is off they send the
+// browser back to the login page instead of answering JSON (D29). Anyone
+// can send them, so they are not audited.
+func TestOIDC_DisabledRedirects(t *testing.T) {
+	e, svc := newFixture(t, hubtest.Origin, nil) // settings never saved: disabled
+	f := &flowFixture{e: e, svc: svc}
+	for _, path := range []string{"/api/v1/auth/oidc/start", "/api/v1/auth/oidc/callback?code=x&state=y"} {
+		resp := e.Do(hubtest.Anonymous, http.MethodGet, path, nil)
+		wantRefused(t, resp.Status, resp.Header, hubtest.Origin, "oidc_disabled")
+	}
+	if n := f.audits(t, "login.oidc_fail"); n != 0 {
+		t.Fatalf("login.oidc_fail audit rows = %d, want 0", n)
+	}
+}
+
+// Enabled settings but no public_url on the hub: the routes are off, and
+// the redirect is relative to the host the browser used.
+func TestOIDC_WithoutPublicURLRedirects(t *testing.T) {
 	f := newFlowFixture(t, nil)
 	f.svc.opt.PublicURL = ""
 	resp := f.e.Do(hubtest.Anonymous, http.MethodGet, "/api/v1/auth/oidc/start", nil)
-	if resp.Status != http.StatusNotFound || resp.ErrorCode() != "oidc_disabled" {
-		t.Fatalf("start = %d %s", resp.Status, resp.Body)
-	}
+	wantRefused(t, resp.Status, resp.Header, "", "oidc_disabled")
 }
 
 // After sign-in the browser returns only to a local path of the hub.
@@ -811,11 +831,32 @@ func TestOIDC_RateLimited(t *testing.T) {
 		f.start(t)
 	}
 	resp := f.e.Do(hubtest.Anonymous, http.MethodGet, "/api/v1/auth/oidc/callback?code=x&state=y", nil)
-	if resp.Status != http.StatusTooManyRequests || resp.ErrorCode() != "rate_limited" || resp.Header.Get("Retry-After") == "" {
-		t.Fatalf("over the limit = %d %s (Retry-After %q)", resp.Status, resp.Body, resp.Header.Get("Retry-After"))
+	wantRefused(t, resp.Status, resp.Header, hubtest.Origin, "rate_limited")
+	if resp.Header.Get("Retry-After") == "" {
+		t.Fatal("rate-limited redirect without Retry-After")
 	}
 	f.e.Clock.Advance(flowRateWindow)
 	f.start(t)
+}
+
+// A throttled /start sends the browser back to the login page with a code
+// the panel can show, instead of raw JSON (D29). The refusals are not
+// audited, so a flood cannot write audit rows.
+func TestOIDC_StartRateLimitedRedirects(t *testing.T) {
+	f := newFlowFixture(t, nil)
+	for range flowRateLimit {
+		f.start(t)
+	}
+	for range 5 {
+		resp := f.e.Do(hubtest.Anonymous, http.MethodGet, "/api/v1/auth/oidc/start", nil)
+		wantRefused(t, resp.Status, resp.Header, hubtest.Origin, "rate_limited")
+		if resp.Header.Get("Retry-After") == "" {
+			t.Fatal("rate-limited redirect without Retry-After")
+		}
+	}
+	if n := f.audits(t, "login.oidc_fail"); n != 0 {
+		t.Fatalf("login.oidc_fail audit rows = %d, want 0", n)
+	}
 }
 
 // The limit runs before anything else, so throttled requests cost no
@@ -827,14 +868,24 @@ func TestOIDC_RateLimitRunsFirst(t *testing.T) {
 		if i%2 == 1 {
 			path = "/api/v1/auth/oidc/callback?code=x&state=y"
 		}
-		if resp := e.Do(hubtest.Anonymous, http.MethodGet, path, nil); resp.Status != http.StatusNotFound {
-			t.Fatalf("request %d = %d %s", i, resp.Status, resp.Body)
-		}
+		resp := e.Do(hubtest.Anonymous, http.MethodGet, path, nil)
+		wantRefused(t, resp.Status, resp.Header, hubtest.Origin, "oidc_disabled")
 	}
 	resp := e.Do(hubtest.Anonymous, http.MethodGet, "/api/v1/auth/oidc/start", nil)
-	if resp.Status != http.StatusTooManyRequests || resp.ErrorCode() != "rate_limited" {
-		t.Fatalf("over the limit while disabled = %d %s", resp.Status, resp.Body)
+	wantRefused(t, resp.Status, resp.Header, hubtest.Origin, "rate_limited")
+}
+
+// A hub served under a sub-path sends refused navigations to its own
+// login page, under the same sub-path.
+func TestOIDC_RefusalsFollowSubPathPublicURL(t *testing.T) {
+	const base = "https://example.com/ovp"
+	e, _ := newFixture(t, base, nil) // disabled
+	for range flowRateLimit {
+		resp := e.Do(hubtest.Anonymous, http.MethodGet, "/api/v1/auth/oidc/callback?code=x&state=y", nil)
+		wantRefused(t, resp.Status, resp.Header, base, "oidc_disabled")
 	}
+	resp := e.Do(hubtest.Anonymous, http.MethodGet, "/api/v1/auth/oidc/start", nil)
+	wantRefused(t, resp.Status, resp.Header, base, "rate_limited")
 }
 
 // A hub served under a sub-path scopes the flow cookie to it, so the

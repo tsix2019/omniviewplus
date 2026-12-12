@@ -75,7 +75,7 @@ curl -fsS -X PUT -H "Authorization: Bearer $OVP_PAT" -H "Content-Type: applicati
 - 已停用的用户会被拒绝。
 - 不要求本地的两步验证。第二因素由提供方负责，所以请在提供方开启多因素认证。用户的 TOTP 只对密码登录生效。
 - 单点登录失败不计入密码登录的锁定；因密码猜测被锁定的用户名仍可以通过提供方登录。
-- 单点登录关闭时，`/start` 和 `/callback` 返回 `404` `oidc_disabled`。
+- 单点登录关闭时，`/start` 和 `/callback` 把浏览器送回登录页，并带上 `oidc_error=oidc_disabled`。
 - 关闭单点登录或解除绑定不会结束已有的会话。不支持由提供方发起的后端注销。
 
 登录失败时，浏览器回到 `/login?oidc_error=<代码>`（[绑定](#linking)时为 `/account?oidc_error=<代码>`），不建立会话：
@@ -90,6 +90,8 @@ curl -fsS -X PUT -H "Authorization: Bearer $OVP_PAT" -H "Content-Type: applicati
 | `not_authorized` | 没有用户绑定这个身份且 `auto_create` 关闭；或者 `default_role` 为 `none` 时没有角色命中；或者绑定回调没有带上发起绑定的用户的会话 |
 | `account_disabled` | 绑定的用户已停用 |
 | `subject_in_use` | 仅绑定时：这个身份已经绑定到另一个用户 |
+| `oidc_disabled` | 单点登录已关闭。总是回到 `/login` |
+| `rate_limited` | 这个客户端地址的请求过多，见[限流](#rate-limits)。总是回到 `/login` |
 
 ## 绑定已有账号 {#linking}
 
@@ -139,7 +141,7 @@ curl -fsS -X PUT -H "Authorization: Bearer $OVP_PAT" -H "Content-Type: applicati
 
 ## 限流与其他限制 {#rate-limits}
 
-- `/start`、`/callback` 和 `POST /api/v1/me/oidc/link` 合计按客户端地址每分钟允许 60 次请求（IPv6 按 /64 计），单点登录关闭时也一样。一次登录要用两次。超出后返回 `429` `rate_limited`，并带 `Retry-After`。
+- `/start`、`/callback` 和 `POST /api/v1/me/oidc/link` 合计按客户端地址每分钟允许 60 次请求（IPv6 按 /64 计），单点登录关闭时也一样。一次登录要用两次。超出后，被限流的登录与单点登录关闭时一样，会把用户送回登录页并显示提示（`/login?oidc_error=rate_limited`，带 `Retry-After`；或 `oidc_error=oidc_disabled`），而不是显示错误页面；这些拒绝不写入审计日志。绑定请求超出后返回 `429` `rate_limited`，并带 `Retry-After`。
 - 放在反向代理或 CDN 后面时，请设置 `OVP_TRUSTED_PROXIES`（见[放在反向代理后面](/zh/reference/hub-config#放在反向代理后面)）。不设置时，每个访客的地址都是代理的地址，所有人共用一份额度，整个站点每分钟大约只能登录 30 次。
 - 用过的流程 Cookie 会被记住到过期为止，最多 50,000 个。同时进行的登录达到这个数量时，之后的回调会以 `flow_expired` 失败，直到较早的记录过期，最多 10 分钟。密码登录不受影响。
 - 没有有效流程 Cookie 的回调只写日志（每分钟最多一行），不写入审计日志，所以匿名请求无法塞满审计日志。

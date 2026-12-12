@@ -158,6 +158,23 @@ func (s *Service) failAnon(w http.ResponseWriter, r *http.Request, code string, 
 	return nil
 }
 
+// refuse answers a navigation to /start or /callback that the hub will not
+// serve: over the per-client limit (rate_limited, Retry-After already set by
+// limit) or while OIDC is off (oidc_disabled). Both routes are top-level
+// browser navigations, so the browser goes back to the login page with the
+// code instead of seeing JSON (D29). Anyone can send these requests, so,
+// like failAnon, nothing is audited; nothing is logged either, so a flood
+// costs no log lines. Other errors are returned unchanged.
+func (s *Service) refuse(w http.ResponseWriter, r *http.Request, err error) error {
+	for _, refused := range []*httpError{errRateLimited, errDisabled} {
+		if errors.Is(err, refused) {
+			s.redirect(w, r, "/login?oidc_error="+refused.Code)
+			return nil
+		}
+	}
+	return err
+}
+
 func cleanCause(err error) string {
 	if err == nil {
 		return ""
@@ -184,11 +201,11 @@ func (s *Service) limit(w http.ResponseWriter, r *http.Request) error {
 func (s *Service) handleStart(w http.ResponseWriter, r *http.Request) error {
 	// The limit comes first, so a throttled request costs no settings read.
 	if err := s.limit(w, r); err != nil {
-		return err
+		return s.refuse(w, r, err)
 	}
 	cfg, err := s.enabledSettings(r.Context())
 	if err != nil {
-		return err
+		return s.refuse(w, r, err)
 	}
 	authURL, err := s.beginWith(w, r, cfg, flowState{Return: localReturnPath(r.URL.Query().Get("redirect"))})
 	if errors.Is(err, errProviderUnreachable) {
@@ -214,11 +231,11 @@ func (s *Service) handleStart(w http.ResponseWriter, r *http.Request) error {
 func (s *Service) handleCallback(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	if err := s.limit(w, r); err != nil {
-		return err
+		return s.refuse(w, r, err)
 	}
 	cfg, err := s.enabledSettings(ctx)
 	if err != nil {
-		return err
+		return s.refuse(w, r, err)
 	}
 
 	ck, err := r.Cookie(flowCookieName)
