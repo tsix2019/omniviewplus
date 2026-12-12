@@ -274,6 +274,9 @@ func (a *app) serve(ctx context.Context) (err error) {
 			"It is also in the file below, and a new one is generated at every start until setup is done.",
 			"setup_code", code, "file", filepath.Join(cfg.DataDir, api.SetupCodeFile))
 	}
+	if msg := proxyStartupWarning(cfg); msg != "" {
+		a.log.Warn("ovp-hub: " + msg)
+	}
 	// Precompute the unknown-user login hash without delaying startup; the
 	// task returns as soon as it is done.
 	a.background(func(context.Context) { a.api.WarmAuth() })
@@ -517,7 +520,9 @@ func (a *app) listenAndServe(ctx context.Context) error {
 	// No ReadTimeout or WriteTimeout: they would cut long-lived streams
 	// (WebSocket, server-sent events).
 	srv := &http.Server{
-		Handler:           realIP(root, a.cfg.TrustedProxies),
+		// warnForwarded sits inside realIP: with no trusted proxy realIP
+		// returns its next handler unchanged, so the original headers reach it.
+		Handler:           realIP(warnForwarded(root, a.cfg.TrustedProxies, a.log), a.cfg.TrustedProxies),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       idleTimeout,
 		ErrorLog:          slog.NewLogLogger(a.log.Handler(), slog.LevelWarn),

@@ -278,3 +278,50 @@ func TestRealIPRecordsForwardedHTTPS(t *testing.T) {
 		}
 	}
 }
+
+// D41: a hub with an https public_url, no certificate and no trusted proxy
+// warns once at startup, and once more for the first request that carries
+// X-Forwarded-* headers; with OVP_TRUSTED_PROXIES set it says neither.
+func TestServeWarnsAboutMissingTrustedProxies(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "data")
+	s := startServeArgs(t, dir, "--public-url", "https://mon.example.com")
+	base := "http://" + s.addr
+	for i := 0; i < 2; i++ {
+		req, _ := http.NewRequest("GET", base+"/healthz", nil)
+		req.Header.Set("X-Forwarded-For", "203.0.113.9")
+		req.Header.Set("X-Forwarded-Proto", "https")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != 200 {
+			t.Fatalf("GET /healthz through a proxy = %d", resp.StatusCode)
+		}
+	}
+	if code := s.stop(t); code != 0 {
+		t.Fatalf("serve exited with code %d:\n%s", code, s.logs.String())
+	}
+	logs := s.logs.String()
+	if got := warnLines(logs, "public_url is https"); len(got) != 1 || !strings.Contains(got[0], "OVP_TRUSTED_PROXIES") {
+		t.Fatalf("startup warnings %q; want one naming OVP_TRUSTED_PROXIES:\n%s", got, logs)
+	}
+	if got := warnLines(logs, "X-Forwarded-"); len(got) != 1 || !strings.Contains(got[0], "peer=127.0.0.1:") {
+		t.Fatalf("forwarded-header warnings %q; want one with the peer:\n%s", got, logs)
+	}
+
+	s = startServeArgs(t, dir, "--public-url", "https://mon.example.com", "--trusted-proxies", "127.0.0.1")
+	req, _ := http.NewRequest("GET", "http://"+s.addr+"/healthz", nil)
+	req.Header.Set("X-Forwarded-For", "203.0.113.9")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if code := s.stop(t); code != 0 {
+		t.Fatalf("serve exited with code %d:\n%s", code, s.logs.String())
+	}
+	if strings.Contains(s.logs.String(), "OVP_TRUSTED_PROXIES") {
+		t.Fatalf("a hub with trusted proxies warned:\n%s", s.logs.String())
+	}
+}
