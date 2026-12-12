@@ -42,6 +42,7 @@ tags:
   - name: dashboards
   - name: status-pages
   - name: public-status
+  - name: integrations
 
 paths:
   /healthz:
@@ -1975,6 +1976,27 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/OIDCSettings" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /metrics:
+    get:
+      operationId: getPrometheusMetrics
+      tags: [integrations]
+      summary: Prometheus text exposition of the latest value of every series
+      x-min-role: viewer
+      description: >-
+        Requires an API token (read scope is enough); a cookie session gets 403 token_required.
+        Series lines look like ovp_cpu_usage{device="name",device_id="12",label=""} 42.5 1790000000000
+        (timestamp in Unix milliseconds); only series updated in the last 24 hours are included.
+        Also ovp_device_up{device,device_id}, ovp_probe_up and
+        ovp_probe_latency_ms{probe,probe_id,kind,device,device_id}, ovp_alerts_firing{severity}.
+      responses:
+        "200":
+          description: Text exposition format 0.0.4
+          content:
+            text/plain:
+              schema:
+                type: string
         default: { $ref: "#/components/responses/Error" }
 
 components:

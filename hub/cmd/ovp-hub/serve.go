@@ -26,6 +26,7 @@ import (
 	"github.com/tsix2019/omniviewplus/hub/maintenance"
 	"github.com/tsix2019/omniviewplus/hub/notify"
 	"github.com/tsix2019/omniviewplus/hub/prober"
+	"github.com/tsix2019/omniviewplus/hub/promexport"
 	"github.com/tsix2019/omniviewplus/hub/secret"
 	"github.com/tsix2019/omniviewplus/hub/sso"
 	"github.com/tsix2019/omniviewplus/hub/statuspage"
@@ -354,6 +355,9 @@ func (a *app) serve(ctx context.Context) (err error) {
 		PublicURL: a.cfg.PublicURL,
 	})
 	ssoSvc.RegisterRoutes(a.api)
+
+	// promexport (phase-2 plan 5): GET /metrics.
+	promexport.New(promexport.Options{Store: a.st, Clock: a.clk, Online: a.ing.Online}).RegisterRoutes(a.api)
 
 	// wire:update - plan 7 adds the update checker, the /dl/ and installer
 	// routes and a.ing.OnUpgradeResult here.

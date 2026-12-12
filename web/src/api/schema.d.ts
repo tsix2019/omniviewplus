@@ -1310,6 +1310,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/metrics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Prometheus text exposition of the latest value of every series
+         * @description Requires an API token (read scope is enough); a cookie session gets 403 token_required. Series lines look like ovp_cpu_usage{device="name",device_id="12",label=""} 42.5 1790000000000 (timestamp in Unix milliseconds); only series updated in the last 24 hours are included. Also ovp_device_up{device,device_id}, ovp_probe_up and ovp_probe_latency_ms{probe,probe_id,kind,device,device_id}, ovp_alerts_firing{severity}.
+         */
+        get: operations["getPrometheusMetrics"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -5474,6 +5494,27 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OIDCSettings"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getPrometheusMetrics: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Text exposition format 0.0.4 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
                 };
             };
             default: components["responses"]["Error"];
