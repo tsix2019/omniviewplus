@@ -1,0 +1,23 @@
+{
+	"interfaces": {
+		"wan": {
+			"age": 2, "online": 3580, "offline": 0, "uptime": 3600, "score": 10, "lost": 0, "turn": 0,
+			"status": "online", "enabled": true, "running": true, "tracking": "active", "up": true,
+			"track_ip": [
+				{"ip": "198.51.100.53", "status": "up", "latency": 8, "packetloss": 0},
+				{"ip": "203.0.113.53", "status": "up", "latency": 41, "packetloss": 0}
+			]
+		},
+		"wanb": {
+			"age": 1, "online": 0, "offline": 120, "uptime": 0, "score": 0, "lost": 5, "turn": 0,
+			"status": "offline", "enabled": true, "running": false, "tracking": "active", "up": false,
+			"track_ip": [
+				{"ip": "198.51.100.53", "status": "down", "latency": 0, "packetloss": 100}
+			]
+		},
+		"wan6": {
+			"status": "disabled", "enabled": false, "running": false, "tracking": "disabled", "up": true,
+			"track_ip": []
+		}
+	}
+}

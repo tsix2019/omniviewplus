@@ -1,0 +1,14 @@
+{
+	"interfaces": {
+		"wan": {
+			"age": nan, "online": nan, "offline": -nan, "uptime": 3600, "score": nan, "lost": nan, "turn": nan,
+			"status": "online", "enabled": true, "running": true, "tracking": "active", "up": true,
+			"track_ip": []
+		},
+		"wanb": {
+			"age": 0, "online": 0, "offline": 0, "uptime": 0, "score": 0, "lost": 0, "turn": 0,
+			"status": "offline", "enabled": 1, "running": 0, "tracking": "active", "up": 0,
+			"track_ip": []
+		}
+	}
+}

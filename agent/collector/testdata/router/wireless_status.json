@@ -1,0 +1,19 @@
+{
+	"radio0": {
+		"up": true, "pending": false, "autostart": true, "disabled": false, "retry_setup_failed": false,
+		"config": {"path": "platform/soc/18000000.wifi", "band": "2g", "channel": "1", "htmode": "HE20", "cell_density": 0, "country": "CN"},
+		"interfaces": [
+			{"section": "default_radio0", "ifname": "phy0-ap0", "config": {"mode": "ap", "ssid": "OpenWrt", "encryption": "sae-mixed", "network": ["lan"]}, "vlans": [], "stations": []}
+		]
+	},
+	"radio1": {
+		"up": true, "pending": false, "autostart": true, "disabled": false, "retry_setup_failed": false,
+		"config": {"path": "platform/soc/18000000.wifi+1", "band": "5g", "channel": "36", "htmode": "HE80", "cell_density": 0, "country": "CN"},
+		"interfaces": [
+			{"section": "default_radio1", "ifname": "phy1-ap0", "config": {"mode": "ap", "ssid": "OpenWrt_5G", "encryption": "sae-mixed", "network": ["lan"]}, "vlans": [], "stations": []},
+			{"section": "guest", "ifname": "phy1-ap1", "config": {"mode": "ap", "ssid": "Guest", "encryption": "psk2", "network": ["guest"]}, "vlans": [], "stations": []},
+			{"section": "wwan", "ifname": "phy1-sta0", "config": {"mode": "sta", "ssid": "Upstream", "encryption": "psk2", "network": ["wwan"]}, "vlans": [], "stations": []},
+			{"section": "iot", "config": {"mode": "ap", "ssid": "IoT", "encryption": "psk2", "network": ["lan"]}, "vlans": [], "stations": []}
+		]
+	}
+}

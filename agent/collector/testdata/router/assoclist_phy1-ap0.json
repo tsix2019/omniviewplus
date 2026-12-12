@@ -1,0 +1,10 @@
+{
+	"results": [
+		{
+			"mac": "02:00:5E:10:00:03", "signal": -58, "signal_avg": -58, "noise": -92, "inactive": 300, "connected_time": 20031, "thr": 0,
+			"authorized": true, "authenticated": true, "preamble": "short", "wme": true, "mfp": true, "tdls": false,
+			"rx": {"drop_misc": 0, "packets": 811234, "bytes": 1022331342, "ht": false, "vht": false, "he": true, "eht": false, "mhz": 80, "rate": 1201000, "mcs": 11, "nss": 2, "he_gi": 0, "he_dcm": 0},
+			"tx": {"failed": 4, "retries": 801, "packets": 501234, "bytes": 61223122, "ht": false, "vht": false, "he": true, "eht": false, "mhz": 80, "rate": 1201000, "mcs": 11, "nss": 2, "he_gi": 0, "he_dcm": 0}
+		}
+	]
+}

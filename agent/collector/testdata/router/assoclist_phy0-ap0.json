@@ -1,0 +1,16 @@
+{
+	"results": [
+		{
+			"mac": "02:00:5E:10:00:01", "signal": -52, "signal_avg": -53, "noise": -95, "inactive": 1200, "connected_time": 3600, "thr": 0,
+			"authorized": true, "authenticated": true, "preamble": "short", "wme": true, "mfp": true, "tdls": false,
+			"rx": {"drop_misc": 0, "packets": 10421, "bytes": 2210133, "ht": false, "vht": false, "he": true, "eht": false, "mhz": 20, "rate": 143400, "mcs": 7, "nss": 1, "he_gi": 0, "he_dcm": 0},
+			"tx": {"failed": 0, "retries": 12, "packets": 9811, "bytes": 13204411, "ht": false, "vht": false, "he": true, "eht": false, "mhz": 20, "rate": 143400, "mcs": 7, "nss": 1, "he_gi": 0, "he_dcm": 0}
+		},
+		{
+			"mac": "02:00:5E:10:00:02", "signal": -67, "signal_avg": -66, "noise": -95, "inactive": 40, "connected_time": 812, "thr": 0,
+			"authorized": true, "authenticated": true, "preamble": "short", "wme": true, "mfp": false, "tdls": false,
+			"rx": {"drop_misc": 3, "packets": 2210, "bytes": 301221, "ht": true, "vht": false, "he": false, "eht": false, "mhz": 20, "rate": 65000, "mcs": 6, "40mhz": false, "short_gi": false},
+			"tx": {"failed": 1, "retries": 30, "packets": 2001, "bytes": 1302231, "ht": true, "vht": false, "he": false, "eht": false, "mhz": 20, "rate": 72200, "mcs": 7, "40mhz": false, "short_gi": true}
+		}
+	]
+}

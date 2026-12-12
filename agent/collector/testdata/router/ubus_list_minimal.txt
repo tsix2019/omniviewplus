@@ -1,0 +1,15 @@
+dhcp
+file
+log
+network
+network.device
+network.interface
+network.interface.lan
+network.interface.loopback
+network.interface.wan
+network.interface.wan6
+rc
+service
+session
+system
+uci
