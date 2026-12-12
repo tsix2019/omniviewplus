@@ -797,3 +797,118 @@ func TestInstallPs1UnsafeRenderedURLNeedsHub(t *testing.T) {
 		}
 	}
 }
+
+// runInstallPs1Block runs the rendered script the documented way, as a
+// script block, with args (PowerShell source) after it; otherwise it is
+// runInstallPs1With. Windows PowerShell 5.1 cannot bind "-Switch:$false"
+// given to -File, so the three states of a switch are tested this way.
+func runInstallPs1Block(t *testing.T, hubURL, args string) psRun {
+	t.Helper()
+	skipUnlessWindows(t)
+	ps := findPowerShell(t)
+	script := writePs1(t, hubURL)
+	dir := t.TempDir()
+	r := psRun{installDir: filepath.Join(dir, "agent")}
+	logPath := filepath.Join(dir, "agent.log")
+	cmd := exec.Command(ps, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command",
+		"& { & ([scriptblock]::Create([IO.File]::ReadAllText($args[0]))) "+args+" } '"+script+"'")
+	cmd.Env = append(cleanEnv(), "OVP_INSTALL_DIR="+r.installDir, "OVP_FAKE_LOG="+logPath)
+	out, err := cmd.CombinedOutput()
+	r.out = string(out)
+	if ee, ok := err.(*exec.ExitError); ok {
+		r.code = ee.ExitCode()
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(logPath); err == nil {
+		r.log = string(b)
+	}
+	return r
+}
+
+// -ProbeWrite has three states, as install.sh's --probe-write: left out,
+// "ovp-agent install" gets nothing and keeps the stored choice; -ProbeWrite
+// (or -ProbeWrite:$true) grants it; -ProbeWrite:$false takes it back.
+func TestInstallPs1ProbeWrite(t *testing.T) {
+	hub := hubWithAgent(t, fakeAgentExe(t))
+	env := "env OVP_TOKEN= OVP_ENROLL_TOKEN=enr\n"
+	for _, c := range []struct {
+		args string
+		want []string // extra arguments of "ovp-agent install"
+	}{
+		{"", nil},
+		{"-ProbeWrite", []string{"--probe-write"}},
+		{"-ProbeWrite:$true", []string{"--probe-write"}},
+		{"-ProbeWrite:$false", []string{"--probe-write=false"}},
+	} {
+		r := runInstallPs1Block(t, hub, "-EnrollToken enr "+c.args)
+		if r.code != 0 {
+			t.Fatalf("%q: exit %d\n%s", c.args, r.code, r.out)
+		}
+		want := argv("version") + argv(append([]string{"install", "--hub", hub}, c.want...)...) + env
+		if r.log != want {
+			t.Errorf("%q:\nwant:\n%s\ngot:\n%s", c.args, want, r.log)
+		}
+	}
+
+	// The switch given to -File works as well.
+	r := runInstallPs1(t, hub, "-EnrollToken", "enr", "-ProbeWrite")
+	if want := argv("version") + argv("install", "--hub", hub, "--probe-write") + env; r.code != 0 || r.log != want {
+		t.Errorf("-File -ProbeWrite: exit %d\nwant:\n%s\ngot:\n%s\n%s", r.code, want, r.log, r.out)
+	}
+}
+
+func TestInstallPs1ProbeWriteDryRun(t *testing.T) {
+	const grant = "[dry-run] let multistep probes send write requests (-ProbeWrite)"
+	const revoke = "[dry-run] limit multistep probes to GET and HEAD (-ProbeWrite:$false)"
+	for _, c := range []struct {
+		args       string
+		want, lack []string
+	}{
+		{"", nil, []string{grant, revoke}},
+		{"-ProbeWrite", []string{grant}, []string{revoke}},
+		{"-ProbeWrite:$false", []string{revoke}, []string{grant}},
+	} {
+		r := runInstallPs1Block(t, "", "-Hub https://mon.example.com -EnrollToken enr -DryRun "+c.args)
+		if r.code != 0 || r.log != "" {
+			t.Fatalf("%q: exit %d, log %q\n%s", c.args, r.code, r.log, r.out)
+		}
+		for _, w := range c.want {
+			if !strings.Contains(r.out, w) {
+				t.Errorf("%q: output lacks %q:\n%s", c.args, w, r.out)
+			}
+		}
+		for _, l := range c.lack {
+			if strings.Contains(r.out, l) {
+				t.Errorf("%q: output has %q:\n%s", c.args, l, r.out)
+			}
+		}
+	}
+}
+
+// -NoService registers nothing, so -ProbeWrite (either way) cannot reach
+// the agent's configuration: the script says so instead of ignoring it.
+func TestInstallPs1ProbeWriteNoServiceWarns(t *testing.T) {
+	hub := hubWithAgent(t, fakeAgentExe(t))
+	const warning = "warning: -ProbeWrite has no effect with -NoService; set probe_write in config.yaml"
+	for _, c := range []struct {
+		args string
+		warn bool
+	}{
+		{"-NoService", false},
+		{"-NoService -ProbeWrite", true},
+		{"-NoService -ProbeWrite:$false", true},
+		{"-NoService -ProbeWrite -DryRun", true},
+	} {
+		r := runInstallPs1Block(t, hub, c.args)
+		if r.code != 0 {
+			t.Fatalf("%q: exit %d\n%s", c.args, r.code, r.out)
+		}
+		if got := strings.Contains(r.out, warning); got != c.warn {
+			t.Errorf("%q: warning shown = %v, want %v:\n%s", c.args, got, c.warn, r.out)
+		}
+		if strings.Contains(r.log, "install") {
+			t.Errorf("%q: -NoService ran install: %s", c.args, r.log)
+		}
+	}
+}

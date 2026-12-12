@@ -40,8 +40,8 @@
     Run it as a script block (the examples below), which keeps its parameters
     and settings in a scope of its own. Run through Invoke-Expression (iex),
     the param() block sets $Hub, $Token, $EnrollToken, $Name, $GithubMirror,
-    $NoService, $Uninstall and $DryRun in the calling session, replacing any
-    variables of the same names.
+    $NoService, $ProbeWrite, $Uninstall and $DryRun in the calling session,
+    replacing any variables of the same names.
 .PARAMETER Hub
     Hub address, e.g. https://mon.example.com. Defaults to the hub that
     served this script.
@@ -57,6 +57,11 @@
 .PARAMETER NoService
     Put the binary in %ProgramFiles%\OmniViewPlus\agent without registering
     the service.
+.PARAMETER ProbeWrite
+    Let multistep probes send POST, PUT and DELETE requests, request bodies
+    and extracted values. -ProbeWrite:$false turns it off again; leaving it
+    out keeps the stored choice. Ignored with -NoService (edit config.yaml
+    instead).
 .PARAMETER Uninstall
     Stop and delete the service and remove the binary. The installed
     binary is not run: the service account may modify its directory. The
@@ -87,6 +92,7 @@ param(
     [string]$Name = '',
     [string]$GithubMirror = '',
     [switch]$NoService,
+    [switch]$ProbeWrite,
     [switch]$Uninstall,
     [switch]$DryRun
 )
@@ -95,7 +101,12 @@ param(
 # script leaves its preferences and variables out of the caller's session.
 # It ends with "return", never "exit", which would close the caller's
 # window; errors are thrown (exit code 1 under -File).
+#
+# $PSBoundParameters inside the block is the block's own, so whether
+# -ProbeWrite was given at all is handed in as its argument: a switch alone
+# cannot tell -ProbeWrite:$false from leaving it out.
 & {
+    param([bool]$ProbeWriteGiven)
     Set-StrictMode -Version Latest
     $ErrorActionPreference = 'Stop'
     $ProgressPreference = 'SilentlyContinue'
@@ -581,6 +592,9 @@ param(
         if ($GithubMirror -match '^http://') {
             Write-Log 'warning: -GithubMirror uses plain http; anyone on the network path can replace what is downloaded, use https'
         }
+        if ($NoService -and $ProbeWriteGiven) {
+            Write-Log 'warning: -ProbeWrite has no effect with -NoService; set probe_write in config.yaml'
+        }
 
         $GitHubBase = "https://github.com/$Repo/releases/latest/download"
         if ($GithubMirror) { $GitHubBase = $GithubMirror + '/' + $GitHubBase }
@@ -593,6 +607,13 @@ param(
                 Write-Log "[dry-run] copy the binary to $Bin, skip service registration (-NoService)"
             } else {
                 Write-Log "[dry-run] run the downloaded binary: ovp-agent.exe install --hub $(Format-Url $Hub) (token not shown), service: $ServiceName"
+                if ($ProbeWriteGiven) {
+                    if ($ProbeWrite) {
+                        Write-Log '[dry-run] let multistep probes send write requests (-ProbeWrite)'
+                    } else {
+                        Write-Log '[dry-run] limit multistep probes to GET and HEAD (-ProbeWrite:$false)'
+                    }
+                }
             }
             return
         }
@@ -629,6 +650,10 @@ param(
                 $installArgs = @('install', '--hub', $Hub)
                 if ($Name) { $installArgs += @('--name', $Name) }
                 if ($GithubMirror) { $installArgs += @('--github-mirror', $GithubMirror) }
+                # Left out, the agent keeps the stored probe_write choice.
+                if ($ProbeWriteGiven) {
+                    if ($ProbeWrite) { $installArgs += '--probe-write' } else { $installArgs += '--probe-write=false' }
+                }
                 $code = Invoke-Agent $Downloaded $installArgs -DeviceToken $Token -EnrollmentToken $EnrollToken
                 if ($code -ne 0) { throw "ovp-agent install failed with exit code $code" }
                 # The agent has saved the token; it is not left in the session.
@@ -642,4 +667,4 @@ param(
         [Net.ServicePointManager]::SecurityProtocol = $SavedProtocol
         [Net.ServicePointManager]::ServerCertificateValidationCallback = $SavedCertificateCallback
     }
-}
+} ($PSBoundParameters.ContainsKey('ProbeWrite'))
