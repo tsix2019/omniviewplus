@@ -1229,6 +1229,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/providers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Sign-in methods the login page should offer
+         * @description Public. Exposes only whether password and single sign-on are offered and the button label; never the issuer, the client id or the secret.
+         */
+        get: operations["getAuthProviders"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/oidc": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the OIDC settings (admin). The client secret is masked. */
+        get: operations["getOIDCSettings"];
+        /**
+         * Replace the OIDC settings (admin)
+         * @description Send every field. client_secret "********" keeps the stored secret, "" clears it. Errors: 400 bad_request (validation), 400 public_url_required (enabling without public_url configured on the hub).
+         */
+        put: operations["putOIDCSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2747,6 +2788,69 @@ export interface components {
             incidents: components["schemas"]["PublicStatusIncident"][];
             /** Format: int64 */
             generated_at: number;
+        };
+        AuthProviders: {
+            /** @description Always true; the password form is always available to admins. */
+            password: boolean;
+            /** @description True when password login is restricted to admins (OIDC enabled and disable_password_login set). */
+            password_admin_only: boolean;
+            oidc: {
+                enabled: boolean;
+                /** @description Button text chosen by the admin; empty means use the default translation. */
+                label: string;
+            };
+        };
+        /** @enum {string} */
+        OIDCRole: "viewer" | "operator" | "admin";
+        /**
+         * @description Role used when no role_map entry matches. admin is not allowed; admin can only be granted through role_map. none refuses the sign-in (and the creation of a user) when no role_map entry matches; it requires role_claim.
+         * @enum {string}
+         */
+        OIDCDefaultRole: "viewer" | "operator" | "none";
+        OIDCSettingsUpdate: {
+            enabled: boolean;
+            /** @description Issuer URL exactly as the provider publishes it. It must use https; http is accepted only for loopback hosts (localhost, 127.0.0.0/8, ::1). Accounts are linked per issuer, so changing the issuer leaves existing links unused until each user links again. */
+            issuer: string;
+            client_id: string;
+            /** @description Plain secret, "********" to keep the stored one, or "" to clear it. */
+            client_secret: string;
+            /** @description Space separated; must include openid. Empty means "openid profile email". */
+            scopes: string;
+            /** @description At most 64 characters after control and bidi characters are removed. */
+            button_label: string;
+            /** @description Create a user on first sign-in when no user is linked to the subject. This trusts every account of the identity provider. */
+            auto_create: boolean;
+            /**
+             * @description Role when no role_map entry matches; empty means viewer. admin is refused. none requires role_claim and refuses sign-ins that no role_map entry matches.
+             * @enum {string}
+             */
+            default_role: "" | "viewer" | "operator" | "none";
+            /** @description ID token claim holding a string or an array of strings; a dotted path such as realm_access.roles is allowed. At most 128 characters. Empty disables role mapping. When set, the role is re-synced at every sign-in. */
+            role_claim: string;
+            /** @description Claim value to role. At most 50 entries; keys are 1-128 characters. */
+            role_map: {
+                [key: string]: components["schemas"]["OIDCRole"];
+            };
+            /** @description When true, only admins may still sign in with a password. Requires enabled. */
+            disable_password_login: boolean;
+        };
+        OIDCSettings: {
+            enabled: boolean;
+            issuer: string;
+            client_id: string;
+            /** @description "********" when a secret is stored, "" otherwise. */
+            client_secret: string;
+            scopes: string;
+            button_label: string;
+            auto_create: boolean;
+            default_role: components["schemas"]["OIDCDefaultRole"];
+            role_claim: string;
+            role_map: {
+                [key: string]: components["schemas"]["OIDCRole"];
+            };
+            disable_password_login: boolean;
+            /** @description Callback URL to register at the provider; "" when public_url is not configured. */
+            redirect_url: string;
         };
     };
     responses: {
@@ -5215,6 +5319,73 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Error"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getAuthProviders: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthProviders"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getOIDCSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OIDCSettings"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putOIDCSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OIDCSettingsUpdate"];
+            };
+        };
+        responses: {
+            /** @description The stored settings */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OIDCSettings"];
                 };
             };
             default: components["responses"]["Error"];

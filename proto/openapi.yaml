@@ -1842,6 +1842,58 @@ paths:
         default:
           $ref: '#/components/responses/Error'
 
+  /api/v1/auth/providers:
+    get:
+      tags: [auth]
+      operationId: getAuthProviders
+      summary: Sign-in methods the login page should offer
+      description: >-
+        Public. Exposes only whether password and single sign-on are offered and
+        the button label; never the issuer, the client id or the secret.
+      security: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AuthProviders" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/v1/system/oidc:
+    get:
+      tags: [system]
+      operationId: getOIDCSettings
+      summary: Read the OIDC settings (admin). The client secret is masked.
+      x-min-role: admin
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OIDCSettings" }
+        default: { $ref: "#/components/responses/Error" }
+    put:
+      tags: [system]
+      operationId: putOIDCSettings
+      summary: Replace the OIDC settings (admin)
+      x-min-role: admin
+      description: >-
+        Send every field. client_secret "********" keeps the stored secret, "" clears it.
+        Errors: 400 bad_request (validation), 400 public_url_required (enabling
+        without public_url configured on the hub).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/OIDCSettingsUpdate" }
+      responses:
+        "200":
+          description: The stored settings
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OIDCSettings" }
+        default: { $ref: "#/components/responses/Error" }
+
 components:
   securitySchemes:
     cookieAuth:
@@ -3535,3 +3587,143 @@ components:
           items:
             $ref: '#/components/schemas/PublicStatusIncident'
         generated_at: { type: integer, format: int64 }
+    AuthProviders:
+      type: object
+      additionalProperties: false
+      required: [password, password_admin_only, oidc]
+      properties:
+        password:
+          type: boolean
+          description: Always true; the password form is always available to admins.
+        password_admin_only:
+          type: boolean
+          description: True when password login is restricted to admins (OIDC enabled and disable_password_login set).
+        oidc:
+          type: object
+          additionalProperties: false
+          required: [enabled, label]
+          properties:
+            enabled:
+              type: boolean
+            label:
+              type: string
+              maxLength: 64
+              description: Button text chosen by the admin; empty means use the default translation.
+    OIDCRole:
+      type: string
+      enum: [viewer, operator, admin]
+    OIDCDefaultRole:
+      type: string
+      enum: [viewer, operator, none]
+      description: >-
+        Role used when no role_map entry matches. admin is not allowed; admin can
+        only be granted through role_map. none refuses the sign-in (and the
+        creation of a user) when no role_map entry matches; it requires role_claim.
+    OIDCSettingsUpdate:
+      type: object
+      additionalProperties: false
+      required:
+        - enabled
+        - issuer
+        - client_id
+        - client_secret
+        - scopes
+        - button_label
+        - auto_create
+        - default_role
+        - role_claim
+        - role_map
+        - disable_password_login
+      properties:
+        enabled:
+          type: boolean
+        issuer:
+          type: string
+          description: >-
+            Issuer URL exactly as the provider publishes it. It must use https;
+            http is accepted only for loopback hosts (localhost, 127.0.0.0/8, ::1).
+            Accounts are linked per issuer, so changing the issuer leaves existing
+            links unused until each user links again.
+        client_id:
+          type: string
+        client_secret:
+          type: string
+          description: Plain secret, "********" to keep the stored one, or "" to clear it.
+        scopes:
+          type: string
+          description: Space separated; must include openid. Empty means "openid profile email".
+        button_label:
+          type: string
+          description: At most 64 characters after control and bidi characters are removed.
+        auto_create:
+          type: boolean
+          description: >-
+            Create a user on first sign-in when no user is linked to the subject.
+            This trusts every account of the identity provider.
+        default_role:
+          type: string
+          enum: ["", viewer, operator, none]
+          description: >-
+            Role when no role_map entry matches; empty means viewer. admin is
+            refused. none requires role_claim and refuses sign-ins that no
+            role_map entry matches.
+        role_claim:
+          type: string
+          description: >-
+            ID token claim holding a string or an array of strings; a dotted path such
+            as realm_access.roles is allowed. At most 128 characters. Empty disables
+            role mapping. When set, the role is re-synced at every sign-in.
+        role_map:
+          type: object
+          maxProperties: 50
+          description: Claim value to role. At most 50 entries; keys are 1-128 characters.
+          additionalProperties:
+            $ref: "#/components/schemas/OIDCRole"
+        disable_password_login:
+          type: boolean
+          description: When true, only admins may still sign in with a password. Requires enabled.
+    OIDCSettings:
+      type: object
+      additionalProperties: false
+      required:
+        - enabled
+        - issuer
+        - client_id
+        - client_secret
+        - scopes
+        - button_label
+        - auto_create
+        - default_role
+        - role_claim
+        - role_map
+        - disable_password_login
+        - redirect_url
+      properties:
+        enabled:
+          type: boolean
+        issuer:
+          type: string
+        client_id:
+          type: string
+        client_secret:
+          type: string
+          description: '"********" when a secret is stored, "" otherwise.'
+        scopes:
+          type: string
+        button_label:
+          type: string
+        auto_create:
+          type: boolean
+        default_role:
+          $ref: "#/components/schemas/OIDCDefaultRole"
+        role_claim:
+          type: string
+        role_map:
+          type: object
+          additionalProperties:
+            $ref: "#/components/schemas/OIDCRole"
+        disable_password_login:
+          type: boolean
+        redirect_url:
+          type: string
+          description: Callback URL to register at the provider; "" when public_url is not configured.
