@@ -143,6 +143,26 @@ describe('ProbeWizard', () => {
     expect(w.find('input[name="probe-kind"][value="icmp"]').attributes('disabled')).toBeUndefined()
   })
 
+  it('does not blame the agent for a JSON condition while the capabilities cannot be read', async () => {
+    vi.mocked(apiFetch).mockImplementation(async (_m, path) => {
+      if (path === '/api/v1/overview') return { summary: {}, groups: [], devices: [{ id: 5, name: 'nas', group: '' }] }
+      throw new ApiError(500, 'internal', 'boom')
+    })
+    const w = await open()
+    await w.find('input[name="probe-runner"][value="agent"]').setValue(true)
+    await w.find('[data-field="device"]').setValue('5')
+    await flushPromises()
+    await w.find('[data-action="next"]').trigger('click')
+    await w.find('[data-field="name"]').setValue('api')
+    await w.find('[data-field="target"]').setValue('https://x/health')
+    await w.find('[data-field="jsonPath"]').setValue('status')
+    await w.find('[data-field="jsonExpect"]').setValue('ok')
+    await w.find('[data-action="save"]').trigger('click')
+    expect(w.text()).not.toContain('must be upgraded')
+    expect(w.text()).toContain('Select Retry')
+    expect(sent('POST')).toBeUndefined()
+  })
+
   it('uses the capabilities of the device chosen last', async () => {
     let release: () => void = () => {}
     const slow = new Promise<void>((resolve) => (release = resolve))

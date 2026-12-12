@@ -153,6 +153,9 @@ function next(): void {
 async function save(): Promise<void> {
   serverError.value = ''
   errors.value = validateForm(form, editing.value ? null : caps.value, props.probe)
+  // Unread capabilities look like an old agent to validateForm (the JSON
+  // condition needs probe.http_json): say they are unknown instead.
+  if (capsFailed.value) errors.value = errors.value.map((e) => (e === REASON_ERROR.needsUpgrade ? 'probeHub.wizard.capsFailed' : e))
   if (errors.value.length > 0) return
   saving.value = true
   try {
