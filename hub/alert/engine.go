@@ -55,6 +55,8 @@ type Engine struct {
 	// seededV2 is set once SeedRulesV2 has succeeded. Only the goroutine
 	// that runs tick reads or writes it.
 	seededV2 bool
+	// seededV3 is the same for SeedRulesV3 (router default rules).
+	seededV3 bool
 	// localized is set once the default rules carry the install language's
 	// names (maybeLocalize); localizeErrLog rate-limits its failure log.
 	// Only the goroutine that runs tick reads or writes them.
@@ -141,6 +143,7 @@ func (e *Engine) Run(ctx context.Context) {
 		slog.Error("alert: startup load failed, will retry", "err", err)
 	} else {
 		e.trySeedV2(ctx)
+		e.trySeedV3(ctx)
 	}
 	t := e.clk.NewTicker(evalInterval)
 	defer t.Stop()
@@ -207,6 +210,7 @@ func (e *Engine) tick(ctx context.Context) {
 		}
 	}
 	e.trySeedV2(ctx)
+	e.trySeedV3(ctx)
 	e.maybeLocalize(ctx) // after the seeds, so that new ones are renamed too
 	if err := e.evalOnce(ctx); err != nil {
 		slog.Error("alert: evaluation failed", "err", err)
@@ -236,5 +240,25 @@ func (e *Engine) seedV2(ctx context.Context) error {
 		return err
 	}
 	e.seededV2 = true
+	return nil
+}
+
+// trySeedV3 runs seedV3 and only logs a failure: the seed is retried on the
+// next pass, and evaluation goes on without the router rules meanwhile.
+func (e *Engine) trySeedV3(ctx context.Context) {
+	if err := e.seedV3(ctx); err != nil {
+		slog.Error("alert: writing the router default rules failed, will retry", "err", err)
+	}
+}
+
+// seedV3 writes the router default rules unless an earlier pass already did.
+func (e *Engine) seedV3(ctx context.Context) error {
+	if e.seededV3 {
+		return nil
+	}
+	if err := SeedRulesV3(ctx, e.st, e.clk); err != nil {
+		return err
+	}
+	e.seededV3 = true
 	return nil
 }

@@ -218,8 +218,8 @@ func TestUpgradedPhase1DatabaseGetsV2RulesOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rules) != 4+len(seedRulesV2()) {
-		t.Fatalf("%d rules, want the 4 phase-1 rules plus %d v0.3 rules", len(rules), len(seedRulesV2()))
+	if len(rules) != 4+len(seedRulesV2())+len(seedRulesV3()) {
+		t.Fatalf("%d rules, want the 4 phase-1 rules plus %d v0.3 and %d router rules", len(rules), len(seedRulesV2()), len(seedRulesV3()))
 	}
 	type key struct{ kind, metric, severity string }
 	seen := map[key]int{}
@@ -255,8 +255,8 @@ func TestUpgradedPhase1DatabaseWithoutRulesGetsOnlyV2Rules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rules) != len(seedRulesV2()) || countV2Rules(t, st, "") != len(seedRulesV2()) {
-		t.Fatalf("%d rules, want only the %d v0.3 rules", len(rules), len(seedRulesV2()))
+	if len(rules) != len(seedRulesV2())+len(seedRulesV3()) || countV2Rules(t, st, "") != len(seedRulesV2()) {
+		t.Fatalf("%d rules, want only the %d v0.3 and %d router rules", len(rules), len(seedRulesV2()), len(seedRulesV3()))
 	}
 }
 

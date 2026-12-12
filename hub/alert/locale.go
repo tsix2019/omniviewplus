@@ -31,6 +31,8 @@ var seedNames = map[string]string{
 	"Storage pool degraded":         "存储池降级",
 	"Failed system services":        "系统服务失败",
 	"Temperature high":              "温度过高",
+	"WAN down":                      "WAN 断开",
+	"WAN packet loss high":          "WAN 丢包率过高",
 }
 
 // SeedName returns the name of an English seed in loc.
@@ -91,6 +93,9 @@ func seedDefs() []seedDef {
 		out = append(out, seedDef{r.Name, r.Kind, r.Metric, r.Label, r.Op, r.Threshold})
 	}
 	for _, r := range seedRulesV2() {
+		out = append(out, seedDef{r.name, "metric", r.metric, "*", r.op, r.threshold})
+	}
+	for _, r := range seedRulesV3() {
 		out = append(out, seedDef{r.name, "metric", r.metric, "*", r.op, r.threshold})
 	}
 	return out
