@@ -105,6 +105,24 @@ describe('publicStatusBundleProblems', () => {
     ])
   })
 
+  it('normalizes dot segments and refuses node_modules outside the root one', () => {
+    const c = clean()
+    c['assets/boot.js']!.modules.push(
+      'src/public-status/../stores/auth.ts',
+      'src/public-status/node_modules/x/index.js',
+      'src/node_modules/@vue/shared/dist/shared.esm-bundler.js',
+      'node_modules/../src/router.ts',
+      'E:/elsewhere/node_modules/vue/dist/vue.runtime.esm-bundler.js',
+    )
+    expect(problems(c)).toEqual([
+      'assets/boot.js (loaded by the public status page) contains src/stores/auth.ts',
+      'assets/boot.js (loaded by the public status page) contains src/public-status/node_modules/x/index.js',
+      'assets/boot.js (loaded by the public status page) contains src/node_modules/@vue/shared/dist/shared.esm-bundler.js',
+      'assets/boot.js (loaded by the public status page) contains src/router.ts',
+      'assets/boot.js (loaded by the public status page) contains E:/elsewhere/node_modules/vue/dist/vue.runtime.esm-bundler.js',
+    ])
+  })
+
   it('skips only the panel branch of the entry', () => {
     const c = clean()
     c['assets/index.js']!.dynamicImports!.push('assets/extra.js')
