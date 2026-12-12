@@ -28,6 +28,7 @@ import (
 	"github.com/tsix2019/omniviewplus/internal/clock"
 	"github.com/tsix2019/omniviewplus/internal/ghrelease"
 	iprobe "github.com/tsix2019/omniviewplus/internal/probe"
+	"github.com/tsix2019/omniviewplus/internal/selfupdate"
 	"github.com/tsix2019/omniviewplus/proto/capability"
 	"github.com/tsix2019/omniviewplus/proto/meta"
 	ovpv1 "github.com/tsix2019/omniviewplus/proto/ovp/v1"
@@ -52,7 +53,7 @@ func runAgent(args []string) int {
 	}
 	if err := cfg.Validate(); err != nil {
 		fmt.Fprintln(stderr, "ovp-agent:", err)
-		return 2
+		return startFailed(context.Background(), slog.New(slog.NewTextHandler(stderr, nil)))
 	}
 	// Started by the Windows service control manager: let it drive the lifetime.
 	if handled, code := runAsService(func(ctx context.Context) int {
@@ -71,14 +72,28 @@ func runAgent(args []string) int {
 	return serve(ctx, cfg, clock.Real(), os.Exit)
 }
 
+// rollBackFailedStart is upgrade.RollBackFailedStart; tests replace it.
+var rollBackFailedStart = upgrade.RollBackFailedStart
+
+// startFailed returns the exit code of "run" when the configuration does not
+// let the agent start: 2, or selfupdate.ExitRolledBack when this binary was
+// just upgraded and the previous one is back in place (a setting this
+// version refuses, such as a hub address with user info since 0.5.0).
+func startFailed(ctx context.Context, log *slog.Logger) int {
+	if rollBackFailedStart(ctx, upgradeHelperSpool(), log) {
+		return selfupdate.ExitRolledBack
+	}
+	return 2
+}
+
 // serve wires the components together and runs until ctx is done. It
 // returns the process exit code: 0 after a clean stop, 2 for a
-// configuration problem.
+// configuration problem (see startFailed).
 func serve(ctx context.Context, cfg *config.Config, clk clock.Clock, exit func(int)) int {
 	log := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: cfg.Level()}))
 	fail := func(err error) int {
 		fmt.Fprintln(stderr, "ovp-agent:", err)
-		return 2
+		return startFailed(ctx, log)
 	}
 
 	// Credentials: static token > token saved at enrollment > enrollment token.

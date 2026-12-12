@@ -287,6 +287,46 @@ func TestGuardConfirmsViaHelper(t *testing.T) {
 	f.wantNoExit()
 }
 
+func TestRollBackFailedStartViaHelper(t *testing.T) {
+	f, spool := newHelperFixture(t)
+	f.pending = true
+	done := make(chan bool, 1)
+	go func() { done <- f.g.rollBackFailedStart(context.Background()) }()
+	f.clk.BlockUntil(1) // the helper poll
+	if req := readRequest(t, spool); req.Action != upgradehelper.ActionRollback || req.Version != "" {
+		t.Errorf("request = %+v", req)
+	}
+	answer(t, f, spool, 1, upgradehelper.Result{Action: upgradehelper.ActionRollback, OK: true})
+	select {
+	case ok := <-done:
+		if !ok {
+			t.Error("rollBackFailedStart = false after the helper rolled back")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("rollBackFailedStart did not return")
+	}
+	if f.rolledBack.Load() != 0 {
+		t.Error("helper mode rolled back by itself")
+	}
+	f.wantNoExit()
+}
+
+func TestRollBackFailedStartViaHelperRefused(t *testing.T) {
+	f, spool := newHelperFixture(t)
+	f.pending = true
+	done := make(chan bool, 1)
+	go func() { done <- f.g.rollBackFailedStart(context.Background()) }()
+	answer(t, f, spool, 1, upgradehelper.Result{Action: upgradehelper.ActionRollback, Error: "nothing to roll back"})
+	select {
+	case ok := <-done:
+		if ok {
+			t.Error("rollBackFailedStart = true although the helper refused")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("rollBackFailedStart did not return")
+	}
+}
+
 func TestGuardRollsBackViaHelper(t *testing.T) {
 	f, spool := newHelperFixture(t)
 	f.pending = true

@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"encoding/pem"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -258,6 +259,64 @@ func TestRunIsTheDefaultCommand(t *testing.T) {
 	b := dispatch([]string{"run", "--config", missing})
 	if a != 2 || b != 2 || first == "" || first != errOut.String() {
 		t.Errorf("codes %d/%d, outputs %q / %q", a, b, first, errOut)
+	}
+}
+
+// fakeRollBack makes rollBackFailedStart report rolled; it records the
+// helper spools it was asked with.
+func fakeRollBack(t *testing.T, rolled bool) *[]string {
+	t.Helper()
+	var spools []string
+	orig := rollBackFailedStart
+	rollBackFailedStart = func(_ context.Context, helper string, _ *slog.Logger) bool {
+		spools = append(spools, helper)
+		return rolled
+	}
+	t.Cleanup(func() { rollBackFailedStart = orig })
+	return &spools
+}
+
+// R5: an agent pushed to a version that refuses its configuration (a hub
+// address with user info since 0.5.0) puts the previous binary back and
+// exits with ExitRolledBack instead of exiting 2 for the service manager
+// to restart it in a loop.
+func TestRunRollsBackAFreshUpgradeThatRefusesTheConfiguration(t *testing.T) {
+	_, errOut := capture(t)
+	t.Setenv("OVP_HUB", "")
+	if runtime.GOOS == "linux" {
+		t.Setenv("OVP_UPGRADE_HELPER", "/var/lib/ovp-agent/upgrade")
+	}
+	cfgFile := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(cfgFile, []byte("hub: https://user:s3cret@mon.example.com\nenroll_token: ovp_enr_x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	spools := fakeRollBack(t, false)
+	if code := dispatch([]string{"run", "--config", cfgFile}); code != 2 || len(*spools) != 1 {
+		t.Errorf("no pending upgrade: exit code %d with %d rollback checks, want 2 and 1", code, len(*spools))
+	}
+	spools = fakeRollBack(t, true)
+	if code := dispatch([]string{"run", "--config", cfgFile}); code != selfupdate.ExitRolledBack {
+		t.Errorf("pending upgrade: exit code %d, want %d", code, selfupdate.ExitRolledBack)
+	}
+	if len(*spools) != 1 || (*spools)[0] != upgradeHelperSpool() {
+		t.Errorf("rollBackFailedStart spools = %q, want [%q]", *spools, upgradeHelperSpool())
+	}
+	if strings.Contains(errOut.String(), "s3cret") {
+		t.Errorf("stderr shows the password: %s", errOut)
+	}
+}
+
+func TestServeRollsBackAFreshUpgradeThatCannotStart(t *testing.T) {
+	resetDeep(t)
+	capture(t)
+	fakeRollBack(t, true)
+	cfg := &config.Config{
+		Hub: "https://mon.example.com", Token: "ovp_dev_x", StateDir: t.TempDir(),
+		Collectors: "all", ProbeAllow: "10.0.0.0/99", LogLevel: "warn",
+	}
+	if code := serve(context.Background(), cfg, clock.Real(), func(int) {}); code != selfupdate.ExitRolledBack {
+		t.Errorf("exit code %d, want %d", code, selfupdate.ExitRolledBack)
 	}
 }
 

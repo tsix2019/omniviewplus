@@ -427,6 +427,43 @@ func TestGuardLeavesBackupWhenStopped(t *testing.T) {
 	f.wantNoExit()
 }
 
+func TestRollBackFailedStartWithoutPendingUpgrade(t *testing.T) {
+	f := newFixture(t, nil)
+	if f.g.rollBackFailedStart(context.Background()) {
+		t.Error("rollBackFailedStart = true without a pending upgrade")
+	}
+	if f.rolledBack.Load() != 0 || f.confirmed.Load() != 0 {
+		t.Error("a failed start without a pending upgrade must not touch the binary")
+	}
+	f.wantNoExit()
+}
+
+// A freshly upgraded binary that refuses the configuration rolls back at once
+// instead of leaving the service manager to restart it for good (P3-r, R5).
+func TestRollBackFailedStartRestoresThePreviousBinary(t *testing.T) {
+	f := newFixture(t, nil)
+	f.pending = true
+	if !f.g.rollBackFailedStart(context.Background()) {
+		t.Fatal("rollBackFailedStart = false with a pending upgrade")
+	}
+	if f.rolledBack.Load() != 1 || f.confirmed.Load() != 0 {
+		t.Errorf("rolledBack=%d confirmed=%d, want 1 and 0", f.rolledBack.Load(), f.confirmed.Load())
+	}
+	f.wantNoExit() // the caller exits with ExitRolledBack
+}
+
+func TestRollBackFailedStartReportsAFailedRollback(t *testing.T) {
+	f := newFixture(t, nil)
+	f.pending = true
+	f.g.rollback = func() error { f.rolledBack.Add(1); return errors.New("disk full") }
+	if f.g.rollBackFailedStart(context.Background()) {
+		t.Error("rollBackFailedStart = true although the rollback failed")
+	}
+	if f.rolledBack.Load() != 1 {
+		t.Errorf("rolledBack=%d, want 1", f.rolledBack.Load())
+	}
+}
+
 func TestNewRejectsBadHubURL(t *testing.T) {
 	for _, hub := range []string{"", "mon.example.com", "ftp://mon.example.com"} {
 		if _, err := New(Options{HubURL: hub}); err == nil {

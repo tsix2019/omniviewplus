@@ -310,11 +310,7 @@ func (g *Upgrader) Guard(ctx context.Context, welcomed <-chan struct{}) bool {
 		return true
 	case <-g.o.Clock.After(ConfirmWindow):
 		g.o.Log.Error("the hub did not accept the new binary in time; rolling back")
-		rollback := g.rollback
-		if helperSupported && g.o.Helper != "" {
-			rollback = func() error { return helperAction(ctx, g, actionRollback) }
-		}
-		if err := rollback(); err != nil {
+		if err := g.rollBack(ctx); err != nil {
 			g.o.Log.Error("rollback failed", "err", err)
 		}
 		g.o.Exit(selfupdate.ExitRolledBack)
@@ -322,4 +318,43 @@ func (g *Upgrader) Guard(ctx context.Context, welcomed <-chan struct{}) bool {
 	case <-ctx.Done():
 		return false // keep the backup; the next start waits again
 	}
+}
+
+// rollBack puts the previous binary back, through the helper in helper mode.
+func (g *Upgrader) rollBack(ctx context.Context) error {
+	if helperSupported && g.o.Helper != "" {
+		return helperAction(ctx, g, actionRollback)
+	}
+	return g.rollback()
+}
+
+// RollBackFailedStart is for "ovp-agent run" when it cannot start with its
+// configuration. Right after an upgrade (the previous binary is kept as a
+// backup until Guard confirms the new one), that means the new version
+// refuses a setting that the previous one ran with. The new binary exits
+// before Guard runs, so without this the service manager would restart it
+// again and again and the backup would never be used. It restores the
+// previous binary and reports true; the caller then exits with
+// selfupdate.ExitRolledBack so that the service manager starts it. It reports
+// false, and changes nothing, when no upgrade is pending. helper is
+// Options.Helper.
+func RollBackFailedStart(ctx context.Context, helper string, log *slog.Logger) bool {
+	g := &Upgrader{
+		o:        Options{Helper: helper, Clock: clock.Real(), Log: log},
+		pending:  selfupdate.Pending,
+		rollback: selfupdate.Rollback,
+	}
+	return g.rollBackFailedStart(ctx)
+}
+
+func (g *Upgrader) rollBackFailedStart(ctx context.Context) bool {
+	if !g.pending() {
+		return false
+	}
+	g.o.Log.Error("this freshly upgraded binary cannot start with the current configuration; restoring the previous binary")
+	if err := g.rollBack(ctx); err != nil {
+		g.o.Log.Error("rollback failed", "err", err)
+		return false
+	}
+	return true
 }
