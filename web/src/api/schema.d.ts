@@ -326,6 +326,7 @@ export interface paths {
          * History of one or more metrics of a device
          * @description Resolution follows the range: up to 2 h raw samples, up to 48 h one-minute points (max 1440),
          *     longer one-hour points (max 1000). For raw samples `avg` and `max` are both the sample value.
+         *     This route never pages: it ignores `cursor`, refuses more than 300 series with 400, and `next_cursor` is always null.
          */
         get: operations["getDeviceMetrics"];
         put?: never;
