@@ -136,11 +136,13 @@ func (u *Uploader) Enqueue(path, name string) {
 
 // Run uploads queued backups one at a time until ctx ends. Each run is
 // bounded by runTimeout; ending ctx (shutdown) cancels the running upload,
-// which is then recorded as failed, and Run returns.
+// which is then recorded as failed, and Run returns. A backup still queued
+// at shutdown is dropped with a log line; it stays on the local disk.
 func (u *Uploader) Run(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
+			u.dropPending()
 			return
 		case <-u.wake:
 		}
@@ -151,8 +153,27 @@ func (u *Uploader) Run(ctx context.Context) {
 		if j == nil {
 			continue
 		}
+		if ctx.Err() != nil { // shutdown began while this job was queued
+			u.logDropped(j)
+			return
+		}
 		jctx, cancel := context.WithTimeout(ctx, runTimeout)
 		u.c.Run(jctx, j.path, j.name, u.rec, u.clk, u.log)
 		cancel()
 	}
+}
+
+// dropPending drops the queued backup, if any, at shutdown.
+func (u *Uploader) dropPending() {
+	u.mu.Lock()
+	j := u.pending
+	u.pending = nil
+	u.mu.Unlock()
+	if j != nil {
+		u.logDropped(j)
+	}
+}
+
+func (u *Uploader) logDropped(j *job) {
+	u.log.Warn("s3 backup: shutting down; the queued upload was dropped (the local backup is kept)", "name", j.name)
 }

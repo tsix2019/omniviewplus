@@ -268,6 +268,38 @@ func TestUploader_StopsWithItsContext(t *testing.T) {
 	}
 }
 
+// TestUploader_DropsPendingAtShutdown: a backup still queued when the
+// worker's context ends is dropped with a log line, not uploaded, and no
+// failure is audited or recorded for it. Either branch of Run's select may
+// see the queued job first; both must drop it.
+func TestUploader_DropsPendingAtShutdown(t *testing.T) {
+	for i := range 20 {
+		e := hubtest.New(t)
+		f, cl := newFakeClient(t, "hub", 5)
+		var logged strings.Builder
+		u := NewUploader(cl, e.Store, e.Clock, slog.New(slog.NewTextHandler(&logged, nil)))
+		path, _ := writeBackupFile(t, "ovp-20270301-120000.db", 1024)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		u.Enqueue(path, "ovp-20270301-120000.db")
+		u.Run(ctx) // returns at once: the context has ended
+
+		if n := systemAudits(t, e, "backup.s3_upload_fail"); n != 0 {
+			t.Fatalf("run %d: backup.s3_upload_fail audit rows = %d, want 0", i, n)
+		}
+		if kv := s3Settings(t, e); kv[KeyLastError] != "" || kv[KeyLastObject] != "" {
+			t.Fatalf("run %d: settings = %v", i, kv)
+		}
+		if len(f.keys()) != 0 {
+			t.Fatalf("run %d: bucket = %v", i, f.keys())
+		}
+		if !strings.Contains(logged.String(), "dropped") || !strings.Contains(logged.String(), "ovp-20270301-120000.db") {
+			t.Fatalf("run %d: no log line about the dropped upload: %s", i, logged.String())
+		}
+	}
+}
+
 // TestUploader_RunBound: one run (upload and prune) is bounded by runTimeout.
 func TestUploader_RunBound(t *testing.T) {
 	old := runTimeout
