@@ -64,7 +64,7 @@ Whoever can use the Docker socket can start a privileged container and so contro
 - They have no environment variable or flag of `run`. Only `install` reads them.
 - For an NVMe drive the agent asks `smartctl` about the namespace block device (`/dev/nvme0n1` and so on), which usually belongs to the `disk` group like other disks, not about the controller node that `smartctl --scan` lists (`/dev/nvme0`), which usually belongs to `root` with mode `0600`. With `--enable-smart` the agent can therefore read NVMe drives without running as root. The agent finds the controller's namespace in `/sys/class/nvme/`, so it also picks the right device under native NVMe multipath, where the block device is numbered after the subsystem. When it cannot tie a namespace to the controller, it asks about the controller node as before. This has not yet been checked on real NVMe hardware.
 - If Docker is installed after the agent, re-run the install script with `--enable-docker`: the `docker` group did not exist at the first install, so the unit could not name it. The script rewrites the unit and restarts the agent.
-- An agent upgraded from v0.1 through the panel or `ovp-agent update` keeps the unit of its v0.1 install. Re-run the install script to grant either option; see [Upgrading an agent from v0.1](/guide/install-script#upgrade-from-v01).
+- An agent from an earlier development build (before v0.4.0, the first public release) that was upgraded through the panel or `ovp-agent update` keeps the unit of its earlier install. Re-run the install script to grant either option; see [Upgrading an agent from a development build](/guide/install-script#upgrade-from-v01).
 
 ### Configuration files and older agents {#older-agents}
 

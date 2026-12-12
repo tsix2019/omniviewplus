@@ -125,6 +125,6 @@ An edit form that was opened before the deletion still holds the old items, and 
 
 Dashboards keep the ids of deleted devices; see [Dashboards](/guide/dashboards#deleted-devices).
 
-## After upgrading from v0.3 or earlier {#after-upgrading}
+## After upgrading from a development build {#after-upgrading}
 
-A browser that used the panel of v0.3 or earlier has a service worker that answers every page of the panel's host with the cached panel. The first time such a browser opens `/status/<slug>` on the panel's host after the upgrade, it may show the panel (or its sign-in page) instead of the status page. The browser loads the new service worker during that visit, so a reload shows the status page. Custom domains are not affected.
+This applies only to a hub that ran a development build before v0.4.0, the first public release. A browser that used the panel of such a build has a service worker that answers every page of the panel's host with the cached panel. The first time such a browser opens `/status/<slug>` on the panel's host after the upgrade, it may show the panel (or its sign-in page) instead of the status page. The browser loads the new service worker during that visit, so a reload shows the status page. Custom domains are not affected.

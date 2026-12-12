@@ -59,11 +59,11 @@ curl -fsSL https://mon.example.com/install.sh | sh -s -- --hub https://mon.examp
 
 To take them back, run the script again with `--disable-docker` and/or `--disable-smart`. Run without these options, the script keeps what the configuration file says. The options only change systemd units: under OpenRC the agent gets neither permission, and under procd and launchd it runs as root anyway. Details, including NVMe disks, are in [Access to containers and SMART data](/reference/agent-config#privileges).
 
-### Upgrading an agent from v0.1 {#upgrade-from-v01}
+### Upgrading an agent from a development build {#upgrade-from-v01}
 
-An upgrade pushed from the panel, or `ovp-agent update`, replaces only the agent binary. The service definition stays as the v0.1 install wrote it. The new collectors run anyway, and those that need no extra permission, such as temperatures, most GPUs, pools and services, start reporting. For container metrics and logs, and for SMART data, re-run the install script on that machine with `--enable-docker` or `--enable-smart`. That is the only way to get the permissions into the systemd unit. The script asks for a token as on a first install (`--token`, `--enroll-token` or `OVP_TOKEN`), but do not use the command of **Add device**, which would create a second device for the machine: use **New token** on the device's row or an enrollment token of the device's group, as described in [Switching an existing install](#switch-to-root-layout). See [One command for many machines](#one-command-for-many-machines) for what a second run with an enrollment token does.
+v0.4.0 is the first public release; a first install needs nothing from this section. It is for an agent installed from an earlier development build, built from source before the containers and SMART collectors were added. An upgrade pushed from the panel, or `ovp-agent update`, replaces only the agent binary. The service definition stays as that earlier install wrote it. The new collectors run anyway, and those that need no extra permission, such as temperatures, most GPUs, pools and services, start reporting. For container metrics and logs, and for SMART data, re-run the install script on that machine with `--enable-docker` or `--enable-smart`. That is the only way to get the permissions into the systemd unit. The script asks for a token as on a first install (`--token`, `--enroll-token` or `OVP_TOKEN`), but do not use the command of **Add device**, which would create a second device for the machine: use **New token** on the device's row or an enrollment token of the device's group, as described in [Switching an existing install](#switch-to-root-layout). See [One command for many machines](#one-command-for-many-machines) for what a second run with an enrollment token does.
 
-Keep this in mind if you later roll the agent back to v0.1: see [Configuration files and older agents](/reference/agent-config#older-agents).
+Keep this in mind if you later roll the agent back to such a build: see [Configuration files and older agents](/reference/agent-config#older-agents).
 
 ### Keeping a token out of the process list
 
@@ -120,7 +120,7 @@ OpenRC and Windows keep the earlier layout, in which the service account owns th
 
 #### Switching an existing install {#switch-to-root-layout}
 
-An agent installed under systemd before v0.4 keeps its old layout after a pushed upgrade: a pushed upgrade never changes the layout. To switch, first upgrade the hub to v0.4 or later, then run the install command again on the machine. The script needs a token, and the command of **Add device** is the wrong one here: it creates a new device, so the machine would then appear twice. Use one of these instead:
+This applies only to an agent installed under systemd from a development build before v0.4.0, the first public release. Such an agent keeps its old layout after a pushed upgrade: a pushed upgrade never changes the layout. To switch, first upgrade the hub to v0.4.0 or later, then run the install command again on the machine. The script needs a token, and the command of **Add device** is the wrong one here: it creates a new device, so the machine would then appear twice. Use one of these instead:
 
 - **New token** on the device's row under **Settings → Devices**. It issues a new token for this device and shows the install commands with it. The old token stops working at once, so the agent stays disconnected until you run the new command on the machine; run it right away.
 - An enrollment token of the device's current group, with `--enroll-token`. The hub recognises the machine by its fingerprint and keeps the device; one use of the token is spent (see [One command for many machines](#one-command-for-many-machines)).
@@ -134,7 +134,7 @@ The same applies whenever this page says to run the install command again. The s
 `--dry-run` says so: "make /opt/ovp-agent and the binary root's, and register the upgrade helper units". If `/opt/ovp-agent` holds anything else, for example a `.ovp-update-*` directory left by an interrupted `ovp-agent update`, the install stops and names it, with instructions to remove it by hand safely; do that, then run the install again.
 
 - **Do not change the ownership of `/opt/ovp-agent` by hand** (for example with `chown -R root`): run the install command again. It converts the directory without walking through anything the service user could swap for a symlink, refuses what it did not create, and sets up the spool and the units, which a `chown` does not.
-- **Do not run the install command of a hub older than v0.4 on a machine with the root-owned layout.** The older installer gives `/opt/ovp-agent` back to the service user. The helper unit then refuses to run (its journal says that `/opt/ovp-agent` must belong to root), and pushed upgrades stop until you run the current install command again.
+- **Do not run the install command of a hub from a development build before v0.4.0 on a machine with the root-owned layout.** The older installer gives `/opt/ovp-agent` back to the service user. The helper unit then refuses to run (its journal says that `/opt/ovp-agent` must belong to root), and pushed upgrades stop until you run the current install command again.
 
 #### Troubleshooting
 
