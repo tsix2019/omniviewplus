@@ -23,19 +23,20 @@ import (
 
 // Config holds every agent setting from spec section 7.2.
 type Config struct {
-	Hub          string `yaml:"hub"`
-	Token        string `yaml:"token,omitempty"`
-	TokenFile    string `yaml:"token_file,omitempty"`
-	EnrollToken  string `yaml:"enroll_token,omitempty"`
-	Name         string `yaml:"name,omitempty"`
-	StateDir     string `yaml:"state_dir"`
-	Collectors   string `yaml:"collectors"`
-	ProbeAllow   string `yaml:"probe_allow"`
-	CAFile       string `yaml:"ca_file,omitempty"`
-	PublicIPURL  string `yaml:"public_ip_url,omitempty"`
-	UpdateCheck  bool   `yaml:"update_check"`
-	GitHubMirror string `yaml:"github_mirror,omitempty"`
-	LogLevel     string `yaml:"log_level"`
+	Hub           string `yaml:"hub"`
+	Token         string `yaml:"token,omitempty"`
+	TokenFile     string `yaml:"token_file,omitempty"`
+	EnrollToken   string `yaml:"enroll_token,omitempty"`
+	Name          string `yaml:"name,omitempty"`
+	StateDir      string `yaml:"state_dir"`
+	Collectors    string `yaml:"collectors"`
+	ProbeAllow    string `yaml:"probe_allow"`
+	CAFile        string `yaml:"ca_file,omitempty"`
+	PublicIPURL   string `yaml:"public_ip_url,omitempty"`
+	MetricsListen string `yaml:"metrics_listen,omitempty"` // OVP_METRICS_LISTEN, --metrics-listen; empty: no local /metrics listener
+	UpdateCheck   bool   `yaml:"update_check"`
+	GitHubMirror  string `yaml:"github_mirror,omitempty"`
+	LogLevel      string `yaml:"log_level"`
 
 	// v0.2 collectors. Save leaves them out while they hold their defaults
 	// (see marshal), so the file still loads in an older agent.
@@ -78,6 +79,7 @@ func (c *Config) options() []option {
 		{"OVP_PROBE_ALLOW", "probe-allow", "probe targets: local, any, none, or CIDR/hostname list", &c.ProbeAllow},
 		{"OVP_CA_FILE", "ca-file", "CA bundle for a hub with a private certificate (HTTPS probes trust it too)", &c.CAFile},
 		{"OVP_PUBLIC_IP_URL", "public-ip-url", "URL returning this host's public IP (off when empty)", &c.PublicIPURL},
+		{"OVP_METRICS_LISTEN", "metrics-listen", "listen address for a local Prometheus /metrics endpoint, e.g. 127.0.0.1:9101 (default: off)", &c.MetricsListen},
 		{"OVP_GITHUB_MIRROR", "github-mirror", "GitHub download mirror prefix", &c.GitHubMirror},
 		{"OVP_LOG_LEVEL", "log-level", "debug, info, warn or error", &c.LogLevel},
 		{"OVP_DOCKER_HOST", "docker-host", "container runtime socket, e.g. unix:///run/podman/podman.sock", &c.DockerHost},
@@ -262,6 +264,9 @@ func (c *Config) Validate() error {
 	}
 	if strings.TrimSpace(c.ProbeAllow) == "" {
 		return errors.New("probe_allow must not be empty (use none to disable probes)")
+	}
+	if err := validateMetricsListen(c.MetricsListen); err != nil {
+		return err
 	}
 	return nil
 }

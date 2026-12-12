@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -19,6 +20,7 @@ import (
 	"github.com/tsix2019/omniviewplus/agent/collector"
 	"github.com/tsix2019/omniviewplus/agent/config"
 	"github.com/tsix2019/omniviewplus/agent/inventory"
+	"github.com/tsix2019/omniviewplus/agent/metricsexport"
 	"github.com/tsix2019/omniviewplus/agent/probe"
 	"github.com/tsix2019/omniviewplus/agent/state"
 	"github.com/tsix2019/omniviewplus/agent/transport"
@@ -166,6 +168,29 @@ func serve(ctx context.Context, cfg *config.Config, clk clock.Clock, exit func(i
 		return fail(err)
 	}
 
+	// Optional local Prometheus endpoint (phase-2 spec 8.5); off unless metrics_listen is set.
+	var (
+		metricsExp *metricsexport.Exporter
+		metricsLn  net.Listener
+	)
+	if cfg.MetricsListen != "" {
+		metricsLn, err = net.Listen("tcp", cfg.MetricsListen)
+		if err != nil {
+			return fail(fmt.Errorf("metrics_listen: %w", err))
+		}
+		if metricsexport.Exposed(cfg.MetricsListen) {
+			log.Warn("the local /metrics endpoint has no authentication and is reachable from other hosts",
+				"addr", cfg.MetricsListen)
+		}
+		metricsExp = metricsexport.New()
+		// Requests must name this endpoint in Host (an IP, localhost or the
+		// configured name), so that web pages cannot read it through DNS rebinding.
+		if host, _, err := net.SplitHostPort(cfg.MetricsListen); err == nil {
+			metricsExp.AllowHost(host)
+		}
+		log.Info("serving local /metrics", "addr", metricsLn.Addr().String())
+	}
+
 	var (
 		samples     sampleBuf
 		bg          tasks
@@ -183,7 +208,11 @@ func serve(ctx context.Context, cfg *config.Config, clk clock.Clock, exit func(i
 		Clock:       clk,
 		Log:         log,
 		Collect: func(ctx context.Context) []*ovpv1.Sample {
-			return samples.convert(runner.Collect(ctx))
+			collected := runner.Collect(ctx)
+			if metricsExp != nil {
+				metricsExp.Update(collected, clk.Now())
+			}
+			return samples.convert(collected)
 		},
 		DrainProbes: sched.Drain, // runs cut short by shutdown are never recorded
 		SetProbes:   sched.SetSpecs,
@@ -220,9 +249,19 @@ func serve(ctx context.Context, cfg *config.Config, clk clock.Clock, exit func(i
 		HandleHub:      ext.HandleHub,
 	})
 	if err != nil {
+		if metricsLn != nil {
+			metricsLn.Close()
+		}
 		return fail(err)
 	}
 
+	if metricsLn != nil {
+		bg.goFunc(func() {
+			if err := metricsexport.Serve(ctx, metricsLn, metricsExp); err != nil {
+				log.Error("local /metrics endpoint stopped", "err", err)
+			}
+		})
+	}
 	bg.goFunc(func() { sched.Run(ctx) })
 	bg.goFunc(func() { ext.Run(ctx) })
 	bg.goFunc(func() {
