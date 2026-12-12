@@ -167,3 +167,40 @@ func TestProvider_SharedDiscovery(t *testing.T) {
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (fn roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return fn(r) }
+
+// The http exception for loopback endpoints holds only for a loopback
+// issuer: a remote https issuer cannot send the code and the client secret,
+// or fetch its keys, over plain http on the hub's own host.
+func TestCheckEndpoints(t *testing.T) {
+	cases := []struct {
+		issuer, endpoint string
+		ok               bool
+	}{
+		{"https://idp.example.com", "https://idp.example.com/token", true},
+		{"https://idp.example.com", "https://other.example.com/token", true},
+		{"https://idp.example.com", "http://idp.example.com/token", false},
+		{"https://idp.example.com", "http://127.0.0.1/token", false},
+		{"https://idp.example.com", "http://localhost:8080/token", false},
+		{"https://idp.example.com", "http://[::1]/token", false},
+		{"http://127.0.0.1:5556", "http://127.0.0.1:5556/token", true},
+		{"http://localhost:8080", "http://127.0.0.2/token", true},
+		{"https://localhost", "http://localhost/token", true},
+		{"http://127.0.0.1:5556", "http://idp.example.com/token", false},
+		{"https://idp.example.com", "ftp://idp.example.com/token", false},
+		{"https://idp.example.com", "/token", false},
+	}
+	for _, c := range cases {
+		for _, field := range []string{"authorization_endpoint", "token_endpoint", "jwks_uri"} {
+			ep := map[string]string{
+				"authorization_endpoint": "https://idp.example.com/auth",
+				"token_endpoint":         "https://idp.example.com/token",
+				"jwks_uri":               "https://idp.example.com/jwks",
+			}
+			ep[field] = c.endpoint
+			err := checkEndpoints(c.issuer, ep["authorization_endpoint"], ep["token_endpoint"], ep["jwks_uri"])
+			if (err == nil) != c.ok {
+				t.Errorf("issuer %s, %s %s: err = %v, want ok=%v", c.issuer, field, c.endpoint, err, c.ok)
+			}
+		}
+	}
+}

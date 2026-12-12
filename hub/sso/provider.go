@@ -69,7 +69,7 @@ func (s *Service) discover(c *provCall) {
 	// client's timeout bounds every call.
 	p, err := oidc.NewProvider(oidc.ClientContext(context.Background(), s.opt.HTTPClient), c.issuer)
 	if err == nil {
-		if err = checkProviderEndpoints(p); err != nil {
+		if err = checkProviderEndpoints(c.issuer, p); err != nil {
 			p = nil
 		}
 	}
@@ -94,9 +94,8 @@ func (s *Service) discover(c *provCall) {
 // checkProviderEndpoints applies the issuer rule (D22) to the endpoints the
 // discovery document names: the browser is sent to the authorization
 // endpoint, the client secret and the code go to the token endpoint, and
-// the keys that sign ID tokens come from the JWKS URI. None may be plain
-// http, except on a loopback host.
-func checkProviderEndpoints(p *oidc.Provider) error {
+// the keys that sign ID tokens come from the JWKS URI.
+func checkProviderEndpoints(issuer string, p *oidc.Provider) error {
 	var doc struct {
 		JWKS string `json:"jwks_uri"`
 	}
@@ -104,19 +103,31 @@ func checkProviderEndpoints(p *oidc.Provider) error {
 		return err
 	}
 	ep := p.Endpoint()
+	return checkEndpoints(issuer, ep.AuthURL, ep.TokenURL, doc.JWKS)
+}
+
+// checkEndpoints requires https for each endpoint. Plain http is accepted
+// only on a loopback host, and only when the issuer itself is on a loopback
+// host (a same-host test or development provider): a remote https issuer
+// must not be able to point the token endpoint or the JWKS URI at
+// http://127.0.0.1, where anything listening on the hub's host would get
+// the code and the client secret or could serve signing keys.
+func checkEndpoints(issuer, authURL, tokenURL, jwksURI string) error {
+	iu, err := url.Parse(issuer)
+	loopbackIssuer := err == nil && isLoopbackHost(iu.Hostname())
 	for _, e := range []struct{ name, raw string }{
-		{"authorization_endpoint", ep.AuthURL},
-		{"token_endpoint", ep.TokenURL},
-		{"jwks_uri", doc.JWKS},
+		{"authorization_endpoint", authURL},
+		{"token_endpoint", tokenURL},
+		{"jwks_uri", jwksURI},
 	} {
-		if err := checkEndpointURL(e.raw); err != nil {
+		if err := checkEndpointURL(e.raw, loopbackIssuer); err != nil {
 			return fmt.Errorf("sso: discovery %s: %w", e.name, err)
 		}
 	}
 	return nil
 }
 
-func checkEndpointURL(raw string) error {
+func checkEndpointURL(raw string, allowLoopbackHTTP bool) error {
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" || u.Hostname() == "" || u.User != nil || u.Opaque != "" {
 		return errors.New("not an absolute URL")
@@ -125,11 +136,11 @@ func checkEndpointURL(raw string) error {
 	case "https":
 		return nil
 	case "http":
-		if isLoopbackHost(u.Hostname()) {
+		if allowLoopbackHTTP && isLoopbackHost(u.Hostname()) {
 			return nil
 		}
 	}
-	return errors.New("must use https (http only on a loopback host)")
+	return errors.New("must use https (http only on a loopback host, for a loopback issuer)")
 }
 
 func (s *Service) oauthConfig(cfg Settings, p *oidc.Provider) *oauth2.Config {
