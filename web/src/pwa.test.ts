@@ -6,14 +6,19 @@ import { pwaOptions } from '../pwa.config'
 const denied = (path: string) => (pwaOptions.workbox?.navigateFallbackDenylist ?? []).some((re) => re.test(path))
 
 describe('PWA configuration', () => {
-  it('injects no registration of its own (main.ts registers; CSP forbids inline scripts)', () => {
+  it('registers from the panel code only (no injected registerSW.js; CSP forbids inline scripts)', () => {
     expect(pwaOptions.injectRegister).toBeNull()
   })
 
-  it('catches a failed registration in main.ts', () => {
-    const main = readFileSync(new URL('./main.ts', import.meta.url), 'utf8')
-    expect(main).toMatch(/from 'virtual:pwa-register'/)
-    expect(main).toMatch(/onRegisterError/)
+  it('catches a failed registration in the panel entry', () => {
+    const panel = readFileSync(new URL('./boot-app.ts', import.meta.url), 'utf8')
+    expect(panel).toMatch(/from 'virtual:pwa-register'/)
+    expect(panel).toMatch(/onRegisterError/)
+  })
+
+  it('never registers from the entry point or the public status page', () => {
+    const files = [new URL('./main.ts', import.meta.url), ...['boot.ts', 'PublicStatusApp.vue'].map((f) => new URL(`./public-status/${f}`, import.meta.url))]
+    for (const f of files) expect(readFileSync(f, 'utf8'), f.pathname).not.toMatch(/pwa-register|serviceWorker/)
   })
 
   it('never caches API responses', () => {
@@ -26,8 +31,10 @@ describe('PWA configuration', () => {
     expect(pwaOptions.workbox?.clientsClaim).toBe(true)
   })
 
-  it('does not answer hub paths with the app shell', () => {
-    for (const p of ['/api/v1/overview', '/api/v1/stream', '/ws/agent', '/dl/SHA256SUMS', '/install.sh', '/install.ps1', '/healthz', '/metrics']) {
+  it('does not answer hub paths or status pages with the app shell', () => {
+    // A status page's shell carries the meta tag the hub injects; the cached
+    // index.html has none and would boot the panel.
+    for (const p of ['/api/v1/overview', '/api/v1/stream', '/ws/agent', '/dl/SHA256SUMS', '/install.sh', '/install.ps1', '/healthz', '/metrics', '/status/main']) {
       expect(denied(p), p).toBe(true)
     }
     for (const p of ['/', '/devices/3', '/settings/rules', '/about']) expect(denied(p), p).toBe(false)

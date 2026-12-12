@@ -54,6 +54,23 @@ export const routes: RouteRecordRaw[] = [
   },
   { path: '/account', name: 'account', component: () => import('./views/AccountView.vue'), meta: { minRole: 'viewer', titleKey: 'nav.account' } },
   { path: '/about', name: 'about', component: () => import('./views/AboutView.vue'), meta: { minRole: 'viewer', titleKey: 'nav.about' } },
+  {
+    // The public status page is a separate entry (see main.ts). If the panel
+    // router ever navigates here, load the page from the hub instead. The slug
+    // pattern equals the one of public-status/detect.ts, so a full load always
+    // ends in the public entry and never loops back into the panel (hence
+    // case-sensitive, as the hub's slugs are lower case). Not marked
+    // public: decideRoute would send signed-in users to the overview.
+    path: '/status/:slug([a-z0-9-]{1,40})',
+    sensitive: true,
+    name: 'public-status',
+    component: { render: () => null },
+    meta: { minRole: 'viewer' },
+    beforeEnter: (to) => {
+      hardNavigate(to.fullPath)
+      return false
+    },
+  },
   { path: '/:pathMatch(.*)*', name: 'not-found', component: () => import('./views/NotFoundView.vue'), meta: { minRole: 'viewer', titleKey: 'notFound.title' } },
 ]
 

@@ -1,37 +1,14 @@
-import { createPinia } from 'pinia'
-import { createApp } from 'vue'
-import { registerSW } from 'virtual:pwa-register'
-import { setApiErrorHook } from './api/client'
-import App from './App.vue'
-import { handleApiError } from './apiErrorRouting'
-import { initTheme } from './composables/useTheme'
-import { i18n } from './i18n'
-import { createAppRouter } from './router'
-import { useAuthStore } from './stores/auth'
+// Entry point. The public status page (the hub's <meta name="ovp-status-slug">
+// on a custom domain, or /status/<slug>) is a separate, minimal app: it must
+// not load the panel shell, the router, the stores or any internal API.
+import { detectStatusSlug } from './public-status/detect'
+// Both entries need the design tokens and the base styles. Importing them here
+// keeps them in the entry's stylesheet, which index.html links, so the first
+// paint is styled before either chunk has loaded.
 import './styles/tokens.css'
-import './styles/glass.css'
 import './styles/base.css'
-import './styles/p2.css'
 
-initTheme()
+const slug = detectStatusSlug(document, window.location.pathname)
 
-const app = createApp(App)
-const pinia = createPinia()
-app.use(pinia)
-app.use(i18n)
-const router = createAppRouter()
-app.use(router)
-
-// Errors any request can return are turned into navigations here (see
-// apiErrorRouting.ts); the hook itself does not toast.
-setApiErrorHook((err) => handleApiError(err, router, useAuthStore(pinia)))
-
-app.mount('#app')
-
-// registerType is autoUpdate: the new worker activates itself (skipWaiting and
-// clientsClaim). A failed registration (private mode, blocked worker) must not
-// surface as an unhandled rejection; the app works without the worker.
-registerSW({
-  immediate: true,
-  onRegisterError: (err) => console.warn('service worker registration failed', err),
-})
+export const ready: Promise<unknown> =
+  slug !== null ? import('./public-status/boot').then((m) => m.bootPublicStatus(slug)) : import('./boot-app')

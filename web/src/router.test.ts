@@ -137,6 +137,19 @@ describe('role-based route guards', () => {
   })
 })
 
+describe('public status pages', () => {
+  it('are loaded from the hub as a new document, never inside the panel', async () => {
+    signedIn('viewer')
+    await go('/status/main')
+    expect(leave).toHaveBeenCalledWith('/status/main')
+    leave.mockReset()
+    // Only the slugs the public entry accepts leave the panel, so a full load
+    // can never come back here and loop.
+    for (const p of ['/status/Bad', '/status/a/b', '/status/']) expect((await go(p)).name, p).toBe('not-found')
+    expect(leave).not.toHaveBeenCalled()
+  })
+})
+
 describe('view stubs of this file', () => {
   // The vi.mock list at the top must name every view router.ts loads lazily;
   // a view left out would be imported for real and could time out again.
@@ -173,7 +186,7 @@ describe('route names used in the source', () => {
 
   it('define every route the plan lists', () => {
     const router = createAppRouter(createMemoryHistory())
-    const all = ['setup', 'login', 'overview', 'device', 'container-detail', 'board', 'alerts', 'settings', 'settings-devices', 'settings-rules', 'settings-channels', 'settings-silences', 'settings-status-pages', 'settings-users', 'settings-audit', 'settings-system', 'account', 'about', 'not-found']
+    const all = ['setup', 'login', 'overview', 'device', 'container-detail', 'board', 'alerts', 'settings', 'settings-devices', 'settings-rules', 'settings-channels', 'settings-silences', 'settings-status-pages', 'settings-users', 'settings-audit', 'settings-system', 'account', 'about', 'public-status', 'not-found']
     expect(all.filter((n) => !router.hasRoute(n))).toEqual([])
   })
 })

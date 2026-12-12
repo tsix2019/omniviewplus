@@ -4,9 +4,10 @@ import type { VitePWAOptions } from 'vite-plugin-pwa'
 // stream and agent downloads always go to the hub.
 export const pwaOptions: Partial<VitePWAOptions> = {
   registerType: 'autoUpdate',
-  // No injected registration: src/main.ts calls registerSW from
-  // virtual:pwa-register, which is bundled into the main chunk (the hub's
-  // Content-Security-Policy blocks inline scripts) and can catch a failure.
+  // No injected registration: src/boot-app.ts (the panel branch) calls
+  // registerSW from virtual:pwa-register, which is bundled into the panel chunk
+  // (the hub's Content-Security-Policy blocks inline scripts) and can catch a
+  // failure. The public status page must not register it.
   injectRegister: null,
   includeAssets: ['favicon.svg', 'icons/apple-touch-icon.png'],
   manifest: {
@@ -27,8 +28,10 @@ export const pwaOptions: Partial<VitePWAOptions> = {
   workbox: {
     globPatterns: ['**/*.{js,css,html,svg,png,webmanifest}'],
     navigateFallback: 'index.html',
-    // Hub routes must always reach the network (/metrics added beyond the brief).
-    navigateFallbackDenylist: [/^\/api\//, /^\/ws\//, /^\/dl\//, /^\/install\.(sh|ps1)$/, /^\/healthz$/, /^\/metrics$/],
+    // Hub routes must always reach the network (/metrics added beyond the brief),
+    // and so must status pages: the hub injects their meta tag into the shell,
+    // which a cached index.html lacks.
+    navigateFallbackDenylist: [/^\/api\//, /^\/ws\//, /^\/dl\//, /^\/install\.(sh|ps1)$/, /^\/healthz$/, /^\/metrics$/, /^\/status\//],
     runtimeCaching: [],
     cleanupOutdatedCaches: true,
     // A new service worker must not wait until every tab closes. Activate it immediately.
