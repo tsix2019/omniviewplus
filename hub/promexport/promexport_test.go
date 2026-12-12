@@ -412,3 +412,42 @@ func TestExport_DeviceNameInjection(t *testing.T) {
 		t.Fatalf("cpu = %+v", c)
 	}
 }
+
+// A look-alike internal name of another device cannot set a family's TYPE
+// or HELP: they come from the smallest internal name of the family (the
+// dotted one sorts first), and rows of a different type are dropped.
+func TestExport_LookAlikeNameDoesNotSetType(t *testing.T) {
+	e := hubtest.New(t)
+	ctx := context.Background()
+	low, err := e.Store.CreateDevice(ctx, "low", "", "hash-l", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	high, err := e.Store.CreateDevice(ctx, "high", "", "hash-h", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := e.Clock.Now().UnixMilli()
+	e.Store.AppendSamples([]store.SamplePoint{
+		{DeviceID: low, Metric: "net_rx.total", Label: "eth0", TS: now, Value: 1},  // untyped look-alike
+		{DeviceID: high, Metric: "net.rx_total", Label: "eth0", TS: now, Value: 2}, // the counter
+	})
+	if err := e.Store.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if err := New(Options{Store: e.Store, Clock: e.Clock, Online: e.Ingest.Online}).Export(ctx, &buf); err != nil {
+		t.Fatal(err)
+	}
+	fams, err := promtext.Parse(&buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := family(t, fams, "ovp_net_rx_total")
+	if f.Type != "counter" || !strings.Contains(f.Help, "net.rx_total") {
+		t.Fatalf("family = %s %q, want counter with the help of net.rx_total", f.Type, f.Help)
+	}
+	if len(f.Samples) != 1 || f.Samples[0].Labels["device_id"] != strconv.FormatInt(high, 10) || f.Samples[0].Value != 2 {
+		t.Fatalf("samples = %+v, want only the counter of device %d", f.Samples, high)
+	}
+}

@@ -79,45 +79,24 @@ func (e *Exporter) Export(ctx context.Context, out io.Writer) error {
 	w := promtext.NewWriter(out)
 
 	// ---- series ----
-	type item struct {
-		name string
-		row  store.LatestRow
-	}
-	items := make([]item, 0, len(rows))
+	// rows is filtered and sorted in place; names[i] is the exported name of rows[i].
+	names := make([]string, 0, len(rows))
+	kept := rows[:0]
 	for _, r := range rows {
 		if n := promtext.MetricName(r.Metric); !fixedNames[n] {
-			items = append(items, item{name: n, row: r})
+			kept = append(kept, r)
+			names = append(names, n)
 		}
 	}
-	sort.Slice(items, func(i, j int) bool {
-		a, b := items[i], items[j]
-		switch {
-		case a.name != b.name:
-			return a.name < b.name
-		case a.row.DeviceID != b.row.DeviceID:
-			return a.row.DeviceID < b.row.DeviceID
-		case a.row.Label != b.row.Label:
-			return a.row.Label < b.row.Label
-		default:
-			return a.row.Metric < b.row.Metric
+	series := seriesOrder{rows: kept, names: names}
+	sort.Sort(series)
+	for start := 0; start < len(kept); {
+		end := start + 1
+		for end < len(kept) && names[end] == names[start] {
+			end++
 		}
-	})
-	var prevName string
-	var prevDevice int64
-	var prevLabel string
-	for _, it := range items {
-		newFamily := it.name != prevName
-		if newFamily {
-			w.Family(it.name, promtext.TypeFor(it.row.Metric), "OmniViewPlus metric "+it.row.Metric)
-		} else if it.row.DeviceID == prevDevice && it.row.Label == prevLabel {
-			continue // two internal metrics map to the same exported name; keep the first
-		}
-		prevName, prevDevice, prevLabel = it.name, it.row.DeviceID, it.row.Label
-		w.Sample(it.name, []promtext.Label{
-			{Name: "device", Value: it.row.Device},
-			{Name: "device_id", Value: strconv.FormatInt(it.row.DeviceID, 10)},
-			{Name: "label", Value: it.row.Label},
-		}, it.row.Value, it.row.TS)
+		writeSeriesFamily(w, names[start], kept[start:end])
+		start = end
 	}
 
 	// ---- devices ----
@@ -179,4 +158,62 @@ func (e *Exporter) Export(ctx context.Context, out io.Writer) error {
 	}
 
 	return w.Flush()
+}
+
+// seriesOrder sorts series rows by exported name, device, label and internal
+// name, swapping the rows and their exported names together.
+type seriesOrder struct {
+	rows  []store.LatestRow
+	names []string
+}
+
+func (o seriesOrder) Len() int { return len(o.rows) }
+func (o seriesOrder) Swap(i, j int) {
+	o.rows[i], o.rows[j] = o.rows[j], o.rows[i]
+	o.names[i], o.names[j] = o.names[j], o.names[i]
+}
+func (o seriesOrder) Less(i, j int) bool {
+	a, b := &o.rows[i], &o.rows[j]
+	switch {
+	case o.names[i] != o.names[j]:
+		return o.names[i] < o.names[j]
+	case a.DeviceID != b.DeviceID:
+		return a.DeviceID < b.DeviceID
+	case a.Label != b.Label:
+		return a.Label < b.Label
+	default:
+		return a.Metric < b.Metric
+	}
+}
+
+// writeSeriesFamily writes one family from its rows, sorted by seriesOrder.
+// Several internal names can map to one exported name (net.rx_total and
+// net_rx.total). The smallest internal name of the family, which is the
+// dotted one because '.' sorts before '_', sets TYPE and HELP, and rows of
+// a different type are dropped, so no device's look-alike name decides the
+// type of another device's series. Of the remaining rows, one per device
+// and label is kept: the one with the smallest internal name.
+func writeSeriesFamily(w *promtext.Writer, name string, rows []store.LatestRow) {
+	canon := rows[0].Metric
+	for i := range rows {
+		canon = min(canon, rows[i].Metric)
+	}
+	typ := promtext.TypeFor(canon)
+	w.Family(name, typ, "OmniViewPlus metric "+canon)
+	var prev *store.LatestRow
+	for i := range rows {
+		r := &rows[i]
+		if r.Metric != canon && promtext.TypeFor(r.Metric) != typ {
+			continue
+		}
+		if prev != nil && r.DeviceID == prev.DeviceID && r.Label == prev.Label {
+			continue
+		}
+		prev = r
+		w.Sample(name, []promtext.Label{
+			{Name: "device", Value: r.Device},
+			{Name: "device_id", Value: strconv.FormatInt(r.DeviceID, 10)},
+			{Name: "label", Value: r.Label},
+		}, r.Value, r.TS)
+	}
 }
