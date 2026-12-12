@@ -1007,6 +1007,12 @@ func TestInstallDoesNotHangOnAFIFO(t *testing.T) {
 
 const wantHelperPathUnit = `[Unit]
 Description=OmniViewPlus agent upgrade requests
+# The agent writes one request per upgrade, confirmation or rollback. If
+# upgrades stop because ovp-agent-upgrade.path or .service failed with
+# "trigger-limit-hit" or "start-limit-hit" (the spool was flooded or
+# broken), fix the cause, wait a minute, then run:
+#   systemctl reset-failed ovp-agent-upgrade.path ovp-agent-upgrade.service
+#   systemctl start ovp-agent-upgrade.path
 
 [Path]
 PathExists=/var/lib/ovp-agent/upgrade/request
@@ -1023,6 +1029,12 @@ Description=OmniViewPlus agent upgrade helper
 Documentation=https://github.com/tsix2019/omniviewplus
 StartLimitIntervalSec=60s
 StartLimitBurst=10
+# The agent writes one request per upgrade, confirmation or rollback. If
+# upgrades stop because ovp-agent-upgrade.path or .service failed with
+# "trigger-limit-hit" or "start-limit-hit" (the spool was flooded or
+# broken), fix the cause, wait a minute, then run:
+#   systemctl reset-failed ovp-agent-upgrade.path ovp-agent-upgrade.service
+#   systemctl start ovp-agent-upgrade.path
 
 [Service]
 Type=oneshot

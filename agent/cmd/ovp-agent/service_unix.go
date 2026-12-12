@@ -991,7 +991,7 @@ WantedBy=multi-user.target
 func helperPathUnit(stateDir string) string {
 	return `[Unit]
 Description=` + meta.Name + ` agent upgrade requests
-
+` + helperRecovery + `
 [Path]
 PathExists=` + filepath.Join(stateDir, spoolName, "request") + `
 Unit=` + helperService + `
@@ -1002,6 +1002,16 @@ TriggerLimitBurst=10
 WantedBy=multi-user.target
 `
 }
+
+// helperRecovery is written into both helper units, so that "systemctl cat"
+// shows how to recover from the limits (see helperPathUnit).
+const helperRecovery = `# The agent writes one request per upgrade, confirmation or rollback. If
+# upgrades stop because ovp-agent-upgrade.path or .service failed with
+# "trigger-limit-hit" or "start-limit-hit" (the spool was flooded or
+# broken), fix the cause, wait a minute, then run:
+#   systemctl reset-failed ovp-agent-upgrade.path ovp-agent-upgrade.service
+#   systemctl start ovp-agent-upgrade.path
+`
 
 // helperGuard is the shell script of the helper unit's ExecStartPre=, run by
 // /bin/sh: it fails unless /opt/ovp-agent is a directory and its ovp-agent a
@@ -1044,7 +1054,7 @@ Description=` + meta.Name + ` agent upgrade helper
 Documentation=` + meta.RepoURL + `
 StartLimitIntervalSec=60s
 StartLimitBurst=10
-
+` + helperRecovery + `
 [Service]
 Type=oneshot
 ExecStartPre=/bin/sh -c '` + helperGuard + `'
