@@ -9,6 +9,7 @@ import { END_REASONS, FAIL_CODES } from '@/models/logStream'
 import { WINDOW_SCOPES } from '@/models/maintenance'
 import { SORT_KEYS } from '@/models/overview'
 import { KINDS, PROBE_STATUSES } from '@/models/probeWizard'
+import { INCIDENT_STATUSES, ITEM_TYPES, THEMES } from '@/models/statusPages'
 import { metricLabelKey, RULE_KINDS, RULE_METRICS, SCOPE_TYPES } from '@/models/rules'
 import { CYCLE_KINDS, DIRECTIONS } from '@/models/traffic'
 import en from './en.json'
@@ -53,6 +54,10 @@ describe('keys built at run time', () => {
       ...['cycleDay', 'cycleDays', 'quota', 'anchor', 'expires', 'tz', 'price', 'iface'].map((e) => `traffic.errors.${e}`),
       ...WIDGET_TYPES.map((w) => `dashboards.types.${w}`),
       ...['tooMany', 'bounds', 'duplicateId', 'noDevices', 'tooManyDevices', 'noDevice', 'metric', 'label', 'range', 'group', 'limit', 'text', 'title', 'name'].map((e) => `dashboards.errors.${e}`),
+      ...INCIDENT_STATUSES.map((s) => `statusPages.incidentStatus.${s}`),
+      ...ITEM_TYPES.map((s) => `statusPages.items.type.${s}`),
+      ...THEMES.map((s) => `statusPages.themes.${s}`),
+      ...['slug', 'title', 'description', 'domain', 'domainPanel', 'items', 'itemName', 'itemTarget', 'incidentTitle', 'incidentBody', 'conflict', 'limit'].map((e) => `statusPages.errors.${e}`),
       ...CHANNEL_TYPES.flatMap((c) => [`channels.type.${c}`, `channels.help.${c}`, ...CHANNEL_FIELDS[c].map((f) => `channels.field.${f.key}`)]),
     ]
     expect(need.filter((k) => !EN.has(k))).toEqual([])

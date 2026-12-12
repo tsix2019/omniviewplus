@@ -46,6 +46,7 @@ export const routes: RouteRecordRaw[] = [
       { path: 'rules', name: 'settings-rules', component: () => import('./views/SettingsRulesView.vue'), meta: { minRole: 'operator', titleKey: 'settings.nav.rules' } },
       { path: 'channels', name: 'settings-channels', component: () => import('./views/SettingsChannelsView.vue'), meta: { minRole: 'operator', titleKey: 'settings.nav.channels' } },
       { path: 'silences', name: 'settings-silences', component: () => import('./views/SettingsSilencesView.vue'), meta: { minRole: 'operator', titleKey: 'settings.nav.silences' } },
+      { path: 'status-pages', name: 'settings-status-pages', component: () => import('./views/StatusPagesView.vue'), meta: { minRole: 'operator', titleKey: 'statusPages.nav' } },
       { path: 'users', name: 'settings-users', component: () => import('./views/SettingsUsersView.vue'), meta: { minRole: 'admin', titleKey: 'settings.nav.users' } },
       { path: 'audit', name: 'settings-audit', component: () => import('./views/SettingsAuditView.vue'), meta: { minRole: 'admin', titleKey: 'settings.nav.audit' } },
       { path: 'system', name: 'settings-system', component: () => import('./views/SettingsSystemView.vue'), meta: { minRole: 'admin', titleKey: 'settings.nav.system' } },

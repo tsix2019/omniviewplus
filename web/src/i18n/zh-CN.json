@@ -1333,5 +1333,65 @@
       "delay": "延迟须为 1 到 10080（7 天）之间的整数分钟。",
       "channels": "最多选择 20 个渠道。"
     }
+  },
+  "statusPages": {
+    "nav": "状态页",
+    "title": "状态页",
+    "new": "新建状态页",
+    "empty": "还没有状态页。",
+    "col": { "title": "标题", "address": "公开地址", "state": "状态", "domain": "独立域名", "items": "条目", "actions": "操作" },
+    "published": "已发布",
+    "draft": "草稿",
+    "incidents": "事件公告",
+    "confirmDelete": "删除「{name}」及其全部事件公告？它的公开地址将失效，且无法撤销。",
+    "formTitleNew": "新建状态页",
+    "formTitleEdit": "编辑状态页",
+    "privacy": "公开页面只显示对外显示名、状态、可用率和事件公告。",
+    "fields": {
+      "title": "标题",
+      "slug": "地址（/status/…）",
+      "description": "描述",
+      "domain": "独立域名（可空）",
+      "domainHelp": "把这个域名解析到服务端后，它的根路径只显示这个状态页。",
+      "theme": "主题",
+      "published": "发布（无需登录即可访问）"
+    },
+    "themes": { "auto": "跟随系统", "light": "浅色", "dark": "深色" },
+    "items": {
+      "title": "条目",
+      "addDevice": "添加设备",
+      "addProbe": "添加探测",
+      "addHeading": "添加标题",
+      "type": { "device": "设备", "probe": "探测", "heading": "标题" },
+      "target": "对应",
+      "choose": "请选择…",
+      "name": "对外显示名",
+      "namePlaceholder": "例如 API",
+      "headingPlaceholder": "例如 核心服务",
+      "listFailed": "无法加载可选的设备或探测，请稍后再试。"
+    },
+    "saved": "状态页已保存。",
+    "incidentPanel": "「{title}」的事件公告",
+    "incidentNew": "发布公告",
+    "incidentEdit": "编辑公告",
+    "incidentFields": { "title": "标题", "status": "状态", "body": "内容（纯文本）" },
+    "incidentStatus": { "investigating": "调查中", "identified": "已定位", "monitoring": "观察中", "resolved": "已解决" },
+    "post": "发布",
+    "noIncidents": "没有事件公告。",
+    "latestOnly": "只显示最近 50 条。",
+    "errors": {
+      "slug": "地址只能用 a–z、0–9 和 -，最多 40 个字符。",
+      "title": "请填写标题，最多 100 个字符。",
+      "description": "描述最多 2000 个字符。",
+      "domain": "只填主机名，例如 status.example.com；不能用 IP 地址。",
+      "domainPanel": "面板自己的主机名不能用作状态页域名。",
+      "items": "一个状态页最多 100 个条目。",
+      "itemName": "每个条目都需要对外显示名。",
+      "itemTarget": "请为每个设备或探测条目选择对应对象。",
+      "incidentTitle": "请填写标题，最多 200 个字符。",
+      "incidentBody": "内容最多 10000 个字符。",
+      "conflict": "这个地址或独立域名已被另一个状态页使用。",
+      "limit": "最多只能有 50 个状态页。"
+    }
   }
 }

@@ -32,6 +32,7 @@ export const SETTINGS_NAV: readonly NavItem[] = [
   { name: 'settings-rules', labelKey: 'settings.nav.rules', minRole: 'operator', icon: 'gear' },
   { name: 'settings-channels', labelKey: 'settings.nav.channels', minRole: 'operator', icon: 'gear' },
   { name: 'settings-silences', labelKey: 'settings.nav.silences', minRole: 'operator', icon: 'gear' },
+  { name: 'settings-status-pages', labelKey: 'statusPages.nav', minRole: 'operator', icon: 'gear' },
   { name: 'settings-users', labelKey: 'settings.nav.users', minRole: 'admin', icon: 'gear' },
   { name: 'settings-audit', labelKey: 'settings.nav.audit', minRole: 'admin', icon: 'gear' },
   { name: 'settings-system', labelKey: 'settings.nav.system', minRole: 'admin', icon: 'gear' },

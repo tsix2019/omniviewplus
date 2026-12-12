@@ -38,6 +38,7 @@ vi.mock('./views/SettingsSilencesView.vue', page)
 vi.mock('./views/SettingsSystemView.vue', page)
 vi.mock('./views/SettingsUsersView.vue', page)
 vi.mock('./views/SetupView.vue', page)
+vi.mock('./views/StatusPagesView.vue', page)
 vi.mock('@/api/client', async (importOriginal) => ({ ...(await importOriginal<typeof import('@/api/client')>()), apiFetch: vi.fn() }))
 const api = vi.mocked(apiFetch)
 const leave = vi.mocked(hardNavigate)
@@ -70,6 +71,7 @@ describe('role-based route guards', () => {
     signedIn('viewer')
     expect((await go('/board')).name).toBe('board')
     expect((await go('/settings/devices')).name).toBe('overview')
+    expect((await go('/settings/status-pages')).name).toBe('overview')
     expect((await go('/settings/users')).name).toBe('overview')
     expect((await go('/account')).name).toBe('account')
     expect((await go('/about')).name).toBe('about')
@@ -79,6 +81,7 @@ describe('role-based route guards', () => {
     signedIn('operator')
     expect((await go('/settings')).name).toBe('settings-devices')
     expect((await go('/settings/silences')).name).toBe('settings-silences')
+    expect((await go('/settings/status-pages')).name).toBe('settings-status-pages')
     expect((await go('/settings/audit')).name).toBe('overview')
     expect((await go('/settings/system')).name).toBe('overview')
   })
@@ -170,7 +173,7 @@ describe('route names used in the source', () => {
 
   it('define every route the plan lists', () => {
     const router = createAppRouter(createMemoryHistory())
-    const all = ['setup', 'login', 'overview', 'device', 'container-detail', 'board', 'alerts', 'settings', 'settings-devices', 'settings-rules', 'settings-channels', 'settings-silences', 'settings-users', 'settings-audit', 'settings-system', 'account', 'about', 'not-found']
+    const all = ['setup', 'login', 'overview', 'device', 'container-detail', 'board', 'alerts', 'settings', 'settings-devices', 'settings-rules', 'settings-channels', 'settings-silences', 'settings-status-pages', 'settings-users', 'settings-audit', 'settings-system', 'account', 'about', 'not-found']
     expect(all.filter((n) => !router.hasRoute(n))).toEqual([])
   })
 })

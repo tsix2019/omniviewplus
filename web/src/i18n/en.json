@@ -1333,5 +1333,65 @@
       "delay": "The delay must be a whole number of minutes between 1 and 10080 (7 days).",
       "channels": "Choose at most 20 channels."
     }
+  },
+  "statusPages": {
+    "nav": "Status pages",
+    "title": "Status pages",
+    "new": "New status page",
+    "empty": "No status pages yet.",
+    "col": { "title": "Title", "address": "Public address", "state": "State", "domain": "Custom domain", "items": "Items", "actions": "Actions" },
+    "published": "Published",
+    "draft": "Draft",
+    "incidents": "Incidents",
+    "confirmDelete": "Delete \"{name}\" and its incidents? Its public address stops working. This cannot be undone.",
+    "formTitleNew": "New status page",
+    "formTitleEdit": "Edit status page",
+    "privacy": "The public page only shows the public names, the status, the uptime and your incident notes.",
+    "fields": {
+      "title": "Title",
+      "slug": "Address (/status/…)",
+      "description": "Description",
+      "domain": "Custom domain (optional)",
+      "domainHelp": "Point this host name at the hub; its root then shows this page and nothing else.",
+      "theme": "Theme",
+      "published": "Published (visible without signing in)"
+    },
+    "themes": { "auto": "Follow the system", "light": "Light", "dark": "Dark" },
+    "items": {
+      "title": "Items",
+      "addDevice": "Add device",
+      "addProbe": "Add probe",
+      "addHeading": "Add heading",
+      "type": { "device": "Device", "probe": "Probe", "heading": "Heading" },
+      "target": "Shows",
+      "choose": "Choose…",
+      "name": "Public name",
+      "namePlaceholder": "e.g. API",
+      "headingPlaceholder": "e.g. Core services",
+      "listFailed": "Could not load the devices or probes to choose from. Try again later."
+    },
+    "saved": "Status page saved.",
+    "incidentPanel": "Incidents of \"{title}\"",
+    "incidentNew": "Post an update",
+    "incidentEdit": "Edit incident",
+    "incidentFields": { "title": "Title", "status": "State", "body": "Message (plain text)" },
+    "incidentStatus": { "investigating": "Investigating", "identified": "Identified", "monitoring": "Monitoring", "resolved": "Resolved" },
+    "post": "Post",
+    "noIncidents": "No incidents.",
+    "latestOnly": "Showing the 50 most recent incidents.",
+    "errors": {
+      "slug": "The address may use a–z, 0–9 and -, at most 40 characters.",
+      "title": "Enter a title of at most 100 characters.",
+      "description": "The description can be at most 2000 characters.",
+      "domain": "Enter a host name only, such as status.example.com. IP addresses are not allowed.",
+      "domainPanel": "The panel's own host name cannot be a status page domain.",
+      "items": "A page can have at most 100 items.",
+      "itemName": "Every item needs a public name.",
+      "itemTarget": "Choose what every device or probe item shows.",
+      "incidentTitle": "Enter a title of at most 200 characters.",
+      "incidentBody": "The message can be at most 10000 characters.",
+      "conflict": "Another status page already uses this address or custom domain.",
+      "limit": "There can be at most 50 status pages."
+    }
   }
 }
