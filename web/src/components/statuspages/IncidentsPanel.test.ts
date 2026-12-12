@@ -65,6 +65,21 @@ describe('IncidentsPanel', () => {
     expect((w.find('[data-field="incidentTitle"]').element as HTMLInputElement).value).toBe('')
   })
 
+  it('posts once when Enter is pressed again while the post is under way', async () => {
+    const w = mount(IncidentsPanel, { props: { page }, ...mountOptions() })
+    await flushPromises()
+    let answer: (v: unknown) => void = () => {}
+    vi.mocked(apiFetch).mockImplementationOnce(() => new Promise((r) => (answer = r)))
+    await w.find('[data-field="incidentTitle"]').setValue('Slow API')
+    // Enter in the title field submits the form; the disabled button does not stop that.
+    await w.find('form').trigger('submit')
+    await w.find('form').trigger('submit')
+    answer({ ...incident, id: 8, title: 'Slow API' })
+    await flushPromises()
+    expect(vi.mocked(apiFetch).mock.calls.filter((c) => c[0] === 'POST')).toHaveLength(1)
+    expect(w.findAll('[data-incident="8"]')).toHaveLength(1)
+  })
+
   it('does not post an incident without a title', async () => {
     const w = mount(IncidentsPanel, { props: { page }, ...mountOptions() })
     await flushPromises()

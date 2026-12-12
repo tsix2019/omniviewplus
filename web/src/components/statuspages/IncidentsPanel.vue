@@ -66,6 +66,8 @@ function edit(i: StatusIncident): void {
 }
 
 async function submit(): Promise<void> {
+  // Enter in a field submits the form even while the button is disabled.
+  if (busy.value) return
   const input = { title: form.value.title.trim(), status: form.value.status, body: form.value.body.trim() }
   errors.value = validateIncident(input)
   if (errors.value.length > 0) return
