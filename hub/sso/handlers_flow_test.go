@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -373,6 +374,7 @@ func TestOIDC_IssuerChangeDoesNotReuseLinks(t *testing.T) {
 	if err := f.e.Store.LinkOIDCSubject(ctx, viewer, f.key("sub-alice")); err != nil {
 		t.Fatal(err)
 	}
+	idp1 := f.idp.Issuer()
 	idp2 := newTestIDP(t, f.e.Clock) // same Subject "sub-alice"
 	if err := f.svc.Save(ctx, Settings{Enabled: true, Issuer: idp2.Issuer(), ClientID: idp2.clientID, ClientSecret: idp2.clientSecret}); err != nil {
 		t.Fatal(err)
@@ -391,8 +393,26 @@ func TestOIDC_IssuerChangeDoesNotReuseLinks(t *testing.T) {
 		t.Fatal("auto-created sign-in failed")
 	}
 	me := browse(t, f.e, http.MethodGet, "/api/v1/me", nil, sess)
-	if strings.Contains(me.Body.String(), `"username":"viewer"`) {
-		t.Fatalf("the new provider's account signed in as the linked viewer: %s", me.Body)
+	if me.Code != http.StatusOK {
+		t.Fatalf("/me = %d %s", me.Code, me.Body)
+	}
+	who := decodeBody[struct {
+		User struct {
+			ID       int64  `json:"id"`
+			Username string `json:"username"`
+		} `json:"user"`
+	}](t, me.Body.Bytes()).User
+	if who.Username != "alice" || who.ID == viewer {
+		t.Fatalf("/me = %s, want the new user alice", me.Body)
+	}
+	got, err := f.e.Store.UserByOIDCSubject(ctx, subjectKey(idp2.Issuer(), "sub-alice"))
+	if err != nil || got.ID != who.ID {
+		t.Fatalf("new provider's subject = %+v, %v", got, err)
+	}
+	// The viewer's link to the old provider is untouched (dormant).
+	old, err := f.e.Store.UserByOIDCSubject(ctx, subjectKey(idp1, "sub-alice"))
+	if err != nil || old.ID != viewer {
+		t.Fatalf("old link = %+v, %v", old, err)
 	}
 }
 
@@ -429,26 +449,28 @@ func TestOIDC_NonceMismatch(t *testing.T) {
 func TestOIDC_InvalidTokens(t *testing.T) {
 	cases := []struct {
 		name   string
-		claims map[string]any
+		claims func(now time.Time) map[string]any // now is the hub's (fake) clock
 	}{
-		{"other issuer", map[string]any{"iss": "https://evil.example"}},
-		{"other audience", map[string]any{"aud": "someone-else"}},
-		{"expired", map[string]any{"exp": float64(time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC).Unix())}},
-		{"empty sub", map[string]any{"sub": ""}},
-		{"sub with control characters", map[string]any{"sub": "a\nb"}},
-		{"overlong sub", map[string]any{"sub": strings.Repeat("s", 256)}},
-		{"several audiences without azp", map[string]any{"aud": []any{"ovp", "other"}}},
-		{"azp names another client", map[string]any{"azp": "other"}},
-		{"iat far in the future", map[string]any{"iat": float64(time.Now().Add(24 * time.Hour).Unix())}},
+		{"other issuer", func(time.Time) map[string]any { return map[string]any{"iss": "https://evil.example"} }},
+		{"other audience", func(time.Time) map[string]any { return map[string]any{"aud": "someone-else"} }},
+		{"expired", func(now time.Time) map[string]any {
+			return map[string]any{"exp": float64(now.Add(-time.Second).Unix())}
+		}},
+		{"empty sub", func(time.Time) map[string]any { return map[string]any{"sub": ""} }},
+		{"sub with control characters", func(time.Time) map[string]any { return map[string]any{"sub": "a\nb"} }},
+		{"overlong sub", func(time.Time) map[string]any { return map[string]any{"sub": strings.Repeat("s", 256)} }},
+		{"several audiences without azp", func(time.Time) map[string]any { return map[string]any{"aud": []any{"ovp", "other"}} }},
+		{"azp names another client", func(time.Time) map[string]any { return map[string]any{"azp": "other"} }},
+		{"iat far in the future", func(now time.Time) map[string]any {
+			return map[string]any{"iat": float64(now.Add(maxIssuedAtSkew + time.Minute).Unix())}
+		}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			f := newFlowFixture(t, func(s *Settings) { s.AutoCreate = true })
-			if c.name == "iat far in the future" {
-				c.claims["iat"] = float64(f.e.Clock.Now().Add(time.Hour).Unix())
-			}
+			claims := c.claims(f.e.Clock.Now())
 			f.idp.Configure(func(p *testIDP) {
-				for k, v := range c.claims {
+				for k, v := range claims {
 					p.Claims[k] = v
 				}
 			})
@@ -465,6 +487,38 @@ func TestOIDC_InvalidTokens(t *testing.T) {
 	f.idp.Configure(func(p *testIDP) { p.Claims["aud"] = []any{"ovp", "other"}; p.Claims["azp"] = "ovp" })
 	if rec := f.login(t); sessionCookie(rec.Header()) == nil {
 		t.Fatalf("azp sign-in failed: %s", rec.Header().Get("Location"))
+	}
+}
+
+// Tokens with alg "none" or a symmetric algorithm are refused, even when the
+// discovery document claims to support them: HS256 signed with the client
+// secret (the classic key-confusion forgery) or with the provider's public
+// key must not verify.
+func TestOIDC_UnsafeAlgorithms(t *testing.T) {
+	for _, c := range []struct {
+		name, alg string
+		advertise bool
+	}{
+		{"none", "none", false},
+		{"none advertised", "none", true},
+		{"HS256 with the client secret", "HS256", false},
+		{"HS256 with the client secret, advertised", "HS256", true},
+		{"HS256 with the public key", "HS256-pub", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFlowFixture(t, func(s *Settings) { s.AutoCreate = true })
+			f.idp.Configure(func(p *testIDP) {
+				p.Alg = c.alg
+				if c.advertise {
+					p.Discovery = map[string]any{"id_token_signing_alg_values_supported": []string{"none", "HS256", "RS256"}}
+				}
+			})
+			rec := f.login(t)
+			wantLoginError(t, rec.Code, rec.Header(), "invalid_token")
+			if f.linkedUsers(t) != 0 {
+				t.Fatal("a user was created from an unsigned or HMAC-signed token")
+			}
+		})
 	}
 }
 
@@ -588,6 +642,41 @@ func TestOIDC_ReplayedFlowCookie(t *testing.T) {
 	f.callback(t, url.Values{"code": {code}, "state": {"wrong"}}, ck)
 	rec := f.callback(t, url.Values{"code": {code}, "state": {state}}, ck)
 	wantLoginError(t, rec.Code, rec.Header(), "flow_expired")
+}
+
+// When the used-flow table is full of live flows, a callback fails closed
+// (flow_expired) before the provider is contacted, and writes no audit row.
+func TestOIDC_UsedFlowTableFull(t *testing.T) {
+	f := newFlowFixture(t, func(s *Settings) { s.AutoCreate = true })
+	authURL, ck := f.start(t)
+	code, state := f.idp.Authorize(authURL)
+	live := f.e.Clock.Now().Add(flowTTL).UnixMilli()
+	f.svc.used.mu.Lock()
+	f.svc.used.exps = make(map[string]int64, maxUsedFlows)
+	for i := range maxUsedFlows {
+		f.svc.used.exps[strconv.Itoa(i)] = live
+	}
+	f.svc.used.mu.Unlock()
+	rec := f.callback(t, url.Values{"code": {code}, "state": {state}}, ck)
+	wantLoginError(t, rec.Code, rec.Header(), "flow_expired")
+	if n := f.idp.TokenCalls(); n != 0 {
+		t.Fatalf("token calls = %d, want 0", n)
+	}
+	if n := f.audits(t, "login.oidc_fail"); n != 0 {
+		t.Fatalf("login.oidc_fail audit rows = %d, want 0", n)
+	}
+	if f.linkedUsers(t) != 0 {
+		t.Fatal("a user was created")
+	}
+}
+
+// The state is compared before the provider's error is read: a forged
+// error response with the wrong state is a state mismatch.
+func TestOIDC_WrongStateWithError(t *testing.T) {
+	f := newFlowFixture(t, func(s *Settings) { s.AutoCreate = true })
+	_, ck := f.start(t)
+	rec := f.callback(t, url.Values{"error": {"access_denied"}, "state": {"attacker-chosen"}}, ck)
+	wantLoginError(t, rec.Code, rec.Header(), "state_mismatch")
 }
 
 // The provider refuses a code it has already redeemed.

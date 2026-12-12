@@ -2,6 +2,7 @@ package sso
 
 import (
 	"crypto"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -42,6 +43,10 @@ type testIDP struct {
 	ForceNonce     string          // when set, ID tokens carry this nonce instead of the requested one
 	Discovery      map[string]any  // entries that replace those of the discovery document
 	SignKey        *rsa.PrivateKey // when set, ID tokens are signed with it instead of the published key
+	// Alg, when set, signs ID tokens unsafely: "none" (no signature),
+	// "HS256" (HMAC with the client secret) or "HS256-pub" (HMAC with the
+	// published RSA key's modulus, the key-confusion forgery).
+	Alg string
 }
 
 type idpGrant struct{ nonce, challenge, redirectURI string }
@@ -181,7 +186,7 @@ func (p *testIDP) token(w http.ResponseWriter, r *http.Request) {
 	code := r.PostForm.Get("code")
 	g, found := p.grants[code]
 	delete(p.grants, code)
-	subject, forceNonce, signKey := p.Subject, p.ForceNonce, p.SignKey
+	subject, forceNonce, signKey, alg := p.Subject, p.ForceNonce, p.SignKey, p.Alg
 	extra := map[string]any{}
 	for k, v := range p.Claims {
 		extra[k] = v
@@ -213,8 +218,33 @@ func (p *testIDP) token(w http.ResponseWriter, r *http.Request) {
 		"access_token": "test-access-token",
 		"token_type":   "Bearer",
 		"expires_in":   300,
-		"id_token":     p.sign(claims, signKey),
+		"id_token":     p.signWith(alg, claims, signKey),
 	})
+}
+
+// signWith signs with alg (see testIDP.Alg); "" is RS256.
+func (p *testIDP) signWith(alg string, claims map[string]any, key *rsa.PrivateKey) string {
+	enc := func(v any) string {
+		b, err := json.Marshal(v)
+		if err != nil {
+			panic(err)
+		}
+		return base64.RawURLEncoding.EncodeToString(b)
+	}
+	switch alg {
+	case "none":
+		return enc(map[string]string{"alg": "none", "typ": "JWT"}) + "." + enc(claims) + "."
+	case "HS256", "HS256-pub":
+		secret := []byte(p.clientSecret)
+		if alg == "HS256-pub" {
+			secret = p.key.N.Bytes()
+		}
+		input := enc(map[string]string{"alg": "HS256", "kid": "k1", "typ": "JWT"}) + "." + enc(claims)
+		m := hmac.New(sha256.New, secret)
+		m.Write([]byte(input))
+		return input + "." + base64.RawURLEncoding.EncodeToString(m.Sum(nil))
+	}
+	return p.sign(claims, key)
 }
 
 // sign builds an RS256 JWT by hand (header.payload.signature, base64url without padding).
