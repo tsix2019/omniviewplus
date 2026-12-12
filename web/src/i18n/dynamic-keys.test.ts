@@ -4,6 +4,7 @@ import { DETAIL_KEYS, KINDS as ATTENTION_KINDS, SEVERITIES as ATTENTION_SEVERITI
 import { BOARD_METRICS } from '@/models/board'
 import { DEEP_TABS } from '@/models/capabilities'
 import { CHANNEL_FIELDS, CHANNEL_TYPES } from '@/models/channels'
+import { WIDGET_TYPES } from '@/models/dashboards'
 import { END_REASONS, FAIL_CODES } from '@/models/logStream'
 import { WINDOW_SCOPES } from '@/models/maintenance'
 import { SORT_KEYS } from '@/models/overview'
@@ -50,6 +51,8 @@ describe('keys built at run time', () => {
       ...CYCLE_KINDS.map((k) => `traffic.form.kinds.${k}`),
       ...DIRECTIONS.map((d) => `traffic.form.directions.${d}`),
       ...['cycleDay', 'cycleDays', 'quota', 'anchor', 'expires', 'tz', 'price', 'iface'].map((e) => `traffic.errors.${e}`),
+      ...WIDGET_TYPES.map((w) => `dashboards.types.${w}`),
+      ...['tooMany', 'bounds', 'duplicateId', 'noDevices', 'tooManyDevices', 'noDevice', 'metric', 'label', 'range', 'group', 'limit', 'text', 'title', 'name'].map((e) => `dashboards.errors.${e}`),
       ...CHANNEL_TYPES.flatMap((c) => [`channels.type.${c}`, `channels.help.${c}`, ...CHANNEL_FIELDS[c].map((f) => `channels.field.${f.key}`)]),
     ]
     expect(need.filter((k) => !EN.has(k))).toEqual([])
