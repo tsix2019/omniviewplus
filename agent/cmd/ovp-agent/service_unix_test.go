@@ -1052,7 +1052,7 @@ MemoryDenyWriteExecute=yes
 SystemCallArchitectures=native
 SystemCallFilter=@system-service
 RestrictAddressFamilies=AF_UNIX
-ReadWritePaths=/opt/ovp-agent /var/lib/ovp-agent/upgrade
+ReadWritePaths=/opt/ovp-agent /var/lib/ovp-agent
 `
 
 func TestInstallSystemdRootOwnedLayout(t *testing.T) {

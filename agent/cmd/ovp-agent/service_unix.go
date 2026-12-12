@@ -1020,8 +1020,16 @@ const helperGuard = `d=` + ownedBinDir + `; f=$$d/ovp-agent; ` +
 // helperServiceUnit returns ovp-agent-upgrade.service, the root oneshot that
 // runs the installed, root-owned binary as the upgrade helper. Root keeps
 // only CAP_DAC_OVERRIDE, to enter the service user's 0700 spool; renaming,
-// linking and chmod in its own /opt/ovp-agent need no capability. It may
-// write only there and in the spool, and has no network.
+// linking and chmod in its own /opt/ovp-agent need no capability. It has no
+// network and may write only /opt/ovp-agent and the state directory.
+//
+// ReadWritePaths= names the state directory, not the spool in it (decision
+// D47): systemd resolves symlinks in these paths when it sets up the
+// namespace, and the spool's entry belongs to the service user, who could
+// swap it for a symlink to /etc and so make /etc writable for the helper.
+// The state directory's own entry lies in a root-owned directory. The
+// helper itself works only in the spool, which it opens without following
+// links (package upgradehelper).
 //
 // ExecStartPre= (helperGuard) checks with a fixed system tool, before the
 // agent binary runs at all, that root owns /opt/ovp-agent and the binary and
@@ -1065,7 +1073,7 @@ MemoryDenyWriteExecute=yes
 SystemCallArchitectures=native
 SystemCallFilter=@system-service
 RestrictAddressFamilies=AF_UNIX
-ReadWritePaths=` + ownedBinDir + ` ` + spool + `
+ReadWritePaths=` + ownedBinDir + ` ` + stateDir + `
 `
 }
 
