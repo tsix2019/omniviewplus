@@ -7,6 +7,12 @@ on:
 
 permissions: {}
 
+env:
+  # Lines GoReleaser writes to SHA256SUMS: 11 agent and 6 hub archives, plus
+  # the 11 uncompressed agents the hub bundles (checksum.extra_files, plan
+  # p2-07 D31), which agents verify pushed upgrades against.
+  GORELEASER_SUMS: 28
+
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
@@ -63,24 +69,54 @@ jobs:
     outputs:
       openwrt: ${{ steps.kind.outputs.openwrt }}
     steps:
-      # OpenWrt packages exist only for plain vMAJOR.MINOR.PATCH releases
-      # (apk-tools 3 versions; phase 3 spec, section 3.3). A pre-release
-      # (v1.0.0-rc.1) or a version with build metadata gets none.
-      - name: Decide whether this release gets OpenWrt packages
-        id: kind
-        run: |
-          set -eu
-          if printf '%s\n' "$GITHUB_REF_NAME" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+'; then
-            echo "openwrt=true" >>"$GITHUB_OUTPUT"
-          else
-            echo "$GITHUB_REF_NAME is not vMAJOR.MINOR.PATCH: no OpenWrt packages"
-            echo "openwrt=false" >>"$GITHUB_OUTPUT"
-          fi
-
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
+
+      # OpenWrt packages exist only for plain vMAJOR.MINOR.PATCH releases
+      # (apk-tools 3 versions; phase 3 spec, section 3.3): a pre-release
+      # (v1.0.0-rc.1) or a version with build metadata (v1.0.0+x) gets none.
+      # For the others, the feed key pins in this tag's install.sh decide
+      # (decision P3-v): both all zeros (the placeholder) means routers get
+      # the plain binary from this release anyway, so the packages are
+      # skipped with a warning; any pin set makes them required, and any
+      # failure of the OpenWrt jobs keeps the release a draft. A missing
+      # secret never skips them.
+      - name: Decide whether this release gets OpenWrt packages
+        id: kind
+        run: |
+          set -eu
+          if ! printf '%s\n' "$GITHUB_REF_NAME" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+'; then
+            echo "$GITHUB_REF_NAME is not vMAJOR.MINOR.PATCH: no OpenWrt packages"
+            echo "openwrt=false" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          zeros=0000000000000000000000000000000000000000000000000000000000000000
+          pinned=0
+          for pin in FEED_USIGN_SHA256 FEED_APK_SHA256; do
+            line=$(grep -E "^$pin=" hub/installer/install.sh || true)
+            if [ "$(printf '%s\n' "$line" | grep -c .)" -ne 1 ] ||
+              ! printf '%s\n' "$line" | grep -Eqx "$pin='[0-9a-f]{64}'"; then
+              echo "::error::hub/installer/install.sh must have exactly one line $pin='<64 hex digits>'"
+              exit 1
+            fi
+            [ "$line" = "$pin='$zeros'" ] || pinned=$((pinned + 1))
+          done
+          case "$pinned" in
+            0)
+              echo "::warning::OpenWrt packages skipped: the feed key pins in install.sh are placeholders (docs/maintainers/openwrt-feed.md)"
+              echo "openwrt=false" >>"$GITHUB_OUTPUT"
+              ;;
+            2)
+              echo "the feed key pins are set: OpenWrt packages are required"
+              echo "openwrt=true" >>"$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "::error::only one feed key pin in install.sh is set; set both (docs/maintainers/openwrt-feed.md)"
+              exit 1
+              ;;
+          esac
 
       # No cache: a GOCACHE or module cache restored from main could have
       # been written by a job that ran npm code.
@@ -147,10 +183,8 @@ jobs:
           gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
             --pattern SHA256SUMS --pattern SHA256SUMS.sig --dir published
           go run ./internal/ghrelease/cmd/relsign verify -in published/SHA256SUMS -sig published/SHA256SUMS.sig
-          # 11 agent and 6 hub archives, plus the 11 uncompressed agents the
-          # hub bundles (checksum.extra_files, plan p2-07 D31), which agents
-          # verify pushed upgrades against.
-          test "$(wc -l < published/SHA256SUMS)" -eq 28
+          # GORELEASER_SUMS: see the top of this file.
+          test "$(wc -l < published/SHA256SUMS)" -eq "$GORELEASER_SUMS"
           grep -E '^[0-9a-f]{64}  ovp-agent_[^ /]+_linux_amd64$' published/SHA256SUMS
           grep -E '^[0-9a-f]{64}  ovp-agent_[^ /]+_windows_amd64\.exe$' published/SHA256SUMS
           # The signed hashes of the uncompressed agents are those of the files
@@ -206,9 +240,9 @@ jobs:
           cache: false
 
       # Before anything is built: the secrets must belong to the public keys
-      # in packaging/openwrt/keys/, and install.sh must pin those keys. Fails
-      # until the maintainer has done the one-time setup of
-      # docs/maintainers/openwrt-feed.md.
+      # in packaging/openwrt/keys/, and install.sh must pin those keys. The
+      # pins are set (the kind step), so a missing secret fails the release;
+      # it never skips the packages (decision P3-v).
       - name: Check the feed signing keys
         env:
           OVP_OPENWRT_USIGN_KEY: ${{ secrets.OVP_OPENWRT_USIGN_KEY }}
@@ -316,12 +350,13 @@ jobs:
           name: openwrt-feed-dl
           path: feed-dl
 
-      # sdk-build.sh hands the SDK container only the key of this series and
-      # writes it nowhere else (docs/maintainers/openwrt-feed.md).
+      # Each build gets only the key of its own series (24.10: usign, 25.12:
+      # EC). sdk-build.sh hands it to the SDK container over standard input,
+      # for the signing step only (docs/maintainers/openwrt-feed.md).
       - name: Build and sign with the OpenWrt SDK
         env:
-          KEY_BUILD: ${{ secrets.OVP_OPENWRT_USIGN_KEY }}
-          PRIVATE_KEY: ${{ secrets.OVP_OPENWRT_APK_KEY }}
+          KEY_BUILD: ${{ matrix.series == '24.10' && secrets.OVP_OPENWRT_USIGN_KEY || '' }}
+          PRIVATE_KEY: ${{ matrix.series == '25.12' && secrets.OVP_OPENWRT_APK_KEY || '' }}
           SERIES: ${{ matrix.series }}
           ARCH: ${{ matrix.arch }}
         run: sh packaging/openwrt/scripts/sdk-build.sh "$SERIES" "$ARCH" feed-src feed-dl "pkgs-$SERIES-$ARCH"
@@ -393,9 +428,9 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # The release keys are pinned in install.sh, so install.sh gets no test
-  # key hooks here: this fails until the pins of the committed public keys
-  # are in install.sh (docs/maintainers/openwrt-feed.md).
+  # These jobs run only when the tag's install.sh pins the feed keys (the
+  # kind step), so install.sh trusts the release keys through its pins and
+  # gets no test key hooks here.
   openwrt-e2e:
     name: OpenWrt rootfs test ${{ matrix.series }}
     needs: [openwrt-prepare, openwrt-feed]
@@ -449,7 +484,6 @@ jobs:
     permissions:
       contents: write
       packages: write
-      actions: write
     env:
       OPENWRT: ${{ needs.release.outputs.openwrt }}
     steps:
@@ -493,8 +527,16 @@ jobs:
           gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
             --pattern SHA256SUMS --pattern SHA256SUMS.sig --dir draft
           go run ./internal/ghrelease/cmd/relsign verify -in draft/SHA256SUMS -sig draft/SHA256SUMS.sig
+          # The names come out of the SDK containers: the release key signs
+          # only names of a known shape.
+          for f in openwrt/openwrt-feed.tar.gz openwrt/assets/*; do
+            if ! printf '%s\n' "${f##*/}" | grep -Eqx 'openwrt-[A-Za-z0-9._+~-]+'; then
+              echo "::error::unexpected OpenWrt file name: ${f##*/}"
+              exit 1
+            fi
+          done
           grep -v -E '^[0-9a-f]{64}  openwrt-' draft/SHA256SUMS >signed/SHA256SUMS || true
-          test "$(wc -l < signed/SHA256SUMS)" -eq 28
+          test "$(wc -l < signed/SHA256SUMS)" -eq "$GORELEASER_SUMS"
           # Written in GoReleaser's format, "<sha256>  <name>", which
           # scripts/site-add-openwrt-feed.sh and the checks below expect.
           for f in openwrt/openwrt-feed.tar.gz openwrt/assets/openwrt-*; do
@@ -534,7 +576,7 @@ jobs:
 
       # verify uses only the embedded public key. Everything is downloaded
       # from the draft, so this checks what will be published: the signature,
-      # the number of lines (GoReleaser's 28 plus the OpenWrt files, counted
+      # the number of lines (GoReleaser's plus the OpenWrt files, counted
       # from targets.txt by openwrt-prepare), and that the OpenWrt files on
       # the draft are exactly those of SHA256SUMS, with matching hashes.
       - name: Verify the uploaded signature and SHA256SUMS
@@ -549,7 +591,7 @@ jobs:
           go run ./internal/ghrelease/cmd/relsign verify -in published/SHA256SUMS -sig published/SHA256SUMS.sig
           extra=0
           if [ "$OPENWRT" = true ]; then extra=$ASSETS; fi
-          test "$(wc -l < published/SHA256SUMS)" -eq $((28 + extra))
+          test "$(wc -l < published/SHA256SUMS)" -eq $((GORELEASER_SUMS + extra))
           test "$(grep -c -E '^[0-9a-f]{64}  openwrt-' published/SHA256SUMS || true)" -eq "$extra"
           grep -E '^[0-9a-f]{64}  ovp-agent_[^ /]+_linux_amd64$' published/SHA256SUMS
           grep -E '^[0-9a-f]{64}  ovp-agent_[^ /]+_windows_amd64\.exe$' published/SHA256SUMS
@@ -565,15 +607,17 @@ jobs:
       # A pre-release (a version with a "-" part, the same rule as GoReleaser's
       # "prerelease: auto") is published as a pre-release and never marked
       # "Latest": /releases/latest, which hub update checks and both install
-      # scripts read, keeps pointing at the last full release.
+      # scripts read, keeps pointing at the last full release. A version with
+      # build metadata (a "+" part) is handled the same way: it gets no
+      # OpenWrt packages, so as Latest it would leave the site's feed behind.
       - name: Publish the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -eu
           version="${GITHUB_REF_NAME#v}"
-          case "${version%%+*}" in
-            *-*)
+          case "$version" in
+            *-* | *+*)
               echo "pre-release $version: published as a pre-release, not marked Latest"
               gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
               ;;
@@ -597,8 +641,8 @@ jobs:
         run: |
           set -eu
           version="${GITHUB_REF_NAME#v}"
-          case "${version%%+*}" in
-            *-*)
+          case "$version" in
+            *-* | *+*)
               echo "pre-release $version: latest is not moved"
               exit 0
               ;;
@@ -607,11 +651,19 @@ jobs:
             docker buildx imagetools create --tag "$image:latest" "$image:$version"
           done
 
-      # The site serves the feed of the newest release that has one under
-      # /openwrt/ (scripts/site-add-openwrt-feed.sh). A workflow_dispatch made
-      # with GITHUB_TOKEN does start a run.
-      - name: Redeploy the site with the new OpenWrt feed
-        if: env.OPENWRT == 'true'
+  # The site serves the feed of the newest release that has one under
+  # /openwrt/ (scripts/site-add-openwrt-feed.sh). Its own job, so that only
+  # this job, which holds no signing key, may start workflows. A
+  # workflow_dispatch made with GITHUB_TOKEN does start a run.
+  site:
+    name: Redeploy the site with the new OpenWrt feed
+    needs: [release, publish]
+    if: needs.release.outputs.openwrt == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Start site.yml on main
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh workflow run site.yml --repo "$GITHUB_REPOSITORY" --ref main

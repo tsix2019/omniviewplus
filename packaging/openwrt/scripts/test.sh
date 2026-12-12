@@ -332,18 +332,18 @@ printf 'PKG_VERSION:=1.2.3\nPKG_RELEASE:=1\nOVP_HASH_amd64:=%s\nOVP_HASH_arm64:=
 printf 'PKG_VERSION:=1.2.3\n' >"$sb/src/luci-app-omniviewplus/Makefile"
 cat >"$sb/bin/docker" <<'STUB'
 #!/bin/sh
-# Records the arguments and whether the keys are in the environment; for
-# "run", writes what the SDK would into the /builder/bin mount.
+# Records the arguments, whether the keys are in docker's environment and
+# what comes on standard input; for "run", writes what the SDK would into the
+# /builder/bin mount.
 printf '%s\n' "$*" >>"$OVP_STUB_ARGS"
 case "$1" in
   context) echo "${OVP_STUB_ENDPOINT:-unix:///var/run/docker.sock}" ;;
   run)
     {
-      echo "KEY_BUILD=${KEY_BUILD:+set}"
-      echo "PRIVATE_KEY=${PRIVATE_KEY:+set}"
-      [ -z "${KEY_BUILD:-}" ] || printf '%s\n' "$KEY_BUILD"
-      [ -z "${PRIVATE_KEY:-}" ] || printf '%s\n' "$PRIVATE_KEY"
-    } >>"$OVP_STUB_KEYS"
+      echo "env KEY_BUILD=${KEY_BUILD:+set}"
+      echo "env PRIVATE_KEY=${PRIVATE_KEY:+set}"
+    } >>"$OVP_STUB_ENV"
+    cat >"$OVP_STUB_STDIN"
     bin=''
     feed=''
     for a in "$@"; do
@@ -362,15 +362,17 @@ case "$1" in
     if [ "$OVP_STUB_FORMAT" = ipk ]; then
       : >"$d/omniviewplus-agent_1.2.3-r1_x86_64.ipk"
       : >"$d/luci-app-omniviewplus_1.2.3-r1_all.ipk"
-      : >"$d/luci-i18n-omniviewplus-zh-cn_0.1.2_all.ipk"
+      : >"$d/luci-i18n-omniviewplus-zh-cn_1.2.3_all.ipk"
       [ -n "${OVP_STUB_NOINDEX:-}" ] || echo sig >"$d/Packages.sig"
     else
       : >"$d/omniviewplus-agent-1.2.3-r1.apk"
       : >"$d/luci-app-omniviewplus-1.2.3-r1.apk"
-      : >"$d/luci-i18n-omniviewplus-zh-cn-0.1.2.apk"
+      : >"$d/luci-i18n-omniviewplus-zh-cn-1.2.3.apk"
       [ -n "${OVP_STUB_NOINDEX:-}" ] || echo adb >"$d/packages.adb"
     fi
     [ -z "${OVP_STUB_LEAK:-}" ] || echo key >"$d/key-build"
+    # The key's bytes, without its comment line, in an index file.
+    [ -z "${OVP_STUB_LEAK_BYTES:-}" ] || sed -n 2p "$OVP_STUB_STDIN" >"$d/index.json"
     ;;
   *) exit 1 ;;
 esac
@@ -384,8 +386,9 @@ testecprivatekeybytes
 # sdkb OUT SERIES [ARCH] runs sdk-build.sh with both keys set and tracing on.
 sdkb() {
   : >"$sb/args"
-  : >"$sb/keys"
-  PATH="$sb/bin:$PATH" OVP_STUB_ARGS="$sb/args" OVP_STUB_KEYS="$sb/keys" \
+  : >"$sb/env"
+  : >"$sb/stdin"
+  PATH="$sb/bin:$PATH" OVP_STUB_ARGS="$sb/args" OVP_STUB_ENV="$sb/env" OVP_STUB_STDIN="$sb/stdin" \
     KEY_BUILD="$sbkey_usign" PRIVATE_KEY="$sbkey_apk" \
     sh -x "$here/sdk-build.sh" "$2" "${3:-x86_64}" "$sb/src" "$sb/dl" "$1"
 }
@@ -394,23 +397,28 @@ sbnokeys() {
   if grep -q -e testusignsecretkeybytes -e testecprivatekeybytes "$1"; then fail "a key appeared in $1"; fi
 }
 OVP_STUB_ARCH=x86_64 OVP_STUB_FORMAT=ipk sdkb "$sb/out1" 24.10 >"$sb/log" 2>&1 || fail "sdk-build.sh 24.10: $(cat "$sb/log")"
-for f in omniviewplus-agent_1.2.3-r1_x86_64.ipk luci-app-omniviewplus_1.2.3-r1_all.ipk luci-i18n-omniviewplus-zh-cn_0.1.2_all.ipk Packages.sig; do
+for f in omniviewplus-agent_1.2.3-r1_x86_64.ipk luci-app-omniviewplus_1.2.3-r1_all.ipk luci-i18n-omniviewplus-zh-cn_1.2.3_all.ipk Packages.sig; do
   [ -f "$sb/out1/$f" ] || fail "sdk-build.sh 24.10 did not copy $f"
 done
-grep -qx 'KEY_BUILD=set' "$sb/keys" || fail "sdk-build.sh 24.10 did not hand KEY_BUILD to the container"
-grep -qx 'PRIVATE_KEY=' "$sb/keys" || fail "sdk-build.sh 24.10 handed PRIVATE_KEY to the container"
-grep -q testusignsecretkeybytes "$sb/keys" || fail "the container got another KEY_BUILD"
-grep -q -- '-e KEY_BUILD ' "$sb/args" || fail "sdk-build.sh did not pass KEY_BUILD by name: $(cat "$sb/args")"
-grep -q -- '--log-driver none' "$sb/args" || fail "sdk-build.sh kept a container log: $(cat "$sb/args")"
+# The key goes over standard input only: not in docker's environment, not in
+# an argument.
+[ "$(cat "$sb/stdin")" = "$sbkey_usign" ] || fail "sdk-build.sh 24.10 did not send exactly KEY_BUILD on standard input"
+grep -qx 'env KEY_BUILD=' "$sb/env" || fail "sdk-build.sh 24.10 left KEY_BUILD in docker's environment"
+grep -qx 'env PRIVATE_KEY=' "$sb/env" || fail "sdk-build.sh 24.10 left PRIVATE_KEY in docker's environment"
+grep -q -- '^run --rm -i --log-driver none ' "$sb/args" || fail "sdk-build.sh: docker run without -i or with a log: $(cat "$sb/args")"
+grep -q -- ' sdk-build key-build$' "$sb/args" || fail "sdk-build.sh 24.10: the container does not write key-build: $(cat "$sb/args")"
+sed -n 's/^run \(.*\) openwrt\/sdk:.*/\1/p' "$sb/args" >"$sb/opts"
+[ -s "$sb/opts" ] || fail "sdk-build.sh: no docker run: $(cat "$sb/args")"
+if grep -q -E -- '(^| )(-e|--env|--env-file)( |=|$)' "$sb/opts"; then fail "sdk-build.sh passed an environment variable to the container: $(cat "$sb/opts")"; fi
 grep -q 'openwrt/sdk:x86_64-v24.10.8@sha256:' "$sb/args" || fail "sdk-build.sh did not use the pinned SDK image: $(cat "$sb/args")"
 sbnokeys "$sb/args"
 sbnokeys "$sb/log"
 OVP_STUB_ARCH=x86_64 OVP_STUB_FORMAT=apk sdkb "$sb/out2" 25.12 >"$sb/log" 2>&1 || fail "sdk-build.sh 25.12: $(cat "$sb/log")"
 [ -f "$sb/out2/packages.adb" ] || fail "sdk-build.sh 25.12 did not copy packages.adb"
-grep -qx 'PRIVATE_KEY=set' "$sb/keys" || fail "sdk-build.sh 25.12 did not hand PRIVATE_KEY to the container"
-grep -qx 'KEY_BUILD=' "$sb/keys" || fail "sdk-build.sh 25.12 handed KEY_BUILD to the container"
-grep -q testecprivatekeybytes "$sb/keys" || fail "the container got another PRIVATE_KEY"
-grep -q -- '-e PRIVATE_KEY ' "$sb/args" || fail "sdk-build.sh did not pass PRIVATE_KEY by name: $(cat "$sb/args")"
+[ "$(cat "$sb/stdin")" = "$sbkey_apk" ] || fail "sdk-build.sh 25.12 did not send exactly PRIVATE_KEY on standard input"
+grep -qx 'env KEY_BUILD=' "$sb/env" || fail "sdk-build.sh 25.12 left KEY_BUILD in docker's environment"
+grep -qx 'env PRIVATE_KEY=' "$sb/env" || fail "sdk-build.sh 25.12 left PRIVATE_KEY in docker's environment"
+grep -q -- ' sdk-build private-key.pem$' "$sb/args" || fail "sdk-build.sh 25.12: the container does not write private-key.pem: $(cat "$sb/args")"
 sbnokeys "$sb/args"
 sbnokeys "$sb/log"
 # expect_sb OUT REASON SERIES [ARCH]: sdk-build.sh fails for REASON and
@@ -433,13 +441,15 @@ expect_sb "$sb/x" 'is not a line of' 24.10 arm_cortex-a9
 expect_sb "$sb/x" 'ARCH must be' 24.10 '../x86_64'
 expect_sb "$sb/out1" 'already exists' 24.10
 OVP_STUB_LEAK=1 expect_sb "$sb/x" 'looks like a private key' 24.10
+OVP_STUB_LEAK_BYTES=1 expect_sb "$sb/x" 'holds the signing key' 24.10
 OVP_STUB_NOINDEX=1 expect_sb "$sb/x" 'no signed index Packages.sig' 24.10
 OVP_STUB_FAIL=1 expect_sb "$sb/x" 'the SDK build failed' 24.10
 OVP_STUB_ENDPOINT=tcp://192.0.2.1:2375 expect_sb "$sb/x" 'use a local one' 24.10
 if grep -q '^run' "$sb/args"; then fail "sdk-build.sh ran docker with a remote daemon"; fi
 # Without the key of its series, docker is not even asked.
 : >"$sb/args"
-if PATH="$sb/bin:$PATH" OVP_STUB_ARGS="$sb/args" OVP_STUB_KEYS="$sb/keys" KEY_BUILD='' PRIVATE_KEY="$sbkey_apk" \
+if PATH="$sb/bin:$PATH" OVP_STUB_ARGS="$sb/args" OVP_STUB_ENV="$sb/env" OVP_STUB_STDIN="$sb/stdin" \
+  KEY_BUILD='' PRIVATE_KEY="$sbkey_apk" \
   sh "$here/sdk-build.sh" 24.10 x86_64 "$sb/src" "$sb/dl" "$sb/x" 2>"$sb/err"; then
   fail "sdk-build.sh ran without KEY_BUILD"
 fi
@@ -450,13 +460,85 @@ grep -q 'KEY_BUILD (the usign secret key) is empty' "$sb/err" || fail "sdk-build
 echo 'other bytes' >"$sb/dl/ovp-agent_1.2.3_linux_amd64.tar.gz"
 expect_sb "$sb/x" 'does not match OVP_HASH_amd64' 24.10
 echo 'fake agent archive' >"$sb/dl/ovp-agent_1.2.3_linux_amd64.tar.gz"
+: >"$sb/dl/ovp-agent_1.2.3_linux_amd64.tar.gz.part"
 : >"$sb/dl/ovp-agent_1.2.4_linux_amd64.tar.gz"
 expect_sb "$sb/x" 'is not an archive of version 1.2.3' 24.10
-rm "$sb/dl/ovp-agent_1.2.4_linux_amd64.tar.gz"
+rm "$sb/dl/ovp-agent_1.2.4_linux_amd64.tar.gz" "$sb/dl/ovp-agent_1.2.3_linux_amd64.tar.gz.part"
 : >"$sb/dl/ovp-agent_1.2.3_linux_mips.tar.gz"
 expect_sb "$sb/x" 'has no OVP_HASH_mips' 24.10
 rm "$sb/dl/ovp-agent_1.2.3_linux_mips.tar.gz"
+# The image gets the key, so it must be pinned by digest: every line of
+# targets.txt is, and a line images.sh does not pin is refused.
+# shellcheck source=../omniviewplus-agent/test/images.sh disable=SC1091
+. "$here/../omniviewplus-agent/test/images.sh"
+while read -r series sdk arch rest || [ -n "$series" ]; do
+  case "$series" in '' | '#'*) continue ;; esac
+  img=$(sdk_image "$sdk" "$arch" 2>/dev/null)
+  printf '%s\n' "$img" | grep -Eq "^openwrt/sdk:$arch-v$sdk@sha256:[0-9a-f]{64}\$" ||
+    fail "images.sh does not pin the SDK image of $series $arch by digest: $img"
+done <"$here/../targets.txt"
+tt="$work/sbtree/packaging/openwrt"
+mkdir -p "$tt/scripts" "$tt/omniviewplus-agent/test"
+cp "$here/sdk-build.sh" "$tt/scripts/"
+cp "$here/../omniviewplus-agent/test/images.sh" "$tt/omniviewplus-agent/test/"
+printf '24.10 24.10.8 x86_64\n24.10 24.10.8 mipsel_74kc\n' >"$tt/targets.txt"
+if PATH="$sb/bin:$PATH" OVP_STUB_ARGS="$sb/args" OVP_STUB_ENV="$sb/env" OVP_STUB_STDIN="$sb/stdin" \
+  KEY_BUILD="$sbkey_usign" sh "$tt/scripts/sdk-build.sh" 24.10 mipsel_74kc "$sb/src" "$sb/dl" "$sb/x" >"$sb/log" 2>&1; then
+  fail "sdk-build.sh used an SDK image without a digest"
+fi
+grep -q 'is not pinned by digest' "$sb/log" || fail "sdk-build.sh: wrong reason: $(cat "$sb/log")"
+if grep -q '^run' "$sb/args"; then fail "sdk-build.sh ran an SDK image without a digest"; fi
 ok "sdk-build.sh (docker stub)"
+
+# --- the release's OpenWrt file count: assemble-feed.sh on every line of
+# targets.txt, as release.yml does, gives one agent package per build and one
+# luci-app and one luci-i18n package per series (PKG_PO_VERSION is the release
+# version), plus openwrt-feed.tar.gz.
+# shellcheck disable=SC2016 # a literal $(PKG_VERSION)
+grep -qx 'PKG_PO_VERSION:=$(PKG_VERSION)' "$here/../luci-app-omniviewplus/Makefile" ||
+  fail "luci-app-omniviewplus/Makefile does not set PKG_PO_VERSION to PKG_VERSION"
+po_line=$(grep -n '^PKG_PO_VERSION:=' "$here/../luci-app-omniviewplus/Makefile" | cut -d: -f1)
+mk_line=$(grep -n 'luci\.mk$' "$here/../luci-app-omniviewplus/Makefile" | cut -d: -f1)
+[ "$po_line" -lt "$mk_line" ] || fail "PKG_PO_VERSION must come before the luci.mk include"
+fa="$work/fa"
+mkdir -p "$fa/art"
+builds=0
+series_seen=''
+while read -r series sdk arch rest || [ -n "$series" ]; do
+  case "$series" in '' | '#'*) continue ;; esac
+  d="$fa/art/pkgs-$series-$arch"
+  mkdir -p "$d"
+  if [ "$series" = 24.10 ]; then
+    for f in Packages Packages.gz Packages.sig "omniviewplus-agent_1.2.3-r1_$arch.ipk" \
+      luci-app-omniviewplus_1.2.3-r1_all.ipk luci-i18n-omniviewplus-zh-cn_1.2.3_all.ipk; do
+      echo "$arch $f" >"$d/$f"
+    done
+  else
+    for f in packages.adb omniviewplus-agent-1.2.3-r1.apk luci-app-omniviewplus-1.2.3-r1.apk \
+      luci-i18n-omniviewplus-zh-cn-1.2.3.apk; do
+      echo "$arch $f" >"$d/$f"
+    done
+  fi
+  builds=$((builds + 1))
+  case " $series_seen " in *" $series "*) ;; *) series_seen="$series_seen $series" ;; esac
+done <"$here/../targets.txt"
+# shellcheck disable=SC2086 # one series per word
+nseries=$(printf '%s\n' $series_seen | grep -c .)
+sh "$here/assemble-feed.sh" "$fa/art" "$work/keys" "$fa/out" >/dev/null
+files=$(($(find "$fa/out/assets" -type f | wc -l) + 1))
+[ "$files" -eq $((builds + 2 * nseries + 1)) ] ||
+  fail "$files OpenWrt release files for $builds builds in $nseries series, want $((builds + 2 * nseries + 1))"
+for s in $series_seen; do
+  [ "$(find "$fa/out/assets" -name "openwrt-${s}_luci-i18n-*" | wc -l)" -eq 1 ] || fail "not one luci-i18n asset for $s"
+  [ "$(find "$fa/out/assets" -name "openwrt-${s}_luci-app-*" | wc -l)" -eq 1 ] || fail "not one luci-app asset for $s"
+done
+# The count catches a translation package whose version differs per build.
+mv "$fa/art/pkgs-24.10-mips_24kc/luci-i18n-omniviewplus-zh-cn_1.2.3_all.ipk" \
+  "$fa/art/pkgs-24.10-mips_24kc/luci-i18n-omniviewplus-zh-cn_0.261212.1_all.ipk"
+sh "$here/assemble-feed.sh" "$fa/art" "$work/keys" "$fa/out2" >/dev/null
+[ "$(($(find "$fa/out2/assets" -type f | wc -l) + 1))" -ne $((builds + 2 * nseries + 1)) ] ||
+  fail "the count did not notice a translation package with another version"
+ok "OpenWrt release file count ($builds builds, $nseries series: $files files)"
 
 # --- pins.sh (only once the maintainer has generated the keys, Task 8)
 if [ -f "$here/../keys/omniviewplus-usign.pub" ] && [ -f "$here/pins.sh" ]; then

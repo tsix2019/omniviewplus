@@ -3,7 +3,8 @@
 The OpenWrt packages (`omniviewplus-agent`, `luci-app-omniviewplus`) are served
 from a signed package feed under <https://tsix2019.github.io/omniviewplus/openwrt/>.
 `.github/workflows/release.yml` builds and signs it for every `vX.Y.Z` release
-(pre-releases get no OpenWrt packages), while the release is still a draft:
+whose install.sh pins the feed keys (see "One-time setup"; pre-releases get
+no OpenWrt packages), while the release is still a draft:
 the feed is tested in OpenWrt rootfs containers, and `openwrt-feed.tar.gz` and
 the single packages are added to the draft and to the signed `SHA256SUMS`
 before the release is published. `.github/workflows/openwrt.yml` builds and
@@ -41,10 +42,17 @@ All four live in `packaging/openwrt/scripts/`.
 
 `gen-keys.sh` and `check-keys.sh` need a local Docker daemon and openssl.
 usign comes from the OpenWrt SDK image pinned by tag and digest in both
-scripts (the program the SDK signs the feed with); the EC key is made with the
-openssl commands the OpenWrt build system uses for its own apk key.
-`OVP_SDK_IMAGE` overrides the image. To move to a newer SDK image, change the
-default in both scripts (`test.sh` checks that they agree).
+scripts, `ghcr.io/openwrt/sdk:x86_64-24.10.8@sha256:…` (the program the SDK
+signs the feed with); the EC key is made with the openssl commands the
+OpenWrt build system uses for its own apk key. `OVP_SDK_IMAGE` overrides the
+image. To move to a newer SDK image, change the default in both scripts
+(`test.sh` checks that they agree). `sdk-build.sh` takes its images from
+`sdk_image` in `omniviewplus-agent/test/images.sh` instead: the same images
+from Docker Hub (`openwrt/sdk:<arch>-v<release>`), every line of
+`targets.txt` pinned by digest. It refuses an image without a digest, and
+`test.sh` checks that every line of `targets.txt` has one. For a new SDK
+release or architecture, add its digest there
+(`docker buildx imagetools inspect openwrt/sdk:<arch>-v<release>`).
 
 How the scripts keep the private keys private:
 
@@ -75,10 +83,25 @@ How the scripts keep the private keys private:
 
 ## One-time setup (maintainer only)
 
-Do this before the first release that is to have OpenWrt packages: until the
-secrets, the public keys and the pins are in place, `release.yml` stops every
-`vX.Y.Z` release at "Check the feed signing keys" (and its rootfs tests fail
-without the pins), so the release stays an unpublished draft.
+The pins in the install.sh of a release tag decide whether that release has
+OpenWrt packages (decision P3-v). `release.yml` checks them first:
+
+- Both pins all zeros (the placeholder): the release has no OpenWrt packages.
+  The run shows the warning "OpenWrt packages skipped: the feed key pins in
+  install.sh are placeholders", `SHA256SUMS` keeps GoReleaser's 28 lines, and
+  the release is published as usual. Routers that install from its hub get
+  the plain binary anyway.
+- Both pins set: the OpenWrt packages are required. A missing or wrong
+  secret, public keys that do not match the pins, or a failed build or
+  rootfs test keeps the release an unpublished draft. A missing secret never
+  makes the release skip the packages.
+- Only one pin set: the release fails at once.
+
+Pre-releases and versions with build metadata (`v1.0.0-rc.1`, `v1.0.0+x`)
+never have OpenWrt packages; they are published as pre-releases.
+
+So do all of the steps below, including the secrets, before you tag a
+release with the new pins.
 
 Do this once, on a trusted Linux or macOS machine with a local Docker daemon
 and openssl, from a clean checkout of the repository. Keep the key directory
@@ -157,8 +180,9 @@ keys. Anyone who edits those workflows must keep them.
 - The secrets `OVP_OPENWRT_USIGN_KEY` and `OVP_OPENWRT_APK_KEY` appear only in
   the step-level `env:` of exactly two kinds of step:
   - the step that runs `check-keys.sh`;
-  - the SDK build step, which runs `scripts/sdk-build.sh`, as `KEY_BUILD` and
-    `PRIVATE_KEY`.
+  - the SDK build step, which runs `scripts/sdk-build.sh`, and only the key
+    of its own series: `KEY_BUILD` (the usign key) for 24.10, `PRIVATE_KEY`
+    (the EC key) for 25.12, the other one empty.
 
   They never appear in workflow-level or job-level `env:`. They are never
   written to `$GITHUB_ENV`, `$GITHUB_OUTPUT`, step outputs, files in the
@@ -188,12 +212,18 @@ keys. Anyone who edits those workflows must keep them.
   does not match the committed public keys, or pins in install.sh that do not
   match those keys, stop the build.
 - `sdk-build.sh` hands the SDK container only the key of its series
-  (`KEY_BUILD` for 24.10, `PRIVATE_KEY` for 25.12), by name through docker's
-  environment, never as an argument. The container writes it to `key-build`
-  or `private-key.pem` in its own file system and is removed afterwards
-  (`--rm`, `--log-driver none`); only `bin/packages/<arch>/omniviewplus/` is
-  copied out, and the script fails if that holds anything that looks like a
-  key. `test.sh` checks this with a docker stub.
+  (`KEY_BUILD` for 24.10, `PRIVATE_KEY` for 25.12) over the container's
+  standard input: never as an argument and never in the container's
+  environment, so it is not in the container's configuration or in
+  `/proc/*/environ`. The container keeps the key on that pipe, which the feed
+  update and the package and host-tool builds never get, and writes it to
+  `key-build` or `private-key.pem` (mode 0600, in its own file system) only
+  for `make package/index`, the one step that signs. The packages themselves
+  are not signed (checked in the 24.10.8 and 25.12.6 SDKs). The container is
+  removed afterwards (`--rm`, `--log-driver none`); only
+  `bin/packages/<arch>/omniviewplus/` is copied out, and the script fails if
+  that holds a key file, a PEM private key or any line of the key.
+  `test.sh` checks this with a docker stub.
 - The workflows do not use `openwrt/gh-action-sdk`: it downloads the agent
   archive from the release URL, which does not work while the release is a
   draft, and it restores a GitHub Actions cache (its image build) in the job

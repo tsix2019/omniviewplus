@@ -29,7 +29,7 @@
 #   OVP_OPENWRT_TAGS   OpenWrt releases to test (default "24.10.8 25.12.6");
 #                      images: see images.sh (pinned by tag and digest)
 #   OVP_SDK_ARCH       OpenWrt package architecture of the SDK image
-#                      (default x86_64; others are pinned by tag only)
+#                      (default x86_64; images.sh pins every targets.txt line)
 # shellcheck shell=dash source-path=SCRIPTDIR
 set -eu
 version=${OVP_TEST_VERSION:-0.5.0}

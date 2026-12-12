@@ -204,8 +204,14 @@ jobs:
           keys="$RUNNER_TEMP/throwaway-keys"
           trap 'rm -f "$keys/key-build" "$keys/private-key.pem"' EXIT
           sh packaging/openwrt/scripts/gen-keys.sh "$keys"
-          KEY_BUILD=$(cat "$keys/key-build") PRIVATE_KEY=$(cat "$keys/private-key.pem") \
-            sh packaging/openwrt/scripts/sdk-build.sh "$SERIES" "$ARCH" feed-src feed-dl "pkgs-$SERIES-$ARCH"
+          # Only the key of this series, as in release.yml.
+          if [ "$SERIES" = 24.10 ]; then
+            KEY_BUILD=$(cat "$keys/key-build") \
+              sh packaging/openwrt/scripts/sdk-build.sh "$SERIES" "$ARCH" feed-src feed-dl "pkgs-$SERIES-$ARCH"
+          else
+            PRIVATE_KEY=$(cat "$keys/private-key.pem") \
+              sh packaging/openwrt/scripts/sdk-build.sh "$SERIES" "$ARCH" feed-src feed-dl "pkgs-$SERIES-$ARCH"
+          fi
           rm -f "$keys/key-build" "$keys/private-key.pem"
           mkdir "pubkeys-$SERIES-$ARCH"
           cp "$keys/omniviewplus-usign.pub" "$keys/omniviewplus-apk.pem" "pubkeys-$SERIES-$ARCH/"

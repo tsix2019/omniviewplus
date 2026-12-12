@@ -25,11 +25,16 @@
 # Environment:
 #   KEY_BUILD    usign secret key; needed for SERIES 24.10
 #   PRIVATE_KEY  EC P-256 private key (PEM); needed for SERIES 25.12
-#   Only the key SERIES needs is handed to the container, by name through
-#   docker's environment (never in an argument). The container writes it to
-#   the SDK directory inside its own file system and is removed afterwards
-#   (--rm); nothing outside it gets the key: not DL, not OUT and no log
-#   (--log-driver none). The other key is never passed on.
+#   Only the key SERIES needs goes to the container, over its standard
+#   input: never in an argument or in the container's environment, so it is
+#   neither in the container's configuration nor in /proc/*/environ. The
+#   other key is never passed on. The container keeps the key on its pipe
+#   while the feeds are updated and the packages and their host tools are
+#   built (that code never gets the pipe), and writes it to key-build or
+#   private-key.pem (mode 0600, in its own file system) only for the step
+#   that signs the index. The container is removed afterwards (--rm) and
+#   keeps no log (--log-driver none). The packages themselves are not signed
+#   (checked in the 24.10.8 and 25.12.6 SDKs: only the index is).
 #
 # Needs a local Docker daemon and network access (SDK feeds and the sources
 # of LuCI's host tools).
@@ -49,7 +54,7 @@ hostpath() {
   if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s\n' "$1"; fi
 }
 
-# Keep the keys in unexported variables: only docker run gets the one needed.
+# Keep the keys in unexported variables: no child process inherits them.
 key_build=${KEY_BUILD:-}
 private_key=${PRIVATE_KEY:-}
 unset KEY_BUILD PRIVATE_KEY
@@ -64,12 +69,16 @@ case "$series" in
   24.10)
     format=ipk
     index=Packages.sig
-    [ -n "$key_build" ] || fail "KEY_BUILD (the usign secret key) is empty"
+    keyfile='key-build'
+    key=$key_build
+    [ -n "$key" ] || fail "KEY_BUILD (the usign secret key) is empty"
     ;;
   25.12)
     format=apk
     index=packages.adb
-    [ -n "$private_key" ] || fail "PRIVATE_KEY (the EC private key) is empty"
+    keyfile='private-key.pem'
+    key=$private_key
+    [ -n "$key" ] || fail "PRIVATE_KEY (the EC private key) is empty"
     ;;
   *) fail "SERIES must be 24.10 or 25.12" ;;
 esac
@@ -113,7 +122,17 @@ case "$endpoint" in
 esac
 # shellcheck source=../omniviewplus-agent/test/images.sh disable=SC1091
 . "$here/omniviewplus-agent/test/images.sh"
-image=$(sdk_image "$sdk" "$arch")
+image=$(sdk_image "$sdk" "$arch" 2>/dev/null)
+# The image gets the signing key: only an image pinned by digest.
+case "$image" in
+  *@sha256:*) ;;
+  *) fail "the SDK image for $series $arch is not pinned by digest in omniviewplus-agent/test/images.sh: $image" ;;
+esac
+digest=${image##*@sha256:}
+case "$digest" in
+  *[!0-9a-f]*) fail "bad digest in $image" ;;
+esac
+[ "${#digest}" -eq 64 ] || fail "bad digest in $image"
 
 work=$(mktemp -d)
 cleanup() {
@@ -133,47 +152,43 @@ cp "$dl"/ovp-agent_*_linux_*.tar.gz "$work/dl/"
 chmod -R a+rX "$work/feed"
 chmod -R a+rwX "$work/dl" "$work/bin"
 
-if [ "$series" = 24.10 ]; then
-  KEY_BUILD=$key_build
-  export KEY_BUILD
-  keyvar=KEY_BUILD
-else
-  PRIVATE_KEY=$private_key
-  export PRIVATE_KEY
-  keyvar=PRIVATE_KEY
-fi
 unset key_build private_key
 
 echo "sdk-build.sh: $series $arch in $image"
-# The feeds come from GitHub's mirrors of git.openwrt.org, as in
-# openwrt/gh-action-sdk. The key is written with umask 077 and leaves the
-# shell's environment before anything else runs.
+# The container moves the key pipe from standard input to fd 3 and closes fd 3
+# for everything up to the signing step. The feeds come from GitHub's
+# mirrors of git.openwrt.org, as in openwrt/gh-action-sdk. Any key file the
+# SDK made of its own (25.12 can generate private-key.pem) is replaced.
 # shellcheck disable=SC2016 # expanded by the container's shell
-MSYS_NO_PATHCONV=1 docker run --rm --log-driver none -e "$keyvar" \
+if ! printf '%s\n' "$key" | MSYS_NO_PATHCONV=1 docker run --rm -i --log-driver none \
   -v "$(hostpath "$work/feed"):/feed:ro" \
   -v "$(hostpath "$work/dl"):/builder/dl" \
   -v "$(hostpath "$work/bin"):/builder/bin" \
   "$image" sh -c '
     set -eu
+    exec 3<&0 </dev/null
     trap "chmod -R a+rwX /builder/bin /builder/dl 2>/dev/null || true" EXIT
-    [ -d ./scripts ] || ./setup.sh
     (
-      umask 077
-      if [ -n "${KEY_BUILD:-}" ]; then printf "%s\n" "$KEY_BUILD" >key-build; fi
-      if [ -n "${PRIVATE_KEY:-}" ]; then printf "%s\n" "$PRIVATE_KEY" >private-key.pem; fi
-    )
-    unset KEY_BUILD PRIVATE_KEY
-    sed -e "s,https://git.openwrt.org/feed/,https://github.com/openwrt/," \
-      -e "s,https://git.openwrt.org/openwrt/,https://github.com/openwrt/," \
-      -e "s,https://git.openwrt.org/project/,https://github.com/openwrt/," \
-      feeds.conf.default >feeds.conf
-    echo "src-link omniviewplus /feed" >>feeds.conf
-    ./scripts/feeds update base luci omniviewplus
-    ./scripts/feeds install -p omniviewplus omniviewplus-agent luci-app-omniviewplus
-    make defconfig
-    make package/omniviewplus-agent/compile package/luci-app-omniviewplus/compile V=s
+      set -eu
+      [ -d ./scripts ] || ./setup.sh
+      sed -e "s,https://git.openwrt.org/feed/,https://github.com/openwrt/," \
+        -e "s,https://git.openwrt.org/openwrt/,https://github.com/openwrt/," \
+        -e "s,https://git.openwrt.org/project/,https://github.com/openwrt/," \
+        feeds.conf.default >feeds.conf
+      echo "src-link omniviewplus /feed" >>feeds.conf
+      ./scripts/feeds update base luci omniviewplus
+      ./scripts/feeds install -p omniviewplus omniviewplus-agent luci-app-omniviewplus
+      make defconfig
+      make package/omniviewplus-agent/compile package/luci-app-omniviewplus/compile V=s
+    ) 3<&-
+    rm -f key-build key-build.pub private-key.pem public-key.pem
+    (umask 077 && cat <&3 >"$1")
+    exec 3<&-
+    [ -s "$1" ] || { echo "no signing key on standard input" >&2; exit 1; }
     make package/index V=s CONFIG_SIGNED_PACKAGES=y
-  ' || fail "the SDK build failed ($series $arch)"
+  ' sdk-build "$keyfile"; then
+  fail "the SDK build failed ($series $arch)"
+fi
 
 d="$work/bin/packages/$arch/omniviewplus"
 [ -d "$d" ] || fail "the SDK wrote no $d"
@@ -181,11 +196,24 @@ for p in omniviewplus-agent luci-app-omniviewplus luci-i18n-omniviewplus-zh-cn; 
   ls "$d/$p"[-_]*."$format" >/dev/null 2>&1 || fail "the SDK built no $p .$format"
 done
 [ -s "$d/$index" ] || fail "the SDK wrote no signed index $index"
-# Defence in depth: nothing that looks like a key leaves the build.
+# Defence in depth: nothing that looks like a key leaves the build: no key
+# file names, no PEM private key, and no line of the key itself (only
+# uncompressed files can be searched).
 if [ -n "$(find "$d" \( -name key-build -o -name 'private-key*' -o -name '*.sec' \) | head -n 1)" ] ||
   grep -r -q -E 'PRIVATE KEY|secret key' "$d"; then
   fail "the SDK output holds something that looks like a private key"
 fi
+printf '%s\n' "$key" | while IFS= read -r line; do
+  case "$line" in
+    'untrusted comment:'* | -----*) continue ;;
+  esac
+  [ "${#line}" -ge 16 ] || continue
+  if grep -r -q -F -- "$line" "$d"; then
+    echo leaked
+    break
+  fi
+done | grep -q leaked && fail "the SDK output holds the signing key"
+unset key
 mkdir "$out"
 cp "$d"/* "$out/"
 echo "sdk-build.sh: $series $arch: $(find "$out" -type f | wc -l | tr -d ' ') files in $out"

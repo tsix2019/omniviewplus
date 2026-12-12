@@ -16,6 +16,11 @@ LUCI_MAINTAINER:=OmniViewPlus <tsix2019@gmail.com>
 # in .github/workflows/release.yml (and openwrt.yml).
 PKG_VERSION:=0.0.0
 PKG_RELEASE:=1
+# The translation package luci-i18n-omniviewplus-zh-cn gets the release
+# version too. Otherwise luci.mk numbers it from the modification time of
+# po/ (0.YYMMDD.seconds), so every architecture build of a release would
+# name it differently. Must come before the luci.mk include, which uses ?=.
+PKG_PO_VERSION:=$(PKG_VERSION)
 PKG_LICENSE:=Apache-2.0
 
 # luci.mk copies the files with "cp -pR", keeping the modes of the checkout.
