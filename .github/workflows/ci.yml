@@ -40,6 +40,9 @@ jobs:
           # (deploy/install-hub_sig_test.go).
           OVP_TEST_OPENSSL: ${{ runner.os == 'Linux' && 'ed25519' || '' }}
         run: go test -tags nowebui ./...
+      - name: Test the agent's low-resource build
+        if: runner.os == 'Linux'
+        run: go test -tags ovp_lite ./agent/...
       - name: Test with the race detector
         if: runner.os == 'Linux'
         env:
