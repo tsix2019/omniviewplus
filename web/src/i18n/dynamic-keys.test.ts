@@ -8,6 +8,7 @@ import { SORT_KEYS } from '@/models/overview'
 import { PROBE_KINDS } from '@/models/probes'
 import { KINDS, PROBE_STATUSES } from '@/models/probeWizard'
 import { metricLabelKey, RULE_KINDS, RULE_METRICS, SCOPE_TYPES } from '@/models/rules'
+import { CYCLE_KINDS, DIRECTIONS } from '@/models/traffic'
 import en from './en.json'
 
 type Tree = { [k: string]: string | Tree }
@@ -41,6 +42,9 @@ describe('keys built at run time', () => {
       ...DEEP_TABS.map((k) => `deep.tabs.${k}`),
       ...Object.values(END_REASONS).map((k) => `containerLogs.reason.${k}`),
       ...FAIL_CODES.map((c) => `containerLogs.fail.${c}`),
+      ...CYCLE_KINDS.map((k) => `traffic.form.kinds.${k}`),
+      ...DIRECTIONS.map((d) => `traffic.form.directions.${d}`),
+      ...['cycleDay', 'cycleDays', 'quota', 'anchor', 'expires', 'tz', 'price', 'iface'].map((e) => `traffic.errors.${e}`),
       ...CHANNEL_TYPES.flatMap((c) => [`channels.type.${c}`, `channels.help.${c}`, ...CHANNEL_FIELDS[c].map((f) => `channels.field.${f.key}`)]),
     ]
     expect(need.filter((k) => !EN.has(k))).toEqual([])

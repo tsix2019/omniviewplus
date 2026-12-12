@@ -5,6 +5,7 @@ import DiskHealthTab from './DiskHealthTab.vue'
 import GpuTab from './GpuTab.vue'
 import SensorsTab from './SensorsTab.vue'
 import ServicesTab from './ServicesTab.vue'
+import TrafficTab from './TrafficTab.vue'
 
 export interface DeepTabEntry {
   key: DeepTab
@@ -24,4 +25,5 @@ export const DEEP_TAB_COMPONENTS: DeepTabEntry[] = [
   { key: 'disks', component: DiskHealthTab },
   { key: 'containers', component: ContainersTab },
   { key: 'services', component: ServicesTab },
+  { key: 'traffic', component: TrafficTab },
 ]
