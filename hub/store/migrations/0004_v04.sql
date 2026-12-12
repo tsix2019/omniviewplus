@@ -49,3 +49,7 @@ CREATE INDEX status_incidents_page ON status_incidents(page_id, id);
 -- acknowledged. Neither may scan the whole retained alert history.
 CREATE INDEX alerts_key_fired ON alerts(key, fired_at);
 CREATE INDEX alerts_open_fired ON alerts(fired_at) WHERE resolved_at IS NULL AND acked_at IS NULL;
+
+-- ===== plan p2-05: users.oidc_subject =====
+ALTER TABLE users ADD COLUMN oidc_subject TEXT NOT NULL DEFAULT '';
+CREATE UNIQUE INDEX users_oidc ON users(oidc_subject) WHERE oidc_subject <> '';
