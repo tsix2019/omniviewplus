@@ -52,15 +52,18 @@ func ParseAgentFileName(name string) (version, goos, arch string, ok bool) {
 	return ghrelease.ParseAgentFileName(name)
 }
 
-// Repo stores agent binaries under <root>/<version>/<name>. Its methods are
-// safe for concurrent use.
+// Repo stores agent binaries under <root>/<version>/<name>, and the signed
+// SHA256SUMS of a version, when known, next to them (see SaveSignature). Its
+// methods are safe for concurrent use.
 type Repo struct {
 	root string
+	log  *slog.Logger
 
 	place sync.Mutex // serializes the check-and-rename that adds a file
 
-	mu    sync.RWMutex
-	files map[string]AgentFile
+	mu        sync.RWMutex
+	files     map[string]AgentFile
+	sigWarned map[string]bool // versions whose unusable signature was logged
 }
 
 // OpenRepo opens (creating if needed) the repository at root and indexes it.
@@ -72,7 +75,7 @@ func OpenRepo(root string) (*Repo, error) {
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return nil, err
 	}
-	r := &Repo{root: root, files: map[string]AgentFile{}}
+	r := &Repo{root: root, log: slog.Default(), files: map[string]AgentFile{}, sigWarned: map[string]bool{}}
 	versions, err := os.ReadDir(root)
 	if err != nil {
 		return nil, err
@@ -218,7 +221,10 @@ func (r *Repo) Import(srcDir string) (int, error) {
 }
 
 // ImportUpTo is Import restricted to agent versions no newer than
-// maxVersion. The hub passes its own version: when an updated hub fails to
+// maxVersion. When srcDir also holds the release's SHA256SUMS and
+// SHA256SUMS.sig, they are stored (see SaveSignature) for every version of
+// srcDir that has no usable stored signature yet, also for agents imported
+// earlier; failures there are only logged. The hub passes its own version: when an updated hub fails to
 // start and is rolled back, the newer release's agents stay in agents/, and
 // the restored hub must not serve them. A maxVersion that is not a semantic
 // version ("", "dev") imports everything, like Import. ctx is checked before
@@ -234,6 +240,7 @@ func (r *Repo) ImportUpTo(ctx context.Context, srcDir, maxVersion string) (int, 
 		return 0, err
 	}
 	n := 0
+	versions := map[string]bool{}
 	for _, e := range entries {
 		version, _, _, ok := ParseAgentFileName(e.Name())
 		if !ok || !e.Type().IsRegular() {
@@ -245,6 +252,7 @@ func (r *Repo) ImportUpTo(ctx context.Context, srcDir, maxVersion string) (int, 
 		if err := ctx.Err(); err != nil {
 			return n, err
 		}
+		versions[version] = true
 		if _, have := r.Get(e.Name()); have {
 			continue
 		}
@@ -256,6 +264,7 @@ func (r *Repo) ImportUpTo(ctx context.Context, srcDir, maxVersion string) (int, 
 			n++
 		}
 	}
+	r.importSignature(srcDir, versions)
 	return n, nil
 }
 
@@ -322,6 +331,10 @@ func (r *Repo) Sums(minVersion string) []byte {
 // Fetch downloads the agent archive for goos/arch from rel, verifies it, and
 // stores the extracted executable. It is a no-op when the file is present.
 //
+// The release's signed SHA256SUMS is stored as well (SaveSignature); a failure
+// there, for example a release whose list names no uncompressed agent, is
+// only logged.
+//
 // rel must come from the GitHub API (ghrelease.Client.Latest): only the
 // versioned asset name built from rel.Version is looked up, which is what
 // stops a mirror from replaying an older signed release. Each call downloads
@@ -347,6 +360,11 @@ func (r *Repo) Fetch(ctx context.Context, gh *ghrelease.Client, rel *ghrelease.R
 	archive := filepath.Join(tmp, asset)
 	if err := gh.Download(ctx, rel, asset, archive); err != nil {
 		return AgentFile{}, fmt.Errorf("update: fetch %s: %w", name, err)
+	}
+	if sums, sig, err := gh.Sums(ctx, rel); err != nil {
+		r.log.Warn("update: could not get the signed SHA256SUMS", "version", rel.Version, "error", err)
+	} else if err := r.SaveSignature(rel.Version, sums, sig); err != nil {
+		r.log.Warn("update: the signed SHA256SUMS was not stored", "version", rel.Version, "error", err)
 	}
 	xdir := filepath.Join(tmp, "x")
 	names, err := ghrelease.Extract(archive, xdir)

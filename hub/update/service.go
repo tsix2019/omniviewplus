@@ -41,6 +41,7 @@ type Settings interface {
 // Devices is implemented by *store.Store.
 type Devices interface {
 	GetDevice(ctx context.Context, id int64) (*store.Device, error)
+	DeviceCapabilities(ctx context.Context, id int64) ([]string, error)
 }
 
 // Agents is implemented by *ingest.Hub.
@@ -91,8 +92,9 @@ type Service struct {
 	lastErr     error
 	lastRel     *ghrelease.Release // release seen by the last attempt; nil if it failed
 
-	flightMu sync.Mutex         // guards flights
-	flights  map[string]*flight // agent file name -> fetch in progress (see fetchOnce)
+	flightMu  sync.Mutex           // guards flights and sigFailed
+	flights   map[string]*flight   // agent file name or "sums:<version>" -> fetch in progress (see fetchOnce)
+	sigFailed map[string]time.Time // version -> last failed fetchSignature
 
 	afterCheck  func() // test hook: called after every periodic check
 	joinedFetch func() // test hook: called when Upgrade waits for another caller's fetch
@@ -106,7 +108,7 @@ func New(o Options) *Service {
 	s := &Service{
 		settings: o.Settings, devices: o.Devices, agents: o.Agents, clk: o.Clock,
 		gh: o.GitHub, repo: o.Repo, enabled: o.Enabled, version: o.Version,
-		publicURL: o.PublicURL, log: log, flights: map[string]*flight{},
+		publicURL: o.PublicURL, log: log, flights: map[string]*flight{}, sigFailed: map[string]time.Time{},
 	}
 	if o.Agents != nil {
 		// ingest.Hub keeps a single callback, so registering again replaces

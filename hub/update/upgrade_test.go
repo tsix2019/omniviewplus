@@ -20,13 +20,23 @@ import (
 	ovpv1 "github.com/tsix2019/omniviewplus/proto/ovp/v1"
 )
 
-type fakeDevices struct{ dev *store.Device }
+type fakeDevices struct {
+	dev  *store.Device
+	caps []string
+}
 
-func (f fakeDevices) GetDevice(_ context.Context, id int64) (*store.Device, error) {
+func (f *fakeDevices) GetDevice(_ context.Context, id int64) (*store.Device, error) {
 	if f.dev == nil || f.dev.ID != id {
 		return nil, store.ErrNotFound
 	}
 	return f.dev, nil
+}
+
+func (f *fakeDevices) DeviceCapabilities(_ context.Context, id int64) ([]string, error) {
+	if f.dev == nil || f.dev.ID != id {
+		return nil, store.ErrNotFound
+	}
+	return append([]string{}, f.caps...), nil
 }
 
 type fakeAgents struct {
@@ -50,7 +60,9 @@ type upgradeEnv struct {
 	gh       *ghtest.Server
 	agents   *fakeAgents
 	dev      *store.Device
+	devices  *fakeDevices
 	settings *memSettings
+	clock    *clock.Fake
 }
 
 // newUpgradeEnv builds a hub at version 0.1.0 whose repository holds agent
@@ -69,10 +81,12 @@ func newUpgradeEnv(t *testing.T, enabled bool, publicURL string) *upgradeEnv {
 		agents:   &fakeAgents{online: true},
 		dev:      &store.Device{ID: 7, Name: "web-1", OS: "linux", Arch: "amd64", AgentVersion: "0.1.0", InstallType: "binary"},
 		settings: newMemSettings(),
+		clock:    clock.NewFake(t0),
 	}
+	e.devices = &fakeDevices{dev: e.dev}
 	e.svc = New(Options{
-		Settings: e.settings, Devices: fakeDevices{dev: e.dev}, Agents: e.agents,
-		Clock: clock.NewFake(t0), Repo: repo, Enabled: enabled, Version: "0.1.0", PublicURL: publicURL,
+		Settings: e.settings, Devices: e.devices, Agents: e.agents,
+		Clock: e.clock, Repo: repo, Enabled: enabled, Version: "0.1.0", PublicURL: publicURL,
 		GitHub: &ghrelease.Client{Repo: testRepo, HTTP: gh.Client()},
 	})
 	return e
@@ -174,7 +188,13 @@ func TestUpgradeRefusals(t *testing.T) {
 	}
 }
 
-func publishAgent(gh *ghtest.Server, version string) {
+// publishAgent publishes a release of version with the linux/amd64 agent, as
+// releases since p2-07 are made (see publishSigned).
+func publishAgent(gh *ghtest.Server, version string) { publishSigned(gh, version) }
+
+// publishArchiveOnly publishes a release as made before p2-07: SHA256SUMS
+// lists only the archive, not the uncompressed agent.
+func publishArchiveOnly(gh *ghtest.Server, version string) {
 	gh.Publish(version, map[string][]byte{
 		"ovp-agent_" + version + "_linux_amd64.tar.gz": ghtest.TarGz(map[string][]byte{"ovp-agent": []byte("agent-" + version)}),
 	})

@@ -14,6 +14,7 @@ import (
 	"github.com/tsix2019/omniviewplus/hub/ingest"
 	"github.com/tsix2019/omniviewplus/internal/ghrelease"
 	"github.com/tsix2019/omniviewplus/internal/ghrelease/ghtest"
+	"github.com/tsix2019/omniviewplus/proto/capability"
 	ovpv1 "github.com/tsix2019/omniviewplus/proto/ovp/v1"
 )
 
@@ -29,10 +30,20 @@ type apiEnv struct {
 // here; the path that actually pushes an upgrade is covered in upgrade_test.go.
 func newAPIEnv(t *testing.T, enabled bool) *apiEnv {
 	t.Helper()
+	return newAPIEnvWithAgents(t, enabled, nil)
+}
+
+// newAPIEnvWithAgents is newAPIEnv with agents in place of hubtest's ingest
+// hub when it is not nil (review A3-2: errors after the online check).
+func newAPIEnvWithAgents(t *testing.T, enabled bool, agents Agents) *apiEnv {
+	t.Helper()
 	e := &apiEnv{Env: hubtest.New(t), gh: ghtest.New(t, testRepo)}
 	e.gh.Publish("0.2.0", nil)
+	if agents == nil {
+		agents = e.Ingest
+	}
 	New(Options{
-		Settings: e.Store, Devices: e.Store, Agents: e.Ingest, Clock: e.Clock,
+		Settings: e.Store, Devices: e.Store, Agents: agents, Clock: e.Clock,
 		Repo:    openRepo(t, map[string]string{"ovp-agent_0.2.0_linux_amd64": "agent-0.2.0"}),
 		Enabled: enabled, Version: "0.1.0", PublicURL: "https://mon.example.com",
 		GitHub: &ghrelease.Client{Repo: testRepo, HTTP: e.gh.Client()},
@@ -40,8 +51,9 @@ func newAPIEnv(t *testing.T, enabled bool) *apiEnv {
 	return e
 }
 
-// addDevice stores a device that last said hello with the given install type.
-func (e *apiEnv) addDevice(t *testing.T, name, installType string) int64 {
+// addDevice stores a device that last said hello with the given install type
+// and capabilities.
+func (e *apiEnv) addDevice(t *testing.T, name, installType string, caps ...string) int64 {
 	t.Helper()
 	ctx := context.Background()
 	_, hash := ingest.NewToken(ingest.PrefixDevice)
@@ -49,7 +61,7 @@ func (e *apiEnv) addDevice(t *testing.T, name, installType string) int64 {
 	if err != nil {
 		t.Fatal(err)
 	}
-	hello := &ovpv1.Hello{Protocol: ovpv1.ProtocolVersion, AgentVersion: "0.1.0", InstallType: installType, Hostname: name, Os: "linux", Arch: "amd64"}
+	hello := &ovpv1.Hello{Protocol: ovpv1.ProtocolVersion, AgentVersion: "0.1.0", InstallType: installType, Hostname: name, Os: "linux", Arch: "amd64", Capabilities: caps}
 	if err := e.Store.UpdateDeviceHello(ctx, id, hello, "127.0.0.1"); err != nil {
 		t.Fatal(err)
 	}
@@ -191,5 +203,30 @@ func TestUpgradeOutcomeMatchesSpec(t *testing.T) {
 	json.Unmarshal(raw, &v)
 	if err := ref.Value.Content.Get("application/json").Schema.Value.VisitJSON(v); err != nil {
 		t.Fatalf("UpgradeOutcome does not match DeviceUpgradeResponse: %v\n%s", err, raw)
+	}
+}
+
+// The hub has no signed SHA256SUMS for 0.2.0 and update checks are off, so
+// an agent that requires a signature gets 409 signature_unavailable, while an
+// older agent is still upgraded (202). Both responses are contract-checked.
+func TestDeviceUpgradeSignatureContract(t *testing.T) {
+	agents := &fakeAgents{online: true}
+	e := newAPIEnvWithAgents(t, false, agents)
+	signed := e.addDevice(t, "web-1", "binary", capability.UpgradeSigned)
+	old := e.addDevice(t, "web-2", "binary")
+
+	resp := e.Do(auth.RoleOperator, http.MethodPost, upgradeURL(signed), map[string]string{"version": "0.2.0"})
+	if resp.Status != http.StatusConflict || resp.ErrorCode() != "signature_unavailable" {
+		t.Fatalf("signed agent: %d %s", resp.Status, resp.Body)
+	}
+	if len(agents.sent) != 0 {
+		t.Fatal("an upgrade was sent to the signed agent")
+	}
+	resp = e.Do(auth.RoleOperator, http.MethodPost, upgradeURL(old), map[string]string{"version": "0.2.0"})
+	if resp.Status != http.StatusAccepted {
+		t.Fatalf("old agent: %d %s", resp.Status, resp.Body)
+	}
+	if len(agents.sent) != 1 || len(agents.sent[0].GetSums()) != 0 {
+		t.Fatalf("sent = %v", agents.sent)
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"github.com/tsix2019/omniviewplus/internal/ghrelease"
 	"github.com/tsix2019/omniviewplus/internal/installtype"
 	"github.com/tsix2019/omniviewplus/internal/semver"
+	"github.com/tsix2019/omniviewplus/proto/capability"
 	ovpv1 "github.com/tsix2019/omniviewplus/proto/ovp/v1"
 )
 
@@ -97,16 +98,61 @@ func (s *Service) Upgrade(ctx context.Context, deviceID int64, version string) (
 			return UpgradeOutcome{}, err
 		}
 	}
+	sums, sig, err := s.signatureFor(ctx, deviceID, file)
+	if err != nil {
+		return UpgradeOutcome{}, err
+	}
 	sent := s.agents.SendUpgrade(deviceID, &ovpv1.Upgrade{
 		Version: file.Version,
 		Url:     s.downloadURL(file.Name),
 		Sha256:  file.SHA256,
 		Size:    uint64(file.Size),
+		Sums:    sums,
+		SumsSig: sig,
 	})
 	if !sent {
 		return UpgradeOutcome{}, opError(http.StatusConflict, "device_offline", "device %d is not connected", deviceID)
 	}
 	return UpgradeOutcome{DeviceID: deviceID, FromVersion: dev.AgentVersion, Version: file.Version}, nil
+}
+
+// signatureFor returns the signed SHA256SUMS and SHA256SUMS.sig to send with
+// an upgrade to file (both nil when the hub has none), plan p2-07 D32/D33.
+//
+// A missing list is fetched from GitHub when update checks are on. A list
+// that does not name file with its stored hash is 502 signature_mismatch: the
+// repository holds other bytes than the release published. Without a list, an
+// agent that declared upgrade.signed would refuse the push, so it gets 409
+// signature_unavailable instead; older agents get the push with the sha256
+// only. A hub without a release key (a development build) never sends a list.
+func (s *Service) signatureFor(ctx context.Context, deviceID int64, file AgentFile) (sums, sig []byte, err error) {
+	if !ghrelease.HasKey() {
+		return nil, nil, nil
+	}
+	sums, sig, ok := s.repo.Signature(file.Version)
+	if !ok && s.enabled {
+		s.fetchSignature(ctx, file.Version)
+		sums, sig, ok = s.repo.Signature(file.Version)
+	}
+	if ok {
+		if ghrelease.ParseSums(sums)[file.Name] != file.SHA256 {
+			s.log.Warn("stored agent file differs from its signed release",
+				"file", file.Name, "sha256", file.SHA256, "listed", ghrelease.ParseSums(sums)[file.Name])
+			return nil, nil, opError(http.StatusBadGateway, "signature_mismatch",
+				"agent %s on this hub is not the file release %s published; see the hub log for details", file.Name, file.Version)
+		}
+		return sums, sig, nil
+	}
+	caps, err := s.devices.DeviceCapabilities(ctx, deviceID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("update: capabilities of device %d: %w", deviceID, err)
+	}
+	if capability.Has(caps, capability.UpgradeSigned) {
+		return nil, nil, opError(http.StatusConflict, "signature_unavailable",
+			"no signed SHA256SUMS for agent %[1]s on this hub: enable update checks, or put SHA256SUMS and SHA256SUMS.sig of release %[1]s into <data_dir>/agents/%[1]s/",
+			file.Version)
+	}
+	return nil, nil, nil
 }
 
 // agentPlatform maps a device's GOOS/GOARCH (from its Hello) to a released

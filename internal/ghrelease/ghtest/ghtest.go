@@ -65,14 +65,23 @@ func New(tb testing.TB, repo string) *Server {
 // stay available under /releases/tags/v<version> and their download paths;
 // publishing the same version again replaces its files.
 func (s *Server) Publish(version string, assets map[string][]byte) {
-	names := make([]string, 0, len(assets))
-	for n := range assets {
-		names = append(names, n)
+	s.PublishListed(version, assets, nil)
+}
+
+// PublishListed is Publish with extra files that SHA256SUMS lists but that
+// are not uploaded, as GoReleaser's checksum.extra_files does for the
+// uncompressed agents a hub bundles.
+func (s *Server) PublishListed(version string, assets, listed map[string][]byte) {
+	all := make(map[string][]byte, len(assets)+len(listed))
+	for n, d := range listed {
+		all[n] = d
 	}
-	sort.Strings(names)
+	for n, d := range assets {
+		all[n] = d
+	}
 	var sums bytes.Buffer
-	for _, n := range names {
-		fmt.Fprintf(&sums, "%x  %s\n", sha256.Sum256(assets[n]), n)
+	for _, n := range sortedKeys(all) {
+		fmt.Fprintf(&sums, "%x  %s\n", sha256.Sum256(all[n]), n)
 	}
 	sig := base64.StdEncoding.EncodeToString(ed25519.Sign(s.priv, sums.Bytes())) + "\n"
 
