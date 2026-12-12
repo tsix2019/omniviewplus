@@ -52,7 +52,9 @@ export interface paths {
         /**
          * Sign in
          * @description Error codes: `invalid_credentials` (401), `totp_required` (401, password was correct, resend with `totp`),
-         *     `invalid_totp` (401), `locked` (429, with `Retry-After` seconds).
+         *     `invalid_totp` (401), `locked` (429, with `Retry-After` seconds),
+         *     `password_login_disabled` (403, password and code were correct but password sign-in is limited
+         *     to admins because OIDC is enabled with disable_password_login; use single sign-on).
          *     `totp` accepts a 6-digit code or a one-time recovery code.
          *     A 6-digit code is accepted only once: the same code again, or the code of an earlier
          *     time step than the last one accepted for the user (including the code that confirmed
@@ -1304,6 +1306,50 @@ export interface paths {
          */
         put: operations["putOIDCSettings"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/oidc": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Whether the current user is linked to an OIDC identity
+         * @description linked is true only for an identity of the currently configured issuer; a link made at an earlier issuer no longer signs in and reads as not linked (link again to replace it).
+         */
+        get: operations["getMyOIDCLink"];
+        put?: never;
+        post?: never;
+        /**
+         * Remove the link between the current user and its OIDC identity
+         * @description 409 no_password when the user has no usable password; 409 password_login_disabled when password sign-in is limited to admins and the user is not an admin. Existing sessions are not ended.
+         */
+        delete: operations["unlinkMyOIDC"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/oidc/link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start linking the current user to an OIDC identity
+         * @description Cookie session only (403 session_required with an API token). Requires the current password, and a current TOTP code (accepted once, as at sign-in) or a recovery code when two-step verification is on; a wrong password or code counts toward the sign-in lockout. Errors: 400 invalid_password, 400 invalid_totp (missing, wrong or reused code), 429 locked (with Retry-After), 404 oidc_disabled when OIDC is off, 429 rate_limited (with Retry-After, shared with the OIDC sign-in routes), 502 oidc_provider_unreachable. Sets the ovp_oidc cookie; the client must then navigate to redirect_url. Linking an identity replaces any identity linked before. The provider sends the browser back to /account?oidc_linked=1 or /account?oidc_error=CODE; the link is made only when that browser still holds the session of the user who started it.
+         */
+        post: operations["linkMyOIDC"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2879,6 +2925,19 @@ export interface components {
                 /** @description Button text chosen by the admin; empty means use the default translation. */
                 label: string;
             };
+        };
+        MyOIDCLink: {
+            /** @description OIDC sign-in is enabled on this hub. */
+            enabled: boolean;
+            /** @description Linked to an identity of the currently configured issuer. */
+            linked: boolean;
+            /** @description False when not linked or when unlinking would lock the user out. */
+            can_unlink: boolean;
+        };
+        MyOIDCLinkRequest: {
+            current_password: string;
+            /** @description 6-digit code or recovery code; required when two-step verification is on. */
+            totp?: string;
         };
         /** @enum {string} */
         OIDCRole: "viewer" | "operator" | "admin";
@@ -5535,6 +5594,75 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OIDCSettings"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getMyOIDCLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyOIDCLink"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    unlinkMyOIDC: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The new state */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyOIDCLink"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    linkMyOIDC: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MyOIDCLinkRequest"];
+            };
+        };
+        responses: {
+            /** @description Where to send the browser */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        redirect_url: string;
+                    };
                 };
             };
             default: components["responses"]["Error"];

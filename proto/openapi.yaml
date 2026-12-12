@@ -98,7 +98,9 @@ paths:
       summary: Sign in
       description: |
         Error codes: `invalid_credentials` (401), `totp_required` (401, password was correct, resend with `totp`),
-        `invalid_totp` (401), `locked` (429, with `Retry-After` seconds).
+        `invalid_totp` (401), `locked` (429, with `Retry-After` seconds),
+        `password_login_disabled` (403, password and code were correct but password sign-in is limited
+        to admins because OIDC is enabled with disable_password_login; use single sign-on).
         `totp` accepts a 6-digit code or a one-time recovery code.
         A 6-digit code is accepted only once: the same code again, or the code of an earlier
         time step than the last one accepted for the user (including the code that confirmed
@@ -1978,6 +1980,77 @@ paths:
               schema: { $ref: "#/components/schemas/OIDCSettings" }
         default: { $ref: "#/components/responses/Error" }
 
+  /api/v1/me/oidc:
+    get:
+      operationId: getMyOIDCLink
+      tags: [me]
+      summary: Whether the current user is linked to an OIDC identity
+      x-min-role: viewer
+      description: >-
+        linked is true only for an identity of the currently configured issuer; a
+        link made at an earlier issuer no longer signs in and reads as not linked
+        (link again to replace it).
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MyOIDCLink" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: unlinkMyOIDC
+      tags: [me]
+      summary: Remove the link between the current user and its OIDC identity
+      x-min-role: viewer
+      description: >-
+        409 no_password when the user has no usable password; 409 password_login_disabled
+        when password sign-in is limited to admins and the user is not an admin.
+        Existing sessions are not ended.
+      responses:
+        "200":
+          description: The new state
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MyOIDCLink" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/v1/me/oidc/link:
+    post:
+      operationId: linkMyOIDC
+      tags: [me]
+      summary: Start linking the current user to an OIDC identity
+      x-min-role: viewer
+      description: >-
+        Cookie session only (403 session_required with an API token). Requires the
+        current password, and a current TOTP code (accepted once, as at sign-in) or
+        a recovery code when two-step verification is on; a wrong password or code
+        counts toward the sign-in lockout. Errors: 400 invalid_password, 400
+        invalid_totp (missing, wrong or reused code), 429 locked (with Retry-After),
+        404 oidc_disabled when OIDC is off, 429 rate_limited (with Retry-After, shared
+        with the OIDC sign-in routes), 502 oidc_provider_unreachable. Sets the
+        ovp_oidc cookie; the client must then navigate to redirect_url. Linking an
+        identity replaces any identity linked before. The provider sends the browser
+        back to /account?oidc_linked=1 or /account?oidc_error=CODE; the link is made
+        only when that browser still holds the session of the user who started it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MyOIDCLinkRequest" }
+      responses:
+        "200":
+          description: Where to send the browser
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [redirect_url]
+                properties:
+                  redirect_url:
+                    type: string
+        default: { $ref: "#/components/responses/Error" }
+
   /api/v1/system/s3:
     get:
       operationId: getS3BackupStatus
@@ -3732,6 +3805,28 @@ components:
               type: string
               maxLength: 64
               description: Button text chosen by the admin; empty means use the default translation.
+    MyOIDCLink:
+      type: object
+      additionalProperties: false
+      required: [enabled, linked, can_unlink]
+      properties:
+        enabled:
+          type: boolean
+          description: OIDC sign-in is enabled on this hub.
+        linked:
+          type: boolean
+          description: Linked to an identity of the currently configured issuer.
+        can_unlink:
+          type: boolean
+          description: False when not linked or when unlinking would lock the user out.
+    MyOIDCLinkRequest:
+      type: object
+      required: [current_password]
+      properties:
+        current_password: { type: string }
+        totp:
+          type: string
+          description: 6-digit code or recovery code; required when two-step verification is on.
     OIDCRole:
       type: string
       enum: [viewer, operator, admin]
