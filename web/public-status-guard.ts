@@ -5,7 +5,7 @@ import type { Plugin, Rolldown } from 'vite'
 // must not download the panel. Starting from the entry chunk (src/main.ts) and
 // the chunk of src/public-status/boot.ts, every chunk they import, statically or
 // at run time, may contain only the modules allowed below. The single edge
-// left out is the entry's import of the panel chunk (src/boot-app.ts).
+// left out is the entry's dynamic import of the panel chunk (src/boot-app.ts).
 
 const ENTRY = 'src/main.ts'
 const PUBLIC = 'src/public-status/boot.ts'
@@ -56,8 +56,10 @@ export function publicStatusBundleProblems(bundle: Rolldown.OutputBundle, root: 
       const key = moduleKey(id, root)
       if (!ALLOWED.some((re) => re.test(key))) problems.push(`${chunk.fileName} (loaded by the public status page) contains ${key}`)
     }
-    for (const file of [...chunk.imports, ...chunk.dynamicImports]) {
-      if (chunk === entry && panel && file === panel.fileName) continue
+    // Only the entry's run-time import of the panel chunk is left out: a
+    // static import would load the panel on every page.
+    const skip = chunk === entry && panel ? panel.fileName : null
+    for (const file of [...chunk.imports, ...chunk.dynamicImports.filter((f) => f !== skip)]) {
       const next = bundle[file]
       if (!next || next.type !== 'chunk') problems.push(`${chunk.fileName} imports ${file}, which is not in the bundle`)
       else queue.push(next)

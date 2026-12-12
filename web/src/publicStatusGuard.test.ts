@@ -112,6 +112,17 @@ describe('publicStatusBundleProblems', () => {
     expect(problems(c)).toEqual(['assets/extra.js (loaded by the public status page) contains src/router.ts'])
   })
 
+  it('walks a static import of the panel chunk by the entry', () => {
+    const c = clean()
+    c['assets/index.js']!.imports = ['assets/boot-app.js']
+    expect(problems(c)).toEqual([
+      'assets/boot-app.js (loaded by the public status page) contains src/i18n/index.ts',
+      'assets/boot-app.js (loaded by the public status page) contains src/stores/auth.ts',
+      'assets/boot-app.js (loaded by the public status page) contains src/boot-app.ts',
+      'assets/OverviewView.js (loaded by the public status page) contains src/views/OverviewView.vue',
+    ])
+  })
+
   it('fails closed when a chunk cannot be found', () => {
     const noPublic = clean()
     delete noPublic['assets/boot.js']
