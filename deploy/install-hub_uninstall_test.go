@@ -367,6 +367,16 @@ func TestInstallHubRemoveStageDeletesOldAgentsAsTheServiceUser(t *testing.T) {
 			t.Errorf("the symlink was followed: %v", err)
 		}
 	})
+	t.Run("su not found", func(t *testing.T) {
+		stage, old, _ := setup(t)
+		out, err := libCall(t, `command() { return 1; }; STAGE=$1; remove_stage`, nil, stage)
+		if err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		if want := "could not remove everything in " + old + " (su not found)"; !strings.Contains(out, want) {
+			t.Errorf("output lacks %q\n%s", want, out)
+		}
+	})
 	t.Run("no stage", func(t *testing.T) {
 		if out, err := libCall(t, `STAGE=''; remove_stage`, nil); err != nil {
 			t.Fatalf("%v\n%s", err, out)
@@ -384,7 +394,11 @@ func TestInstallHubStageIsRemovedThroughRemoveStage(t *testing.T) {
 			t.Fatalf("install-hub.sh has no %s function", name)
 		}
 		body := s[i:]
-		return body[:strings.Index(body, "\n}\n")]
+		end := strings.Index(body, "\n}\n")
+		if end < 0 {
+			t.Fatalf("install-hub.sh: the %s function has no closing brace on its own line", name)
+		}
+		return body[:end]
 	}
 	body := fn("remove_stage")
 	if n := strings.Count(s, `rm -rf "$STAGE"`); n != 1 || !strings.Contains(body, `rm -rf "$STAGE"`) {

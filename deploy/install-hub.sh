@@ -336,14 +336,17 @@ remove_stage() {
   if [ -L "$old" ] || { [ -e "$old" ] && [ ! -d "$old" ]; }; then
     rm -f "$old" # a link or a file: unlinked, never followed
   elif [ -d "$old" ]; then
+    why=''
     if command -v su >/dev/null 2>&1; then
       # A fixed command, run in the directory su inherits: no path in it.
       (cd "$old" && su -s /bin/sh -c 'rm -rf -- ./* ./.[!.]* ./..?*' "$SVC_USER") ||
         log "removing the previous agents as the $SVC_USER user reported an error"
+    else
+      why=' (su not found)'
     fi
     if ! rmdir "$old" 2>/dev/null; then
       left=$(find "$old/." ! -name . -prune -print 2>/dev/null | sed 's|.*/||' | sed 5q | tr '\n' ' ')
-      log "warning: could not remove everything in $old (left: $left). Remove $STAGE by hand, but not with a plain rm -rf as root while processes of the $SVC_USER user may run: stop the hub, kill every process of that user (pkill -KILL -u $SVC_USER, then check that pgrep -u $SVC_USER prints nothing), delete $STAGE as root and start the hub again."
+      log "warning: could not remove everything in $old$why (left: $left). Remove $STAGE by hand, but not with a plain rm -rf as root while processes of the $SVC_USER user may run: stop the hub, kill every process of that user (pkill -KILL -u $SVC_USER, then check that pgrep -u $SVC_USER prints nothing), delete $STAGE as root and start the hub again."
       STAGE=''
       return 0
     fi
