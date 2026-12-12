@@ -259,25 +259,27 @@ func (o seriesOrder) Less(i, j int) bool {
 }
 
 // writeSeriesFamily writes one family from its rows, sorted by seriesOrder.
-// Several internal names can map to one exported name (net.rx_total and
-// net_rx.total). The smallest internal name of the family, which is the
-// dotted one because '.' sorts before '_', sets TYPE and HELP, and rows of
-// a different type are dropped, so no device's look-alike name decides the
-// type of another device's series. Of the remaining rows, one per device
-// and label is kept: the one with the smallest internal name.
+// Several internal names can map to one exported name (net.rx_total,
+// net_rx.total, net.rx.total). No internal name decides for the others:
+// TYPE depends on the exported name only (familyType), and HELP names the
+// proto/metrics registry metric of the family, or the smallest internal name
+// when the family has none. Every row therefore fits the family's type and
+// none is dropped for it, so a look-alike sent by one device cannot change
+// or remove another device's series. Per device and label one row is kept,
+// the one with the smallest internal name: a look-alike can only shadow its
+// own device's rows.
 func writeSeriesFamily(w *promtext.Writer, name string, rows []store.LatestRow) {
-	canon := rows[0].Metric
-	for i := range rows {
-		canon = min(canon, rows[i].Metric)
+	help, ok := registered[name]
+	if !ok {
+		help = rows[0].Metric
+		for i := range rows {
+			help = min(help, rows[i].Metric)
+		}
 	}
-	typ := promtext.TypeFor(canon)
-	w.Family(name, typ, "OmniViewPlus metric "+canon)
+	w.Family(name, familyType(name, rows[0].Metric), "OmniViewPlus metric "+help)
 	var prev *store.LatestRow
 	for i := range rows {
 		r := &rows[i]
-		if r.Metric != canon && promtext.TypeFor(r.Metric) != typ {
-			continue
-		}
 		if prev != nil && r.DeviceID == prev.DeviceID && r.Label == prev.Label {
 			continue
 		}

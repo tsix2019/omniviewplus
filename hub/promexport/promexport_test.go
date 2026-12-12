@@ -418,42 +418,91 @@ func TestExport_DeviceNameInjection(t *testing.T) {
 	}
 }
 
-// A look-alike internal name of another device cannot set a family's TYPE
-// or HELP: they come from the smallest internal name of the family (the
-// dotted one sorts first), and rows of a different type are dropped.
+// A look-alike internal name cannot change a family's TYPE or HELP, and
+// cannot remove other devices' rows: TYPE depends on the exported name only,
+// HELP comes from the registry name, and every row of the family is kept.
+// net.rx.total even sorts before net.rx_total ('.' < '_').
 func TestExport_LookAlikeNameDoesNotSetType(t *testing.T) {
-	e := hubtest.New(t)
-	ctx := context.Background()
-	low, err := e.Store.CreateDevice(ctx, "low", "", "hash-l", "")
-	if err != nil {
-		t.Fatal(err)
+	for _, lookAlike := range []string{"net_rx.total", "net.rx.total"} {
+		t.Run(lookAlike, func(t *testing.T) {
+			e := hubtest.New(t)
+			ctx := context.Background()
+			low, err := e.Store.CreateDevice(ctx, "low", "", "hash-l", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			high, err := e.Store.CreateDevice(ctx, "high", "", "hash-h", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			now := e.Clock.Now().UnixMilli()
+			e.Store.AppendSamples([]store.SamplePoint{
+				{DeviceID: low, Metric: lookAlike, Label: "eth0", TS: now, Value: 1},       // look-alike, lower device id
+				{DeviceID: high, Metric: "net.rx_total", Label: "eth0", TS: now, Value: 2}, // the real counter
+			})
+			if err := e.Store.Flush(ctx); err != nil {
+				t.Fatal(err)
+			}
+			var buf bytes.Buffer
+			if err := New(Options{Store: e.Store, Clock: e.Clock, Online: e.Ingest.Online}).Export(ctx, &buf); err != nil {
+				t.Fatal(err)
+			}
+			fams, err := promtext.Parse(&buf)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f := family(t, fams, "ovp_net_rx_total")
+			if f.Type != "counter" || f.Help != "OmniViewPlus metric net.rx_total" {
+				t.Fatalf("family = %s %q, want counter with the help of net.rx_total", f.Type, f.Help)
+			}
+			if len(f.Samples) != 2 {
+				t.Fatalf("samples = %+v, want one per device", f.Samples)
+			}
+			if v := sample(t, f, map[string]string{"device_id": strconv.FormatInt(high, 10)}).Value; v != 2 {
+				t.Fatalf("real counter of device %d = %v, want 2", high, v)
+			}
+			if v := sample(t, f, map[string]string{"device_id": strconv.FormatInt(low, 10)}).Value; v != 1 {
+				t.Fatalf("look-alike of device %d = %v, want 1 (it affects only its own rows)", low, v)
+			}
+		})
 	}
-	high, err := e.Store.CreateDevice(ctx, "high", "", "hash-h", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	now := e.Clock.Now().UnixMilli()
-	e.Store.AppendSamples([]store.SamplePoint{
-		{DeviceID: low, Metric: "net_rx.total", Label: "eth0", TS: now, Value: 1},  // untyped look-alike
-		{DeviceID: high, Metric: "net.rx_total", Label: "eth0", TS: now, Value: 2}, // the counter
-	})
-	if err := e.Store.Flush(ctx); err != nil {
-		t.Fatal(err)
-	}
+}
+
+// A family without a registry name takes its HELP from its smallest
+// internal name; its TYPE follows the exported name.
+func TestExport_HelpOfUnregisteredFamily(t *testing.T) {
+	s := seed(t)
 	var buf bytes.Buffer
-	if err := New(Options{Store: e.Store, Clock: e.Clock, Online: e.Ingest.Online}).Export(ctx, &buf); err != nil {
+	if err := s.exp.Export(context.Background(), &buf); err != nil {
 		t.Fatal(err)
 	}
 	fams, err := promtext.Parse(&buf)
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := family(t, fams, "ovp_net_rx_total")
-	if f.Type != "counter" || !strings.Contains(f.Help, "net.rx_total") {
-		t.Fatalf("family = %s %q, want counter with the help of net.rx_total", f.Type, f.Help)
+	if f := family(t, fams, "ovp_a_b_c"); f.Help != "OmniViewPlus metric a.b_c" || f.Type != "gauge" {
+		t.Fatalf("ovp_a_b_c = %s %q", f.Type, f.Help)
 	}
-	if len(f.Samples) != 1 || f.Samples[0].Labels["device_id"] != strconv.FormatInt(high, 10) || f.Samples[0].Value != 2 {
-		t.Fatalf("samples = %+v, want only the counter of device %d", f.Samples, high)
+	if f := family(t, fams, "ovp_mem_total"); f.Help != "OmniViewPlus metric mem.total" || f.Type != "untyped" {
+		t.Fatalf("ovp_mem_total = %s %q", f.Type, f.Help)
+	}
+}
+
+// Registry names map to distinct exported names, so the HELP lookup by
+// exported name is well defined.
+func TestRegistryNamesAreDistinct(t *testing.T) {
+	seen := map[string]string{}
+	for _, m := range registryNames() {
+		n := promtext.MetricName(m)
+		if prev, ok := seen[n]; ok {
+			t.Fatalf("%s and %s both export as %s", prev, m, n)
+		}
+		seen[n] = m
+	}
+	for _, m := range []string{"net.rx_total", "net.tx_total", "cpu.usage", "smart.power_on_hours", "traffic.days_left", "pkg.updates"} {
+		if seen[promtext.MetricName(m)] != m {
+			t.Errorf("%s is missing from the registry", m)
+		}
 	}
 }
 
