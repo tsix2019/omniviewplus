@@ -805,6 +805,24 @@
       }
     }
   },
+  "s3": {
+    "title": "S3 backup",
+    "off": "S3 backup is off. Set OVP_BACKUP_S3_ENDPOINT and OVP_BACKUP_S3_BUCKET (or backup.s3.* in the config file) and restart the hub to enable it.",
+    "readOnly": "Set in the config file or the environment; shown here read-only.",
+    "earlierRun": "Result of an earlier run while S3 backup was on:",
+    "endpoint": "Endpoint",
+    "region": "Region",
+    "bucket": "Bucket",
+    "prefix": "Key prefix",
+    "keep": "Backups kept",
+    "lastUpload": "Last upload",
+    "lastObject": "Last object",
+    "lastError": "Last error",
+    "never": "None yet",
+    "ok": "OK",
+    "failing": "Failing",
+    "insecure": "Unencrypted HTTP"
+  },
   "p2common": {
     "hint": {
       "needs_upgrade": "This needs a newer agent. Upgrade the agent on this device to use it.",

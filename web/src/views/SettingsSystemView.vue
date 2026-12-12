@@ -4,6 +4,8 @@ import { useI18n } from 'vue-i18n'
 import type { Backup } from '@/api/types'
 import DataTable from '@/components/DataTable.vue'
 import GlassCard from '@/components/GlassCard.vue'
+import OidcSettingsCard from '@/components/sso/OidcSettingsCard.vue'
+import S3StatusCard from '@/components/sso/S3StatusCard.vue'
 import type { Column } from '@/components/table'
 import { pushToast } from '@/components/toast'
 import { notifyError } from '@/composables/useErrorText'
@@ -59,6 +61,8 @@ async function backup(): Promise<void> {
     </DataTable>
   </GlassCard>
 
+  <S3StatusCard />
+
   <GlassCard :title="t('about.update')">
     <template #actions>
       <button type="button" class="btn btn--sm" :disabled="about.checking || !about.about?.update.enabled" @click="checkUpdate">
@@ -78,4 +82,6 @@ async function backup(): Promise<void> {
     <p v-if="about.about?.update.available" class="notice notice--info">{{ t('about.available', { version: about.about.update.latest ?? '' }) }}</p>
     <RouterLink class="link" :to="{ name: 'about' }">{{ t('system.aboutLink') }}</RouterLink>
   </GlassCard>
+
+  <OidcSettingsCard />
 </template>

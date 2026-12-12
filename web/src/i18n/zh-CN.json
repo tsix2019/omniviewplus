@@ -805,6 +805,24 @@
       }
     }
   },
+  "s3": {
+    "title": "S3 备份",
+    "off": "S3 备份未启用。设置 OVP_BACKUP_S3_ENDPOINT 和 OVP_BACKUP_S3_BUCKET（或配置文件中的 backup.s3.*）并重启服务端即可启用。",
+    "readOnly": "通过配置文件或环境变量设置，此处只读。",
+    "earlierRun": "S3 备份启用期间最近一次运行的结果：",
+    "endpoint": "端点",
+    "region": "区域",
+    "bucket": "存储桶",
+    "prefix": "对象前缀",
+    "keep": "保留份数",
+    "lastUpload": "最近上传",
+    "lastObject": "最近的对象",
+    "lastError": "最近的错误",
+    "never": "尚无",
+    "ok": "正常",
+    "failing": "失败",
+    "insecure": "未加密的 HTTP"
+  },
   "p2common": {
     "hint": {
       "needs_upgrade": "需要更新的采集端。请升级这台设备上的采集端后使用。",
