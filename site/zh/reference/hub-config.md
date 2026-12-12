@@ -64,6 +64,16 @@
 | `OVP_BACKUP_DIR` | `backup.dir` | `--backup-dir` | `<data_dir>/backups` | 定时备份的写入位置 |
 | `OVP_BACKUP_INTERVAL` | `backup.interval` | `--backup-interval` | `24h` | 两次定时备份之间的间隔，`0` 表示关闭 |
 | `OVP_BACKUP_KEEP` | `backup.keep` | `--backup-keep` | `7` | 保留的备份份数，至少为 `1` |
+| `OVP_BACKUP_S3_ENDPOINT` | `backup.s3.endpoint` | 无 | 空 | S3 兼容存储的地址，如 `https://s3.eu-central-1.amazonaws.com` 或 `https://minio.lan:9000`，只能包含协议、主机和端口。它和存储桶都为空时不启用 S3 备份。只有回环地址的主机，或者设置了 `s3_allow_http` 时，才能用明文 `http`。见 [S3 备份](#s3-backup) |
+| `OVP_BACKUP_S3_REGION` | `backup.s3.region` | 无 | 空 | 区域（服务商需要时填写） |
+| `OVP_BACKUP_S3_BUCKET` | `backup.s3.bucket` | 无 | 空 | 存储桶名称（需事先建好） |
+| `OVP_BACKUP_S3_PREFIX` | `backup.s3.prefix` | 无 | 空 | 对象键前缀，如填 `hub` 则保存为 `hub/ovp-YYYYMMDD-HHMMSS.db`。为空时备份放在存储桶的最顶层 |
+| `OVP_BACKUP_S3_ACCESS_KEY` | `backup.s3.access_key` | 无 | 空 | 访问密钥 ID |
+| `OVP_BACKUP_S3_SECRET_KEY` | `backup.s3.secret_key` | 无 | 空 | 访问密钥。建议用环境变量而不是写进配置文件 |
+| `OVP_BACKUP_S3_KEEP` | `backup.s3.keep` | 无 | `30` | 存储桶中保留的备份份数，至少为 `1` |
+| `OVP_S3_ALLOW_HTTP` | `s3_allow_http` | `--s3-allow-http` | `false` | 允许 S3 地址对回环以外的主机使用明文 `http`，例如局域网中的 MinIO。此时备份（也就是整个数据库）以不加密的方式传输，服务端每次启动都会记录一条警告 |
+
+`backup.s3.*` 各项没有命令行参数，只从配置文件和环境变量读取：面板和接口都不能修改它们，服务端也从不把密钥存进数据库。
 
 ### 密钥
 
@@ -117,7 +127,7 @@ log_level: info
 
 ## 放在反向代理后面
 
-在服务端设置 `OVP_PUBLIC_URL` 和 `OVP_TRUSTED_PROXIES`。不设置 `public_url` 时，安装命令由代理转发过来的 `Host` 请求头生成，通知也不带链接。面板还会接受 `Origin` 为 `public_url` 所在主机的写操作请求，所以代理改写了 `Host` 而又没有设置它时，面板上的操作可能被拒绝。不设置 `trusted_proxies` 时，服务端会忽略 `X-Forwarded-*` 请求头：它看不出请求是通过 HTTPS 到达的，并且把每个客户端都当成代理本身。公开状态页的所有访客因此共用每分钟 60 次的额度（见[限流](/zh/guide/status-pages#rate-limit)）。
+在服务端设置 `OVP_PUBLIC_URL` 和 `OVP_TRUSTED_PROXIES`。不设置 `public_url` 时，安装命令由代理转发过来的 `Host` 请求头生成，通知也不带链接。面板还会接受 `Origin` 为 `public_url` 所在主机的写操作请求，所以代理改写了 `Host` 而又没有设置它时，面板上的操作可能被拒绝。不设置 `trusted_proxies` 时，服务端会忽略 `X-Forwarded-*` 请求头：它看不出请求是通过 HTTPS 到达的，并且把每个客户端都当成代理本身。公开状态页的所有访客因此共用每分钟 60 次的额度（见[限流](/zh/guide/status-pages#rate-limit)），[单点登录](/zh/guide/sso#rate-limits)的几个路径也是这样。
 
 代理还需要对两个路径做特殊处理：
 
@@ -132,7 +142,7 @@ log_level: info
 
 ## 主密钥
 
-通知渠道的密钥和两步验证的密钥在写入数据库之前，都用主密钥加密，所以数据库文件泄露不会暴露它们。
+通知渠道的密钥、两步验证的密钥和 OIDC 客户端密钥在写入数据库之前，都用主密钥加密，所以数据库文件泄露不会暴露它们。
 
 - 默认情况下，主密钥是数据目录中的 `master.key` 文件。
 - 如果不想把密钥放在数据目录里，可以自行生成并通过 `OVP_MASTER_KEY` 传入：
@@ -141,11 +151,65 @@ log_level: info
   openssl rand -base64 32
   ```
 
-- 主密钥不会包含在数据库备份中，请另行保存一份。如果丢失，数据库仍能打开，但渠道密钥需要重新填写，用户需要重新设置两步验证。在此之前，启用了两步验证的用户完全无法登录：管理员要先用 `ovp-hub user disable-totp <name>` 为他们逐个关闭两步验证。
+- 主密钥不会包含在数据库备份中，请另行保存一份。如果丢失，数据库仍能打开，但渠道密钥和 OIDC 客户端密钥需要重新填写，用户需要重新设置两步验证。在此之前，启用了两步验证的用户完全无法登录：管理员要先用 `ovp-hub user disable-totp <name>` 为他们逐个关闭两步验证。
 
 ## 备份
 
-备份是数据库的一致性快照，文件名为 `ovp-YYYYMMDD-HHMMSS.db`（UTC 时间）。定时备份写入备份目录，超过 `backup.keep` 份时删除最旧的。管理员可以在**设置 → 系统**中点击**立即备份**并下载备份；`ovp-hub backup <file>` 可以立即写出一份，服务端运行时也可以执行。
+备份是数据库的一致性快照，文件名为 `ovp-YYYYMMDD-HHMMSS.db`（UTC 时间）。定时备份写入备份目录，超过 `backup.keep` 份时删除最旧的。管理员可以在**设置 → 系统**中点击**立即备份**并下载备份；`ovp-hub backup <file>` 可以立即写出一份，服务端运行时也可以执行。配置了 [S3 备份](#s3-backup)后，每次定时备份和每次**立即备份**还会上传到存储桶；`ovp-hub backup <file>` 写出的文件不上传。
+
+## S3 备份 {#s3-backup}
+
+每次本地备份成功后（定时备份，或者用**立即备份**即 `POST /api/v1/system/backups` 触发），服务端把同一个文件上传到 S3 兼容的存储桶，然后删除那里较旧的备份，只保留最新的 `backup.s3.keep` 份。只有直接位于前缀下、名为 `ovp-YYYYMMDD-HHMMSS.db` 的对象会被清理。上传失败不影响本地备份；失败会写入日志和审计日志（`backup.s3_upload_fail`，清理旧备份失败时为 `backup.s3_prune_fail`），并可通过 `GET /api/v1/system/s3` 查看。
+
+备份不包含 `master.key`。请另行保存它，否则恢复后无法解密通知渠道密钥、两步验证密钥和 OIDC 客户端密钥。
+
+示例（密钥放在环境变量 `OVP_BACKUP_S3_ACCESS_KEY`、`OVP_BACKUP_S3_SECRET_KEY` 中，而不写进文件）：
+
+```yaml
+backup:
+  interval: 24h
+  keep: 7
+  s3:
+    endpoint: https://s3.eu-central-1.amazonaws.com
+    region: eu-central-1
+    bucket: ovp-backups
+    prefix: hub
+    keep: 30
+```
+
+### 配置与启动检查
+
+- `backup.s3.endpoint` 和 `backup.s3.bucket` 都为空时，不启用 S3 备份。只要设置了其中一个，服务端就在启动时检查整节配置：地址无效，或者地址、存储桶、访问密钥 ID、访问密钥中有任何一项缺失时，拒绝启动，并在错误中指明是哪一项。如果只设置了区域、前缀或密钥，S3 备份保持关闭，服务端记录一条警告。
+- 地址写作 `https://host[:port]`，或者 `host[:port]`（同样表示 HTTPS），只能包含协议、主机和端口，不能有路径、查询串或用户名密码。存储桶写在 `backup.s3.bucket` 中。云元数据地址（`169.254.0.0/16`、`fd00:ec2::/64`）会被拒绝，主机名解析到这些地址时也一样。
+- 明文 `http://` 只接受 `localhost`、`127.0.0.0/8` 和 `::1`。其他主机（例如局域网中的 MinIO）请给存储服务配置 TLS，或者设置 `s3_allow_http`（`OVP_S3_ALLOW_HTTP=true`、`--s3-allow-http=true`）。设置后备份以不加密的方式经过网络，服务端每次启动都会记录一条警告。（访问密钥本身从不发送：请求使用 AWS Signature Version 4 签名。）
+- 服务端信任系统的 CA 证书，没有给 S3 单独指定 CA 的选项。存储服务使用私有 CA 签发的证书时，请把该 CA 加入系统的信任库。在 Linux 上也可以用 `SSL_CERT_FILE` 指定一个 PEM 证书包；它会取代系统的证书包，所以如果服务端的其他连接还需要公共 CA，请一并放进去。
+- 服务端访问 S3 时使用 `HTTPS_PROXY`、`HTTP_PROXY` 和 `NO_PROXY` 指定的代理。经过代理时，对云元数据地址的拒绝只覆盖代理本身的地址和直接写在地址中的元数据地址，不覆盖代理把主机名解析出的地址。
+- 对象键为 `<前缀>/ovp-YYYYMMDD-HHMMSS.db`。前缀两端的斜杠会被忽略；前缀为空时备份放在存储桶的最顶层。存储桶必须事先建好。
+
+### 上传
+
+- 上传在后台进行，一次只传一个；发起备份的请求不等待上传完成。上传进行期间又完成了几份备份时，接下来只上传其中最新的一份，服务端会在日志中说明跳过了其余的。服务端关闭时，正在进行的上传被取消并记为失败，等待中的上传被丢弃并记录日志。无论哪种情况，本地备份都会保留。
+- 可以上传最大 256 GiB 的文件，超过 16 MiB 的文件分段上传。一次上传加上随后的清理最多用时 2 小时，这通常是更紧的限制：100 Mbit/s 的带宽在 2 小时内大约能传 85 GB，256 GiB 则需要持续 300 Mbit/s 以上。
+- 上传被中途打断时（例如服务端进程被强行结束），存储桶里可能留下已经上传的分段。它们不出现在对象列表中，但占用存储并计费。请给存储桶加一条清理未完成分段上传的生命周期规则（`AbortIncompleteMultipartUpload`，例如 1 天后）。
+- 错误信息会被清理和截短，其中的密钥和地址会被替换为 `***`。
+
+### 清理
+
+每次上传后，服务端列出前缀下的对象，删除超出 `backup.s3.keep` 的最旧备份。它只考虑键恰好为 `<前缀>/ovp-YYYYMMDD-HHMMSS.db` 且日期时间有效的对象，并按这个时间排序。更深层的键、其他名称和其他前缀从不触及，刚上传的那份也从不删除，即使存在名称更晚的对象。前缀下的对象超过 100,000 个时，清理停止，不删除任何对象。
+
+- **每个服务端使用自己的前缀。** 两个服务端写入同一个存储桶的同一个前缀时会删掉对方的备份：每个服务端都只保留所有备份中最新的 `backup.s3.keep` 份。
+- **开启了版本控制的存储桶**会把服务端删除的对象保留为非当前版本，这些版本会一直占用存储并计费，直到生命周期规则（`NoncurrentVersionExpiration`）让它们过期。
+- **开启了对象锁定的存储桶**会拒绝删除。上传仍然成功，但每次清理都会失败，并在审计日志中写入 `backup.s3_prune_fail`。这种情况请改用生命周期规则，并把 `backup.s3.keep` 设得大一些。
+
+### 状态
+
+`GET /api/v1/system/s3`（管理员）返回 `configured`、`endpoint`（只有协议和主机）、`region`、`bucket`、`prefix`、`keep`、`last_upload_at`（Unix 毫秒，`0` 表示还没有过）、`last_object` 和 `last_error`（成功后为空），从不返回密钥。S3 备份关闭时，`configured` 为 `false`，地址、区域、存储桶和前缀为空，但 `last_*` 字段仍可能显示以前的结果。面板目前还不显示这些内容。
+
+### 建议
+
+- 备份就是整个数据库：用户名、密码哈希、加密后的密钥、带客户端地址的审计日志，以及全部监控数据。请使用私有存储桶并开启服务端加密，密钥只授予列出该存储桶、写入和删除其中对象、中止分段上传的权限。
+- 把 `backup.s3.secret_key` 放在环境变量（`OVP_BACKUP_S3_SECRET_KEY`）中，例如脚本安装时放在 `/etc/ovp-hub/ovp-hub.env` 里，而不是写进 `config.yaml`。
+- 到目前为止，上传只在测试套件内置的 S3 测试服务上测试过，还没有在 AWS S3、MinIO 或其他服务商上验证。客户端每次上传都附带 CRC32C 校验和，有些 S3 兼容存储可能不接受；配置好之后，请确认第一次上传成功（状态中的 `last_object`）。
 
 ## 命令
 
@@ -181,4 +245,6 @@ docker exec -it ovp-hub /opt/ovp-hub/ovp-hub user reset-password admin
 | `/api/v1/push/<令牌>` | 心跳探测的心跳（`GET` 或 `POST`，不需要登录；`HEAD` 返回 `405`），见[心跳探测](/zh/guide/alerts#heartbeat-push-probes) |
 | `/install.sh`、`/install.ps1` | 已填好服务端地址的采集端安装脚本 |
 | `/dl/` | 采集端二进制和 `SHA256SUMS`，供安装脚本和采集端升级使用。校验清单由服务端自己生成，没有签名，所以请给服务端配置 `https` 地址 |
+| `/metrics` | 以 Prometheus 格式导出最新的值，需要 API 令牌，见 [Prometheus](/zh/guide/prometheus) |
+| `/api/v1/auth/oidc/start`、`/api/v1/auth/oidc/callback` | [单点登录](/zh/guide/sso)。在身份提供方登记回调地址 `<public_url>/api/v1/auth/oidc/callback` |
 | `/status/<slug>`、`/api/v1/public/status/<slug>` | 已发布的[状态页](/zh/guide/status-pages)及其 JSON 和徽章，不需要登录。JSON 和徽章按客户端每分钟限 60 次 |

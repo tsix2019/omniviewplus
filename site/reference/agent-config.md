@@ -32,6 +32,7 @@ Use the flag `--config <path>` to load a different file. A file named this way m
 | `OVP_PROBE_ALLOW` | `--probe-allow` | `probe_allow` | `local` | Which targets this agent may probe. See [Probe allowlist](#probe-allowlist) |
 | `OVP_CA_FILE` | `--ca-file` | `ca_file` | empty | PEM file with an additional CA certificate to trust, for a hub that uses a private or self-signed certificate. It is added to the system's trusted certificates, and HTTPS probes trust it too |
 | `OVP_PUBLIC_IP_URL` | `--public-ip-url` | `public_ip_url` | empty | Address that answers with this machine's public IP. Empty means the public IP is not looked up |
+| `OVP_METRICS_LISTEN` | `--metrics-listen` | `metrics_listen` | empty | Serve the samples of the latest collection as Prometheus text on this address, e.g. `127.0.0.1:9101`. Off by default. The endpoint has no authentication: keep it on a loopback address or behind a firewall. See [Local Prometheus endpoint](#metrics) |
 | `OVP_UPDATE_CHECK` | `--update-check` | `update_check` | `true` | Allow upgrades pushed by the hub and local update checks. Write the flag as `--update-check=false` |
 | `OVP_GITHUB_MIRROR` | `--github-mirror` | `github_mirror` | empty | Mirror prefix for downloads from GitHub |
 | `OVP_LOG_LEVEL` | `--log-level` | `log_level` | `info` | `debug`, `info`, `warn` or `error` |
@@ -67,7 +68,7 @@ Whoever can use the Docker socket can start a privileged container and so contro
 
 ### Configuration files and older agents {#older-agents}
 
-A configuration file is checked strictly: an agent refuses a key it does not know. `ovp-agent install` leaves the v0.2 keys (`docker_host`, `smartctl`, `container_logs`, `enable_docker`, `enable_smart`) out of the file while they hold their defaults, so a file written by v0.2 still loads in a v0.1 agent. The same holds for the v0.3 key `probe_write`, which is left out while it is `false`. Once a grant is on or one of these keys has another value, an older agent can no longer read the file and stops with `field ... not found`. This matters when you roll an agent back to v0.1 or copy the file to a machine with an older agent. Remove those lines first.
+A configuration file is checked strictly: an agent refuses a key it does not know. `ovp-agent install` leaves the v0.2 keys (`docker_host`, `smartctl`, `container_logs`, `enable_docker`, `enable_smart`) out of the file while they hold their defaults, so a file written by v0.2 still loads in a v0.1 agent. The same holds for the v0.3 key `probe_write`, which is left out while it is `false`, and the v0.4 key `metrics_listen`, which is left out while it is empty. Once a grant is on or one of these keys has another value, an older agent can no longer read the file and stops with `field ... not found`. This matters when you roll an agent back to v0.1 or copy the file to a machine with an older agent. Remove those lines first.
 
 ### Tokens
 
@@ -158,6 +159,38 @@ A `multistep` probe runs a series of HTTP requests that the hub defines. By defa
 - `container` probes ask the container runtime at `OVP_DOCKER_HOST` for one container's state, with a single `GET` request. They need the same access as the `containers` collector (`--enable-docker` under systemd) and exist on Linux only, not in the low-resource build.
 
 An agent that cannot run `icmp` or `container` probes does not announce them, and the hub does not send it such probes. `ovp-agent diagnose` prints the capabilities, including the `probe.*` ones, in its last line.
+
+## Local Prometheus endpoint {#metrics}
+
+With `metrics_listen` set (`OVP_METRICS_LISTEN`, `--metrics-listen`), the agent serves the samples of its latest collection at `http://<metrics_listen>/metrics` in the Prometheus text format, so a Prometheus server on the same machine or network can scrape the agent directly. It is off by default. The value is `host:port`; an empty host (`:9101`) listens on every address. If the address cannot be opened, the agent stops at start-up with exit code 2 and names `metrics_listen`.
+
+```yaml
+metrics_listen: 127.0.0.1:9101
+```
+
+What it serves:
+
+- One family per metric, named `ovp_<metric with every character other than letters, digits and _ replaced by _>`, for example `ovp_cpu_usage` and `ovp_net_rx_total`. Each sample has a single label, `label`: the mount point, interface, disk, GPU, container or pool name, or `""` for a machine-wide value. There is no device name or id, because the agent does not know how the hub names it.
+- Every sample carries the time of the collection. Before the first collection the page is empty.
+- `ovp_net_rx_total` and `ovp_net_tx_total` (bytes since the agent started) are `counter`, other names ending in `_total` are `untyped`, everything else is `gauge`.
+- Nothing else: no tokens, no probe results, no inventory and no IP addresses.
+
+The interface totals and the machine total share one family: `ovp_net_rx_total{label=""}` is the sum of all interfaces, so `sum(ovp_net_rx_total)` counts every byte twice. Use `ovp_net_rx_total{label=""}` for the machine, or `sum(ovp_net_rx_total{label!=""})` for the interfaces. The same holds for `ovp_net_tx_total` and for every other metric whose `""` series is a total.
+
+::: warning No authentication
+The endpoint has no authentication and no TLS. Keep it on a loopback address such as `127.0.0.1:9101`. A bind beyond loopback (`0.0.0.0:9101`, `:9101`, a LAN address or a host name) logs a warning at start-up; firewall the port so that only the Prometheus server reaches it.
+:::
+
+To stop a web page in a browser on the same machine from reading the endpoint through DNS rebinding, a request is answered only when its `Host` header (port ignored, case-insensitive, one trailing dot allowed) is:
+
+- an IP address;
+- `localhost`;
+- the host part of `metrics_listen`;
+- when the bind reaches beyond loopback, the machine's host name in full or its first label.
+
+Anything else gets `403` with the text `Host not allowed: scrape by IP, localhost, the machine hostname, or the host in metrics_listen`, and a request without a `Host` header, or with two, gets `400`. If Prometheus scrapes the agent through a DNS alias, scrape it by IP address or put the alias in `metrics_listen`.
+
+The endpoint is a small built-in responder, not a full web server. It answers `GET` and `HEAD` for `/metrics` (`404` for other paths, `405` for other methods), one request per connection, with `Connection: close`. It serves at most 8 connections at once and closes further ones at once. A client that sends its request slowly or not at all holds a slot for at most about 16 seconds (5 seconds to receive the request, 10 to send the response and 1 to close), so 8 such clients can keep scrapes out for that long, again and again. That affects only this endpoint, not the agent's collection or its connection to the hub; it is one more reason to keep the port on loopback or behind a firewall.
 
 ## State file
 

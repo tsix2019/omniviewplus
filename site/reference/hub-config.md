@@ -64,6 +64,16 @@ ICMP probes from the hub use an unprivileged ICMP socket and need no extra privi
 | `OVP_BACKUP_DIR` | `backup.dir` | `--backup-dir` | `<data_dir>/backups` | Where scheduled backups are written |
 | `OVP_BACKUP_INTERVAL` | `backup.interval` | `--backup-interval` | `24h` | Time between scheduled backups. `0` turns them off |
 | `OVP_BACKUP_KEEP` | `backup.keep` | `--backup-keep` | `7` | Number of backups to keep. At least `1` |
+| `OVP_BACKUP_S3_ENDPOINT` | `backup.s3.endpoint` | none | empty | S3-compatible endpoint, e.g. `https://s3.eu-central-1.amazonaws.com` or `https://minio.lan:9000`: scheme, host and port only. S3 backup is off while this and the bucket are empty. Plain `http` only for a loopback host, or with `s3_allow_http`. See [S3 backup](#s3-backup) |
+| `OVP_BACKUP_S3_REGION` | `backup.s3.region` | none | empty | Region, if the provider needs one |
+| `OVP_BACKUP_S3_BUCKET` | `backup.s3.bucket` | none | empty | Bucket name (must already exist) |
+| `OVP_BACKUP_S3_PREFIX` | `backup.s3.prefix` | none | empty | Key prefix, e.g. `hub` stores `hub/ovp-YYYYMMDD-HHMMSS.db`. Empty stores the backups at the top of the bucket |
+| `OVP_BACKUP_S3_ACCESS_KEY` | `backup.s3.access_key` | none | empty | Access key |
+| `OVP_BACKUP_S3_SECRET_KEY` | `backup.s3.secret_key` | none | empty | Secret key. Prefer the environment variable over the config file |
+| `OVP_BACKUP_S3_KEEP` | `backup.s3.keep` | none | `30` | Number of backups kept in the bucket. At least `1` |
+| `OVP_S3_ALLOW_HTTP` | `s3_allow_http` | `--s3-allow-http` | `false` | Accept a plain `http` S3 endpoint on a host that is not loopback, such as a MinIO on the local network. The backups, the whole database, then travel unencrypted, and the hub logs a warning at every start |
+
+The `backup.s3.*` settings have no command-line flags. They are read only from the configuration file and the environment: the panel and the API cannot change them, and the hub never stores the keys in its database.
 
 ### Secrets
 
@@ -117,7 +127,7 @@ When the hub was installed with `deploy/install-hub.sh`, the service reads envir
 
 ## Behind a reverse proxy
 
-Set `OVP_PUBLIC_URL` and `OVP_TRUSTED_PROXIES` on the hub. Without `public_url`, install commands are built from the `Host` header the proxy forwards and notifications have no link. The panel also accepts state-changing requests whose `Origin` is the host of `public_url`, so with a proxy that rewrites `Host`, panel actions can be refused without it. Without `trusted_proxies`, the hub ignores `X-Forwarded-*` headers: it does not see that a request arrived over HTTPS and sees every client as the proxy. The public status pages then give all their visitors one budget of 60 requests a minute (see [Rate limit](/guide/status-pages#rate-limit)).
+Set `OVP_PUBLIC_URL` and `OVP_TRUSTED_PROXIES` on the hub. Without `public_url`, install commands are built from the `Host` header the proxy forwards and notifications have no link. The panel also accepts state-changing requests whose `Origin` is the host of `public_url`, so with a proxy that rewrites `Host`, panel actions can be refused without it. Without `trusted_proxies`, the hub ignores `X-Forwarded-*` headers: it does not see that a request arrived over HTTPS and sees every client as the proxy. The public status pages then give all their visitors one budget of 60 requests a minute (see [Rate limit](/guide/status-pages#rate-limit)), and so do the [single sign-on](/guide/sso#rate-limits) routes.
 
 The proxy must also treat two paths specially:
 
@@ -132,7 +142,7 @@ The heartbeat URLs of push probes, `/api/v1/push/<token>`, carry their only cred
 
 ## The master key
 
-Notification channel secrets and two-step verification secrets are encrypted with a master key before they are written to the database, so a leaked database file does not expose them.
+Notification channel secrets, two-step verification secrets and the OIDC client secret are encrypted with a master key before they are written to the database, so a leaked database file does not expose them.
 
 - By default the key is the file `master.key` in the data directory.
 - To keep the key out of the data directory, generate one and pass it in `OVP_MASTER_KEY`:
@@ -141,11 +151,65 @@ Notification channel secrets and two-step verification secrets are encrypted wit
   openssl rand -base64 32
   ```
 
-- The key is never included in database backups. Store a copy of it separately. If it is lost, the database still opens, but channel secrets have to be entered again and users have to set up two-step verification again. Until then, users with two-step verification cannot sign in at all: an administrator first turns it off for each of them with `ovp-hub user disable-totp <name>`.
+- The key is never included in database backups. Store a copy of it separately. If it is lost, the database still opens, but channel secrets and the OIDC client secret have to be entered again and users have to set up two-step verification again. Until then, users with two-step verification cannot sign in at all: an administrator first turns it off for each of them with `ovp-hub user disable-totp <name>`.
 
 ## Backups
 
-A backup is a consistent snapshot of the database named `ovp-YYYYMMDD-HHMMSS.db` (UTC). Scheduled backups go to the backup directory; the oldest are removed when there are more than `backup.keep`. Administrators can create and download backups under **Settings → System** (**Back up now**), and `ovp-hub backup <file>` writes one immediately, even while the hub is running.
+A backup is a consistent snapshot of the database named `ovp-YYYYMMDD-HHMMSS.db` (UTC). Scheduled backups go to the backup directory; the oldest are removed when there are more than `backup.keep`. Administrators can create and download backups under **Settings → System** (**Back up now**), and `ovp-hub backup <file>` writes one immediately, even while the hub is running. With [S3 backup](#s3-backup) configured, each scheduled backup and each **Back up now** backup is also uploaded to a bucket; a file written by `ovp-hub backup <file>` is not.
+
+## S3 backup {#s3-backup}
+
+After every successful local backup, scheduled or started with **Back up now** (`POST /api/v1/system/backups`), the hub uploads the same file to an S3-compatible bucket, then deletes the older backups there so that the newest `backup.s3.keep` remain. Only objects named `ovp-YYYYMMDD-HHMMSS.db` directly under the prefix are ever deleted. If the upload fails, the local backup is unaffected; the failure is written to the log and to the audit log (`backup.s3_upload_fail`, or `backup.s3_prune_fail` when deleting old backups fails) and shown by `GET /api/v1/system/s3`.
+
+`master.key` is not part of the backup. Keep a copy of it somewhere else, otherwise notification secrets, TOTP secrets and the OIDC client secret cannot be decrypted after a restore.
+
+An example, with the keys in the environment (`OVP_BACKUP_S3_ACCESS_KEY`, `OVP_BACKUP_S3_SECRET_KEY`) rather than in the file:
+
+```yaml
+backup:
+  interval: 24h
+  keep: 7
+  s3:
+    endpoint: https://s3.eu-central-1.amazonaws.com
+    region: eu-central-1
+    bucket: ovp-backups
+    prefix: hub
+    keep: 30
+```
+
+### Settings and start-up checks
+
+- S3 backup is off while `backup.s3.endpoint` and `backup.s3.bucket` are both empty. Once either is set, the hub checks the whole section at start-up and refuses to start, with a message naming the setting, when the endpoint is invalid or the endpoint, the bucket, the access key or the secret key is missing. If only the region, the prefix or the keys are set, S3 stays off and the hub logs a warning.
+- The endpoint is `https://host[:port]`, or `host[:port]`, which also means HTTPS. It holds only scheme, host and port: no path, query or credentials. The bucket goes in `backup.s3.bucket`. Cloud-metadata addresses (`169.254.0.0/16`, `fd00:ec2::/64`) are refused, also when a host name resolves to one.
+- Plain `http://` is accepted only for `localhost`, `127.0.0.0/8` and `::1`. For any other host, such as a MinIO on the local network, give the server TLS, or set `s3_allow_http` (`OVP_S3_ALLOW_HTTP=true`, `--s3-allow-http=true`). With it, the backup crosses the network unencrypted, and the hub logs a warning at every start. (The secret key itself is never sent: requests are signed with AWS Signature Version 4.)
+- The hub trusts the system's CA certificates and has no CA option for S3. For a server with a certificate from a private CA, add the CA to the system's trust store. On Linux you can instead point `SSL_CERT_FILE` at a PEM bundle; it replaces the system bundle, so include the public CAs too if the hub needs them for other connections.
+- The hub uses the proxy from `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` for S3. Through a proxy, the refusal of cloud-metadata addresses covers the proxy's address and metadata addresses written into the endpoint, not the addresses the proxy resolves the endpoint's name to.
+- The object key is `<prefix>/ovp-YYYYMMDD-HHMMSS.db`. Slashes around the prefix are ignored; an empty prefix puts the backups at the top of the bucket. The bucket must already exist.
+
+### Uploads
+
+- Uploads run in the background, one at a time; a backup request does not wait for its upload. If backups finish while an upload is running, only the newest of them is uploaded next, and the hub logs that it skipped the others. When the hub shuts down, a running upload is cancelled and recorded as failed, and a waiting one is dropped with a log line. The local backup is kept in every case.
+- Files up to 256 GiB are uploaded, files above 16 MiB in parts. One upload and the clean-up after it may take at most 2 hours, which is usually the tighter limit: at 100 Mbit/s about 85 GB fit in 2 hours, and 256 GiB needs a sustained 300 Mbit/s or more.
+- When an upload is cut off, for example because the hub was killed, the bucket can keep the parts uploaded so far. They do not appear in listings but are stored and billed. Add a lifecycle rule to the bucket that aborts incomplete multipart uploads (`AbortIncompleteMultipartUpload`, for example after 1 day).
+- Error messages are cleaned and shortened, and the keys and the endpoint are replaced by `***` in them.
+
+### Clean-up
+
+After an upload, the hub lists the objects under the prefix and deletes the oldest backups beyond `backup.s3.keep`. It considers only keys that are exactly `<prefix>/ovp-YYYYMMDD-HHMMSS.db` with a valid date and time, and orders them by that time. Nested keys, other names and other prefixes are never touched, and the backup just uploaded is never deleted, even when objects with later names exist. With more than 100,000 objects under the prefix, the clean-up stops without deleting anything.
+
+- **Use one prefix per hub.** Two hubs writing to the same bucket and prefix delete each other's backups: each keeps only the newest `backup.s3.keep` of all of them.
+- **Versioned buckets** keep what the hub deletes as noncurrent versions, which are stored and billed until a lifecycle rule expires them (`NoncurrentVersionExpiration`).
+- **Buckets with object lock** refuse the deletes. Uploads still work, but every clean-up fails and writes `backup.s3_prune_fail` to the audit log. Use a lifecycle rule instead and set `backup.s3.keep` high.
+
+### Status
+
+`GET /api/v1/system/s3` (administrators) returns `configured`, `endpoint` (scheme and host only), `region`, `bucket`, `prefix`, `keep`, `last_upload_at` (Unix milliseconds, `0` for never), `last_object` and `last_error` (empty after a success). It never returns the keys. While S3 is off, `configured` is `false` and endpoint, region, bucket and prefix are empty, but the `last_*` fields can still show an earlier run. The panel does not show this yet.
+
+### Recommendations
+
+- The backup is the whole database: user names, password hashes, encrypted secrets, the audit log with client addresses, and all monitoring data. Use a private bucket with server-side encryption, and keys that may only list the bucket, put and delete objects and abort multipart uploads in it.
+- Keep `backup.s3.secret_key` in the environment (`OVP_BACKUP_S3_SECRET_KEY`), for example in `/etc/ovp-hub/ovp-hub.env` for a script install, rather than in `config.yaml`.
+- So far the upload has been tested only against the test S3 server in the test suite, not against AWS S3, MinIO or other providers. The client sends CRC32C checksums with each upload, which some S3-compatible stores may not accept; check that a first upload succeeds (`last_object` in the status) after you set it up.
 
 ## Commands
 
@@ -181,4 +245,6 @@ Everything else is managed in the web panel or through the [REST API](/api/).
 | `/api/v1/push/<token>` | Heartbeats of push probes (`GET` or `POST`, no login; `HEAD` gets `405`). See [Heartbeat probes](/guide/alerts#heartbeat-push-probes) |
 | `/install.sh`, `/install.ps1` | Agent install scripts with the hub address filled in |
 | `/dl/` | Agent binaries and `SHA256SUMS` for install scripts and agent upgrades. The checksum list is generated by the hub and is not signed, so give the hub an `https` address |
+| `/metrics` | Prometheus export of the latest values. Needs an API token. See [Prometheus](/guide/prometheus) |
+| `/api/v1/auth/oidc/start`, `/api/v1/auth/oidc/callback` | [Single sign-on](/guide/sso). Register `<public_url>/api/v1/auth/oidc/callback` at the identity provider |
 | `/status/<slug>`, `/api/v1/public/status/<slug>` | Published [status pages](/guide/status-pages) and their JSON and badges, without login. The JSON and badges are limited to 60 requests a minute per client |

@@ -42,6 +42,8 @@ export const en: LocaleSpecificConfig<DefaultTheme.Config> = {
           { text: 'Needs attention', link: '/guide/attention' },
           { text: 'Dashboards', link: '/guide/dashboards' },
           { text: 'Status pages', link: '/guide/status-pages' },
+          { text: 'Single sign-on (OIDC)', link: '/guide/sso' },
+          { text: 'Prometheus', link: '/guide/prometheus' },
           { text: 'Update checks', link: '/guide/update-checks' },
           { text: 'FAQ', link: '/guide/faq' },
         ],

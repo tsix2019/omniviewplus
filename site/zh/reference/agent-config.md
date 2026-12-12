@@ -32,6 +32,7 @@
 | `OVP_PROBE_ALLOW` | `--probe-allow` | `probe_allow` | `local` | 本采集端允许探测哪些目标，见[探测白名单](#探测白名单) |
 | `OVP_CA_FILE` | `--ca-file` | `ca_file` | 空 | 包含额外 CA 证书的 PEM 文件，用于服务端使用私有或自签证书的情况。它会被加入系统信任的证书中，HTTPS 探测也会信任它 |
 | `OVP_PUBLIC_IP_URL` | `--public-ip-url` | `public_ip_url` | 空 | 返回本机公网 IP 的地址。为空表示不查询公网 IP |
+| `OVP_METRICS_LISTEN` | `--metrics-listen` | `metrics_listen` | 空 | 在该地址以 Prometheus 文本格式提供最近一次采集的样本，如 `127.0.0.1:9101`。默认不监听。该端点没有认证，请只监听回环地址或置于防火墙之后。见[本机 Prometheus 端点](#metrics) |
 | `OVP_UPDATE_CHECK` | `--update-check` | `update_check` | `true` | 是否允许服务端推送升级以及本机检查更新。参数要写成 `--update-check=false` |
 | `OVP_GITHUB_MIRROR` | `--github-mirror` | `github_mirror` | 空 | 从 GitHub 下载时使用的镜像前缀 |
 | `OVP_LOG_LEVEL` | `--log-level` | `log_level` | `info` | `debug`、`info`、`warn` 或 `error` |
@@ -67,7 +68,7 @@ Docker 镜像读取宿主机指标所用的路径由另外的变量 `HOST_PROC`�
 
 ### 配置文件与旧版采集端 {#older-agents}
 
-配置文件按严格模式检查：采集端遇到不认识的键会拒绝启动。v0.2 新增的键（`docker_host`、`smartctl`、`container_logs`、`enable_docker`、`enable_smart`）保持默认值时，`ovp-agent install` 不把它们写进文件，所以 v0.2 写出的文件在 v0.1 采集端里仍能加载。v0.3 新增的键 `probe_write` 也一样，为 `false` 时不写进文件。一旦开启了某项授权，或者这些键中有一个不是默认值，旧版采集端就读不了这个文件，并以 `field ... not found` 报错退出。把采集端回退到 v0.1，或者把文件复制到装着旧版采集端的机器上时，请先删掉这些行。
+配置文件按严格模式检查：采集端遇到不认识的键会拒绝启动。v0.2 新增的键（`docker_host`、`smartctl`、`container_logs`、`enable_docker`、`enable_smart`）保持默认值时，`ovp-agent install` 不把它们写进文件，所以 v0.2 写出的文件在 v0.1 采集端里仍能加载。v0.3 新增的键 `probe_write` 也一样，为 `false` 时不写进文件；v0.4 新增的键 `metrics_listen` 为空时也不写进文件。一旦开启了某项授权，或者这些键中有一个不是默认值，旧版采集端就读不了这个文件，并以 `field ... not found` 报错退出。把采集端回退到 v0.1，或者把文件复制到装着旧版采集端的机器上时，请先删掉这些行。
 
 ### 令牌
 
@@ -158,6 +159,38 @@ log_level: info
 - `container` 探测用一次 `GET` 请求向 `OVP_DOCKER_HOST` 上的容器运行时查询一个容器的状态。它需要与 `containers` 采集器相同的访问权限（systemd 下为 `--enable-docker`），只在 Linux 上提供，低资源构建中没有。
 
 不能执行 `icmp` 或 `container` 探测的采集端不会声明这两项能力，服务端也不会向它下发这类探测。`ovp-agent diagnose` 的最后一行列出能力，其中包括 `probe.*`。
+
+## 本机 Prometheus 端点 {#metrics}
+
+设置了 `metrics_listen`（`OVP_METRICS_LISTEN`、`--metrics-listen`）后，采集端在 `http://<metrics_listen>/metrics` 以 Prometheus 文本格式提供最近一次采集的样本，同一台机器或同一网络中的 Prometheus 可以直接抓取采集端。默认不开启。取值为 `主机:端口`；主机为空（`:9101`）表示监听所有地址。地址无法打开时，采集端在启动时以退出码 2 退出，并在错误中指明 `metrics_listen`。
+
+```yaml
+metrics_listen: 127.0.0.1:9101
+```
+
+提供的内容：
+
+- 每个指标一个指标族，名为 `ovp_<指标名，字母、数字和 _ 以外的字符都换成 _>`，例如 `ovp_cpu_usage`、`ovp_net_rx_total`。每个样本只有一个标签 `label`：挂载点、网卡、磁盘、GPU、容器或存储池的名称，整机的值为 `""`。不带设备名称或 ID，因为采集端不知道自己在服务端叫什么。
+- 每个样本都带采集时间。第一次采集之前页面为空。
+- `ovp_net_rx_total` 和 `ovp_net_tx_total`（采集端启动以来的字节数）是 `counter`，其余以 `_total` 结尾的是 `untyped`，其他都是 `gauge`。
+- 没有别的内容：不含令牌、探测结果、硬件清单和 IP 地址。
+
+各网卡的累计值和整机累计值在同一个指标族里：`ovp_net_rx_total{label=""}` 是所有网卡之和，所以 `sum(ovp_net_rx_total)` 会把每个字节算两遍。整机用 `ovp_net_rx_total{label=""}`，各网卡之和用 `sum(ovp_net_rx_total{label!=""})`。`ovp_net_tx_total`，以及其他 `""` 序列是总计的指标，都是同样的情况。
+
+::: warning 没有认证
+该端点没有认证，也没有 TLS。请让它只监听回环地址，例如 `127.0.0.1:9101`。监听回环以外的地址（`0.0.0.0:9101`、`:9101`、局域网地址或主机名）时，采集端启动时会记录一条警告；请用防火墙限制该端口，只让 Prometheus 服务器访问。
+:::
+
+为了防止同一台机器上浏览器中的网页借 DNS 重绑定读取该端点，只有 `Host` 请求头（忽略端口、不区分大小写、允许一个结尾的点）是下列之一的请求才会得到回答：
+
+- IP 地址；
+- `localhost`；
+- `metrics_listen` 中的主机部分；
+- 监听范围超出回环地址时，本机主机名的完整形式或它的第一段。
+
+其他情况返回 `403`，正文为 `Host not allowed: scrape by IP, localhost, the machine hostname, or the host in metrics_listen`；没有 `Host` 请求头或有两个时返回 `400`。如果 Prometheus 通过 DNS 别名抓取采集端，请改用 IP 地址抓取，或者把别名写进 `metrics_listen`。
+
+该端点是一个内置的小型应答程序，不是完整的 Web 服务器。它只回答 `/metrics` 的 `GET` 和 `HEAD`（其他路径返回 `404`，其他方法返回 `405`），每个连接只处理一个请求，并带 `Connection: close`。同时最多处理 8 个连接，多出的连接立即关闭。发送请求很慢或根本不发送的客户端，最多占用一个名额约 16 秒（接收请求 5 秒、发送响应 10 秒、关闭 1 秒），所以 8 个这样的客户端可以反复让抓取在这段时间内进不来。这只影响该端点，不影响采集，也不影响与服务端的连接；这也是应当只监听回环地址或置于防火墙之后的又一个理由。
 
 ## 状态文件
 

@@ -18,6 +18,8 @@ const PAGES = [
   'guide/attention.md',
   'guide/dashboards.md',
   'guide/status-pages.md',
+  'guide/sso.md',
+  'guide/prometheus.md',
   'guide/update-checks.md',
   'guide/faq.md',
   'reference/hub-config.md',
@@ -51,6 +53,15 @@ const HUB_CODE_EXTRA = [
   // v0.3 (phase 2, plan 2): probes the hub runs itself.
   'OVP_HUB_PROBE_ALLOW', 'hub_probe_allow', '--hub-probe-allow',
   'OVP_HUB_PROBE_WRITE', 'probe_write', '--probe-write',
+  // v0.4 (phase 2, plan 5): S3 backup. The backup.s3.* keys have no flags;
+  // s3_allow_http is the opt-in for plain http to a non-loopback endpoint (D27).
+  'OVP_BACKUP_S3_ENDPOINT', 'OVP_BACKUP_S3_REGION', 'OVP_BACKUP_S3_BUCKET', 'OVP_BACKUP_S3_PREFIX',
+  'OVP_BACKUP_S3_ACCESS_KEY', 'OVP_BACKUP_S3_SECRET_KEY', 'OVP_BACKUP_S3_KEEP',
+  'backup.s3.endpoint', 'backup.s3.region', 'backup.s3.bucket', 'backup.s3.prefix',
+  'backup.s3.access_key', 'backup.s3.secret_key', 'backup.s3.keep',
+  'OVP_S3_ALLOW_HTTP', 's3_allow_http', '--s3-allow-http',
+  'backup.s3_upload_fail', 'backup.s3_prune_fail', 'GET /api/v1/system/s3', 'SSL_CERT_FILE',
+  'AbortIncompleteMultipartUpload',
 ]
 
 // Phase 1 spec, section 7.2.
@@ -74,6 +85,8 @@ const AGENT_CODE_EXTRA = [
   '--enable-docker', '--enable-smart', 'enable_docker', 'enable_smart',
   // v0.3 (phase 2, plan 2): the local opt-in for write requests in multistep probes.
   'OVP_PROBE_WRITE', '--probe-write', 'probe_write',
+  // v0.4 (phase 2, plan 5): the optional local Prometheus endpoint.
+  'OVP_METRICS_LISTEN', '--metrics-listen', 'metrics_listen',
 ]
 
 // Options of hub/installer/install.sh that take no value (the ones with a
@@ -103,6 +116,28 @@ const STATUS_PAGE_TOKENS = [
   'device', 'probe', 'heading',
   'investigating', 'identified', 'monitoring', 'resolved',
   'rate_limited', 'OVP_TRUSTED_PROXIES', 'OVP_PUBLIC_URL', 'X-Forwarded-Host',
+]
+
+// v0.4 (phase 2, plan 5): single sign-on and the Prometheus export. The
+// settings fields, the routes, the error codes and the audit actions users
+// must find, and the Prometheus facts that are easy to get wrong.
+const SSO_TOKENS = [
+  'enabled', 'issuer', 'client_id', 'client_secret', 'scopes', 'button_label', 'auto_create',
+  'default_role', 'role_claim', 'role_map', 'disable_password_login', 'redirect_url',
+  'viewer', 'operator', 'none', '********',
+  '/api/v1/auth/oidc/start', '/api/v1/auth/oidc/callback', 'GET /api/v1/auth/providers',
+  'POST /api/v1/me/oidc/link', 'GET /api/v1/me/oidc', 'DELETE /api/v1/me/oidc',
+  'public_url_required', 'oidc_disabled', 'session_required', 'invalid_password', 'invalid_totp',
+  'locked', 'rate_limited', 'oidc_provider_unreachable', 'no_password', 'password_login_disabled',
+  'flow_expired', 'state_mismatch', 'provider_error', 'invalid_token', 'nonce_mismatch',
+  'not_authorized', 'account_disabled', 'subject_in_use',
+  'oidc.update', 'login.oidc', 'login.oidc_fail', 'user.oidc_create', 'user.oidc_role',
+  'user.oidc_link', 'user.oidc_unlink', 'ovp-hub user reset-password <name>',
+  'OVP_PUBLIC_URL', 'OVP_TRUSTED_PROXIES', 'HTTPS_PROXY',
+]
+const PROMETHEUS_TOKENS = [
+  'ovp_device_up', 'ovp_probe_up', 'ovp_probe_latency_ms', 'ovp_alerts_firing',
+  'token_required', 'honor_timestamps: false', 'sum(ovp_net_rx_total)', 'counter', 'untyped',
 ]
 
 const problems = []
@@ -154,6 +189,8 @@ requireCode('guide/install-script.md', INSTALL_SCRIPT_FLAGS)
 requireCode('guide/attention.md', ATTENTION_KINDS)
 requireCode('guide/dashboards.md', WIDGET_TYPES)
 requireCode('guide/status-pages.md', STATUS_PAGE_TOKENS)
+requireCode('guide/sso.md', SSO_TOKENS)
+requireCode('guide/prometheus.md', PROMETHEUS_TOKENS)
 
 // 4. The only real email address on the site is the project contact address.
 const meta = JSON.parse(readFileSync(resolve(siteDir, 'meta.json'), 'utf8'))
