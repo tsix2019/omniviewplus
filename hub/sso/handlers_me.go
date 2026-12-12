@@ -7,6 +7,7 @@ import (
 
 	"github.com/tsix2019/omniviewplus/hub/api"
 	"github.com/tsix2019/omniviewplus/hub/auth"
+	"github.com/tsix2019/omniviewplus/hub/store"
 )
 
 type meView struct {
@@ -62,23 +63,53 @@ func (s *Service) passwordLoginRestricted(r *http.Request) (bool, error) {
 	return s.opt.Store.PasswordLoginRestricted(r.Context())
 }
 
-func (s *Service) writeMe(w http.ResponseWriter, r *http.Request, p *auth.Principal) error {
+// linkState is what the caller has stored: the user row, whether the
+// subject is a link of the current issuer (it signs in), and whether it is
+// a dormant link of an earlier issuer (D21: it signs in nobody).
+type linkState struct {
+	user    *store.OIDCUser
+	enabled bool
+	linked  bool
+	dormant bool
+}
+
+func (s *Service) loadLinkState(r *http.Request, p *auth.Principal) (linkState, error) {
 	cfg, err := s.Load(r.Context())
 	if err != nil {
-		return err
+		return linkState{}, err
 	}
 	u, err := s.opt.Store.OIDCUserByID(r.Context(), p.UserID)
 	if err != nil {
+		return linkState{}, err
+	}
+	linked := cfg.Issuer != "" && strings.HasPrefix(u.Subject, subjectKey(cfg.Issuer, ""))
+	return linkState{
+		user:    u,
+		enabled: cfg.Enabled && s.opt.PublicURL != "",
+		linked:  linked,
+		dormant: u.Subject != "" && !linked,
+	}, nil
+}
+
+// unlinkRefusal returns the error code that forbids DELETE, or "". Only a
+// live link is protected: removing a dormant one cannot lock anybody out.
+func (s *Service) unlinkRefusal(r *http.Request, p *auth.Principal, st linkState) (string, error) {
+	if !st.linked {
+		return "", nil
+	}
+	return s.unlinkBlock(r, p, st.user.HasPassword)
+}
+
+func (s *Service) writeMe(w http.ResponseWriter, r *http.Request, p *auth.Principal) error {
+	st, err := s.loadLinkState(r, p)
+	if err != nil {
 		return err
 	}
-	// D21: a subject of an earlier issuer is a dormant link; it no longer
-	// signs in, so it is reported as not linked.
-	v := meView{
-		Enabled: cfg.Enabled && s.opt.PublicURL != "",
-		Linked:  cfg.Issuer != "" && strings.HasPrefix(u.Subject, subjectKey(cfg.Issuer, "")),
-	}
-	if v.Linked {
-		block, err := s.unlinkBlock(r, p, u.HasPassword)
+	// can_unlink says what DELETE would do: true when there is a subject
+	// to remove (live or dormant) and removing it is allowed.
+	v := meView{Enabled: st.enabled, Linked: st.linked}
+	if st.linked || st.dormant {
+		block, err := s.unlinkRefusal(r, p, st)
 		if err != nil {
 			return err
 		}
@@ -147,19 +178,22 @@ func (s *Service) handleMeLink(w http.ResponseWriter, r *http.Request) error {
 
 // DELETE /api/v1/me/oidc
 //
-// Any stored subject is removed, a dormant one (D21) included, unless that
-// would leave the user without a way to sign in. Sessions are not ended.
+// Any stored subject is removed unless that would leave the user without a
+// way to sign in; a dormant one (D21) is always removable. The action is
+// audited as user.oidc_unlink even when nothing was linked, as logout is
+// without a session. Sessions are not ended.
 func (s *Service) handleMeUnlink(w http.ResponseWriter, r *http.Request) error {
 	p, err := principal(r)
 	if err != nil {
 		return err
 	}
-	u, err := s.opt.Store.OIDCUserByID(r.Context(), p.UserID)
+	st, err := s.loadLinkState(r, p)
 	if err != nil {
 		return err
 	}
-	if u.Subject != "" {
-		block, err := s.unlinkBlock(r, p, u.HasPassword)
+	detail := map[string]any{"linked": false}
+	if st.linked || st.dormant {
+		block, err := s.unlinkRefusal(r, p, st)
 		if err != nil {
 			return err
 		}
@@ -172,7 +206,8 @@ func (s *Service) handleMeUnlink(w http.ResponseWriter, r *http.Request) error {
 		if err := s.opt.Store.UnlinkOIDCSubject(r.Context(), p.UserID); err != nil {
 			return err
 		}
-		s.srv.AuditAs(r, &p.UserID, p.Username, "user.oidc_unlink", userTarget(p.UserID), nil)
+		detail = map[string]any{"linked": true, "dormant": st.dormant}
 	}
+	s.srv.AuditAs(r, &p.UserID, p.Username, "user.oidc_unlink", userTarget(p.UserID), detail)
 	return s.writeMe(w, r, p)
 }

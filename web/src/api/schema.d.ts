@@ -1321,14 +1321,14 @@ export interface paths {
         };
         /**
          * Whether the current user is linked to an OIDC identity
-         * @description linked is true only for an identity of the currently configured issuer; a link made at an earlier issuer no longer signs in and reads as not linked (link again to replace it).
+         * @description linked is true only for an identity of the currently configured issuer; a link made at an earlier issuer no longer signs in and reads as not linked (link again to replace it, or remove it with DELETE). can_unlink says what DELETE would do.
          */
         get: operations["getMyOIDCLink"];
         put?: never;
         post?: never;
         /**
          * Remove the link between the current user and its OIDC identity
-         * @description 409 no_password when the user has no usable password; 409 password_login_disabled when password sign-in is limited to admins and the user is not an admin. Existing sessions are not ended.
+         * @description For a link of the current issuer: 409 no_password when the user has no usable password; 409 password_login_disabled when password sign-in is limited to admins and the user is not an admin. A link made at an earlier issuer signs in nobody and is always removed. With nothing linked it changes nothing and answers 200. Existing sessions are not ended.
          */
         delete: operations["unlinkMyOIDC"];
         options?: never;
@@ -2931,7 +2931,7 @@ export interface components {
             enabled: boolean;
             /** @description Linked to an identity of the currently configured issuer. */
             linked: boolean;
-            /** @description False when not linked or when unlinking would lock the user out. */
+            /** @description True when DELETE would remove a stored identity: a link of the current issuer whose removal would not lock the user out, or a link made at an earlier issuer (which signs in nobody). False when nothing is stored. */
             can_unlink: boolean;
         };
         MyOIDCLinkRequest: {

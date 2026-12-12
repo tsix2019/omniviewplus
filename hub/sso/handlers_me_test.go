@@ -2,6 +2,7 @@ package sso
 
 import (
 	"context"
+	"database/sql"
 	"net/http"
 	"net/url"
 	"strings"
@@ -408,7 +409,8 @@ func TestMeOIDC_DormantLinkAfterIssuerChange(t *testing.T) {
 	if err := f.e.Store.LinkOIDCSubject(ctx, viewer, subjectKey("https://old-idp.example.com", "sub-alice")); err != nil {
 		t.Fatal(err)
 	}
-	if got := meOIDC(t, f.e, auth.RoleViewer); got.Linked || got.CanUnlink {
+	// Not linked (it signs in nobody), but removable: can_unlink says what DELETE does.
+	if got := meOIDC(t, f.e, auth.RoleViewer); got.Linked || !got.CanUnlink {
 		t.Fatalf("dormant link = %+v", got)
 	}
 
@@ -432,5 +434,93 @@ func TestMeOIDC_DormantLinkAfterIssuerChange(t *testing.T) {
 	}
 	if u, _ := f.e.Store.OIDCUserByID(ctx, viewer); u.Subject != "" {
 		t.Fatalf("subject after unlink = %q", u.Subject)
+	}
+}
+
+// A dormant link signs in nobody, so removing it can lock nobody out: the
+// no_password and password_login_disabled rules do not apply to it, and
+// GET's can_unlink agrees with what DELETE does.
+func TestMeOIDC_DormantLinkRemovableDespiteBlocks(t *testing.T) {
+	ctx := context.Background()
+	f := newFlowFixture(t, func(s *Settings) { s.DisablePasswordLogin = true })
+	old := subjectKey("https://old-idp.example.com", "sub-x")
+
+	// Restricted non-admin (would be password_login_disabled for a live link).
+	operator := f.e.UserID(auth.RoleOperator)
+	if err := f.e.Store.LinkOIDCSubject(ctx, operator, old); err != nil {
+		t.Fatal(err)
+	}
+	if got := meOIDC(t, f.e, auth.RoleOperator); got.Linked || !got.CanUnlink {
+		t.Fatalf("operator, dormant = %+v", got)
+	}
+	if resp := f.e.Do(auth.RoleOperator, http.MethodDelete, meOIDCPath, nil); resp.Status != http.StatusOK {
+		t.Fatalf("operator DELETE dormant = %d %s", resp.Status, resp.Body)
+	}
+
+	// No usable password (would be no_password for a live link).
+	viewer := f.e.UserID(auth.RoleViewer)
+	if err := f.e.Store.Write(ctx, func(tx *sql.Tx) error {
+		_, err := tx.Exec(`UPDATE users SET password_hash = '!' WHERE id = ?`, viewer)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.e.Store.LinkOIDCSubject(ctx, viewer, old); err != nil {
+		t.Fatal(err)
+	}
+	if got := meOIDC(t, f.e, auth.RoleViewer); got.Linked || !got.CanUnlink {
+		t.Fatalf("viewer without password, dormant = %+v", got)
+	}
+	if resp := f.e.Do(auth.RoleViewer, http.MethodDelete, meOIDCPath, nil); resp.Status != http.StatusOK {
+		t.Fatalf("viewer DELETE dormant = %d %s", resp.Status, resp.Body)
+	}
+	if u, _ := f.e.Store.OIDCUserByID(ctx, viewer); u.Subject != "" {
+		t.Fatalf("subject after unlink = %q", u.Subject)
+	}
+	// The same user with a live link is still protected.
+	if err := f.e.Store.LinkOIDCSubject(ctx, viewer, f.key("sub-alice")); err != nil {
+		t.Fatal(err)
+	}
+	if got := meOIDC(t, f.e, auth.RoleViewer); !got.Linked || got.CanUnlink {
+		t.Fatalf("viewer without password, live = %+v", got)
+	}
+	if resp := f.e.Do(auth.RoleViewer, http.MethodDelete, meOIDCPath, nil); resp.ErrorCode() != "no_password" {
+		t.Fatalf("viewer DELETE live = %d %s", resp.Status, resp.Body)
+	}
+}
+
+// DELETE with nothing linked writes its own audit row (as logout does
+// without a session), not the generic http.delete row.
+func TestMeOIDC_UnlinkAudit(t *testing.T) {
+	ctx := context.Background()
+	f := newFlowFixture(t, nil)
+	if resp := f.e.Do(auth.RoleViewer, http.MethodDelete, meOIDCPath, nil); resp.Status != http.StatusOK {
+		t.Fatalf("DELETE = %d %s", resp.Status, resp.Body)
+	}
+	if n := f.audits(t, "http.delete"); n != 0 {
+		t.Fatalf("http.delete rows = %d, want 0", n)
+	}
+	got := auditDetails(t, f.e, "user.oidc_unlink")
+	if len(got) != 1 || got[0] != `{"linked":false}` {
+		t.Fatalf("user.oidc_unlink details = %v", got)
+	}
+
+	if err := f.e.Store.LinkOIDCSubject(ctx, f.e.UserID(auth.RoleViewer), f.key("sub-alice")); err != nil {
+		t.Fatal(err)
+	}
+	f.e.Do(auth.RoleViewer, http.MethodDelete, meOIDCPath, nil)
+	if err := f.e.Store.LinkOIDCSubject(ctx, f.e.UserID(auth.RoleViewer), subjectKey("https://old-idp.example.com", "x")); err != nil {
+		t.Fatal(err)
+	}
+	f.e.Do(auth.RoleViewer, http.MethodDelete, meOIDCPath, nil)
+	got = auditDetails(t, f.e, "user.oidc_unlink")
+	want := []string{`{"linked":false}`, `{"dormant":false,"linked":true}`, `{"dormant":true,"linked":true}`}
+	if len(got) != len(want) {
+		t.Fatalf("user.oidc_unlink details = %v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("user.oidc_unlink details = %v, want %v", got, want)
+		}
 	}
 }
