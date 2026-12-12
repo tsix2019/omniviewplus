@@ -8,6 +8,7 @@ import type { StatusListOptions } from '@/models/dashboards'
 import { probeStatus } from '@/models/probeWizard'
 import { useOverviewStore } from '@/stores/overview'
 import { useProbesStore } from '@/stores/probes'
+import { shareLoad } from './sharedLoad'
 
 const REFRESH_MS = 60_000
 
@@ -48,7 +49,7 @@ const failed = computed(() =>
 
 // Hub probes publish no live events, so the probe list is polled.
 function loadProbes(): void {
-  if (props.options.show === 'probes') void probes.loadAll()
+  if (props.options.show === 'probes') void shareLoad('probes', () => probes.loadAll())
 }
 
 // The device statuses come from the overview store's shared live connection,

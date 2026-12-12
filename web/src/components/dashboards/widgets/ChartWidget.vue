@@ -8,8 +8,8 @@ import { unitForMetric, type ChartOptions } from '@/models/dashboards'
 import { toLineSeries, type MetricsResponse } from '@/models/metricHistory'
 import { rangeWindow } from '@/models/metrics'
 import { withQuery } from '@/api/query'
-import { apiFetch } from '@/api/client'
 import { useOverviewStore } from '@/stores/overview'
+import { sharedGet, sharedNow } from './sharedLoad'
 
 const REFRESH_MS = 60_000
 const NOTE_HEIGHT = 24
@@ -36,10 +36,10 @@ async function load(): Promise<void> {
     return
   }
   try {
-    const { from, to } = rangeWindow(o.range, Date.now())
+    const { from, to } = rangeWindow(o.range, sharedNow())
     const path = withQuery('/api/v1/metrics', { metric: o.metric, label: o.label, device: o.devices, from, to })
     // Without the device names the lines are named #id; that is no reason to fail.
-    const [, res] = await Promise.all([directory.ensureLoaded().catch(() => undefined), apiFetch<MetricsResponse>('GET', path)])
+    const [, res] = await Promise.all([directory.ensureLoaded().catch(() => undefined), sharedGet<MetricsResponse>(path)])
     if (mine !== seq) return
     const order = new Map(o.devices.map((id, i) => [id, i]))
     const sorted = [...res.series].sort((a, b) => (order.get(a.device_id) ?? 0) - (order.get(b.device_id) ?? 0))

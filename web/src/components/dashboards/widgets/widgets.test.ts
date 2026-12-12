@@ -13,6 +13,7 @@ import ChartWidget from './ChartWidget.vue'
 import StatusListWidget from './StatusListWidget.vue'
 import StatWidget from './StatWidget.vue'
 import TextWidget from './TextWidget.vue'
+import { forgetSharedLoads } from './sharedLoad'
 
 const overview = {
   summary: {},
@@ -43,6 +44,7 @@ function withStubs() {
 }
 
 beforeEach(() => {
+  forgetSharedLoads()
   vi.mocked(openStream).mockClear()
   vi.mocked(apiFetch).mockReset()
   vi.mocked(apiFetch).mockImplementation(async (_method, path) => {
@@ -211,5 +213,40 @@ describe('WidgetFrame', () => {
     const w = mount(WidgetFrame, { props: { title: 'CPU', typeLabel: 'Chart', editing: false }, ...withStubs() })
     expect(w.find('header').text()).toBe('CPU')
     expect(w.find('button').exists()).toBe(false)
+  })
+})
+
+describe('widgets of one dashboard', () => {
+  const calls = (prefix: string) => vi.mocked(apiFetch).mock.calls.filter((c) => c[1].startsWith(prefix)).length
+
+  it('share identical requests', async () => {
+    const chart = { devices: [1, 2], metric: 'cpu.usage', label: '', range: '24h', stat: 'avg' } as const
+    const mounted = [
+      mount(ChartWidget, { props: { options: { ...chart, devices: [1, 2] }, title: 'a', height: 200 }, ...withStubs() }),
+      mount(ChartWidget, { props: { options: { ...chart, devices: [1, 2] }, title: 'b', height: 200 }, ...withStubs() }),
+      mount(StatWidget, { props: { options: { device: 1, metric: 'cpu.usage', label: '' }, title: '', height: 120 }, ...withStubs() }),
+      mount(StatWidget, { props: { options: { device: 1, metric: 'cpu.usage', label: '' }, title: '', height: 120 }, ...withStubs() }),
+      mount(AlertListWidget, { props: { options: { state: 'firing', limit: 5 }, title: '', height: 200 }, ...withStubs() }),
+      mount(AlertListWidget, { props: { options: { state: 'firing', limit: 5 }, title: '', height: 200 }, ...withStubs() }),
+    ]
+    await flushPromises()
+    expect(calls('/api/v1/metrics?')).toBe(1)
+    expect(calls('/api/v1/devices/1/metrics')).toBe(1)
+    expect(calls('/api/v1/devices/1') - calls('/api/v1/devices/1/metrics')).toBe(1)
+    expect(calls('/api/v1/alerts')).toBe(1)
+    expect(mounted[1]!.findComponent({ name: 'BaseChart' }).exists()).toBe(true)
+    expect(mounted[5]!.text()).toContain('CPU high')
+  })
+
+  it('load the probes once for several status lists', async () => {
+    const options = withStubs()
+    const props = { options: { group: '', show: 'probes' }, title: '', height: 200 } as const
+    const a = mount(StatusListWidget, { props, ...options })
+    const b = mount(StatusListWidget, { props, ...options })
+    await flushPromises()
+    expect(calls('/api/v1/probes')).toBe(1)
+    expect(b.findAll('li')).toHaveLength(2)
+    a.unmount()
+    b.unmount()
   })
 })

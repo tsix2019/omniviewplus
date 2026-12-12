@@ -5,10 +5,13 @@ import BaseChart from '@/components/p2/BaseChart.vue'
 import HintBox from '@/components/p2/HintBox.vue'
 import { formatUnit, lineChart, sparkChart } from '@/models/chartOptions'
 import { unitForMetric, type StatOptions } from '@/models/dashboards'
-import { fetchDeviceHistory, valueOf } from '@/models/metricHistory'
-import { ApiError, apiFetch } from '@/api/client'
+import { valueOf, type MetricsResponse } from '@/models/metricHistory'
+import { rangeWindow } from '@/models/metrics'
+import { withQuery } from '@/api/query'
+import { ApiError } from '@/api/client'
 import type { Schemas } from '@/api/types'
 import { useOverviewStore } from '@/stores/overview'
+import { sharedGet, sharedNow } from './sharedLoad'
 
 const REFRESH_MS = 60_000
 
@@ -39,8 +42,8 @@ async function load(): Promise<void> {
   try {
     const [, detail, history] = await Promise.all([
       directory.ensureLoaded().catch(() => undefined),
-      apiFetch<Schemas['DeviceDetail']>('GET', `/api/v1/devices/${o.device}`),
-      fetchDeviceHistory(o.device, o.metric, '24h', o.label),
+      sharedGet<Schemas['DeviceDetail']>(`/api/v1/devices/${o.device}`),
+      sharedGet<MetricsResponse>(withQuery(`/api/v1/devices/${o.device}/metrics`, { metric: o.metric, label: o.label, ...rangeWindow('24h', sharedNow()) })),
     ])
     if (mine !== seq) return
     value.value = valueOf(detail.latest, o.metric, o.label)

@@ -7,8 +7,8 @@ import { severityTone } from '@/components/tone'
 import type { AlertListOptions } from '@/models/dashboards'
 import { formatDateTime } from '@/utils/format'
 import { withQuery } from '@/api/query'
-import { apiFetch } from '@/api/client'
 import type { Schemas } from '@/api/types'
+import { sharedGet } from './sharedLoad'
 
 const REFRESH_MS = 60_000
 
@@ -22,7 +22,7 @@ let seq = 0
 async function load(): Promise<void> {
   const mine = ++seq
   try {
-    const list = await apiFetch<Schemas['AlertList']>('GET', withQuery('/api/v1/alerts', { state: props.options.state, limit: props.options.limit }))
+    const list = await sharedGet<Schemas['AlertList']>(withQuery('/api/v1/alerts', { state: props.options.state, limit: props.options.limit }))
     if (mine !== seq) return
     items.value = list.items
     failed.value = false
