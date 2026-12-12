@@ -18,6 +18,7 @@ import (
 	"github.com/tsix2019/omniviewplus/hub/alert"
 	"github.com/tsix2019/omniviewplus/hub/api"
 	"github.com/tsix2019/omniviewplus/hub/attention"
+	"github.com/tsix2019/omniviewplus/hub/backups3"
 	"github.com/tsix2019/omniviewplus/hub/config"
 	"github.com/tsix2019/omniviewplus/hub/dashboard"
 	"github.com/tsix2019/omniviewplus/hub/deep"
@@ -358,6 +359,41 @@ func (a *app) serve(ctx context.Context) (err error) {
 
 	// promexport (phase-2 plan 5): GET /metrics.
 	promexport.New(promexport.Options{Store: a.st, Clock: a.clk, Online: a.ing.Online}).RegisterRoutes(a.api)
+
+	// backups3 (phase-2 plan 5): upload each successful local backup to S3.
+	s3cfg := backups3.Config{
+		Endpoint:  a.cfg.Backup.S3.Endpoint,
+		Region:    a.cfg.Backup.S3.Region,
+		Bucket:    a.cfg.Backup.S3.Bucket,
+		Prefix:    a.cfg.Backup.S3.Prefix,
+		AccessKey: a.cfg.Backup.S3.AccessKey,
+		SecretKey: a.cfg.Backup.S3.SecretKey,
+		Keep:      a.cfg.Backup.S3.Keep,
+		AllowHTTP: a.cfg.S3AllowHTTP,
+	}
+	if a.cfg.S3AllowHTTP {
+		a.log.Warn("s3_allow_http is set: an S3 backup endpoint on any host may use plain http, and the backups (the whole database) then travel unencrypted")
+	}
+	if s3cfg.Enabled() {
+		// A nil transport keeps backups3's dial guard against cloud
+		// metadata addresses.
+		s3client, err := backups3.New(s3cfg, nil)
+		if err != nil {
+			return err // a half-filled backup.s3 section stops start-up with a clear message
+		}
+		// One background worker uploads at a time; it stops with the
+		// other background tasks, before the store is closed. Each run is
+		// bounded by 2 h. The hook only queues, so it never blocks or
+		// fails the local backup.
+		uploader := backups3.NewUploader(s3client, a.st, a.clk, a.log)
+		a.background(uploader.Run)
+		maintenance.SetOffsite(func(_ context.Context, info maintenance.BackupInfo, path string) {
+			uploader.Enqueue(path, info.Name)
+		})
+		defer maintenance.SetOffsite(nil)
+		a.log.Info("s3 backup enabled", "s3", a.cfg.Backup.S3)
+	}
+	backups3.RegisterRoutes(a.api, s3cfg, a.st)
 
 	// wire:update - plan 7 adds the update checker, the /dl/ and installer
 	// routes and a.ing.OnUpgradeResult here.
