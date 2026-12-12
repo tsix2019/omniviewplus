@@ -149,7 +149,8 @@ func shells(t *testing.T) []shellCmd {
 	if os.Getenv("OVP_TEST_OPENSSL") != "" {
 		skip = t.Fatal
 	}
-	if runtime.GOOS == "windows" {
+	if runtime.GOOS != "linux" {
+		// The script refuses anything but Linux (uname -s).
 		skip("install-hub.sh runs on Linux; run these tests there or in Docker")
 	}
 	if _, err := exec.LookPath("curl"); err != nil {
