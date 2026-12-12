@@ -82,11 +82,24 @@ func (i ubusInterface) hasFamily(addr netip.Addr) bool {
 	return len(i.IPv6) > 0
 }
 
-// Linux interface names are at most 15 bytes. Aliases such as "@wan" are not
-// real devices and are rejected.
-var ifnameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,14}$`)
-
-func ifnameOK(s string) bool { return ifnameRE.MatchString(s) }
+// ifnameOK accepts the device names ubus may hand us: 1 to 15 bytes (Linux
+// interface names are at most 15), a letter or digit first, then letters,
+// digits and "._+-". Aliases such as "@wan" are not real devices and are
+// rejected. This is stricter than the kernel's rule, which wanping applies
+// again before binding.
+func ifnameOK(s string) bool {
+	if len(s) == 0 || len(s) > 15 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		alnum := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
+		if !alnum && (i == 0 || (c != '.' && c != '_' && c != '+' && c != '-')) {
+			return false
+		}
+	}
+	return true
+}
 
 type wifiAP struct {
 	Radio, SSID, Ifname string
@@ -141,7 +154,13 @@ func parseAssocCount(b []byte) (int, error) {
 // empty, which is not JSON. Such values become null.
 var nanRE = regexp.MustCompile(`(:\s*)-?(?:nan|inf)\b`)
 
-func sanitizeUbusJSON(b []byte) []byte { return nanRE.ReplaceAll(b, []byte("${1}null")) }
+func sanitizeUbusJSON(b []byte) []byte {
+	// ReplaceAllStringFunc is linked anyway; ReplaceAll with "${1}" would
+	// add the template expansion code to every Linux binary.
+	return []byte(nanRE.ReplaceAllStringFunc(string(b), func(m string) string {
+		return m[:strings.IndexAny(m, "-ni")] + "null" // keep ":" and the spaces
+	}))
+}
 
 // looseBool accepts true/false, 1/0 and their quoted forms (older mwan3
 // versions use numbers). Anything else leaves it unset.

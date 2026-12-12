@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/tsix2019/omniviewplus/agent/execx/execxtest"
+	"github.com/tsix2019/omniviewplus/agent/wanping"
 	"github.com/tsix2019/omniviewplus/internal/clock"
 	"github.com/tsix2019/omniviewplus/proto/metrics"
 )
@@ -436,5 +437,179 @@ func TestRouterReadsAtMostOneMiBOfLeases(t *testing.T) {
 func TestRouterRegistryEntryIsTheCollector(t *testing.T) {
 	if _, ok := registered("all")["router"].(*routerCollector); !ok {
 		t.Fatalf("router is %T, want *routerCollector", registered("all")["router"])
+	}
+}
+
+// dumpOf builds a network.interface dump from "name:up:autostart:route"
+// entries; route adds an IPv4 default route and address.
+func dumpOf(t *testing.T, specs ...string) string {
+	t.Helper()
+	type route struct {
+		Target string `json:"target"`
+		Mask   int    `json:"mask"`
+	}
+	var doc struct {
+		Interface []map[string]any `json:"interface"`
+	}
+	for i, spec := range specs {
+		var name string
+		var up, auto, rt bool
+		if _, err := fmt.Sscanf(strings.ReplaceAll(spec, ":", " "), "%s %t %t %t", &name, &up, &auto, &rt); err != nil {
+			t.Fatalf("spec %q: %v", spec, err)
+		}
+		dev := fmt.Sprintf("eth%d", i)
+		iface := map[string]any{"interface": name, "up": up, "autostart": auto, "device": dev}
+		if up {
+			iface["l3_device"] = dev
+		}
+		if rt {
+			iface["ipv4-address"] = []map[string]any{{"address": fmt.Sprintf("198.51.100.%d", i+1), "mask": 24}}
+			iface["route"] = []route{{Target: "0.0.0.0"}}
+		}
+		doc.Interface = append(doc.Interface, iface)
+	}
+	b, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// Decision P3-q: an uplink that is already down when the agent starts (an
+// ISP outage and a reboot) is reported through the interface named "wan".
+func TestRouterReportsAWANThatIsDownAtStart(t *testing.T) {
+	e := newRouterEnv(t, "ubus_list.txt", true, &routerPinger{received: 3})
+	e.fake.Set("ubus call network.interface dump", dumpOf(t, "lan:true:true:false", "wan:false:true:false", "wanb:false:true:false"), 0)
+	out := e.collect(t)
+	if v := mustFind(t, out, metrics.WANUp, "wan"); v != 0 {
+		t.Fatalf("wan.up{wan} = %v, want 0 while the uplink is down at start", v)
+	}
+	if _, ok := find(out, metrics.WANUp, "wanb"); ok {
+		t.Fatal("only the interface named wan stands in before any default route")
+	}
+	if n := len(e.pinger.sortedCalls()); n != 0 {
+		t.Fatalf("%d pings through a WAN that is down", n)
+	}
+	// It comes up and is a WAN from now on; when it fails again it is 0.
+	e.fake.Set("ubus call network.interface dump", dumpOf(t, "lan:true:true:false", "wan:true:true:true", "wanb:false:true:false"), 0)
+	if v := mustFind(t, e.refresh(t), metrics.WANUp, "wan"); v != 1 {
+		t.Fatalf("wan.up{wan} = %v once it is up", v)
+	}
+	e.fake.Set("ubus call network.interface dump", dumpOf(t, "lan:true:true:false", "wan:false:true:false", "wanb:false:true:false"), 0)
+	if v := mustFind(t, e.refresh(t), metrics.WANUp, "wan"); v != 0 {
+		t.Fatalf("wan.up{wan} = %v after it failed", v)
+	}
+}
+
+func TestRouterWANFallbackStaysQuiet(t *testing.T) {
+	cases := map[string]string{
+		// A router run as an access point: lan carries the default route,
+		// the WAN port is unused.
+		"access point": dumpOf(t, "lan:true:true:true", "wan:false:true:false"),
+		// The uplink was taken down on purpose.
+		"ifdown": dumpOf(t, "lan:true:true:false", "wan:false:false:false"),
+	}
+	for name, dump := range cases {
+		e := newRouterEnv(t, "ubus_list.txt", true, &routerPinger{received: 3})
+		e.fake.Set("ubus call network.interface dump", dump, 0)
+		if _, ok := find(e.collect(t), metrics.WANUp, "wan"); ok {
+			t.Errorf("%s: wan.up{wan} reported", name)
+		}
+	}
+}
+
+func TestRouterKeepsPingJobsWhenTheDumpFails(t *testing.T) {
+	e := newRouterEnv(t, "ubus_list.txt", true, &routerPinger{received: 3})
+	e.collect(t)
+	e.fake.Set("ubus call network.interface dump", "", 4)
+	e.clk.Advance(routerUbusEvery)
+	out, err := e.c.Collect(context.Background(), 0, nil)
+	if err == nil {
+		t.Fatal("the failed dump must be reported")
+	}
+	if n := len(e.pinger.sortedCalls()); n != 4 {
+		t.Fatalf("%d pings after a failed dump, want 4: the previous jobs are kept", n)
+	}
+	if _, ok := find(out, metrics.WANLossPct, "wan:223.5.5.5"); !ok {
+		t.Fatal("the WAN probe results must not disappear with a failed dump")
+	}
+}
+
+// A failed "ubus list" at start (ubusd restarting) is retried with a
+// doubling backoff on the collector's clock.
+func TestRouterRetriesUbusList(t *testing.T) {
+	e := newRouterEnv(t, "ubus_list.txt", true, &routerPinger{received: 3})
+	e.fake.Set("ubus list", "", 1)
+	u := append([]string(nil), e.c.Unsupported()...)
+	sort.Strings(u)
+	if want := []string{metrics.WANMwan3Online, metrics.WiFiClients}; !reflect.DeepEqual(u, want) {
+		t.Fatalf("Unsupported = %v, want %v", u, want)
+	}
+	if r := e.c.UnsupportedReason(); !strings.Contains(r, "retrying") {
+		t.Fatalf("UnsupportedReason = %q", r)
+	}
+	e.c.Collect(context.Background(), 0, nil)
+	e.clk.Advance(routerListRetryMin) // first retry, fails again: next in 20 s
+	e.c.Collect(context.Background(), 0, nil)
+	if n := e.fake.Count("ubus list"); n != 2 {
+		t.Fatalf("ubus list ran %d times, want 2", n)
+	}
+	e.fake.Set("ubus list", fixture(t, "router/ubus_list.txt"), 0)
+	e.clk.Advance(routerUbusEvery)
+	e.c.Collect(context.Background(), 0, nil)
+	if n := e.fake.Count("ubus list"); n != 2 {
+		t.Fatalf("ubus list ran %d times before the backoff ended, want 2", n)
+	}
+	e.clk.Advance(routerUbusEvery)
+	out := e.collect(t)
+	if n := e.fake.Count("ubus list"); n != 3 {
+		t.Fatalf("ubus list ran %d times, want 3", n)
+	}
+	if u := e.c.Unsupported(); len(u) != 0 {
+		t.Fatalf("Unsupported = %v after a successful list", u)
+	}
+	if _, ok := find(out, metrics.WANMwan3Online, "wan"); !ok {
+		t.Fatal("mwan3 is used once the list worked")
+	}
+}
+
+func TestRouterMakesThePingerOnlyOnARouter(t *testing.T) {
+	made := 0
+	newPinger := func() wanping.Pinger { made++; return &routerPinger{received: 3} }
+	c := newRouter()
+	c.preset = &RouterOptions{Runner: execxtest.New(), Clock: clock.NewFake(time.Unix(0, 0)), Root: t.TempDir(), NewPinger: newPinger,
+		Targets: []netip.Addr{netip.MustParseAddr("192.0.2.1")}}
+	c.Unsupported()
+	if made != 0 {
+		t.Fatal("ICMP sockets were tried on a host without /bin/ubus")
+	}
+	e := newRouterEnv(t, "ubus_list.txt", true, nil)
+	e.c.preset.NewPinger = newPinger
+	if u := e.c.Unsupported(); len(u) != 0 || made != 1 {
+		t.Fatalf("Unsupported = %v after %d pingers made, want none and 1", u, made)
+	}
+}
+
+// The background probe loop is started through Options.Go, so the agent
+// can wait for it at shutdown, and ends with Options.Context.
+func TestRouterRunsTheProbeLoopThroughGo(t *testing.T) {
+	e := newRouterEnv(t, "ubus_list.txt", true, &routerPinger{received: 3})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	e.c.preset.Inline = false
+	e.c.preset.Context = ctx
+	e.c.preset.Go = func(f func()) {
+		go func() {
+			defer close(done)
+			f()
+		}()
+	}
+	e.c.Unsupported()
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second): // only fails a stuck test
+		t.Fatal("the probe loop did not end with its context")
 	}
 }

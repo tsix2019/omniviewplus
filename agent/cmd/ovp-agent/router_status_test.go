@@ -85,3 +85,41 @@ func TestServeStatusFileShowsConnectionErrors(t *testing.T) {
 	cancel()
 	wait(t, done, "serve to return")
 }
+
+// OnReportSent is wired to the status file: last_report_at is the
+// collection time of the last report sent. It changes no state by itself,
+// so it lands with the next periodic write.
+func TestServeStatusFileRecordsTheLastReport(t *testing.T) {
+	resetDeep(t)
+	capture(t)
+	hub := newMiniHub(t, "ovp_dev_issued")
+	dir := t.TempDir()
+	statusPath := filepath.Join(dir, "status.json")
+	cfg := &config.Config{
+		Hub: hub.srv.URL, EnrollToken: "ovp_enr_test", StateDir: dir,
+		Collectors: "host", ProbeAllow: "local", LogLevel: "warn", StatusFile: statusPath,
+	}
+	t0 := time.Unix(1_800_000_000, 0)
+	clk := clock.NewFake(t0)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan int, 1)
+	go func() { done <- serve(ctx, cfg, clk, func(int) {}) }()
+	wait(t, hub.reports, "the first Report")
+	waitStatus(t, statusPath, func(f status.File) bool { return f.Connected })
+
+	// Bounded poll: each step fires the writer's 30-second ticker.
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		clk.Advance(status.Interval)
+		f, err := status.Read(statusPath)
+		if err == nil && f.LastReportAt >= t0.Unix() {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("last_report_at never set: %+v, %v", f, err)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	cancel()
+	wait(t, done, "serve to return")
+}

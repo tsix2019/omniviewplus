@@ -117,8 +117,11 @@ func serve(ctx context.Context, cfg *config.Config, clk clock.Clock, exit func(i
 	if err != nil {
 		return fail(err)
 	}
+	// bg is the work serve waits for before it returns, the router
+	// collector's WAN probe loop among it.
+	var bg tasks
 	// Like setupDeep below, before the first call to any collector.
-	if err := setupRouter(ctx, cfg, clk, log, true); err != nil {
+	if err := setupRouter(ctx, cfg, clk, log, true, bg.goFunc); err != nil {
 		return fail(err)
 	}
 	sw := newAgentStatus(cfg, clk, log) // nil without OVP_STATUS_FILE
@@ -209,7 +212,6 @@ func serve(ctx context.Context, cfg *config.Config, clk clock.Clock, exit func(i
 
 	var (
 		samples     sampleBuf
-		bg          tasks
 		welcomed    = make(chan struct{})
 		welcomeOnce sync.Once
 		ipClient    = &http.Client{Timeout: publicIPTimeout}
