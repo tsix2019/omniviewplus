@@ -157,10 +157,12 @@ start_service() {
 	add_env OVP_LOG_LEVEL "$log_level"
 	procd_set_param file /etc/config/omniviewplus
 	# The agent exits only on a configuration error or a crash; it retries
-	# an unreachable hub itself. procd restarts it 5 s after an exit and
-	# gives up after 5 exits that come less than an hour after their start,
-	# instead of filling the log ring buffer every 5 s for good. A restart,
-	# a reload after a UCI change or the next boot tries again.
+	# an unreachable hub itself. procd restarts it 5 s after an exit. An
+	# exit less than an hour after the start counts as a crash, a longer run
+	# resets the count, and procd stops restarting at the 6th crash in a
+	# row (count > 5) instead of filling the log ring buffer every 5 s for
+	# good. A restart, a reload after a UCI change or the next boot tries
+	# again.
 	procd_set_param respawn 3600 5 5
 	procd_set_param stdout 1
 	procd_set_param stderr 1

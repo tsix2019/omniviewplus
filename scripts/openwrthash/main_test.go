@@ -143,6 +143,24 @@ func TestPackageMakefileMatchesArches(t *testing.T) {
 	if !bytes.Contains(b, []byte("PKG_SOURCE:=ovp-agent_$(PKG_VERSION)_linux_$(OVP_ARCH).tar.gz")) {
 		t.Error("PKG_SOURCE does not follow the release archive names")
 	}
+	// P3-s: the armv7 binary needs an FPU and the 386 one SSE2, so those
+	// two architectures are allowed only together with their guard.
+	// depends_test.sh checks the effect in the SDKs, which needs a network.
+	dep := regexp.MustCompile(`(?m)^\s*DEPENDS:=@\(([^\n]*)\)\s+\+ca-bundle$`).FindSubmatch(b)
+	if dep == nil {
+		t.Fatal("Makefile has no DEPENDS:=@(...) +ca-bundle line")
+	}
+	terms := strings.Split(string(dep[1]), "||")
+	for _, want := range []string{"(arm_v7&&HAS_FPU)", "(i386&&TARGET_x86_generic)"} {
+		if !slices.Contains(terms, want) {
+			t.Errorf("DEPENDS terms %q lack %s", terms, want)
+		}
+	}
+	for _, bare := range []string{"arm_v7", "i386", "arm"} {
+		if slices.Contains(terms, bare) {
+			t.Errorf("DEPENDS allows %s without its guard: %q", bare, terms)
+		}
+	}
 	// update-hashes.sh must be able to rewrite the committed Makefile.
 	if _, err := rewrite(b, "0.5.0", releaseSums("0.5.0")); err != nil {
 		t.Errorf("the package Makefile cannot be rewritten: %v", err)
@@ -202,6 +220,11 @@ func TestRun(t *testing.T) {
 
 // run replaces the Makefile through a temporary file in the same directory
 // and leaves nothing else behind.
+// TestRunWritesAtomically checks that run replaces the Makefile with a new
+// file renamed into place, the only way an interrupted run cannot leave a
+// cut Makefile: a hard link to the old file must keep the old content, and
+// the path must name another file afterwards. Writing in place, as
+// os.WriteFile does, fails both checks.
 func TestRunWritesAtomically(t *testing.T) {
 	dir := t.TempDir()
 	mk := filepath.Join(dir, "Makefile")
@@ -209,6 +232,17 @@ func TestRunWritesAtomically(t *testing.T) {
 	if err := os.WriteFile(mk, []byte(sampleMakefile), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	oldLink := filepath.Join(t.TempDir(), "old-makefile")
+	if err := os.Link(mk, oldLink); err != nil {
+		t.Skipf("hard links are not supported here: %v", err)
+	}
+	before, err := os.Stat(mk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// On Windows the file ID of a FileInfo from os.Stat is read on the
+	// first SameFile call, from the path: read it now, before the rewrite.
+	os.SameFile(before, before)
 	var lines []string
 	for name, h := range releaseSums("0.5.0") {
 		lines = append(lines, h+"  "+name)
@@ -231,7 +265,17 @@ func TestRunWritesAtomically(t *testing.T) {
 	if !slices.Equal(names, []string{"Makefile", "SHA256SUMS"}) {
 		t.Errorf("directory holds %v, want only Makefile and SHA256SUMS", names)
 	}
-	if fi, err := os.Stat(mk); err != nil || fi.Mode().Perm()&0o444 != 0o444 {
-		t.Errorf("Makefile mode after the rewrite: %v, %v", fi.Mode(), err)
+	fi, err := os.Stat(mk)
+	if err != nil || fi.Mode().Perm()&0o444 != 0o444 {
+		t.Fatalf("Makefile mode after the rewrite: %v, %v", fi, err)
+	}
+	if os.SameFile(before, fi) {
+		t.Error("the Makefile was rewritten in place, not replaced by a rename")
+	}
+	if old, err := os.ReadFile(oldLink); err != nil || string(old) != sampleMakefile {
+		t.Errorf("the old Makefile changed while the new one was written (err %v)", err)
+	}
+	if b, err := os.ReadFile(mk); err != nil || !strings.Contains(string(b), "PKG_VERSION:=0.5.0") {
+		t.Errorf("the Makefile was not rewritten (err %v)", err)
 	}
 }

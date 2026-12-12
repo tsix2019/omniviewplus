@@ -182,7 +182,8 @@ uci set omniviewplus.main.hub=http://127.0.0.1:9
 uci commit omniviewplus
 
 # ---- a configuration error does not restart the agent for good ----
-# The agent exits 2 on an invalid log level; procd gives up after 5 retries.
+# The agent exits 2 on an invalid log level; procd stops restarting it at
+# the 6th exit in a row (respawn 3600 5 5).
 uci set omniviewplus.main.log_level=loud
 uci commit omniviewplus
 /etc/init.d/omniviewplus restart
