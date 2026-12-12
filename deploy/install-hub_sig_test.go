@@ -42,7 +42,7 @@ const (
 	msgSkip        = "no release key is embedded in this script; skipping the SHA256SUMS signature check"
 	msgNoEd25519   = "--github-mirror needs a signature check, but this openssl cannot verify Ed25519 signatures (OpenSSL 3.0 or newer is needed"
 	msgNoOpenSSL   = "--github-mirror needs a signature check, but openssl is not installed"
-	msgWaysOut     = "run without --github-mirror, install or upgrade to OpenSSL 3.0 or newer, or verify SHA256SUMS.sig by hand"
+	msgWaysOut     = "run without --github-mirror, install or upgrade to OpenSSL 3.0 or newer, or verify by hand and install the archive manually (see the docs)"
 	msgWarnOld     = "warning: this openssl cannot verify Ed25519 signatures; SHA256SUMS is checked by its SHA-256 only"
 	msgWarnMissing = "warning: openssl is not installed; SHA256SUMS is checked by its SHA-256 only"
 	msgMismatch    = "SHA256SUMS.sig does not match SHA256SUMS: refusing to install"

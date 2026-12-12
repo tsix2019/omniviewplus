@@ -55,7 +55,7 @@ MCowBQYDK2VwAyEAA5AIPmOjU/HaZipcN4Zh+mrP7WBPCQFAjkL5kAyEmo8=
 SELFTEST_MSG='OmniViewPlus install-hub.sh: this openssl verifies Ed25519 signatures'
 SELFTEST_SIG_B64='k4lG9S8u42n0eiz1S9j1vfVWdxPR9hC2ozkrZtWOVXO6r7Cs4Dejv3jRoI4EmIZIkbGO+hy2TqXJA1TtVROEDQ=='
 
-WAYS_OUT='run without --github-mirror, install or upgrade to OpenSSL 3.0 or newer, or verify SHA256SUMS.sig by hand (openssl pkeyutl -verify -rawin with OpenSSL 3 on another machine) and install from there'
+WAYS_OUT='run without --github-mirror, install or upgrade to OpenSSL 3.0 or newer, or verify by hand and install the archive manually (see the docs)'
 
 log() { printf 'ovp-install-hub: %s\n' "$*"; }
 die() {
