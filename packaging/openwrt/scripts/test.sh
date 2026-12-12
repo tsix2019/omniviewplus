@@ -361,6 +361,10 @@ case "$1" in
         fi
         # The key's bytes, without its comment line, in the signed index.
         [ -z "${OVP_STUB_LEAK_BYTES:-}" ] || sed -n 2p "$OVP_STUB_STDIN" >>"$out"
+        if [ -n "${OVP_STUB_SIGN_SYMLINK:-}" ]; then
+          rm -f "$out"
+          ln -s /etc/passwd "$out"
+        fi
         ;;
       *)
         bin=''
@@ -390,6 +394,7 @@ case "$1" in
           [ -n "${OVP_STUB_NOINDEX:-}" ] || echo adb >"$d/packages.adb"
         fi
         [ -z "${OVP_STUB_LEAK:-}" ] || echo key >"$d/key-build"
+        [ -z "${OVP_STUB_SYMLINK:-}" ] || ln -s /etc/passwd "$d/omniviewplus-agent.link"
         ;;
     esac
     ;;
@@ -432,8 +437,8 @@ sbruns() {
   if grep -q -E -- '(^| )(-i|--interactive)( |$)' "$sb/build-opts"; then
     fail "the build container gets standard input: $(cat "$sb/build-opts")"
   fi
-  for o in '--rm' '-i' '--network none' '--read-only' '--log-driver none' '--cap-drop ALL' \
-    '--security-opt no-new-privileges' '--entrypoint /bin/sh'; do
+  for o in '--rm' '-i' '--network none' '--read-only' '--mount type=volume,dst=/builder,readonly' \
+    '--log-driver none' '--cap-drop ALL' '--security-opt no-new-privileges' '--entrypoint /bin/sh'; do
     case " $(cat "$sb/sign-opts") " in
       *" $o "*) ;;
       *) fail "the signing container lacks $o: $(cat "$sb/sign-opts")" ;;
@@ -489,6 +494,13 @@ OVP_STUB_NOINDEX=1 expect_sb "$sb/x" 'the SDK wrote no index Packages' 24.10
 OVP_STUB_FAIL=1 expect_sb "$sb/x" 'the SDK build failed' 24.10
 [ ! -s "$sb/stdin" ] || fail "sdk-build.sh sent the key after a failed build"
 OVP_STUB_SIGNFAIL=1 expect_sb "$sb/x" 'signing failed' 24.10
+# Nothing the containers wrote may lead the host elsewhere.
+if ln -s /etc/passwd "$work/symlink-probe" 2>/dev/null; then
+  rm "$work/symlink-probe"
+  OVP_STUB_SYMLINK=1 expect_sb "$sb/x" 'is not a regular file' 24.10
+  [ ! -s "$sb/stdin" ] || fail "sdk-build.sh sent the key although the build output had a symlink"
+  OVP_STUB_SIGN_SYMLINK=1 expect_sb "$sb/x" 'the signing container wrote a symlink' 24.10
+fi
 OVP_STUB_ENDPOINT=tcp://192.0.2.1:2375 expect_sb "$sb/x" 'use a local one' 24.10
 if grep -q '^run' "$sb/args"; then fail "sdk-build.sh ran docker with a remote daemon"; fi
 # Without the key of its series, docker is not even asked.
@@ -535,6 +547,85 @@ fi
 grep -q 'is not pinned by digest' "$sb/log" || fail "sdk-build.sh: wrong reason: $(cat "$sb/log")"
 if grep -q '^run' "$sb/args"; then fail "sdk-build.sh ran an SDK image without a digest"; fi
 ok "sdk-build.sh (docker stub)"
+
+# --- verify-feed.sh with a docker stub: the host-side checks, the
+# containers it starts, and that a failing verification fails it.
+vf="$work/vf"
+mkdir -p "$vf/bin" "$vf/keys" "$vf/feed/24.10/x86_64" "$vf/feed/24.10/mips_24kc" "$vf/feed/25.12/x86_64"
+echo pub >"$vf/keys/omniviewplus-usign.pub"
+echo pem >"$vf/keys/omniviewplus-apk.pem"
+for a in x86_64 mips_24kc; do
+  d="$vf/feed/24.10/$a"
+  printf 'Package: omniviewplus-agent\nArchitecture: %s\n' "$a" >"$d/Packages"
+  gzip -9nc "$d/Packages" >"$d/Packages.gz"
+  echo sig >"$d/Packages.sig"
+done
+echo adb >"$vf/feed/25.12/x86_64/packages.adb"
+cp "$vf/keys/"* "$vf/feed/"
+cat >"$vf/bin/docker" <<'STUB'
+#!/bin/sh
+# docker stub for verify-feed.sh: records the arguments; a run fails when
+# OVP_STUB_VERIFY_FAIL names the series mounted at /feed.
+printf '%s\n' "$*" >>"$OVP_STUB_ARGS"
+[ "$1" = run ] || exit 1
+for a in "$@"; do
+  case "$a" in */24.10:/feed:ro) s=24.10 ;; */25.12:/feed:ro) s=25.12 ;; esac
+done
+[ "${OVP_STUB_VERIFY_FAIL:-}" != "$s" ] || exit 1
+echo "ok   $s (stub)"
+STUB
+chmod 755 "$vf/bin/docker"
+vfy() {
+  : >"$vf/args"
+  PATH="$vf/bin:$PATH" OVP_STUB_ARGS="$vf/args" sh "$here/verify-feed.sh" "$@"
+}
+vfy "$vf/feed" "$vf/keys" 3 >"$vf/log" 2>&1 || fail "verify-feed.sh: $(cat "$vf/log")"
+grep -qx 'verify-feed.sh: 3 indexes verified' "$vf/log" || fail "verify-feed.sh: $(cat "$vf/log")"
+[ "$(grep -c '^run ' "$vf/args")" = 2 ] || fail "verify-feed.sh: want one container per series: $(cat "$vf/args")"
+grep -q 'openwrt/sdk:x86_64-v24.10.8@sha256:' "$vf/args" || fail "verify-feed.sh: not the pinned 24.10 image: $(cat "$vf/args")"
+grep -q 'openwrt/sdk:x86_64-v25.12.6@sha256:' "$vf/args" || fail "verify-feed.sh: not the pinned 25.12 image: $(cat "$vf/args")"
+# shellcheck disable=SC2016 # literal container script
+grep -q 'usign -V -q -m "$d/Packages" -p /keys/omniviewplus-usign.pub -x "$d/Packages.sig"' "$vf/args" ||
+  fail "verify-feed.sh: no usign verification: $(cat "$vf/args")"
+# shellcheck disable=SC2016 # literal container script
+grep -q 'apk verify --keys-dir /keys "$d/packages.adb"' "$vf/args" || fail "verify-feed.sh: no apk verification: $(cat "$vf/args")"
+grep '^run ' "$vf/args" | while IFS= read -r l; do
+  for o in '--rm' '--network none' '--read-only' '--mount type=volume,dst=/builder,readonly' '--log-driver none' \
+    '--cap-drop ALL' '--security-opt no-new-privileges' ':/feed:ro' ':/keys:ro'; do
+    case "$l" in *"$o"*) ;; *) fail "verify-feed.sh container lacks $o: $l" ;; esac
+  done
+done
+# expect_vf REASON ARGS...: verify-feed.sh fails for REASON.
+expect_vf() {
+  reason=$1
+  shift
+  if vfy "$@" >"$vf/log" 2>&1; then fail "verify-feed.sh did not fail: $reason"; fi
+  grep -q -- "$reason" "$vf/log" || fail "verify-feed.sh: wrong reason, want '$reason': $(cat "$vf/log")"
+}
+expect_vf '3 feed directories, want 16' "$vf/feed" "$vf/keys" 16
+OVP_STUB_VERIFY_FAIL=24.10 expect_vf 'a 24.10 index is not signed with' "$vf/feed" "$vf/keys"
+OVP_STUB_VERIFY_FAIL=25.12 expect_vf 'a 25.12 index is not signed with' "$vf/feed" "$vf/keys"
+cp "$vf/feed/24.10/mips_24kc/Packages.gz" "$vf/gz"
+printf 'Package: evil\n' | gzip -9nc >"$vf/feed/24.10/mips_24kc/Packages.gz"
+expect_vf 'Packages.gz does not decompress to Packages' "$vf/feed" "$vf/keys"
+[ ! -s "$vf/args" ] || fail "verify-feed.sh started a container before the Packages.gz check"
+cp "$vf/gz" "$vf/feed/24.10/mips_24kc/Packages.gz"
+mv "$vf/feed/24.10/x86_64/Packages.sig" "$vf/sig"
+expect_vf 'has no Packages.sig' "$vf/feed" "$vf/keys"
+mv "$vf/sig" "$vf/feed/24.10/x86_64/Packages.sig"
+ln -s /etc/passwd "$vf/feed/25.12/x86_64/link" 2>/dev/null && {
+  expect_vf 'holds symlinks' "$vf/feed" "$vf/keys"
+  rm "$vf/feed/25.12/x86_64/link"
+}
+mkdir "$vf/feed/23.05"
+expect_vf 'unexpected entry' "$vf/feed" "$vf/keys"
+rmdir "$vf/feed/23.05"
+mkdir "$vf/privkeys"
+echo pub >"$vf/privkeys/omniviewplus-usign.pub"
+printf -- '-----BEGIN EC PRIVATE KEY-----\nx\n-----END EC PRIVATE KEY-----\n' >"$vf/privkeys/omniviewplus-apk.pem"
+expect_vf 'looks like a private key' "$vf/feed" "$vf/privkeys"
+vfy "$vf/feed" "$vf/keys" >/dev/null 2>&1 || fail "verify-feed.sh fails on the restored feed"
+ok "verify-feed.sh (docker stub)"
 
 # --- the release's OpenWrt file count: assemble-feed.sh on every line of
 # targets.txt, as release.yml does, gives one agent package per build and one

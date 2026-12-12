@@ -420,6 +420,18 @@ jobs:
             exit 1
           fi
 
+      # Before anything is published: every index must verify against the
+      # committed public keys (usign for 24.10, apk for 25.12, both from the
+      # pinned SDK images, without network), and every Packages.gz must be
+      # its signed Packages.
+      - name: Verify every index against the committed public keys
+        env:
+          MATRIX: ${{ needs.openwrt-prepare.outputs.matrix }}
+        run: |
+          set -eu
+          want=$(printf '%s' "$MATRIX" | jq '.include | length')
+          sh packaging/openwrt/scripts/verify-feed.sh out/openwrt packaging/openwrt/keys "$want"
+
       - uses: actions/upload-artifact@v7
         with:
           name: openwrt-feed

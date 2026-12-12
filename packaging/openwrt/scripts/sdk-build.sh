@@ -36,14 +36,21 @@
 #      would sign them, but 24.10 builds ipk).
 #   2. The signing container runs only the signing tool of the image
 #      (/builder/staging_dir/host/bin/usign for 24.10, .../apk adbsign for
-#      25.12). It has no network, a read-only root file system, no
-#      capabilities and no log, and its only mount is a directory holding
-#      nothing but the index file (Packages, or packages.adb), so nothing
-#      the build wrote can run there. Only the key SERIES needs goes in, over
-#      its standard input: never in an argument or in the container's
+#      25.12). It has no network, no capabilities and no log. Its root file
+#      system is read-only, and so is /builder (the image declares it a
+#      volume: it is mounted as a read-only anonymous volume, filled from the
+#      image). Its only bind mount is a directory holding nothing but a copy
+#      of the index file (Packages, or packages.adb), so nothing the build
+#      wrote can run there. Only the key SERIES needs goes in, over its
+#      standard input: never in an argument or in the container's
 #      environment. usign reads it from standard input; for apk it is written
-#      to a tmpfs (memory, mode 0600) and removed after signing. The other
+#      to a tmpfs (memory, mode 0600, noexec) and removed after signing. The
+#      key is never written to a file on disk; it is only in pipes and tmpfs,
+#      whose memory may still be swapped out on a runner with swap. The other
 #      key is never passed on.
+#      Remaining trust while the key is present: apk-tools' ADB parser reads
+#      the build-made packages.adb (limited to 1 MiB here) in the same
+#      container as the key; usign only hashes Packages.
 #
 # Needs a local Docker daemon and network access (SDK feeds and the sources
 # of LuCI's host tools).
@@ -190,17 +197,26 @@ if ! MSYS_NO_PATHCONV=1 docker run --rm --log-driver none \
 fi
 
 d="$work/bin/packages/$arch/omniviewplus"
-[ -d "$d" ] || fail "the SDK wrote no $d"
+# Nothing the containers wrote may lead the host elsewhere: no symlinks on the
+# way to the output, and only regular files in it.
+for p in "$work/bin/packages" "$work/bin/packages/$arch" "$d"; do
+  if [ -L "$p" ] || [ ! -d "$p" ]; then fail "the SDK wrote no directory $p"; fi
+done
+for f in "$d"/* "$d"/.[!.]*; do
+  [ -e "$f" ] || [ -L "$f" ] || continue
+  if [ -L "$f" ] || [ ! -f "$f" ]; then fail "the SDK output ${f##*/} is not a regular file"; fi
+done
 for p in omniviewplus-agent luci-app-omniviewplus luci-i18n-omniviewplus-zh-cn; do
   ls "$d/$p"[-_]*."$format" >/dev/null 2>&1 || fail "the SDK built no $p .$format"
 done
 [ -s "$d/$unsigned" ] || fail "the SDK wrote no index $unsigned"
 if [ ! -f "$d/$unsigned" ] || [ -L "$d/$unsigned" ]; then fail "$unsigned is not a regular file"; fi
 rm -f "$d/Packages.sig"
+if [ "$(wc -c <"$d/$unsigned" | tr -d ' ')" -gt 1048576 ]; then fail "$unsigned is implausibly large"; fi
 
 # The signing container sees only a copy of the index file.
 mkdir "$work/sign"
-cp "$d/$unsigned" "$work/sign/$unsigned"
+cp -P "$d/$unsigned" "$work/sign/$unsigned"
 chmod a+rwx "$work/sign"
 chmod a+rw "$work/sign/$unsigned"
 if [ "$series" = 24.10 ]; then
@@ -216,14 +232,18 @@ else
 fi
 echo "sdk-build.sh: $series $arch: signing $unsigned in a separate container"
 if ! printf '%s\n' "$key" | MSYS_NO_PATHCONV=1 docker run --rm -i --network none --read-only \
+  --mount type=volume,dst=/builder,readonly \
   --tmpfs /tmp:rw,nosuid,nodev,noexec,size=1m --log-driver none --cap-drop ALL \
   --security-opt no-new-privileges \
   -v "$(hostpath "$work/sign"):/sign" \
   --entrypoint /bin/sh "$image" -c "$sign"; then
   fail "signing failed ($series $arch)"
 fi
-[ -s "$work/sign/$index" ] || fail "the signing container wrote no signed index $index"
-cp "$work/sign/$index" "$d/$index"
+if [ -n "$(find "$work/sign" -type l | head -n 1)" ]; then fail "the signing container wrote a symlink"; fi
+if [ ! -f "$work/sign/$index" ] || [ -L "$work/sign/$index" ] || [ ! -s "$work/sign/$index" ]; then
+  fail "the signing container wrote no signed index $index"
+fi
+cp -P "$work/sign/$index" "$d/$index"
 
 # Defence in depth: nothing that looks like a key leaves: no key file names,
 # no PEM private key, and no line of the key itself (only uncompressed files
@@ -238,6 +258,6 @@ if printf '%s\n' "$key" | grep -v -e '^untrusted comment:' -e '^-----' | awk 'le
 fi
 unset key
 mkdir "$out"
-cp "$d"/* "$out/"
+cp -P "$d"/* "$out/"
 echo "sdk-build.sh: $series $arch: $(find "$out" -type f | wc -l | tr -d ' ') files in $out"
 ls -l "$out"

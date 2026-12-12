@@ -30,7 +30,7 @@ feed with the first release after the pins are set.
 
 ## Scripts
 
-All four live in `packaging/openwrt/scripts/`.
+All five live in `packaging/openwrt/scripts/`.
 
 | Script | What it does |
 |---|---|
@@ -39,6 +39,7 @@ All four live in `packaging/openwrt/scripts/`.
 | `pins.sh check` | Fails unless install.sh pins exactly the key files in `packaging/openwrt/keys/`. `test.sh` runs it once those files exist. |
 | `check-keys.sh` | Fails unless the secrets, given as the environment variables `OVP_OPENWRT_USIGN_KEY` and `OVP_OPENWRT_APK_KEY`, belong to the committed public keys, and runs `pins.sh check`. |
 | `sdk-build.sh SERIES ARCH SRC DL OUT` | Builds both packages for one line of `targets.txt` in the pinned OpenWrt SDK image, without any key, then signs the index in a separate container with the key of the series, given as `KEY_BUILD` (24.10) or `PRIVATE_KEY` (25.12). The agent archives come from `DL` and must match the hashes in the agent Makefile. Used by the workflows. |
+| `verify-feed.sh FEED KEYS [COUNT]` | Verifies every index of an assembled feed against the public keys in `KEYS` (usign for 24.10, apk for 25.12, pinned SDK images, no network) and that each `Packages.gz` is its signed `Packages`. Used by the workflows before publishing. |
 
 `gen-keys.sh` and `check-keys.sh` need a local Docker daemon and openssl.
 Under Git Bash on Windows, run `gen-keys.sh` with `MSYS2_ARG_CONV_EXCL="/tmp;/bin/sh"`, or Git Bash rewrites the container paths it passes to `docker run`.
@@ -218,19 +219,33 @@ keys. Anyone who edits those workflows must keep them.
   index unsigned. Then a separate signing container gets only the key of the
   series (`KEY_BUILD` for 24.10, `PRIVATE_KEY` for 25.12) over its standard
   input, never as an argument or in its environment. It has no network
-  (`--network none`), a read-only root file system, no capabilities and no
-  log, and its only mount is a directory holding a copy of the index file
-  alone (`Packages` or `packages.adb`). It runs only the image's own signing
-  tool: `usign -S`, which reads the key from standard input, for 24.10, or
-  `apk adbsign` for 25.12, with the key in a tmpfs (memory) file that is
-  removed afterwards. No build code ever runs next to a key, and the key
-  never lands on the runner's disk. The packages themselves are not signed,
+  (`--network none`), no capabilities and no log. Its root file system is
+  read-only, and so is `/builder`, which the image declares a volume: it is
+  mounted as a read-only anonymous volume filled from the image
+  (`--mount type=volume,dst=/builder,readonly`). Its only bind mount is a
+  directory holding a copy of the index file alone (`Packages` or
+  `packages.adb`, at most 1 MiB). It runs only the image's own signing tool:
+  `usign -S`, which reads the key from standard input, for 24.10, or
+  `apk adbsign` for 25.12, with the key in a tmpfs (memory, noexec) file that
+  is removed afterwards. No build code ever runs next to a key, and the key
+  is never written to a file on disk: it is only in pipes and tmpfs, whose
+  memory a runner with swap may still page out. One piece of trust remains
+  while the key is present: for 25.12, apk-tools' ADB parser reads the
+  `packages.adb` that the build container wrote (usign only hashes
+  `Packages`). The host refuses symlinks and anything but regular files from
+  both containers and copies with `cp -P`. The packages themselves are not signed,
   only the index (checked in the 24.10.8 and 25.12.6 SDKs; 24.10.8's apk
   branch would sign packages, but 24.10 builds ipk). Only
   `bin/packages/<arch>/omniviewplus/` is copied out, and the script fails if
   that holds a key file, a PEM private key or any line of the key (searched
   with the key on a pipe, never as an argument). `test.sh` checks this with
   a docker stub.
+- Before anything is published, `verify-feed.sh` checks every index of the
+  assembled feed (all builds of `targets.txt`) against the committed public
+  keys: `usign -V` for each 24.10 `Packages` and `Packages.sig`, `apk verify`
+  for each 25.12 `packages.adb`, both from the pinned SDK images in
+  containers without network, and that each `Packages.gz` decompresses to
+  its signed `Packages`. Any failure stops the release.
 - The workflows do not use `openwrt/gh-action-sdk`: it downloads the agent
   archive from the release URL, which does not work while the release is a
   draft, and it restores a GitHub Actions cache (its image build) in the job

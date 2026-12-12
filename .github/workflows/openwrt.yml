@@ -285,6 +285,15 @@ jobs:
             exit 1
           fi
 
+      # As in release.yml, with the throwaway public keys.
+      - name: Verify every index against the public keys
+        env:
+          MATRIX: ${{ needs.prepare.outputs.matrix }}
+        run: |
+          set -eu
+          want=$(printf '%s' "$MATRIX" | jq '.include | length')
+          sh packaging/openwrt/scripts/verify-feed.sh out/openwrt feed-keys "$want"
+
       - uses: actions/upload-artifact@v7
         with:
           name: openwrt-feed
