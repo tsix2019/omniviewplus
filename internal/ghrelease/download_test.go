@@ -7,8 +7,10 @@ import (
 	"io"
 	"net/http"
 	"net/http/cookiejar"
+	"net/http/httptest"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -410,5 +412,77 @@ func TestDownloadErrorsDoNotLeakMirrorSecrets(t *testing.T) {
 		if strings.Contains(err.Error(), s) {
 			t.Errorf("error leaks %q: %v", s, err)
 		}
+	}
+}
+
+func TestSumsReturnsVerifiedFiles(t *testing.T) {
+	gh := ghtest.New(t, repo)
+	gh.Publish("1.2.3", map[string][]byte{assetName: []byte("genuine payload")})
+	c := newClient(gh, "")
+	rel, err := c.Latest(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sums, sig, err := c.Sums(context.Background(), rel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(sums) != string(gh.File("1.2.3", "SHA256SUMS")) || string(sig) != string(gh.File("1.2.3", "SHA256SUMS.sig")) {
+		t.Fatalf("Sums returned other bytes than were published:\n%s\n%s", sums, sig)
+	}
+	if ghrelease.ParseSums(sums)[assetName] == "" {
+		t.Errorf("%s not listed in %q", assetName, sums)
+	}
+}
+
+func TestSumsRejectsBadSignature(t *testing.T) {
+	gh, c, rel := published(t)
+	gh.Replace("SHA256SUMS.sig", []byte(strings.Repeat("A", 86)+"==\n"))
+	sums, sig, err := c.Sums(context.Background(), rel)
+	if !errors.Is(err, ghrelease.ErrBadSignature) {
+		t.Fatalf("got %v, want ErrBadSignature", err)
+	}
+	if sums != nil || sig != nil {
+		t.Error("Sums returned bytes together with an error")
+	}
+}
+
+func TestSumsBoundsSizes(t *testing.T) {
+	for name, data := range map[string][]byte{
+		"SHA256SUMS":     []byte(strings.Repeat("x", 1<<20+1)),
+		"SHA256SUMS.sig": []byte(strings.Repeat("A", 1<<10+1)),
+	} {
+		gh, c, rel := published(t)
+		gh.Replace(name, data)
+		if _, _, err := c.Sums(context.Background(), rel); err == nil || !strings.Contains(err.Error(), "exceeds") {
+			t.Errorf("%s: got %v, want a size error", name, err)
+		}
+	}
+}
+
+// TestSumsWithoutKey uses a plain file server instead of ghtest.New, which
+// would install a test key: the build's placeholder key stays in place.
+func TestSumsWithoutKey(t *testing.T) {
+	if ghrelease.HasKey() {
+		t.Skip("a real release key is embedded")
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch path.Base(r.URL.Path) {
+		case "SHA256SUMS":
+			fmt.Fprintf(w, "%064x  %s\n", 1, assetName)
+		case "SHA256SUMS.sig":
+			fmt.Fprintln(w, strings.Repeat("A", 86)+"==")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	rel := &ghrelease.Release{Version: "1.2.3", Assets: map[string]string{
+		"SHA256SUMS":     srv.URL + "/SHA256SUMS",
+		"SHA256SUMS.sig": srv.URL + "/SHA256SUMS.sig",
+	}}
+	c := &ghrelease.Client{Repo: repo, HTTP: srv.Client()}
+	if _, _, err := c.Sums(context.Background(), rel); !errors.Is(err, ghrelease.ErrNoKey) {
+		t.Fatalf("got %v, want ErrNoKey", err)
 	}
 }

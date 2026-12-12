@@ -97,11 +97,12 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       # Builds every archive and image, writes SHA256SUMS, signs it with
-      # relsign (see "signs" in .goreleaser.yaml), uploads everything to the
-      # draft release that release-please created and only then publishes it
-      # (see "release" in .goreleaser.yaml). If any step fails, the release
-      # stays a draft, which update checks never see.
-      - name: Build, sign and publish
+      # relsign (see "signs" in .goreleaser.yaml) and uploads everything to the
+      # draft release that release-please created. The release stays a draft
+      # (see "release" in .goreleaser.yaml), which update checks never see,
+      # until the next two steps have checked it; if any step fails, it is
+      # never published.
+      - name: Build, sign and upload
         uses: goreleaser/goreleaser-action@v7
         with:
           distribution: goreleaser
@@ -111,8 +112,10 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           OVP_RELEASE_SIGNING_KEY: ${{ secrets.OVP_RELEASE_SIGNING_KEY }}
 
-      # verify uses only the embedded public key; no private key here.
-      - name: Verify the published signature
+      # verify uses only the embedded public key; no private key here. The
+      # files are downloaded from the draft, so this checks what will be
+      # published.
+      - name: Verify the uploaded signature and SHA256SUMS
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -121,4 +124,14 @@ jobs:
           gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
             --pattern SHA256SUMS --pattern SHA256SUMS.sig --dir published
           go run ./internal/ghrelease/cmd/relsign verify -in published/SHA256SUMS -sig published/SHA256SUMS.sig
-          test "$(wc -l < published/SHA256SUMS)" -eq 17
+          # 11 agent and 6 hub archives, plus the 11 uncompressed agents the
+          # hub bundles (checksum.extra_files, plan p2-07 D31), which agents
+          # verify pushed upgrades against.
+          test "$(wc -l < published/SHA256SUMS)" -eq 28
+          grep -E '^[0-9a-f]{64}  ovp-agent_[^ /]+_linux_amd64$' published/SHA256SUMS
+          grep -E '^[0-9a-f]{64}  ovp-agent_[^ /]+_windows_amd64\.exe$' published/SHA256SUMS
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false

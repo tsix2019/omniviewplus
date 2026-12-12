@@ -26,6 +26,12 @@ func mustDecodeKey(s string) ed25519.PublicKey {
 	return ed25519.PublicKey(raw)
 }
 
+// HasKey reports whether a real release key is embedded (not the all-zero
+// placeholder of development builds).
+func HasKey() bool {
+	return len(publicKey) == ed25519.PublicKeySize && !bytes.Equal(publicKey, make([]byte, ed25519.PublicKeySize))
+}
+
 // sigFileLen is the length of a base64-encoded Ed25519 signature.
 var sigFileLen = base64.StdEncoding.EncodedLen(ed25519.SignatureSize)
 
@@ -44,7 +50,7 @@ var sigFileLen = base64.StdEncoding.EncodedLen(ed25519.SignatureSize)
 // from the GitHub API, never from a mirror, so an older signed SHA256SUMS
 // replayed by a mirror cannot list the requested file.
 func VerifySums(sums, sig []byte) error {
-	if len(publicKey) != ed25519.PublicKeySize || bytes.Equal(publicKey, make([]byte, ed25519.PublicKeySize)) {
+	if !HasKey() {
 		return ErrNoKey
 	}
 	s := strings.TrimSuffix(string(sig), "\n")

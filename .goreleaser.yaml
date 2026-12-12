@@ -139,6 +139,13 @@ archives:
 checksum:
   name_template: SHA256SUMS
   algorithm: sha256
+  # The uncompressed agents of build/agents/, which the hub bundles and serves
+  # under /dl/, are listed too, so that an agent can verify a pushed upgrade
+  # against this signed file (plan p2-07, D31). They are listed under their
+  # base names and are not uploaded as release assets. The pattern skips
+  # dotfiles such as a leftover temporary file.
+  extra_files:
+    - glob: ./build/agents/ovp-agent_*
 
 signs:
   # Signs SHA256SUMS with the Ed25519 key in $OVP_RELEASE_SIGNING_KEY and
@@ -171,12 +178,14 @@ release:
     name: omniviewplus
   # release-please creates the release as a draft (with its tag, see
   # release-please-config.json), so it is not public before its assets exist.
-  # GoReleaser finds that draft by name, uploads everything into it, and only
-  # then publishes it. The name must stay equal to the name release-please
-  # gives the release, "v<version>"; otherwise a second release is created.
+  # GoReleaser finds that draft by name and uploads everything into it, but
+  # leaves it a draft: the release workflow publishes it only after checking
+  # the uploaded SHA256SUMS and its signature (.github/workflows/release.yml).
+  # The name must stay equal to the name release-please gives the release,
+  # "v<version>"; otherwise a second release is created.
   name_template: "v{{ .Version }}"
   use_existing_draft: true
-  draft: false
+  draft: true
   # Keep the notes release-please wrote.
   mode: keep-existing
   replace_existing_artifacts: true

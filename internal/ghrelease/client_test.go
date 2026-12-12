@@ -243,3 +243,77 @@ func TestLatestSameHostRedirectCap(t *testing.T) {
 		t.Errorf("made %d requests, cap not applied", n)
 	}
 }
+
+func TestReleaseByVersion(t *testing.T) {
+	gh := ghtest.New(t, repo)
+	gh.Publish("1.0.0", map[string][]byte{"ovp-agent_1.0.0_linux_amd64": []byte("one")})
+	gh.Publish("1.1.0", map[string][]byte{"ovp-agent_1.1.0_linux_amd64": []byte("two")})
+	c := newClient(gh, "")
+
+	rel, err := c.ReleaseByVersion(context.Background(), "1.0.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rel.Version != "1.0.0" || rel.Assets["ovp-agent_1.0.0_linux_amd64"] == "" || rel.Assets["ovp-agent_1.1.0_linux_amd64"] != "" {
+		t.Fatalf("ReleaseByVersion(1.0.0) = %+v", rel)
+	}
+	if !strings.HasSuffix(gh.Requests()[0].Path, "/releases/tags/v1.0.0") || gh.Requests()[0].Host != "api.github.com" {
+		t.Errorf("request = %+v", gh.Requests()[0])
+	}
+	// The old release's files are still served.
+	sums, _, err := c.Sums(context.Background(), rel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ghrelease.ParseSums(sums)["ovp-agent_1.0.0_linux_amd64"] == "" {
+		t.Errorf("1.0.0 SHA256SUMS = %q", sums)
+	}
+
+	latest, err := c.Latest(context.Background())
+	if err != nil || latest.Version != "1.1.0" {
+		t.Fatalf("Latest = %+v, %v; want 1.1.0", latest, err)
+	}
+}
+
+func TestReleaseByVersionNeverUsesMirror(t *testing.T) {
+	gh := ghtest.New(t, repo)
+	gh.Publish("1.0.0", nil)
+	if _, err := newClient(gh, "https://mirror.example/").ReleaseByVersion(context.Background(), "1.0.0"); err != nil {
+		t.Fatal(err)
+	}
+	if r := gh.Requests(); len(r) != 1 || r[0].Host != "api.github.com" {
+		t.Errorf("requests = %+v", r)
+	}
+}
+
+func TestReleaseByVersionMismatchedTag(t *testing.T) {
+	body := `{"tag_name":"v1.0.1","html_url":"u","assets":[]}`
+	c := &ghrelease.Client{Repo: repo, HTTP: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return jsonResp(r, body), nil
+	})}}
+	if rel, err := c.ReleaseByVersion(context.Background(), "1.0.0"); err == nil {
+		t.Fatalf("got %+v, want an error", rel)
+	}
+}
+
+func TestReleaseByVersionNotFound(t *testing.T) {
+	gh := ghtest.New(t, repo)
+	gh.Publish("1.1.0", nil)
+	if _, err := newClient(gh, "").ReleaseByVersion(context.Background(), "1.0.0"); !errors.Is(err, ghrelease.ErrNoRelease) {
+		t.Fatalf("got %v, want ErrNoRelease", err)
+	}
+}
+
+func TestReleaseByVersionRejectsInvalidVersions(t *testing.T) {
+	gh := ghtest.New(t, repo)
+	gh.Publish("1.0.0", nil)
+	c := newClient(gh, "")
+	for _, v := range []string{"", "v1.0.0", "1.0", "1.0.0/../../x", "latest"} {
+		if _, err := c.ReleaseByVersion(context.Background(), v); err == nil {
+			t.Errorf("ReleaseByVersion(%q): expected an error", v)
+		}
+	}
+	if n := len(gh.Requests()); n != 0 {
+		t.Errorf("made %d requests for invalid versions", n)
+	}
+}

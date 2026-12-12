@@ -87,9 +87,33 @@ func (c *Client) get(ctx context.Context, url string) (*http.Response, error) {
 // Latest returns the newest non-draft, non-prerelease release. The API is
 // always contacted directly; the mirror only applies to downloads.
 func (c *Client) Latest(ctx context.Context) (*Release, error) {
-	resp, err := c.get(ctx, apiBase+"/repos/"+c.Repo+"/releases/latest")
+	return c.release(ctx, "/releases/latest", "latest release")
+}
+
+// ReleaseByVersion returns the release tagged v<version>. version is a semver
+// without the "v" prefix, and the returned release must carry exactly that
+// version. Like Latest it always asks the API directly, never the mirror. A
+// missing release is ErrNoRelease.
+func (c *Client) ReleaseByVersion(ctx context.Context, version string) (*Release, error) {
+	if !semver.Valid(version) || strings.HasPrefix(version, "v") || strings.HasPrefix(version, "V") {
+		return nil, fmt.Errorf("ghrelease: invalid release version %q", version)
+	}
+	rel, err := c.release(ctx, "/releases/tags/v"+url.PathEscape(version), "release v"+version)
 	if err != nil {
-		return nil, fmt.Errorf("ghrelease: query latest release: %w", err)
+		return nil, err
+	}
+	if rel.Version != version {
+		return nil, fmt.Errorf("ghrelease: release v%s answered with version %q", version, rel.Version)
+	}
+	return rel, nil
+}
+
+// release queries the releases API at /repos/<repo><path>; what names the
+// release in errors.
+func (c *Client) release(ctx context.Context, path, what string) (*Release, error) {
+	resp, err := c.get(ctx, apiBase+"/repos/"+c.Repo+path)
+	if err != nil {
+		return nil, fmt.Errorf("ghrelease: query %s: %w", what, err)
 	}
 	defer resp.Body.Close()
 	switch {
@@ -110,11 +134,11 @@ func (c *Client) Latest(ctx context.Context) (*Release, error) {
 		} `json:"assets"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxAPIBody)).Decode(&body); err != nil {
-		return nil, fmt.Errorf("ghrelease: decode latest release: %w", err)
+		return nil, fmt.Errorf("ghrelease: decode %s: %w", what, err)
 	}
 	version := strings.TrimPrefix(body.TagName, "v")
 	if strings.HasPrefix(version, "v") || strings.HasPrefix(version, "V") || !semver.Valid(version) {
-		return nil, fmt.Errorf("ghrelease: latest release has an invalid tag %q", body.TagName)
+		return nil, fmt.Errorf("ghrelease: %s has an invalid tag %q", what, body.TagName)
 	}
 	rel := &Release{Version: version, NotesURL: body.HTMLURL, Assets: make(map[string]string, len(body.Assets))}
 	for _, a := range body.Assets {
@@ -269,6 +293,28 @@ func (c *Client) fetchSmall(ctx context.Context, rel *Release, name string, limi
 	return b, nil
 }
 
+// Sums downloads SHA256SUMS (at most 1 MiB) and SHA256SUMS.sig (at most
+// 1 KiB) of rel and verifies the signature with the embedded public key. It
+// returns both files exactly as downloaded, or an error (ErrNoKey,
+// ErrBadSignature, a download or size error) and no bytes.
+//
+// The same replay rule as for VerifySums applies: the files prove only that
+// the release key signed them, not which release they came from.
+func (c *Client) Sums(ctx context.Context, rel *Release) (sums, sig []byte, err error) {
+	sums, err = c.fetchSmall(ctx, rel, "SHA256SUMS", maxSumsBody)
+	if err != nil {
+		return nil, nil, err
+	}
+	sig, err = c.fetchSmall(ctx, rel, "SHA256SUMS.sig", maxSigBody)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := VerifySums(sums, sig); err != nil {
+		return nil, nil, err
+	}
+	return sums, sig, nil
+}
+
 // Download fetches the release file asset into dst.
 //
 // It first downloads SHA256SUMS (at most 1 MiB) and SHA256SUMS.sig (at most
@@ -302,15 +348,8 @@ func (c *Client) Download(ctx context.Context, rel *Release, asset, dst string) 
 	if !ok {
 		return fmt.Errorf("ghrelease: release %s has no asset %q", rel.Version, asset)
 	}
-	sums, err := c.fetchSmall(ctx, rel, "SHA256SUMS", maxSumsBody)
+	sums, _, err := c.Sums(ctx, rel)
 	if err != nil {
-		return err
-	}
-	sig, err := c.fetchSmall(ctx, rel, "SHA256SUMS.sig", maxSigBody)
-	if err != nil {
-		return err
-	}
-	if err := VerifySums(sums, sig); err != nil {
 		return err
 	}
 	want, ok := ParseSums(sums)[asset]

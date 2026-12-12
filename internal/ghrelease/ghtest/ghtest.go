@@ -39,8 +39,8 @@ type Server struct {
 	repo string
 
 	mu        sync.Mutex
-	version   string
-	assets    map[string][]byte
+	latest    string                       // the version Publish was last called with
+	releases  map[string]map[string][]byte // version -> file name -> content
 	apiStatus int
 	reqs      []Request
 }
@@ -54,14 +54,16 @@ func New(tb testing.TB, repo string) *Server {
 		tb.Fatal(err)
 	}
 	ghrelease.SetPublicKeyForTesting(tb, pub)
-	s := &Server{tb: tb, priv: priv, repo: repo, assets: map[string][]byte{}}
+	s := &Server{tb: tb, priv: priv, repo: repo, releases: map[string]map[string][]byte{}}
 	s.srv = httptest.NewServer(http.HandlerFunc(s.serve))
 	tb.Cleanup(s.srv.Close)
 	return s
 }
 
 // Publish makes version the latest release with the given assets plus a
-// correctly signed SHA256SUMS and SHA256SUMS.sig.
+// correctly signed SHA256SUMS and SHA256SUMS.sig. Releases published earlier
+// stay available under /releases/tags/v<version> and their download paths;
+// publishing the same version again replaces its files.
 func (s *Server) Publish(version string, assets map[string][]byte) {
 	names := make([]string, 0, len(assets))
 	for n := range assets {
@@ -76,19 +78,30 @@ func (s *Server) Publish(version string, assets map[string][]byte) {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.version = version
-	s.assets = map[string][]byte{"SHA256SUMS": sums.Bytes(), "SHA256SUMS.sig": []byte(sig)}
+	s.latest = version
+	files := map[string][]byte{"SHA256SUMS": sums.Bytes(), "SHA256SUMS.sig": []byte(sig)}
 	for n, d := range assets {
-		s.assets[n] = d
+		files[n] = d
 	}
+	s.releases[version] = files
 }
 
-// Replace overwrites (or adds) a release file without re-signing, to simulate
-// tampering or a file missing from SHA256SUMS.
+// Replace overwrites (or adds) a file of the latest release without
+// re-signing, to simulate tampering or a file missing from SHA256SUMS.
 func (s *Server) Replace(name string, data []byte) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.assets[name] = data
+	if s.releases[s.latest] == nil {
+		s.releases[s.latest] = map[string][]byte{}
+	}
+	s.releases[s.latest][name] = data
+}
+
+// File returns the content of a published release file, or nil.
+func (s *Server) File(version, name string) []byte {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]byte(nil), s.releases[version][name]...)
 }
 
 func (s *Server) SetAPIStatus(code int) {
@@ -128,31 +141,43 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 
 	s.mu.Lock()
 	s.reqs = append(s.reqs, Request{Host: host, Path: rest, Header: r.Header.Clone()})
-	version, status := s.version, s.apiStatus
+	latest, status := s.latest, s.apiStatus
 	s.mu.Unlock()
 
-	downloadPrefix := "/" + s.repo + "/releases/download/v" + version + "/"
+	api := "/repos/" + s.repo + "/releases/"
+	download := "/" + s.repo + "/releases/download/v"
 	switch {
-	case host == "api.github.com" && rest == "/repos/"+s.repo+"/releases/latest":
+	case host == "api.github.com" && (rest == api+"latest" || strings.HasPrefix(rest, api+"tags/v")):
 		if status != 0 {
 			w.WriteHeader(status)
 			return
 		}
-		if version == "" {
+		version := latest
+		if rest != api+"latest" {
+			version = strings.TrimPrefix(rest, api+"tags/v")
+		}
+		if !s.has(version) {
 			http.NotFound(w, r)
 			return
 		}
-		s.writeLatest(w, version)
-	case host == "github.com" && strings.HasPrefix(rest, downloadPrefix):
-		s.writeAsset(w, r, strings.TrimPrefix(rest, downloadPrefix))
-	case strings.HasPrefix(rest, "/https://github.com"+downloadPrefix): // any mirror host
-		s.writeAsset(w, r, strings.TrimPrefix(rest, "/https://github.com"+downloadPrefix))
+		s.writeRelease(w, version)
+	case host == "github.com" && strings.HasPrefix(rest, download):
+		s.writeAsset(w, r, strings.TrimPrefix(rest, download))
+	case strings.HasPrefix(rest, "/https://github.com"+download): // any mirror host
+		s.writeAsset(w, r, strings.TrimPrefix(rest, "/https://github.com"+download))
 	default:
 		http.NotFound(w, r)
 	}
 }
 
-func (s *Server) writeLatest(w http.ResponseWriter, version string) {
+func (s *Server) has(version string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.releases[version]
+	return version != "" && ok
+}
+
+func (s *Server) writeRelease(w http.ResponseWriter, version string) {
 	type asset struct {
 		Name string `json:"name"`
 		URL  string `json:"browser_download_url"`
@@ -168,7 +193,7 @@ func (s *Server) writeLatest(w http.ResponseWriter, version string) {
 		HTMLURL: "https://github.com/" + s.repo + "/releases/tag/v" + version,
 	}
 	s.mu.Lock()
-	for n := range s.assets {
+	for n := range s.releases[version] {
 		body.Assets = append(body.Assets, asset{
 			Name: n,
 			URL:  "https://github.com/" + s.repo + "/releases/download/v" + version + "/" + n,
@@ -179,9 +204,11 @@ func (s *Server) writeLatest(w http.ResponseWriter, version string) {
 	json.NewEncoder(w).Encode(body)
 }
 
-func (s *Server) writeAsset(w http.ResponseWriter, r *http.Request, name string) {
+// writeAsset serves "<version>/<name>".
+func (s *Server) writeAsset(w http.ResponseWriter, r *http.Request, versionAndName string) {
+	version, name, _ := strings.Cut(versionAndName, "/")
 	s.mu.Lock()
-	data, ok := s.assets[name]
+	data, ok := s.releases[version][name]
 	s.mu.Unlock()
 	if !ok {
 		http.NotFound(w, r)

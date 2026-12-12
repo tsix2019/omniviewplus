@@ -316,3 +316,19 @@ func TestSetPublicKeyForTestingPanicsOutsideTests(t *testing.T) {
 		t.Fatalf("the key was swapped in a production binary; output:\n%s", out)
 	}
 }
+
+func TestHasKey(t *testing.T) {
+	if PublicKeyBase64 == "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" && HasKey() {
+		t.Error("HasKey() = true with the embedded placeholder key")
+	}
+	testKey(t)
+	if !HasKey() {
+		t.Error("HasKey() = false with a real key")
+	}
+	for _, pub := range []ed25519.PublicKey{make(ed25519.PublicKey, ed25519.PublicKeySize), nil, make(ed25519.PublicKey, 31)} {
+		SetPublicKeyForTesting(t, pub)
+		if HasKey() {
+			t.Errorf("HasKey() = true for a %d-byte zero key", len(pub))
+		}
+	}
+}

@@ -243,7 +243,11 @@ jobs:
           set -eu
           test "$(find dist -maxdepth 1 -name 'ovp-agent_*' \( -name '*.tar.gz' -o -name '*.zip' \) | wc -l)" -eq 11
           test "$(find dist -maxdepth 1 -name 'ovp-hub_*' \( -name '*.tar.gz' -o -name '*.zip' \) | wc -l)" -eq 6
-          test "$(wc -l < dist/SHA256SUMS)" -eq 17
+          # 11 agent and 6 hub archives, plus the 11 uncompressed agents the
+          # hub bundles (checksum.extra_files, plan p2-07 D31).
+          test "$(wc -l < dist/SHA256SUMS)" -eq 28
+          grep -E '^[0-9a-f]{64}  ovp-agent_[^ /]+_linux_amd64$' dist/SHA256SUMS
+          grep -E '^[0-9a-f]{64}  ovp-agent_[^ /]+_windows_amd64\.exe$' dist/SHA256SUMS
           for arch in amd64 arm64 armv7 386 riscv64 mipsle mips; do
             ls dist/ovp-agent_*_linux_"$arch".tar.gz
           done
