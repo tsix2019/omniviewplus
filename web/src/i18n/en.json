@@ -1278,7 +1278,8 @@
       "needsUpgrade": "The agent on this device must be upgraded to run this type.",
       "notAvailable": "This type is not available on this device. ICMP needs net.ipv4.ping_group_range; containers need the agent installed with --enable-docker."
     },
-    "stale": "Could not refresh the list. These results may be out of date."
+    "stale": "Could not refresh the list. These results may be out of date.",
+    "lastUpdated": "Last updated {time}."
   },
   "attention": {
     "nav": "Attention",

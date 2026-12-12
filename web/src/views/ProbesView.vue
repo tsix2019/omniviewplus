@@ -154,7 +154,7 @@ onBeforeUnmount(() => clearInterval(timer))
       <!-- A failed poll keeps the rows it already has and says they are stale. -->
       <HintBox v-if="store.failed && store.items.length === 0" kind="error" />
       <template v-else>
-        <p v-if="store.failed" class="notice notice--warn" role="status" data-notice="stale">{{ t('probeHub.stale') }}</p>
+        <p v-if="store.failed" class="notice notice--warn" role="status" data-notice="stale">{{ t('probeHub.stale') }}<template v-if="store.loadedAt > 0"> {{ t('probeHub.lastUpdated', { time: formatDateTime(store.loadedAt, locale) }) }}</template></p>
         <p v-if="rows.length === 0" class="muted">{{ store.loading ? t('p2common.state.loading') : t('probeHub.empty') }}</p>
         <div v-else class="p2-table-wrap">
           <table class="p2-table">

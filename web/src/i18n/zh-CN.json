@@ -1278,7 +1278,8 @@
       "needsUpgrade": "需要升级这台设备上的采集端才能执行该类型。",
       "notAvailable": "这台设备上不能执行该类型。ICMP 需要 net.ipv4.ping_group_range；容器需要用 --enable-docker 安装采集端。"
     },
-    "stale": "无法刷新列表，以下结果可能已过时。"
+    "stale": "无法刷新列表，以下结果可能已过时。",
+    "lastUpdated": "最后更新于 {time}。"
   },
   "attention": {
     "nav": "需要关注",

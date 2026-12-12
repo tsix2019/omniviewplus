@@ -8,6 +8,8 @@ export const useProbesStore = defineStore('p2-probes', () => {
   const items = ref<Probe[]>([])
   const loading = ref(false)
   const failed = ref(false)
+  // loadedAt is when the list last arrived (0: never), for the stale notice.
+  const loadedAt = ref(0)
 
   // seq lets only the latest of overlapping loads (the page timer, Refresh,
   // a save) write.
@@ -21,6 +23,7 @@ export const useProbesStore = defineStore('p2-probes', () => {
       const list = await apiFetch<Schemas['ProbeList']>('GET', '/api/v1/probes?runner=all')
       if (mine !== seq) return
       items.value = list.items
+      loadedAt.value = Date.now()
       failed.value = false
     } catch {
       if (mine === seq) failed.value = true
@@ -53,5 +56,5 @@ export const useProbesStore = defineStore('p2-probes', () => {
     items.value = items.value.filter((p) => p.id !== id)
   }
 
-  return { items, loading, failed, loadAll, create, update, remove }
+  return { items, loading, failed, loadedAt, loadAll, create, update, remove }
 })

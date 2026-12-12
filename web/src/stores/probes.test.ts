@@ -22,6 +22,7 @@ describe('probes store', () => {
     expect(apiFetch).toHaveBeenCalledWith('GET', '/api/v1/probes?runner=all')
     expect(store.items).toEqual([probe])
     expect(store.failed).toBe(false)
+    expect(store.loadedAt).toBeGreaterThan(0)
   })
 
   it('flags a failed load', async () => {
@@ -30,6 +31,7 @@ describe('probes store', () => {
     await store.loadAll()
     expect(store.failed).toBe(true)
     expect(store.loading).toBe(false)
+    expect(store.loadedAt).toBe(0)
   })
 
   it('lets only the latest of overlapping loads write', async () => {

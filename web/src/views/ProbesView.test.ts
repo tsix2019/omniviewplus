@@ -10,6 +10,7 @@ import { dismissToast, toasts } from '@/components/toast'
 import { confirmAction } from '@/composables/useConfirm'
 import { mountOptions } from '@/test/mount'
 import { signInAs } from '@/test/session'
+import { formatDateTime } from '@/utils/format'
 import ProbesView from './ProbesView.vue'
 
 function probe(part: Record<string, unknown>): Record<string, unknown> {
@@ -167,12 +168,14 @@ describe('ProbesView polling', () => {
     expect(lists()).toBe(2)
   })
 
-  it('keeps the rows and says they are stale when a poll fails', async () => {
+  it('keeps the rows and says they are stale, and since when, when a poll fails', async () => {
+    vi.setSystemTime(new Date(2026, 11, 12, 9, 30))
     const w = await mountView()
     vi.mocked(apiFetch).mockRejectedValueOnce(new ApiError(502, 'bad_gateway', 'down'))
     await vi.advanceTimersByTimeAsync(30_000)
     expect(w.findAll('tbody tr')).toHaveLength(3)
     expect(w.find('[data-notice="stale"]').exists()).toBe(true)
+    expect(w.find('[data-notice="stale"]').text()).toContain(`Last updated ${formatDateTime(new Date(2026, 11, 12, 9, 30).getTime(), 'en')}`)
     await vi.advanceTimersByTimeAsync(30_000)
     expect(w.find('[data-notice="stale"]').exists()).toBe(false)
   })
