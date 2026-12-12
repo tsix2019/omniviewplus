@@ -151,10 +151,15 @@ func TestSettings_PutMasksAndEncryptsSecret(t *testing.T) {
 	if cfg.ClientSecret != "" || cfg.Enabled {
 		t.Fatalf("after clear: %+v", cfg)
 	}
-	// The mask with nothing stored stays empty, so enabling still needs a secret.
-	in.Enabled, in.ClientSecret = true, Mask
-	if resp := e.Do(auth.RoleAdmin, http.MethodPut, settingsPath, in); resp.Status != http.StatusBadRequest {
-		t.Fatalf("mask without a stored secret = %d, want 400", resp.Status)
+	// The mask with nothing stored is refused with its own message, enabled
+	// or not: it is a copy of a masked view, not a secret.
+	for _, enabled := range []bool{true, false} {
+		in.Enabled, in.ClientSecret = enabled, Mask
+		resp := e.Do(auth.RoleAdmin, http.MethodPut, settingsPath, in)
+		if resp.Status != http.StatusBadRequest || resp.ErrorCode() != "bad_request" ||
+			!strings.Contains(string(resp.Body), "no secret is stored") {
+			t.Fatalf("enabled=%v: mask without a stored secret = %d %s", enabled, resp.Status, resp.Body)
+		}
 	}
 }
 
@@ -525,6 +530,22 @@ func TestSettings_MaskedSecretRequiresSameIssuer(t *testing.T) {
 	cfg, err := svc.Load(ctx)
 	if err != nil || cfg.Issuer != "https://idp.example.com" || cfg.ClientSecret != "s3cr3t-value" {
 		t.Fatalf("after refused PUTs: issuer %q secret %q, %v", cfg.Issuer, cfg.ClientSecret, err)
+	}
+
+	// The issuer is compared as stored: a trailing slash or a different
+	// case is a different issuer (discovery and the iss check are exact).
+	for _, issuer := range []string{"https://idp.example.com/", "https://IDP.example.com", "HTTPS://idp.example.com"} {
+		in := validSettings()
+		in.Issuer = issuer
+		in.ClientSecret = Mask
+		resp := e.Do(auth.RoleAdmin, http.MethodPut, settingsPath, in)
+		if resp.Status != http.StatusBadRequest || resp.ErrorCode() != "bad_request" ||
+			!strings.Contains(string(resp.Body), "client_secret") {
+			t.Fatalf("mask with issuer %q = %d %s, want 400 bad_request naming client_secret", issuer, resp.Status, resp.Body)
+		}
+	}
+	if cfg, err := svc.Load(ctx); err != nil || cfg.Issuer != "https://idp.example.com" {
+		t.Fatalf("after refused variants: issuer %q, %v", cfg.Issuer, err)
 	}
 
 	// Spaces around the same issuer are not a change.

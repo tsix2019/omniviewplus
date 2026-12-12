@@ -61,9 +61,11 @@ func (s *Service) handlePutSettings(w http.ResponseWriter, r *http.Request) erro
 	// The mask keeps the stored secret as it is, without decrypting it, but
 	// only for the issuer it was entered for: the secret goes to that
 	// issuer's token endpoint, so keeping it across an issuer change would
-	// hand it to the new host unseen (the notification channel rule). With
-	// nothing stored the mask means "no secret". A value that merely
-	// contains the mask is a copy of the masked view, never a new secret.
+	// hand it to the new host unseen (the notification channel rule). The
+	// issuer is compared exactly as stored, so a trailing slash or a change
+	// of case counts as a new issuer. With nothing stored the mask is
+	// refused: it can only be a copy of a stale masked view. A value that
+	// merely contains the mask is never a new secret either.
 	keep := ""
 	secretChanged := false
 	switch {
@@ -74,7 +76,7 @@ func (s *Service) handlePutSettings(w http.ResponseWriter, r *http.Request) erro
 	case in.ClientSecret == Mask && curSealed != "":
 		keep = curSealed
 	case in.ClientSecret == Mask:
-		in.ClientSecret = ""
+		return api.Error(http.StatusBadRequest, "bad_request", "client_secret: a masked value was submitted but no secret is stored; enter the secret")
 	default:
 		secretChanged = in.ClientSecret != "" || curSealed != ""
 	}

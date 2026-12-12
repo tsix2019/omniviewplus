@@ -1260,7 +1260,7 @@ export interface paths {
         get: operations["getOIDCSettings"];
         /**
          * Replace the OIDC settings (admin)
-         * @description Send every field. client_secret "********" keeps the stored secret, "" clears it. The mask keeps the secret only while the issuer stays the same: when the issuer changes, client_secret must be entered again (400 bad_request otherwise), so a stored secret is never sent to a new provider. A value that contains the mask but is not exactly the mask is refused (400 bad_request). Errors: 400 bad_request (validation), 400 public_url_required (enabling without public_url configured on the hub).
+         * @description Send every field. client_secret "********" keeps the stored secret, "" clears it. The mask keeps the secret only while the issuer stays the same: when the issuer changes, client_secret must be entered again (400 bad_request otherwise), so a stored secret is never sent to a new provider; the issuer is compared exactly, so a trailing slash or a change of case counts as a change. The mask while no secret is stored is refused (400 bad_request). A value that contains the mask but is not exactly the mask is refused (400 bad_request). Errors: 400 bad_request (validation), 400 public_url_required (enabling without public_url configured on the hub).
          */
         put: operations["putOIDCSettings"];
         post?: never;
@@ -2812,7 +2812,7 @@ export interface components {
             /** @description Issuer URL exactly as the provider publishes it. It must use https; http is accepted only for loopback hosts (localhost, 127.0.0.0/8, ::1). Accounts are linked per issuer, so changing the issuer leaves existing links unused until each user links again. */
             issuer: string;
             client_id: string;
-            /** @description Plain secret, "********" to keep the stored one (only while the issuer is unchanged), or "" to clear it. */
+            /** @description Plain secret, "********" to keep the stored one (only while a secret is stored and the issuer is unchanged), or "" to clear it. */
             client_secret: string;
             /** @description Space separated; must include openid. Empty means "openid profile email". */
             scopes: string;

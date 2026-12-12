@@ -1881,8 +1881,10 @@ paths:
         Send every field. client_secret "********" keeps the stored secret, "" clears it.
         The mask keeps the secret only while the issuer stays the same: when the
         issuer changes, client_secret must be entered again (400 bad_request
-        otherwise), so a stored secret is never sent to a new provider. A value
-        that contains the mask but is not exactly the mask is refused (400
+        otherwise), so a stored secret is never sent to a new provider; the issuer
+        is compared exactly, so a trailing slash or a change of case counts as a
+        change. The mask while no secret is stored is refused (400 bad_request). A
+        value that contains the mask but is not exactly the mask is refused (400
         bad_request). Errors: 400 bad_request (validation), 400
         public_url_required (enabling without public_url configured on the hub).
       requestBody:
@@ -3653,8 +3655,8 @@ components:
         client_secret:
           type: string
           description: >-
-            Plain secret, "********" to keep the stored one (only while the issuer
-            is unchanged), or "" to clear it.
+            Plain secret, "********" to keep the stored one (only while a secret
+            is stored and the issuer is unchanged), or "" to clear it.
         scopes:
           type: string
           description: Space separated; must include openid. Empty means "openid profile email".
