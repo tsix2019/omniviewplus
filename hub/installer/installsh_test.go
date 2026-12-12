@@ -727,11 +727,24 @@ func TestInstallShUninstallRemovesServiceWithoutRunningTheAgent(t *testing.T) {
 	}
 	cases := []layout{
 		{
-			name:    "systemd",
+			name:    "systemd, layout before the root-owned binary",
 			files:   with(map[string]string{"etc/systemd/system/ovp-agent.service": "[Unit]"}),
 			links:   map[string]string{"usr/local/bin/ovp-agent": "/opt/ovp-agent/ovp-agent"},
 			want:    []string{"systemctl disable --now ovp-agent.service", "systemctl daemon-reload"},
 			removed: []string{"etc/systemd/system/ovp-agent.service", "usr/local/bin/ovp-agent", "opt/ovp-agent"},
+		},
+		{
+			// The upgrade helper's path unit goes first, so that it cannot
+			// start the helper while the rest is removed (plan p2-07, D34).
+			name: "systemd with the upgrade helper",
+			files: with(map[string]string{"etc/systemd/system/ovp-agent.service": "[Unit]",
+				"etc/systemd/system/ovp-agent-upgrade.path": "[Path]", "etc/systemd/system/ovp-agent-upgrade.service": "[Service]",
+				"var/lib/ovp-agent/upgrade/result": "{}"}),
+			links: map[string]string{"usr/local/bin/ovp-agent": "/opt/ovp-agent/ovp-agent"},
+			want: []string{"systemctl disable --now ovp-agent-upgrade.path", "systemctl stop ovp-agent-upgrade.service",
+				"systemctl disable --now ovp-agent.service", "systemctl daemon-reload"},
+			removed: []string{"etc/systemd/system/ovp-agent-upgrade.path", "etc/systemd/system/ovp-agent-upgrade.service",
+				"etc/systemd/system/ovp-agent.service", "usr/local/bin/ovp-agent", "opt/ovp-agent"},
 		},
 		{
 			name:    "openrc",

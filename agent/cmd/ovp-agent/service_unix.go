@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"os/user"
@@ -30,17 +31,27 @@ const (
 	systemdUnit  = "ovp-agent.service"
 	launchdLabel = "com.tsix2019.omniviewplus.agent"
 
-	systemdUnitPath  = "/etc/systemd/system/" + systemdUnit
-	initScriptPath   = "/etc/init.d/" + serviceName
-	openrcRunlevel   = "/etc/runlevels/default/" + serviceName
-	launchdPlistPath = "/Library/LaunchDaemons/" + launchdLabel + ".plist"
+	systemdUnitPath = "/etc/systemd/system/" + systemdUnit
+
+	// The root upgrade helper of systemd installs (plan p2-07, D34): the
+	// path unit watches <state_dir>/upgrade/request and starts the oneshot
+	// service, which runs "ovp-agent upgrade-helper" as root.
+	helperPath            = "ovp-agent-upgrade.path"
+	helperService         = "ovp-agent-upgrade.service"
+	helperPathUnitPath    = "/etc/systemd/system/" + helperPath
+	helperServiceUnitPath = "/etc/systemd/system/" + helperService
+	spoolName             = "upgrade"
+	initScriptPath        = "/etc/init.d/" + serviceName
+	openrcRunlevel        = "/etc/runlevels/default/" + serviceName
+	launchdPlistPath      = "/Library/LaunchDaemons/" + launchdLabel + ".plist"
 
 	// /var is a RAM disk on OpenWrt; the state file has to live on flash.
 	openwrtStateDir = "/etc/ovp-agent"
 
-	// Binary locations of spec section 7.7. Under systemd and OpenRC the
-	// binary lives in a directory owned by the service user, so that the
-	// self-upgrade can rename files there despite the hardening.
+	// Binary locations of spec section 7.7. Under systemd root owns the
+	// directory and the binary, and upgrades go through the root helper
+	// (plan p2-07, D34). Under OpenRC the directory belongs to the service
+	// user, so that the self-upgrade can rename files there (D35).
 	ownedBinDir    = "/opt/ovp-agent"
 	ownedBinPath   = ownedBinDir + "/ovp-agent"
 	localBinPath   = "/usr/local/bin/ovp-agent" // launchd; a symlink under systemd and OpenRC
@@ -193,19 +204,29 @@ func (s *system) preflight(exe string, c privCheck) (warning string, err error) 
 		return fmt.Sprintf("warning: --force: running %s as root although %s", exe, problem), nil
 	}
 	who := "another account"
-	if s.dedicatedUser() {
+	switch s.ownedLayout(exe) {
+	case mgrOpenRC:
 		who = fmt.Sprintf("another account (such as the %s service user, which owns %s so that the agent can upgrade itself)", serviceUser, ownedBinDir)
+	case mgrSystemd:
+		who = fmt.Sprintf("another account (such as the %s service user, which owns %s in installs made before the root-owned layout)", serviceUser, ownedBinDir)
 	}
 	return "", fmt.Errorf("refusing to run %s as root: %s, so %s may have replaced it, and whatever it holds now would run as root. %s "+
 		"If you have checked this file yourself, run the command again with --force",
 		exe, problem, who, s.advice(c.cmd, exe))
 }
 
-// dedicatedUser reports whether the agent runs as the service user here:
-// under systemd and OpenRC. Under procd and launchd it runs as root.
-func (s *system) dedicatedUser() bool {
+// ownedLayout returns the service manager when exe is the binary of a
+// service user install: mgrOpenRC, where the service user owns
+// /opt/ovp-agent, or mgrSystemd, where only installs made before the
+// root-owned layout are so (plan p2-07, D36). Otherwise it returns "": the
+// agent runs as root under procd and launchd, and other paths are not the
+// service's.
+func (s *system) ownedLayout(exe string) string {
 	mgr, err := s.manager()
-	return err == nil && (mgr == mgrSystemd || mgr == mgrOpenRC)
+	if err != nil || (mgr != mgrSystemd && mgr != mgrOpenRC) || !within(filepath.Clean(exe), ownedBinDir) {
+		return ""
+	}
+	return mgr
 }
 
 // advice says how to do cmd without running an untrusted binary as root.
@@ -216,10 +237,15 @@ func (s *system) dedicatedUser() bool {
 // sudo's secure_path may leave out /usr/local/bin, and are quoted for the
 // shell.
 func (s *system) advice(cmd, exe string) string {
-	asService := s.dedicatedUser() && within(filepath.Clean(exe), ownedBinDir)
-	switch cmd {
-	case "uninstall":
+	layout := s.ownedLayout(exe)
+	asService := layout == mgrOpenRC
+	switch {
+	case cmd == "uninstall":
 		return `Remove the agent with "install.sh --uninstall" instead, which does not run the installed binary.`
+	case layout == mgrSystemd:
+		return "Run the install command again (install.sh) to switch to the root-owned layout, in which only root can change the binary; it downloads and verifies a fresh copy."
+	}
+	switch cmd {
 	case "update":
 		if asService {
 			return fmt.Sprintf(`Upgrade from the panel, or run the update as the service user instead: "%s", then restart the service.`, s.asServiceUser(shellquote.Join(exe, "update")))
@@ -293,6 +319,12 @@ func (s *system) exists(p string) bool {
 	return err == nil
 }
 
+// existsL is exists without following a symlink at p.
+func (s *system) existsL(p string) bool {
+	_, err := os.Lstat(s.path(p))
+	return err == nil
+}
+
 // manager detects the service manager. OpenWrt is checked before systemd and
 // OpenRC because it is identified by its own marker files.
 func (s *system) manager() (string, error) {
@@ -329,6 +361,7 @@ func (s *system) install(cfg *config.Config, exe string) (string, error) {
 		return "", err
 	}
 	dedicatedUser := mgr == mgrSystemd || mgr == mgrOpenRC
+	rootOwned := mgr == mgrSystemd // plan p2-07, D34-D36; OpenRC keeps the phase 1 layout (D35)
 	if mgr == mgrProcd && cfg.StateDir == config.DefaultStateDir() {
 		cfg.StateDir = openwrtStateDir
 	}
@@ -347,18 +380,25 @@ func (s *system) install(cfg *config.Config, exe string) (string, error) {
 
 	// Binary: copy ourselves to the location the service runs from.
 	bin := binaryPath(mgr)
-	binOwner := ""
-	if dedicatedUser {
-		binOwner = serviceUser
-	}
-	if err := s.placeBinary(exe, bin, binOwner); err != nil {
-		return "", fmt.Errorf("install the binary to %s: %w", bin, err)
-	}
-	if dedicatedUser {
+	switch {
+	case rootOwned:
+		if err := s.convertToRootOwned(exe); err != nil {
+			return "", err
+		}
+	case dedicatedUser:
+		if err := s.placeBinary(exe, bin, serviceUser, false); err != nil {
+			return "", fmt.Errorf("install the binary to %s: %w", bin, err)
+		}
 		// Only what install made is handed over; the service creates the rest.
 		if err := s.chown(s.path(ownedBinDir), serviceUser, serviceUser); err != nil {
 			return "", err
 		}
+	default:
+		if err := s.placeBinary(exe, bin, "", false); err != nil {
+			return "", fmt.Errorf("install the binary to %s: %w", bin, err)
+		}
+	}
+	if dedicatedUser {
 		if err := s.link(ownedBinPath, localBinPath); err != nil {
 			return "", err
 		}
@@ -398,14 +438,25 @@ func (s *system) install(cfg *config.Config, exe string) (string, error) {
 			return "", err
 		}
 	}
+	if rootOwned {
+		if err := s.makeSpool(stateDir, filepath.Join(cfg.StateDir, spoolName)); err != nil {
+			return "", err
+		}
+	}
 
 	priv := deep.Privileges{Docker: cfg.EnableDocker, Smart: cfg.EnableSmart}
 	switch mgr {
 	case mgrSystemd:
-		if err := s.write(systemdUnitPath, systemdUnitFile(exe, cfg.Path, cfg.StateDir, priv, s.groupExists), 0o644); err != nil {
-			return "", err
+		for _, u := range []struct{ path, text string }{
+			{systemdUnitPath, systemdUnitFile(exe, cfg.Path, cfg.StateDir, priv, s.groupExists)},
+			{helperServiceUnitPath, helperServiceUnit(cfg.StateDir)},
+			{helperPathUnitPath, helperPathUnit(cfg.StateDir)},
+		} {
+			if err := s.write(u.path, u.text, 0o644); err != nil {
+				return "", err
+			}
 		}
-		for _, args := range [][]string{{"daemon-reload"}, {"enable", systemdUnit}, {"restart", systemdUnit}} {
+		for _, args := range [][]string{{"daemon-reload"}, {"enable", "--now", helperPath}, {"enable", systemdUnit}, {"restart", systemdUnit}} {
 			if err := s.run("systemctl", args...); err != nil {
 				return "", err
 			}
@@ -531,15 +582,18 @@ func binaryPath(mgr string) string {
 	return localBinPath
 }
 
-// placeBinary copies the running executable to dst unless it already is dst.
-// It writes a temporary file and renames it, because a binary that is being
-// executed cannot be written to. The temporary file gets a fresh name and is
-// created exclusively: the service user owns /opt/ovp-agent and could have
-// planted a symlink under any fixed name. A non-empty owner gets the file
-// through its descriptor before the rename. The source is opened once,
-// checked on that descriptor (see openSource) and copied from it.
-func (s *system) placeBinary(exe, dst, owner string) error {
-	if filepath.Clean(exe) == dst {
+// placeBinary copies the running executable to dst unless it already is dst
+// and always is false. It writes a temporary file and renames it, because a
+// binary that is being executed cannot be written to. The temporary file
+// gets a fresh name and is created exclusively: under OpenRC the service
+// user owns /opt/ovp-agent and could have planted a symlink under any fixed
+// name. A non-empty owner gets the file through its descriptor before the
+// rename. The source is opened once, checked on that descriptor (see
+// openSource) and copied from it. With always, a binary already at dst is
+// copied too, so that root never keeps a file the service user may have
+// written (review A7-2).
+func (s *system) placeBinary(exe, dst, owner string, always bool) error {
+	if filepath.Clean(exe) == dst && !always {
 		return nil
 	}
 	src, err := s.openSource(exe)
@@ -569,6 +623,126 @@ func (s *system) placeBinary(exe, dst, owner string) error {
 		return err
 	}
 	return nil
+}
+
+// convertToRootOwned gives /opt/ovp-agent and the binary in it to root,
+// under systemd (plan p2-07, D36). The order matters:
+//  1. The directory goes to root (lchown, never through a symlink), then
+//     mode 0755. From then on the service user can no longer add, remove or
+//     rename entries in it, so the following steps race with nothing.
+//  2. Each entry is checked with Lstat. The binary stays for step 3; the
+//     leftovers of earlier upgrades and installs (regular files or symlinks
+//     under names ovp-agent creates) are unlinked, which never follows a
+//     link; anything else, a directory included, stops the install, as
+//     root must not walk a tree the service user may still rearrange.
+//  3. The binary is copied to a fresh root-owned file and renamed into
+//     place, even when this is that same binary.
+func (s *system) convertToRootOwned(exe string) error {
+	dir := s.path(ownedBinDir)
+	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
+		return err
+	}
+	if err := os.Mkdir(dir, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	if fi, err := os.Lstat(dir); err != nil {
+		return err
+	} else if !fi.IsDir() {
+		return fmt.Errorf("%s is not a directory (%v); remove it by hand", ownedBinDir, fi.Mode().Type())
+	}
+	if err := s.chown(dir, "root", "root"); err != nil {
+		return err
+	}
+	if err := os.Chmod(dir, 0o755); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		name := e.Name()
+		fi, err := os.Lstat(filepath.Join(dir, name))
+		if err != nil {
+			return err
+		}
+		fileOrLink := fi.Mode().IsRegular() || fi.Mode()&os.ModeSymlink != 0
+		switch {
+		case name == "ovp-agent" && fileOrLink:
+			// replaced in step 3
+		case fileOrLink && ovpLeftover(name):
+			if err := os.Remove(filepath.Join(dir, name)); err != nil {
+				return err
+			}
+		default:
+			p := filepath.Join(ownedBinDir, name)
+			return fmt.Errorf("remove %s by hand; it was not created by ovp-agent. Then run the install again. %s", p, byHandHint(p))
+		}
+	}
+	if err := s.placeBinary(exe, ownedBinPath, "root", true); err != nil {
+		return fmt.Errorf("install the binary to %s: %w", ownedBinPath, err)
+	}
+	return nil
+}
+
+// ovpLeftover reports whether name is one that ovp-agent itself leaves in
+// /opt/ovp-agent: selfupdate's backup and failed binary, the push upgrade's
+// and the update command's temporary files, and placeBinary's.
+func ovpLeftover(name string) bool {
+	switch {
+	case name == "ovp-agent.bak", name == "ovp-agent.failed",
+		strings.HasPrefix(name, ".ovp-agent-upgrade-"), strings.HasPrefix(name, ".ovp-update-"):
+		return true
+	}
+	ok, _ := filepath.Match("ovp-agent.*.new", name)
+	return ok
+}
+
+// byHandHint is install.sh's by_hand_hint: how to remove a directory of the
+// service user without the race of a plain rm -rf as root.
+func byHandHint(dir string) string {
+	return "Remove it by hand, but not with a plain rm -rf as root while processes of the " + serviceUser + " user may run: they could swap a directory in " + dir +
+		" for a symlink, and rm would then delete files outside it. Either kill every process of that user (pkill -KILL -u " + serviceUser +
+		", then check that pgrep -u " + serviceUser + " prints nothing) and delete it as root, or empty it as the " + serviceUser + " user and remove the empty directory as root."
+}
+
+// makeSpool creates the upgrade helper's spool <state_dir>/upgrade, mode
+// 0700, for the service user. The state directory is the service user's, and
+// the old agent may still be running: the spool is made and checked through
+// an os.Root of the state directory, must be a directory by Lstat, and the
+// directory opened must be that one; owner and mode are then changed through
+// its descriptor, never through a path a symlink could redirect (review A7-1).
+// name is the spool's path for messages.
+func (s *system) makeSpool(stateDir, name string) error {
+	root, err := os.OpenRoot(stateDir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if err := root.Mkdir(spoolName, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return fmt.Errorf("create %s: %w", name, err)
+	}
+	lfi, err := root.Lstat(spoolName)
+	if err != nil {
+		return err
+	}
+	if !lfi.IsDir() {
+		return fmt.Errorf("%s is not a directory (%v); remove it and run the install again", name, lfi.Mode().Type())
+	}
+	f, err := root.Open(spoolName)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if fi, err := f.Stat(); err != nil {
+		return err
+	} else if !os.SameFile(lfi, fi) {
+		return fmt.Errorf("%s changed while it was opened; run the install again", name)
+	}
+	if err := s.fchown(f, serviceUser, serviceUser); err != nil {
+		return err
+	}
+	return f.Chmod(0o700)
 }
 
 // openSource opens exe for copying. preflight checked the path, but the file
@@ -665,7 +839,10 @@ func (s *system) link(target, linkName string) error {
 }
 
 // removeBinary deletes the binary copy made by install, and under systemd
-// and OpenRC the whole service-owned directory plus the symlink to it.
+// and OpenRC the whole install directory plus the symlink to it. os.RemoveAll
+// works through descriptors and never follows a symlink, so a directory the
+// service user still owns (OpenRC, or a systemd install of the old layout)
+// is safe to remove.
 func (s *system) removeBinary(mgr string) error {
 	if mgr != mgrSystemd && mgr != mgrOpenRC {
 		err := os.Remove(s.path(binaryPath(mgr)))
@@ -721,6 +898,16 @@ func (s *system) uninstall() (string, error) {
 	// enabled; removal goes on regardless.
 	switch mgr {
 	case mgrSystemd:
+		// The helper first, so that it cannot start while the rest goes.
+		if s.existsL(helperPathUnitPath) || s.existsL(helperServiceUnitPath) {
+			s.run("systemctl", "disable", "--now", helperPath)
+			s.run("systemctl", "stop", helperService)
+			for _, p := range []string{helperPathUnitPath, helperServiceUnitPath} {
+				if err := os.Remove(s.path(p)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+					return "", err
+				}
+			}
+		}
 		s.run("systemctl", "disable", "--now", systemdUnit)
 	case mgrOpenRC:
 		s.run("rc-service", serviceName, "stop")
@@ -746,9 +933,12 @@ func (s *system) uninstall() (string, error) {
 // ---------- service definitions ----------
 
 // systemdUnitFile returns the hardened unit. The agent only needs to read
-// /proc and /sys, talk to the network, write its state directory and, for
-// the self-upgrade, its own install directory. The self-upgrade's exit codes
-// are planned restarts, so they are not logged as failures. The capability
+// /proc and /sys, talk to the network and write its state directory, which
+// holds the upgrade helper's spool; root owns the install directory. The
+// self-upgrade's exit codes are planned restarts, so they are not logged as
+// failures. The paths are written unquoted in Environment=, whose quotes
+// would have to enclose the whole assignment: checkPaths keeps them to
+// characters that mean nothing to systemd. The capability
 // and group lines come from deep.SystemdLines: empty by default, extended
 // only by the opt-in privileges p. groupExists is passed in so that the
 // rendering stays pure.
@@ -782,10 +972,78 @@ MemoryDenyWriteExecute=yes
 SystemCallArchitectures=native
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
 ` + strings.Join(deep.SystemdLines(p, groupExists), "\n") + `
-ReadWritePaths=` + ownedBinDir + ` ` + stateDir + `
+ReadWritePaths=` + stateDir + `
+Environment=OVP_UPGRADE_HELPER=` + filepath.Join(stateDir, spoolName) + `
 
 [Install]
 WantedBy=multi-user.target
+`
+}
+
+// helperPathUnit returns ovp-agent-upgrade.path, which starts the helper
+// when the agent has written a request. The agent writes one request per
+// upgrade, confirmation or rollback, so the trigger limit (and the start
+// limit of the service) only stops a service user that floods the spool or
+// breaks it: it disables its own upgrades. The path unit then stays failed
+// until, a minute later, "systemctl reset-failed ovp-agent-upgrade.path
+// ovp-agent-upgrade.service" and "systemctl start ovp-agent-upgrade.path"
+// (or a new install) start it again.
+func helperPathUnit(stateDir string) string {
+	return `[Unit]
+Description=` + meta.Name + ` agent upgrade requests
+
+[Path]
+PathExists=` + filepath.Join(stateDir, spoolName, "request") + `
+Unit=` + helperService + `
+TriggerLimitIntervalSec=60s
+TriggerLimitBurst=10
+
+[Install]
+WantedBy=multi-user.target
+`
+}
+
+// helperServiceUnit returns ovp-agent-upgrade.service, the root oneshot that
+// runs the installed, root-owned binary as the upgrade helper. Root keeps
+// only CAP_DAC_OVERRIDE, to enter the service user's 0700 spool; renaming,
+// linking and chmod in its own /opt/ovp-agent need no capability. It may
+// write only there and in the spool, and has no network.
+func helperServiceUnit(stateDir string) string {
+	spool := filepath.Join(stateDir, spoolName)
+	return `[Unit]
+Description=` + meta.Name + ` agent upgrade helper
+Documentation=` + meta.RepoURL + `
+StartLimitIntervalSec=60s
+StartLimitBurst=10
+
+[Service]
+Type=oneshot
+ExecStart=` + strconv.Quote(ownedBinPath) + ` upgrade-helper --spool ` + strconv.Quote(spool) + `
+TimeoutStartSec=5min
+UMask=0022
+CapabilityBoundingSet=CAP_DAC_OVERRIDE
+AmbientCapabilities=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+RestrictAddressFamilies=AF_UNIX
+ReadWritePaths=` + ownedBinDir + ` ` + spool + `
 `
 }
 

@@ -143,7 +143,9 @@ func TestInstallSystemd(t *testing.T) {
 		"NoNewPrivileges=yes",
 		"ProtectSystem=strict",
 		"ProtectHome=read-only",
-		"\nReadWritePaths=/opt/ovp-agent /var/lib/ovp-agent\n",
+		// Root owns /opt/ovp-agent; upgrades go through the helper (D34).
+		"\nReadWritePaths=/var/lib/ovp-agent\n",
+		"\nEnvironment=OVP_UPGRADE_HELPER=/var/lib/ovp-agent/upgrade\n",
 		"WantedBy=multi-user.target",
 		// Without --enable-docker and --enable-smart the phase 1 hardening stays (D1).
 		"\nCapabilityBoundingSet=\n",
@@ -162,16 +164,18 @@ func TestInstallSystemd(t *testing.T) {
 	wantCmds(t, rec,
 		"id -u ovp-agent",
 		"useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin ovp-agent",
-		"fchown ovp-agent:ovp-agent "+s.path("/opt/ovp-agent/ovp-agent.*.new"),
-		"lchown ovp-agent:ovp-agent "+s.path("/opt/ovp-agent"),
+		"lchown root:root "+s.path("/opt/ovp-agent"),
+		"fchown root:root "+s.path("/opt/ovp-agent/ovp-agent.*.new"),
 		"lchown root:ovp-agent "+s.path("/etc/ovp-agent/config.yaml"),
 		"lchown ovp-agent:ovp-agent "+s.path("/var/lib/ovp-agent"),
+		"fchown ovp-agent:ovp-agent "+s.path("/var/lib/ovp-agent/upgrade"),
 		"systemctl daemon-reload",
+		"systemctl enable --now ovp-agent-upgrade.path",
 		"systemctl enable ovp-agent.service",
 		"systemctl restart ovp-agent.service",
 	)
 
-	// The binary was copied into the service-owned directory and is reachable on PATH.
+	// The binary was copied into the root-owned directory and is reachable on PATH.
 	if got := readFile(t, s, "/opt/ovp-agent/ovp-agent"); got != "agent binary" {
 		t.Errorf("installed binary = %q", got)
 	}
@@ -235,7 +239,7 @@ func TestInstallSystemdPrivileges(t *testing.T) {
 			}
 			unit := readFile(t, s, "/etc/systemd/system/ovp-agent.service")
 			wantLines(t, unit, tc.want...)
-			wantLines(t, unit, "\nReadWritePaths=/opt/ovp-agent /var/lib/ovp-agent\n", "NoNewPrivileges=yes")
+			wantLines(t, unit, "\nReadWritePaths=/var/lib/ovp-agent\n", "NoNewPrivileges=yes")
 			for _, n := range tc.notWant {
 				if strings.Contains(unit, n) {
 					t.Errorf("unit contains %q:\n%s", n, unit)
@@ -481,8 +485,13 @@ func TestUninstallSystemd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantCmds(t, rec, "systemctl disable --now ovp-agent.service", "systemctl daemon-reload")
-	for _, p := range []string{"/opt/ovp-agent", "/usr/local/bin/ovp-agent"} {
+	wantCmds(t, rec,
+		"systemctl disable --now ovp-agent-upgrade.path",
+		"systemctl stop ovp-agent-upgrade.service",
+		"systemctl disable --now ovp-agent.service",
+		"systemctl daemon-reload")
+	for _, p := range []string{"/opt/ovp-agent", "/usr/local/bin/ovp-agent",
+		"/etc/systemd/system/ovp-agent-upgrade.path", "/etc/systemd/system/ovp-agent-upgrade.service"} {
 		if _, err := os.Lstat(s.path(p)); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("%s should have been removed: %v", p, err)
 		}
@@ -555,10 +564,10 @@ func TestInstallRestrictsStateDir(t *testing.T) {
 	}
 }
 
-// The service user owns /opt/ovp-agent. A file it plants there must not make
-// root write through it on the next install.
+// Under OpenRC the service user owns /opt/ovp-agent. A file it plants there
+// must not make root write through it on the next install.
 func TestInstallIgnoresPlantedTempFile(t *testing.T) {
-	s, rec := fakeSystem(t, "linux", []string{"useradd"}, "run/systemd/system")
+	s, rec := fakeSystem(t, "linux", []string{"useradd"}, "sbin/openrc-run")
 	rec.userExists = true
 	victim := filepath.Join(t.TempDir(), "victim")
 	if err := os.WriteFile(victim, []byte("untouched"), 0o644); err != nil {
@@ -702,8 +711,9 @@ func TestPreflight(t *testing.T) {
 		t.Error("macOS: a directory writable by the staff group was accepted")
 	}
 
-	// The advice fits the command.
-	s, rec = fakeSystem(t, "linux", []string{"sudo"}, "run/systemd/system")
+	// The advice fits the command. Under OpenRC the service user owns the
+	// binary, so it is run as that user.
+	s, rec = fakeSystem(t, "linux", []string{"sudo"}, "sbin/openrc-run")
 	rec.infos = map[string]pathInfo{s.path(exe): {uid: 999, gid: 999, mode: 0o755}}
 	for cmd, want := range map[string]string{
 		"uninstall": "install.sh --uninstall",
@@ -990,5 +1000,351 @@ func TestInstallDoesNotHangOnAFIFO(t *testing.T) {
 			w.Close()
 		}
 		t.Fatal("openSource hung on a FIFO")
+	}
+}
+
+// ---------- systemd: root-owned binary and the upgrade helper (plan p2-07, D34-D36) ----------
+
+const wantHelperPathUnit = `[Unit]
+Description=OmniViewPlus agent upgrade requests
+
+[Path]
+PathExists=/var/lib/ovp-agent/upgrade/request
+Unit=ovp-agent-upgrade.service
+TriggerLimitIntervalSec=60s
+TriggerLimitBurst=10
+
+[Install]
+WantedBy=multi-user.target
+`
+
+const wantHelperServiceUnit = `[Unit]
+Description=OmniViewPlus agent upgrade helper
+Documentation=https://github.com/tsix2019/omniviewplus
+StartLimitIntervalSec=60s
+StartLimitBurst=10
+
+[Service]
+Type=oneshot
+ExecStart="/opt/ovp-agent/ovp-agent" upgrade-helper --spool "/var/lib/ovp-agent/upgrade"
+TimeoutStartSec=5min
+UMask=0022
+CapabilityBoundingSet=CAP_DAC_OVERRIDE
+AmbientCapabilities=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+RestrictAddressFamilies=AF_UNIX
+ReadWritePaths=/opt/ovp-agent /var/lib/ovp-agent/upgrade
+`
+
+func TestInstallSystemdRootOwnedLayout(t *testing.T) {
+	s, rec := fakeSystem(t, "linux", []string{"useradd"}, "run/systemd/system")
+	rec.userExists = true
+	if _, err := s.install(testConfig(), testExe); err != nil {
+		t.Fatal(err)
+	}
+	// Root takes the directory before anything is put into it, and the
+	// binary is root's before it is renamed into place.
+	wantCmds(t, rec,
+		"id -u ovp-agent",
+		"lchown root:root "+s.path("/opt/ovp-agent"),
+		"fchown root:root "+s.path("/opt/ovp-agent/ovp-agent.*.new"),
+		"lchown root:ovp-agent "+s.path("/etc/ovp-agent/config.yaml"),
+		"lchown ovp-agent:ovp-agent "+s.path("/var/lib/ovp-agent"),
+		"fchown ovp-agent:ovp-agent "+s.path("/var/lib/ovp-agent/upgrade"),
+		"systemctl daemon-reload",
+		"systemctl enable --now ovp-agent-upgrade.path",
+		"systemctl enable ovp-agent.service",
+		"systemctl restart ovp-agent.service",
+	)
+	if got := readFile(t, s, "/etc/systemd/system/ovp-agent-upgrade.path"); got != wantHelperPathUnit {
+		t.Errorf("ovp-agent-upgrade.path:\n%s\nwant:\n%s", got, wantHelperPathUnit)
+	}
+	if got := readFile(t, s, "/etc/systemd/system/ovp-agent-upgrade.service"); got != wantHelperServiceUnit {
+		t.Errorf("ovp-agent-upgrade.service:\n%s\nwant:\n%s", got, wantHelperServiceUnit)
+	}
+	unit := readFile(t, s, "/etc/systemd/system/ovp-agent.service")
+	if strings.Contains(unit, "ReadWritePaths=/opt") || strings.Contains(unit, " /opt/ovp-agent ") {
+		t.Errorf("the service may still write /opt/ovp-agent:\n%s", unit)
+	}
+	wantLines(t, unit, "\nEnvironment=OVP_UPGRADE_HELPER=/var/lib/ovp-agent/upgrade\n")
+	for p, want := range map[string]os.FileMode{
+		"/opt/ovp-agent":                                os.ModeDir | 0o755,
+		"/opt/ovp-agent/ovp-agent":                      0o755,
+		"/var/lib/ovp-agent/upgrade":                    os.ModeDir | 0o700,
+		"/etc/systemd/system/ovp-agent-upgrade.path":    0o644,
+		"/etc/systemd/system/ovp-agent-upgrade.service": 0o644,
+	} {
+		if fi, err := os.Lstat(s.path(p)); err != nil || fi.Mode() != want {
+			t.Errorf("%s: %v, %v; want %v", p, fi, err, want)
+		}
+	}
+}
+
+// Re-running the install converts an install of the old layout (D36): the
+// service user's leftovers in /opt/ovp-agent are unlinked, never followed.
+func TestInstallSystemdConvertsOldLayout(t *testing.T) {
+	s, rec := fakeSystem(t, "linux", []string{"useradd"}, "run/systemd/system")
+	rec.userExists = true
+	victim := filepath.Join(t.TempDir(), "victim")
+	if err := os.WriteFile(victim, []byte("untouched"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dir := s.path("/opt/ovp-agent")
+	if err := os.MkdirAll(dir, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	os.Chmod(dir, 0o777)
+	for _, n := range []string{"ovp-agent", "ovp-agent.bak", "ovp-agent.failed", ".ovp-agent-upgrade-x", "ovp-agent.1.new", ".ovp-update-7"} {
+		if err := os.WriteFile(filepath.Join(dir, n), []byte("old "+n), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, n := range []string{".ovp-agent-upgrade-link", "ovp-agent.2.new"} {
+		if err := os.Symlink(victim, filepath.Join(dir, n)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.install(testConfig(), testExe); err != nil {
+		t.Fatal(err)
+	}
+	entries, _ := os.ReadDir(dir)
+	if len(entries) != 1 || entries[0].Name() != "ovp-agent" {
+		t.Errorf("/opt/ovp-agent holds %v, want only the binary", entries)
+	}
+	if got := readFile(t, s, "/opt/ovp-agent/ovp-agent"); got != "agent binary" {
+		t.Errorf("binary = %q", got)
+	}
+	if b, err := os.ReadFile(victim); err != nil || string(b) != "untouched" {
+		t.Errorf("a symlink target was changed: %q, %v", b, err)
+	}
+	if fi, err := os.Stat(dir); err != nil || fi.Mode().Perm() != 0o755 {
+		t.Errorf("/opt/ovp-agent mode = %v, %v; want 0755", fi.Mode().Perm(), err)
+	}
+}
+
+// A symlink left at the binary's own name is replaced, not written through.
+func TestInstallSystemdReplacesSymlinkedBinary(t *testing.T) {
+	s, rec := fakeSystem(t, "linux", []string{"useradd"}, "run/systemd/system")
+	rec.userExists = true
+	victim := filepath.Join(t.TempDir(), "victim")
+	os.WriteFile(victim, []byte("untouched"), 0o644)
+	os.MkdirAll(s.path("/opt/ovp-agent"), 0o755)
+	if err := os.Symlink(victim, s.path("/opt/ovp-agent/ovp-agent")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.install(testConfig(), testExe); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(victim); string(b) != "untouched" {
+		t.Errorf("wrote through the symlink: %q", b)
+	}
+	if fi, err := os.Lstat(s.path("/opt/ovp-agent/ovp-agent")); err != nil || !fi.Mode().IsRegular() {
+		t.Errorf("binary: %v, %v", fi, err)
+	}
+}
+
+// Anything ovp-agent did not create stops the conversion, with the advice
+// to remove it safely: a plain rm -rf as root of a directory the service
+// user owns is the race of decision 2.
+func TestInstallSystemdRefusesForeignEntry(t *testing.T) {
+	s, rec := fakeSystem(t, "linux", []string{"useradd"}, "run/systemd/system")
+	rec.userExists = true
+	if err := os.MkdirAll(s.path("/opt/ovp-agent/x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(s.path("/opt/ovp-agent/x/keep"), []byte("keep"), 0o644)
+	_, err := s.install(testConfig(), testExe)
+	if err == nil {
+		t.Fatal("install accepted a foreign directory")
+	}
+	for _, want := range []string{"/opt/ovp-agent/x", "remove /opt/ovp-agent/x by hand", "not created by ovp-agent", "not with a plain rm -rf as root", "pkill -KILL -u ovp-agent"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q lacks %q", err, want)
+		}
+	}
+	if _, err := os.Stat(s.path("/opt/ovp-agent/x/keep")); err != nil {
+		t.Errorf("the foreign directory was touched: %v", err)
+	}
+	for _, c := range rec.cmds {
+		if strings.HasPrefix(c, "systemctl") {
+			t.Errorf("ran %q after refusing", c)
+		}
+	}
+}
+
+func TestInstallSystemdRefusesSymlinkedBinDir(t *testing.T) {
+	s, rec := fakeSystem(t, "linux", []string{"useradd"}, "run/systemd/system")
+	rec.userExists = true
+	target := t.TempDir()
+	os.MkdirAll(s.path("/opt"), 0o755)
+	if err := os.Symlink(target, s.path("/opt/ovp-agent")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.install(testConfig(), testExe); err == nil || !strings.Contains(err.Error(), "not a directory") {
+		t.Errorf("err = %v", err)
+	}
+	if entries, _ := os.ReadDir(target); len(entries) != 0 {
+		t.Errorf("install wrote into the symlink target: %v", entries)
+	}
+	for _, c := range rec.cmds {
+		if strings.Contains(c, "root:root") {
+			t.Errorf("changed an owner through the symlink: %q", c)
+		}
+	}
+}
+
+// Root creates the spool inside the service user's state directory without
+// following a symlink planted there (review A7-1).
+func TestInstallSystemdSpoolIsNotFollowed(t *testing.T) {
+	for _, inside := range []bool{false, true} {
+		s, rec := fakeSystem(t, "linux", []string{"useradd"}, "run/systemd/system")
+		rec.userExists = true
+		state := s.path("/var/lib/ovp-agent")
+		os.MkdirAll(state, 0o700)
+		target := t.TempDir()
+		if inside {
+			target = filepath.Join(state, "elsewhere")
+			os.Mkdir(target, 0o755)
+		}
+		os.Chmod(target, 0o755)
+		if err := os.Symlink(target, filepath.Join(state, "upgrade")); err != nil {
+			t.Fatal(err)
+		}
+		_, err := s.install(testConfig(), testExe)
+		if err == nil || !strings.Contains(err.Error(), "/var/lib/ovp-agent/upgrade") {
+			t.Errorf("inside=%v: err = %v, want a refusal naming the spool", inside, err)
+		}
+		if fi, _ := os.Stat(target); fi.Mode().Perm() != 0o755 {
+			t.Errorf("inside=%v: the link target's mode changed to %v", inside, fi.Mode().Perm())
+		}
+		for _, c := range rec.cmds {
+			if strings.Contains(c, "elsewhere") || strings.Contains(c, target) || strings.HasSuffix(c, "/upgrade") {
+				t.Errorf("inside=%v: changed an owner through the symlink: %q", inside, c)
+			}
+		}
+	}
+}
+
+// An existing spool, whatever its mode, goes back to 0700 and the service
+// user, through its descriptor.
+func TestInstallSystemdKeepsAndFixesSpool(t *testing.T) {
+	s, rec := fakeSystem(t, "linux", []string{"useradd"}, "run/systemd/system")
+	rec.userExists = true
+	spool := s.path("/var/lib/ovp-agent/upgrade")
+	os.MkdirAll(spool, 0o777)
+	os.Chmod(spool, 0o777)
+	os.WriteFile(filepath.Join(spool, "result"), []byte("{}"), 0o644)
+	if _, err := s.install(testConfig(), testExe); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Lstat(spool); err != nil || fi.Mode() != os.ModeDir|0o700 {
+		t.Errorf("spool: %v, %v", fi, err)
+	}
+	if !slices.Contains(rec.cmds, "fchown ovp-agent:ovp-agent "+spool) {
+		t.Errorf("the spool was not handed to the service user: %v", rec.cmds)
+	}
+}
+
+// sudo /opt/ovp-agent/ovp-agent install --force on an old layout runs the
+// service user's file: it is still copied to a fresh root-owned file, never
+// left in place (review A7-2).
+func TestInstallSystemdCopiesEvenFromTheInstalledPath(t *testing.T) {
+	s, rec := fakeSystem(t, "linux", []string{"useradd"}, "run/systemd/system")
+	rec.userExists = true
+	s.force = true
+	os.MkdirAll(s.path("/opt/ovp-agent"), 0o755)
+	os.WriteFile(s.path(ownedBinPath), []byte("service user's file"), 0o755)
+	rec.infos = map[string]pathInfo{s.path(ownedBinPath): {uid: 990, gid: 990, mode: 0o755}}
+	if _, err := s.install(testConfig(), ownedBinPath); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(rec.cmds, "fchown root:root "+s.path("/opt/ovp-agent/ovp-agent.*.new")) {
+		t.Errorf("the binary was not copied to a root-owned file: %v", rec.cmds)
+	}
+	if got := readFile(t, s, ownedBinPath); got != "service user's file" {
+		t.Errorf("binary = %q", got)
+	}
+}
+
+// OpenRC keeps the phase 1 layout (D35): the service user owns the binary,
+// and there is no helper.
+func TestInstallOpenRCUnchanged(t *testing.T) {
+	s, rec := fakeSystem(t, "linux", nil, "sbin/openrc-run")
+	rec.userExists = true
+	if _, err := s.install(testConfig(), testExe); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(rec.cmds, "lchown ovp-agent:ovp-agent "+s.path("/opt/ovp-agent")) ||
+		!slices.Contains(rec.cmds, "fchown ovp-agent:ovp-agent "+s.path("/opt/ovp-agent/ovp-agent.*.new")) {
+		t.Errorf("OpenRC must keep the service-owned binary: %v", rec.cmds)
+	}
+	for _, p := range []string{"/etc/systemd/system/ovp-agent-upgrade.path", "/etc/systemd/system/ovp-agent-upgrade.service", "/var/lib/ovp-agent/upgrade"} {
+		if _, err := os.Lstat(s.path(p)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s exists under OpenRC: %v", p, err)
+		}
+	}
+	if strings.Contains(readFile(t, s, "/etc/init.d/ovp-agent"), "OVP_UPGRADE_HELPER") {
+		t.Error("the OpenRC script sets OVP_UPGRADE_HELPER")
+	}
+}
+
+// An install of the old layout has no helper units; uninstall handles it.
+func TestUninstallSystemdOldLayout(t *testing.T) {
+	s, rec := fakeSystem(t, "linux", nil, "run/systemd/system")
+	if err := os.MkdirAll(s.path("/etc/systemd/system"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(s.path(systemdUnitPath), []byte("[Unit]"), 0o644)
+	os.MkdirAll(s.path("/opt/ovp-agent"), 0o755)
+	if _, err := s.uninstall(); err != nil {
+		t.Fatal(err)
+	}
+	wantCmds(t, rec, "systemctl disable --now ovp-agent.service", "systemctl daemon-reload")
+}
+
+func TestPreflightSystemdRootOwnedNeedsNoForce(t *testing.T) {
+	s, _ := fakeSystem(t, "linux", []string{"sudo"}, "run/systemd/system")
+	for _, cmd := range []string{"install", "uninstall", "update", "diagnose"} {
+		if warning, err := s.preflight(ownedBinPath, privCheck{cmd: cmd, needAdmin: cmd == "install" || cmd == "uninstall"}); err != nil || warning != "" {
+			t.Errorf("%s: warning %q, err %v", cmd, warning, err)
+		}
+	}
+}
+
+// An install of the old layout is pointed at the conversion, not at running
+// the binary as the service user.
+func TestPreflightSystemdOldLayoutAdvice(t *testing.T) {
+	s, rec := fakeSystem(t, "linux", []string{"sudo"}, "run/systemd/system")
+	rec.infos = map[string]pathInfo{s.path(ownedBinPath): {uid: 999, gid: 999, mode: 0o755}}
+	for _, cmd := range []string{"install", "update", "diagnose"} {
+		_, err := s.preflight(ownedBinPath, privCheck{cmd: cmd})
+		if err == nil || !strings.Contains(err.Error(), "Run the install command again (install.sh) to switch to the root-owned layout") {
+			t.Errorf("%s: err = %v", cmd, err)
+			continue
+		}
+		if strings.Contains(err.Error(), "sudo -u") || strings.Contains(err.Error(), "su -s") {
+			t.Errorf("%s: the advice runs the binary as the service user: %v", cmd, err)
+		}
+	}
+	if _, err := s.preflight(ownedBinPath, privCheck{cmd: "uninstall", needAdmin: true}); err == nil || !strings.Contains(err.Error(), "install.sh --uninstall") {
+		t.Errorf("uninstall: err = %v", err)
 	}
 }

@@ -203,3 +203,35 @@ func TestInstallShUninstallDeletesAsTheServiceUser(t *testing.T) {
 		}
 	})
 }
+
+// Under systemd root owns /opt/ovp-agent (plan p2-07, D34). --uninstall run
+// as root deletes such a directory directly; a file the service user left
+// in it from before the conversion does not matter, as only directories
+// others can write to could be swapped while rm walks the tree.
+func TestInstallShUninstallRootOwnedDir(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("needs root")
+	}
+	lookSh(t)
+	root := t.TempDir()
+	owned := filepath.Join(root, "opt", "ovp-agent")
+	for _, rel := range []string{"ovp-agent", "ovp-agent.bak", ".ovp-agent-upgrade-1"} {
+		p := filepath.Join(owned, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("x"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Lchown(filepath.Join(owned, ".ovp-agent-upgrade-1"), 4321, 4321); err != nil {
+		t.Fatal(err)
+	}
+	out, err := uninstallIn(t, root)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if _, err := os.Lstat(owned); !os.IsNotExist(err) {
+		t.Errorf("%s is still there: %v\n%s", owned, err, out)
+	}
+}

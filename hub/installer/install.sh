@@ -489,17 +489,29 @@ try() {
 
 # remove_service ROOT: stops and removes the service that "ovp-agent install"
 # registered, the same steps "ovp-agent uninstall" takes, under ROOT ("" on a
-# real system). The installed ovp-agent is never run: under systemd and
-# OpenRC it belongs to the service user, who may have replaced it, and this
-# script runs as root. The service definitions themselves are root's files.
+# real system). The installed ovp-agent is never run: under OpenRC, and under
+# systemd in installs made before the root-owned layout, it belongs to the
+# service user, who may have replaced it, and this script runs as root. The
+# service definitions themselves are root's files. Under systemd the upgrade
+# helper's path unit goes first, so that it cannot start the helper while the
+# rest is removed.
 remove_service() {
   unit="$1/etc/systemd/system/ovp-agent.service"
+  helper_path="$1/etc/systemd/system/ovp-agent-upgrade.path"
+  helper_service="$1/etc/systemd/system/ovp-agent-upgrade.service"
   initscript="$1/etc/init.d/ovp-agent"
   plist="$1/Library/LaunchDaemons/com.tsix2019.omniviewplus.agent.plist"
   if [ -f "$plist" ] || [ -L "$plist" ]; then
     try launchctl bootout system/com.tsix2019.omniviewplus.agent
     remove_known "$plist"
     log "removed the launchd service"
+  fi
+  if [ -f "$helper_path" ] || [ -L "$helper_path" ] || [ -f "$helper_service" ] || [ -L "$helper_service" ]; then
+    try systemctl disable --now ovp-agent-upgrade.path
+    try systemctl stop ovp-agent-upgrade.service
+    remove_known "$helper_path"
+    remove_known "$helper_service"
+    log "removed the upgrade helper units"
   fi
   if [ -f "$unit" ] || [ -L "$unit" ]; then
     try systemctl disable --now ovp-agent.service
@@ -527,14 +539,15 @@ remove_service() {
 
 # remove_owned_dir DIR: deletes DIR, the agent's install directory
 # (/opt/ovp-agent), with everything the self-upgrade left in it. Under
-# systemd and OpenRC it belongs to the service user, who could hold a
-# directory open inside it and swap an entry for a symlink while rm walks
-# the tree; rm, which goes by path, would then delete through the link with
-# root's rights. So root never walks it: the contents are deleted with the
+# OpenRC, and under systemd in installs made before the root-owned layout,
+# it belongs to the service user, who could hold a directory open inside it
+# and swap an entry for a symlink while rm walks the tree; rm, which goes by
+# path, would then delete through the link with root's rights. So root never walks it: the contents are deleted with the
 # rights of the service user, and root only removes the then empty DIR,
 # which cannot be swapped (its parent is root's). A directory owned by the
-# account running this script (root's under procd and launchd) is deleted
-# directly, but only if no account but that one can write anywhere in it.
+# account running this script (root's under systemd, procd and launchd) is
+# deleted directly, but only if no account but that one can write anywhere
+# in it.
 remove_owned_dir() {
   if [ -L "$1" ]; then
     die "$1 is a symlink, not the agent's directory; remove it by hand"
@@ -710,6 +723,9 @@ BIN="$INSTALL_DIR/ovp-agent"
 if [ "$UNINSTALL" -eq 1 ]; then
   if [ "$DRY_RUN" -eq 1 ]; then
     log "[dry-run] stop and remove the ovp-agent service (the installed binary is not run)"
+    if [ "$INIT" = systemd ]; then
+      log "[dry-run] stop and remove the upgrade helper units ovp-agent-upgrade.path and ovp-agent-upgrade.service"
+    fi
     log "[dry-run] remove /usr/local/bin/ovp-agent, /usr/bin/ovp-agent and /opt/ovp-agent"
     log "[dry-run] keep the configuration file, the state directory and the service user"
     exit 0
@@ -741,6 +757,9 @@ if [ "$DRY_RUN" -eq 1 ]; then
     log "[dry-run] copy the binary to $BIN, skip service registration (--no-service)"
   else
     log "[dry-run] run the downloaded binary: ovp-agent install --hub $HUB (token not shown), service manager: $INIT"
+    if [ "$INIT" = systemd ]; then
+      log "[dry-run] make /opt/ovp-agent and the binary root's, and register the upgrade helper units ovp-agent-upgrade.path and ovp-agent-upgrade.service"
+    fi
     if [ "$ENABLE_DOCKER" = 1 ] || [ "$ENABLE_SMART" = 1 ]; then
       log "[dry-run] grant the service the opted-in privileges (--enable-docker/--enable-smart; root-equivalent)"
     fi
