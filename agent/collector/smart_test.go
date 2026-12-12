@@ -3,6 +3,7 @@ package collector
 import (
 	"context"
 	"encoding/json"
+	"path"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -117,12 +118,13 @@ func newTestSmart(r *execxtest.Fake, clk clock.Clock) *smartCollector {
 	return c
 }
 
-// fakeDevGlob answers filepath.Glob from a fixed list of device paths.
+// fakeDevGlob answers filepath.Glob from a fixed list of paths (device nodes
+// and sysfs entries). path.Match keeps '*' inside one element on every OS.
 func fakeDevGlob(devs ...string) func(string) ([]string, error) {
 	return func(pattern string) ([]string, error) {
 		var out []string
 		for _, d := range devs {
-			if ok, err := filepath.Match(pattern, d); err != nil {
+			if ok, err := path.Match(pattern, d); err != nil {
 				return nil, err
 			} else if ok {
 				out = append(out, d)
@@ -133,20 +135,29 @@ func fakeDevGlob(devs ...string) func(string) ([]string, error) {
 }
 
 // smartctl --scan names an NVMe drive by its controller, /dev/nvmeN, a
-// root-only character device. The collector queries the drive's first
-// namespace block device instead (group disk, which --enable-smart grants).
+// root-only character device. The collector queries a namespace block device
+// of that controller instead (group disk, which --enable-smart grants). The
+// controller's own namespaces are read from /sys/class/nvme/nvmeN, never
+// guessed from the number: under native multipath the block device is
+// numbered after the subsystem, so /dev/nvmeNn1 may be another drive.
 func TestSmartQueryNameMapsNVMeControllerToNamespace(t *testing.T) {
 	glob := fakeDevGlob(
+		// No multipath: the namespaces carry the controller's number.
+		"/sys/class/nvme/nvme0/nvme0n1", "/sys/class/nvme/nvme0/nvme0n2", "/sys/class/nvme/nvme0/ng0n1",
 		"/dev/nvme0", "/dev/nvme0n1", "/dev/nvme0n1p1", "/dev/nvme0n1p2", "/dev/nvme0n2",
+		// The lowest namespace, compared as a number.
+		"/sys/class/nvme/nvme1/nvme1n3", "/sys/class/nvme/nvme1/nvme1n10",
 		"/dev/nvme1", "/dev/nvme1n3", "/dev/nvme1n10",
-		"/dev/nvme2", // a controller without a namespace device
-		"/dev/nvme12", "/dev/nvme12n1",
+		// A controller without any namespace.
+		"/dev/nvme2",
+		// nvme12 must not be taken for nvme1's.
+		"/sys/class/nvme/nvme12/nvme12n1", "/dev/nvme12", "/dev/nvme12n1",
 		"/dev/sda", "/dev/sda1",
 	)
 	for _, tc := range []struct{ in, want string }{
 		{"/dev/nvme0", "/dev/nvme0n1"},
-		{"/dev/nvme1", "/dev/nvme1n3"}, // the lowest namespace, compared as a number
-		{"/dev/nvme2", "/dev/nvme2"},   // nothing to map to: keep the scanned name
+		{"/dev/nvme1", "/dev/nvme1n3"},
+		{"/dev/nvme2", "/dev/nvme2"}, // nothing to map to: keep the scanned name
 		{"/dev/nvme12", "/dev/nvme12n1"},
 		{"/dev/nvme0n1", "/dev/nvme0n1"}, // already a namespace
 		{"/dev/sda", "/dev/sda"},         // SATA and SCSI are unchanged
@@ -166,6 +177,60 @@ func TestSmartQueryNameMapsNVMeControllerToNamespace(t *testing.T) {
 	}
 }
 
+// Native NVMe multipath: the block device is named after the subsystem,
+// nvme<subsys>n<ns>, and the controller lists a hidden path device
+// nvme<subsys>c<ctrl>n<ns>. The mapping follows sysfs to the right drive;
+// where sysfs does not tie a namespace to the controller, it keeps the
+// controller name rather than query another drive.
+func TestSmartQueryNameUnderNVMeMultipath(t *testing.T) {
+	glob := fakeDevGlob(
+		// Crossed numbering: controller 0 is in subsystem 1, controller 1 in subsystem 0.
+		"/sys/class/nvme/nvme0/nvme1c0n1", "/sys/class/nvme/nvme1/nvme0c1n1",
+		"/dev/nvme0", "/dev/nvme1", "/dev/nvme0n1", "/dev/nvme1n1",
+		// A kernel with multipath on and a drive that cannot do multipath:
+		// a visible namespace named after subsystem 3 under controller 2.
+		"/sys/class/nvme/nvme2/nvme3n1", "/dev/nvme2", "/dev/nvme3n1",
+		// The head device node is missing (an agent in a container without it).
+		"/sys/class/nvme/nvme4/nvme4c4n1", "/dev/nvme4",
+		// Paths into two subsystems: ambiguous.
+		"/sys/class/nvme/nvme5/nvme5c5n1", "/sys/class/nvme/nvme5/nvme6c5n1",
+		"/dev/nvme5", "/dev/nvme5n1", "/dev/nvme6n1",
+		// A path entry that names another controller is not this one's.
+		"/sys/class/nvme/nvme7/nvme7c8n1", "/dev/nvme7", "/dev/nvme7n1",
+		// Two controllers of one dual-port drive (subsystem 8).
+		"/sys/class/nvme/nvme8/nvme8c8n1", "/sys/class/nvme/nvme9/nvme8c9n1",
+		"/dev/nvme8", "/dev/nvme9", "/dev/nvme8n1", "/dev/nvme9n1",
+		// No sysfs entry at all, but a block device with the same number:
+		// it cannot be tied to the controller.
+		"/dev/nvme10", "/dev/nvme10n1",
+	)
+	for _, tc := range []struct{ in, want string }{
+		{"/dev/nvme0", "/dev/nvme1n1"},
+		{"/dev/nvme1", "/dev/nvme0n1"},
+		{"/dev/nvme2", "/dev/nvme3n1"},
+		{"/dev/nvme4", "/dev/nvme4"},
+		{"/dev/nvme5", "/dev/nvme5"},
+		{"/dev/nvme7", "/dev/nvme7"},
+		{"/dev/nvme8", "/dev/nvme8n1"},
+		{"/dev/nvme9", "/dev/nvme8n1"},
+		{"/dev/nvme10", "/dev/nvme10"},
+	} {
+		if got := smartQueryName(tc.in, glob); got != tc.want {
+			t.Errorf("smartQueryName(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+
+	// Every drive is queried once: the crossed controllers keep both drives,
+	// and the dual-port drive's two controllers are one drive.
+	c := newSmart()
+	c.devGlob = glob
+	got := c.queryNames([]string{"/dev/nvme0", "/dev/nvme1", "/dev/nvme8", "/dev/nvme9", "/dev/nvme10", "/dev/sda"})
+	want := []string{"/dev/nvme1n1", "/dev/nvme0n1", "/dev/nvme8n1", "/dev/nvme10", "/dev/sda"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("queryNames = %v, want %v", got, want)
+	}
+}
+
 func TestSmartCollectorQueriesNVMeNamespace(t *testing.T) {
 	r, clk := execxtest.New(), testClock()
 	r.Set("smartctl --scan --json", fixture(t, "smart-scan.json"), 0)
@@ -176,7 +241,7 @@ func TestSmartCollectorQueriesNVMeNamespace(t *testing.T) {
 	r.Set("smartctl -i --json /dev/nvme0", fixture(t, "smart-denied-i.json"), 2)
 	r.Set("smartctl -a --json /dev/nvme0n1", fixture(t, "smart-nvme.json"), 4)
 	c := newTestSmart(r, clk)
-	c.devGlob = fakeDevGlob("/dev/nvme0", "/dev/nvme0n1", "/dev/nvme0n1p1")
+	c.devGlob = fakeDevGlob("/sys/class/nvme/nvme0/nvme0n1", "/dev/nvme0", "/dev/nvme0n1", "/dev/nvme0n1p1")
 	if u := c.Unsupported(); len(u) != 0 {
 		t.Fatalf("Unsupported = %v", u)
 	}
@@ -214,7 +279,7 @@ func TestSmartProbeUsesNVMeNamespace(t *testing.T) {
 	r.Set("smartctl -i --json /dev/nvme0", fixture(t, "smart-denied-i.json"), 2)
 	r.Set("smartctl -i --json /dev/nvme0n1", fixture(t, "smart-nvme.json"), 0)
 	c := newTestSmart(r, testClock())
-	c.devGlob = fakeDevGlob("/dev/nvme0", "/dev/nvme0n1")
+	c.devGlob = fakeDevGlob("/sys/class/nvme/nvme0/nvme0n1", "/dev/nvme0", "/dev/nvme0n1")
 	if u := c.Unsupported(); len(u) != 0 {
 		t.Fatalf("Unsupported = %v, want none: the namespace device is readable", u)
 	}

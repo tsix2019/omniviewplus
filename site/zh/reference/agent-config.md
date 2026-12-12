@@ -62,7 +62,7 @@ Docker 镜像读取宿主机指标所用的路径由另外的变量 `HOST_PROC`�
 - 选择以 `enable_docker`、`enable_smart` 保存在配置文件里。之后不带参数重新安装会保留它，所以收回必须明确指定。以 root 身份运行时，`ovp-agent install` 会拒绝已安装的二进制（服务用户可能改动过它），所以授予和收回都请重新运行安装脚本，脚本以 root 运行新下载的副本。
 - 它们只改 systemd 单元；OpenRC、procd、launchd、Windows 和 Docker 镜像都不受影响。在 OpenRC 下采集端没有这些权限，容器和 SMART 显示为「不支持」。在 procd（OpenWrt）和 launchd（macOS）下采集端本来就以 root 运行。Docker 中的情况见 [Docker 安装](/zh/guide/install-docker#containers-and-the-docker-socket)。
 - 它们没有对应的环境变量，也不是 `run` 的参数，只有 `install` 读取它们。
-- 对 NVMe 盘，采集端让 `smartctl` 查询命名空间块设备（`/dev/nvme0n1` 等），它和其他磁盘一样通常属于 `disk` 组；而不是查询 `smartctl --scan` 列出的控制器节点（`/dev/nvme0`），后者通常属于 `root`、权限为 `0600`。所以加了 `--enable-smart` 后，采集端不必以 root 运行也能读取 NVMe 盘。这一点尚未在真实的 NVMe 硬件上验证。
+- 对 NVMe 盘，采集端让 `smartctl` 查询命名空间块设备（`/dev/nvme0n1` 等），它和其他磁盘一样通常属于 `disk` 组；而不是查询 `smartctl --scan` 列出的控制器节点（`/dev/nvme0`），后者通常属于 `root`、权限为 `0600`。所以加了 `--enable-smart` 后，采集端不必以 root 运行也能读取 NVMe 盘。采集端从 `/sys/class/nvme/` 找到控制器自己的命名空间，所以在内核原生 NVMe 多路径下（块设备按子系统编号）也能选对设备；无法把命名空间对应到该控制器时，仍和以前一样查询控制器节点。这一点尚未在真实的 NVMe 硬件上验证。
 - 如果先装采集端、后装 Docker，请带 `--enable-docker` 重新运行安装脚本：第一次安装时 `docker` 组还不存在，单元里没法写上它。脚本会重写单元并重启采集端。
 - 通过面板或 `ovp-agent update` 从 v0.1 升级上来的采集端，仍使用 v0.1 安装时写的单元。要授予任一权限，请重新运行安装脚本，见[从 v0.1 升级采集端](/zh/guide/install-script#upgrade-from-v01)。
 

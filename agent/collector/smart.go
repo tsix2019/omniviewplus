@@ -275,7 +275,8 @@ type smartCollector struct {
 	detect  sync.Once
 	present bool
 
-	// devGlob lists device nodes (filepath.Glob); tests replace it.
+	// devGlob lists device nodes and sysfs entries (filepath.Glob); tests
+	// replace it.
 	devGlob func(pattern string) ([]string, error)
 }
 
@@ -285,46 +286,81 @@ func newSmart() *smartCollector {
 
 var (
 	nvmeControllerRE = regexp.MustCompile(`^/dev/nvme([0-9]+)$`)
-	nvmeNamespaceRE  = regexp.MustCompile(`^/dev/nvme[0-9]+n([0-9]+)$`)
+	// Entries of /sys/class/nvme/nvmeN: a namespace block device of this
+	// controller (nvme<S>n<M>; S is N without native multipath, the
+	// subsystem's number with it), or a hidden multipath path device
+	// (nvme<S>c<N>n<M>) whose visible head is /dev/nvme<S>n<M>.
+	nvmeSysNamespaceRE = regexp.MustCompile(`^nvme([0-9]+)n([0-9]+)$`)
+	nvmeSysPathRE      = regexp.MustCompile(`^nvme([0-9]+)c([0-9]+)n([0-9]+)$`)
 )
 
 // smartQueryName returns the device to pass to smartctl for a name from
 // smartctl --scan. The scan names an NVMe drive by its controller, /dev/nvmeN,
 // a character device the kernel creates root:root 0600; --enable-smart grants
 // the disk group and CAP_SYS_ADMIN but not CAP_DAC_OVERRIDE, so that open
-// fails. The namespace block device /dev/nvmeNnM is root:disk 0660, and
-// smartctl reads the drive's SMART log (which covers the whole controller)
-// through it. The lowest namespace is used; without one, or for any other
-// name, the scanned name is returned unchanged. glob is filepath.Glob.
+// fails. A namespace block device is root:disk 0660, and smartctl reads the
+// drive's SMART log (which covers the whole controller) through it.
+//
+// The controller's namespaces are taken from sysfs, /sys/class/nvme/nvmeN,
+// not guessed from the number: under native multipath the block device is
+// numbered after the subsystem, so /dev/nvmeNn1 can be another controller's
+// drive. A path device nvme<S>c<N>n<M> leads to its head /dev/nvme<S>n<M>,
+// which is the same drive. The lowest namespace is used. When sysfs ties no
+// namespace to the controller, names more than one subsystem, or the device
+// node is missing, the scanned name is returned unchanged rather than
+// querying a drive that may be another one. Any other name is unchanged.
+// glob is filepath.Glob.
 func smartQueryName(name string, glob func(string) ([]string, error)) string {
 	m := nvmeControllerRE.FindStringSubmatch(name)
 	if m == nil {
 		return name
 	}
-	matches, err := glob(name + "n*")
+	ctrl := m[1]
+	entries, err := glob("/sys/class/nvme/nvme" + ctrl + "/nvme*")
 	if err != nil {
 		return name
 	}
-	best, bestNS := name, -1
-	for _, cand := range matches {
-		ns := nvmeNamespaceRE.FindStringSubmatch(cand)
-		if ns == nil || !strings.HasPrefix(cand, name+"n") { // partitions (nvme0n1p1) do not match
-			continue
+	subsys, bestNS := "", -1
+	for _, e := range entries {
+		base := filepath.Base(e)
+		var s, ns string
+		if p := nvmeSysPathRE.FindStringSubmatch(base); p != nil {
+			if p[2] != ctrl {
+				continue // a path of another controller: not tied to this one
+			}
+			s, ns = p[1], p[3]
+		} else if p := nvmeSysNamespaceRE.FindStringSubmatch(base); p != nil {
+			s, ns = p[1], p[2]
+		} else {
+			continue // ng0n1 (generic char device) and other attributes
 		}
-		n, err := strconv.Atoi(ns[1])
+		if subsys != "" && s != subsys {
+			return name // two subsystems for one controller: ambiguous
+		}
+		n, err := strconv.Atoi(ns)
 		if err != nil {
 			continue
 		}
+		subsys = s
 		if bestNS < 0 || n < bestNS {
-			best, bestNS = cand, n
+			bestNS = n
 		}
 	}
-	return best
+	if bestNS < 0 {
+		return name
+	}
+	dev := "/dev/nvme" + subsys + "n" + strconv.Itoa(bestNS)
+	if found, err := glob(dev); err != nil || len(found) != 1 || found[0] != dev {
+		return name // no device node (for example in a container)
+	}
+	return dev
 }
 
 // queryNames maps the scanned device names to the names smartctl is run on
 // (smartQueryName). It skips names that could pass for an option and
-// duplicates, and keeps the scan order.
+// duplicates of the device actually queried, and keeps the scan order. Two
+// controllers only map to the same namespace when sysfs puts both in one
+// subsystem, that is, one dual-port drive.
 func (c *smartCollector) queryNames(scanned []string) []string {
 	seen := map[string]bool{}
 	out := make([]string, 0, len(scanned))
