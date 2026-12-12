@@ -39,6 +39,9 @@ export const zh: LocaleSpecificConfig<DefaultTheme.Config> = {
         text: '使用',
         items: [
           { text: '告警与通知', link: '/zh/guide/alerts' },
+          { text: '需要关注', link: '/zh/guide/attention' },
+          { text: '看板', link: '/zh/guide/dashboards' },
+          { text: '状态页', link: '/zh/guide/status-pages' },
           { text: '检查更新', link: '/zh/guide/update-checks' },
           { text: '常见问题', link: '/zh/guide/faq' },
         ],

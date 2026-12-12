@@ -22,7 +22,7 @@
 | `OVP_PUBLIC_URL` | `public_url` | `--public-url` | 空 | 服务端的对外地址，必须是不含用户名密码、查询串和片段的 `http` 或 `https` 地址（服务端放在子路径下时可以带路径）。用于生成安装命令和通知中的链接。为空时通知中不带链接，安装命令则由请求的 `Host` 请求头生成（从不使用 `X-Forwarded-Host`），放在会改写 `Host` 的反向代理后面时地址会不对。放在反向代理后面时必须设置 |
 | `OVP_TLS_CERT` | `tls_cert` | `--tls-cert` | 空 | 证书文件。必须与 `OVP_TLS_KEY` 一起设置，服务端才会直接提供 HTTPS |
 | `OVP_TLS_KEY` | `tls_key` | `--tls-key` | 空 | 与 `tls_cert` 对应的私钥文件 |
-| `OVP_TRUSTED_PROXIES` | `trusted_proxies` | `--trusted-proxies` | 空 | 逗号分隔的 CIDR 网段或单个 IP 地址。只有来自这些地址的请求，其 `X-Forwarded-*` 请求头才被信任。放在反向代理后面时必须设置 |
+| `OVP_TRUSTED_PROXIES` | `trusted_proxies` | `--trusted-proxies` | 空 | 逗号分隔的 CIDR 网段或单个 IP 地址。只有来自这些地址的请求，其 `X-Forwarded-*` 请求头才被信任。放在反向代理或 CDN 后面时必须设置，否则每个客户端看起来都是代理本身：登录锁定按代理计算，状态页的所有访客共用一份限流额度 |
 
 ### 存储与保留期
 
@@ -117,12 +117,14 @@ log_level: info
 
 ## 放在反向代理后面
 
-在服务端设置 `OVP_PUBLIC_URL` 和 `OVP_TRUSTED_PROXIES`。不设置 `public_url` 时，安装命令由代理转发过来的 `Host` 请求头生成，通知也不带链接。面板还会接受 `Origin` 为 `public_url` 所在主机的写操作请求，所以代理改写了 `Host` 而又没有设置它时，面板上的操作可能被拒绝。不设置 `trusted_proxies` 时，服务端会忽略 `X-Forwarded-*` 请求头：它看不出请求是通过 HTTPS 到达的，并且把每个客户端都当成代理本身。
+在服务端设置 `OVP_PUBLIC_URL` 和 `OVP_TRUSTED_PROXIES`。不设置 `public_url` 时，安装命令由代理转发过来的 `Host` 请求头生成，通知也不带链接。面板还会接受 `Origin` 为 `public_url` 所在主机的写操作请求，所以代理改写了 `Host` 而又没有设置它时，面板上的操作可能被拒绝。不设置 `trusted_proxies` 时，服务端会忽略 `X-Forwarded-*` 请求头：它看不出请求是通过 HTTPS 到达的，并且把每个客户端都当成代理本身。公开状态页的所有访客因此共用每分钟 60 次的额度（见[限流](/zh/guide/status-pages#rate-limit)）。
 
 代理还需要对两个路径做特殊处理：
 
 - `/ws/agent` 是长时间保持的 WebSocket 连接。需要转发 `Upgrade` 和 `Connection` 请求头，并允许较长的空闲时间。
 - `/api/v1/stream` 以服务器推送事件的方式传送实时更新，需要关闭代理对它的缓冲。
+
+绑定了[独立域名](/zh/guide/status-pages#custom-domains)的状态页按 `Host` 请求头识别，代理必须原样转发它；服务端从不读取 `X-Forwarded-Host`。这个域名的 HTTPS 也由代理提供。
 
 心跳探测的心跳地址 `/api/v1/push/<令牌>` 把唯一的凭据放在路径中，所以代理的访问日志会记下这些令牌。请在访问日志中排除这个路径，或者像保管令牌一样保管访问日志。
 
@@ -179,3 +181,4 @@ docker exec -it ovp-hub /opt/ovp-hub/ovp-hub user reset-password admin
 | `/api/v1/push/<令牌>` | 心跳探测的心跳（`GET` 或 `POST`，不需要登录；`HEAD` 返回 `405`），见[心跳探测](/zh/guide/alerts#heartbeat-push-probes) |
 | `/install.sh`、`/install.ps1` | 已填好服务端地址的采集端安装脚本 |
 | `/dl/` | 采集端二进制和 `SHA256SUMS`，供安装脚本和采集端升级使用。校验清单由服务端自己生成，没有签名，所以请给服务端配置 `https` 地址 |
+| `/status/<slug>`、`/api/v1/public/status/<slug>` | 已发布的[状态页](/zh/guide/status-pages)及其 JSON 和徽章，不需要登录。JSON 和徽章按客户端每分钟限 60 次 |

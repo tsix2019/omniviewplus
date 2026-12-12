@@ -15,6 +15,9 @@ const PAGES = [
   'guide/install-docker.md',
   'guide/install-script.md',
   'guide/alerts.md',
+  'guide/attention.md',
+  'guide/dashboards.md',
+  'guide/status-pages.md',
   'guide/update-checks.md',
   'guide/faq.md',
   'reference/hub-config.md',
@@ -87,6 +90,21 @@ const CHANNEL_TYPES = [
   'discord', 'slack', 'gotify', 'serverchan', 'pushplus',
 ]
 
+// v0.4 (phase 2, plan 4): the needs-attention kinds (hub/attention), the
+// dashboard widget types (hub/dashboard) and the status page facts users
+// must find (hub/statuspage): item types, incident states, the rate-limit
+// error and the settings custom domains and the rate limit depend on.
+const ATTENTION_KINDS = [
+  'disk_forecast', 'cert_expiring', 'domain_expiring', 'smart_warning', 'pool_degraded',
+  'agent_offline', 'agent_outdated', 'traffic_high', 'pkg_updates', 'firing_alert',
+]
+const WIDGET_TYPES = ['chart', 'stat', 'status_list', 'alert_list', 'text']
+const STATUS_PAGE_TOKENS = [
+  'device', 'probe', 'heading',
+  'investigating', 'identified', 'monitoring', 'resolved',
+  'rate_limited', 'OVP_TRUSTED_PROXIES', 'OVP_PUBLIC_URL', 'X-Forwarded-Host',
+]
+
 const problems = []
 
 function listMarkdown(dir) {
@@ -133,6 +151,9 @@ requireCode('reference/hub-config.md', [...HUB_KEYS, ...HUB_CODE_EXTRA])
 requireCode('reference/agent-config.md', [...AGENT_KEYS, ...AGENT_CODE_EXTRA])
 requireCode('guide/alerts.md', CHANNEL_TYPES)
 requireCode('guide/install-script.md', INSTALL_SCRIPT_FLAGS)
+requireCode('guide/attention.md', ATTENTION_KINDS)
+requireCode('guide/dashboards.md', WIDGET_TYPES)
+requireCode('guide/status-pages.md', STATUS_PAGE_TOKENS)
 
 // 4. The only real email address on the site is the project contact address.
 const meta = JSON.parse(readFileSync(resolve(siteDir, 'meta.json'), 'utf8'))

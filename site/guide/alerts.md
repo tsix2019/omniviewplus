@@ -32,6 +32,8 @@ For each device and each combination of kind and metric, the rules at the most s
 
 Several rules at the same level are all evaluated, for example a `warning` rule at 80 and a `critical` rule at 95 on the same metric.
 
+Deleting a device also deletes the rules whose scope is that device (`scope_type` `device`), so a device added later that happens to get the same id does not inherit them.
+
 ### Default rules
 
 A fresh installation starts with these global rules. You can edit, disable or delete them; deleted defaults do not come back after a restart.

@@ -39,6 +39,9 @@ export const en: LocaleSpecificConfig<DefaultTheme.Config> = {
         text: 'Using OmniViewPlus',
         items: [
           { text: 'Alerts and notifications', link: '/guide/alerts' },
+          { text: 'Needs attention', link: '/guide/attention' },
+          { text: 'Dashboards', link: '/guide/dashboards' },
+          { text: 'Status pages', link: '/guide/status-pages' },
           { text: 'Update checks', link: '/guide/update-checks' },
           { text: 'FAQ', link: '/guide/faq' },
         ],
