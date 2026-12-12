@@ -244,7 +244,7 @@ It downloads the latest release, verifies it (below), installs it to `/opt/ovp-h
 | `--github-mirror URL` | Prefix for GitHub download URLs. The release is still looked up at `api.github.com`, and the signature must verify (below) |
 | `--version X.Y.Z` | Install this release instead of the latest; a leading `v` is accepted. Needed with `--github-mirror` when `api.github.com` cannot be reached |
 | `--uninstall` | Stop and remove the service and the program files. `/opt/ovp-hub` belongs to the `ovp-hub` user, so the script deletes its contents as that user and then removes the emptied directory as root, and names anything it could not remove |
-| `--purge` | With `--uninstall`: also delete the data directory, in the same way, and the settings file |
+| `--purge` | With `--uninstall`: also delete the data directory, in the same way, and the whole settings directory `/etc/ovp-hub`, including any certificate, key or other file you put next to `ovp-hub.env` |
 | `--dry-run` | Print what would be done without changing anything, including whether this host's OpenSSL could verify the signature for a mirror install |
 
 When the script is done, open `http://<this-host>:4399` and create the administrator. The setup wizard asks for a one-time setup code: `sudo cat /var/lib/ovp-hub/setup-code`, or the line containing `setup_code=` in `journalctl -u ovp-hub`. The script prints both places when it finishes. Every restart makes a new code until the administrator exists; see the [FAQ](/guide/faq).

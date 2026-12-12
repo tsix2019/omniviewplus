@@ -73,8 +73,9 @@ Usage: install-hub.sh [options]
   --version X.Y.Z       install this release instead of the latest (needed
                         with --github-mirror when api.github.com is unreachable)
   --uninstall           stop and remove the service and program files
-  --purge               with --uninstall: also delete the data directory and env file
-                        (the ovp-hub user and group are left in place)
+  --purge               with --uninstall: also delete the data directory and the
+                        whole settings directory /etc/ovp-hub (the ovp-hub user
+                        and group are left in place)
   --dry-run             print what would be done without changing anything
   -h, --help            show this help
 EOF

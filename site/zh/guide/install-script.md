@@ -244,7 +244,7 @@ sudo sh install-hub.sh
 | `--github-mirror URL` | GitHub 下载地址的前缀。发布版本仍然向 `api.github.com` 查询，并且签名必须通过校验（见下文） |
 | `--version X.Y.Z` | 安装这个版本而不是最新版本，可以带前缀 `v`。使用 `--github-mirror` 且无法访问 `api.github.com` 时必须指定 |
 | `--uninstall` | 停止并删除服务与程序文件。`/opt/ovp-hub` 属于 `ovp-hub` 用户，所以脚本以该用户的身份删除其中的内容，再以 root 删除已清空的目录，并列出未能删除的内容 |
-| `--purge` | 与 `--uninstall` 一起使用：用同样的方式删除数据目录，并删除配置文件 |
+| `--purge` | 与 `--uninstall` 一起使用：用同样的方式删除数据目录，并删除整个配置目录 `/etc/ovp-hub`，包括你放在 `ovp-hub.env` 旁边的证书、密钥等任何文件 |
 | `--dry-run` | 只打印将要执行的操作，不做任何改动；使用镜像时还会说明本机的 OpenSSL 能否校验签名 |
 
 脚本完成后，打开 `http://<this-host>:4399` 创建管理员。初始化向导会要求输入一次性安装码：`sudo cat /var/lib/ovp-hub/setup-code`，或在 `journalctl -u ovp-hub` 中查找包含 `setup_code=` 的那一行。脚本结束时也会打印这两个位置。在管理员创建之前，每次重启都会生成新的安装码，见[常见问题](/zh/guide/faq)。
