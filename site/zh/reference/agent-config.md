@@ -27,7 +27,7 @@
 | `OVP_TOKEN_FILE` | `--token-file` | `token_file` | 空 | 从这个文件读取设备令牌 |
 | `OVP_ENROLL_TOKEN` | `--enroll-token` | `enroll_token` | 空 | 注册令牌，用于首次连接时登记本机 |
 | `OVP_NAME` | `--name` | `name` | 空 | 设备首次登记时使用的显示名 |
-| `OVP_STATE_DIR` | `--state-dir` | `state_dir` | Linux 为 `/var/lib/ovp-agent`，macOS 为 `/usr/local/var/ovp-agent`，Windows 为 `%ProgramData%\OmniViewPlus\agent` | 采集端状态文件所在的目录。在 OpenWrt 上，`ovp-agent install` 改用 `/etc/ovp-agent`，因为那里的 `/var` 在内存中 |
+| `OVP_STATE_DIR` | `--state-dir` | `state_dir` | Linux 为 `/var/lib/ovp-agent`，macOS 为 `/usr/local/var/ovp-agent`，Windows 为 `%ProgramData%\OmniViewPlus\agent` | 采集端状态文件所在的目录。在 OpenWrt 上，`ovp-agent install` 改用 `/etc/ovp-agent`，因为那里的 `/var` 在内存中；OpenWrt 软件包 `omniviewplus-agent` 使用 `/etc/omniviewplus` |
 | `OVP_COLLECTORS` | `--collectors` | `collectors` | `all` | 逗号分隔的采集器列表。名称前加 `-` 表示禁用，例如 `all,-diskio`。未知的名称会以警告提示 |
 | `OVP_PROBE_ALLOW` | `--probe-allow` | `probe_allow` | `local` | 本采集端允许探测哪些目标，见[探测白名单](#探测白名单) |
 | `OVP_CA_FILE` | `--ca-file` | `ca_file` | 空 | 包含额外 CA 证书的 PEM 文件，用于服务端使用私有或自签证书的情况。它会被加入系统信任的证书中，HTTPS 探测也会信任它 |
@@ -40,8 +40,8 @@
 | `OVP_SMARTCTL` | `--smartctl` | `smartctl` | 空（在 `PATH` 中查找 `smartctl`） | `smart` 采集器使用的 `smartctl` 可执行文件路径 |
 | `OVP_CONTAINER_LOGS` | `--container-logs` | `container_logs` | `true` | 设为 `false` 时采集端不提供容器日志，并拒绝服务端的日志请求 |
 | `OVP_PROBE_WRITE` | `--probe-write` | `probe_write` | `false` | 允许多步骤探测发送 `POST`、`PUT`、`DELETE` 请求、请求体以及从前面步骤提取的值，见[探测中的写请求](#probe-write) |
-| `OVP_STATUS_FILE` | `--status-file` | `status_file` | 空 | 每 30 秒及状态变化时把采集端的连接状态以 JSON 写入该文件；为空时不写。OpenWrt 包设为 `/var/run/ovp-agent/status.json` |
-| `OVP_WAN_PING_TARGETS` | `--wan-ping-targets` | `wan_ping_targets` | `223.5.5.5,1.1.1.1` | 路由器采集器：每 30 秒经每个 WAN 接口 ping 这些 IP（最多 4 个，每个 3 包）；不接受主机名 |
+| `OVP_STATUS_FILE` | `--status-file` | `status_file` | 空 | 每 30 秒及状态变化时把采集端的连接状态以 JSON 写入该文件；为空时不写。OpenWrt 包设为 `/var/run/ovp-agent/status.json`。Windows 不支持：在 Windows 上该设置被忽略并记录一条警告。见[运行状态文件](#status-file) |
+| `OVP_WAN_PING_TARGETS` | `--wan-ping-targets` | `wan_ping_targets` | `223.5.5.5,1.1.1.1` | 路由器采集器：每 30 秒经每个 WAN 接口 ping 这些 IP（最多 4 个，每个 3 包）；不接受主机名。只在 Linux 上使用和校验 |
 
 表外还有两个开关。`--config` 只能用命令行参数设置（见上文）。`OVP_INSTALL_TYPE` 只能用环境变量设置：取值 `docker`、`package`，不设置表示直接使用二进制。Docker 镜像会把它设为 `docker`；取值为 `docker` 或 `package` 时，采集端不会替换自身的二进制，因为二进制归镜像或包管理器管理。通常不需要自己设置它。
 
@@ -107,12 +107,13 @@ log_level: info
 | `pools` | ZFS 存储池（`zpool`）、btrfs 文件系统（`btrfs`）和 Linux md 阵列（`/proc/mdstat`，只有健康状态）的健康状态、已用与总空间（`pool.*`），另有一份快照。仅 Linux | 5 分钟 |
 | `containers` | 每个容器的状态、CPU（占一个核的百分比，可能超过 100）、内存与上限、网络速率和重启次数（`container.*`），另有一份快照（名称、镜像、状态、健康状态、端口、重启次数）。通过 `OVP_DOCKER_HOST` 所指套接字上的 Docker Engine API 获取；Podman 应能通过它的 Docker 兼容套接字使用，但尚未验证。最多 200 个容器，按名称排序；列表被截断时快照里会注明。仅 Linux | 每次上报，至少 10 秒 |
 | `services` | 失败的 systemd 单元数（`svc.failed`）和可升级的软件包数（`pkg.updates`，来自 `apt`、`dnf`、`yum`、`apk`、`pacman` 或 `opkg`），另有一份列出失败单元的快照。仅 Linux | 5 分钟；软件包每 6 小时 |
+| `router` | `wan.up`、`wan.latency_ms`、`wan.loss_pct`、`wan.mwan3_online`、`conntrack.count`、`conntrack.max`、`wifi.clients`、`dhcp.leases`。仅 OpenWrt（需要 `/bin/ubus`，仅 Linux），其他系统上报为不支持。WAN 指采集端启动以来带过默认路由的接口：它掉线后继续以 `wan.up` 为 0 上报，除非是有意停用的（`ifdown` 或 `option auto '0'`）。采集端启动以来从未连通的备用 WAN 不上报，因此不会触发默认的「WAN 断开」告警；`wan.mwan3_online` 仍显示 mwan3 对它的判断，但 mwan3 不跟踪的接口（没有 `track_ip`）除外。探测经各 WAN 自己的设备发出：有 IPv4 地址的 WAN 探测 IPv4 目标，有 IPv6 地址的 WAN 探测 IPv6 目标；需要 root，或 Linux 5.7 及以上且采集端的组在 `net.ipv4.ping_group_range` 内；OpenWrt 服务以 root 运行。`wifi.clients` 按 radio 和 SSID 统计已连接的终端数，需要 ubus 对象 `iwinfo`：安装 LuCI 或 `rpcd-mod-iwinfo` 并重启采集端后启用，否则上报为不支持。`dhcp.leases` 需要 dnsmasq。不采集任何客户端的 MAC、IP 或主机名。只用录制的 `ubus` 输出测试过，尚未在真实路由器上验证 | 每次上报；`ubus` 最多每 10 秒调用一次；WAN 探测每 30 秒一次 |
 
 采集端还会上报硬件清单（系统、CPU、内存、磁盘、网卡、主板）和本机 IP 地址，不读取任何序列号，`smartctl` 输出里的序列号也不读取。
 
 平台无法提供的指标会以「不支持」上报，并在面板中如实显示：Windows 上的负载均值，Windows 和 macOS 上的磁盘繁忙度。超过 64 核的机器不上报每核 CPU 使用率。采集器所需的工具、sysfs 目录或套接字不存在或无权使用时，它的指标同样报告为「不支持」，不会用 0 代替。`ovp-agent diagnose` 会给出每一项的原因。
 
-低资源构建（构建标签 `ovp_lite`）不包含 `gpu`、`smart`、`pools`、`containers` 和 `services`，它们的指标报告为「不支持」。
+低资源构建（构建标签 `ovp_lite`）不包含 `gpu`、`smart`、`pools`、`containers` 和 `services`，它们的指标报告为「不支持」。它保留 `router`。
 
 `smart`、`pools`、`containers` 和 `services` 采集器还会发送快照，即整体的当前状态，例如容器列表。快照在内容变化时发送，且至少每 10 分钟一次。服务端保存每种快照的最新一份，通过 `GET /api/v1/devices/{id}/snapshots/{kind}` 返回（`containers`、`smart`、`pools` 或 `services`；viewer 角色即可）。设备在 `capabilities` 中声明自己发送哪些快照。
 
@@ -198,6 +199,14 @@ metrics_listen: 127.0.0.1:9101
 ## 状态文件
 
 `<state_dir>/state.json` 保存设备 ID、设备令牌及其所属的服务端地址。文件权限为 `0600`，只在设备首次登记或令牌变更时写入。如果文件中记录的服务端地址与当前配置不同，其中的令牌会被忽略。目录里还可能有一个 `machine-id` 文件：操作系统没有提供机器 ID 时，采集端用它来识别本机。在 systemd 上，其中还有[升级助手](/zh/guide/install-script#upgrade-helper)的投递目录 `upgrade/`（权限 `0700`，属于服务用户）。
+
+## 运行状态文件 {#status-file}
+
+设置 `OVP_STATUS_FILE` 后，采集端持续更新该文件，供 OpenWrt 的 LuCI 页面等本机工具读取：启动时、每 30 秒以及连接状态变化时写入。文件以原子方式替换，读取方不会看到写了一半的内容；所在目录不存在时会自动创建。文件对所有用户可读（权限 `0644`），不含机密：服务端地址中的用户名、密码、查询参数和片段都会去掉，`last_error` 中出现的地址也一样。时间为 Unix 秒；`last_report_at` 是最近一次已发出的上报的采集时间，首次上报前为 0。采集端正常停止时删除该文件，所以文件不存在表示采集端未运行；文件存在但 `pid` 对应的进程已不存在，表示它异常退出。Windows 不支持。
+
+```json
+{"version":"0.5.0","pid":1234,"connected":true,"device_id":12,"hub":"https://mon.example.com","last_error":"","last_report_at":1790000000,"updated_at":1790000005}
+```
 
 ## 命令
 

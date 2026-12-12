@@ -117,6 +117,11 @@ func serve(ctx context.Context, cfg *config.Config, clk clock.Clock, exit func(i
 	if err != nil {
 		return fail(err)
 	}
+	// Like setupDeep below, before the first call to any collector.
+	if err := setupRouter(ctx, cfg, clk, log, true); err != nil {
+		return fail(err)
+	}
+	sw := newAgentStatus(cfg, clk, log) // nil without OVP_STATUS_FILE
 	if unknown := collector.Unknown(cfg.Collectors); len(unknown) > 0 {
 		log.Warn("unknown collectors in configuration", "names", unknown)
 	}
@@ -247,6 +252,7 @@ func serve(ctx context.Context, cfg *config.Config, clk clock.Clock, exit func(i
 					saved = st
 				}
 			}
+			sw.Connected(w.GetDeviceId())
 			welcomeOnce.Do(func() { close(welcomed) })
 		},
 		OnUpgrade: func(u *ovpv1.Upgrade) {
@@ -261,6 +267,10 @@ func serve(ctx context.Context, cfg *config.Config, clk clock.Clock, exit func(i
 		OnConnected:    ext.OnConnected,
 		OnDisconnected: ext.OnDisconnected,
 		HandleHub:      ext.HandleHub,
+		// The status file records every failed connection attempt, also
+		// the final protocol mismatch, and when the last report went out.
+		OnConnError:  sw.Disconnected,
+		OnReportSent: sw.Reported,
 	})
 	if err != nil {
 		if metricsLn != nil {
@@ -286,6 +296,8 @@ func serve(ctx context.Context, cfg *config.Config, clk clock.Clock, exit func(i
 		}
 	})
 
+	stopStatus := sw.Start(ctx)
+	defer stopStatus() // removes the status file after a clean stop
 	log.Info("starting", "version", meta.Version, "hub", cfg.Hub)
 	if err := client.Run(ctx); errors.Is(err, transport.ErrProtocolMismatch) {
 		// Reconnecting cannot help. Stay up so the service manager does not

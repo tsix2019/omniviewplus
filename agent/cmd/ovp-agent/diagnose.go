@@ -68,6 +68,11 @@ func diagnose(ctx context.Context, w io.Writer, cfg *config.Config, clk clock.Cl
 	// so that one run prints their data.
 	ds := deepSettingsFrom(cfg, true)
 	setupDeep(ctx, ds, clk)
+	// diagnose never contacts the network: the router collector sends no
+	// echo request.
+	if err := setupRouter(ctx, cfg, clk, log, false); err != nil {
+		fmt.Fprintf(w, "router:     %v\n", err)
+	}
 	cols := collector.Enabled(cfg.Collectors)
 	names := make([]string, len(cols))
 	for i, c := range cols {

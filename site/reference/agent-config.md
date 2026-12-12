@@ -27,7 +27,7 @@ Use the flag `--config <path>` to load a different file. A file named this way m
 | `OVP_TOKEN_FILE` | `--token-file` | `token_file` | empty | Read the device token from this file |
 | `OVP_ENROLL_TOKEN` | `--enroll-token` | `enroll_token` | empty | Enrollment token, used to register the machine on first contact |
 | `OVP_NAME` | `--name` | `name` | empty | Display name used when the device registers for the first time |
-| `OVP_STATE_DIR` | `--state-dir` | `state_dir` | `/var/lib/ovp-agent` on Linux, `/usr/local/var/ovp-agent` on macOS, `%ProgramData%\OmniViewPlus\agent` on Windows | Directory for the agent's state file. On OpenWrt, `ovp-agent install` uses `/etc/ovp-agent` instead, because `/var` is in RAM there |
+| `OVP_STATE_DIR` | `--state-dir` | `state_dir` | `/var/lib/ovp-agent` on Linux, `/usr/local/var/ovp-agent` on macOS, `%ProgramData%\OmniViewPlus\agent` on Windows | Directory for the agent's state file. On OpenWrt, `ovp-agent install` uses `/etc/ovp-agent` instead, because `/var` is in RAM there, and the OpenWrt package `omniviewplus-agent` uses `/etc/omniviewplus` |
 | `OVP_COLLECTORS` | `--collectors` | `collectors` | `all` | Comma-separated list of collectors. Prefix a name with `-` to disable it, for example `all,-diskio`. Unknown names are reported as a warning |
 | `OVP_PROBE_ALLOW` | `--probe-allow` | `probe_allow` | `local` | Which targets this agent may probe. See [Probe allowlist](#probe-allowlist) |
 | `OVP_CA_FILE` | `--ca-file` | `ca_file` | empty | PEM file with an additional CA certificate to trust, for a hub that uses a private or self-signed certificate. It is added to the system's trusted certificates, and HTTPS probes trust it too |
@@ -40,8 +40,8 @@ Use the flag `--config <path>` to load a different file. A file named this way m
 | `OVP_SMARTCTL` | `--smartctl` | `smartctl` | empty (look up `smartctl` in `PATH`) | Path of the `smartctl` executable for the `smart` collector |
 | `OVP_CONTAINER_LOGS` | `--container-logs` | `container_logs` | `true` | With `false` the agent does not offer container logs and refuses log requests from the hub |
 | `OVP_PROBE_WRITE` | `--probe-write` | `probe_write` | `false` | Let multistep probes send `POST`, `PUT` and `DELETE` requests, request bodies and values extracted from earlier steps. See [Write requests in probes](#probe-write) |
-| `OVP_STATUS_FILE` | `--status-file` | `status_file` | empty | Write the agent's connection status as JSON to this file every 30 seconds and whenever it changes. Empty: no file. The OpenWrt package sets `/var/run/ovp-agent/status.json` |
-| `OVP_WAN_PING_TARGETS` | `--wan-ping-targets` | `wan_ping_targets` | `223.5.5.5,1.1.1.1` | Router collector: up to 4 IP addresses pinged through every WAN interface every 30 seconds, 3 packets each. Host names are not accepted |
+| `OVP_STATUS_FILE` | `--status-file` | `status_file` | empty | Write the agent's connection status as JSON to this file every 30 seconds and whenever it changes. Empty: no file. The OpenWrt package sets `/var/run/ovp-agent/status.json`. Not available on Windows: there the setting is ignored with a warning. See [Status file](#status-file) |
+| `OVP_WAN_PING_TARGETS` | `--wan-ping-targets` | `wan_ping_targets` | `223.5.5.5,1.1.1.1` | Router collector: up to 4 IP addresses pinged through every WAN interface every 30 seconds, 3 packets each. Host names are not accepted. Used and checked only on Linux |
 
 Two more switches exist that are not in the table. `--config` is a flag only (see above). `OVP_INSTALL_TYPE` is an environment variable only: `docker`, `package` or unset for a plain binary. The Docker image sets it to `docker`; for `docker` and `package` the agent never replaces its own binary, because the image or the package manager owns it. You normally never set it yourself.
 
@@ -107,12 +107,13 @@ log_level: info
 | `pools` | Health, used and total space of ZFS pools (`zpool`), btrfs file systems (`btrfs`) and Linux md arrays (`/proc/mdstat`, health only) (`pool.*`), plus a snapshot. Linux only | 5 minutes |
 | `containers` | State, CPU (percent of one core, so it can exceed 100), memory and limit, network rates and restarts per container (`container.*`), plus a snapshot (name, image, state, health, ports, restarts). Through the Docker Engine API on the socket of `OVP_DOCKER_HOST`; Podman should work through its Docker-compatible socket, but this has not yet been verified. At most 200 containers, sorted by name; the snapshot says when the list was cut. Linux only | every report, at least 10 seconds |
 | `services` | Number of failed systemd units (`svc.failed`) and of upgradable packages (`pkg.updates`, from `apt`, `dnf`, `yum`, `apk`, `pacman` or `opkg`), plus a snapshot with the failed units. Linux only | 5 minutes; packages every 6 hours |
+| `router` | `wan.up`, `wan.latency_ms`, `wan.loss_pct`, `wan.mwan3_online`, `conntrack.count`, `conntrack.max`, `wifi.clients`, `dhcp.leases`. Only on OpenWrt (needs `/bin/ubus`, Linux only); reported as not supported elsewhere. A WAN is an interface that has carried a default route since the agent started: it keeps being reported with `wan.up` 0 when it goes down, unless it was taken down on purpose (`ifdown`, or `option auto '0'`). A backup WAN that has not been up since the agent started is not reported, so it does not trigger the default "WAN down" alert; `wan.mwan3_online` still shows mwan3's view of it, except for interfaces mwan3 does not track (no `track_ip`). Pings go out through each WAN's own device, to the IPv4 targets on WANs with an IPv4 address and to the IPv6 targets on WANs with an IPv6 address; they need root, or Linux 5.7 or later with the agent's group inside `net.ipv4.ping_group_range`; the OpenWrt service runs as root. `wifi.clients` counts the stations per radio and SSID and needs the `iwinfo` ubus object: install LuCI or `rpcd-mod-iwinfo` and restart the agent to enable it, otherwise it is reported as not supported. `dhcp.leases` needs dnsmasq. No MAC address, IP address or host name of any client is collected. Tested with recorded `ubus` output only, not yet verified on a real router | every report; `ubus` at most every 10 seconds; WAN ping every 30 seconds |
 
 The agent also sends a hardware inventory (system, CPU, memory, disks, network interfaces, mainboard) and its IP addresses. It does not read any serial numbers, including those in the `smartctl` output.
 
 Metrics a platform cannot provide are reported as not supported and shown that way in the panel: load averages on Windows, and disk busy time on Windows and macOS. Per-core CPU usage is not reported on machines with more than 64 cores. A collector whose tool, sysfs directory or socket is missing, or which may not use it, reports its metrics as not supported too. It never sends zeros instead. `ovp-agent diagnose` names the reason for each one.
 
-The low-resource build (build tag `ovp_lite`) leaves out `gpu`, `smart`, `pools`, `containers` and `services`. It reports their metrics as not supported.
+The low-resource build (build tag `ovp_lite`) leaves out `gpu`, `smart`, `pools`, `containers` and `services`. It reports their metrics as not supported. It keeps `router`.
 
 The `smart`, `pools`, `containers` and `services` collectors also send a snapshot, the current state as a whole, such as the list of containers. It is sent when it changes and at least every 10 minutes. The hub keeps the latest snapshot of each kind and returns it at `GET /api/v1/devices/{id}/snapshots/{kind}` (`containers`, `smart`, `pools` or `services`; viewer role). A device announces which snapshots it sends in its `capabilities`.
 
@@ -198,6 +199,14 @@ The endpoint is a small built-in responder, not a full web server. It answers `G
 ## State file
 
 `<state_dir>/state.json` holds the device id, the device token and the hub address it belongs to. It is created with file mode `0600` and written only when the device first registers or its token changes. If the hub address in the file differs from the configured one, the stored token is ignored. The directory may also hold a `machine-id` file, which the agent creates to recognise the machine when the operating system offers no machine id of its own. Under systemd it also holds `upgrade/`, the spool of the [upgrade helper](/guide/install-script#upgrade-helper) (mode `0700`, owned by the service user).
+
+## Status file {#status-file}
+
+When `OVP_STATUS_FILE` is set, the agent keeps this file current for local tools such as the OpenWrt LuCI page: at start, every 30 seconds and whenever the connection state changes. It replaces the file atomically, so a reader never sees a partial file, and creates the directory if needed. The file is readable by everyone (mode `0644`) and holds no secret: any user name, password, query or fragment is removed from the hub address, also where it appears in `last_error`. Times are Unix seconds; `last_report_at` is the collection time of the last report sent, 0 before the first one. The file is removed when the agent stops cleanly, so a missing file means the agent is not running; a file whose `pid` no longer exists means it stopped unexpectedly. Not available on Windows.
+
+```json
+{"version":"0.5.0","pid":1234,"connected":true,"device_id":12,"hub":"https://mon.example.com","last_error":"","last_report_at":1790000000,"updated_at":1790000005}
+```
 
 ## Commands
 

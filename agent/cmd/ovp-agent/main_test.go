@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsix2019/omniviewplus/agent/collector"
 	"github.com/tsix2019/omniviewplus/agent/config"
 	"github.com/tsix2019/omniviewplus/internal/clock"
 	"github.com/tsix2019/omniviewplus/proto/meta"
@@ -98,5 +99,10 @@ func TestDiagnosePrintsSamplesAndInventory(t *testing.T) {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("diagnose output lacks %q:\n%s", want, out)
 		}
+	}
+	// v0.5: the router collector has a status line on every platform,
+	// unless it was left out with -tags ovp_no_router.
+	if len(collector.Unknown("router")) == 0 && !strings.Contains(out.String(), "\n  router ") {
+		t.Errorf("diagnose output lacks the router collector:\n%s", out)
 	}
 }

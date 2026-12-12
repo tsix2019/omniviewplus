@@ -33,12 +33,12 @@
 新增配置 `OVP_STATUS_FILE`（默认空，不写）。设置后采集端每 30 秒及状态变化时原子写入：
 
 ```json
-{"version": "0.3.0", "pid": 1234, "connected": true, "device_id": 12,
+{"version": "0.5.0", "pid": 1234, "connected": true, "device_id": 12,
  "hub": "https://mon.example.com", "last_error": "", "last_report_at": 1790000000,
  "updated_at": 1790000005}
 ```
 
-OpenWrt 上设为 `/var/run/ovp-agent/status.json`（内存盘，不写闪存），供 LuCI 页面读取。
+OpenWrt 上设为 `/var/run/ovp-agent/status.json`（内存盘，不写闪存），供 LuCI 页面读取。Windows 不支持：在 Windows 上设置了 `OVP_STATUS_FILE` 时只记录一条警告并忽略（决定 P3-p）。
 
 ### 2.3 路由器采集器 `router`
 
