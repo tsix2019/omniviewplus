@@ -6,6 +6,8 @@ import (
 	"context"
 	"net"
 	"net/netip"
+	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -118,15 +120,35 @@ func loHas(want netip.Addr) bool {
 	return false
 }
 
+// otherUpDevice returns a device other than lo whose link is really up: an
+// administratively up bridge without carrier (docker0 on a CI runner) has
+// operstate "down" and is skipped.
 func otherUpDevice() string {
 	ifs, err := net.Interfaces()
 	if err != nil {
 		return ""
 	}
 	for _, i := range ifs {
-		if i.Flags&net.FlagUp != 0 && i.Flags&net.FlagLoopback == 0 {
+		if i.Flags&net.FlagUp == 0 || i.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		b, err := os.ReadFile("/sys/class/net/" + i.Name + "/operstate")
+		if err == nil && strings.TrimSpace(string(b)) == "up" {
 			return i.Name
 		}
 	}
 	return ""
+}
+
+func TestDevicePingerRejectsBadDeviceNames(t *testing.T) {
+	p := &devicePinger{v4: dgramSocket, v6: dgramSocket}
+	for _, dev := range []string{"", ".", "..", "eth0:1", "a/b", "br lan", "x\x00", "sixteen-bytes-xx"} {
+		_, _, err := p.Ping(context.Background(), dev, netip.MustParseAddr("127.0.0.1"), 1, time.Second)
+		if err == nil || !strings.Contains(err.Error(), "invalid network device name") {
+			t.Errorf("Ping(device %q) error = %v, want an invalid name error", dev, err)
+		}
+	}
+	if !validDevice("pppoe-wan") || !validDevice("fifteen-bytes-x") {
+		t.Error("valid device names were rejected")
+	}
 }

@@ -160,3 +160,73 @@ func TestResultMath(t *testing.T) {
 		t.Errorf("Label = %q", j.Label())
 	}
 }
+
+// cancelPinger ends the round's context while the echo runs and returns the
+// replies so far, as probe.Echo does when its context ends.
+type cancelPinger struct{ cancel context.CancelFunc }
+
+func (p *cancelPinger) Ping(ctx context.Context, _ string, _ netip.Addr, _ int, _ time.Duration) (int, time.Duration, error) {
+	p.cancel()
+	<-ctx.Done()
+	return 1, time.Millisecond, nil
+}
+
+func TestProberDropsCancelledRounds(t *testing.T) {
+	clk := clock.NewFake(t0)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	pr := NewProber(&cancelPinger{cancel: cancel}, clk, slog.New(slog.DiscardHandler))
+	pr.SetJobs(jobs())
+	pr.RoundNow(ctx)
+	if rs := pr.Results(t0); len(rs) != 0 {
+		t.Fatalf("a round cut short by shutdown recorded loss: %+v", rs)
+	}
+}
+
+// countHandler counts the records it receives.
+type countHandler struct {
+	mu sync.Mutex
+	n  int
+}
+
+func (h *countHandler) Enabled(context.Context, slog.Level) bool { return true }
+func (h *countHandler) Handle(context.Context, slog.Record) error {
+	h.mu.Lock()
+	h.n++
+	h.mu.Unlock()
+	return nil
+}
+func (h *countHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
+func (h *countHandler) WithGroup(string) slog.Handler      { return h }
+
+func (h *countHandler) count() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.n
+}
+
+func TestProberLogsAFailureAgainAfterARecovery(t *testing.T) {
+	clk := clock.NewFake(t0)
+	fp := &fakePinger{calls: make(chan call, 16), err: errors.New("bind: no such device")}
+	h := &countHandler{}
+	pr := NewProber(fp, clk, slog.New(h))
+	pr.SetJobs(jobs()[:1])
+	round := func(err error) {
+		fp.mu.Lock()
+		fp.err, fp.received = err, 3
+		fp.mu.Unlock()
+		pr.RoundNow(context.Background())
+		<-fp.calls
+		clk.Advance(Interval)
+	}
+	round(errors.New("bind: no such device"))
+	round(errors.New("bind: no such device"))
+	if n := h.count(); n != 1 {
+		t.Fatalf("%d warnings for a repeated failure within %v, want 1", n, errorLogEvery)
+	}
+	round(nil)
+	round(errors.New("bind: no such device"))
+	if n := h.count(); n != 2 {
+		t.Fatalf("%d warnings, want 2: a failure after a recovery is logged at once", n)
+	}
+}

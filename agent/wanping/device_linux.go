@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"strings"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -104,7 +105,19 @@ func listen(k sockKind, v6 bool, device string) (net.PacketConn, error) {
 	return c, err
 }
 
+// validDevice applies the kernel's rule for network device names
+// (dev_valid_name): 1 to 15 bytes, not "." or "..", and no "/", ":" or
+// white space. SO_BINDTODEVICE with "" would remove the binding and let the
+// echo follow the main routing table, and a longer name would be cut.
+func validDevice(name string) bool {
+	return name != "" && len(name) < unix.IFNAMSIZ && name != "." && name != ".." &&
+		!strings.ContainsAny(name, "/: \t\n\v\f\r\x00")
+}
+
 func (p *devicePinger) Ping(ctx context.Context, device string, ip netip.Addr, count int, per time.Duration) (int, time.Duration, error) {
+	if !validDevice(device) {
+		return 0, 0, fmt.Errorf("invalid network device name %q", device)
+	}
 	ip = ip.Unmap()
 	k, v6, family := p.v4, false, "IPv4"
 	if ip.Is6() {

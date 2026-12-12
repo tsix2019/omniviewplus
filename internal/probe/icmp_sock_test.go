@@ -79,11 +79,13 @@ func TestSockPingerReportsSendFailure(t *testing.T) {
 
 // echoConn answers every echo request it is sent. First it delivers a reply
 // with a foreign payload, as a raw endpoint sees for other processes' pings,
-// then the matching reply. failWrites makes every send fail.
+// then the matching reply. failWrites makes every send fail; foreignOnly
+// leaves out the matching reply.
 type echoConn struct {
 	net.PacketConn // nil: only the methods below are used
 	v6             bool
 	failWrites     bool
+	foreignOnly    bool
 	queue          [][]byte
 	sent           int
 }
@@ -102,7 +104,11 @@ func (c *echoConn) WriteTo(b []byte, _ net.Addr) (int, error) {
 		return 0, err
 	}
 	req := m.Body.(*icmp.Echo)
-	for _, data := range [][]byte{[]byte("someone else"), req.Data} {
+	replies := [][]byte{[]byte("someone else"), req.Data}
+	if c.foreignOnly {
+		replies = replies[:1]
+	}
+	for _, data := range replies {
 		wb, err := (&icmp.Message{Type: reply, Body: &icmp.Echo{ID: req.ID, Seq: req.Seq, Data: data}}).Marshal(nil)
 		if err != nil {
 			return 0, err
@@ -129,6 +135,19 @@ func TestEchoMatchesRepliesOnPayload(t *testing.T) {
 		got, avg, err := Echo(context.Background(), c, &net.IPAddr{}, v6, 3, time.Second)
 		if err != nil || got != 3 || avg < 0 || c.sent != 3 {
 			t.Fatalf("v6=%v: Echo() = %d, %v, %v after %d sends; want 3 replies", v6, got, avg, err, c.sent)
+		}
+		// Each matching reply was read for its own request. Without the
+		// payload check the foreign reply would be counted instead, and the
+		// matching ones would pile up unread.
+		if len(c.queue) != 0 {
+			t.Fatalf("v6=%v: %d replies left unread", v6, len(c.queue))
+		}
+		// Replies with the right ID and sequence but a foreign payload are
+		// not ours.
+		c = &echoConn{v6: v6, foreignOnly: true}
+		got, avg, err = Echo(context.Background(), c, &net.IPAddr{}, v6, 2, time.Second)
+		if err != nil || got != 0 || avg != 0 || c.sent != 2 {
+			t.Fatalf("v6=%v: Echo() with foreign replies only = %d, %v, %v; want 0, 0, nil", v6, got, avg, err)
 		}
 	}
 }

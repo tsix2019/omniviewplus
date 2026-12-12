@@ -98,6 +98,9 @@ func (pr *Prober) RoundNow(ctx context.Context) {
 	sem := make(chan struct{}, maxParallel)
 	var wg sync.WaitGroup
 	for _, j := range jobs {
+		if ctx.Err() != nil {
+			break // stopping: start no more pings
+		}
 		wg.Add(1)
 		sem <- struct{}{}
 		go func(j Job) {
@@ -106,6 +109,11 @@ func (pr *Prober) RoundNow(ctx context.Context) {
 			pctx, cancel := context.WithTimeout(ctx, Count*PerPacket+time.Second)
 			received, avg, err := pr.p.Ping(pctx, j.Device, j.Target, Count, PerPacket)
 			cancel()
+			if ctx.Err() != nil {
+				// The echo loop stops early when ctx ends and returns the
+				// replies so far: the requests never sent are not loss.
+				return
+			}
 			now := pr.clk.Now()
 
 			pr.mu.Lock()
@@ -121,6 +129,7 @@ func (pr *Prober) RoundNow(ctx context.Context) {
 			if !slices.Contains(pr.jobs, j) {
 				return // the job was removed while it ran
 			}
+			delete(pr.logged, j) // the next failure is logged at once
 			pr.results[j] = Result{Job: j, Sent: Count, Received: received, Avg: avg, At: now}
 		}(j)
 	}
