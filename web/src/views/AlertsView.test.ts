@@ -13,7 +13,7 @@ import AlertsView from './AlertsView.vue'
 function alert(id: number, over: Partial<Alert> = {}): Alert {
   return {
     id, rule_id: 1, device_id: 2, device_name: 'nas', key: `k${id}`, kind: 'metric', severity: 'warning', title: `A${id}`, detail: '',
-    value: 91, fired_at: id, resolved_at: null, last_notified_at: 0, acked_by: '', acked_at: null, ...over,
+    value: 91, fired_at: id, resolved_at: null, last_notified_at: 0, acked_by: '', acked_at: null, facts: null, ...over,
   }
 }
 

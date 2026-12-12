@@ -1,12 +1,13 @@
--- Migration 4 (v0.4). This one file is shared by two plans and runs as a single
--- transaction that moves PRAGMA user_version from 3 to 4:
+-- Migration 4 (v0.4). This one file is shared by three plans and runs as a
+-- single transaction that moves PRAGMA user_version from 3 to 4:
 --   * plan p2-04 (below): dashboards, status_pages, status_incidents and the
 --     display indexes on alerts;
---   * plan p2-05 (appended at the end of this file): users.oidc_subject and its
---     users_oidc index.
--- The two parts touch different tables and do not depend on each other's
--- order. Migration 4 is not released before v0.4 ships, so both parts must be
--- in this file before then; do not add a 0005 for either of them.
+--   * plan p2-05 (appended after it): users.oidc_subject and its users_oidc
+--     index;
+--   * plan p2-07 (appended last): alerts.facts.
+-- The parts do not depend on each other's order. Migration 4 is not released
+-- before v0.4 ships, so every part must be in this file before then; do not
+-- add a 0005 for any of them.
 
 -- ===== plan p2-04: dashboards and public status pages =====
 CREATE TABLE dashboards (
@@ -53,3 +54,7 @@ CREATE INDEX alerts_open_fired ON alerts(fired_at) WHERE resolved_at IS NULL AND
 -- ===== plan p2-05: users.oidc_subject =====
 ALTER TABLE users ADD COLUMN oidc_subject TEXT NOT NULL DEFAULT '';
 CREATE UNIQUE INDEX users_oidc ON users(oidc_subject) WHERE oidc_subject <> '';
+
+-- ===== plan p2-07: structured alert facts for localized text (D38, D40) =====
+-- JSON written by hub/alert when an alert fires; '' for alerts fired before.
+ALTER TABLE alerts ADD COLUMN facts TEXT NOT NULL DEFAULT '';

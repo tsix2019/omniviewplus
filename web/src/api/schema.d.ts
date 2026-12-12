@@ -1954,6 +1954,7 @@ export interface components {
             /** @enum {string} */
             severity: "info" | "warning" | "critical";
             title: string;
+            /** @description The hub's English text, also sent in notifications. The panel phrases its own text from facts and shows detail when facts is null. */
             detail: string;
             /**
              * Format: double
@@ -1981,6 +1982,38 @@ export interface components {
              * @description Unix ms when the alert was escalated. Absent when it was never escalated.
              */
             escalated_at?: number;
+            /** @description The numbers and names the alert text is made of, for the panel to phrase in the reader's language. Null for alerts fired before v0.4. */
+            facts: components["schemas"]["AlertFacts"] | null;
+        };
+        /** @description Structured facts of an alert. Fields that do not apply to the alert's kind are absent. metric, label and probe_target come from users or agents and must be shown as plain text. */
+        AlertFacts: {
+            /** @description metric: the rule's metric. */
+            metric?: string;
+            /** @description metric: the series label; absent for the unlabelled series. */
+            label?: string;
+            /**
+             * @description metric: the comparison.
+             * @enum {string}
+             */
+            op?: ">" | "<";
+            /**
+             * Format: double
+             * @description metric: the value threshold; offline: the effective threshold in seconds.
+             */
+            threshold?: number;
+            /** @description metric: how long the condition had to hold; absent for 0. */
+            duration_sec?: number;
+            /**
+             * Format: int64
+             * @description offline: seconds without a report when the alert fired.
+             */
+            gap_sec?: number;
+            /** @description probe: the probe kind. */
+            probe_kind?: string;
+            /** @description probe: the probe target; absent for kinds without one. */
+            probe_target?: string;
+            /** @description probe: failures in a row. */
+            failures?: number;
         };
         AlertList: {
             items: components["schemas"]["Alert"][];

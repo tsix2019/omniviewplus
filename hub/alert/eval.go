@@ -165,6 +165,7 @@ func (e *Engine) evalMetric(ctx context.Context, nowMS int64, dev *store.Device,
 		e.step(ctx, nowMS, input{
 			key: key, owner: own, dev: dev, rule: r, kind: "metric", severity: r.Severity,
 			title: metricTitle(r, dev, l.Label), detail: metricDetail(r, l.Label, v), value: &v,
+			facts:  encodeFacts(metricFacts(r, l.Label)),
 			breach: breached(r, v), recovered: recoveredValue(r, v), silenced: sil,
 		})
 	}
@@ -190,6 +191,7 @@ func (e *Engine) evalOffline(ctx context.Context, nowMS int64, dev *store.Device
 		key: key, owner: own, dev: dev, rule: r, kind: "offline", severity: r.Severity,
 		title:  r.Name + ": " + dev.Name,
 		detail: fmt.Sprintf("No report for %ds (threshold %ss)", gapMS/1000, fmtNum(threshold)),
+		facts:  encodeFacts(offlineFacts(gapMS, threshold)),
 		breach: offline, recovered: !offline, silenced: sil,
 	})
 }
@@ -252,6 +254,7 @@ func (e *Engine) evalProbes(ctx context.Context, now time.Time, dev *store.Devic
 			key: key, owner: own, dev: dev, rule: r, kind: "probe", severity: p.Severity,
 			title:  r.Name + ": " + p.Name + " @ " + dev.Name,
 			detail: probeDetail(p, need),
+			facts:  encodeFacts(probeFacts(p, need)),
 			value:  value,
 			breach: allFailed, recovered: recent[0],
 			silenced: silenced(silences, dev, p.ID, now),

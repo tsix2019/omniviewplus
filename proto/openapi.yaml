@@ -2792,7 +2792,7 @@ components:
     Alert:
       type: object
       description: An alert. Also the payload of the SSE events alert.fired and alert.resolved. Times are Unix milliseconds.
-      required: [id, rule_id, device_id, device_name, key, kind, severity, title, detail, value, fired_at, resolved_at, last_notified_at, acked_by, acked_at]
+      required: [id, rule_id, device_id, device_name, key, kind, severity, title, detail, value, fired_at, resolved_at, last_notified_at, acked_by, acked_at, facts]
       properties:
         id: { type: integer, format: int64 }
         rule_id: { type: integer, format: int64, nullable: true, description: Null for probe alerts. }
@@ -2802,7 +2802,7 @@ components:
         kind: { type: string, enum: [offline, metric, probe] }
         severity: { type: string, enum: [info, warning, critical] }
         title: { type: string }
-        detail: { type: string }
+        detail: { type: string, description: "The hub's English text, also sent in notifications. The panel phrases its own text from facts and shows detail when facts is null." }
         value: { type: number, format: double, nullable: true, description: 'The metric value that triggered the alert; for probe alerts the last value of the probe (days left for tls and domain, packet loss in % for icmp), otherwise null.' }
         fired_at: { type: integer, format: int64 }
         resolved_at: { type: integer, format: int64, nullable: true, description: Null while the alert is firing. }
@@ -2810,6 +2810,27 @@ components:
         acked_by: { type: string, description: Username; empty if not acknowledged. }
         acked_at: { type: integer, format: int64, nullable: true }
         escalated_at: { type: integer, format: int64, description: Unix ms when the alert was escalated. Absent when it was never escalated. }
+        facts:
+          description: The numbers and names the alert text is made of, for the panel to phrase in the reader's language. Null for alerts fired before v0.4.
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/AlertFacts'
+    AlertFacts:
+      type: object
+      additionalProperties: false
+      description: >-
+        Structured facts of an alert. Fields that do not apply to the alert's kind are absent.
+        metric, label and probe_target come from users or agents and must be shown as plain text.
+      properties:
+        metric: { type: string, description: 'metric: the rule''s metric.' }
+        label: { type: string, description: 'metric: the series label; absent for the unlabelled series.' }
+        op: { type: string, enum: ['>', '<'], description: 'metric: the comparison.' }
+        threshold: { type: number, format: double, description: 'metric: the value threshold; offline: the effective threshold in seconds.' }
+        duration_sec: { type: integer, description: 'metric: how long the condition had to hold; absent for 0.' }
+        gap_sec: { type: integer, format: int64, description: 'offline: seconds without a report when the alert fired.' }
+        probe_kind: { type: string, description: 'probe: the probe kind.' }
+        probe_target: { type: string, description: 'probe: the probe target; absent for kinds without one.' }
+        failures: { type: integer, description: 'probe: failures in a row.' }
     AlertList:
       type: object
       required: [items, next_cursor]

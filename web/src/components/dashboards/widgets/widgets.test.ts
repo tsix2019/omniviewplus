@@ -36,7 +36,7 @@ const probes = [
 
 const alert = {
   id: 9, rule_id: 1, device_id: 1, device_name: 'web-1', key: 'k', kind: 'metric', severity: 'critical', title: 'CPU high', detail: '',
-  value: 99, fired_at: 1790000000000, resolved_at: null, last_notified_at: 0, acked_by: '', acked_at: null, escalated_at: 1790000100000,
+  value: 99, fired_at: 1790000000000, resolved_at: null, last_notified_at: 0, acked_by: '', acked_at: null, escalated_at: 1790000100000, facts: null,
 }
 
 function withStubs() {

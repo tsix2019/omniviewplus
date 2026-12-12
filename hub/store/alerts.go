@@ -24,6 +24,9 @@ type Alert struct {
 	AckedBy        string
 	AckedAt        *int64
 	EscalatedAt    *int64 // nil until the alert is escalated
+	// Facts is the JSON object the panel phrases the alert text from (D38);
+	// '' for alerts fired before migration 4 added the column.
+	Facts string
 }
 
 // AlertFilter selects alerts for ListAlerts.
@@ -38,13 +41,13 @@ type AlertFilter struct {
 // for alerts of probes run by the hub (migration 3); they read as DeviceID 0
 // (device IDs start at 1) with an empty DeviceName.
 const alertSelect = `SELECT a.id,a.rule_id,COALESCE(a.device_id,0),COALESCE(d.name,''),a."key",a.kind,a.severity,a.title,a.detail,
-	a.value,a.fired_at,a.resolved_at,a.last_notified_at,a.acked_by,a.acked_at,a.escalated_at
+	a.value,a.fired_at,a.resolved_at,a.last_notified_at,a.acked_by,a.acked_at,a.escalated_at,a.facts
 	FROM alerts a LEFT JOIN devices d ON d.id = a.device_id`
 
 func scanAlert(sc interface{ Scan(dest ...any) error }) (Alert, error) {
 	var a Alert
 	err := sc.Scan(&a.ID, &a.RuleID, &a.DeviceID, &a.DeviceName, &a.Key, &a.Kind, &a.Severity, &a.Title, &a.Detail,
-		&a.Value, &a.FiredAt, &a.ResolvedAt, &a.LastNotifiedAt, &a.AckedBy, &a.AckedAt, &a.EscalatedAt)
+		&a.Value, &a.FiredAt, &a.ResolvedAt, &a.LastNotifiedAt, &a.AckedBy, &a.AckedAt, &a.EscalatedAt, &a.Facts)
 	return a, err
 }
 
@@ -77,9 +80,9 @@ func (s *Store) InsertAlert(ctx context.Context, a *Alert) (int64, error) {
 	err := s.Write(ctx, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx,
 			`INSERT INTO alerts(rule_id,device_id,"key",kind,severity,title,detail,value,fired_at,resolved_at,
-				last_notified_at,acked_by,acked_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+				last_notified_at,acked_by,acked_at,facts) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 			a.RuleID, device, a.Key, a.Kind, a.Severity, a.Title, a.Detail, a.Value, a.FiredAt, a.ResolvedAt,
-			a.LastNotifiedAt, a.AckedBy, a.AckedAt)
+			a.LastNotifiedAt, a.AckedBy, a.AckedAt, a.Facts)
 		if err != nil {
 			return conflictErr(err)
 		}

@@ -49,6 +49,7 @@ type input struct {
 	severity  string
 	title     string
 	detail    string
+	facts     string // encodeFacts of the observation, stored with a new alert
 	value     *float64
 	breach    bool // the trigger condition holds
 	recovered bool // the recovery condition holds
@@ -89,7 +90,7 @@ func (e *Engine) step(ctx context.Context, nowMS int64, in input) {
 func (e *Engine) fire(ctx context.Context, nowMS int64, in input) {
 	a := &store.Alert{
 		DeviceID: in.dev.ID, DeviceName: alertDeviceName(in.dev), Key: in.key, Kind: in.kind, Severity: in.severity,
-		Title: in.title, Detail: in.detail, Value: in.value, FiredAt: nowMS,
+		Title: in.title, Detail: in.detail, Value: in.value, FiredAt: nowMS, Facts: in.facts,
 	}
 	if in.kind != "probe" {
 		ruleID := in.rule.ID
