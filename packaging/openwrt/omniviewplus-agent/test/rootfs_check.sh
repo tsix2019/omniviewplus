@@ -167,8 +167,39 @@ sleep 2
 no_token_in "logread" "$(logread 2>/dev/null)"
 info "agent log: $(logread 2>/dev/null | grep -m 1 'ovp-agent' | cut -c1-200)"
 
-# ---- the earlier script install still enabled (P3-b) ----
-cat >/etc/init.d/ovp-agent <<'EOF'
+# ---- a hub address with user info is refused (P3-r) ----
+uci set omniviewplus.main.hub=http://user:s3cret@127.0.0.1:9
+uci commit omniviewplus
+/etc/init.d/omniviewplus restart
+check "no instance for a hub with user info" wait_for 10 not_running
+check "user-info refusal logged" sh -c "logread | grep -q 'not starting: option hub must not contain a user name or password'"
+no_token_in "logread (token)" "$(logread 2>/dev/null)"
+case "$(logread 2>/dev/null)$(service_json)" in
+*s3cret*) bad "hub password visible in logread or ubus" ;;
+*) ok "hub password not in logread or ubus" ;;
+esac
+uci set omniviewplus.main.hub=http://127.0.0.1:9
+uci commit omniviewplus
+
+# ---- a configuration error does not restart the agent for good ----
+# The agent exits 2 on an invalid log level; procd gives up after 5 retries.
+uci set omniviewplus.main.log_level=loud
+uci commit omniviewplus
+/etc/init.d/omniviewplus restart
+if wait_for 90 sh -c "logread | grep -q 'omniviewplus.*crash loop'"; then
+	ok "procd stopped restarting the failing agent: $(logread | grep -m 1 'omniviewplus.*crash loop' | cut -c1-160)"
+	sleep 7
+	check "no instance after the crash loop" not_running
+else
+	bad "procd still restarts the failing agent after 90 s"
+fi
+uci set omniviewplus.main.log_level=info
+uci commit omniviewplus
+/etc/init.d/omniviewplus restart
+check "running again after the configuration was fixed" wait_for 15 running
+
+# ---- the earlier script install still enabled or running (P3-b) ----
+cat >/etc/init.d/ovp-agent <<'EOF2'
 #!/bin/sh /etc/rc.common
 USE_PROCD=1
 START=95
@@ -178,17 +209,24 @@ start_service() {
 	procd_set_param command /bin/sleep 3600
 	procd_close_instance
 }
-EOF
+EOF2
 chmod 755 /etc/init.d/ovp-agent
+refusal='not starting: the script install /etc/init.d/ovp-agent is still enabled or running; copy its state.json and machine-id to /etc/omniviewplus, then run: /etc/init.d/ovp-agent stop; /etc/init.d/ovp-agent disable; /etc/init.d/omniviewplus start'
 /etc/init.d/ovp-agent enable
+/etc/init.d/ovp-agent start
 /etc/init.d/omniviewplus restart
 check "no instance while the script install is enabled" wait_for 10 not_running
-check "refusal logged" sh -c "logread | grep -q 'not starting: the script install /etc/init.d/ovp-agent is still enabled'"
+check "refusal logged" sh -c "logread | grep -qF '$refusal'"
 check "credentials file removed on refusal" test ! -e "$creds"
 /etc/init.d/ovp-agent disable
-rm -f /etc/init.d/ovp-agent
 /etc/init.d/omniviewplus restart
-check "running again after the script install was disabled" wait_for 15 running
+check "no instance while the script install is disabled but running" wait_for 10 not_running
+n=$(logread | grep -cF "$refusal")
+if [ "$n" -ge 2 ]; then ok "refusal logged for enabled and for running"; else bad "refusal logged $n times, want 2 or more"; fi
+/etc/init.d/ovp-agent stop
+rm -f /etc/init.d/ovp-agent
+/etc/init.d/omniviewplus start
+check "running again after the script install was stopped and disabled" wait_for 15 running
 
 # ---- disable and stop ----
 uci set omniviewplus.main.enabled=0

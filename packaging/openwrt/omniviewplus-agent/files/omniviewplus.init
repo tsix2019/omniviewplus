@@ -11,6 +11,10 @@
 USE_PROCD=1
 # shellcheck disable=SC2034
 START=95
+# Keep config_load and config_get from exporting UCI values, the tokens
+# among them, to every command this script runs.
+# shellcheck disable=SC2034 # read by /lib/functions.sh
+NO_EXPORT=1
 
 PROG=/usr/bin/ovp-agent
 STATE_DIR=/etc/omniviewplus
@@ -37,21 +41,34 @@ valid_token() {
 }
 
 # write_secrets TOKEN ENROLL_TOKEN writes the tokens to SECRETS_FILE (mode
-# 0600), replacing it atomically. With neither token it holds only a comment:
-# ovp-agent then uses the token saved in STATE_DIR at enrollment.
+# 0600): into a new file that mktemp creates in RUN_DIR, which then replaces
+# SECRETS_FILE. With neither token it holds only a comment: ovp-agent then
+# uses the token saved in STATE_DIR at enrollment. A symlinked RUN_DIR is
+# refused, so the tokens cannot be steered into another directory.
 write_secrets() {
-	local new="$SECRETS_FILE.new"
+	local tmp
 
+	[ ! -L "$RUN_DIR" ] || return 1
 	mkdir -p "$RUN_DIR" || return 1
-	rm -f "$new"
-	(
-		umask 077
-		{
-			echo "# Written by /etc/init.d/omniviewplus from /etc/config/omniviewplus."
-			[ -z "$1" ] || printf "token: '%s'\n" "$1"
-			[ -z "$2" ] || printf "enroll_token: '%s'\n" "$2"
-		} >"$new"
-	) && chmod 600 "$new" && mv -f "$new" "$SECRETS_FILE"
+	[ -d "$RUN_DIR" ] && [ ! -L "$RUN_DIR" ] || return 1
+	tmp=$(umask 077 && mktemp "$RUN_DIR/credentials.XXXXXX") || return 1
+	# Each line must be written: a full RAM disk must not leave a cut file.
+	if {
+		echo "# Written by /etc/init.d/omniviewplus from /etc/config/omniviewplus." &&
+			{ [ -z "$1" ] || printf "token: '%s'\n" "$1"; } &&
+			{ [ -z "$2" ] || printf "enroll_token: '%s'\n" "$2"; }
+	} >"$tmp" && chmod 600 "$tmp" && mv -f "$tmp" "$SECRETS_FILE"; then
+		return 0
+	fi
+	rm -f "$tmp"
+	return 1
+}
+
+# legacy_active: the script install's service is enabled, or disabled but
+# still running. Two agents would report this router as two devices.
+legacy_active() {
+	[ -x "$LEGACY_INIT" ] || return 1
+	"$LEGACY_INIT" enabled >/dev/null 2>&1 || "$LEGACY_INIT" running >/dev/null 2>&1
 }
 
 # not_starting REASON logs why the service stays down and removes the tokens
@@ -83,18 +100,29 @@ start_service() {
 		rm -f "$SECRETS_FILE"
 		return 0
 	fi
-	# Two agents would report as two devices. The documentation describes
-	# the one-time move from the script install to this package.
-	if [ -x "$LEGACY_INIT" ] && "$LEGACY_INIT" enabled; then
-		not_starting "the script install $LEGACY_INIT is still enabled; move its state.json and machine-id to $STATE_DIR, then run: $LEGACY_INIT disable"
+	# The documentation describes the one-time move from the script
+	# install to this package.
+	if legacy_active; then
+		not_starting "the script install $LEGACY_INIT is still enabled or running; copy its state.json and machine-id to $STATE_DIR, then run: $LEGACY_INIT stop; $LEGACY_INIT disable; /etc/init.d/omniviewplus start"
 		return 0
 	fi
 	if [ -z "$hub" ]; then
 		not_starting "option hub is empty"
 		return 0
 	fi
-	# Without any credential the agent would exit at once and procd would
-	# restart it every few seconds.
+	# An "@" may come with a password, so the value is never logged (P3-r).
+	case "$hub" in
+	*@*)
+		not_starting "option hub must not contain a user name or password"
+		return 0
+		;;
+	http://?* | https://?*) ;;
+	*)
+		not_starting "option hub must start with http:// or https://"
+		return 0
+		;;
+	esac
+	# Without any credential the agent would exit at once.
 	if [ -z "$token" ] && [ -z "$enroll_token" ] && [ ! -s "$STATE_DIR/state.json" ]; then
 		not_starting "set option token or enroll_token"
 		return 0
@@ -128,7 +156,12 @@ start_service() {
 	add_env OVP_WAN_PING_TARGETS "$wan_ping_targets"
 	add_env OVP_LOG_LEVEL "$log_level"
 	procd_set_param file /etc/config/omniviewplus
-	procd_set_param respawn 3600 5 0
+	# The agent exits only on a configuration error or a crash; it retries
+	# an unreachable hub itself. procd restarts it 5 s after an exit and
+	# gives up after 5 exits that come less than an hour after their start,
+	# instead of filling the log ring buffer every 5 s for good. A restart,
+	# a reload after a UCI change or the next boot tries again.
+	procd_set_param respawn 3600 5 5
 	procd_set_param stdout 1
 	procd_set_param stderr 1
 	procd_close_instance

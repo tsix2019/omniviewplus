@@ -62,7 +62,8 @@ reset() {
 	rm -rf "${tmp:?}/uci" "${tmp:?}/state" "${tmp:?}/run"
 	mkdir -p "$tmp/uci"
 	: >"$tmp/log"
-	legacy_enabled=1 # exit code of the legacy stub: 1 = disabled
+	legacy_enabled=1 # exit codes of the legacy stub: 1 = disabled
+	legacy_running=1 # 1 = not running
 }
 
 # shellcheck source=../files/omniviewplus.init
@@ -76,6 +77,7 @@ tc="constants"
 [ "$STATUS_FILE" = /var/run/ovp-agent/status.json ] || fail "STATUS_FILE=$STATUS_FILE"
 [ "$SECRETS_FILE" = /var/run/ovp-agent/credentials.yaml ] || fail "SECRETS_FILE=$SECRETS_FILE"
 [ "$LEGACY_INIT" = /etc/init.d/ovp-agent ] || fail "LEGACY_INIT=$LEGACY_INIT"
+[ "$NO_EXPORT" = 1 ] || fail "NO_EXPORT=$NO_EXPORT"
 # The remaining cases must not touch the real /etc or /var.
 STATE_DIR="$tmp/state"
 RUN_DIR="$tmp/run"
@@ -83,12 +85,16 @@ SECRETS_FILE="$tmp/run/credentials.yaml"
 LEGACY_INIT="$tmp/legacy-init"
 cat >"$LEGACY_INIT" <<EOF
 #!/bin/sh
-[ "\$1" = enabled ] || exit 2
-exit \$(cat "$tmp/legacy-state")
+case "\$1" in
+enabled) exit \$(cat "$tmp/legacy-enabled") ;;
+running) exit \$(cat "$tmp/legacy-running") ;;
+esac
+exit 2
 EOF
 chmod +x "$LEGACY_INIT"
 start() {
-	echo "$legacy_enabled" >"$tmp/legacy-state"
+	echo "$legacy_enabled" >"$tmp/legacy-enabled"
+	echo "$legacy_running" >"$tmp/legacy-running"
 	start_service
 }
 
@@ -124,8 +130,54 @@ uci token ovp_dev_x
 legacy_enabled=0
 start
 hasnt "open"
-has "logger -t omniviewplus not starting: the script install $LEGACY_INIT is still enabled; move its state.json and machine-id to $STATE_DIR, then run: $LEGACY_INIT disable"
+legacy_msg="logger -t omniviewplus not starting: the script install $LEGACY_INIT is still enabled or running; copy its state.json and machine-id to $STATE_DIR, then run: $LEGACY_INIT stop; $LEGACY_INIT disable; /etc/init.d/omniviewplus start"
+has "$legacy_msg"
 [ ! -e "$SECRETS_FILE" ] || fail "secrets file written for a refused start"
+
+tc="script install disabled but still running"
+reset
+uci enabled 1
+uci hub https://mon.example.com
+uci token ovp_dev_x
+legacy_running=0
+start
+hasnt "open"
+has "$legacy_msg"
+
+tc="hub with user info"
+for hub in https://user:s3cret@mon.example.com https://s3cret@mon.example.com; do
+	reset
+	uci enabled 1
+	uci hub "$hub"
+	uci token ovp_dev_x
+	start
+	hasnt "open"
+	has "logger -t omniviewplus not starting: option hub must not contain a user name or password"
+	hasnt "s3cret"
+	[ ! -e "$SECRETS_FILE" ] || fail "secrets file written for a refused start"
+done
+
+tc="hub without scheme"
+reset
+uci enabled 1
+uci hub mon.example.com
+uci token ovp_dev_x
+start
+hasnt "open"
+has "logger -t omniviewplus not starting: option hub must start with http:// or https://"
+
+tc="symlinked run directory"
+reset
+mkdir -p "$tmp/elsewhere"
+ln -s "$tmp/elsewhere" "$RUN_DIR"
+uci enabled 1
+uci hub https://mon.example.com
+uci token ovp_dev_x
+start
+hasnt "open"
+has "logger -t omniviewplus not starting: cannot write $SECRETS_FILE"
+[ -z "$(ls -A "$tmp/elsewhere")" ] || fail "a file was written through the symlink"
+rm -f "$RUN_DIR"
 
 tc="device token"
 reset
@@ -140,7 +192,7 @@ for line in "open" "set command /usr/bin/ovp-agent" "set command run" "set comma
 	"set env OVP_STATUS_FILE=/var/run/ovp-agent/status.json" "set env OVP_HUB=https://mon.example.com" \
 	"set env OVP_NAME=Living room router" \
 	"set env OVP_COLLECTORS=all" "set env OVP_PROBE_ALLOW=local" "set env OVP_LOG_LEVEL=info" \
-	"set file /etc/config/omniviewplus" "set respawn 3600" "set respawn 5" "set respawn 0" \
+	"set file /etc/config/omniviewplus" "set respawn 3600" "set respawn 5" \
 	"set stdout 1" "set stderr 1" "close"; do
 	has "$line"
 done
@@ -151,6 +203,8 @@ hasnt "OVP_CA_FILE"
 hasnt "OVP_GITHUB_MIRROR"
 hasnt "OVP_WAN_PING_TARGETS"
 hasnt "OVP_PROBE_WRITE"
+hasnt "set respawn 0" # retry 0 would restart a failing agent every 5 s for good
+[ "$(grep -c '^set respawn 5$' "$tmp/log")" = 2 ] || fail "respawn is not 3600 5 5"
 secret_has "token: 'ovp_dev_x'"
 if grep -q enroll_token "$SECRETS_FILE"; then fail "enroll_token written without a value"; fi
 # shellcheck disable=SC2012 # BusyBox may lack stat; ls -l is everywhere
@@ -170,13 +224,13 @@ if grep -q '^token:' "$SECRETS_FILE"; then fail "token written without a value";
 
 tc="token rewritten with a looser old file"
 uci token ovp_dev_z
-printf 'old\n' >"$SECRETS_FILE.new"
-chmod 644 "$SECRETS_FILE.new"
+chmod 644 "$SECRETS_FILE"
 start
 secret_has "token: 'ovp_dev_z'"
 # shellcheck disable=SC2012 # BusyBox may lack stat; ls -l is everywhere
 mode=$(ls -l "$SECRETS_FILE" | cut -c1-10)
 [ "$mode" = "-rw-------" ] || fail "secrets file mode $mode after a rewrite"
+[ "$(ls -A "$RUN_DIR")" = credentials.yaml ] || fail "temporary files left: $(ls -A "$RUN_DIR")"
 
 tc="saved device token only"
 reset
