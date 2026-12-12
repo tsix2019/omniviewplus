@@ -1,6 +1,6 @@
 # 第 3 期：OpenWrt 采集端真机验证
 
-对应第 3 期规格 3.4 末条与第 8 节验收标准 2、3、4，以及第 3 期计划 1 留给真机的检查（决定 P3-b、P3-q、P3-r、P3-s、P3-t，复审遗留项）。
+对应第 3 期规格 3.4 末条与第 8 节验收标准 2、3、4，以及第 3 期计划 1 留给真机的检查（决定 P3-b、P3-q、P3-r、P3-s、P3-t，复审遗留项）。验收标准 1 在本清单中只覆盖采集端一半：第 0.4 节（安装、上线）与第 5.1.1 行（「路由器」标签页显示 WAN 状态与延迟）；经软件源安装与 LuCI 页面填写由计划 2 追加到本清单末尾。验收标准 5 的「未验证」标注随本清单的结果更新；验收标准 7（群晖）属计划 3。
 
 编写时的代码：be482e3（计划 1 Task 16 的代码修复；本清单随后单独提交）
 编写日期：2026-12-13
@@ -92,7 +92,7 @@ uci commit omniviewplus
 | 日志进系统日志 | `logread -e ovp-agent \| tail -n 5` | 有 `connected to hub`；`logread \| grep -c '<令牌开头>'` 为 `0` | |
 | 状态文件 | `cat /var/run/ovp-agent/status.json; ls -l /var/run/ovp-agent/status.json; df /var/run/ovp-agent \| tail -n 1` | `"connected":true`，`device_id` 与面板一致，`hub` 不带用户信息，没有令牌；`-rw-r--r--`；所在文件系统是 `tmpfs` | |
 | 30 秒刷新 | 间隔 35 秒执行两次 `jsonfilter -i /var/run/ovp-agent/status.json -e '@.updated_at'` | 第二次比第一次大 30 左右 | |
-| 登录 shell 中识别为软件包安装 | `ovp-agent uninstall; echo $?` | 拒绝运行（提示由包管理器安装），退出码非 0；服务仍在运行 | |
+| 登录 shell 中识别为软件包安装 | `OVP_HUB= ovp-agent install --config /dev/null; echo $?` | `ovp-agent: install: this agent was installed by a package manager; …`，退出码 1。这条命令即使识别失败也不会安装任何东西（没有服务端地址，只会报配置错误、退出码 2）。`uninstall` 的拒绝在第 10 节卸载前再测 | |
 | 不支持的指标 | `ovp-agent diagnose \| grep 'unsupported metrics'` | 只列出本机确实没有的，例如没有 mwan3 时的 `wan.mwan3_online`、没有无线或没装 `rpcd-mod-iwinfo` 时的 `wifi.clients`、只用 odhcpd 时的 `dhcp.leases` | |
 
 ## 2. 重启、重载与停用
@@ -207,7 +207,7 @@ tcpdump -ni <wanb 的三层设备> -c 12 'icmp and (host 223.5.5.5 or host 1.1.1
 
 | # | 项 | 操作 | 期望 | 结果 |
 |---|---|---|---|---|
-| 5.5.1 | `lan` 有网关 | `lan` 用 DHCP 客户端或静态地址加 `option gateway`，重启采集端，等 2 分钟 | `diagnose` 中没有 `wan.up{wan}`；没有「WAN down」告警 | |
+| 5.5.1 | `lan` 有网关 | `lan` 用 DHCP 客户端或静态地址加 `option gateway`，重启采集端，等 2 分钟 | `diagnose` 中没有 `wan.up{wan}`；没有「WAN down」告警。`lan` 带默认路由，所以它本身算作 WAN：`wan.up{lan}` 为 1，「路由器」标签页有 `lan` 一行和经 `lan` 测得的延迟，这是预期行为，记下延迟即可 | |
 | 5.5.2 | `lan` 没有网关（文档写明的限制） | 去掉 `lan` 的网关，重启采集端 | `wan.up{wan}` 为 0，约 1 分钟后「WAN down」告警触发 | |
 | 5.5.3 | 按文档处理 | `uci set network.wan.auto='0'; uci commit network; /etc/init.d/network reload`（或删除 `wan` 接口），重启采集端 | 不再上报 `wan.up{wan}`；已触发的告警按第 5.2.4 行的行为保持，确认即可 | |
 
@@ -272,6 +272,7 @@ diff /tmp/ubi.before /tmp/ubi.after
 
 | 项 | 命令 | 期望 | 结果 |
 |---|---|---|---|
+| `uninstall` 拒绝运行 | `ovp-agent uninstall; echo $?` | `ovp-agent: uninstall: this agent was installed by a package manager; …`，退出码 1，服务仍在运行。放在这里做，是因为它若没有拒绝，就会真的删除服务和二进制；那样的话直接做下一行，并在结果中记下 | |
 | 卸载 | 24.10 `opkg remove omniviewplus-agent`；25.12 `apk del omniviewplus-agent` | 进程停止；`/usr/bin/ovp-agent`、`/etc/init.d/omniviewplus`、`/usr/share/ovp-agent/install-type` 消失；`/var/run/ovp-agent/` 下没有 `status.json` 和 `credentials.yaml` | |
 | 保留身份（P3-c） | `ls /etc/omniviewplus/` | `state.json`、`machine-id` 仍在（重装后以原设备上线；彻底删除用 `rm -r /etc/omniviewplus /etc/config/omniviewplus`） | |
 
@@ -296,7 +297,7 @@ diff /tmp/ubi.before /tmp/ubi.after
 | `mipsel_24kc` 的包，25.12.6 | `omniviewplus-agent-0.5.0-r1.apk`，3,838,683 字节（未解包核对内容；x86_64 的 apk 已在 rootfs 中核对过） |
 | 运行 | 两个包都没有在 MIPS 设备或模拟器上安装运行过：第 0.4 节以后的各行 |
 
-本任务在 be482e3 上用 `go run ./internal/agentsize -config .goreleaser.yaml -out <目录>` 测得的体积（与 2f2e12f 相比，只有 windows 两个目标各增加 2,560 字节）：
+本任务修复轮 1 之后用 `go run ./internal/agentsize -config .goreleaser.yaml -out <目录>` 测得的体积（与 2f2e12f 相比：windows/amd64 增加 3,584 字节，windows/arm64 增加 3,072 字节，darwin 两个目标增加 16 字节，其余不变）：
 
 | 目标 | 字节 | 上限 | 余量 |
 |---|---|---|---|
@@ -307,7 +308,7 @@ diff /tmp/ubi.before /tmp/ubi.after
 | linux/riscv64 | 9,306,274 | 10,485,760 | 1,179,486 |
 | linux/mipsle | 11,468,993 | 11,534,336 | 65,343 |
 | linux/mips | 11,468,993 | 11,534,336 | 65,343 |
-| windows/amd64 | 10,464,768 | 10,485,760 | 20,992 |
-| windows/arm64 | 9,532,928 | 10,485,760 | 952,832 |
-| darwin/amd64 | 10,564,704 | 11,534,336 | 969,632 |
+| windows/amd64 | 10,465,792 | 10,485,760 | 19,968 |
+| windows/arm64 | 9,533,440 | 10,485,760 | 952,320 |
+| darwin/amd64 | 10,564,720 | 11,534,336 | 969,616 |
 | darwin/arm64 | 9,888,258 | 11,534,336 | 1,646,078 |
