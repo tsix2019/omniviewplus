@@ -4,10 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"sort"
 	"strings"
 	"testing"
@@ -56,6 +60,15 @@ func TestWriteIsAtomicAndUsesTheSpecKeys(t *testing.T) {
 	}
 	if out, err := Read(path); err != nil || out != in {
 		t.Fatalf("Read = %+v, %v; want %+v", out, err, in)
+	}
+	if runtime.GOOS != "windows" {
+		fi, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if perm := fi.Mode().Perm(); perm != 0o644 {
+			t.Fatalf("mode = %v, want 0644", perm)
+		}
 	}
 	if err := Write(path, File{Version: "0.5.1"}); err != nil {
 		t.Fatal(err)
@@ -140,7 +153,7 @@ func TestDisconnectedCutsLongErrors(t *testing.T) {
 // (https://user:pass@host, which config.Validate accepts) must not reach it.
 func TestHubUserInfoIsNotWritten(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "status.json")
-	w := New(path, "0.5.0", "https://alice:s3cret@mon.example.com:8443/ovp", clock.NewFake(t0), slog.New(slog.DiscardHandler))
+	w := New(path, "0.5.0", "https://alice:s3cret@mon.example.com:8443/ovp?k=v#frag", clock.NewFake(t0), slog.New(slog.DiscardHandler))
 	writes := make(chan File, 1)
 	w.onWrite = func(f File) { writes <- f }
 	stop := w.Start(context.Background())
@@ -152,7 +165,7 @@ func TestHubUserInfoIsNotWritten(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s := string(b); strings.Contains(s, "alice") || strings.Contains(s, "s3cret") {
+	if s := string(b); strings.Contains(s, "alice") || strings.Contains(s, "s3cret") || strings.Contains(s, "k=v") || strings.Contains(s, "frag") {
 		t.Fatalf("status file leaks the hub credentials: %s", s)
 	}
 	for _, hub := range []string{"https://mon.example.com", "http://10.0.0.2:8080", ""} {
@@ -162,6 +175,81 @@ func TestHubUserInfoIsNotWritten(t *testing.T) {
 	}
 	if got := New(path, "v", "://user:pw@x", clock.NewFake(t0), nil).cur.Hub; got != "" {
 		t.Errorf("unparsable hub stored as %q, want empty", got)
+	}
+}
+
+// dialError returns the error net/http gives for a failed request to rawURL,
+// wrapped the way coder/websocket wraps it. net/http masks only the password
+// ("alice:***@"); a user name alone, such as a token, is printed as is.
+func dialError(t *testing.T, rawURL string) error {
+	t.Helper()
+	refused := errors.New("dial tcp 192.0.2.1:8443: connect: connection refused")
+	c := &http.Client{Transport: &http.Transport{
+		DialContext: func(context.Context, string, string) (net.Conn, error) { return nil, refused },
+	}}
+	resp, err := c.Get(rawURL)
+	if err == nil {
+		resp.Body.Close()
+		t.Fatal("request succeeded")
+	}
+	return fmt.Errorf("failed to WebSocket dial: %w", err)
+}
+
+// last_error carries dial errors, which embed the dialled URL; the file is
+// world-readable, so no user info, query or fragment may reach it.
+func TestLastErrorHasNoUserInfo(t *testing.T) {
+	cases := []struct{ hub, secret string }{
+		{"https://ovptok9f3e@mon.example.com:8443/ovp", "ovptok9f3e"},
+		{"https://alice:s3cret@mon.example.com:8443/ovp", "alice"},
+	}
+	for _, tc := range cases {
+		path := filepath.Join(t.TempDir(), "status.json")
+		w := New(path, "0.5.0", tc.hub, clock.NewFake(t0), slog.New(slog.DiscardHandler))
+		writes := make(chan File, 4)
+		w.onWrite = func(f File) { writes <- f }
+		err := dialError(t, tc.hub+"/ws/agent?probe=1#x")
+		if !strings.Contains(err.Error(), tc.secret) {
+			t.Fatalf("test premise: net/http no longer prints %q in %q", tc.secret, err)
+		}
+		w.Disconnected(err)
+		stop := w.Start(context.Background())
+		f := nextWrite(t, writes)
+		b, rerr := os.ReadFile(path)
+		stop()
+		if rerr != nil {
+			t.Fatal(rerr)
+		}
+		for _, leak := range []string{tc.secret, "s3cret", "***@", "probe=1", "#x"} {
+			if strings.Contains(string(b), leak) {
+				t.Errorf("hub %s: status file contains %q: %s", tc.hub, leak, b)
+			}
+		}
+		if !strings.Contains(f.LastError, "https://mon.example.com:8443/ovp/ws/agent") || !strings.Contains(f.LastError, "connection refused") {
+			t.Errorf("hub %s: last_error lost its useful part: %q", tc.hub, f.LastError)
+		}
+	}
+	// Scheme-less forms of the hub's user info and URLs of other hosts too.
+	w := New(filepath.Join(t.TempDir(), "s.json"), "v", "https://ovptok9f3e@mon.example.com", clock.NewFake(t0), nil)
+	w.Disconnected(errors.New(`proxy ovptok9f3e@mon.example.com refused; see http://bob:pw@other.example.org/x?token=1`))
+	w.mu.Lock()
+	got := w.cur.LastError
+	w.mu.Unlock()
+	for _, leak := range []string{"ovptok9f3e", "bob", "pw@", "token=1"} {
+		if strings.Contains(got, leak) {
+			t.Errorf("last_error contains %q: %q", leak, got)
+		}
+	}
+}
+
+func TestReportedKeepsTheLatestTime(t *testing.T) {
+	w := New(filepath.Join(t.TempDir(), "s.json"), "v", "h", clock.NewFake(t0), nil)
+	w.Reported(t0.Add(10 * time.Second))
+	w.Reported(t0) // a backfilled report collected earlier
+	w.mu.Lock()
+	got := w.cur.LastReportAt
+	w.mu.Unlock()
+	if got != t0.Unix()+10 {
+		t.Fatalf("LastReportAt = %d, want %d: an older report must not move it back", got, t0.Unix()+10)
 	}
 }
 

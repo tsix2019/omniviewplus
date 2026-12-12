@@ -11,6 +11,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"sync"
 	"time"
 
@@ -98,6 +100,8 @@ type Writer struct {
 	cur  File
 	wake chan struct{}
 
+	userInfo []string // the hub URL's user info as it may appear in errors
+
 	lastErr string     // owned by the run goroutine: last write error, logged once
 	onWrite func(File) // test hook, called after every successful write
 }
@@ -113,24 +117,61 @@ func New(path, version, hub string, clk clock.Clock, log *slog.Logger) *Writer {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Writer{
+	w := &Writer{
 		path: path,
 		clk:  clk,
 		log:  log,
 		cur:  File{Version: version, PID: os.Getpid(), Hub: withoutUserInfo(hub)},
 		wake: make(chan struct{}, 1),
 	}
+	if u, err := url.Parse(hub); err == nil && u.User != nil {
+		// Longest first: net/http prints "name:***@", a token-only URL "name@".
+		w.userInfo = []string{u.User.String() + "@", u.User.Username() + ":***@"}
+		if name := u.User.Username(); name != "" {
+			w.userInfo = append(w.userInfo, name+"@")
+		}
+	}
+	return w
 }
 
-// withoutUserInfo drops any user name and password from the hub URL: the
-// status file is world-readable. A URL that does not parse is left out.
+// withoutUserInfo drops any user name and password, the query and the
+// fragment from the hub URL: the status file is world-readable, and the
+// agent dials the URL without query and fragment. A URL that does not
+// parse is left out.
 func withoutUserInfo(hub string) string {
 	u, err := url.Parse(hub)
 	if err != nil {
 		return ""
 	}
 	u.User = nil
+	u.RawQuery, u.ForceQuery = "", false
+	u.Fragment, u.RawFragment = "", ""
 	return u.String()
+}
+
+// urlInText finds URLs in error messages. net/http quotes the URL of a
+// failed request, so quotes end a match.
+var urlInText = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^\s"'<>]+`)
+
+// redactURLs removes the user info, query and fragment of every URL in s.
+// Dial errors embed the dialled URL, and net/http masks only the password:
+// a token used as the user name would be printed in full.
+func redactURLs(s string) string {
+	return urlInText.ReplaceAllStringFunc(s, func(m string) string {
+		i := strings.Index(m, "://") + len("://")
+		scheme, rest := m[:i], m[i:]
+		if j := strings.IndexAny(rest, "?#"); j >= 0 {
+			rest = rest[:j]
+		}
+		host, path := rest, ""
+		if j := strings.IndexByte(rest, '/'); j >= 0 {
+			host, path = rest[:j], rest[j:]
+		}
+		if j := strings.LastIndexByte(host, '@'); j >= 0 {
+			host = host[j+1:]
+		}
+		return scheme + host + path
+	})
 }
 
 // Connected records a Welcome from the hub.
@@ -153,7 +194,12 @@ func (w *Writer) Disconnected(err error) {
 	}
 	msg := "connection closed"
 	if err != nil {
-		msg = validate.CleanString(err.Error(), maxErrorLen)
+		// Redact before cutting: a cut could split a URL before its "@".
+		msg = redactURLs(err.Error())
+		for _, ui := range w.userInfo {
+			msg = strings.ReplaceAll(msg, ui, "")
+		}
+		msg = validate.CleanString(msg, maxErrorLen)
 	}
 	w.update(func(f *File) {
 		f.Connected = false
@@ -162,13 +208,16 @@ func (w *Writer) Disconnected(err error) {
 }
 
 // Reported records when the last sent report was collected. It does not
-// trigger a write by itself.
+// trigger a write by itself. Backfilled reports can be sent after newer
+// live ones, so the latest collection time is kept.
 func (w *Writer) Reported(at time.Time) {
 	if w == nil {
 		return
 	}
 	w.mu.Lock()
-	w.cur.LastReportAt = at.Unix()
+	if u := at.Unix(); u > w.cur.LastReportAt {
+		w.cur.LastReportAt = u
+	}
 	w.mu.Unlock()
 }
 
