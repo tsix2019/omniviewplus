@@ -84,17 +84,25 @@ type Label struct{ Name, Value string }
 
 // Writer writes exposition lines. Callers must emit all samples of a family
 // right after its Family call.
+//
+// Only label values and HELP text are escaped. Family and Sample trust the
+// metric name, the type and the label names and write them as given, so
+// callers must pass MetricName(...) for names, TypeFor(...) (or another
+// valid type) for types, and constant label names. Never derive any of them
+// from collected or user-supplied data; put such data in label values.
 type Writer struct{ w *bufio.Writer }
 
 // NewWriter returns a buffered Writer; call Flush when done.
 func NewWriter(w io.Writer) *Writer { return &Writer{w: bufio.NewWriter(w)} }
 
-// Family writes the HELP and TYPE lines of a metric family.
+// Family writes the HELP and TYPE lines of a metric family. name and typ
+// are written unchecked; see Writer.
 func (w *Writer) Family(name, typ, help string) {
 	fmt.Fprintf(w.w, "# HELP %s %s\n# TYPE %s %s\n", name, EscapeHelp(help), name, typ)
 }
 
-// Sample writes one sample line. tsMS <= 0 omits the timestamp.
+// Sample writes one sample line. tsMS <= 0 omits the timestamp. name and
+// the label names are written unchecked; label values are escaped. See Writer.
 func (w *Writer) Sample(name string, labels []Label, value float64, tsMS int64) {
 	w.w.WriteString(name)
 	if len(labels) > 0 {
