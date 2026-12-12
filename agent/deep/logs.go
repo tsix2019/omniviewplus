@@ -195,7 +195,7 @@ func (m *logManager) pump(ctx context.Context, req *ovpv1.LogRequest) {
 	rc, err := m.backend.Logs(ctx, req.Name, req.Tail, req.Follow)
 	if err != nil {
 		if ctx.Err() == nil {
-			sendEOF(m.send, id, errText(err))
+			m.deliver(ctx, eofMessage(id, errText(err)))
 		}
 		return
 	}
@@ -249,15 +249,17 @@ func (m *logManager) pump(ctx context.Context, req *ovpv1.LogRequest) {
 			sent, last = true, m.clk.Now()
 		}
 		if err != nil {
+			// The end of the stream goes through deliver like the data, so a
+			// full queue cannot swallow the EOF the viewer waits for.
 			switch {
 			case ctx.Err() != nil:
 				// Cancelled by the hub, a disconnect or shutdown: nobody is listening.
 			case timedOut.Load():
-				sendEOF(m.send, id, "time limit reached")
+				m.deliver(ctx, eofMessage(id, "time limit reached"))
 			case errors.Is(err, io.EOF):
-				sendEOF(m.send, id, "")
+				m.deliver(ctx, eofMessage(id, ""))
 			default:
-				sendEOF(m.send, id, errText(err))
+				m.deliver(ctx, eofMessage(id, errText(err)))
 			}
 			return
 		}

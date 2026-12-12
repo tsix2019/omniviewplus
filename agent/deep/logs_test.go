@@ -470,3 +470,66 @@ func TestExtensionTellsLogStreamsWhetherItIsConnected(t *testing.T) {
 		t.Fatal("online after OnDisconnected")
 	}
 }
+
+// refuseFirstEOF refuses the first EOF frame, the way a full transport queue
+// would, and lets everything else through.
+func refuseFirstEOF() func(m *ovpv1.AgentMessage) bool {
+	var once sync.Once
+	return func(m *ovpv1.AgentMessage) bool {
+		if !m.GetLogChunk().GetEof() {
+			return false
+		}
+		refused := false
+		once.Do(func() { refused = true })
+		return refused
+	}
+}
+
+// A stream that ends on its own (the backend's EOF, a read error, a backend
+// that cannot open, the time limit) must still deliver its EOF when the
+// transport refuses the first attempt because its queue is full: otherwise
+// the panel's viewer waits until the hub's cap.
+func TestLogStreamEOFIsRetriedWhileSendQueueIsFull(t *testing.T) {
+	cases := []struct {
+		name    string
+		openErr error
+		end     func(w *io.PipeWriter)
+		step    time.Duration
+		want    string
+	}{
+		{name: "backend eof", end: func(w *io.PipeWriter) { w.Close() }, step: 100 * time.Millisecond, want: ""},
+		{name: "read error", end: func(w *io.PipeWriter) { w.CloseWithError(errors.New("boom")) }, step: 100 * time.Millisecond, want: "boom"},
+		{name: "open error", openErr: dockerapi.ErrNotFound, step: 100 * time.Millisecond, want: dockerapi.ErrNotFound.Error()},
+		{name: "time limit", end: func(*io.PipeWriter) {}, step: logMaxDuration, want: "time limit reached"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			b, clk := newPipeBackend(), testClock()
+			b.err = tc.openErr
+			s := &busySink{chanSink: newChanSink(), refuseF: refuseFirstEOF()}
+			m := newLogManager(b, s.send, clk)
+			m.minGap = 0
+			m.online = func() bool { return true }
+			m.start(request(9, "web"))
+			if tc.end != nil {
+				w := b.writer(t, "web")
+				w.Write([]byte("data"))
+				if c := s.next(t); string(c.GetData()) != "data" {
+					t.Fatalf("chunk = %v", c)
+				}
+				tc.end(w)
+			}
+			c := nextAdvancing(t, s.chanSink, clk, tc.step)
+			if c.GetStreamId() != 9 || !c.GetEof() || c.GetError() != tc.want {
+				t.Fatalf("chunk = %v, want an EOF with error %q", c, tc.want)
+			}
+			if n := s.refusedCount(); n != 1 {
+				t.Fatalf("refused %d sends, want the first EOF only", n)
+			}
+			m.wg.Wait()
+			if m.active() != 0 {
+				t.Fatal("stream not removed")
+			}
+		})
+	}
+}
