@@ -239,6 +239,13 @@ download_release() {
   [ "$got" = "$want" ] || die "SHA-256 mismatch for $file: want $want, got $got"
 }
 
+# set_version takes the value of --version, with or without a leading "v".
+# An empty one is an error: it would quietly mean "the latest release".
+set_version() {
+  VERSION="${1#v}"
+  [ -n "$VERSION" ] || die "--version needs a value (X.Y.Z)"
+}
+
 # Test hook: sourced with OVP_INSTALL_HUB_LIB=1, the script only defines its
 # variables and functions (deploy/install-hub_sig_test.go) and changes
 # nothing.
@@ -255,11 +262,11 @@ while [ $# -gt 0 ]; do
       ;;
     --github-mirror=*) MIRROR="${1#*=}"; shift ;;
     --version)
-      [ $# -ge 2 ] || die "--version needs a value"
-      VERSION="${2#v}"
+      [ $# -ge 2 ] || die "--version needs a value (X.Y.Z)"
+      set_version "$2"
       shift 2
       ;;
-    --version=*) VERSION="${1#*=}"; VERSION="${VERSION#v}"; shift ;;
+    --version=*) set_version "${1#*=}"; shift ;;
     --uninstall) UNINSTALL=1; shift ;;
     --purge) PURGE=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;

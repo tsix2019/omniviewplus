@@ -710,6 +710,11 @@ func TestInstallHubDryRun(t *testing.T) {
 			wantOut(t, "--dry-run --version", code, out, 0, "[dry-run] install release v1.2.0 (--version)")
 			code, out = run("--dry-run", "--version=1.2")
 			wantOut(t, "--version=1.2", code, out, 1, "invalid --version: 1.2")
+			// An empty version is an error, not "the latest release".
+			for _, args := range [][]string{{"--version", ""}, {"--version="}, {"--version", "v"}, {"--version=v"}, {"--version"}} {
+				code, out = run(append([]string{"--dry-run"}, args...)...)
+				wantOut(t, strings.Join(args, " "), code, out, 1, "--version needs a value (X.Y.Z)")
+			}
 			code, out = run("--dry-run", "--github-mirror", "https://mirror.example/")
 			if ghrelease.HasKey() {
 				wantOut(t, "--github-mirror", code, out, 0, "verify SHA256SUMS.sig with the embedded release key and openssl (required with --github-mirror")
