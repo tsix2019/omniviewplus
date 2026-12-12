@@ -1,6 +1,6 @@
 import type { Silence, SilenceInput } from '@/api/types'
 import type { ScopeType } from './rules'
-import { maxLength, required, type FormErrors } from './validation'
+import { maxBytes, required, type FormErrors } from './validation'
 
 export type SilenceDuration = '1h' | '4h' | '24h' | '7d' | 'custom'
 export const SILENCE_DURATIONS: readonly SilenceDuration[] = ['1h', '4h', '24h', '7d', 'custom']
@@ -67,7 +67,8 @@ export function validateSilenceForm(f: SilenceForm, now: number): FormErrors<'sc
     const scope = required(f.scope_value)
     if (scope) e.scope_value = scope
   }
-  const reason = maxLength(f.reason.trim(), 200)
+  // The hub limits the reason to 200 bytes.
+  const reason = maxBytes(f.reason.trim(), 200)
   if (reason) e.reason = reason
   const { start, end } = window(f, now)
   if (start === null) {
@@ -80,6 +81,14 @@ export function validateSilenceForm(f: SilenceForm, now: number): FormErrors<'sc
   return e
 }
 
-export function silenceState(s: Silence, now: number): 'active' | 'scheduled' {
-  return s.starts_at <= now ? 'active' : 'scheduled'
+export type SilenceState = 'active' | 'scheduled' | 'ended'
+
+// silenceState combines the hub's `active` flag, a snapshot taken when the
+// list was loaded, with the clock. A recurring silence is active only inside
+// its window, which only the hub computes; a one-shot silence is active from
+// its start to its end. ends_at 0 means a recurring silence never ends.
+export function silenceState(s: Silence, now: number): SilenceState {
+  if (s.ends_at > 0 && s.ends_at <= now) return 'ended'
+  if (s.recur !== '') return s.active ? 'active' : 'scheduled'
+  return s.active || s.starts_at <= now ? 'active' : 'scheduled'
 }

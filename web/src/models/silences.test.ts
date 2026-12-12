@@ -35,5 +35,22 @@ describe('silence form', () => {
     const s = { id: 1, scope_type: 'global' as const, scope_value: '', starts_at: NOW + HOUR, ends_at: NOW + 2 * HOUR, reason: '', created_by: 'a', created_at: 1, ...ONE_SHOT, recur: '' as const, active: false }
     expect(silenceState(s, NOW)).toBe('scheduled')
     expect(silenceState(s, NOW + HOUR)).toBe('active')
+    // The hub's active flag is a snapshot from the list request.
+    expect(silenceState({ ...s, active: true }, NOW)).toBe('active')
+    expect(silenceState({ ...s, active: true }, NOW + 2 * HOUR)).toBe('ended')
+    expect(silenceState(s, NOW + 3 * HOUR)).toBe('ended')
+  })
+
+  it('takes the state of a recurring silence from the hub', () => {
+    const w = { id: 1, scope_type: 'global' as const, scope_value: '', starts_at: NOW - HOUR, ends_at: 0, reason: '', created_by: 'a', created_at: 1, recur: 'daily' as const, weekdays: 0, start_minute: 0, duration_min: 60, tz: 'UTC', active: false }
+    expect(silenceState(w, NOW)).toBe('scheduled')
+    expect(silenceState({ ...w, active: true }, NOW)).toBe('active')
+    expect(silenceState({ ...w, active: true, ends_at: NOW - 1 }, NOW)).toBe('ended')
+  })
+
+  it('counts the reason in bytes, as the hub does', () => {
+    // 67 CJK characters are 201 bytes in UTF-8.
+    expect(validateSilenceForm({ ...emptySilenceForm(NOW), reason: '维'.repeat(67) }, NOW)).toEqual({ reason: { key: 'validation.maxBytes', params: { max: 200 } } })
+    expect(validateSilenceForm({ ...emptySilenceForm(NOW), reason: '维'.repeat(66) }, NOW)).toEqual({})
   })
 })

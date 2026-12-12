@@ -66,6 +66,7 @@
   "validation": {
     "required": "Required.",
     "maxLength": "At most {max} characters.",
+    "maxBytes": "At most {max} bytes (UTF-8).",
     "intRange": "Enter a whole number from {min} to {max}.",
     "number": "Enter a number.",
     "url": "Enter an address that starts with http:// or https://.",
@@ -577,8 +578,10 @@
     "createdBy": "Created by",
     "state": {
       "active": "Active",
-      "scheduled": "Scheduled"
+      "scheduled": "Scheduled",
+      "ended": "Ended"
     },
+    "scopeProbe": "Probe {name}",
     "end": "End silence",
     "endConfirm": "End this silence now?",
     "endAfterStart": "The end must be after the start and in the future.",
@@ -1154,6 +1157,43 @@
       "price": "The price note can be at most 64 bytes (UTF-8).",
       "iface": "The interface name can be at most 128 bytes (UTF-8).",
       "calibrate": "Enter a number of GiB between 0 and 8388608."
+    }
+  },
+  "maintenance": {
+    "title": "Maintenance windows",
+    "intro": "Recurring silences: alerts in scope are not sent during the window, every day or on the chosen weekdays.",
+    "add": "Add window",
+    "empty": "No maintenance windows.",
+    "dialogTitle": "New maintenance window",
+    "col": { "scope": "Scope", "schedule": "Schedule", "valid": "Valid", "reason": "Reason", "state": "State", "actions": "Actions" },
+    "scope": { "global": "Everything", "group": "Group", "device": "Device", "probe": "Probe" },
+    "scopeValue": "Applies to",
+    "recur": { "label": "Repeats", "daily": "Every day", "weekly": "On weekdays" },
+    "days": "Days",
+    "start": "Starts at (local time of the zone below)",
+    "duration": "Length (minutes)",
+    "tz": "Time zone",
+    "from": "Valid from (your time; empty = now)",
+    "until": "Valid until (your time; empty = no end)",
+    "reason": "Reason",
+    "everyDay": "Every day",
+    "nextDay": "(next day)",
+    "always": "Always",
+    "since": "From {time}",
+    "until2": "Until {time}",
+    "range": "{from} – {to}",
+    "inWindow": "In window",
+    "waiting": "Waiting",
+    "created": "Maintenance window added.",
+    "errors": {
+      "scopeValue": "Choose what the window applies to.",
+      "days": "Choose at least one weekday.",
+      "start": "Enter a start time.",
+      "duration": "The length must be between 1 and 1440 minutes.",
+      "tz": "Enter a time zone name such as Asia/Shanghai.",
+      "from": "The start date is not valid.",
+      "until": "The end must be in the future and after the start.",
+      "reason": "The reason can be at most 200 bytes."
     }
   }
 }

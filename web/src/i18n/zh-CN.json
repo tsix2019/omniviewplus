@@ -66,6 +66,7 @@
   "validation": {
     "required": "必填。",
     "maxLength": "最多 {max} 个字符。",
+    "maxBytes": "最多 {max} 字节（UTF-8）。",
     "intRange": "请输入 {min} 到 {max} 之间的整数。",
     "number": "请输入数字。",
     "url": "请输入以 http:// 或 https:// 开头的地址。",
@@ -577,8 +578,10 @@
     "createdBy": "创建人",
     "state": {
       "active": "生效中",
-      "scheduled": "计划中"
+      "scheduled": "计划中",
+      "ended": "已结束"
     },
+    "scopeProbe": "探测 {name}",
     "end": "结束静默",
     "endConfirm": "现在结束这个静默？",
     "endAfterStart": "结束时间必须晚于开始时间，并且在将来。",
@@ -1154,6 +1157,43 @@
       "price": "价格备注最多 64 字节（UTF-8）。",
       "iface": "网卡名称最多 128 字节（UTF-8）。",
       "calibrate": "请填写 0 到 8388608 之间的 GiB 数。"
+    }
+  },
+  "maintenance": {
+    "title": "维护窗口",
+    "intro": "周期性静默：在窗口时间内（每天或选定的星期几），范围内的告警不发送通知。",
+    "add": "添加窗口",
+    "empty": "没有维护窗口。",
+    "dialogTitle": "新建维护窗口",
+    "col": { "scope": "范围", "schedule": "时间", "valid": "有效期", "reason": "原因", "state": "状态", "actions": "操作" },
+    "scope": { "global": "全部", "group": "分组", "device": "设备", "probe": "探测" },
+    "scopeValue": "作用对象",
+    "recur": { "label": "重复", "daily": "每天", "weekly": "每周指定日" },
+    "days": "星期",
+    "start": "开始时间（下方时区的当地时间）",
+    "duration": "时长（分钟）",
+    "tz": "时区",
+    "from": "生效于（你的本地时间；留空为现在）",
+    "until": "失效于（你的本地时间；留空为一直有效）",
+    "reason": "原因",
+    "everyDay": "每天",
+    "nextDay": "（次日）",
+    "always": "一直有效",
+    "since": "自 {time} 起",
+    "until2": "至 {time}",
+    "range": "{from} – {to}",
+    "inWindow": "窗口中",
+    "waiting": "等待中",
+    "created": "已添加维护窗口。",
+    "errors": {
+      "scopeValue": "请选择作用对象。",
+      "days": "请至少选择一天。",
+      "start": "请填写开始时间。",
+      "duration": "时长须在 1 到 1440 分钟之间。",
+      "tz": "请填写时区名称，例如 Asia/Shanghai。",
+      "from": "生效时间无效。",
+      "until": "失效时间须晚于现在且晚于生效时间。",
+      "reason": "原因最多 200 字节。"
     }
   }
 }
