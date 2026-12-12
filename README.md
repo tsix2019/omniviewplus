@@ -24,7 +24,7 @@ Documentation: <https://tsix2019.github.io/omniviewplus/> ([中文](https://tsix
 - **Users and access control**: several users, three roles (admin, operator, viewer), TOTP two-step verification, API tokens and an audit log.
 - **REST API** described with OpenAPI.
 - **Operations**: scheduled local backups, configurable retention, disk-space protection.
-- **Verified updates**: update checks against GitHub Releases. `ovp-hub update` and `ovp-agent update` verify the Ed25519 signature of the checksum file; agent self-upgrade rolls back automatically. The check can be turned off.
+- **Verified updates**: update checks against GitHub Releases. `ovp-hub update`, `ovp-agent update` and agents receiving an upgrade pushed by the hub verify the Ed25519 signature of the checksum file; agent self-upgrade rolls back automatically. The check can be turned off.
 
 ### What it deliberately does not do
 

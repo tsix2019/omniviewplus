@@ -22,7 +22,7 @@
 | `OVP_PUBLIC_URL` | `public_url` | `--public-url` | 空 | 服务端的对外地址，必须是不含用户名密码、查询串和片段的 `http` 或 `https` 地址（服务端放在子路径下时可以带路径）。用于生成安装命令和通知中的链接。为空时通知中不带链接，安装命令则由请求的 `Host` 请求头生成（从不使用 `X-Forwarded-Host`），放在会改写 `Host` 的反向代理后面时地址会不对。放在反向代理后面时必须设置 |
 | `OVP_TLS_CERT` | `tls_cert` | `--tls-cert` | 空 | 证书文件。必须与 `OVP_TLS_KEY` 一起设置，服务端才会直接提供 HTTPS |
 | `OVP_TLS_KEY` | `tls_key` | `--tls-key` | 空 | 与 `tls_cert` 对应的私钥文件 |
-| `OVP_TRUSTED_PROXIES` | `trusted_proxies` | `--trusted-proxies` | 空 | 逗号分隔的 CIDR 网段或单个 IP 地址。只有来自这些地址的请求，其 `X-Forwarded-*` 请求头才被信任。放在反向代理或 CDN 后面时必须设置，否则每个客户端看起来都是代理本身：登录锁定按代理计算，状态页的所有访客共用一份限流额度 |
+| `OVP_TRUSTED_PROXIES` | `trusted_proxies` | `--trusted-proxies` | 空 | 逗号分隔的 CIDR 网段或单个 IP 地址。只有来自这些地址的请求，其 `X-Forwarded-*` 请求头才被信任。放在反向代理或 CDN 后面时必须设置，否则每个客户端看起来都是代理本身：登录锁定按代理计算，状态页的所有访客共用一份限流额度。它为空时，服务端每次启动最多记录两条警告：启动时，如果 `public_url` 是 `https` 而 `tls_cert` 为空（TLS 由服务端前面的代理终结）；以及第一个带有 `X-Forwarded-For` 或 `X-Forwarded-Proto` 请求头的请求到达时，警告中写明请求来自的地址。见[常见问题](/zh/guide/faq#trusted-proxies-warning) |
 
 ### 存储与保留期
 
@@ -85,7 +85,7 @@
 
 | 环境变量 | 文件键 | 参数 | 默认值 | 说明 |
 |---|---|---|---|---|
-| `OVP_UPDATE_CHECK` | `update.check` | `--update-check` | `true` | 是否从 GitHub Releases 检查新版本。关闭后，服务端也只向采集端提供不高于自身版本的采集端，见[检查更新](/zh/guide/update-checks) |
+| `OVP_UPDATE_CHECK` | `update.check` | `--update-check` | `true` | 是否从 GitHub Releases 检查新版本。关闭后，服务端也只向采集端提供不高于自身版本的采集端，并且无法获取 v0.4 及更新的采集端在推送升级时所需的签名清单，见[检查更新](/zh/guide/update-checks)和[服务端从哪里取得签名清单](/zh/guide/update-checks#signed-list) |
 | `OVP_GITHUB_MIRROR` | `update.github_mirror` | `--github-mirror` | 空 | 从 GitHub 下载时使用的镜像前缀 |
 | `OVP_LOG_LEVEL` | `log_level` | `--log-level` | `info` | `debug`、`info`、`warn` 或 `error` |
 
@@ -244,7 +244,7 @@ docker exec -it ovp-hub /opt/ovp-hub/ovp-hub user reset-password admin
 | `/api/v1/stream` | 面板的实时更新（SSE），反向代理不能缓冲它 |
 | `/api/v1/push/<令牌>` | 心跳探测的心跳（`GET` 或 `POST`，不需要登录；`HEAD` 返回 `405`），见[心跳探测](/zh/guide/alerts#heartbeat-push-probes) |
 | `/install.sh`、`/install.ps1` | 已填好服务端地址的采集端安装脚本 |
-| `/dl/` | 采集端二进制和 `SHA256SUMS`，供安装脚本和采集端升级使用。校验清单由服务端自己生成，没有签名，所以请给服务端配置 `https` 地址 |
+| `/dl/` | 采集端二进制和 `SHA256SUMS`，供安装脚本和采集端升级使用。校验清单由服务端自己生成，没有签名，所以请给服务端配置 `https` 地址。v0.4 及更新的采集端则按发布的签名清单校验推送的升级（见[推送升级的签名校验](/zh/guide/update-checks#signed-push)） |
 | `/metrics` | 以 Prometheus 格式导出最新的值，需要 API 令牌，见 [Prometheus](/zh/guide/prometheus) |
 | `/api/v1/auth/oidc/start`、`/api/v1/auth/oidc/callback` | [单点登录](/zh/guide/sso)。在身份提供方登记回调地址 `<public_url>/api/v1/auth/oidc/callback` |
 | `/status/<slug>`、`/api/v1/public/status/<slug>` | 已发布的[状态页](/zh/guide/status-pages)及其 JSON 和徽章，不需要登录。JSON 和徽章按客户端每分钟限 60 次 |

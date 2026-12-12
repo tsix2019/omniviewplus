@@ -36,7 +36,7 @@ Deleting a device also deletes the rules whose scope is that device (`scope_type
 
 ### Default rules
 
-A fresh installation starts with these global rules. You can edit, disable or delete them; deleted defaults do not come back after a restart.
+A fresh installation starts with these global rules. You can edit, disable or delete them; deleted defaults do not come back after a restart. The names below are the English ones; see [Names of the default rules](#default-rule-names).
 
 | Rule | Condition | Duration | Severity |
 |---|---|---|---|
@@ -59,6 +59,12 @@ Version 0.3 adds seven more global rules, on new installations and once when an 
 | Temperature high | `temp.celsius` > 85 on any sensor, recovers below 80 | 300 seconds | warning |
 
 All of them repeat every 1800 seconds. The two quota rules are at the same level, so at 96% both are firing. `traffic.days_left` turns negative once the service has expired, so the expiry reminder keeps repeating every 30 minutes until you change the plan's expiry date or the rule. The `traffic.*` metrics exist only for devices with a [traffic plan](#traffic-ledger), and the other four only where the agent collects them, so the new rules stay quiet on the other devices.
+
+### Names of the default rules {#default-rule-names}
+
+The default rules are named in the language chosen in the setup wizard when the first administrator was created: English or Simplified Chinese (on a Chinese hub, for example, `High CPU usage` is called `CPU 使用率过高`). The hub records that language once, as `install.locale`; on a hub upgraded to v0.4 it takes the language of the administrator with the lowest id. It never changes afterwards, also not when that administrator changes their own language.
+
+Default rules that existed before the language was known are renamed once. Only a global rule that still has exactly the default name, kind, metric, label, operator and threshold is renamed; changes to its severity, recovery threshold, duration, repeat interval, channels or enabled state do not count, so such a rule is renamed too, while a rule whose name or threshold you changed keeps its name. Rule names need not be unique, so a renamed default can end up with the same name as a rule of your own. Default rules added later, such as the v0.3 rules on an upgraded hub, are created in that language directly.
 
 ## How an alert moves through its states
 
@@ -317,6 +323,12 @@ The value is the HMAC-SHA256 of the raw request body, keyed with the secret. Com
 | Security | A login was locked after repeated failures, or an administrator's password was reset. Sent to all enabled channels, whatever their minimum severity |
 
 Messages contain a link to the device page when `OVP_PUBLIC_URL` is set; escalation messages link to the **Alerts** page instead.
+
+### Alert text and language {#alert-text}
+
+The **Alerts** page writes the description of each alert in your own language, from the alert's structured facts: the metric, label, operator, threshold and duration of a metric rule, how long an offline device has been silent, and the probe kind, target and number of failures in a row. Alerts that fired before v0.4 have no facts and show the hub's own text instead. Through the REST API the facts are the `facts` field of an alert (`null` for those older alerts); the metric, label and probe target in it come from users or agents, so show them as plain text.
+
+Everything else uses the hub's text, which is English: the messages sent to notification channels, and the alert entries of the [Attention](/guide/attention) page (their `detail`). The rule name in a message title is the rule's name as stored, so default rules appear in the language of the hub (see [Names of the default rules](#default-rule-names)).
 
 ### Delivery
 

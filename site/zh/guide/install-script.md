@@ -24,7 +24,7 @@ curl -fsSL https://mon.example.com/install.sh | sh -s -- --hub https://mon.examp
 ### 校验和能防什么
 
 - 从你的服务端下载时，脚本用服务端的 `/dl/SHA256SUMS` 校验文件。这份清单由服务端自己生成，没有签名，所以它只能防止下载损坏，并且信任服务端。请给服务端配置 `https` 地址（`OVP_PUBLIC_URL`），否则网络路径上的任何人都能把文件和清单一起替换。
-- 从 GitHub 下载时，脚本用发布版本的 `SHA256SUMS` 校验。脚本不检查签名文件 `SHA256SUMS.sig`，所以通过 `--github-mirror` 指定的镜像必须是你信任的。`ovp-agent update` 会检查签名；从面板推送的升级只按服务端公布的校验和检查。
+- 从 GitHub 下载时，脚本用发布版本的 `SHA256SUMS` 校验。脚本不检查签名文件 `SHA256SUMS.sig`，所以通过 `--github-mirror` 指定的镜像必须是你信任的。`ovp-agent update` 会检查签名；v0.4 及更新的采集端收到从面板推送的升级时也会检查（见[推送升级的签名校验](/zh/guide/update-checks#signed-push)）。
 - 对 `https` 地址，脚本使用会校验证书的 `curl`、GNU `wget` 或 `uclient-fetch`。除非加上 `--insecure-download`（接受连接未经验证的风险），否则脚本拒绝使用 BusyBox `wget`。
 
 ### 已测试的平台
@@ -89,7 +89,7 @@ export OVP_TOKEN
 
 | 系统 | 服务定义 | 运行身份 |
 |---|---|---|
-| systemd | `/etc/systemd/system/ovp-agent.service`，带加固选项 | 专用用户 `ovp-agent` |
+| systemd | `/etc/systemd/system/ovp-agent.service`，带加固选项；以及[升级助手](#upgrade-helper)的单元 `ovp-agent-upgrade.path` 和 `ovp-agent-upgrade.service` | 专用用户 `ovp-agent`；升级助手以 `root` 运行 |
 | OpenRC | `/etc/init.d/ovp-agent` | 专用用户 `ovp-agent` |
 | procd（OpenWrt） | `/etc/init.d/ovp-agent`，带自动重启 | `root` |
 | launchd（macOS） | `/Library/LaunchDaemons/com.tsix2019.omniviewplus.agent.plist` | `root` |
@@ -98,22 +98,70 @@ export OVP_TOKEN
 
 | 系统 | 采集端二进制 | 配置文件 | 状态目录 |
 |---|---|---|---|
-| systemd、OpenRC | `/opt/ovp-agent/ovp-agent`（并链接为 `/usr/local/bin/ovp-agent`） | `/etc/ovp-agent/config.yaml` | `/var/lib/ovp-agent` |
+| systemd | `/opt/ovp-agent/ovp-agent`，属于 `root`（并链接为 `/usr/local/bin/ovp-agent`） | `/etc/ovp-agent/config.yaml` | `/var/lib/ovp-agent`，其中有升级助手的投递目录 `/var/lib/ovp-agent/upgrade` |
+| OpenRC | `/opt/ovp-agent/ovp-agent`，属于服务用户（并链接为 `/usr/local/bin/ovp-agent`） | `/etc/ovp-agent/config.yaml` | `/var/lib/ovp-agent` |
 | procd（OpenWrt） | `/usr/bin/ovp-agent` | `/etc/ovp-agent/config.yaml` | `/etc/ovp-agent`（这样重启后不会丢失） |
 | launchd（macOS） | `/usr/local/bin/ovp-agent` | `/usr/local/etc/ovp-agent/config.yaml` | `/usr/local/var/ovp-agent` |
 
 配置文件里保存着令牌，所以只有 `root` 可读；在 systemd 和 OpenRC 上，服务用户也可读。如果系统没有受支持的服务管理器，`ovp-agent install` 会给出提示并停止；这时请用自己的守护程序运行 `ovp-agent run`。
 
+### systemd 上的升级助手 {#upgrade-helper}
+
+从 v0.4 起，systemd 安装让采集端程序不受服务用户控制：`/opt/ovp-agent` 和 `/opt/ovp-agent/ovp-agent` 属于 `root`（权限 `0755`），以 `ovp-agent` 身份运行的采集端无法修改它们。推送的升级改由一个特权助手完成：
+
+1. 采集端照常校验升级（见[推送升级的签名校验](/zh/guide/update-checks#signed-push)），然后把新二进制、`SHA256SUMS`、`SHA256SUMS.sig` 和一个请求放进它的投递目录 `<state_dir>/upgrade`（`/var/lib/ovp-agent/upgrade`，权限 `0700`）。
+2. `ovp-agent-upgrade.path` 发现请求后，启动 `ovp-agent-upgrade.service`，一个以 root 运行的一次性服务。这个单元先用 `sh` 和 `stat` 检查 `/opt/ovp-agent` 及其中的二进制属于 root、不是符号链接、只有 root 能写入；不满足就拒绝运行。
+3. 它以 `ovp-agent upgrade-helper` 运行已安装的、归 root 所有的二进制。助手不信任投递目录中的任何内容：它用自己内置的公钥验签，只接受本机所需、恰为请求版本且比当前版本新的文件，把它复制进 `/opt/ovp-agent` 并核对复制结果的哈希，然后替换二进制，旧版本保留为 `ovp-agent.bak`。
+4. 采集端以新版本重启。之后的确认，或者 60 秒内未被服务端接受时的回滚，同样经助手完成。
+
+助手单元没有网络，只有能力 `CAP_DAC_OVERRIDE`（用于进入投递目录），并且只能写入 `/opt/ovp-agent` 和状态目录。助手需要发布公钥：安装在 systemd 上的开发构建（占位公钥）完全收不到推送的升级，助手会拒绝每一个安装请求。
+
+OpenRC 和 Windows 保持原来的布局：程序目录归服务账户所有，由它自己替换二进制（见[以 root 身份运行采集端](#root-and-force)）。procd 和 launchd 本来就以 root 运行采集端，没有变化。
+
+#### 转换已有的安装 {#switch-to-root-layout}
+
+v0.4 之前在 systemd 上安装的采集端，收到推送的升级后仍保持旧布局：推送升级从不改变布局。要转换，先把服务端升级到 v0.4 或更新版本，然后在这台机器上重新执行安装命令，并像首次安装一样提供令牌（见[从 v0.1 升级采集端](#upgrade-from-v01)）。脚本从服务端下载并校验采集端，再运行它的 `install`，它会：
+
+- 把 `/opt/ovp-agent` 改归 root、权限设为 `0755`，然后只删除采集端自己留在其中的内容（`ovp-agent.bak`、`ovp-agent.failed` 和临时文件），并用一份新的、归 root 所有的副本替换二进制；
+- 在不跟随符号链接的前提下，为服务用户创建投递目录 `<state_dir>/upgrade`；
+- 写入并启用两个助手单元，然后重启采集端。
+
+`--dry-run` 会写明这一点："make /opt/ovp-agent and the binary root's, and register the upgrade helper units"。如果 `/opt/ovp-agent` 中还有其他内容，例如中断的 `ovp-agent update` 留下的 `.ovp-update-*` 目录，安装会停止并给出它的名字，同时说明如何安全地手动删除；删除后再执行一次安装。
+
+- **不要手动修改 `/opt/ovp-agent` 的属主**（例如 `chown -R root`）：请重新执行安装命令。它转换目录时不会遍历服务用户可能换成符号链接的任何内容，会拒绝不是它创建的内容，还会设置投递目录和单元，这些都是 `chown` 做不到的。
+- **不要在采用 root 布局的机器上执行 v0.4 之前的服务端给出的安装命令。** 旧的安装程序会把 `/opt/ovp-agent` 交还给服务用户。之后助手单元会拒绝运行（日志中写明 `/opt/ovp-agent` 必须属于 root），推送升级随之停止，直到你再次执行当前的安装命令。
+
+#### 排错
+
+```sh
+systemctl status ovp-agent-upgrade.path ovp-agent-upgrade.service
+journalctl -u ovp-agent-upgrade
+```
+
+助手会记录每个请求及其结果。助手 2 分钟内没有应答的推送会失败，提示 "the upgrade helper did not answer within 2 minutes"。
+
+路径单元每分钟最多启动助手 10 次，助手服务每分钟最多接受 10 次启动。采集端每次升级、确认或回滚只写一个请求，所以只有投递目录被灌满请求或遭到破坏（例如属主或权限被改动）时才会达到这些上限。这时单元以 `trigger-limit-hit` 或 `start-limit-hit` 失败，推送升级随之停止。在此期间，助手已经完成的升级也无法确认：采集端保留着备份，之后每次推送都只会让采集端重启、再次尝试确认，而不会升级它。恢复方法：排除原因（重新执行安装命令可以修复投递目录），等待一分钟，然后执行：
+
+```sh
+systemctl reset-failed ovp-agent-upgrade.path ovp-agent-upgrade.service
+systemctl start ovp-agent-upgrade.path
+```
+
+`systemctl cat ovp-agent-upgrade.path` 也写有这些步骤。在这一分钟内只执行 `reset-failed` 并不能解除上限。
+
 ### 以 root 身份运行采集端 {#root-and-force}
 
-在 systemd 和 OpenRC 上，`/opt/ovp-agent` 及其中的二进制属于服务用户 `ovp-agent`，这样采集端才能自行升级。这也意味着，攻击者一旦控制了采集端服务，就能替换这个二进制；之后如果 root 运行它，被替换的程序就以 root 身份运行。因此，绝不要以 root 身份运行已安装的二进制。
+二进制归谁所有取决于服务管理器：
 
-为此，`ovp-agent install`、`ovp-agent uninstall`、`ovp-agent update` 和 `ovp-agent diagnose` 以 root 身份启动时，会先检查自己所在的文件（`diagnose` 不需要 root，但运行的是同一个二进制）：该文件及其所在目录必须属于 root，且其所属组和其他用户都不能写入。不满足时，命令会停止并说明原因。已安装的 `/opt/ovp-agent/ovp-agent` 按设计永远通不过这项检查。请改用以下方式：
+- **systemd（v0.4 起）：** `/opt/ovp-agent` 及其中的二进制属于 root，所以可以以 root 身份运行已安装的二进制：`install`、`uninstall`、`update` 和 `diagnose` 都可以用 `sudo /opt/ovp-agent/ovp-agent ...` 执行。
+- **OpenRC，以及 v0.4 之前安装、尚未转换的 systemd 安装：** `/opt/ovp-agent` 及其中的二进制属于服务用户 `ovp-agent`，这样采集端才能自行升级。这也意味着，攻击者一旦控制了采集端服务，就能替换这个二进制；之后如果 root 运行它，被替换的程序就以 root 身份运行。因此，在这些系统上绝不要以 root 身份运行已安装的二进制。
+
+为此，`ovp-agent install`、`ovp-agent uninstall`、`ovp-agent update` 和 `ovp-agent diagnose` 以 root 身份启动时，会先检查自己所在的文件（`diagnose` 不需要 root，但运行的是同一个二进制）：该文件及其所在目录必须属于 root，且其所属组和其他用户都不能写入。不满足时，命令会停止并说明原因。在 OpenRC 上，以及尚未转换的 systemd 安装中，已安装的 `/opt/ovp-agent/ovp-agent` 按设计永远通不过这项检查；在 systemd 上，拒绝信息会提示你重新执行安装命令，由它把安装[转换](#switch-to-root-layout)为 root 布局。请改用以下方式：
 
 - 安装、重新安装或修复服务：再次运行安装脚本。它会下载并校验一份新的副本（属于 root），然后运行这份副本。
 - 卸载：使用 `install.sh --uninstall`（见下文）。脚本自己停止并移除服务，从不运行已安装的二进制。
-- 在命令行升级：以拥有该二进制的服务用户身份执行升级，然后重启服务：`sudo -u ovp-agent /opt/ovp-agent/ovp-agent update`，再执行 `systemctl restart ovp-agent` 或 `rc-service ovp-agent restart`。从面板推送的升级不需要这两步。
-- 诊断：同样以服务用户身份运行 `diagnose`：`sudo -u ovp-agent /opt/ovp-agent/ovp-agent diagnose`。
+- 在 OpenRC 上从命令行升级：以拥有该二进制的服务用户身份执行升级，然后重启服务：`sudo -u ovp-agent /opt/ovp-agent/ovp-agent update`，再执行 `rc-service ovp-agent restart`。从面板推送的升级不需要这两步。
+- 诊断：同样以服务用户身份运行 `diagnose`：`sudo -u ovp-agent /opt/ovp-agent/ovp-agent diagnose`。在 systemd 上，这也是查看服务所见内容的方法。
 
 请写出完整路径 `/opt/ovp-agent/ovp-agent`：在 RHEL 等系统上，`sudo` 只在它的 `secure_path` 中查找命令，而其中不包含 `/usr/local/bin`。系统没有安装 `sudo` 时，改用 `su -s /bin/sh ovp-agent -c '<命令>'`。服务用户没有登录 shell，所以 `su` 需要加上 `-s /bin/sh`。如果 `doas` 配置为允许 root 使用（默认通常不允许），也可以用 `doas -u ovp-agent <命令>`。
 
@@ -127,7 +175,7 @@ export OVP_TOKEN
 curl -fsSL https://mon.example.com/install.sh | sh -s -- --uninstall
 ```
 
-脚本通过服务管理器（`systemctl`、`rc-service` 和 `rc-update`、OpenWrt 上的 init 脚本，或 `launchctl`）停止并移除服务，然后删除二进制和 `/opt/ovp-agent`。它不运行已安装的 `ovp-agent`。`/opt/ovp-agent` 属于服务用户，服务用户可能在删除过程中把其中的某个目录换成符号链接，所以 root 从不遍历这个目录。脚本改为以 `ovp-agent` 用户的身份（通过 `su`）删除其中的内容，这样即使链接被替换，能删到的也只是该用户本来就能删除的文件。随后 root 删除已经清空的目录。如果有剩余内容，例如服务用户无法删除的文件，脚本会列出它并停止，请手动删除。缺少 `su` 时，脚本也会这样停止。手动删除时，要么先结束该用户的所有进程（`pkill -KILL -u ovp-agent`，然后确认 `pgrep -u ovp-agent` 没有任何输出），再以 root 身份删除；要么以 `ovp-agent` 用户的身份清空目录（该用户只能清空，不能删除目录本身），再以 root 身份执行 `rmdir /opt/ovp-agent`。在这些进程可能仍在运行时，不要直接执行 `sudo rm -rf /opt/ovp-agent`，否则符号链接的竞争问题又会出现。
+脚本通过服务管理器（`systemctl`、`rc-service` 和 `rc-update`、OpenWrt 上的 init 脚本，或 `launchctl`）停止并移除服务，然后删除二进制和 `/opt/ovp-agent`。在 systemd 上，它先停止并移除升级助手的单元。它不运行已安装的 `ovp-agent`。归 root 所有的 `/opt/ovp-agent`（v0.4 起的 systemd 安装）会被直接删除，除非其中有其他账户能写入的目录；这时脚本会停止并给出它的名字。在 OpenRC 上，以及尚未转换的 systemd 安装中，`/opt/ovp-agent` 属于服务用户，服务用户可能在删除过程中把其中的某个目录换成符号链接，所以 root 从不遍历这个目录。脚本改为以 `ovp-agent` 用户的身份（通过 `su`）删除其中的内容，这样即使链接被替换，能删到的也只是该用户本来就能删除的文件。随后 root 删除已经清空的目录。如果有剩余内容，例如服务用户无法删除的文件，脚本会列出它并停止，请手动删除。缺少 `su` 时，脚本也会这样停止。手动删除时，要么先结束该用户的所有进程（`pkill -KILL -u ovp-agent`，然后确认 `pgrep -u ovp-agent` 没有任何输出），再以 root 身份删除；要么以 `ovp-agent` 用户的身份清空目录（该用户只能清空，不能删除目录本身），再以 root 身份执行 `rmdir /opt/ovp-agent`。在这些进程可能仍在运行时，不要直接执行 `sudo rm -rf /opt/ovp-agent`，否则符号链接的竞争问题又会出现。
 
 ## Windows 采集端
 
@@ -137,11 +185,13 @@ curl -fsSL https://mon.example.com/install.sh | sh -s -- --uninstall
 & ([scriptblock]::Create((irm https://mon.example.com/install.ps1))) -Hub https://mon.example.com -Token <token>
 ```
 
-脚本把采集端安装到 `%ProgramFiles%\OmniViewPlus\agent\`，并注册名为 `OmniViewPlusAgent` 的 Windows 服务。配置文件和状态目录在 `%ProgramData%\OmniViewPlus\agent\` 下。它提供与 `install.sh` 同等的功能，参数为 PowerShell 写法：`-Hub`、`-Token`、`-EnrollToken`、`-Name`、`-GithubMirror`、`-NoService`、`-Uninstall`、`-DryRun`。Windows 采集端提供 amd64 和 arm64 构建。校验和的检查方式与 `install.sh` 相同。`install.ps1` 暂时没有与 `--probe-write` 对应的参数：要允许多步骤探测发送写请求，请在配置文件中加入 `probe_write: true` 并重启服务。
+脚本把采集端安装到 `%ProgramFiles%\OmniViewPlus\agent\`，并注册名为 `OmniViewPlusAgent` 的 Windows 服务。配置文件和状态目录在 `%ProgramData%\OmniViewPlus\agent\` 下。它提供与 `install.sh` 同等的功能，参数为 PowerShell 写法：`-Hub`、`-Token`、`-EnrollToken`、`-Name`、`-GithubMirror`、`-NoService`、`-ProbeWrite`、`-Uninstall`、`-DryRun`。Windows 采集端提供 amd64 和 arm64 构建。校验和的检查方式与 `install.sh` 相同。
+
+`-ProbeWrite` 对应 `--probe-write`：允许多步骤探测发送写请求；`-ProbeWrite:$false` 重新关闭；不写则保留已保存的选择。与 `-NoService` 同用时它不起作用，脚本会给出警告，请改为在 `config.yaml` 中设置 `probe_write`。Windows PowerShell 5.1 无法把 `-ProbeWrite:$false` 传给用 `powershell -File install.ps1` 启动的脚本；请按上面的方式以脚本块运行，或者使用 PowerShell 7。
 
 服务以它自己的虚拟账户 `NT SERVICE\OmniViewPlusAgent` 运行。这个账户由 Windows 管理，不与其他服务共用。它可以修改程序目录（自行升级需要）、读取配置文件、写入状态目录；普通用户这些都做不到。在旧版本（以 `LocalService` 运行）之上重新安装时，服务会改用新账户，并移除 `LocalService` 对程序目录的权限。从面板推送的升级不会更改账户，所以这样的采集端会继续以 `LocalService` 运行，直到你再次运行 `install.ps1`。
 
-由于服务账户可以修改程序目录，这里适用与 Linux 相同的规则：在管理员提示符下，从 `%ProgramFiles%\OmniViewPlus\agent\` 运行的 `ovp-agent.exe install`、`uninstall`、`update` 和 `diagnose` 会拒绝执行，除非加上 `--force`（见[以 root 身份运行采集端](#root-and-force)）。请改为在非管理员提示符下运行 `diagnose`。只有管理员和服务可以读取 `config.yaml`，所以要让它使用一份空配置：`& 'C:\Program Files\OmniViewPlus\agent\ovp-agent.exe' diagnose --config NUL`。要重新安装或从服务端获取最新的采集端，请再次运行 `install.ps1`。`-Uninstall` 通过服务管理器停止并删除服务，不运行已安装的 `ovp-agent.exe`。
+Windows 上没有 systemd 的升级助手，布局不变。由于服务账户可以修改程序目录，这里适用与 OpenRC 相同的规则：在管理员提示符下，从 `%ProgramFiles%\OmniViewPlus\agent\` 运行的 `ovp-agent.exe install`、`uninstall`、`update` 和 `diagnose` 会拒绝执行，除非加上 `--force`（见[以 root 身份运行采集端](#root-and-force)）。请改为在非管理员提示符下运行 `diagnose`。只有管理员和服务可以读取 `config.yaml`，所以要让它使用一份空配置：`& 'C:\Program Files\OmniViewPlus\agent\ovp-agent.exe' diagnose --config NUL`。要重新安装或从服务端获取最新的采集端，请再次运行 `install.ps1`。`-Uninstall` 通过服务管理器停止并删除服务，不运行已安装的 `ovp-agent.exe`。
 
 直接写在命令里的令牌会保存进 PowerShell 历史记录，在开启了脚本块日志的机器上还会进入事件日志。要避免这一点，先把令牌放进环境变量，命令里不再写这个参数：
 
@@ -182,16 +232,79 @@ less install-hub.sh
 sudo sh install-hub.sh
 ```
 
-脚本下载最新版本，用该版本的 `SHA256SUMS` 校验压缩包，安装到 `/opt/ovp-hub`（数据目录 `/var/lib/ovp-hub`），创建 `ovp-hub` 用户并启动 `ovp-hub` 服务。配置写在 `/etc/ovp-hub/ovp-hub.env` 中，脚本会创建这个文件并附上被注释掉的示例，修改后重启服务即可。再次执行脚本即为升级。脚本只校验来自同一个 GitHub 地址的 SHA-256 清单，不校验 `SHA256SUMS.sig`。参数：
+脚本下载最新版本并校验（见下文），安装到 `/opt/ovp-hub`（数据目录 `/var/lib/ovp-hub`），创建 `ovp-hub` 用户并启动 `ovp-hub` 服务。配置写在 `/etc/ovp-hub/ovp-hub.env` 中，脚本会创建这个文件并附上被注释掉的示例，修改后重启服务即可。再次执行脚本即为升级。参数：
 
 | 参数 | 含义 |
 |---|---|
-| `--github-mirror URL` | GitHub 下载地址的前缀 |
+| `--github-mirror URL` | GitHub 下载地址的前缀。发布版本仍然向 `api.github.com` 查询，并且签名必须通过校验（见下文） |
+| `--version X.Y.Z` | 安装这个版本而不是最新版本，可以带前缀 `v`。使用 `--github-mirror` 且无法访问 `api.github.com` 时必须指定 |
 | `--uninstall` | 停止并删除服务与程序文件 |
 | `--purge` | 与 `--uninstall` 一起使用：同时删除数据目录和配置文件 |
-| `--dry-run` | 只打印将要执行的操作，不做任何改动 |
+| `--dry-run` | 只打印将要执行的操作，不做任何改动；使用镜像时还会说明本机的 OpenSSL 能否校验签名 |
 
 脚本完成后，打开 `http://<this-host>:4399` 创建管理员。初始化向导会要求输入一次性安装码：`sudo cat /var/lib/ovp-hub/setup-code`，或在 `journalctl -u ovp-hub` 中查找包含 `setup_code=` 的那一行。脚本结束时也会打印这两个位置。在管理员创建之前，每次重启都会生成新的安装码，见[常见问题](/zh/guide/faq)。
+
+#### 脚本如何校验发布版本 {#hub-signature}
+
+1. 向 `https://api.github.com/repos/tsix2019/omniviewplus/releases/latest` 查询最新版本的标签：直接访问，从不经过镜像；用 `--version` 指定版本时不查询。不用镜像时，如果无法访问该接口，脚本给出警告，改为取 `releases/latest` 下列出的最新服务端压缩包；使用镜像时则停止，并要求用 `--version` 指定版本。
+2. 下载该版本的 `SHA256SUMS` 和 `SHA256SUMS.sig`（指定了镜像时经镜像下载），用脚本内置的发布公钥和 `openssl pkeyutl -verify -rawin` 验证 Ed25519 签名。这需要 OpenSSL 3.0 或更新版本；在信任 `openssl` 之前，脚本先用一组内置的测试签名检查它。
+3. `SHA256SUMS` 必须恰好列出第 1 步所得版本的 `ovp-hub_<version>_linux_<arch>.tar.gz`，所以镜像无法用一个较旧的、同样签过名的发布来冒充。
+4. 压缩包必须与它在清单中的 SHA-256 一致。
+
+无法校验签名时的处理：
+
+| 情况 | 不带 `--github-mirror` | 带 `--github-mirror` |
+|---|---|---|
+| 脚本中还没有正式的发布公钥（占位值） | 记录 "no release key is embedded in this script; skipping the SHA256SUMS signature check" 后继续安装，经 HTTPS 从 github.com 下载并校验 SHA-256 | 拒绝："release key not set"。在维护者生成正式密钥之前，无法经镜像安装 |
+| 没有 `openssl`，或版本低于 3.0（OpenSSL 1.1.1 没有 `-rawin`：Debian 11、Ubuntu 20.04、RHEL 8 及其衍生版；BusyBox 和 slim 镜像没有 `openssl`） | 给出警告，只校验 SHA-256 | 拒绝，并给出解决办法（见下文）。没有跳过校验的参数 |
+| 签名不匹配 | 拒绝 | 拒绝 |
+
+Debian 12、Ubuntu 22.04 及更新版本、RHEL 9 默认装有 OpenSSL 3；Alpine 3.17 及更新版本请先执行 `apk add openssl`。
+
+本机无法校验时，要经镜像安装，有以下办法：不用 `--github-mirror`；安装或升级到 OpenSSL 3.0 或更新版本；或者在另一台机器上手动校验，再手动安装压缩包，步骤如下。
+
+1. 在装有 OpenSSL 3 的机器上，下载该发布的 `SHA256SUMS`、`SHA256SUMS.sig` 和 `ovp-hub_<version>_linux_<arch>.tar.gz`。把 `install-hub.sh` 中 `# BEGIN OVP RELEASE KEY` 与 `# END OVP RELEASE KEY` 之间的公钥（从 `-----BEGIN PUBLIC KEY-----` 到 `-----END PUBLIC KEY-----` 的几行）保存为 `release-key.pem`。脚本要取自你信任的仓库，而不是镜像。
+2. 验证签名，确认清单中有你要的版本，再校验压缩包：
+
+   ```sh
+   openssl base64 -d -A -in SHA256SUMS.sig -out SHA256SUMS.sig.bin
+   openssl pkeyutl -verify -pubin -inkey release-key.pem -rawin -in SHA256SUMS -sigfile SHA256SUMS.sig.bin
+   grep ' ovp-hub_<version>_linux_<arch>.tar.gz$' SHA256SUMS
+   sha256sum --check --ignore-missing SHA256SUMS
+   ```
+
+   `pkeyutl` 必须输出 "Signature Verified Successfully" 并以状态 0 退出，`sha256sum` 必须报告压缩包为 `OK`。任何一步失败都请停止。
+3. 把压缩包复制到服务端所在的机器，以 root 身份安装。首次安装：
+
+   ```sh
+   mkdir /tmp/ovp-hub-x && tar -xzf ovp-hub_<version>_linux_<arch>.tar.gz -C /tmp/ovp-hub-x
+   id ovp-hub >/dev/null 2>&1 || useradd --system --user-group --home-dir /var/lib/ovp-hub --no-create-home --shell /usr/sbin/nologin ovp-hub
+   mkdir -p /opt/ovp-hub /etc/ovp-hub /var/lib/ovp-hub
+   chmod 0700 /var/lib/ovp-hub && chown ovp-hub:ovp-hub /var/lib/ovp-hub
+   install -m 0755 -o ovp-hub -g ovp-hub /tmp/ovp-hub-x/ovp-hub /opt/ovp-hub/ovp-hub
+   cp -R /tmp/ovp-hub-x/agents /opt/ovp-hub/agents && chown -R -h ovp-hub:ovp-hub /opt/ovp-hub
+   ln -sf /opt/ovp-hub/ovp-hub /usr/local/bin/ovp-hub
+   install -m 0644 /tmp/ovp-hub-x/deploy/ovp-hub.service /etc/systemd/system/ovp-hub.service
+   systemctl daemon-reload && systemctl enable --now ovp-hub.service
+   ```
+
+   在没有 `useradd` 的 Alpine 上，用 `addgroup -S ovp-hub` 和 `adduser -S -D -H -h /var/lib/ovp-hub -s /sbin/nologin -G ovp-hub ovp-hub` 创建用户。配置同样写在 `/etc/ovp-hub/ovp-hub.env` 中（权限 `0640`，属主 `root:ovp-hub`）。
+
+   手动升级已有的安装时，同样按上面第一行把压缩包解压到 `/tmp/ovp-hub-x`，但绝不要直接复制进 `/opt/ovp-hub`：它属于服务用户，服务用户可能在其中放了符号链接，`cp` 或 `install` 会跟随它。请照脚本的做法，在旁边一个归 root 所有的目录里准备好文件，再用改名的方式放进去：
+
+   ```sh
+   stage=$(mktemp -d /opt/.ovp-hub-stage.XXXXXX)
+   install -m 0755 -o ovp-hub -g ovp-hub /tmp/ovp-hub-x/ovp-hub "$stage/ovp-hub"
+   cp -R /tmp/ovp-hub-x/agents "$stage/agents" && chown -R -h ovp-hub:ovp-hub "$stage/agents"
+   mv -fT "$stage/ovp-hub" /opt/ovp-hub/ovp-hub
+   mv -T /opt/ovp-hub/agents "$stage/old-agents" && mv -T "$stage/agents" /opt/ovp-hub/agents
+   rm -rf "$stage" /tmp/ovp-hub-x
+   systemctl restart ovp-hub
+   ```
+
+   服务端装好之后，`ovp-hub update` 会用它自己内置的公钥校验发布版本，经镜像下载也是如此，所以只有首次安装需要这样做。
+
+这项校验防的是镜像和被改动的下载。它保护不了没有可用 OpenSSL 3、又不经镜像安装的机器：这时脚本和 v0.4 之前一样，依靠到 github.com 的 HTTPS 和 SHA-256，并在警告中说明这一点。如果这对你很重要，请安装 OpenSSL 3 或手动校验。
 
 ### 手动安装
 
@@ -210,9 +323,9 @@ sudo sh install-hub.sh
 
    在管理员创建之前，服务端启动时会把一次性安装码写入日志（包含 `setup_code=` 的那一行），并写入数据目录下的 `setup-code`，这里就是 `./data/setup-code`。初始化向导会要求输入它。
 
-压缩包里还有一个 `agents/` 目录，包含全部架构的采集端。服务端启动时会导入它，安装脚本就可以从服务端下载采集端。
+压缩包里还有一个 `agents/` 目录，包含全部架构的采集端。服务端启动时会导入它，安装脚本就可以从服务端下载采集端。这些采集端不带签名清单，见[服务端从哪里取得签名清单](/zh/guide/update-checks#signed-list)。
 
-发布版本里还有 `SHA256SUMS.sig`，它是对 `SHA256SUMS` 的 Ed25519 签名。`ovp-hub update` 和 `ovp-agent update` 会校验它；安装脚本和服务端推送的升级不校验。
+发布版本里还有 `SHA256SUMS.sig`，它是对 `SHA256SUMS` 的 Ed25519 签名。`ovp-hub update`、`ovp-agent update`、`install-hub.sh`，以及 v0.4 起收到推送升级的采集端都会校验它；手动校验的方法见[脚本如何校验发布版本](#hub-signature)。采集端安装脚本不校验。
 
 服务端默认监听 `:4399`，在 Linux 上把数据保存在 `/var/lib/ovp-hub`。修改方法见[服务端配置](/zh/reference/hub-config)；仓库的 [`deploy/` 目录](https://github.com/tsix2019/omniviewplus/tree/main/deploy)中有 systemd 单元和 nginx 反向代理示例。
 

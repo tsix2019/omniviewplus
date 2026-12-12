@@ -42,7 +42,7 @@ ovp:
       - title: 单个二进制，单个 SQLite 文件
         details: 服务端是内嵌网页面板的单个静态二进制，不需要 MongoDB、InfluxDB 或 Redis。内置定时本地备份。
       - title: 经过校验的更新
-        details: 服务端每天检查一次 GitHub Releases，有新版本时提示。`ovp-hub update` 和 `ovp-agent update` 会校验校验和文件的签名。检查可以关闭。
+        details: 服务端每天检查一次 GitHub Releases，有新版本时提示。`ovp-hub update`、`ovp-agent update` 以及收到推送升级的采集端都会校验校验和文件的签名。检查可以关闭。
       - title: 中英双语
         details: 面板和本文档同时维护简体中文和英文。支持浅色与深色主题，手机浏览器可用，可安装为 PWA。
   screenshots:

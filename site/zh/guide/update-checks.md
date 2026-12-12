@@ -15,11 +15,15 @@ OmniViewPlus 通过 GitHub Releases 检查新版本。本页说明会发送什�
 
 ## 下载校验
 
-每个发布都包含 `SHA256SUMS` 及其 Ed25519 签名 `SHA256SUMS.sig`。公钥内置在 `ovp-hub` 和 `ovp-agent` 中。没有内置发布公钥的构建，会拒绝安装任何从 GitHub 下载的文件。
+每个发布都包含 `SHA256SUMS` 及其 Ed25519 签名 `SHA256SUMS.sig`。从 v0.4 起，`SHA256SUMS` 除压缩包外还列出未压缩的采集端二进制 `ovp-agent_<version>_<os>_<arch>`（Windows 为 `.exe`）：服务端在 `/dl/` 下提供、并推送给采集端的正是这些文件。公钥内置在 `ovp-hub` 和 `ovp-agent` 中。没有内置发布公钥的构建，会拒绝安装任何从 GitHub 下载的文件。
 
 服务端或采集端每次从 GitHub 下载时（`ovp-hub update`、`ovp-agent update`，以及服务端为推送升级获取采集端二进制），都会先用内置公钥验证 `SHA256SUMS` 的签名，再把文件的 SHA-256 与清单比对。任何一步不通过，文件都会被拒绝。
 
-在面板中推送升级时，采集端不会访问 GitHub。它从你的服务端下载二进制，并按服务端告知的 SHA-256 和大小校验，这一步信任的是你的服务端，所以被攻破的服务端可以推送被修改的采集端。这是已知限制，计划在第二阶段通过向采集端转发带签名的校验和来解决。请给服务端配置 `https` 地址（`OVP_PUBLIC_URL`），避免下载在途中被篡改。
+在面板中推送的升级由采集端自己验签，见[推送升级的签名校验](#signed-push)。`deploy/install-hub.sh` 用 OpenSSL 验签，见[不用 Docker 安装服务端](/zh/guide/install-script#hub-signature)。采集端安装脚本 `install.sh` 和 `install.ps1` 只校验 SHA-256。
+
+::: warning 发布公钥目前仍是占位值
+在维护者生成正式的发布签名密钥之前，源代码中的公钥是全零的占位值，任何签名都无法通过。使用它的构建属于开发构建：`ovp-hub update` 和 `ovp-agent update` 拒绝所有下载；推送的升级只按服务端公布的 SHA-256 校验（在 systemd 上则根本不会安装）；`install-hub.sh` 跳过签名校验，并拒绝 `--github-mirror`。在正式密钥就位之前，发布流程会拒绝发布（`relsign check`），所以本页所述的保护适用于用该密钥签名的发布。
+:::
 
 ## 升级服务端
 
@@ -35,9 +39,12 @@ OmniViewPlus 通过 GitHub Releases 检查新版本。本页说明会发送什�
 有两种方式：
 
 - **在面板中推送。** 操作员或管理员打开设备详情页，点击**升级采集端**。这个按钮只对在线、且以普通二进制方式安装的采集端可用。
-- **在机器上执行。** 运行 `ovp-agent update`（或 `ovp-agent update --check`）。它从 GitHub 或你的镜像下载，而不是从服务端，并且不会自行重启服务：完成后请重启服务。在 systemd 和 OpenRC 上，请以拥有该二进制的服务用户身份运行：`sudo -u ovp-agent /opt/ovp-agent/ovp-agent update`。以 root 身份（或在 Windows 的管理员提示符下）从已安装的二进制运行时，除非加上 `--force`，它会拒绝执行，见[以 root 身份运行采集端](/zh/guide/install-script#root-and-force)。在 Windows 上请改为再次运行 `install.ps1`。
+- **在机器上执行。** 运行 `ovp-agent update`（或 `ovp-agent update --check`）。它从 GitHub 或你的镜像下载，而不是从服务端，并且不会自行重启服务：完成后请重启服务。由谁运行取决于二进制归谁所有：
+  - systemd，且采用 v0.4 起的 root 布局（见 [systemd 上的升级助手](/zh/guide/install-script#upgrade-helper)）：以 root 身份运行 `sudo /opt/ovp-agent/ovp-agent update`，然后执行 `sudo systemctl restart ovp-agent`。
+  - OpenRC，以及 v0.4 之前安装、尚未转换的 systemd 安装：以拥有该二进制的服务用户身份运行 `sudo -u ovp-agent /opt/ovp-agent/ovp-agent update`。以 root 身份运行时，除非加上 `--force`，它会拒绝运行这个二进制，见[以 root 身份运行采集端](/zh/guide/install-script#root-and-force)。
+  - Windows：请改为再次运行 `install.ps1`。
 
-通过面板升级时，采集端从你的服务端下载新二进制，试运行一次以确认版本号正确，把旧二进制保留为备份，然后以退出码 10 退出，让服务管理器启动新版本。`ovp-agent install` 安装的采集端服务都配置为任何退出后自动重启。
+通过面板升级时，采集端从你的服务端下载新二进制，试运行一次以确认版本号正确，把旧二进制保留为备份，然后以退出码 10 退出，让服务管理器启动新版本。`ovp-agent install` 安装的采集端服务都配置为任何退出后自动重启。在 systemd 上，替换由归 root 所有的升级助手完成，见 [systemd 上的升级助手](/zh/guide/install-script#upgrade-helper)。
 
 新版本随后有 60 秒时间连上服务端并被接受。如果超时，采集端会换回旧二进制并以退出码 11 退出，服务管理器会重新启动旧版本；成功则删除备份。
 
@@ -45,11 +52,49 @@ OmniViewPlus 通过 GitHub Releases 检查新版本。本页说明会发送什�
 
 用 Docker 安装的采集端不会替换自身，收到推送的升级时会回复 "managed install"，升级方法是拉取新镜像。
 
+### 推送升级的签名校验 {#signed-push}
+
+从 v0.4 起，内置发布公钥的采集端只接受附带该发布 `SHA256SUMS` 与 `SHA256SUMS.sig` 的推送升级。采集端用自己内置的公钥验签，在清单中查找自己的文件名 `ovp-agent_<version>_<os>_<arch>`，并按清单中的哈希校验下载的文件。文件名里带有版本号，采集端只安装这个确切的版本，且从不降级，所以被攻破的服务端最多只能让它安装一个确实发布过的更新版本，既不能推送自制的二进制，也不能推送旧版本。这样的采集端通过能力 `upgrade.signed` 告知服务端。
+
+- 以下推送会被采集端拒绝：没有附带清单、签名无效、清单中没有它的文件、服务端公布的哈希与清单不一致。采集端在日志中记录原因并报告给服务端，服务端以 `agent upgrade failed` 记录采集端给出的错误，例如 "the hub sent no signed checksum list; upgrade the hub, or put SHA256SUMS and SHA256SUMS.sig of this release on it; a development build of the hub never sends one"。
+- **先升级服务端。** v0.4 之前的服务端不发送清单，所以 v0.4 及更新的采集端会拒绝它推送的所有升级。
+- 服务端的开发构建（占位公钥）从不保存、获取或发送清单，即使你把文件放到它上面也一样，也不会返回 `409`：发布版采集端会以上面的消息拒绝它的推送。请运行服务端的发布构建。
+- 采集端的开发构建（占位公钥）不声明 `upgrade.signed`。它像 v0.4 之前一样只按服务端公布的 SHA-256 校验下载，并记录一次日志。在 systemd 上它根本不会安装推送的升级，因为升级助手要求发布公钥。
+- v0.4 之前的采集端从不要求清单，服务端照旧只带 SHA-256 向它们推送。
+
+### 服务端从哪里取得签名清单 {#signed-list}
+
+服务端把每个采集端版本的清单和采集端文件放在一起：`<data_dir>/agents/<version>/SHA256SUMS` 和 `SHA256SUMS.sig`。来源有三种：
+
+1. 从 GitHub 下载采集端时，把该发布已验证的清单一并保存。
+2. 推送一个还没有清单的版本、且检查更新已开启时，获取发布 `v<version>` 的这两个文件：在 `api.github.com` 上查找该发布，文件经你设置的镜像下载，验签通过后保存。获取失败后，10 分钟内不再为这个版本访问 GitHub。
+3. 离线环境下由你自己放进去（见下文），或者放在服务端二进制旁 `agents` 目录中、与捆绑的采集端放在一起，服务端在下次启动时导入。
+
+服务端发布包里捆绑的采集端不带清单：发布的 `SHA256SUMS` 也列出服务端压缩包本身，所以它不可能放在这个压缩包里。因此，关闭了检查更新的服务端要先放好离线副本，才能向带 `upgrade.signed` 的采集端推送。v0.4 之前的发布没有列出未压缩的采集端，它们的清单不会被接受；带签名的推送从 v0.4 开始。
+
+手动添加清单：从发布页下载该发布的 `SHA256SUMS` 和 `SHA256SUMS.sig`，放进对应版本的目录，属主为服务端的用户，且可读（权限 `0644`）。以脚本安装（`/var/lib/ovp-hub`）的 0.4.0 版本为例：
+
+```sh
+sudo install -d -o ovp-hub -g ovp-hub -m 0755 /var/lib/ovp-hub/agents/0.4.0
+sudo install -o ovp-hub -g ovp-hub -m 0644 SHA256SUMS SHA256SUMS.sig /var/lib/ovp-hub/agents/0.4.0/
+```
+
+Docker 中数据目录为 `/data`，服务端的用户为 `10001:10001`。服务端在每次推送时读取这两个文件，无需重启。它每次都会验签，忽略验签不通过的文件；读不到文件时记录一条警告并写明版本，权限错误时附带提示 "owner ovp-hub, mode 0644"。
+
+### 推送的错误
+
+| 响应 | 含义 | 处理方法 |
+|---|---|---|
+| `409` `signature_unavailable` | 采集端声明了 `upgrade.signed`，而服务端没有该版本可用的清单 | 开启检查更新，或把该发布的 `SHA256SUMS` 和 `SHA256SUMS.sig` 放进 `<data_dir>/agents/<version>/`（见上文） |
+| `502` `signature_mismatch` | 服务端保存的清单中，该采集端文件的哈希与服务端持有的文件不一致：服务端上的采集端文件不是该发布所发布的文件，或者清单属于另一个发布。服务端日志写明两个哈希 | 确认清单属于该发布。否则停止服务端，删除 `<data_dir>/agents/<version>/` 后再启动：服务端会重新导入捆绑的采集端，或在下次推送时从 GitHub 下载该发布 |
+
+发布是可复现构建的：二进制中的构建日期取发布提交的日期，所以重新构建同一个发布会得到逐字节相同的采集端，服务端不会因为发布被重新构建而遇到 `signature_mismatch`。
+
 ### 服务端能推送哪些版本
 
 默认情况下，服务端提供它手上最新的采集端：随服务端一起发布的采集端，或者在开启检查更新时，GitHub 上的最新发布。它不会提供比服务端自身更旧的采集端。
 
-关闭检查更新后，服务端无法获取任何新文件，只提供随它一起发布的采集端二进制（位于服务端二进制旁的 `agents` 目录），版本与服务端相同。要推送更新的采集端，请先升级服务端，或开启检查更新让服务端自行获取发布文件。
+关闭检查更新后，服务端无法获取任何新文件，只提供随它一起发布的采集端二进制（位于服务端二进制旁的 `agents` 目录），版本与服务端相同。要推送更新的采集端，请先升级服务端，或开启检查更新让服务端自行获取发布文件。带 `upgrade.signed` 的采集端还需要该发布的清单，见上文。
 
 ## 使用下载镜像
 
@@ -59,9 +104,10 @@ OmniViewPlus 通过 GitHub Releases 检查新版本。本页说明会发送什�
 |---|---|
 | 服务端 | `OVP_GITHUB_MIRROR`、`--github-mirror`，或配置文件中的 `update.github_mirror` |
 | 采集端（`ovp-agent update`） | `OVP_GITHUB_MIRROR` 或 `--github-mirror`（该命令不读取配置文件） |
-| 安装脚本 | `--github-mirror <prefix>`（脚本不验证签名，见[脚本安装](/zh/guide/install-script)） |
+| 采集端安装脚本 | `--github-mirror <prefix>`、`-GithubMirror <prefix>`（这两个脚本只校验 SHA-256，不验证签名，见[脚本安装](/zh/guide/install-script)） |
+| `deploy/install-hub.sh` | `--github-mirror <prefix>`：签名必须通过校验，这要求脚本中内置正式发布公钥，并且有 OpenSSL 3.0 或更新版本，见[不用 Docker 安装服务端](/zh/guide/install-script#hub-signature) |
 
-前缀会加在原始下载地址之前：`<镜像>/<原始地址>`。只有下载走镜像，版本查询仍然访问 `api.github.com`。对 `ovp-hub update`、`ovp-agent update` 和服务端下载采集端来说，签名和校验和的验证规则不变，镜像无法替换成被修改过的文件。
+前缀会加在原始下载地址之前：`<镜像>/<原始地址>`。只有下载走镜像。服务端、`ovp-hub update`、`ovp-agent update` 和 `install-hub.sh` 直接向 `api.github.com` 查询版本，所以镜像无法把旧发布冒充成最新发布；采集端安装脚本则把镜像提供的内容当作最新发布。对 `ovp-hub update`、`ovp-agent update`、服务端下载采集端、服务端为推送升级获取的签名清单以及 `install-hub.sh` 来说，签名和校验和的验证规则不变，镜像无法替换成被修改过的文件。
 
 ## 关闭
 
@@ -79,5 +125,6 @@ OmniViewPlus 通过 GitHub Releases 检查新版本。本页说明会发送什�
 | 文件 | 内容 |
 |---|---|
 | `ovp-agent_<version>_<os>_<arch>.tar.gz`（Windows 为 `.zip`） | 采集端 |
+| （只列在 `SHA256SUMS` 中）`ovp-agent_<version>_<os>_<arch>`，Windows 为 `.exe` | 未压缩的采集端，与服务端在 `/dl/` 下提供的文件相同。它们不作为单独的文件上传；其哈希供采集端校验推送的升级 |
 | `ovp-hub_<version>_<os>_<arch>.tar.gz`（Windows 为 `.zip`） | 服务端，`agents/` 目录下含全部架构的采集端 |
 | `SHA256SUMS`、`SHA256SUMS.sig` | 校验和及其签名 |

@@ -50,6 +50,19 @@ The `nowebui` build tag embeds a placeholder page instead of the web panel, so t
 
 CI runs the same tests with the race detector (`go test -race -tags nowebui ./...`), which needs cgo.
 
+Migrations of a version that is not released yet may still change: `hub/store/migrations/0004_v04.sql` gets additions until v0.4 is released. A development database that an earlier commit already migrated to that version does not get them, so delete it and start again.
+
+### The release signing key
+
+Releases are signed with an Ed25519 key. Its public half is in `internal/ghrelease/pubkey.go` and in `deploy/install-hub.sh`; the private half exists only as the GitHub Actions secret `OVP_RELEASE_SIGNING_KEY`. Until the real key is generated, both hold an all-zero placeholder: every build is then a development build without signature protection (see `SECURITY.md`), and the release workflow stops at `relsign check`. To create the key, once:
+
+```sh
+go run ./internal/ghrelease/cmd/relsign keygen -write internal/ghrelease/pubkey.go   # prints the private key once
+go run ./internal/ghrelease/cmd/relsign pem   # in deploy/install-hub.sh, make this the value of RELEASE_KEY_PEM (between the BEGIN/END OVP RELEASE KEY lines)
+```
+
+Store the printed private key as the `OVP_RELEASE_SIGNING_KEY` secret and nowhere else. `deploy/install-hub_sig_test.go` fails until the key in `install-hub.sh` matches `pubkey.go`.
+
 ### Web panel
 
 ```sh

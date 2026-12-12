@@ -24,7 +24,7 @@ Run it as root. The script:
 ### What the checksum protects against
 
 - From your hub, the script checks the file against the hub's `/dl/SHA256SUMS`. The hub generates that list itself and does not sign it, so this guards against damaged downloads but trusts the hub. Give the hub an `https` address (`OVP_PUBLIC_URL`), otherwise anyone on the network path can swap both files.
-- From GitHub, the script checks the release's `SHA256SUMS`. The signature file `SHA256SUMS.sig` is not checked by the script, so a download mirror you pass with `--github-mirror` has to be one you trust. `ovp-agent update` does check the signature. An upgrade pushed from the panel is checked only against the checksum the hub announces.
+- From GitHub, the script checks the release's `SHA256SUMS`. The signature file `SHA256SUMS.sig` is not checked by the script, so a download mirror you pass with `--github-mirror` has to be one you trust. `ovp-agent update` does check the signature, and so does an agent of v0.4 or later for an upgrade pushed from the panel (see [Signed pushed upgrades](/guide/update-checks#signed-push)).
 - For `https`, the script uses `curl`, GNU `wget` or `uclient-fetch`, which verify certificates. It refuses BusyBox `wget` unless you pass `--insecure-download`, which accepts the risk of an unverified connection.
 
 ### Tested platforms
@@ -89,7 +89,7 @@ In a root shell, export `OVP_TOKEN` and run `sh -s -- --hub ...` without sudo. T
 
 | System | Service definition | Runs as |
 |---|---|---|
-| systemd | `/etc/systemd/system/ovp-agent.service`, with hardening options | dedicated user `ovp-agent` |
+| systemd | `/etc/systemd/system/ovp-agent.service`, with hardening options, and the [upgrade helper](#upgrade-helper) units `ovp-agent-upgrade.path` and `ovp-agent-upgrade.service` | dedicated user `ovp-agent`; the upgrade helper runs as `root` |
 | OpenRC | `/etc/init.d/ovp-agent` | dedicated user `ovp-agent` |
 | procd (OpenWrt) | `/etc/init.d/ovp-agent`, with respawn | `root` |
 | launchd (macOS) | `/Library/LaunchDaemons/com.tsix2019.omniviewplus.agent.plist` | `root` |
@@ -98,22 +98,70 @@ In a root shell, export `OVP_TOKEN` and run `sh -s -- --hub ...` without sudo. T
 
 | System | Agent binary | Configuration file | State directory |
 |---|---|---|---|
-| systemd, OpenRC | `/opt/ovp-agent/ovp-agent` (also linked as `/usr/local/bin/ovp-agent`) | `/etc/ovp-agent/config.yaml` | `/var/lib/ovp-agent` |
+| systemd | `/opt/ovp-agent/ovp-agent`, owned by `root` (also linked as `/usr/local/bin/ovp-agent`) | `/etc/ovp-agent/config.yaml` | `/var/lib/ovp-agent`, with the upgrade helper's spool `/var/lib/ovp-agent/upgrade` |
+| OpenRC | `/opt/ovp-agent/ovp-agent`, owned by the service user (also linked as `/usr/local/bin/ovp-agent`) | `/etc/ovp-agent/config.yaml` | `/var/lib/ovp-agent` |
 | procd (OpenWrt) | `/usr/bin/ovp-agent` | `/etc/ovp-agent/config.yaml` | `/etc/ovp-agent` (so that it survives a reboot) |
 | launchd (macOS) | `/usr/local/bin/ovp-agent` | `/usr/local/etc/ovp-agent/config.yaml` | `/usr/local/var/ovp-agent` |
 
 The configuration file holds the token, so it is readable only by `root` and, on systemd and OpenRC, by the service user. If the system has no supported service manager, `ovp-agent install` stops with a message; run `ovp-agent run` from your own supervisor in that case.
 
+### The upgrade helper on systemd {#upgrade-helper}
+
+From v0.4 on, a systemd install keeps the agent's program out of the service user's reach: `/opt/ovp-agent` and `/opt/ovp-agent/ovp-agent` belong to `root` (mode `0755`), and the agent, which runs as `ovp-agent`, cannot change them. A pushed upgrade goes through a privileged helper instead:
+
+1. The agent verifies the upgrade as usual (see [Signed pushed upgrades](/guide/update-checks#signed-push)), then puts the new binary, `SHA256SUMS`, `SHA256SUMS.sig` and a request into its spool, `<state_dir>/upgrade` (`/var/lib/ovp-agent/upgrade`, mode `0700`).
+2. `ovp-agent-upgrade.path` notices the request and starts `ovp-agent-upgrade.service`, a root oneshot. Before anything else, that unit checks with `sh` and `stat` that `/opt/ovp-agent` and the binary belong to root, are not symlinks and are writable only by root; otherwise it refuses to run.
+3. It runs the installed, root-owned binary as `ovp-agent upgrade-helper`. The helper trusts nothing in the spool: it verifies the signature with its own built-in key, accepts only the file of exactly the requested, newer version for this machine, copies it into `/opt/ovp-agent` and checks the hash of what it copied, then replaces the binary and keeps the old one as `ovp-agent.bak`.
+4. The agent restarts into the new version. Its confirmation, or the rollback after 60 seconds without the hub's acceptance, goes through the helper the same way.
+
+The helper unit has no network, only the capability `CAP_DAC_OVERRIDE` (to enter the spool) and may write only `/opt/ovp-agent` and the state directory. The helper needs the release key: a development build (placeholder key) installed under systemd receives no pushed upgrades at all, and the helper refuses every request to install one.
+
+OpenRC and Windows keep the earlier layout, in which the service account owns the program directory and replaces the binary itself (see [Running the agent as root](#root-and-force)). procd and launchd run the agent as root anyway and are unchanged.
+
+#### Switching an existing install {#switch-to-root-layout}
+
+An agent installed under systemd before v0.4 keeps its old layout after a pushed upgrade: a pushed upgrade never changes the layout. To switch, first upgrade the hub to v0.4 or later, then run the install command again on the machine, with a token as on a first install (see [Upgrading an agent from v0.1](#upgrade-from-v01)). The script downloads and verifies the agent from the hub and runs its `install`, which:
+
+- makes `/opt/ovp-agent` root's and sets it to `0755`, then deletes only what the agent itself leaves there (`ovp-agent.bak`, `ovp-agent.failed` and temporary files); the binary is replaced with a fresh root-owned copy;
+- creates the spool `<state_dir>/upgrade` for the service user without following symlinks;
+- writes and enables the two helper units, and restarts the agent.
+
+`--dry-run` says so: "make /opt/ovp-agent and the binary root's, and register the upgrade helper units". If `/opt/ovp-agent` holds anything else, for example a `.ovp-update-*` directory left by an interrupted `ovp-agent update`, the install stops and names it, with instructions to remove it by hand safely; do that, then run the install again.
+
+- **Do not change the ownership of `/opt/ovp-agent` by hand** (for example with `chown -R root`): run the install command again. It converts the directory without walking through anything the service user could swap for a symlink, refuses what it did not create, and sets up the spool and the units, which a `chown` does not.
+- **Do not run the install command of a hub older than v0.4 on a machine with the root-owned layout.** The older installer gives `/opt/ovp-agent` back to the service user. The helper unit then refuses to run (its journal says that `/opt/ovp-agent` must belong to root), and pushed upgrades stop until you run the current install command again.
+
+#### Troubleshooting
+
+```sh
+systemctl status ovp-agent-upgrade.path ovp-agent-upgrade.service
+journalctl -u ovp-agent-upgrade
+```
+
+The helper logs every request and its result. A push that the helper does not answer within 2 minutes fails with "the upgrade helper did not answer within 2 minutes".
+
+The path unit starts the helper at most 10 times a minute, and the helper service accepts at most 10 starts a minute. The agent writes one request per upgrade, confirmation or rollback, so these limits are only reached when the spool is flooded or broken, for example when its owner or mode was changed. The unit then fails with `trigger-limit-hit` or `start-limit-hit`, and pushed upgrades stop. While it is locked out, an upgrade the helper already made cannot be confirmed either: the agent keeps the backup, and every further push only restarts the agent, which then tries to confirm again, instead of upgrading it. To recover, fix the cause (running the install command again repairs the spool), wait a minute, then run:
+
+```sh
+systemctl reset-failed ovp-agent-upgrade.path ovp-agent-upgrade.service
+systemctl start ovp-agent-upgrade.path
+```
+
+`systemctl cat ovp-agent-upgrade.path` shows the same steps. `reset-failed` alone, within that minute, does not clear the limit.
+
 ### Running the agent as root {#root-and-force}
 
-On systemd and OpenRC, `/opt/ovp-agent` and the binary in it belong to the `ovp-agent` service user, so that the agent can upgrade itself. This also means that an attacker who takes over the agent service can replace that binary, and if root runs it afterwards, the replacement runs as root. Never run the installed binary as root.
+Who owns the binary depends on the service manager:
 
-To help with that, `ovp-agent install`, `ovp-agent uninstall`, `ovp-agent update` and `ovp-agent diagnose` check the file they run from when they are started as root. (`diagnose` does not need root, but it runs the same binary.) The file and its directory must belong to root and must not be writable by their group or by other users. If they are not, the command stops and explains why. The installed `/opt/ovp-agent/ovp-agent` never passes this check, by design. Use these instead:
+- **systemd (v0.4 and later):** root owns `/opt/ovp-agent` and the binary, so the installed binary can be run as root: `install`, `uninstall`, `update` and `diagnose` work with `sudo /opt/ovp-agent/ovp-agent ...`.
+- **OpenRC, and systemd installs made before v0.4 that have not been switched:** `/opt/ovp-agent` and the binary in it belong to the `ovp-agent` service user, so that the agent can upgrade itself. This also means that an attacker who takes over the agent service can replace that binary, and if root runs it afterwards, the replacement runs as root. Never run the installed binary as root there.
+
+To help with that, `ovp-agent install`, `ovp-agent uninstall`, `ovp-agent update` and `ovp-agent diagnose` check the file they run from when they are started as root. (`diagnose` does not need root, but it runs the same binary.) The file and its directory must belong to root and must not be writable by their group or by other users. If they are not, the command stops and explains why. Under OpenRC, and in a systemd install that has not been switched, the installed `/opt/ovp-agent/ovp-agent` never passes this check, by design; under systemd the refusal tells you to run the install command again, which [switches](#switch-to-root-layout) the install to the root-owned layout. Use these instead:
 
 - To install, reinstall or repair the service, run the install script again. It downloads and verifies a fresh copy, which belongs to root, and runs that copy.
 - To uninstall, use `install.sh --uninstall` (below). The script stops and removes the service itself and never runs the installed binary.
-- To upgrade on the command line, run the update as the service user, which owns the binary, then restart the service: `sudo -u ovp-agent /opt/ovp-agent/ovp-agent update`, then `systemctl restart ovp-agent` or `rc-service ovp-agent restart`. Upgrades pushed from the panel need neither.
-- To diagnose, run `diagnose` as the service user too: `sudo -u ovp-agent /opt/ovp-agent/ovp-agent diagnose`.
+- To upgrade on the command line under OpenRC, run the update as the service user, which owns the binary, then restart the service: `sudo -u ovp-agent /opt/ovp-agent/ovp-agent update`, then `rc-service ovp-agent restart`. Upgrades pushed from the panel need neither.
+- To diagnose, run `diagnose` as the service user too: `sudo -u ovp-agent /opt/ovp-agent/ovp-agent diagnose`. That is also the way to see what the service sees under systemd.
 
 Give the full path `/opt/ovp-agent/ovp-agent`: on RHEL and similar systems `sudo` looks commands up only in its `secure_path`, which leaves out `/usr/local/bin`. Where `sudo` is not installed, use `su -s /bin/sh ovp-agent -c '<command>'` instead. The service user has no login shell, so `su` needs `-s /bin/sh`. `doas -u ovp-agent <command>` works too where `doas` is set up to permit root, which it usually is not by default.
 
@@ -127,7 +175,7 @@ The check runs inside the binary, so it cannot stop a binary that has already be
 curl -fsSL https://mon.example.com/install.sh | sh -s -- --uninstall
 ```
 
-The script stops and removes the service with the service manager (`systemctl`, `rc-service` and `rc-update`, the init script on OpenWrt, or `launchctl`), then deletes the binaries and `/opt/ovp-agent`. It does not run the installed `ovp-agent`. Root never walks through `/opt/ovp-agent`, because the service user owns it and could swap a directory in it for a symlink while it is being deleted. Instead, the script deletes the contents as the `ovp-agent` user (through `su`), so a swapped link can only reach files that user could delete anyway. Root then removes the empty directory. If anything is left, such as a file the service user cannot delete, the script names it and stops, and you remove it by hand. It stops the same way when `su` is missing. To remove the directory by hand, either kill every process of the `ovp-agent` user first (`pkill -KILL -u ovp-agent`, then check that `pgrep -u ovp-agent` prints nothing) and delete it as root, or empty it as the `ovp-agent` user, who can only empty it, not remove it, and then run `rmdir /opt/ovp-agent` as root. Do not run a plain `sudo rm -rf /opt/ovp-agent` while those processes may still run, because that brings the symlink race back.
+The script stops and removes the service with the service manager (`systemctl`, `rc-service` and `rc-update`, the init script on OpenWrt, or `launchctl`), then deletes the binaries and `/opt/ovp-agent`. Under systemd it stops and removes the upgrade helper units first. It does not run the installed `ovp-agent`. A root-owned `/opt/ovp-agent` (systemd from v0.4 on) is deleted directly, unless another account can write to a directory inside it; the script then stops and names it. Under OpenRC, and in a systemd install that has not been switched, root never walks through `/opt/ovp-agent`, because the service user owns it and could swap a directory in it for a symlink while it is being deleted. Instead, the script deletes the contents as the `ovp-agent` user (through `su`), so a swapped link can only reach files that user could delete anyway. Root then removes the empty directory. If anything is left, such as a file the service user cannot delete, the script names it and stops, and you remove it by hand. It stops the same way when `su` is missing. To remove the directory by hand, either kill every process of the `ovp-agent` user first (`pkill -KILL -u ovp-agent`, then check that `pgrep -u ovp-agent` prints nothing) and delete it as root, or empty it as the `ovp-agent` user, who can only empty it, not remove it, and then run `rmdir /opt/ovp-agent` as root. Do not run a plain `sudo rm -rf /opt/ovp-agent` while those processes may still run, because that brings the symlink race back.
 
 ## Agent on Windows
 
@@ -137,11 +185,13 @@ Open PowerShell as Administrator and run the command shown by **Add device** for
 & ([scriptblock]::Create((irm https://mon.example.com/install.ps1))) -Hub https://mon.example.com -Token <token>
 ```
 
-The script installs the agent to `%ProgramFiles%\OmniViewPlus\agent\` and registers the Windows service `OmniViewPlusAgent`. The configuration file and the state directory are under `%ProgramData%\OmniViewPlus\agent\`. It offers the same functions as `install.sh`, with PowerShell-style parameters: `-Hub`, `-Token`, `-EnrollToken`, `-Name`, `-GithubMirror`, `-NoService`, `-Uninstall` and `-DryRun`. Windows agents are built for amd64 and arm64. Checksums are verified the same way as in `install.sh`. `install.ps1` has no counterpart of `--probe-write` yet: to allow write requests in multistep probes, add `probe_write: true` to the configuration file and restart the service.
+The script installs the agent to `%ProgramFiles%\OmniViewPlus\agent\` and registers the Windows service `OmniViewPlusAgent`. The configuration file and the state directory are under `%ProgramData%\OmniViewPlus\agent\`. It offers the same functions as `install.sh`, with PowerShell-style parameters: `-Hub`, `-Token`, `-EnrollToken`, `-Name`, `-GithubMirror`, `-NoService`, `-ProbeWrite`, `-Uninstall` and `-DryRun`. Windows agents are built for amd64 and arm64. Checksums are verified the same way as in `install.sh`.
+
+`-ProbeWrite` is the counterpart of `--probe-write`: it lets multistep probes send write requests, `-ProbeWrite:$false` turns that off again, and leaving it out keeps the stored choice. With `-NoService` it has no effect and the script warns; set `probe_write` in `config.yaml` instead. Windows PowerShell 5.1 cannot pass `-ProbeWrite:$false` to a script started with `powershell -File install.ps1`; run the script as shown above, as a script block, or with PowerShell 7.
 
 The service runs as its own virtual account, `NT SERVICE\OmniViewPlusAgent`. Windows manages this account, and no other service shares it. It may modify the program directory, which the self-upgrade needs, read the configuration file and write the state directory. Ordinary users can do neither. Reinstalling over an agent from an earlier version, which ran as `LocalService`, moves the service to the new account and removes the `LocalService` permission from the program directory. An upgrade pushed from the panel does not change the account, so such an agent keeps running as `LocalService` until you run `install.ps1` again.
 
-Because the service account may modify the program directory, the same rule as on Linux applies: from an elevated prompt, `ovp-agent.exe install`, `uninstall`, `update` and `diagnose` refuse to run from `%ProgramFiles%\OmniViewPlus\agent\` unless you pass `--force` (see [Running the agent as root](#root-and-force)). Run `diagnose` from a prompt that is not elevated instead. Only administrators and the service may read `config.yaml`, so point it at an empty configuration: `& 'C:\Program Files\OmniViewPlus\agent\ovp-agent.exe' diagnose --config NUL`. Run `install.ps1` again to reinstall or to get the newest agent from your hub. `-Uninstall` stops and deletes the service through the service manager and does not run the installed `ovp-agent.exe`.
+The upgrade helper of systemd does not exist on Windows: the layout is unchanged. Because the service account may modify the program directory, the same rule as for OpenRC applies: from an elevated prompt, `ovp-agent.exe install`, `uninstall`, `update` and `diagnose` refuse to run from `%ProgramFiles%\OmniViewPlus\agent\` unless you pass `--force` (see [Running the agent as root](#root-and-force)). Run `diagnose` from a prompt that is not elevated instead. Only administrators and the service may read `config.yaml`, so point it at an empty configuration: `& 'C:\Program Files\OmniViewPlus\agent\ovp-agent.exe' diagnose --config NUL`. Run `install.ps1` again to reinstall or to get the newest agent from your hub. `-Uninstall` stops and deletes the service through the service manager and does not run the installed `ovp-agent.exe`.
 
 A token typed into the command is stored in the PowerShell history and, where script block logging is on, in the event log. To avoid that, set it in the environment first and leave the parameter out:
 
@@ -182,16 +232,79 @@ less install-hub.sh
 sudo sh install-hub.sh
 ```
 
-It downloads the latest release and checks the archive against the release's `SHA256SUMS`, installs it to `/opt/ovp-hub` with the data directory `/var/lib/ovp-hub`, creates the `ovp-hub` user, and starts the `ovp-hub` service. Settings go in `/etc/ovp-hub/ovp-hub.env`, which the script creates with commented-out examples; restart the service after editing it. Running the script again upgrades. The script checks only the SHA-256 list that comes from the same GitHub address as the archive; it does not verify `SHA256SUMS.sig`. Options:
+It downloads the latest release, verifies it (below), installs it to `/opt/ovp-hub` with the data directory `/var/lib/ovp-hub`, creates the `ovp-hub` user, and starts the `ovp-hub` service. Settings go in `/etc/ovp-hub/ovp-hub.env`, which the script creates with commented-out examples; restart the service after editing it. Running the script again upgrades. Options:
 
 | Option | Meaning |
 |---|---|
-| `--github-mirror URL` | Prefix for GitHub download URLs |
+| `--github-mirror URL` | Prefix for GitHub download URLs. The release is still looked up at `api.github.com`, and the signature must verify (below) |
+| `--version X.Y.Z` | Install this release instead of the latest; a leading `v` is accepted. Needed with `--github-mirror` when `api.github.com` cannot be reached |
 | `--uninstall` | Stop and remove the service and the program files |
 | `--purge` | With `--uninstall`: also delete the data directory and the settings file |
-| `--dry-run` | Print what would be done without changing anything |
+| `--dry-run` | Print what would be done without changing anything, including whether this host's OpenSSL could verify the signature for a mirror install |
 
 When the script is done, open `http://<this-host>:4399` and create the administrator. The setup wizard asks for a one-time setup code: `sudo cat /var/lib/ovp-hub/setup-code`, or the line containing `setup_code=` in `journalctl -u ovp-hub`. The script prints both places when it finishes. Every restart makes a new code until the administrator exists; see the [FAQ](/guide/faq).
+
+#### How the script verifies the release {#hub-signature}
+
+1. It asks `https://api.github.com/repos/tsix2019/omniviewplus/releases/latest` for the latest release tag, directly and never through the mirror, unless `--version` names the release. Without a mirror, if the API cannot be reached, it warns and takes the newest hub archive listed under `releases/latest` instead; with a mirror it stops and asks for `--version`.
+2. It downloads `SHA256SUMS` and `SHA256SUMS.sig` of that release (through the mirror if given) and verifies the Ed25519 signature with the release key embedded in the script, using `openssl pkeyutl -verify -rawin`. That needs OpenSSL 3.0 or newer; before trusting `openssl`, the script checks it against a built-in test signature.
+3. `SHA256SUMS` must list exactly `ovp-hub_<version>_linux_<arch>.tar.gz` of the release from step 1, so a mirror cannot hand over an older signed release instead.
+4. The archive must match its SHA-256 line.
+
+What happens when the signature cannot be checked:
+
+| Situation | Without `--github-mirror` | With `--github-mirror` |
+|---|---|---|
+| The script has no real release key yet (the placeholder) | Logs "no release key is embedded in this script; skipping the SHA256SUMS signature check" and installs, checking SHA-256 over HTTPS from github.com | Refuses: "release key not set". Until the maintainer has generated the real key, mirror installs are not possible |
+| No `openssl`, or one older than 3.0 (OpenSSL 1.1.1 lacks `-rawin`: Debian 11, Ubuntu 20.04, RHEL 8 and its rebuilds; BusyBox and slim images have none) | Warns and checks SHA-256 only | Refuses, and names the ways out (below). There is no option to skip the check |
+| The signature does not match | Refuses | Refuses |
+
+OpenSSL 3 is installed by default on Debian 12, Ubuntu 22.04 and later and RHEL 9; on Alpine 3.17 or later, run `apk add openssl` first.
+
+For a mirror install on a host that cannot verify, the ways out are: run without `--github-mirror`; install or upgrade to OpenSSL 3.0 or newer; or verify by hand on another machine and install the archive by hand, as follows.
+
+1. On a machine with OpenSSL 3, download the release's `SHA256SUMS`, `SHA256SUMS.sig` and `ovp-hub_<version>_linux_<arch>.tar.gz`. Save the public key from the block between `# BEGIN OVP RELEASE KEY` and `# END OVP RELEASE KEY` in `install-hub.sh` (the lines from `-----BEGIN PUBLIC KEY-----` to `-----END PUBLIC KEY-----`) as `release-key.pem`. Take the script from the repository you trust, not from the mirror.
+2. Verify the signature, check that the list names the version you want, and check the archive:
+
+   ```sh
+   openssl base64 -d -A -in SHA256SUMS.sig -out SHA256SUMS.sig.bin
+   openssl pkeyutl -verify -pubin -inkey release-key.pem -rawin -in SHA256SUMS -sigfile SHA256SUMS.sig.bin
+   grep ' ovp-hub_<version>_linux_<arch>.tar.gz$' SHA256SUMS
+   sha256sum --check --ignore-missing SHA256SUMS
+   ```
+
+   `pkeyutl` must print "Signature Verified Successfully" and exit with status 0, and `sha256sum` must report the archive as `OK`. Stop if any of them fails.
+3. Copy the archive to the hub machine and install it as root. On a first install:
+
+   ```sh
+   mkdir /tmp/ovp-hub-x && tar -xzf ovp-hub_<version>_linux_<arch>.tar.gz -C /tmp/ovp-hub-x
+   id ovp-hub >/dev/null 2>&1 || useradd --system --user-group --home-dir /var/lib/ovp-hub --no-create-home --shell /usr/sbin/nologin ovp-hub
+   mkdir -p /opt/ovp-hub /etc/ovp-hub /var/lib/ovp-hub
+   chmod 0700 /var/lib/ovp-hub && chown ovp-hub:ovp-hub /var/lib/ovp-hub
+   install -m 0755 -o ovp-hub -g ovp-hub /tmp/ovp-hub-x/ovp-hub /opt/ovp-hub/ovp-hub
+   cp -R /tmp/ovp-hub-x/agents /opt/ovp-hub/agents && chown -R -h ovp-hub:ovp-hub /opt/ovp-hub
+   ln -sf /opt/ovp-hub/ovp-hub /usr/local/bin/ovp-hub
+   install -m 0644 /tmp/ovp-hub-x/deploy/ovp-hub.service /etc/systemd/system/ovp-hub.service
+   systemctl daemon-reload && systemctl enable --now ovp-hub.service
+   ```
+
+   On Alpine without `useradd`, create the user with `addgroup -S ovp-hub` and `adduser -S -D -H -h /var/lib/ovp-hub -s /sbin/nologin -G ovp-hub ovp-hub`. Settings go into `/etc/ovp-hub/ovp-hub.env` as above (create it with mode `0640`, owner `root:ovp-hub`).
+
+   To upgrade an existing install by hand, unpack the archive into `/tmp/ovp-hub-x` as in the first line above, but never copy into `/opt/ovp-hub`: the service user owns it and could have put a symlink there, which `cp` or `install` would follow. Do what the script does, preparing the files in a root-owned directory next to it and moving them in by rename:
+
+   ```sh
+   stage=$(mktemp -d /opt/.ovp-hub-stage.XXXXXX)
+   install -m 0755 -o ovp-hub -g ovp-hub /tmp/ovp-hub-x/ovp-hub "$stage/ovp-hub"
+   cp -R /tmp/ovp-hub-x/agents "$stage/agents" && chown -R -h ovp-hub:ovp-hub "$stage/agents"
+   mv -fT "$stage/ovp-hub" /opt/ovp-hub/ovp-hub
+   mv -T /opt/ovp-hub/agents "$stage/old-agents" && mv -T "$stage/agents" /opt/ovp-hub/agents
+   rm -rf "$stage" /tmp/ovp-hub-x
+   systemctl restart ovp-hub
+   ```
+
+   Once a hub is installed, `ovp-hub update` verifies releases with its own built-in key, also through a mirror, so only the first install needs this.
+
+The check guards against a mirror and against a changed download. It does not protect a host without a working OpenSSL 3 that installs without a mirror: there the script relies on HTTPS to github.com and SHA-256, as before v0.4, and says so in its warning. If that matters to you, install OpenSSL 3 or verify by hand.
 
 ### By hand
 
@@ -210,9 +323,9 @@ When the script is done, open `http://<this-host>:4399` and create the administr
 
    Until the administrator exists, the hub logs a one-time setup code at startup (the line containing `setup_code=`) and writes it to `setup-code` in the data directory, here `./data/setup-code`. The setup wizard asks for it.
 
-The archive also contains an `agents/` directory with the agent for every architecture. The hub imports it on start so install scripts can download agents from the hub.
+The archive also contains an `agents/` directory with the agent for every architecture. The hub imports it on start so install scripts can download agents from the hub. These agents come without their signed list; see [Where the hub gets the signed list](/guide/update-checks#signed-list).
 
-The release also contains `SHA256SUMS.sig`, an Ed25519 signature of `SHA256SUMS`. `ovp-hub update` and `ovp-agent update` verify it. The install scripts and upgrades pushed by the hub do not.
+The release also contains `SHA256SUMS.sig`, an Ed25519 signature of `SHA256SUMS`. `ovp-hub update`, `ovp-agent update`, `install-hub.sh` and, from v0.4 on, agents receiving a pushed upgrade verify it; to verify it by hand, follow [How the script verifies the release](#hub-signature). The agent install scripts do not.
 
 By default the hub listens on `:4399` and keeps its data in `/var/lib/ovp-hub` on Linux. See [Hub configuration](/reference/hub-config) to change that, and the [`deploy/` directory](https://github.com/tsix2019/omniviewplus/tree/main/deploy) of the repository for a systemd unit and an nginx reverse-proxy example.
 

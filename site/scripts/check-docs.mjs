@@ -163,6 +163,37 @@ const STALE_PANEL_TEXT = [
   'Operators create these probes through the API (`POST', '这类探测由操作员通过接口创建',
 ]
 
+// v0.4 (phase 2, plan 7): signed pushed upgrades and the root-owned upgrade
+// helper, install-hub.sh's signature check, metrics pages, alert text in the
+// reader's language and the trusted-proxies warnings.
+const P207_TOKENS = {
+  'guide/update-checks.md': [
+    'upgrade.signed', 'signature_unavailable', 'signature_mismatch', '<data_dir>/agents/<version>/',
+    'ovp-agent_<version>_<os>_<arch>', 'SHA256SUMS.sig', 'relsign check',
+  ],
+  'guide/install-script.md': [
+    'ovp-agent-upgrade.path', 'ovp-agent-upgrade.service', '<state_dir>/upgrade', 'trigger-limit-hit',
+    'start-limit-hit', '.ovp-update-*', '-ProbeWrite', '-ProbeWrite:$false', '--version X.Y.Z',
+    'openssl pkeyutl -verify -rawin', 'api.github.com',
+  ],
+  'guide/alerts.md': ['install.locale', 'facts'],
+  'guide/dashboards.md': ['/board'],
+  'reference/hub-config.md': ['X-Forwarded-For', 'X-Forwarded-Proto'],
+  'reference/agent-config.md': ['ovp-agent upgrade-helper', 'OVP_UPGRADE_HELPER'],
+  'guide/faq.md': ['OVP_TRUSTED_PROXIES', 'X-Forwarded-For'],
+  'api/index.md': ['GET /api/v1/metrics', 'next_cursor', 'GET /api/v1/devices/{id}/metrics', '+5', '007'],
+}
+
+// Sentences from before plan 7 that described what v0.4 changed: pushed
+// upgrades checked by the hub's sha256 only, install.ps1 without -ProbeWrite,
+// install-hub.sh without a signature check.
+const STALE_P207_TEXT = [
+  'planned to be closed in phase 2', 'has no counterpart of `--probe-write` yet', 'it does not verify `SHA256SUMS.sig`',
+  'is checked only against the checksum the hub announces', 'The install scripts and upgrades pushed by the hub do not',
+  '计划在第二阶段', '暂时没有与 `--probe-write` 对应的参数', '不校验 `SHA256SUMS.sig`', '从面板推送的升级只按服务端公布的校验和检查',
+  '安装脚本和服务端推送的升级不校验',
+]
+
 const problems = []
 
 function listMarkdown(dir) {
@@ -215,6 +246,7 @@ requireCode('guide/status-pages.md', STATUS_PAGE_TOKENS)
 requireCode('guide/sso.md', SSO_TOKENS)
 requireCode('guide/prometheus.md', PROMETHEUS_TOKENS)
 for (const [page, paths] of Object.entries(PANEL_PATHS)) requireCode(page, paths)
+for (const [page, tokens] of Object.entries(P207_TOKENS)) requireCode(page, tokens)
 
 // 4. The only real email address on the site is the project contact address.
 const meta = JSON.parse(readFileSync(resolve(siteDir, 'meta.json'), 'utf8'))
@@ -230,7 +262,7 @@ for (const p of all) {
 // 5. No page still says that the panel lacks a page it has.
 for (const p of all) {
   const text = read(p)
-  for (const t of STALE_PANEL_TEXT) if (text.includes(t)) problems.push(`${p}: still says "${t}"`)
+  for (const t of [...STALE_PANEL_TEXT, ...STALE_P207_TEXT]) if (text.includes(t)) problems.push(`${p}: still says "${t}"`)
 }
 
 if (problems.length > 0) {

@@ -195,7 +195,7 @@ metrics_listen: 127.0.0.1:9101
 
 ## 状态文件
 
-`<state_dir>/state.json` 保存设备 ID、设备令牌及其所属的服务端地址。文件权限为 `0600`，只在设备首次登记或令牌变更时写入。如果文件中记录的服务端地址与当前配置不同，其中的令牌会被忽略。目录里还可能有一个 `machine-id` 文件：操作系统没有提供机器 ID 时，采集端用它来识别本机。
+`<state_dir>/state.json` 保存设备 ID、设备令牌及其所属的服务端地址。文件权限为 `0600`，只在设备首次登记或令牌变更时写入。如果文件中记录的服务端地址与当前配置不同，其中的令牌会被忽略。目录里还可能有一个 `machine-id` 文件：操作系统没有提供机器 ID 时，采集端用它来识别本机。在 systemd 上，其中还有[升级助手](/zh/guide/install-script#upgrade-helper)的投递目录 `upgrade/`（权限 `0700`，属于服务用户）。
 
 ## 命令
 
@@ -208,7 +208,9 @@ ovp-agent uninstall   移除系统服务（配置和状态会保留）
 ovp-agent diagnose    打印各采集器的一次采集结果和不支持的项
 ```
 
-`install`、`diagnose` 和 `run` 接受上面的参数。`diagnose` 不会连接服务端。`install` 和 `uninstall` 需要 root 或管理员权限。以 root 或管理员身份运行时，`install`、`uninstall`、`update` 和 `diagnose` 会拒绝运行可能被其他账户改动过的二进制（例如已安装的那一份），除非加上 `--force`；见[以 root 身份运行采集端](/zh/guide/install-script#root-and-force)。只有 root 和服务用户（Windows 上是管理员和服务）可以读取配置文件，所以以其他用户运行 `diagnose` 时需要一份空配置：`--config /dev/null`，Windows 上用 `--config NUL`。`diagnose` 不需要令牌。
+Linux 上还有 `ovp-agent upgrade-helper`，即由 `ovp-agent-upgrade.service` 以 root 身份运行的[升级助手](/zh/guide/install-script#upgrade-helper)；采集端的 systemd 单元把 `OVP_UPGRADE_HELPER` 设为投递目录，让采集端经它升级。两者都不应手动使用。
+
+`install`、`diagnose` 和 `run` 接受上面的参数。`diagnose` 不会连接服务端。`install` 和 `uninstall` 需要 root 或管理员权限。以 root 或管理员身份运行时，`install`、`uninstall`、`update` 和 `diagnose` 会拒绝运行可能被其他账户改动过的二进制（例如 OpenRC 上已安装的那一份；v0.4 起的 systemd 上它属于 root），除非加上 `--force`；见[以 root 身份运行采集端](/zh/guide/install-script#root-and-force)。只有 root 和服务用户（Windows 上是管理员和服务）可以读取配置文件，所以以其他用户运行 `diagnose` 时需要一份空配置：`--config /dev/null`，Windows 上用 `--config NUL`。`diagnose` 不需要令牌。
 
 ## 连接行为
 

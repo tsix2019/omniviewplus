@@ -43,7 +43,7 @@ ovp:
       - title: One binary, one SQLite file
         details: The hub is a single static binary with the web panel embedded. No MongoDB, InfluxDB or Redis. Scheduled local backups are built in.
       - title: Verified updates
-        details: The hub checks GitHub Releases once a day and tells you when a new version exists. `ovp-hub update` and `ovp-agent update` verify the signature of the checksum file. The check can be turned off.
+        details: The hub checks GitHub Releases once a day and tells you when a new version exists. `ovp-hub update`, `ovp-agent update` and agents receiving a pushed upgrade verify the signature of the checksum file. The check can be turned off.
       - title: English and Chinese
         details: The panel and this documentation are maintained in English and Simplified Chinese. Light and dark themes, usable on phones, installable as a PWA.
   screenshots:

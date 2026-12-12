@@ -2,7 +2,7 @@
 
 ## Is there a remote terminal, a file manager or a way to run commands on my machines?
 
-No, and there will not be. The agent reports metrics and runs the probes you configured; it does not execute commands sent by the hub. A remote shell in a monitoring agent is exactly what attackers look for, and tools that include one have been abused as remote-access trojans. Leaving the feature out means there is no command channel to abuse. One caveat: an agent upgrade pushed from the hub is checked only against the SHA-256 and size the hub announces, so an attacker who controls the hub could push a modified agent binary. This is a known limitation, planned to be closed in phase 2 by forwarding the signed checksums to agents. Protect your hub accordingly.
+No, and there will not be. The agent reports metrics and runs the probes you configured; it does not execute commands sent by the hub. A remote shell in a monitoring agent is exactly what attackers look for, and tools that include one have been abused as remote-access trojans. Leaving the feature out means there is no command channel to abuse. An agent upgrade pushed from the hub is a different path: from v0.4 on, the agent installs it only when it is a newer release signed with the project's release key (see [Signed pushed upgrades](/guide/update-checks#signed-push)), so a hub cannot push a binary of its own. Protect your hub anyway, as it manages your machines.
 
 ## Which ports do I have to open?
 
@@ -16,6 +16,15 @@ Proxy everything to port `4399` and make sure the proxy passes WebSocket connect
 - `OVP_TRUSTED_PROXIES` to the proxy's address range, so the hub trusts its `X-Forwarded-*` headers
 
 The repository's [`deploy/` directory](https://github.com/tsix2019/omniviewplus/tree/main/deploy) has an nginx example. The hub can also serve TLS itself with `OVP_TLS_CERT` and `OVP_TLS_KEY`. See [Hub configuration](/reference/hub-config) for the details.
+
+## Why does the hub log a warning about trusted proxies? {#trusted-proxies-warning}
+
+Because `OVP_TRUSTED_PROXIES` is empty, so the hub ignores `X-Forwarded-*` headers and takes every request's address as the client's. Behind a reverse proxy every visitor then looks like the proxy: a lockout after failed logins locks out everyone, and the status pages and single sign-on share one rate limit for all visitors. The hub warns in two cases, each at most once per start:
+
+- At startup, when `OVP_PUBLIC_URL` starts with `https://` but `OVP_TLS_CERT` is empty, which means a proxy in front of the hub handles TLS: "public_url is https but the hub serves plain http and trusts no proxy".
+- At the first request that carries `X-Forwarded-For` or `X-Forwarded-Proto`, with the address it came from: "a request carried X-Forwarded-* headers, which are ignored because no proxy is trusted".
+
+If the hub is behind a proxy, set `OVP_TRUSTED_PROXIES` to the proxy's address or range (`127.0.0.1/32` when it runs on the same machine) and restart. If it is not, the second warning means that some client sent those headers itself; anyone can do that, the hub ignores them, and you can ignore the warning.
 
 ## My hub uses a self-signed certificate. How do I make the agent trust it?
 

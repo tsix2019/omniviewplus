@@ -36,29 +36,35 @@
 
 ### 默认规则
 
-全新安装自带以下全局规则，可以修改、停用或删除；删除的默认规则在重启后不会回来。规则名称保存为英文，下表括号里是中文说明。
+全新安装自带以下全局规则，可以修改、停用或删除；删除的默认规则在重启后不会回来。规则名称按初始化时选择的语言保存，见[默认规则的名称](#default-rule-names)：下表给出中文名称，括号里是英文名称。
 
 | 规则 | 条件 | 持续时间 | 级别 |
 |---|---|---|---|
-| Device offline（设备离线） | 超过 90 秒没有上报 | 无 | critical |
-| High CPU usage（CPU 过高） | `cpu.usage` > 90，低于 80 恢复 | 300 秒 | warning |
-| High memory usage（内存过高） | `mem.usage` > 90，低于 85 恢复 | 300 秒 | warning |
-| Disk almost full（磁盘将满） | 任一挂载点 `disk.usage` > 90，低于 88 恢复 | 60 秒 | warning |
-| Probe failed（探测失败） | 连续 3 次失败 | 无 | 取探测自身的级别 |
+| 设备离线（Device offline） | 超过 90 秒没有上报 | 无 | critical |
+| CPU 使用率过高（High CPU usage） | `cpu.usage` > 90，低于 80 恢复 | 300 秒 | warning |
+| 内存使用率过高（High memory usage） | `mem.usage` > 90，低于 85 恢复 | 300 秒 | warning |
+| 磁盘空间不足（Disk almost full） | 任一挂载点 `disk.usage` > 90，低于 88 恢复 | 60 秒 | warning |
+| 探测失败（Probe failed） | 连续 3 次失败 | 无 | 取探测自身的级别 |
 
 0.3 版另外新增七条全局规则：新安装时创建，已有的服务端在升级时也会添加一次。你已经为某个指标建了全局规则的，跳过该指标；你修改或删除过的规则保持原样，服务端不会再次添加。
 
 | 规则 | 条件 | 持续时间 | 级别 |
 |---|---|---|---|
-| Traffic quota above 80%（流量用量超过 80%） | `traffic.quota_pct` > 80 | 无 | warning |
-| Traffic quota above 95%（流量用量超过 95%） | `traffic.quota_pct` > 95 | 无 | critical |
-| Service expires within 7 days（服务 7 天内到期） | `traffic.days_left` < 7 | 无 | warning |
-| Disk SMART health failed（磁盘 SMART 异常） | 任一磁盘 `smart.health` < 1 | 无 | critical |
-| Storage pool degraded（存储池降级） | 任一存储池 `pool.health` > 0 | 无 | critical |
-| Failed system services（系统服务失败） | `svc.failed` > 0 | 300 秒 | warning |
-| Temperature high（温度过高） | 任一传感器 `temp.celsius` > 85，低于 80 恢复 | 300 秒 | warning |
+| 流量用量超过 80%（Traffic quota above 80%） | `traffic.quota_pct` > 80 | 无 | warning |
+| 流量用量超过 95%（Traffic quota above 95%） | `traffic.quota_pct` > 95 | 无 | critical |
+| 服务将在 7 天内到期（Service expires within 7 days） | `traffic.days_left` < 7 | 无 | warning |
+| 磁盘 SMART 健康检查未通过（Disk SMART health failed） | 任一磁盘 `smart.health` < 1 | 无 | critical |
+| 存储池降级（Storage pool degraded） | 任一存储池 `pool.health` > 0 | 无 | critical |
+| 系统服务失败（Failed system services） | `svc.failed` > 0 | 300 秒 | warning |
+| 温度过高（Temperature high） | 任一传感器 `temp.celsius` > 85，低于 80 恢复 | 300 秒 | warning |
 
 它们的重发间隔都是 1800 秒。两条配额规则处于同一级，所以用量 96% 时两条同时触发。服务到期后 `traffic.days_left` 变为负数，到期提醒会每 30 分钟重复一次，直到你修改套餐的到期时间或这条规则。`traffic.*` 指标只在设置了[流量套餐](#traffic-ledger)的设备上存在，其余四个指标只在采集端采集它们的设备上存在，所以其他设备不会触发这些新规则。
+
+### 默认规则的名称 {#default-rule-names}
+
+默认规则按创建首个管理员时在初始化向导中选择的语言命名：英文或简体中文（例如中文的服务端上，`High CPU usage` 叫作 `CPU 使用率过高`）。服务端只记录一次这个语言，保存为 `install.locale`；升级到 v0.4 的服务端取 id 最小的管理员的语言。之后它不再改变，即使这位管理员改了自己的语言也一样。
+
+在语言确定之前就已存在的默认规则会被改名一次。只有名称、类型、指标、标签、比较符和阈值都仍与默认值完全一致的全局规则才会改名；级别、恢复阈值、持续时间、重发间隔、渠道和启用状态的修改不计在内，所以只改过这些的规则也会改名，而改过名称或阈值的规则保留原名。规则名称不要求唯一，所以改名后的默认规则可能与你自己的某条规则同名。之后才添加的默认规则（例如升级上来的服务端上的 v0.3 规则）直接以该语言创建。
 
 ## 告警的状态流转
 
@@ -317,6 +323,12 @@ X-OVP-Signature: sha256=<hex>
 | 安全 | 登录因多次失败被锁定，或管理员密码被重置。发往全部已启用的渠道，不受最低级别限制 |
 
 设置了 `OVP_PUBLIC_URL` 时，消息中会带有设备页的链接；升级消息则链接到**告警**页。
+
+### 告警文字与语言 {#alert-text}
+
+**告警**页按你自己的语言，根据告警的结构化信息生成每条告警的说明：指标规则的指标、标签、比较符、阈值和持续时间，离线设备已经多久没有上报，以及探测的类型、目标和连续失败次数。v0.4 之前触发的告警没有这些信息，显示服务端原来的文字。通过 REST API，这些信息是告警的 `facts` 字段（上述较早的告警为 `null`）；其中的指标、标签和探测目标来自用户或采集端，请当作纯文本显示。
+
+其余地方都使用服务端的文字，即英文：发往通知渠道的消息，以及[需要关注](/zh/guide/attention)页中的告警条目（它们的 `detail`）。消息标题中的规则名就是保存的规则名，所以默认规则以服务端的语言出现（见[默认规则的名称](#default-rule-names)）。
 
 ### 发送机制
 

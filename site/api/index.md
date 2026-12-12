@@ -15,6 +15,8 @@ Everything the web panel does goes through the hub's REST API, and you can use t
 - Authenticate with an API token: create one under **Account** in the panel and send it as `Authorization: Bearer ovp_pat_…`. A token with the `read` scope can only make `GET` requests; a `write` token can do whatever its owner's role allows.
 - Errors have the form `{"error": {"code": "not_found", "message": "…"}}`.
 - List endpoints accept `?limit=` (default 50, maximum 200) and `?cursor=`, and return `{"items": [...], "next_cursor": "…"}`.
+- Numeric ids in paths are written as plain decimal numbers: `/api/v1/devices/5`. Other spellings of the same number, such as `+5`, `05` or `007`, are not ids, and every route answers them with `404`; the same holds for the badge file names of status pages (`7.svg`, not `07.svg`).
+- `GET /api/v1/metrics`, the history of one metric across devices, is paged by series: at most 300 series per page, ordered by device, metric and label. Repeat the request with the other parameters unchanged and `cursor` set to the answer's `next_cursor` until `next_cursor` is `null`. A malformed cursor is refused with `400` `bad_request`. Before v0.4 the route refused queries over 300 series with `400`; scripts that relied on that must follow `next_cursor` now. The per-device route `GET /api/v1/devices/{id}/metrics` does not page: it ignores `cursor`, still refuses more than 300 series with `400`, and its `next_cursor` is always `null`.
 
 ```sh
 curl -H "Authorization: Bearer $OVP_API_TOKEN" https://mon.example.com/api/v1/overview
