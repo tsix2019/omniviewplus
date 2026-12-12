@@ -1,0 +1,143 @@
+#!/bin/sh /etc/rc.common
+# shellcheck shell=dash
+# OmniViewPlus agent. Every setting lives in /etc/config/omniviewplus. The
+# options reach ovp-agent as OVP_* environment variables, except the tokens:
+# procd shows an instance's environment in "ubus call service list", so they
+# go to a root-only file on the RAM disk that ovp-agent reads with --config.
+# That explicit --config also keeps an /etc/ovp-agent/config.yaml of an
+# earlier script install out of this service.
+
+# shellcheck disable=SC2034 # read by /etc/rc.common
+USE_PROCD=1
+# shellcheck disable=SC2034
+START=95
+
+PROG=/usr/bin/ovp-agent
+STATE_DIR=/etc/omniviewplus
+RUN_DIR=/var/run/ovp-agent
+STATUS_FILE=/var/run/ovp-agent/status.json
+SECRETS_FILE=/var/run/ovp-agent/credentials.yaml
+# The service that "ovp-agent install" and install.sh --no-feed set up.
+LEGACY_INIT=/etc/init.d/ovp-agent
+
+# add_env VAR VALUE passes VALUE only when it is set, so the agent keeps its
+# own default otherwise.
+add_env() {
+	[ -n "$2" ] || return 0
+	procd_append_param env "$1=$2"
+}
+
+# valid_token VALUE: the hub issues tokens of letters, digits, "_" and "-"
+# only. Anything else is a typo, and would not be safe in the YAML below.
+valid_token() {
+	case "$1" in
+	*[!A-Za-z0-9_-]*) return 1 ;;
+	esac
+	return 0
+}
+
+# write_secrets TOKEN ENROLL_TOKEN writes the tokens to SECRETS_FILE (mode
+# 0600), replacing it atomically. With neither token it holds only a comment:
+# ovp-agent then uses the token saved in STATE_DIR at enrollment.
+write_secrets() {
+	local new="$SECRETS_FILE.new"
+
+	mkdir -p "$RUN_DIR" || return 1
+	rm -f "$new"
+	(
+		umask 077
+		{
+			echo "# Written by /etc/init.d/omniviewplus from /etc/config/omniviewplus."
+			[ -z "$1" ] || printf "token: '%s'\n" "$1"
+			[ -z "$2" ] || printf "enroll_token: '%s'\n" "$2"
+		} >"$new"
+	) && chmod 600 "$new" && mv -f "$new" "$SECRETS_FILE"
+}
+
+# not_starting REASON logs why the service stays down and removes the tokens
+# of an earlier start.
+not_starting() {
+	rm -f "$SECRETS_FILE"
+	logger -t omniviewplus "not starting: $1"
+}
+
+start_service() {
+	local enabled hub token enroll_token name collectors probe_allow probe_write
+	local ca_file github_mirror wan_ping_targets log_level
+
+	config_load omniviewplus
+	config_get_bool enabled main enabled 0
+	config_get hub main hub ''
+	config_get token main token ''
+	config_get enroll_token main enroll_token ''
+	config_get name main name ''
+	config_get collectors main collectors 'all'
+	config_get probe_allow main probe_allow 'local'
+	config_get_bool probe_write main probe_write 0
+	config_get ca_file main ca_file ''
+	config_get github_mirror main github_mirror ''
+	config_get wan_ping_targets main wan_ping_targets ''
+	config_get log_level main log_level 'info'
+
+	if [ "$enabled" != 1 ]; then
+		rm -f "$SECRETS_FILE"
+		return 0
+	fi
+	# Two agents would report as two devices. The documentation describes
+	# the one-time move from the script install to this package.
+	if [ -x "$LEGACY_INIT" ] && "$LEGACY_INIT" enabled; then
+		not_starting "the script install $LEGACY_INIT is still enabled; move its state.json and machine-id to $STATE_DIR, then run: $LEGACY_INIT disable"
+		return 0
+	fi
+	if [ -z "$hub" ]; then
+		not_starting "option hub is empty"
+		return 0
+	fi
+	# Without any credential the agent would exit at once and procd would
+	# restart it every few seconds.
+	if [ -z "$token" ] && [ -z "$enroll_token" ] && [ ! -s "$STATE_DIR/state.json" ]; then
+		not_starting "set option token or enroll_token"
+		return 0
+	fi
+	if ! valid_token "$token"; then
+		not_starting "option token is not a token issued by the hub"
+		return 0
+	fi
+	if ! valid_token "$enroll_token"; then
+		not_starting "option enroll_token is not a token issued by the hub"
+		return 0
+	fi
+	if ! write_secrets "$token" "$enroll_token"; then
+		not_starting "cannot write $SECRETS_FILE"
+		return 0
+	fi
+
+	procd_open_instance
+	procd_set_param command "$PROG" run --config "$SECRETS_FILE"
+	procd_set_param env \
+		OVP_INSTALL_TYPE=package \
+		OVP_STATE_DIR="$STATE_DIR" \
+		OVP_STATUS_FILE="$STATUS_FILE" \
+		OVP_HUB="$hub"
+	add_env OVP_NAME "$name"
+	add_env OVP_COLLECTORS "$collectors"
+	add_env OVP_PROBE_ALLOW "$probe_allow"
+	[ "$probe_write" != 1 ] || add_env OVP_PROBE_WRITE true
+	add_env OVP_CA_FILE "$ca_file"
+	add_env OVP_GITHUB_MIRROR "$github_mirror"
+	add_env OVP_WAN_PING_TARGETS "$wan_ping_targets"
+	add_env OVP_LOG_LEVEL "$log_level"
+	procd_set_param file /etc/config/omniviewplus
+	procd_set_param respawn 3600 5 0
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_close_instance
+}
+
+stop_service() {
+	rm -f "$SECRETS_FILE"
+}
+
+service_triggers() {
+	procd_add_reload_trigger omniviewplus
+}
