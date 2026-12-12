@@ -1,5 +1,5 @@
 import type { ChartColors } from '@/charts/options'
-import { DASH, formatBytes, formatDateTime, formatNumber, formatPercent, formatRate } from '@/utils/format'
+import { DASH, formatBytes, formatDateTime, formatNumber, formatPercent, formatRate, formatValue } from '@/utils/format'
 
 export interface ChartTable {
   head: string[]
@@ -11,7 +11,7 @@ export interface LineSeries {
   points: Array<[number, number]>
 }
 
-export type Unit = 'percent' | 'bytes' | 'bps' | 'celsius' | 'rpm' | 'watt' | 'days' | 'none'
+export type Unit = 'percent' | 'bytes' | 'bps' | 'celsius' | 'rpm' | 'watt' | 'days' | 'ms' | 'none'
 
 export interface ChartSpec {
   option: Record<string, unknown>
@@ -36,6 +36,9 @@ export function formatUnit(v: number, unit: Unit): string {
       return `${formatNumber(v, 1)} W`
     case 'days':
       return `${formatNumber(v, 1)} d`
+    case 'ms':
+      // Same text as the probe pages' charts (ValueUnit 'ms').
+      return formatValue('ms', v)
     default:
       return formatNumber(v, Number.isInteger(v) ? 0 : 2)
   }

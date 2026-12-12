@@ -12,6 +12,8 @@ describe('formatUnit', () => {
     expect(formatUnit(75.5, 'watt')).toBe('75.5 W')
     expect(formatUnit(3, 'days')).toBe('3.0 d')
     expect(formatUnit(3, 'none')).toBe('3')
+    // Same text as the probe pages' ValueUnit 'ms'.
+    expect(formatUnit(8.4, 'ms')).toBe('8 ms')
   })
 })
 

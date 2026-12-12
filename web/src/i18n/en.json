@@ -990,10 +990,12 @@
       "ssid": "SSID",
       "clients": "Clients",
       "noWifi": "No wireless network reported.",
-      "latencyHistory": "WAN latency (ms)",
+      "latencyHistory": "WAN latency",
       "lossHistory": "WAN packet loss",
       "connectionsHistory": "Connections",
-      "wifiHistory": "Wi-Fi clients"
+      "wifiHistory": "Wi-Fi clients",
+      "wanTable": "WAN interfaces",
+      "wifiTable": "Wireless networks and clients"
     }
   },
   "containerLogs": {

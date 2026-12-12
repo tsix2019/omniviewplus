@@ -5,10 +5,10 @@ import GlassCard from '@/components/GlassCard.vue'
 import RangeSelect from '@/components/RangeSelect.vue'
 import StatusPill from '@/components/StatusPill.vue'
 import type { Device, LatestValue } from '@/models/capabilities'
-import { formatUnit } from '@/models/chartOptions'
 import { valueOf } from '@/models/metricHistory'
 import type { RangeKey } from '@/models/metrics'
 import { conntrackUsage, formatMs, wanRows, wifiRows, wifiTotal } from '@/models/router'
+import { formatNumber, formatPercent } from '@/utils/format'
 import MetricPanel from './MetricPanel.vue'
 
 const props = defineProps<{ device: Device; latest: LatestValue[] }>()
@@ -22,8 +22,10 @@ const leases = computed(() => valueOf(props.latest, 'dhcp.leases', ''))
 
 function connText(): string {
   const c = conn.value
-  if (!c) return '—'
-  return c.max === null ? String(Math.round(c.count)) : `${Math.round(c.count)} / ${Math.round(c.max)}`
+  if (!c) return formatNumber(null)
+  if (c.max === null) return formatNumber(c.count)
+  const used = `${formatNumber(c.count)} / ${formatNumber(c.max)}`
+  return c.pct === null ? used : `${used} (${formatPercent(c.pct)})`
 }
 </script>
 
@@ -34,7 +36,7 @@ function connText(): string {
     <GlassCard>
       <h3 class="p2-panel__title">{{ t('deep.router.wan') }}</h3>
       <p v-if="wans.length === 0" class="muted">{{ t('deep.router.noWan') }}</p>
-      <table v-else class="p2-table">
+      <table v-else class="p2-table" :aria-label="t('deep.router.wanTable')">
         <thead>
           <tr>
             <th scope="col">{{ t('deep.router.iface') }}</th>
@@ -59,7 +61,7 @@ function connText(): string {
               <span v-if="w.targets.length === 0" class="muted">{{ t('deep.router.notPinged') }}</span>
               <div v-for="tg in w.targets" :key="tg.target">
                 {{ tg.target }}: {{ tg.latencyMs === null ? '—' : formatMs(tg.latencyMs) }} /
-                {{ tg.lossPct === null ? '—' : formatUnit(tg.lossPct, 'percent') }}
+                {{ formatPercent(tg.lossPct) }}
               </div>
             </td>
           </tr>
@@ -75,11 +77,11 @@ function connText(): string {
         </div>
         <div class="p2-tile">
           <span class="p2-tile__label">{{ t('deep.router.dhcpLeases') }}</span>
-          <span class="p2-tile__value">{{ leases === undefined ? '—' : Math.round(leases) }}</span>
+          <span class="p2-tile__value">{{ formatNumber(leases) }}</span>
         </div>
         <div class="p2-tile">
           <span class="p2-tile__label">{{ t('deep.router.wifiClients') }}</span>
-          <span class="p2-tile__value">{{ wifi.length === 0 ? '—' : wifiTotal(wifi) }}</span>
+          <span class="p2-tile__value">{{ formatNumber(wifi.length === 0 ? null : wifiTotal(wifi)) }}</span>
         </div>
       </div>
     </GlassCard>
@@ -87,7 +89,7 @@ function connText(): string {
     <GlassCard>
       <h3 class="p2-panel__title">{{ t('deep.router.wifi') }}</h3>
       <p v-if="wifi.length === 0" class="muted">{{ t('deep.router.noWifi') }}</p>
-      <table v-else class="p2-table">
+      <table v-else class="p2-table" :aria-label="t('deep.router.wifiTable')">
         <thead>
           <tr>
             <th scope="col">{{ t('deep.router.radio') }}</th>
@@ -99,14 +101,14 @@ function connText(): string {
           <tr v-for="row in wifi" :key="`${row.radio}:${row.ssid}`">
             <td>{{ row.radio }}</td>
             <td>{{ row.ssid }}</td>
-            <td>{{ Math.round(row.clients) }}</td>
+            <td>{{ formatNumber(row.clients) }}</td>
           </tr>
         </tbody>
       </table>
     </GlassCard>
 
     <GlassCard>
-      <MetricPanel :device-id="device.id" metric="wan.latency_ms" unit="none" :title="t('deep.router.latencyHistory')" :range="range" />
+      <MetricPanel :device-id="device.id" metric="wan.latency_ms" unit="ms" :title="t('deep.router.latencyHistory')" :range="range" />
       <MetricPanel :device-id="device.id" metric="wan.loss_pct" unit="percent" :title="t('deep.router.lossHistory')" :range="range" />
       <MetricPanel v-if="conn" :device-id="device.id" metric="conntrack.count" unit="none" :title="t('deep.router.connectionsHistory')" :range="range" />
       <MetricPanel v-if="wifi.length > 0" :device-id="device.id" metric="wifi.clients" unit="none" :title="t('deep.router.wifiHistory')" :range="range" />

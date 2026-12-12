@@ -1,4 +1,5 @@
 import type { LatestValue } from '@/models/capabilities'
+import { formatNumber } from '@/utils/format'
 
 // Metric prefixes of the agent's router collector (phase 3 spec 2.3).
 export const ROUTER_PREFIXES = ['wan.', 'conntrack.', 'wifi.', 'dhcp.'] as const
@@ -85,5 +86,5 @@ export function conntrackUsage(latest: LatestValue[]): { count: number; max: num
 }
 
 export function formatMs(v: number): string {
-  return `${v < 10 ? v.toFixed(1) : Math.round(v)} ms`
+  return `${formatNumber(v, v < 10 ? 1 : 0)} ms`
 }

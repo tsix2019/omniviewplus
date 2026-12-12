@@ -33,12 +33,21 @@ describe('RouterTab', () => {
       v('dhcp.leases', '', 3),
     ])
     const text = w.text()
-    for (const want of ['wanb', 'Up', 'Down', 'Online', '223.5.5.5', '8.4 ms', '345 / 16384', 'OpenWrt', 'Guest']) {
+    for (const want of ['wanb', 'Up', 'Down', 'Online', '223.5.5.5', '8.4 ms', '345 / 16384 (2.1%)', 'OpenWrt', 'Guest']) {
       expect(text).toContain(want)
     }
     const panels = w.findAllComponents({ name: 'MetricPanel' })
     expect(panels.map((p) => p.props('metric'))).toEqual(['wan.latency_ms', 'wan.loss_pct', 'conntrack.count', 'wifi.clients'])
     expect(panels[0].props('deviceId')).toBe(9)
+    expect(panels[0].props('unit')).toBe('ms')
+    expect(panels.map((p) => p.props('title'))).toEqual(['WAN latency', 'WAN packet loss', 'Connections', 'Wi-Fi clients'])
+    expect(w.findAll('table').map((tb) => tb.attributes('aria-label'))).toEqual(['WAN interfaces', 'Wireless networks and clients'])
+  })
+
+  it('shows connections without a maximum and missing counts as a dash', () => {
+    const w = mountTab([v('conntrack.count', '', 12.6)])
+    const values = w.findAll('.p2-tile__value').map((x) => x.text())
+    expect(values).toEqual(['13', '—', '—'])
   })
 
   it('explains what is missing', () => {

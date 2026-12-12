@@ -990,10 +990,12 @@
       "ssid": "SSID",
       "clients": "客户端",
       "noWifi": "没有上报无线网络。",
-      "latencyHistory": "WAN 延迟（毫秒）",
+      "latencyHistory": "WAN 延迟",
       "lossHistory": "WAN 丢包率",
       "connectionsHistory": "连接数",
-      "wifiHistory": "Wi-Fi 客户端数"
+      "wifiHistory": "Wi-Fi 客户端数",
+      "wanTable": "WAN 接口",
+      "wifiTable": "无线网络与客户端"
     }
   },
   "containerLogs": {
