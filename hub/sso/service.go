@@ -7,6 +7,7 @@
 package sso
 
 import (
+	"crypto/cipher"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -49,6 +50,9 @@ type Service struct {
 	prov       *oidc.Provider
 	provIssuer string
 	provGen    uint64
+
+	// flowAEAD seals the flow cookie under a key derived for that purpose.
+	flowAEAD cipher.AEAD
 }
 
 // New returns a Service. Call RegisterRoutes before serving requests.
@@ -57,7 +61,15 @@ func New(o Options) *Service {
 	if o.HTTPClient == nil {
 		o.HTTPClient = &http.Client{Timeout: 10 * time.Second}
 	}
-	return &Service{opt: o}
+	s := &Service{opt: o}
+	if o.Secret != nil {
+		aead, err := newFlowAEAD(o.Secret.DeriveKey(flowKeyPurpose))
+		if err != nil {
+			panic("sso: flow cipher: " + err.Error()) // a 32-byte key always works
+		}
+		s.flowAEAD = aead
+	}
+	return s
 }
 
 // RegisterRoutes adds the sso routes to the API server. Unless Options set a
