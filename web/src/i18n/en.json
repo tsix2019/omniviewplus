@@ -1378,7 +1378,7 @@
     "incidentStatus": { "investigating": "Investigating", "identified": "Identified", "monitoring": "Monitoring", "resolved": "Resolved" },
     "post": "Post",
     "noIncidents": "No incidents.",
-    "latestOnly": "Showing the 50 most recent incidents.",
+    "loadOlder": "Load older incidents",
     "errors": {
       "slug": "The address may use a–z, 0–9 and -, at most 40 characters.",
       "title": "Enter a title of at most 100 characters.",

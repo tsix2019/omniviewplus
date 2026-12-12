@@ -1378,7 +1378,7 @@
     "incidentStatus": { "investigating": "调查中", "identified": "已定位", "monitoring": "观察中", "resolved": "已解决" },
     "post": "发布",
     "noIncidents": "没有事件公告。",
-    "latestOnly": "只显示最近 50 条。",
+    "loadOlder": "加载更早的公告",
     "errors": {
       "slug": "地址只能用 a–z、0–9 和 -，最多 40 个字符。",
       "title": "请填写标题，最多 100 个字符。",

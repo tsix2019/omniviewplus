@@ -55,7 +55,7 @@ describe('status pages store', () => {
     vi.mocked(apiFetch).mockResolvedValue({ items: [incident], next_cursor: null })
     await store.loadIncidents(1)
     expect(apiFetch).toHaveBeenCalledWith('GET', '/api/v1/status-pages/1/incidents?limit=50')
-    expect(store.moreIncidents[1]).toBe(false)
+    expect(store.incidentCursor[1]).toBeNull()
     vi.mocked(apiFetch).mockResolvedValue({ ...incident, id: 8, title: 'New' })
     await store.createIncident(1, { title: 'New', status: 'identified', body: '' })
     expect(store.incidents[1]!.map((i) => i.id)).toEqual([8, 7])
@@ -69,11 +69,58 @@ describe('status pages store', () => {
     expect(store.incidents[1]!.map((i) => i.id)).toEqual([8])
   })
 
-  it('tells from the cursor whether older incidents exist', async () => {
+  it('loads older incidents from the cursor and appends them', async () => {
     const store = useStatusPagesStore()
-    vi.mocked(apiFetch).mockResolvedValue({ items: [incident], next_cursor: 'abc' })
+    vi.mocked(apiFetch).mockResolvedValue({ items: [{ ...incident, id: 9 }, { ...incident, id: 8 }], next_cursor: '8' })
     await store.loadIncidents(1)
-    expect(store.moreIncidents[1]).toBe(true)
+    expect(store.incidentCursor[1]).toBe('8')
+    vi.mocked(apiFetch).mockResolvedValue({ items: [incident], next_cursor: null })
+    await store.loadOlderIncidents(1)
+    expect(apiFetch).toHaveBeenLastCalledWith('GET', '/api/v1/status-pages/1/incidents?limit=50&cursor=8')
+    expect(store.incidents[1]!.map((i) => i.id)).toEqual([9, 8, 7])
+    expect(store.incidentCursor[1]).toBeNull()
+    // Nothing older: no request.
+    vi.mocked(apiFetch).mockClear()
+    await store.loadOlderIncidents(1)
+    expect(apiFetch).not.toHaveBeenCalled()
+  })
+
+  it('leaves no gap when an incident is deleted before older ones are loaded', async () => {
+    const store = useStatusPagesStore()
+    vi.mocked(apiFetch).mockResolvedValue({ items: [{ ...incident, id: 9 }, { ...incident, id: 8 }], next_cursor: '8' })
+    await store.loadIncidents(1)
+    vi.mocked(apiFetch).mockResolvedValue(undefined)
+    await store.removeIncident({ ...incident, id: 8 })
+    // The cursor is the id of the last incident seen, so the next page still starts right after it.
+    vi.mocked(apiFetch).mockResolvedValue({ items: [incident], next_cursor: null })
+    await store.loadOlderIncidents(1)
+    expect(apiFetch).toHaveBeenLastCalledWith('GET', '/api/v1/status-pages/1/incidents?limit=50&cursor=8')
+    expect(store.incidents[1]!.map((i) => i.id)).toEqual([9, 7])
+  })
+
+  it('refills the list when the last listed incident is deleted and older ones exist', async () => {
+    const store = useStatusPagesStore()
+    vi.mocked(apiFetch).mockResolvedValue({ items: [{ ...incident, id: 9 }], next_cursor: '9' })
+    await store.loadIncidents(1)
+    vi.mocked(apiFetch).mockImplementation(async (method) => (method === 'DELETE' ? undefined : { items: [incident], next_cursor: null }))
+    await store.removeIncident({ ...incident, id: 9 })
+    expect(apiFetch).toHaveBeenLastCalledWith('GET', '/api/v1/status-pages/1/incidents?limit=50&cursor=9')
+    expect(store.incidents[1]!.map((i) => i.id)).toEqual([7])
+  })
+
+  it('drops older incidents that arrive after the list was reloaded', async () => {
+    const store = useStatusPagesStore()
+    vi.mocked(apiFetch).mockResolvedValue({ items: [{ ...incident, id: 9 }], next_cursor: '9' })
+    await store.loadIncidents(1)
+    let answer: (v: unknown) => void = () => {}
+    vi.mocked(apiFetch).mockImplementationOnce(() => new Promise((r) => (answer = r)))
+    const older = store.loadOlderIncidents(1)
+    vi.mocked(apiFetch).mockResolvedValueOnce({ items: [{ ...incident, id: 10 }, { ...incident, id: 9 }], next_cursor: '9' })
+    await store.loadIncidents(1)
+    answer({ items: [incident], next_cursor: null })
+    await older
+    expect(store.incidents[1]!.map((i) => i.id)).toEqual([10, 9])
+    expect(store.incidentCursor[1]).toBe('9')
   })
 
   it('forgets the incidents of a removed page', async () => {
@@ -83,6 +130,6 @@ describe('status pages store', () => {
     vi.mocked(apiFetch).mockResolvedValue(undefined)
     await store.remove(1)
     expect(store.incidents[1]).toBeUndefined()
-    expect(store.moreIncidents[1]).toBeUndefined()
+    expect(store.incidentCursor[1]).toBeUndefined()
   })
 })

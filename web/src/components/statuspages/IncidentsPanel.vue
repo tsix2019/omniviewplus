@@ -27,7 +27,8 @@ const { t, locale } = useI18n()
 const store = useStatusPagesStore()
 
 const list = computed(() => store.incidents[props.page.id] ?? [])
-const more = computed(() => store.moreIncidents[props.page.id] === true)
+const hasOlder = computed(() => typeof store.incidentCursor[props.page.id] === 'string')
+const loadingOlder = ref(false)
 const loaded = ref(false)
 const failed = ref(false)
 const editing = ref<StatusIncident | null>(null)
@@ -87,6 +88,18 @@ async function submit(): Promise<void> {
   }
 }
 
+async function loadOlder(): Promise<void> {
+  if (loadingOlder.value) return
+  loadingOlder.value = true
+  try {
+    await store.loadOlderIncidents(props.page.id)
+  } catch (err) {
+    notifyError(err)
+  } finally {
+    loadingOlder.value = false
+  }
+}
+
 async function remove(i: StatusIncident): Promise<void> {
   if (!(await confirmAction({ title: t('p2common.confirmTitle'), message: t('p2common.confirmDelete', { name: i.title }), danger: true }))) return
   try {
@@ -143,7 +156,9 @@ async function remove(i: StatusIncident): Promise<void> {
         <p v-if="i.body !== ''" class="sp-body">{{ i.body }}</p>
       </li>
     </ul>
-    <p v-if="more" class="muted">{{ t('statusPages.latestOnly') }}</p>
+    <div v-if="loaded && !failed && hasOlder" class="row">
+      <button type="button" class="btn btn--sm" data-action="older" :disabled="loadingOlder" @click="loadOlder">{{ t('statusPages.loadOlder') }}</button>
+    </div>
   </GlassCard>
 </template>
 

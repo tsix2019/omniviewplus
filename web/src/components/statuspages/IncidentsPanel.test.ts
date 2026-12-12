@@ -45,11 +45,34 @@ describe('IncidentsPanel', () => {
     expect(row.find('.sp-body').element.textContent).toBe('<b>bold</b>\nsecond line')
   })
 
-  it('says that only the newest incidents are listed when there are more', async () => {
-    vi.mocked(apiFetch).mockResolvedValue({ items: [incident], next_cursor: 'more' })
+  it('loads older incidents on request and appends them', async () => {
+    vi.mocked(apiFetch).mockResolvedValueOnce({ items: [incident], next_cursor: '7' })
     const w = mount(IncidentsPanel, { props: { page }, ...mountOptions() })
     await flushPromises()
-    expect(w.text()).toContain('Showing the 50 most recent incidents.')
+    vi.mocked(apiFetch).mockResolvedValueOnce({ items: [{ ...incident, id: 3, title: 'Old outage' }], next_cursor: null })
+    await w.find('[data-action="older"]').trigger('click')
+    await flushPromises()
+    expect(apiFetch).toHaveBeenLastCalledWith('GET', '/api/v1/status-pages/1/incidents?limit=50&cursor=7')
+    expect(w.findAll('[data-incident]').map((r) => r.attributes('data-incident'))).toEqual(['7', '3'])
+    expect(w.find('[data-action="older"]').exists()).toBe(false)
+  })
+
+  it('offers no older incidents on the last page', async () => {
+    const w = mount(IncidentsPanel, { props: { page }, ...mountOptions() })
+    await flushPromises()
+    expect(w.find('[data-action="older"]').exists()).toBe(false)
+  })
+
+  it('reports a failed load of older incidents', async () => {
+    vi.mocked(apiFetch).mockResolvedValueOnce({ items: [incident], next_cursor: '7' })
+    const w = mount(IncidentsPanel, { props: { page }, ...mountOptions() })
+    await flushPromises()
+    vi.mocked(apiFetch).mockRejectedValueOnce(new ApiError(500, 'internal', 'boom'))
+    await w.find('[data-action="older"]').trigger('click')
+    await flushPromises()
+    expect(toasts.some((t) => t.kind === 'error' && t.message === en.errors.internal)).toBe(true)
+    expect(w.find('[data-incident="7"]').exists()).toBe(true)
+    expect(w.find('[data-action="older"]').exists()).toBe(true)
   })
 
   it('posts a new incident', async () => {
