@@ -15,7 +15,7 @@ vi.mock('grid-layout-plus', async () => {
     }),
     GridItem: defineComponent({
       name: 'GridItem',
-      props: ['i', 'x', 'y', 'w', 'h'],
+      props: ['i', 'x', 'y', 'w', 'h', 'minH'],
       emits: ['moved', 'resized'],
       setup: (props, { slots }) => () => h('div', { class: 'cell', 'data-i': props.i }, slots.default?.()),
     }),
@@ -72,8 +72,10 @@ describe('DashboardEditorView', () => {
     const grid = w.findComponent({ name: 'GridLayout' })
     expect(grid.props()).toMatchObject({ colNum: 12, rowHeight: 60, isDraggable: false, isResizable: false })
     expect(w.find('[data-action="edit"]').exists()).toBe(true)
-    // h × 60 + (h − 1) × 10 − 40
-    expect(w.findAll('.widget-body').map((b) => b.attributes('data-height'))).toEqual(['230', '90'])
+    // h × 60 + (h − 1) × 10 − 64: the frame header (40) and its padding (24).
+    expect(w.findAll('.widget-body').map((b) => b.attributes('data-height'))).toEqual(['206', '66'])
+    // A chart needs three rows to draw its 120 px without scrolling.
+    expect(w.findAllComponents({ name: 'GridItem' }).map((c) => c.props('minH'))).toEqual([3, 1])
   })
 
   it('is read-only without can_edit', async () => {
@@ -181,6 +183,8 @@ describe('DashboardEditorView', () => {
     const w = await mountEditor({ id: 3, startEditing: true })
     expect(w.findComponent({ name: 'GridLayout' }).exists()).toBe(false)
     expect(w.findAll('.widget-body').map((b) => b.text())).toEqual(['Notes', 'CPU'])
+    // Each stacked frame is as tall as its grid cell would be.
+    expect(w.findAll('.dash-stack > div').map((d) => d.attributes('style'))).toEqual(['height: 130px;', 'height: 270px;'])
     expect(w.find('[data-action="edit"]').exists()).toBe(false)
     expect(w.text()).toContain('Editing needs a wider screen.')
   })

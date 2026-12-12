@@ -105,6 +105,13 @@ describe('StatWidget', () => {
     expect(w.findComponent({ name: 'BaseChart' }).exists()).toBe(true)
   })
 
+  it('leaves out the sparkline when the widget has no room for it', async () => {
+    const w = mount(StatWidget, { props: { options: { device: 1, metric: 'cpu.usage', label: '' }, title: '', height: 66 }, ...withStubs() })
+    await flushPromises()
+    expect(w.text()).toContain('42.0%')
+    expect(w.findComponent({ name: 'BaseChart' }).exists()).toBe(false)
+  })
+
   it('says when its device no longer exists', async () => {
     const w = mount(StatWidget, { props: { options: { device: 9, metric: 'cpu.usage', label: '' }, title: '', height: 120 }, ...withStubs() })
     await flushPromises()

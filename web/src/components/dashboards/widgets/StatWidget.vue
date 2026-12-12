@@ -27,6 +27,9 @@ let seq = 0
 const unit = computed(() => unitForMetric(props.options.metric))
 const spark = computed(() => sparkChart(points.value))
 const table = computed(() => lineChart([{ name: props.options.metric, points: points.value }], unit.value, t('p2common.time'), locale.value).table)
+// The sparkline gets what the label and the value leave, and is left out
+// when that is too little to read.
+const sparkHeight = computed(() => Math.min(props.height - 64, 80))
 const valueText = computed(() => (value.value === undefined ? '—' : formatUnit(value.value, unit.value)))
 
 async function load(): Promise<void> {
@@ -70,11 +73,11 @@ onBeforeUnmount(() => clearInterval(timer))
   <div v-else class="dash-stat">
     <span class="p2-tile__label">{{ directory.deviceName(options.device) }} · {{ options.metric }}{{ options.label ? ` (${options.label})` : '' }}</span>
     <span class="dash-stat__value">{{ loaded ? valueText : t('p2common.state.loading') }}</span>
-    <BaseChart v-if="points.length > 1" :option="spark" :table="table" :label="title || options.metric" :height="Math.max(Math.min(height - 64, 80), 32)" />
+    <BaseChart v-if="points.length > 1 && sparkHeight >= 24" :option="spark" :table="table" :label="title || options.metric" :height="sparkHeight" />
   </div>
 </template>
 
 <style scoped>
 .dash-stat { display: flex; flex-direction: column; gap: var(--ovp-space-1); }
-.dash-stat__value { font-size: var(--ovp-text-2xl); font-variant-numeric: tabular-nums; }
+.dash-stat__value { font-size: var(--ovp-text-2xl); line-height: 1.2; font-variant-numeric: tabular-nums; }
 </style>

@@ -30,7 +30,8 @@ const { t } = useI18n()
   overflow: hidden;
 }
 .dash-frame--editing { cursor: move; outline: 1px dashed var(--ovp-accent); }
-.dash-frame__head { display: flex; align-items: center; justify-content: space-between; gap: var(--ovp-space-2); }
+/* A fixed height: the editor subtracts header and padding from the cell height. */
+.dash-frame__head { flex: none; box-sizing: border-box; height: 32px; margin-bottom: var(--ovp-space-2); display: flex; align-items: center; justify-content: space-between; gap: var(--ovp-space-2); }
 .dash-frame__head .p2-panel__title { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dash-frame__head .btn { cursor: pointer; }
 .dash-frame__body { flex: 1; min-height: 0; overflow: auto; }
