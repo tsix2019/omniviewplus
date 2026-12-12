@@ -51,6 +51,11 @@ type Options struct {
 	Clock          clock.Clock
 	Log            *slog.Logger
 	Exit           func(code int)
+	// Helper is the spool of the root upgrade helper (systemd installs with
+	// a root-owned binary, plan p2-07 D34): upgrades, confirmations and
+	// rollbacks are handed to it instead of done in place. Empty means
+	// the phase 1 behaviour. Only Linux supports it.
+	Helper string
 }
 
 // Upgrader handles Upgrade messages and the post-restart confirmation.
@@ -103,6 +108,9 @@ func New(o Options) (*Upgrader, error) {
 	}
 	if o.Exit == nil {
 		o.Exit = os.Exit
+	}
+	if o.Helper != "" && !helperSupported {
+		return nil, errors.New("upgrade: the upgrade helper is only supported on Linux")
 	}
 	return &Upgrader{
 		o:          o,
@@ -179,6 +187,9 @@ func (g *Upgrader) apply(ctx context.Context, u *ovpv1.Upgrade) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	if helperSupported && g.o.Helper != "" {
+		return applyViaHelper(ctx, g, src, want, int64(size), signed, u)
+	}
 	if signed != nil {
 		sum = signed
 	} else if !g.warnedNoKey.Swap(true) {
@@ -228,7 +239,8 @@ func (g *Upgrader) resolve(raw, version string) (src, name string, err error) {
 }
 
 // download fetches src into a temporary file next to exe (so the later
-// rename stays on one filesystem) and verifies its size and SHA-256.
+// rename stays on one filesystem) and verifies its size and SHA-256. In
+// helper mode exe is a name in the spool instead.
 func (g *Upgrader) download(ctx context.Context, src, exe string, size int64, sum []byte) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, downloadTimeout)
 	defer cancel()
@@ -285,13 +297,21 @@ func (g *Upgrader) Guard(ctx context.Context, welcomed <-chan struct{}) bool {
 	g.o.Log.Info("running a freshly upgraded binary; waiting for the hub to accept it", "window", ConfirmWindow)
 	select {
 	case <-welcomed:
-		if err := g.confirm(); err != nil {
+		confirm := g.confirm
+		if helperSupported && g.o.Helper != "" {
+			confirm = func() error { return helperAction(ctx, g, actionConfirm) }
+		}
+		if err := confirm(); err != nil {
 			g.o.Log.Warn("could not remove the backup of the previous binary", "err", err)
 		}
 		return true
 	case <-g.o.Clock.After(ConfirmWindow):
 		g.o.Log.Error("the hub did not accept the new binary in time; rolling back")
-		if err := g.rollback(); err != nil {
+		rollback := g.rollback
+		if helperSupported && g.o.Helper != "" {
+			rollback = func() error { return helperAction(ctx, g, actionRollback) }
+		}
+		if err := rollback(); err != nil {
 			g.o.Log.Error("rollback failed", "err", err)
 		}
 		g.o.Exit(selfupdate.ExitRolledBack)

@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"os"
 	"os/user"
 	"runtime"
 	"strconv"
@@ -16,12 +17,17 @@ import (
 	"github.com/tsix2019/omniviewplus/proto/meta"
 )
 
-// platformCommands are the subcommands only Linux builds have.
-func platformCommands() []command {
-	return []command{
-		{"upgrade-helper", "internal: run by the ovp-agent-upgrade systemd unit", runUpgradeHelper},
-	}
+// hasUpgradeHelper: this build has the root upgrade helper (see table).
+const hasUpgradeHelper = true
+
+func upgradeHelperCommand() command {
+	return command{"upgrade-helper", "internal: run by the ovp-agent-upgrade systemd unit", runUpgradeHelper}
 }
+
+// upgradeHelperSpool is the helper's spool when the agent runs under the
+// systemd unit that root writes (plan p2-07, D34); it is not a
+// configuration option.
+func upgradeHelperSpool() string { return os.Getenv("OVP_UPGRADE_HELPER") }
 
 func runUpgradeHelper(args []string) int {
 	return upgradeHelper(helperDeps{

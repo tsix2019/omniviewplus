@@ -171,6 +171,7 @@ func serve(ctx context.Context, cfg *config.Config, clk clock.Clock, exit func(i
 		Clock:          clk,
 		Log:            log,
 		Exit:           exit,
+		Helper:         upgradeHelperSpool(),
 	})
 	if err != nil {
 		return fail(err)

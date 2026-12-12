@@ -21,17 +21,22 @@ type command struct {
 	run     func(args []string) int // args without the subcommand name; returns the exit code
 }
 
-// table is the dispatch table. To add a subcommand, add one line here, or
-// to platformCommands for one that only some systems have.
+// table is the dispatch table. To add a subcommand, add one line here.
 func table() []command {
-	return append([]command{
+	cmds := []command{
 		{"run", "run in the foreground (default)", runAgent},
 		{"version", "print version and contact information", runVersion},
 		{"install", "write the configuration file and register the agent as a system service", runInstall},
 		{"uninstall", "remove the system service (configuration and state are kept)", runUninstall},
 		{"diagnose", "print one reading of every collector and what this platform lacks", runDiagnose},
 		{"update", "check GitHub for a newer release and upgrade this binary: ovp-agent update [--check] [--github-mirror URL]", runUpdate},
-	}, platformCommands()...)
+	}
+	// Linux only (plan p2-07, D35). The constant keeps it, and the
+	// upgrade helper behind it, out of other builds entirely.
+	if hasUpgradeHelper {
+		cmds = append(cmds, upgradeHelperCommand())
+	}
+	return cmds
 }
 
 // dispatch runs the subcommand named by args[0]. Without a subcommand, or
