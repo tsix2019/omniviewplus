@@ -182,6 +182,32 @@ curl -fsSL https://mon.example.com/install.sh | sh -s -- --uninstall
 
 The script stops and removes the service with the service manager (`systemctl`, `rc-service` and `rc-update`, the init script on OpenWrt, or `launchctl`), then deletes the binaries and `/opt/ovp-agent`. Under systemd it stops and removes the upgrade helper units first. It does not run the installed `ovp-agent`. A root-owned `/opt/ovp-agent` (systemd from v0.4 on) is deleted directly, unless another account can write to a directory inside it; the script then stops and names it. Under OpenRC, and in a systemd install that has not been switched, root never walks through `/opt/ovp-agent`, because the service user owns it and could swap a directory in it for a symlink while it is being deleted. Instead, the script deletes the contents as the `ovp-agent` user (through `su`), so a swapped link can only reach files that user could delete anyway. Root then removes the empty directory. If anything is left, such as a file the service user cannot delete, the script names it and stops, and you remove it by hand. It stops the same way when `su` is missing. To remove the directory by hand, either kill every process of the `ovp-agent` user first (`pkill -KILL -u ovp-agent`, then check that `pgrep -u ovp-agent` prints nothing) and delete it as root, or empty it as the `ovp-agent` user, who can only empty it, not remove it, and then run `rmdir /opt/ovp-agent` as root. Do not run a plain `sudo rm -rf /opt/ovp-agent` while those processes may still run, because that brings the symlink race back.
 
+### Moving to the OpenWrt package {#openwrt-package}
+
+From v0.5.0 on, OpenWrt has a package, `omniviewplus-agent`. It is configured in `/etc/config/omniviewplus`, runs as the service `/etc/init.d/omniviewplus` and keeps its state in `/etc/omniviewplus`. An agent set up with this script or with `ovp-agent install` uses `/etc/init.d/ovp-agent` and `/etc/ovp-agent` instead. Two agents would report the router twice, so the package's service does not start while `/etc/init.d/ovp-agent` is enabled; `logread -e omniviewplus` shows why. To move once and keep the device and its history, run this before you install the package:
+
+```sh
+/etc/init.d/ovp-agent stop
+mkdir -p /etc/omniviewplus
+for f in state.json machine-id; do
+  [ -f /etc/ovp-agent/$f ] && cp -p /etc/ovp-agent/$f /etc/omniviewplus/
+done
+/usr/bin/ovp-agent uninstall
+```
+
+`ovp-agent uninstall` removes `/etc/init.d/ovp-agent` and `/usr/bin/ovp-agent` and keeps `/etc/ovp-agent`. Then install the package and give it the same hub address as before, because the saved token only applies to that address:
+
+```sh
+uci set omniviewplus.main.hub='https://mon.example.com'
+uci set omniviewplus.main.enabled='1'
+uci commit omniviewplus
+/etc/init.d/omniviewplus restart
+```
+
+If `/etc/ovp-agent/config.yaml` has a `token:` line, the agent used a device token rather than an enrollment token: set the same value with `uci set omniviewplus.main.token=...` as well. Once the device shows as online in the panel, delete `/etc/ovp-agent`.
+
+If the package is already installed, `ovp-agent uninstall` refuses to run, because the binary now belongs to the package. Remove the old service by hand instead: `/etc/init.d/ovp-agent disable`, then `rm /etc/init.d/ovp-agent`.
+
 ## Agent on Windows
 
 Open PowerShell as Administrator and run the command shown by **Add device** for Windows. It looks like this (the panel fills in your hub address and the token):

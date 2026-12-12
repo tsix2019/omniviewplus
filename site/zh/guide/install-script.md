@@ -182,6 +182,32 @@ curl -fsSL https://mon.example.com/install.sh | sh -s -- --uninstall
 
 脚本通过服务管理器（`systemctl`、`rc-service` 和 `rc-update`、OpenWrt 上的 init 脚本，或 `launchctl`）停止并移除服务，然后删除二进制和 `/opt/ovp-agent`。在 systemd 上，它先停止并移除升级助手的单元。它不运行已安装的 `ovp-agent`。归 root 所有的 `/opt/ovp-agent`（v0.4 起的 systemd 安装）会被直接删除，除非其中有其他账户能写入的目录；这时脚本会停止并给出它的名字。在 OpenRC 上，以及尚未转换的 systemd 安装中，`/opt/ovp-agent` 属于服务用户，服务用户可能在删除过程中把其中的某个目录换成符号链接，所以 root 从不遍历这个目录。脚本改为以 `ovp-agent` 用户的身份（通过 `su`）删除其中的内容，这样即使链接被替换，能删到的也只是该用户本来就能删除的文件。随后 root 删除已经清空的目录。如果有剩余内容，例如服务用户无法删除的文件，脚本会列出它并停止，请手动删除。缺少 `su` 时，脚本也会这样停止。手动删除时，要么先结束该用户的所有进程（`pkill -KILL -u ovp-agent`，然后确认 `pgrep -u ovp-agent` 没有任何输出），再以 root 身份删除；要么以 `ovp-agent` 用户的身份清空目录（该用户只能清空，不能删除目录本身），再以 root 身份执行 `rmdir /opt/ovp-agent`。在这些进程可能仍在运行时，不要直接执行 `sudo rm -rf /opt/ovp-agent`，否则符号链接的竞争问题又会出现。
 
+### 改用 OpenWrt 软件包 {#openwrt-package}
+
+从 v0.5.0 起，OpenWrt 有专门的软件包 `omniviewplus-agent`：配置在 `/etc/config/omniviewplus`，以服务 `/etc/init.d/omniviewplus` 运行，状态保存在 `/etc/omniviewplus`。用本脚本或 `ovp-agent install` 安装的采集端则使用 `/etc/init.d/ovp-agent` 和 `/etc/ovp-agent`。两个采集端会把同一台路由器上报两次，所以只要 `/etc/init.d/ovp-agent` 仍处于启用状态，软件包的服务就不启动，原因可用 `logread -e omniviewplus` 查看。要一次性迁移并保留设备及其历史数据，请在安装软件包之前执行：
+
+```sh
+/etc/init.d/ovp-agent stop
+mkdir -p /etc/omniviewplus
+for f in state.json machine-id; do
+  [ -f /etc/ovp-agent/$f ] && cp -p /etc/ovp-agent/$f /etc/omniviewplus/
+done
+/usr/bin/ovp-agent uninstall
+```
+
+`ovp-agent uninstall` 删除 `/etc/init.d/ovp-agent` 和 `/usr/bin/ovp-agent`，保留 `/etc/ovp-agent`。然后安装软件包，并填写与之前相同的服务端地址，因为保存的令牌只对这个地址有效：
+
+```sh
+uci set omniviewplus.main.hub='https://mon.example.com'
+uci set omniviewplus.main.enabled='1'
+uci commit omniviewplus
+/etc/init.d/omniviewplus restart
+```
+
+如果 `/etc/ovp-agent/config.yaml` 中有 `token:` 一行，说明采集端用的是设备令牌而不是注册令牌：请同样用 `uci set omniviewplus.main.token=...` 填入这个值。面板中显示设备在线后，删除 `/etc/ovp-agent`。
+
+如果已经装了软件包，`ovp-agent uninstall` 会拒绝运行，因为二进制此时归软件包所有。这时请手动移除旧服务：先执行 `/etc/init.d/ovp-agent disable`，再执行 `rm /etc/init.d/ovp-agent`。
+
 ## Windows 采集端
 
 以管理员身份打开 PowerShell，执行**添加设备**对话框为 Windows 给出的命令，形如（面板会填好服务端地址和令牌）：
