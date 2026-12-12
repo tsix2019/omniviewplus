@@ -1,0 +1,313 @@
+<script setup lang="ts">
+// grid-layout-plus injects its own stylesheet from its JS module (a <style>
+// element, allowed by the CSP's style-src 'unsafe-inline'), so there is no
+// separate CSS file to import.
+import { GridItem, GridLayout } from 'grid-layout-plus'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
+import WidgetFrame from '@/components/dashboards/WidgetFrame.vue'
+import WidgetOptionsForm from '@/components/dashboards/WidgetOptionsForm.vue'
+import { WIDGET_COMPONENTS } from '@/components/dashboards/widgets'
+import HintBox from '@/components/p2/HintBox.vue'
+import {
+  addWidget,
+  applyGrid,
+  canAddWidget,
+  emptyLayout,
+  removeWidget,
+  replaceWidget,
+  stackedOrder,
+  toGrid,
+  validateLayout,
+  validName,
+  WIDGET_TYPES,
+  type Dashboard,
+  type DashboardLayout,
+  type DashboardWidget,
+  type GridItem as GridCell,
+  type WidgetType,
+} from '@/models/dashboards'
+import { ApiError } from '@/api/client'
+import { pushToast } from '@/components/toast'
+import { useDashboardsStore } from '@/stores/dashboards'
+import { confirmAction } from '@/composables/useConfirm'
+import { errorText } from '@/composables/useErrorText'
+
+const ROW_HEIGHT = 60
+const MARGIN = 10 // grid-layout-plus default margin
+const FRAME_HEADER = 40
+
+const props = withDefaults(defineProps<{ id: number; startEditing?: boolean }>(), { startEditing: false })
+const { t } = useI18n()
+const store = useDashboardsStore()
+
+const dashboard = ref<Dashboard | null>(null)
+const state = ref<'loading' | 'ready' | 'missing' | 'error'>('loading')
+const editing = ref(false)
+const dirty = ref(false)
+const draftName = ref('')
+const draftShared = ref(false)
+const draftLayout = ref<DashboardLayout>(emptyLayout())
+const grid = ref<GridCell[]>([])
+const errors = ref<string[]>([])
+const saving = ref(false)
+const addType = ref<WidgetType>('chart')
+const optionsOpen = ref(false)
+const optionsWidget = ref<DashboardWidget | null>(null)
+const narrow = ref(false)
+
+// Edit controls exist only when the hub says this caller may change the
+// dashboard: never for someone else's shared dashboard or a read-only token.
+const canEdit = computed(() => dashboard.value?.can_edit === true)
+const layout = computed(() => (editing.value ? draftLayout.value : (dashboard.value?.layout ?? emptyLayout())))
+const byId = computed(() => new Map(layout.value.widgets.map((w) => [w.id, w])))
+const cells = computed(() =>
+  grid.value.flatMap((g) => {
+    const w = byId.value.get(String(g.i))
+    return w ? [{ g, w }] : []
+  }),
+)
+const stacked = computed(() => stackedOrder(layout.value.widgets))
+const full = computed(() => !canAddWidget(draftLayout.value))
+
+function contentHeight(h: number): number {
+  return h * ROW_HEIGHT + (h - 1) * MARGIN - FRAME_HEADER
+}
+
+function clone<T>(v: T): T {
+  return JSON.parse(JSON.stringify(v)) as T
+}
+
+function startEdit(): void {
+  const d = dashboard.value
+  if (!d || !d.can_edit) return
+  draftName.value = d.name
+  draftShared.value = d.shared
+  draftLayout.value = clone(d.layout)
+  grid.value = toGrid(draftLayout.value)
+  errors.value = []
+  dirty.value = false
+  editing.value = true
+}
+
+function stopEdit(): void {
+  editing.value = false
+  dirty.value = false
+  errors.value = []
+  optionsOpen.value = false
+  grid.value = toGrid(dashboard.value?.layout ?? emptyLayout())
+}
+
+let loadSeq = 0
+async function load(): Promise<void> {
+  const mine = ++loadSeq
+  editing.value = false
+  dirty.value = false
+  errors.value = []
+  state.value = 'loading'
+  try {
+    const d = await store.fetchOne(props.id)
+    if (mine !== loadSeq) return
+    dashboard.value = d
+    grid.value = toGrid(d.layout)
+    state.value = 'ready'
+    if (props.startEditing && d.can_edit && !narrow.value) startEdit()
+  } catch (err) {
+    if (mine !== loadSeq) return
+    dashboard.value = null
+    // Another user's private dashboard answers 404, like a missing one.
+    state.value = err instanceof ApiError && (err.status === 404 || err.status === 403) ? 'missing' : 'error'
+  }
+}
+
+// syncGrid copies the dragged positions back into the draft.
+function syncGrid(): void {
+  draftLayout.value = applyGrid(draftLayout.value, grid.value)
+}
+
+function configure(id: string): void {
+  syncGrid()
+  optionsWidget.value = draftLayout.value.widgets.find((w) => w.id === id) ?? null
+  optionsOpen.value = optionsWidget.value !== null
+}
+
+function add(): void {
+  syncGrid()
+  if (!canAddWidget(draftLayout.value)) {
+    errors.value = ['dashboards.errors.tooMany']
+    return
+  }
+  const result = addWidget(draftLayout.value, addType.value)
+  draftLayout.value = result.layout
+  grid.value = toGrid(result.layout)
+  dirty.value = true
+  configure(result.id)
+}
+
+function onOptionsSaved(widget: DashboardWidget): void {
+  syncGrid()
+  draftLayout.value = replaceWidget(draftLayout.value, widget)
+  dirty.value = true
+}
+
+async function removeOne(id: string): Promise<void> {
+  if (!(await confirmAction({ title: t('p2common.confirmTitle'), message: t('dashboards.editor.confirmRemove'), danger: true }))) return
+  syncGrid()
+  draftLayout.value = removeWidget(draftLayout.value, id)
+  grid.value = toGrid(draftLayout.value)
+  dirty.value = true
+}
+
+function markDirty(): void {
+  if (editing.value) dirty.value = true
+}
+
+async function save(): Promise<void> {
+  syncGrid()
+  errors.value = [...(validName(draftName.value) ? [] : ['dashboards.errors.name']), ...validateLayout(draftLayout.value)]
+  if (errors.value.length > 0) return
+  saving.value = true
+  try {
+    const saved = await store.save(props.id, { name: draftName.value.trim(), shared: draftShared.value, layout: draftLayout.value })
+    dashboard.value = saved
+    pushToast({ kind: 'success', message: t('dashboards.editor.saved') })
+    stopEdit()
+  } catch (err) {
+    pushToast({ kind: 'error', message: errorText(err) })
+  } finally {
+    saving.value = false
+  }
+}
+
+function beforeUnload(e: BeforeUnloadEvent): void {
+  if (editing.value && dirty.value) e.preventDefault()
+}
+
+// An async guard: the navigation waits for the answer of the confirm dialog.
+// Going to another dashboard reuses this view, so it is guarded the same way.
+async function confirmLeave(): Promise<boolean> {
+  return !(editing.value && dirty.value) || (await confirmAction({ title: t('p2common.confirmTitle'), message: t('dashboards.editor.unsaved') }))
+}
+onBeforeRouteLeave(confirmLeave)
+onBeforeRouteUpdate(confirmLeave)
+
+let media: MediaQueryList | null = null
+function onMedia(e: MediaQueryListEvent): void {
+  narrow.value = e.matches
+  if (e.matches && editing.value && !dirty.value) stopEdit()
+}
+
+watch(
+  () => props.id,
+  () => void load(),
+)
+
+onMounted(() => {
+  if (typeof matchMedia === 'function') {
+    media = matchMedia('(max-width: 719px)')
+    narrow.value = media.matches
+    media.addEventListener('change', onMedia)
+  }
+  window.addEventListener('beforeunload', beforeUnload)
+  void load()
+})
+onBeforeUnmount(() => {
+  media?.removeEventListener('change', onMedia)
+  window.removeEventListener('beforeunload', beforeUnload)
+})
+</script>
+
+<template>
+  <div class="page">
+    <header class="page__head">
+      <div class="row">
+        <RouterLink to="/dashboards">{{ t('dashboards.back') }}</RouterLink>
+        <input v-if="editing" v-model="draftName" class="input" maxlength="80" data-field="name" :aria-label="t('dashboards.name')" @input="dirty = true" />
+        <h1 v-else>{{ dashboard?.name ?? '' }}</h1>
+      </div>
+      <div v-if="dashboard" class="row">
+        <template v-if="editing">
+          <label class="check">
+            <input v-model="draftShared" type="checkbox" data-field="shared" @change="dirty = true" />
+            {{ t('dashboards.shared') }}
+          </label>
+          <select v-model="addType" class="select" data-field="addType" :aria-label="t('dashboards.editor.addWidget')" :disabled="full">
+            <option v-for="type in WIDGET_TYPES" :key="type" :value="type">{{ t(`dashboards.types.${type}`) }}</option>
+          </select>
+          <button type="button" class="btn" data-action="add" :disabled="full" @click="add">{{ t('dashboards.editor.add') }}</button>
+          <span v-if="full" class="muted">{{ t('dashboards.editor.full') }}</span>
+          <button type="button" class="btn" data-action="cancel" @click="stopEdit">{{ t('p2common.actions.cancel') }}</button>
+          <button type="button" class="btn btn--primary" data-action="save" :disabled="saving" @click="save">{{ t('p2common.actions.save') }}</button>
+        </template>
+        <template v-else-if="canEdit">
+          <button v-if="!narrow" type="button" class="btn" data-action="edit" @click="startEdit">{{ t('dashboards.editor.edit') }}</button>
+          <span v-else class="muted">{{ t('dashboards.editor.narrow') }}</span>
+        </template>
+        <span v-else class="muted">{{ t('dashboards.editor.readOnly') }}</span>
+      </div>
+    </header>
+
+    <ul v-if="errors.length > 0" class="p2-error" role="alert">
+      <li v-for="key in errors" :key="key">{{ t(key) }}</li>
+    </ul>
+
+    <p v-if="state === 'loading'" class="muted">{{ t('p2common.state.loading') }}</p>
+    <HintBox v-else-if="state === 'missing'" kind="no_data" :message="t('dashboards.notFound')" />
+    <HintBox v-else-if="state === 'error'" kind="error" />
+    <template v-else>
+      <p v-if="layout.widgets.length === 0" class="p2-hint">{{ t('dashboards.editor.emptyLayout') }}</p>
+      <div v-else-if="narrow && !editing" class="dash-stack">
+        <div v-for="w in stacked" :key="w.id" :style="{ height: `${contentHeight(w.h) + FRAME_HEADER}px` }">
+          <WidgetFrame :title="w.title" :type-label="t(`dashboards.types.${w.type}`)" :editing="false">
+            <component :is="WIDGET_COMPONENTS[w.type]" :options="w.options" :title="w.title" :height="contentHeight(w.h)" />
+          </WidgetFrame>
+        </div>
+      </div>
+      <GridLayout
+        v-else
+        v-model:layout="grid"
+        class="dash-grid"
+        :col-num="layout.cols"
+        :row-height="ROW_HEIGHT"
+        :is-draggable="editing"
+        :is-resizable="editing"
+        vertical-compact
+        use-css-transforms
+      >
+        <GridItem
+          v-for="c in cells"
+          :key="c.g.i"
+          :i="c.g.i"
+          :x="c.g.x"
+          :y="c.g.y"
+          :w="c.g.w"
+          :h="c.g.h"
+          @moved="markDirty"
+          @resized="markDirty"
+        >
+          <WidgetFrame
+            :title="c.w.title"
+            :type-label="t(`dashboards.types.${c.w.type}`)"
+            :editing="editing"
+            @configure="configure(c.w.id)"
+            @remove="removeOne(c.w.id)"
+          >
+            <component :is="WIDGET_COMPONENTS[c.w.type]" :options="c.w.options" :title="c.w.title" :height="contentHeight(c.g.h)" />
+          </WidgetFrame>
+        </GridItem>
+      </GridLayout>
+    </template>
+
+    <WidgetOptionsForm v-model:open="optionsOpen" :widget="optionsWidget" :cols="draftLayout.cols" @save="onOptionsSaved" />
+  </div>
+</template>
+
+<style scoped>
+.dash-stack { display: flex; flex-direction: column; gap: var(--ovp-space-3); }
+/* The library's defaults are a red drop placeholder and a dark resize corner. */
+.dash-grid {
+  --vgl-placeholder-bg: var(--ovp-accent);
+  --vgl-resizer-border-color: var(--ovp-text-2);
+}
+</style>

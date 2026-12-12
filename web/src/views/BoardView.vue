@@ -100,6 +100,7 @@ const columns = computed<Column<RankRow>[]>(() => [
         <h1>{{ t('board.title') }}</h1>
         <p class="muted">{{ t('board.subtitle') }}</p>
       </div>
+      <RouterLink class="btn btn--sm" :to="{ name: 'dashboards' }">{{ t('dashboards.nav') }}</RouterLink>
     </header>
 
     <GlassCard>

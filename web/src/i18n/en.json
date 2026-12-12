@@ -983,7 +983,8 @@
       "limit": "Show between 1 and 50 alerts.",
       "text": "The text can be at most 4000 characters.",
       "title": "The title can be at most 100 characters.",
-      "name": "Enter a name of at most 80 characters."
+      "name": "Enter a name of at most 80 characters.",
+      "ownerLimit": "A user can own at most 50 dashboards."
     }
   },
   "probeHub": {

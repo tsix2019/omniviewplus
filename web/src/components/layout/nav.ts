@@ -13,6 +13,7 @@ export interface NavItem {
 export const MAIN_NAV: readonly NavItem[] = [
   { name: 'overview', labelKey: 'nav.overview', minRole: 'viewer', icon: 'grid' },
   { name: 'attention', labelKey: 'attention.nav', minRole: 'viewer', icon: 'flag' },
+  { name: 'dashboards', labelKey: 'dashboards.nav', minRole: 'viewer', icon: 'layout' },
   { name: 'board', labelKey: 'nav.board', minRole: 'viewer', icon: 'chart' },
   { name: 'alerts', labelKey: 'nav.alerts', minRole: 'viewer', icon: 'bell' },
   { name: 'probes', labelKey: 'probeHub.nav', minRole: 'viewer', icon: 'pulse' },

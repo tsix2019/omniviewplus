@@ -22,6 +22,8 @@ vi.mock('./views/AlertsView.vue', page)
 vi.mock('./views/AttentionView.vue', page)
 vi.mock('./views/BoardView.vue', page)
 vi.mock('./views/ContainerDetailView.vue', page)
+vi.mock('./views/DashboardEditorView.vue', page)
+vi.mock('./views/DashboardsView.vue', page)
 vi.mock('./views/DeviceDetailView.vue', page)
 vi.mock('./views/LoginView.vue', page)
 vi.mock('./views/NotFoundView.vue', page)
@@ -112,6 +114,23 @@ describe('role-based route guards', () => {
     expect((await go('/devices/nas.local')).name).toBe('not-found')
     expect((await go('/devices/12/containers/web')).name).toBe('container-detail')
     expect((await go('/devices/x/containers/web')).name).toBe('not-found')
+  })
+
+  it('opens dashboards by their canonical id only, as the hub does', async () => {
+    signedIn('viewer')
+    expect((await go('/dashboards')).name).toBe('dashboards')
+    expect((await go('/dashboards/7')).name).toBe('dashboard')
+    expect((await go('/dashboards/120?edit=1')).name).toBe('dashboard')
+    for (const p of ['/dashboards/0', '/dashboards/007', '/dashboards/+7', '/dashboards/7.0', '/dashboards/x']) expect((await go(p)).name, p).toBe('not-found')
+  })
+
+  it('hands the dashboard id and the edit flag to the editor', () => {
+    const router = createAppRouter(createMemoryHistory())
+    const route = router.resolve('/dashboards/12?edit=1')
+    const props = route.matched[0]!.props.default as (r: typeof route) => unknown
+    expect(props(route)).toEqual({ id: 12, startEditing: true })
+    const plain = router.resolve('/dashboards/12')
+    expect(props(plain)).toEqual({ id: 12, startEditing: false })
   })
 })
 

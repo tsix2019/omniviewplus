@@ -21,6 +21,15 @@ export const routes: RouteRecordRaw[] = [
   { path: '/login', name: 'login', component: () => import('./views/LoginView.vue'), meta: { public: true, bare: true, titleKey: 'login.title' } },
   { path: '/', name: 'overview', component: () => import('./views/OverviewView.vue'), meta: { minRole: 'viewer', titleKey: 'nav.overview' } },
   { path: '/attention', name: 'attention', component: () => import('./views/AttentionView.vue'), meta: { minRole: 'viewer', titleKey: 'attention.nav' } },
+  { path: '/dashboards', name: 'dashboards', component: () => import('./views/DashboardsView.vue'), meta: { minRole: 'viewer', titleKey: 'dashboards.nav' } },
+  // Only canonical ids: the hub answers 404 for forms such as 007.
+  {
+    path: '/dashboards/:id([1-9]\\d*)',
+    name: 'dashboard',
+    component: () => import('./views/DashboardEditorView.vue'),
+    props: (route) => ({ id: Number(route.params.id), startEditing: route.query.edit === '1' }),
+    meta: { minRole: 'viewer', titleKey: 'dashboards.nav' },
+  },
   { path: '/devices/:id(\\d+)', name: 'device', component: () => import('./views/DeviceDetailView.vue'), meta: { minRole: 'viewer', titleKey: 'device.title' } },
   { path: '/devices/:id(\\d+)/containers/:name', name: 'container-detail', component: () => import('./views/ContainerDetailView.vue'), meta: { minRole: 'viewer', titleKey: 'deep.tabs.containers' } },
   { path: '/board', name: 'board', component: () => import('./views/BoardView.vue'), meta: { minRole: 'viewer', titleKey: 'nav.board' } },

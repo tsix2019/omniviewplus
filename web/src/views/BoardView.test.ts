@@ -13,7 +13,7 @@ const tooMany = () => new ApiError(400, 'bad_request', 'too many series')
 const metricsCalls = () => api.mock.calls.filter((c) => String(c[1]).startsWith('/api/v1/metrics'))
 
 async function mountBoard() {
-  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/board', name: 'board', component: BoardView }, { path: '/devices/:id', name: 'device', component: BoardView }] })
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/board', name: 'board', component: BoardView }, { path: '/devices/:id', name: 'device', component: BoardView }, { path: '/dashboards', name: 'dashboards', component: BoardView }] })
   await router.push('/board')
   const opts = mountOptions()
   const w = mount(BoardView, { global: { ...opts.global, plugins: [...opts.global.plugins, router], stubs: { teleport: true } } })
@@ -41,6 +41,12 @@ describe('BoardView', () => {
 
     await vi.advanceTimersByTimeAsync(180_000)
     expect(metricsCalls()).toHaveLength(1)
+  })
+
+  it('links to the dashboards, which the bottom tab bar has no room for', async () => {
+    api.mockResolvedValue({ series: [], items: [], total: 0, online: 0, offline: 0 })
+    const w = await mountBoard()
+    expect(w.find('.page__head a[href="/dashboards"]').text()).toBe('Dashboards')
   })
 
   it('maps only the too-many-series refusal to the dedicated text', () => {
