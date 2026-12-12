@@ -60,7 +60,8 @@ async function load(): Promise<void> {
   }
 }
 
-watch(() => props.options, () => void load(), { deep: true, immediate: true })
+// By value: entering or leaving edit mode passes a copy of equal options.
+watch(() => JSON.stringify(props.options), () => void load(), { immediate: true })
 // A deleted device stays deleted: only new options (the watch) load again.
 usePolling(load, { interval: () => REFRESH_MS, skip: () => missing.value })
 </script>

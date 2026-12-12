@@ -54,7 +54,8 @@ async function load(): Promise<void> {
   }
 }
 
-watch(() => props.options, () => void load(), { deep: true, immediate: true })
+// By value: entering or leaving edit mode passes a copy of equal options.
+watch(() => JSON.stringify(props.options), () => void load(), { immediate: true })
 usePolling(load, { interval: () => chartRefreshMs(props.options.range) })
 </script>
 

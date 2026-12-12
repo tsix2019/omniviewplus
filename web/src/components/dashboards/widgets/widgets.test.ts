@@ -256,6 +256,27 @@ describe('widgets of one dashboard', () => {
     expect(mounted[5]!.text()).toContain('CPU high')
   })
 
+  it('reload only when the options change in value, not when they are copied', async () => {
+    const chart = { devices: [1], metric: 'cpu.usage', label: '', range: '24h', stat: 'avg' }
+    const widgets = [
+      mount(ChartWidget, { props: { options: { ...chart }, title: '', height: 200 }, ...withStubs() }),
+      mount(StatWidget, { props: { options: { device: 1, metric: 'cpu.usage', label: '' }, title: '', height: 120 }, ...withStubs() }),
+      mount(AlertListWidget, { props: { options: { state: 'firing', limit: 5 }, title: '', height: 200 }, ...withStubs() }),
+    ]
+    await flushPromises()
+    // Entering or leaving edit mode hands every widget a copy of its options.
+    forgetSharedLoads()
+    const before = vi.mocked(apiFetch).mock.calls.length
+    for (const w of widgets) await w.setProps({ options: JSON.parse(JSON.stringify(w.props('options'))) })
+    await flushPromises()
+    expect(vi.mocked(apiFetch).mock.calls.length).toBe(before)
+    await widgets[0]!.setProps({ options: { ...chart, stat: 'max' } })
+    await widgets[2]!.setProps({ options: { state: 'all', limit: 5 } })
+    await flushPromises()
+    expect(calls('/api/v1/metrics?')).toBe(2)
+    expect(apiFetch).toHaveBeenCalledWith('GET', '/api/v1/alerts?state=all&limit=5')
+  })
+
   it('load the probes once for several status lists', async () => {
     const options = withStubs()
     const props = { options: { group: '', show: 'probes' }, title: '', height: 200 } as const
