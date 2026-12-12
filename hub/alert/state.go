@@ -211,7 +211,15 @@ func (e *Engine) adopt(ctx context.Context, key string) bool {
 // notify. A "resolved" notification goes out only for alerts the user was told about.
 func (e *Engine) resolve(ctx context.Context, nowMS int64, key string, s *state, channelIDs []int64, notifyUser bool) {
 	a := s.alert
-	if err := e.resolveAlert(ctx, a.ID, nowMS); err != nil {
+	err := e.resolveAlert(ctx, a.Ref(), nowMS)
+	if errors.Is(err, store.ErrAlertReplaced) {
+		// The row went with its deleted device and another alert took its
+		// id. There is nothing left to resolve, and an event under that id
+		// would end the other alert in the panel.
+		delete(e.states, key)
+		return
+	}
+	if err != nil {
 		slog.Error("alert: resolve failed, will retry next cycle", "key", key, "err", err)
 		return
 	}
@@ -243,7 +251,7 @@ func (e *Engine) renotify(ctx context.Context, nowMS int64, s *state, in input) 
 	default:
 		return
 	}
-	if err := e.setNotified(ctx, a.ID, nowMS); err != nil {
+	if err := e.setNotified(ctx, a.Ref(), nowMS); err != nil {
 		slog.Error("alert: update last_notified_at failed, will retry next cycle", "key", in.key, "err", err)
 		return
 	}

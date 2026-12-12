@@ -92,18 +92,60 @@ func (s *Store) InsertAlert(ctx context.Context, a *Alert) (int64, error) {
 	return id, err
 }
 
+// AlertRef names one alert row for the engine's writes. Deleting a device
+// cascades its alert rows, and SQLite then hands the freed id to the next
+// insert (alerts.id has no AUTOINCREMENT), so an id alone can name an
+// unrelated, newer alert. Key and FiredAt never change while a row exists,
+// and a reused id cannot bring back both, so a write through a stale
+// reference finds no row and changes nothing.
+type AlertRef struct {
+	ID      int64
+	Key     string
+	FiredAt int64
+}
+
+// Ref returns the reference of the row a holds.
+func (a *Alert) Ref() AlertRef { return AlertRef{ID: a.ID, Key: a.Key, FiredAt: a.FiredAt} }
+
+// ErrAlertReplaced reports that the row an AlertRef named is gone and its id
+// now belongs to another alert. Nothing was written. The caller must not
+// publish anything under the id either: the panel matches events by id.
+var ErrAlertReplaced = errors.New("store: alert id now names another alert")
+
 // ResolveAlert marks a firing alert as resolved. It is a no-op when the row is
-// already resolved or no longer exists (the device was deleted and the row cascaded).
-func (s *Store) ResolveAlert(ctx context.Context, id, resolvedAtMS int64) error {
+// already resolved or no longer exists (the device was deleted and the row
+// cascaded). When the row is gone and its id was reused, it changes nothing
+// and returns ErrAlertReplaced.
+func (s *Store) ResolveAlert(ctx context.Context, ref AlertRef, resolvedAtMS int64) error {
 	return s.Write(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE alerts SET resolved_at=? WHERE id=? AND resolved_at IS NULL`, resolvedAtMS, id)
-		return err
+		res, err := tx.ExecContext(ctx, `UPDATE alerts SET resolved_at=?
+			WHERE id=? AND "key"=? AND fired_at=? AND resolved_at IS NULL`, resolvedAtMS, ref.ID, ref.Key, ref.FiredAt)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil || n > 0 {
+			return err
+		}
+		var other int
+		err = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM alerts WHERE id=? AND NOT ("key"=? AND fired_at=?)`,
+			ref.ID, ref.Key, ref.FiredAt).Scan(&other)
+		if err != nil {
+			return err
+		}
+		if other > 0 {
+			return ErrAlertReplaced
+		}
+		return nil
 	})
 }
 
-func (s *Store) SetAlertNotified(ctx context.Context, id, atMS int64) error {
+// SetAlertNotified records when the user was last notified about an alert.
+// Like ResolveAlert, it changes nothing when the row is gone or its id was
+// reused.
+func (s *Store) SetAlertNotified(ctx context.Context, ref AlertRef, atMS int64) error {
 	return s.Write(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE alerts SET last_notified_at=? WHERE id=?`, atMS, id)
+		_, err := tx.ExecContext(ctx, `UPDATE alerts SET last_notified_at=?
+			WHERE id=? AND "key"=? AND fired_at=?`, atMS, ref.ID, ref.Key, ref.FiredAt)
 		return err
 	})
 }

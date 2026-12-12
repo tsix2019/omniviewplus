@@ -80,7 +80,7 @@ func (x *escalator) tick(ctx context.Context) error {
 		}
 		// Database first: only a row we actually updated is notified, so an alert
 		// is escalated at most once even across restarts.
-		marked, err := x.st.MarkAlertEscalated(ctx, c.AlertID, now.UnixMilli())
+		marked, err := x.st.MarkAlertEscalated(ctx, c.Ref(), now.UnixMilli())
 		if err != nil {
 			return err
 		}

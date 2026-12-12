@@ -81,11 +81,11 @@ func TestEscalationQueries(t *testing.T) {
 		t.Fatalf("candidates = %+v\nwant         %+v", cands, wantCands)
 	}
 
-	ok, err := st.MarkAlertEscalated(ctx, open, 5000)
+	ok, err := st.MarkAlertEscalated(ctx, wantCands[0].Ref(), 5000)
 	if err != nil || !ok {
 		t.Fatalf("first mark = (%v, %v), want (true, nil)", ok, err)
 	}
-	ok, err = st.MarkAlertEscalated(ctx, open, 6000)
+	ok, err = st.MarkAlertEscalated(ctx, wantCands[0].Ref(), 6000)
 	if err != nil || ok {
 		t.Fatalf("second mark = (%v, %v), want (false, nil)", ok, err)
 	}
@@ -95,7 +95,7 @@ func TestEscalationQueries(t *testing.T) {
 	}
 	// Acknowledged in the meantime: not marked.
 	escExec(t, st, `UPDATE alerts SET acked_by = 'op', acked_at = 1 WHERE id = ?`, noRule)
-	if ok, err := st.MarkAlertEscalated(ctx, noRule, 7000); err != nil || ok {
+	if ok, err := st.MarkAlertEscalated(ctx, wantCands[1].Ref(), 7000); err != nil || ok {
 		t.Fatalf("mark of acked alert = (%v, %v), want (false, nil)", ok, err)
 	}
 

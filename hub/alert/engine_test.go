@@ -179,7 +179,7 @@ func TestDatabaseFirstTransitions(t *testing.T) {
 		t.Fatal("did not fire once the insert worked again")
 	}
 
-	e.eng.resolveAlert = func(context.Context, int64, int64) error { return errors.New("disk full") }
+	e.eng.resolveAlert = func(context.Context, store.AlertRef, int64) error { return errors.New("disk full") }
 	e.clk.Advance(10 * time.Second)
 	e.sample(dev, "cpu.usage", "", 10)
 	e.tick()
@@ -595,7 +595,7 @@ func TestSetNotifiedFailureRetriesNextCycle(t *testing.T) {
 	e.out.take()
 
 	realSet := e.eng.setNotified
-	e.eng.setNotified = func(context.Context, int64, int64) error { return errors.New("disk full") }
+	e.eng.setNotified = func(context.Context, store.AlertRef, int64) error { return errors.New("disk full") }
 	e.clk.Advance(60 * time.Second)
 	e.sample(dev, "cpu.usage", "", 95)
 	e.tick()

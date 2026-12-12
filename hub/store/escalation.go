@@ -21,6 +21,11 @@ type EscalationCandidate struct {
 	FiredAt     int64 // Unix ms
 }
 
+// Ref returns the reference of the candidate's row (see AlertRef).
+func (c EscalationCandidate) Ref() AlertRef {
+	return AlertRef{ID: c.AlertID, Key: c.Key, FiredAt: c.FiredAt}
+}
+
 // EscalationRule is the part of an enabled alert rule the escalator needs.
 type EscalationRule struct {
 	ID         int64
@@ -92,12 +97,14 @@ func (s *Store) ListEscalationRules(ctx context.Context) ([]EscalationRule, erro
 }
 
 // MarkAlertEscalated sets escalated_at unless the alert was resolved, acknowledged
-// or escalated in the meantime; it reports whether the row was updated.
-func (s *Store) MarkAlertEscalated(ctx context.Context, alertID, atMS int64) (bool, error) {
+// or escalated in the meantime, or its row is gone (even when the id was
+// reused, see AlertRef); it reports whether the row was updated.
+func (s *Store) MarkAlertEscalated(ctx context.Context, ref AlertRef, atMS int64) (bool, error) {
 	var marked bool
 	err := s.Write(ctx, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, `UPDATE alerts SET escalated_at = ?
-			WHERE id = ? AND escalated_at IS NULL AND resolved_at IS NULL AND acked_at IS NULL`, atMS, alertID)
+			WHERE id = ? AND "key" = ? AND fired_at = ?
+			AND escalated_at IS NULL AND resolved_at IS NULL AND acked_at IS NULL`, atMS, ref.ID, ref.Key, ref.FiredAt)
 		if err != nil {
 			return err
 		}

@@ -381,7 +381,7 @@ func TestAlertWithoutDeviceReads(t *testing.T) {
 	if err := st.AckAlert(ctx, hubID, "alice", t0+2); err != nil {
 		t.Fatalf("AckAlert: %v", err)
 	}
-	if err := st.ResolveAlert(ctx, hubID, t0+3); err != nil {
+	if err := st.ResolveAlert(ctx, AlertRef{ID: hubID, Key: "probe:9", FiredAt: t0 + 1}, t0+3); err != nil {
 		t.Fatalf("ResolveAlert: %v", err)
 	}
 	mustExec(t, st, `INSERT INTO alerts(device_id, "key", kind, severity, title, detail, fired_at)

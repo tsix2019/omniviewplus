@@ -48,7 +48,8 @@ func TestAlertLifecycle(t *testing.T) {
 		t.Fatalf("firing: %v %+v", err, firing)
 	}
 
-	if err := st.SetAlertNotified(ctx, id, 2000); err != nil {
+	ref := AlertRef{ID: id, Key: a.Key, FiredAt: a.FiredAt}
+	if err := st.SetAlertNotified(ctx, ref, 2000); err != nil {
 		t.Fatalf("notified: %v", err)
 	}
 	if err := st.AckAlert(ctx, id, "alice", 2500); err != nil {
@@ -57,13 +58,13 @@ func TestAlertLifecycle(t *testing.T) {
 	if err := st.AckAlert(ctx, 999, "alice", 2500); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("ack missing: got %v", err)
 	}
-	if err := st.ResolveAlert(ctx, id, 3000); err != nil {
+	if err := st.ResolveAlert(ctx, ref, 3000); err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
-	if err := st.ResolveAlert(ctx, id, 4000); err != nil {
+	if err := st.ResolveAlert(ctx, ref, 4000); err != nil {
 		t.Fatalf("resolve twice must be a no-op: %v", err)
 	}
-	if err := st.ResolveAlert(ctx, 999, 4000); err != nil {
+	if err := st.ResolveAlert(ctx, AlertRef{ID: 999, Key: a.Key, FiredAt: a.FiredAt}, 4000); err != nil {
 		t.Fatalf("resolve missing must be a no-op: %v", err)
 	}
 
@@ -101,8 +102,8 @@ func TestListAlertsFilterAndPaging(t *testing.T) {
 		}
 		ids = append(ids, id)
 	}
-	_ = st.ResolveAlert(ctx, ids[0], 9000)
-	_ = st.ResolveAlert(ctx, ids[1], 9000)
+	_ = st.ResolveAlert(ctx, AlertRef{ID: ids[0], Key: "probe:0", FiredAt: 1000}, 9000)
+	_ = st.ResolveAlert(ctx, AlertRef{ID: ids[1], Key: "probe:1", FiredAt: 1001}, 9000)
 
 	page1, next, err := st.ListAlerts(ctx, AlertFilter{State: "all", Limit: 2})
 	if err != nil || len(page1) != 2 || page1[0].ID != ids[4] || page1[1].ID != ids[3] || next != ids[3] {
@@ -173,5 +174,63 @@ func TestRecentProbeOK(t *testing.T) {
 	got, _ = st.RecentProbeOK(ctx, 3, 3)
 	if got == nil || len(got) != 0 {
 		t.Fatalf("got %#v", got)
+	}
+}
+
+// A device delete cascades its alert rows and SQLite reuses the freed id for
+// the next insert. A write through the deleted row's reference must not touch
+// the new, unrelated row that now has that id.
+func TestAlertWritesThroughStaleRefChangeNothing(t *testing.T) {
+	st := p5Store(t)
+	ctx := context.Background()
+	gone, kept := p5Device(t, st, "gone"), p5Device(t, st, "kept")
+
+	old := Alert{DeviceID: gone, Key: "probe:1", Kind: "probe", Severity: "critical", Title: "old", Detail: "d", FiredAt: 1000, LastNotifiedAt: 1000}
+	oldID, err := st.InsertAlert(ctx, &old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old.ID = oldID
+	if err := st.DeleteDevice(ctx, gone); err != nil {
+		t.Fatal(err)
+	}
+	fresh := Alert{DeviceID: kept, Key: "probe:2", Kind: "probe", Severity: "critical", Title: "new", Detail: "d", FiredAt: 2000, LastNotifiedAt: 2000}
+	newID, err := st.InsertAlert(ctx, &fresh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if newID != oldID {
+		t.Fatalf("setup: new row got id %d, want the reused id %d", newID, oldID)
+	}
+
+	stale := old.Ref()
+	if err := st.SetAlertNotified(ctx, stale, 3000); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ResolveAlert(ctx, stale, 3000); !errors.Is(err, ErrAlertReplaced) {
+		t.Fatalf("resolve through the stale ref = %v, want ErrAlertReplaced", err)
+	}
+	// Same id and key, other firing time: still not the same row.
+	if err := st.ResolveAlert(ctx, AlertRef{ID: newID, Key: fresh.Key, FiredAt: old.FiredAt}, 3000); !errors.Is(err, ErrAlertReplaced) {
+		t.Fatalf("resolve with another firing time = %v, want ErrAlertReplaced", err)
+	}
+	if ok, err := st.MarkAlertEscalated(ctx, stale, 3000); err != nil || ok {
+		t.Fatalf("escalate through the stale ref = (%v, %v), want (false, nil)", ok, err)
+	}
+	got, err := st.GetAlert(ctx, newID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ResolvedAt != nil || got.LastNotifiedAt != 2000 || got.EscalatedAt != nil {
+		t.Fatalf("the new row was changed through the deleted row's ref: %+v", got)
+	}
+
+	// The new row's own ref still works.
+	fresh.ID = newID
+	if err := st.ResolveAlert(ctx, fresh.Ref(), 4000); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := st.GetAlert(ctx, newID); got.ResolvedAt == nil || *got.ResolvedAt != 4000 {
+		t.Fatalf("resolve through the row's own ref: %+v", got)
 	}
 }

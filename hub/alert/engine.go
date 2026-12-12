@@ -38,9 +38,11 @@ type Engine struct {
 	startedAt      time.Time
 
 	// Indirections so tests can make the database writes fail.
-	insertAlert  func(ctx context.Context, a *store.Alert) (int64, error)
-	resolveAlert func(ctx context.Context, id, atMS int64) error
-	setNotified  func(ctx context.Context, id, atMS int64) error
+	insertAlert func(ctx context.Context, a *store.Alert) (int64, error)
+	// The writes to an existing row go through store.AlertRef, never the bare
+	// id: a deleted device's rows cascade and their ids are reused.
+	resolveAlert func(ctx context.Context, ref store.AlertRef, atMS int64) error
+	setNotified  func(ctx context.Context, ref store.AlertRef, atMS int64) error
 	// Indirections so tests can make the reads of a cycle fail.
 	listDevices   func(ctx context.Context) ([]store.Device, error)
 	listSilences  func(ctx context.Context) ([]store.Silence, error)
