@@ -143,6 +143,25 @@ const PROMETHEUS_TOKENS = [
   'token_required', 'honor_timestamps: false', 'sum(ovp_net_rx_total)', 'counter', 'untyped',
 ]
 
+// v0.2-v0.4 web panel (phase 2, plan 6): the pages users must find, by path.
+const PANEL_PATHS = {
+  'guide/attention.md': ['/attention'],
+  'guide/dashboards.md': ['/dashboards'],
+  'guide/status-pages.md': ['/settings/status-pages'],
+  'guide/alerts.md': ['/probes'],
+}
+
+// Sentences from before plan 6 that said a panel page did not exist yet. The
+// panel has these pages now, so none of them may come back.
+const STALE_PANEL_TEXT = [
+  'The panel does not show the list yet', 'does not have a dashboard editor yet', 'has no editor for status pages yet',
+  'come with a later panel update', 'creates one-shot silences only', 'does not show the escalation fields yet',
+  'has no traffic page yet', 'through the API for now', 'for now: `POST', 'The panel does not show this yet',
+  '面板目前还不显示这份清单', '面板目前还没有看板编辑器', '面板目前还没有状态页编辑器', '随之后的面板更新提供',
+  '面板目前只能创建一次性静默', '规则对话框暂时还没有升级字段', '面板暂时没有流量页面', '目前要通过接口创建',
+  '目前要通过 [REST API]', '面板目前还不显示这些内容',
+]
+
 const problems = []
 
 function listMarkdown(dir) {
@@ -194,6 +213,7 @@ requireCode('guide/dashboards.md', WIDGET_TYPES)
 requireCode('guide/status-pages.md', STATUS_PAGE_TOKENS)
 requireCode('guide/sso.md', SSO_TOKENS)
 requireCode('guide/prometheus.md', PROMETHEUS_TOKENS)
+for (const [page, paths] of Object.entries(PANEL_PATHS)) requireCode(page, paths)
 
 // 4. The only real email address on the site is the project contact address.
 const meta = JSON.parse(readFileSync(resolve(siteDir, 'meta.json'), 'utf8'))
@@ -204,6 +224,12 @@ for (const p of all) {
     if (addr === meta.contactEmail || /@(.+\.)?example\.(com|org|net)$/.test(addr)) continue
     problems.push(`${p}: unexpected email address ${addr}`)
   }
+}
+
+// 5. No page still says that the panel lacks a page it has.
+for (const p of all) {
+  const text = read(p)
+  for (const t of STALE_PANEL_TEXT) if (text.includes(t)) problems.push(`${p}: still says "${t}"`)
 }
 
 if (problems.length > 0) {

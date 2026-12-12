@@ -74,6 +74,6 @@ Rules, thresholds and all thirteen channel types are described in [Alerts and no
 ## Next steps
 
 - Put the hub behind HTTPS. Behind a reverse proxy you must set `OVP_PUBLIC_URL` (so that install commands and notification links use the public address) and `OVP_TRUSTED_PROXIES`. See [Hub configuration](/reference/hub-config) and the [reverse proxy notes](/guide/install-docker#behind-a-reverse-proxy).
-- Add HTTP, TCP or process probes on a device page to watch the services running on that machine. ICMP, DNS, TLS certificate, container, multistep, domain expiry and heartbeat probes, and probes run by the hub itself, are created through the API for now; see [Probes](/guide/alerts#probes).
+- Add probes to watch services: on the **Probes** page, or in the **Probes** section of a device page. Besides HTTP, TCP and process checks there are ICMP, DNS, TLS certificate, container, multistep, domain expiry and heartbeat probes, and the hub can run several kinds itself; see [Probes](/guide/alerts#probes).
 - Turn on two-step verification for your account under **Account**.
 - Read how [update checks](/guide/update-checks) work and how to turn them off.

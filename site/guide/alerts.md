@@ -85,7 +85,7 @@ A silence can also repeat: `recur` `daily`, or `weekly` with `weekdays` (a bit m
 - A window that runs past midnight belongs to the day it starts: with `weekly`, `weekdays` names the day a window opens.
 - On the day clocks change for daylight saving time a window can be an hour shorter or longer. The part of a window that falls into the skipped hour does not happen, so a window that lies entirely inside that hour does not open that day. When the clock goes back, the repeated hour counts twice.
 
-The panel creates one-shot silences only for now; recurring windows are created through the REST API (`POST /api/v1/silences`, operator role).
+In the panel both kinds are on **Settings → Silences**. The upper table lists one-shot silences, and **New silence** creates one for all devices, a group or a device. The **Maintenance windows** card lists the recurring ones, and **Add window** creates one for all devices, a group, a device or a probe: daily or on chosen weekdays, a start time read in the time zone chosen in the form, a length in minutes, and optional valid-from and valid-until times in your browser's time zone. Each window shows **In window** or **Waiting**; the page reloads the list every minute. Through the REST API both kinds are created with `POST /api/v1/silences` (operator role).
 
 ### Escalation
 
@@ -98,7 +98,9 @@ A rule with `escalate_after_sec` above 0 escalates its alerts: when an alert has
 - When `OVP_PUBLIC_URL` is set, the message links to the **Alerts** page (`/alerts`), or to the probes page for probes the hub runs itself.
 - If a rule's stored channel list cannot be read (a damaged database), the rule does not escalate at all and the hub logs an error, rather than send to every channel.
 
-The panel's rule dialog does not show the escalation fields yet; set them through the REST API (`POST /api/v1/rules`, `PUT /api/v1/rules/{id}`, operator role). A `PUT` that leaves out `escalate_after_sec` or `escalate_channel_ids`, or sends them as `null`, keeps the stored values, so editing a rule in the panel never clears its escalation. A `POST` without them creates a rule that does not escalate. In the API, an alert that was escalated carries the time in `escalated_at`.
+The panel's rule dialog has an **Escalation** section: turn on **Escalate when an alert is not acknowledged**, set the delay in minutes (1 to 10080) and choose the channels; choosing none sends to every enabled channel. The dialog sends the escalation fields only when you change them. A delay set through the API that is not a whole number of minutes is shown in seconds, and is stored in whole minutes once you change it. The **Alerts** page marks an escalated alert **Escalated**. Escalation sends no live update, so the mark appears after the page next reloads its alerts.
+
+Through the REST API (`POST /api/v1/rules`, `PUT /api/v1/rules/{id}`, operator role), a `PUT` that leaves out `escalate_after_sec` or `escalate_channel_ids`, or sends them as `null`, keeps the stored values, so saving a rule without touching its escalation never clears it. A `POST` without them creates a rule that does not escalate. In the API, an alert that was escalated carries the time in `escalated_at`.
 
 Operators and administrators can acknowledge alerts and manage rules, probes, channels and silences. Viewers can see alerts, rules, silences and probes, but not the channels.
 
@@ -121,7 +123,7 @@ Probes check a service from the outside. Most of them run on an agent, from the 
 
 The interval can be 10 to 3600 seconds (default 60) and the timeout 1 to 30 seconds (default 10). `push` probes accept intervals of up to 31 days, and `domain` probes ignore the interval: the hub looks a domain up every 12 hours, and 15 minutes after a failed lookup. Each probe has its own severity, which the default probe rule uses. Where a probe has a value, alert details include it, for example the days left of a certificate.
 
-In the panel you add `http`, `tcp` and `process` probes in the **Probes** section of a device page. The other kinds, and probes run by the hub, are created through the [REST API](/api/) for now: `POST /api/v1/devices/{id}/probes` for an agent, `POST /api/v1/probes` for the hub (both need the operator role). `GET /api/v1/probes?runner=hub|agent|all` lists them.
+In the panel, the **Probes** page (`/probes`, in the side navigation) lists every probe, those of the agents and those the hub runs, with their status, last value and last check; it can filter by where a probe runs, by kind and by name or target, and reloads the list every 30 seconds. **Details** shows a probe's last 6 hours and the detail of its newest failure, such as `probe_write is off` or an allowlist block. Operators create, edit and delete probes there with a wizard: first where the probe runs (the hub or a device) and its kind, then its settings, including the JSON condition, the DNS record type, the days for `tls` and `domain`, and the steps of a `multistep` probe. Kinds the chosen agent cannot run are shown but cannot be picked, with the reason (an agent upgrade, or a missing permission for `icmp` and `container`). A `push` probe shows its heartbeat URL once, right after it is created. The **Probes** section of a device page lists that device's probes and opens the same wizard. Through the [REST API](/api/), probes are created with `POST /api/v1/devices/{id}/probes` for an agent and `POST /api/v1/probes` for the hub (both need the operator role); `GET /api/v1/probes?runner=hub|agent|all` lists them.
 
 ### Which agents can run a probe
 
@@ -179,13 +181,15 @@ curl -fsS "https://mon.example.com/api/v1/push/ovp_hb_xxxxxxxxxxxxxxxxxxxxxxxxxx
 
 ### Alerts for probes run by the hub
 
-Probes run by the hub belong to no device or group, so only `global` probe rules apply to them, and only `global` and `probe` silences cover them. Their alerts carry `device_id` 0 and name the device `hub`. They send no live updates to the panel; reload `GET /api/v1/probes` to see new results.
+Probes run by the hub belong to no device or group, so only `global` probe rules apply to them, and only `global` and `probe` silences cover them. Their alerts carry `device_id` 0 and name the device `hub`. They send no live updates to the panel: the **Probes** page reloads the list every 30 seconds, and scripts reload `GET /api/v1/probes`.
 
 ## Traffic ledger
 
 For servers with a traffic allowance, such as a VPS plan, the hub can count a device's traffic per billing cycle. Give the device a plan: the hub then adds up the byte counters the agent reports (`net.rx_total` and `net.tx_total`) for the plan's interface, and writes `traffic.*` metrics that can be charted and alerted on like any other metric.
 
-The panel has no traffic page yet. Use the REST API; reading needs the viewer role, changes need the operator role and are written to the audit log:
+In the panel, the **Traffic** tab of a device page (under **Hardware and containers**) shows the current cycle as a ring of used against quota, with received, sent, days left and the expiry, and the last 12 cycles as bars. Operators set up, edit and delete the plan there, calibrate the usage and start a new cycle. The tab is there for every device, whatever its agent version, because the hub does the counting.
+
+Through the REST API, reading needs the viewer role, and changes need the operator role and are written to the audit log:
 
 | Request | What it does |
 |---|---|

@@ -2,7 +2,13 @@
 
 A status page shows the state of devices and probes you choose to the public, without a login: a status for each item, its uptime over 24 hours, 7 days and 30 days, a bar for each of the last 30 days, and the incidents you post. Each item appears only under the public name you give it.
 
-The panel has no editor for status pages yet. Use the REST API; every management route needs the operator role (viewers cannot see the configuration) and changes are written to the audit log:
+## In the panel
+
+Operators and administrators manage status pages under **Settings → Status pages** (`/settings/status-pages`); viewers do not see this section. The list shows each page's public address, which is a link once the page is published (a draft's address is shown as text, because it answers `404`), its custom domain and its number of items. **New status page** and **Edit** open a form for the title, address, description, custom domain, theme, publishing and the items: add devices, probes (agent probes are listed as `device / probe`, probes run by the hub by their name) and headings, give each a public name and move them up or down. **Incidents** opens the incidents of a page: post an update, edit or delete one, and load older ones. The panel checks the same limits as the hub before it saves, and explains a taken address or domain and the limit of 50 pages.
+
+## REST API
+
+Scripts use the REST API. Every management route needs the operator role (viewers cannot see the configuration) and changes are written to the audit log:
 
 | Request | What it does |
 |---|---|
@@ -42,6 +48,8 @@ Every status page has three public addresses. They need no login, and an unpubli
 | `/api/v1/public/status/<slug>/badge/<index>.svg` | A badge for one item, see [Badges](#badges) |
 
 The JSON holds the page's title, description and theme, an overall status, and for each item its public name, type, status, the three uptimes and the 30-day history, followed by the newest 20 incidents (title, status, text and times). It never contains ids, host names, addresses, probe targets, metric values or alert texts.
+
+The page in the browser is a small app of its own: it loads only the page's JSON from `/api/v1/public/status/<slug>`, never the panel, its sign-in or any other API, and sends no cookie. It refreshes every minute while the tab is visible, follows the page's theme, and picks English or Chinese from the browser's language. After a `429` it waits as long as `Retry-After` says before it tries again.
 
 The hub builds a page at most once every 30 seconds and rebuilds it at once after a change through the management routes. Responses carry `Cache-Control: public, max-age=30`, so browsers and CDNs may keep showing the old state, or a page you just unpublished, for up to 30 seconds.
 
@@ -114,3 +122,7 @@ Device and probe ids can be reused: after the newest device is deleted, the next
 - deleting a probe removes its items from every status page and resolves its alert.
 
 Dashboards keep the ids of deleted devices; see [Dashboards](/guide/dashboards#deleted-devices).
+
+## After upgrading from v0.3 or earlier {#after-upgrading}
+
+A browser that used the panel of v0.3 or earlier has a service worker that answers every page of the panel's host with the cached panel. The first time such a browser opens `/status/<slug>` on the panel's host after the upgrade, it may show the panel (or its sign-in page) instead of the status page. The browser loads the new service worker during that visit, so a reload shows the status page. Custom domains are not affected.

@@ -51,7 +51,7 @@
 | `OVP_HUB_PROBE_ALLOW` | `hub_probe_allow` | `--hub-probe-allow` | `any` | 服务端自己可以探测的目标：`any`、`local`、`none`，或逗号分隔的 CIDR、IP 地址和主机名，写法与采集端的 `OVP_PROBE_ALLOW` 相同。在服务端上，`any` 不包含云元数据网段 `169.254.0.0/16` 和 `fd00:ec2::/64`，要探测它们必须以 CIDR 或 IP 地址明确列出。列出主机名不能打开它们：在 `any` 下，每个主机名都按它解析出的地址检查 |
 | `OVP_HUB_PROBE_WRITE` | `probe_write` | `--probe-write` | `false` | 允许服务端执行的多步骤探测发送 `POST`、`PUT`、`DELETE`、请求体以及从前面步骤提取的值。关闭时只发送不带请求体的 `GET` 和 `HEAD`。开启后，任何操作员都能让服务端向 `OVP_HUB_PROBE_ALLOW` 允许的一切目标发送写请求，在 `any` 下包括服务端主机本机回环地址上无需认证的管理接口（例如 `127.0.0.1:2375` 上的 Docker 接口，等同于主机的 root）：只要开启它，就请把 `OVP_HUB_PROBE_ALLOW` 收窄到这些探测需要的目标 |
 
-这类探测由操作员通过接口创建（`POST /api/v1/probes`），见[探测](/zh/guide/alerts#探测)。在默认的 `any` 下，服务端探测可以访问服务端自己能访问的一切：服务端本机回环地址上的服务（例如 `127.0.0.1` 上它自己的接口）以及它所在的局域网，只排除云元数据网段。探测结果、延迟和简短的失败详情对所有用户可见，如果不希望操作员借此探查服务端所在的网络，请设为 `local`、一个列表或 `none`。`domain` 和 `push` 探测不受 `OVP_HUB_PROBE_ALLOW` 约束：`domain` 探测只通过 HTTPS 访问公网地址上的 RDAP 服务器，`push` 探测不发起任何连接。
+这类探测由操作员在面板的**探测**页创建（选择在服务端执行），或通过接口创建（`POST /api/v1/probes`），见[探测](/zh/guide/alerts#探测)。在默认的 `any` 下，服务端探测可以访问服务端自己能访问的一切：服务端本机回环地址上的服务（例如 `127.0.0.1` 上它自己的接口）以及它所在的局域网，只排除云元数据网段。探测结果、延迟和简短的失败详情对所有用户可见，如果不希望操作员借此探查服务端所在的网络，请设为 `local`、一个列表或 `none`。`domain` 和 `push` 探测不受 `OVP_HUB_PROBE_ALLOW` 约束：`domain` 探测只通过 HTTPS 访问公网地址上的 RDAP 服务器，`push` 探测不发起任何连接。
 
 服务端的 ICMP 探测使用非特权 ICMP 套接字，不需要额外权限，但在 Linux 上服务端进程所在的组必须落在 `net.ipv4.ping_group_range` 范围内。Docker 镜像以 UID/GID `10001` 运行；使用桥接网络的容器由 Docker 给出完整范围，使用 `network_mode: host` 时沿用宿主机的设置。不满足时，服务端执行的 ICMP 探测失败，详情为 `icmp: not available on this host`。
 
@@ -203,7 +203,7 @@ backup:
 
 ### 状态
 
-`GET /api/v1/system/s3`（管理员）返回 `configured`、`endpoint`（只有协议和主机）、`region`、`bucket`、`prefix`、`keep`、`last_upload_at`（Unix 毫秒，`0` 表示还没有过）、`last_object` 和 `last_error`（成功后为空），从不返回密钥。S3 备份关闭时，`configured` 为 `false`，地址、区域、存储桶和前缀为空，但 `last_*` 字段仍可能显示以前的结果。面板目前还不显示这些内容。
+`GET /api/v1/system/s3`（管理员）返回 `configured`、`endpoint`（只有协议和主机）、`region`、`bucket`、`prefix`、`keep`、`last_upload_at`（Unix 毫秒，`0` 表示还没有过）、`last_object` 和 `last_error`（成功后为空），从不返回密钥。S3 备份关闭时，`configured` 为 `false`，地址、区域、存储桶和前缀为空，但 `last_*` 字段仍可能显示以前的结果。面板在**设置 → 系统**的 **S3 备份**卡片中只读显示同样的状态（管理员）：不含密钥的设置、最近一次上传与对象，以及最近的错误。端点是明文 `http` 时会标为未加密。
 
 ### 建议
 

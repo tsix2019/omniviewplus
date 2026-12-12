@@ -74,6 +74,6 @@ Windows 机器使用对话框给出的 PowerShell 命令，详见[脚本安装](
 ## 接下来
 
 - 给服务端配上 HTTPS。放在反向代理后面时，必须设置 `OVP_PUBLIC_URL`（让安装命令和通知里的链接使用对外地址）和 `OVP_TRUSTED_PROXIES`。见[服务端配置](/zh/reference/hub-config)和[反向代理说明](/zh/guide/install-docker#放在反向代理后面)。
-- 在设备详情页添加 HTTP、TCP 或进程探测，监控这台机器上运行的服务。ICMP、DNS、TLS 证书、容器、多步骤、域名到期和心跳探测，以及由服务端自己执行的探测，目前要通过接口创建，见[探测](/zh/guide/alerts#探测)。
+- 在**探测**页或设备详情页的**探测**部分添加探测，监控服务。除了 HTTP、TCP 和进程检查，还有 ICMP、DNS、TLS 证书、容器、多步骤、域名到期和心跳探测，其中若干类型也可以由服务端自己执行，见[探测](/zh/guide/alerts#探测)。
 - 在**账户**页为自己的账号开启两步验证。
 - 了解[检查更新](/zh/guide/update-checks)的工作方式以及如何关闭。

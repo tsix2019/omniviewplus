@@ -2,7 +2,9 @@
 
 The hub keeps a list of things that will need you soon: disks filling up, certificates and domains about to expire, failing disks and pools, agents that are offline or out of date, traffic quotas running out, pending package updates and alerts nobody has acknowledged.
 
-The panel does not show the list yet. Read it through the REST API: `GET /api/v1/attention` needs the viewer role, and `read`-scope API tokens may use it too. The answer is `{"items": [...], "generated_at": <ms>}`. The hub computes the list at most once every 60 seconds and gives every user the same copy; `generated_at` says when it was computed.
+In the panel, open **Attention** in the side navigation (`/attention`). The page groups the items by severity, can filter them by kind and links each item to where it is handled: the device page, the **Probes** page for certificates and domains checked by the hub, or the **Alerts** page for alerts. The overview shows how many items there are, with a link to the page; on a narrow screen, where the side navigation is hidden, that link is the way in. The page and the overview count share one copy of the list and fetch it again every minute while one of them is open; **Refresh** fetches it at once. The panel writes its own text from `kind` and `value`, in your language, and adds the hub's `detail` only for alerts and disk health, where it is the only account of the problem.
+
+Scripts read the same list through the REST API: `GET /api/v1/attention` needs the viewer role, and `read`-scope API tokens may use it too. The answer is `{"items": [...], "generated_at": <ms>}`. The hub computes the list at most once every 60 seconds and gives every user the same copy; `generated_at` says when it was computed.
 
 ## Items
 

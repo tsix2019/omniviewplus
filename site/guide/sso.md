@@ -2,7 +2,11 @@
 
 Users can sign in through an OpenID Connect identity provider, such as Keycloak or Authentik. The hub uses the authorization code flow with PKCE, `state` and `nonce`, as a confidential client with a client secret.
 
-The panel has no page for these settings, no sign-in button and no account section for single sign-on yet; they come with a later panel update. Until then, an administrator configures single sign-on through the REST API, and users sign in by opening `<public_url>/api/v1/auth/oidc/start` in the browser.
+In the panel:
+
+- An administrator sets it up under **Settings → System**, in the **Single sign-on (OIDC)** card. The card shows the redirect URI to register at the provider (once `public_url` is set), keeps a stored client secret until you change the issuer or remove it, maps claim values to roles, and lists what to check before password sign-in is limited to administrators. The same settings are available through the [REST API](#settings).
+- While single sign-on is on, the login page shows a **Sign in with single sign-on** button, or the `button_label`. It keeps the page the user wanted to open (`?redirect=`) and explains an `oidc_error` in the user's language. With password sign-in limited to administrators, the password form is folded under **Administrator sign-in**.
+- Each user links and unlinks an identity on the **Account** page, in the **Single sign-on** card. Linking asks for the password and, with two-step verification on, a code (a recovery code works too). A [dormant link](#changing-the-issuer) can be removed there with **Remove old link**.
 
 ## Requirements
 
