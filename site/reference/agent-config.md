@@ -68,7 +68,7 @@ Whoever can use the Docker socket can start a privileged container and so contro
 
 ### Configuration files and older agents {#older-agents}
 
-A configuration file is checked strictly: an agent refuses a key it does not know. `ovp-agent install` leaves the v0.2 keys (`docker_host`, `smartctl`, `container_logs`, `enable_docker`, `enable_smart`) out of the file while they hold their defaults, so a file written by v0.2 still loads in a v0.1 agent. The same holds for the v0.3 key `probe_write`, which is left out while it is `false`, and the v0.4 key `metrics_listen`, which is left out while it is empty. Once a grant is on or one of these keys has another value, an older agent can no longer read the file and stops with `field ... not found`. This matters when you roll an agent back to v0.1 or copy the file to a machine with an older agent. Remove those lines first.
+A configuration file is checked strictly: an agent refuses a key it does not know. `ovp-agent install` leaves the v0.2 keys (`docker_host`, `smartctl`, `container_logs`, `enable_docker`, `enable_smart`) out of the file while they hold their defaults, so a file written by a development build with those keys still loads in an older development build. The same holds for the v0.3 key `probe_write`, which is left out while it is `false`, and the v0.4 key `metrics_listen`, which is left out while it is empty. Once a grant is on or one of these keys has another value, an older agent can no longer read the file and stops with `field ... not found`. This matters when you roll an agent back to a development build from before v0.4.0 or copy the file to a machine with an older agent. Remove those lines first.
 
 ### Tokens
 

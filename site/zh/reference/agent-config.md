@@ -68,7 +68,7 @@ Docker 镜像读取宿主机指标所用的路径由另外的变量 `HOST_PROC`�
 
 ### 配置文件与旧版采集端 {#older-agents}
 
-配置文件按严格模式检查：采集端遇到不认识的键会拒绝启动。v0.2 新增的键（`docker_host`、`smartctl`、`container_logs`、`enable_docker`、`enable_smart`）保持默认值时，`ovp-agent install` 不把它们写进文件，所以 v0.2 写出的文件在 v0.1 采集端里仍能加载。v0.3 新增的键 `probe_write` 也一样，为 `false` 时不写进文件；v0.4 新增的键 `metrics_listen` 为空时也不写进文件。一旦开启了某项授权，或者这些键中有一个不是默认值，旧版采集端就读不了这个文件，并以 `field ... not found` 报错退出。把采集端回退到 v0.1，或者把文件复制到装着旧版采集端的机器上时，请先删掉这些行。
+配置文件按严格模式检查：采集端遇到不认识的键会拒绝启动。v0.2 新增的键（`docker_host`、`smartctl`、`container_logs`、`enable_docker`、`enable_smart`）保持默认值时，`ovp-agent install` 不把它们写进文件，所以带这些键的开发构建写出的文件，在更早的开发构建里仍能加载。v0.3 新增的键 `probe_write` 也一样，为 `false` 时不写进文件；v0.4 新增的键 `metrics_listen` 为空时也不写进文件。一旦开启了某项授权，或者这些键中有一个不是默认值，旧版采集端就读不了这个文件，并以 `field ... not found` 报错退出。把采集端回退到 v0.4.0 之前的开发构建，或者把文件复制到装着旧版采集端的机器上时，请先删掉这些行。
 
 ### 令牌
 

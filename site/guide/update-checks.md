@@ -70,7 +70,7 @@ The hub keeps the list of each agent version next to the agent files, in `<data_
 2. When you push a version for which it has no list and update checks are on, it fetches the two files of release `v<version>`: the release is looked up on `api.github.com`, the files come through your mirror if one is set, and the signature is verified before they are stored. After a failed attempt it does not ask GitHub about that version again for 10 minutes.
 3. Offline, you put the two files there yourself (below), or next to the bundled agents in the `agents` directory beside the hub binary, from where the hub imports them at its next start.
 
-The bundled agents of a hub release come without a list: the release's `SHA256SUMS` also lists the hub archive itself, so it cannot be inside that archive. A hub with update checks off therefore needs the offline copy before it can push to agents with `upgrade.signed`. Releases before v0.4 do not list the uncompressed agents, so their lists are not accepted; signed pushes start with v0.4.
+The bundled agents of a hub release come without a list: the release's `SHA256SUMS` also lists the hub archive itself, so it cannot be inside that archive. A hub with update checks off therefore needs the offline copy before it can push to agents with `upgrade.signed`. Development builds from before v0.4.0 do not list the uncompressed agents, so their lists are not accepted; signed pushes start with v0.4.
 
 To add the list by hand, download `SHA256SUMS` and `SHA256SUMS.sig` of the release from the releases page, then put them into the version's directory, owned by the hub's user and readable (mode `0644`). For a script install (`/var/lib/ovp-hub`) of version 0.4.0:
 
