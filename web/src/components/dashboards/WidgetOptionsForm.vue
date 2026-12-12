@@ -63,10 +63,14 @@ const staleChartDevices = computed(() =>
 )
 const staleStatDevice = computed(() => (stat.value && stat.value.device >= 1 && isDeleted(stat.value.device) ? stat.value.device : null))
 
+// atCap: a chart shows at most MAX_CHART_DEVICES devices; the boxes not yet
+// ticked are disabled then, so nothing is dropped silently.
+const atCap = computed(() => (chart.value?.devices.length ?? 0) >= MAX_CHART_DEVICES)
+
 function toggleDevice(id: number, on: boolean): void {
   if (!chart.value) return
   const rest = chart.value.devices.filter((d) => d !== id)
-  chart.value.devices = on ? [...rest, id].slice(0, MAX_CHART_DEVICES) : rest
+  chart.value.devices = on ? [...rest, id] : rest
 }
 
 function save(): void {
@@ -91,11 +95,21 @@ function save(): void {
           <legend>{{ t('dashboards.options.devices') }}</legend>
           <div class="row">
             <label v-for="d in directory.devices" :key="d.id" class="row">
-              <input type="checkbox" :data-device="d.id" :checked="chart.devices.includes(d.id)" @change="toggleDevice(d.id, ($event.target as HTMLInputElement).checked)" />
+              <input
+                type="checkbox"
+                :data-device="d.id"
+                :checked="chart.devices.includes(d.id)"
+                :disabled="atCap && !chart.devices.includes(d.id)"
+                @change="toggleDevice(d.id, ($event.target as HTMLInputElement).checked)" />
               {{ d.name }}
             </label>
             <label v-for="id in staleChartDevices" :key="`stale-${id}`" class="row muted">
-              <input type="checkbox" :data-device="id" :checked="chart.devices.includes(id)" @change="toggleDevice(id, ($event.target as HTMLInputElement).checked)" />
+              <input
+                type="checkbox"
+                :data-device="id"
+                :checked="chart.devices.includes(id)"
+                :disabled="atCap && !chart.devices.includes(id)"
+                @change="toggleDevice(id, ($event.target as HTMLInputElement).checked)" />
               {{ t('dashboards.widget.deletedDevice', { id }) }}
             </label>
           </div>
