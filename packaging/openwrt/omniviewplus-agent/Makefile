@@ -62,12 +62,16 @@ RSTRIP:=:
 
 include $(INCLUDE_DIR)/package.mk
 
+# The armv7 release binary needs a VFPv3 FPU (GOARM=7) and the 386 one SSE2
+# (GO386=sse2), so targets without them get no package (P3-s): ARMv7 targets
+# without the "fpu" feature, such as bcm53xx, and the x86 subtargets other
+# than generic (legacy, geode).
 define Package/omniviewplus-agent
   SECTION:=admin
   CATEGORY:=Administration
   TITLE:=OmniViewPlus monitoring agent
   URL:=https://tsix2019.github.io/omniviewplus/
-  DEPENDS:=@(x86_64||aarch64||arm_v7||mipsel||mips||riscv64||i386) +ca-bundle
+  DEPENDS:=@(x86_64||aarch64||(arm_v7&&HAS_FPU)||mipsel||mips||riscv64||(i386&&TARGET_x86_generic)) +ca-bundle
 endef
 
 define Package/omniviewplus-agent/description

@@ -184,7 +184,7 @@ The script stops and removes the service with the service manager (`systemctl`, 
 
 ### Moving to the OpenWrt package {#openwrt-package}
 
-From v0.5.0 on, OpenWrt has a package, `omniviewplus-agent`. It is configured in `/etc/config/omniviewplus`, runs as the service `/etc/init.d/omniviewplus` and keeps its state in `/etc/omniviewplus`. An agent set up with this script or with `ovp-agent install` uses `/etc/init.d/ovp-agent` and `/etc/ovp-agent` instead. Two agents would report the router twice, so the package's service does not start while `/etc/init.d/ovp-agent` is enabled; `logread -e omniviewplus` shows why. To move once and keep the device and its history, run this before you install the package:
+From v0.5.0 on, OpenWrt has a package, `omniviewplus-agent`. It is configured in `/etc/config/omniviewplus`, runs as the service `/etc/init.d/omniviewplus` and keeps its state in `/etc/omniviewplus`. An agent set up with this script or with `ovp-agent install` uses `/etc/init.d/ovp-agent` and `/etc/ovp-agent` instead. Two agents would report the router twice, so the package's service does not start while `/etc/init.d/ovp-agent` is enabled or still running; `logread -e omniviewplus` shows why. To move once and keep the device and its history, run this before you install the package:
 
 ```sh
 /etc/init.d/ovp-agent stop
@@ -206,7 +206,16 @@ uci commit omniviewplus
 
 If `/etc/ovp-agent/config.yaml` has a `token:` line, the agent used a device token rather than an enrollment token: set the same value with `uci set omniviewplus.main.token=...` as well. Once the device shows as online in the panel, delete `/etc/ovp-agent`.
 
-If the package is already installed, `ovp-agent uninstall` refuses to run, because the binary now belongs to the package. Remove the old service by hand instead: `/etc/init.d/ovp-agent disable`, then `rm /etc/init.d/ovp-agent`.
+If the package is already installed, `ovp-agent uninstall` refuses to run, because the binary now belongs to the package. Copy `state.json` and `machine-id` as above, then remove the old service by hand and start the package's service:
+
+```sh
+/etc/init.d/ovp-agent stop
+/etc/init.d/ovp-agent disable
+rm /etc/init.d/ovp-agent
+/etc/init.d/omniviewplus start
+```
+
+The package is built for x86_64, aarch64, ARMv7 with an FPU, mipsel, mips, riscv64 and 32-bit x86 with SSE2 (the `x86/generic` target). There is none for ARMv7 targets without an FPU, such as `bcm53xx` (Netgear R7000, ASUS RT-AC68U and similar), nor for the `x86/legacy` and `x86/geode` targets: the agent binary cannot run on these processors. The agent binary takes about 11 MB of flash.
 
 ## Agent on Windows
 

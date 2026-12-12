@@ -184,7 +184,7 @@ curl -fsSL https://mon.example.com/install.sh | sh -s -- --uninstall
 
 ### 改用 OpenWrt 软件包 {#openwrt-package}
 
-从 v0.5.0 起，OpenWrt 有专门的软件包 `omniviewplus-agent`：配置在 `/etc/config/omniviewplus`，以服务 `/etc/init.d/omniviewplus` 运行，状态保存在 `/etc/omniviewplus`。用本脚本或 `ovp-agent install` 安装的采集端则使用 `/etc/init.d/ovp-agent` 和 `/etc/ovp-agent`。两个采集端会把同一台路由器上报两次，所以只要 `/etc/init.d/ovp-agent` 仍处于启用状态，软件包的服务就不启动，原因可用 `logread -e omniviewplus` 查看。要一次性迁移并保留设备及其历史数据，请在安装软件包之前执行：
+从 v0.5.0 起，OpenWrt 有专门的软件包 `omniviewplus-agent`：配置在 `/etc/config/omniviewplus`，以服务 `/etc/init.d/omniviewplus` 运行，状态保存在 `/etc/omniviewplus`。用本脚本或 `ovp-agent install` 安装的采集端则使用 `/etc/init.d/ovp-agent` 和 `/etc/ovp-agent`。两个采集端会把同一台路由器上报两次，所以只要 `/etc/init.d/ovp-agent` 仍处于启用状态或仍在运行，软件包的服务就不启动，原因可用 `logread -e omniviewplus` 查看。要一次性迁移并保留设备及其历史数据，请在安装软件包之前执行：
 
 ```sh
 /etc/init.d/ovp-agent stop
@@ -206,7 +206,16 @@ uci commit omniviewplus
 
 如果 `/etc/ovp-agent/config.yaml` 中有 `token:` 一行，说明采集端用的是设备令牌而不是注册令牌：请同样用 `uci set omniviewplus.main.token=...` 填入这个值。面板中显示设备在线后，删除 `/etc/ovp-agent`。
 
-如果已经装了软件包，`ovp-agent uninstall` 会拒绝运行，因为二进制此时归软件包所有。这时请手动移除旧服务：先执行 `/etc/init.d/ovp-agent disable`，再执行 `rm /etc/init.d/ovp-agent`。
+如果已经装了软件包，`ovp-agent uninstall` 会拒绝运行，因为二进制此时归软件包所有。这时请按上文复制 `state.json` 和 `machine-id`，然后手动移除旧服务并启动软件包的服务：
+
+```sh
+/etc/init.d/ovp-agent stop
+/etc/init.d/ovp-agent disable
+rm /etc/init.d/ovp-agent
+/etc/init.d/omniviewplus start
+```
+
+软件包支持 x86_64、aarch64、带 FPU 的 ARMv7、mipsel、mips、riscv64，以及支持 SSE2 的 32 位 x86（`x86/generic` 目标）。没有 FPU 的 ARMv7 目标（例如 `bcm53xx`，即 Netgear R7000、华硕 RT-AC68U 等）以及 `x86/legacy`、`x86/geode` 目标没有这个软件包，因为采集端二进制无法在这些处理器上运行。采集端二进制约占 11 MB 闪存。
 
 ## Windows 采集端
 
