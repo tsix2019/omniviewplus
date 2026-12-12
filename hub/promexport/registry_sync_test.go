@@ -15,8 +15,15 @@ import (
 // metricName is the shape of a metric name constant in proto/metrics.
 var metricName = regexp.MustCompile(`^[a-z][a-z0-9_.]*$`)
 
-// protoMetricNames parses ../../proto/metrics (without tests) and returns the
-// value of every exported string constant shaped like a metric name.
+// modelLimits are the constants of proto/metrics that are not metric names.
+// Any other constant must be a metric name; a new limit is added here.
+var modelLimits = map[string]bool{"MaxLabelLen": true, "MaxSeriesPerDevice": true, "MaxCPUCores": true}
+
+// protoMetricNames parses ../../proto/metrics (without tests) and returns
+// every metric name constant by value. Every constant except modelLimits
+// must be a plain string literal shaped like a metric name; anything else
+// (an expression, a typed or implicit value, another shape) fails the test
+// rather than being skipped, so no metric can slip past the check.
 func protoMetricNames(t *testing.T) map[string]string {
 	t.Helper()
 	files, err := filepath.Glob(filepath.Join("..", "..", "proto", "metrics", "*.go"))
@@ -41,17 +48,28 @@ func protoMetricNames(t *testing.T) map[string]string {
 			for _, spec := range gd.Specs {
 				vs := spec.(*ast.ValueSpec)
 				for i, name := range vs.Names {
-					if !name.IsExported() || i >= len(vs.Values) {
+					if modelLimits[name.Name] {
+						continue
+					}
+					pos := fset.Position(name.Pos())
+					if vs.Type != nil || i >= len(vs.Values) {
+						t.Errorf("%s: constant %s is not a plain string literal; make it one, or list it in modelLimits", pos, name.Name)
 						continue
 					}
 					lit, ok := vs.Values[i].(*ast.BasicLit)
 					if !ok || lit.Kind != token.STRING {
+						t.Errorf("%s: constant %s is not a plain string literal; make it one, or list it in modelLimits", pos, name.Name)
 						continue
 					}
 					v, err := strconv.Unquote(lit.Value)
-					if err == nil && metricName.MatchString(v) {
-						out[v] = name.Name
+					if err != nil || !metricName.MatchString(v) {
+						t.Errorf("%s: constant %s = %s does not match %s", pos, name.Name, lit.Value, metricName)
+						continue
 					}
+					if other, dup := out[v]; dup {
+						t.Errorf("%s: constants %s and %s both name %q", pos, other, name.Name, v)
+					}
+					out[v] = name.Name
 				}
 			}
 		}
