@@ -1,7 +1,14 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('vue-router', async (importOriginal) => ({ ...(await importOriginal<typeof import('vue-router')>()), onBeforeRouteLeave: vi.fn(), onBeforeRouteUpdate: vi.fn() }))
+const nav = vi.hoisted(() => ({ replace: vi.fn(), route: { path: '/dashboards/3', query: {} as Record<string, string> } }))
+vi.mock('vue-router', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('vue-router')>()),
+  onBeforeRouteLeave: vi.fn(),
+  onBeforeRouteUpdate: vi.fn(),
+  useRoute: () => nav.route,
+  useRouter: () => ({ replace: nav.replace }),
+}))
 vi.mock('@/api/client', async (importOriginal) => ({ ...(await importOriginal<typeof import('@/api/client')>()), apiFetch: vi.fn() }))
 vi.mock('@/composables/useConfirm', () => ({ confirmAction: vi.fn(async () => true) }))
 vi.mock('grid-layout-plus', async () => {
@@ -27,7 +34,7 @@ vi.mock('@/components/dashboards/widgets', async () => {
   return { WIDGET_COMPONENTS: { chart: stub, stat: stub, status_list: stub, alert_list: stub, text: stub } }
 })
 
-import { onBeforeRouteLeave } from 'vue-router'
+import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { ApiError, apiFetch } from '@/api/client'
 import { toasts } from '@/components/toast'
 import { mountOptions } from '@/test/mount'
@@ -59,6 +66,8 @@ function leaveGuard(): () => Promise<boolean> {
 
 describe('DashboardEditorView', () => {
   beforeEach(() => {
+    nav.replace.mockReset()
+    nav.route.query = {}
     vi.mocked(confirmAction).mockReset()
     vi.mocked(confirmAction).mockResolvedValue(true)
     vi.mocked(apiFetch).mockReset()
@@ -155,6 +164,66 @@ describe('DashboardEditorView', () => {
     vi.mocked(confirmAction).mockResolvedValue(false)
     expect(await leaveGuard()()).toBe(false)
     expect(confirmAction).toHaveBeenCalledTimes(1)
+  })
+
+  it('guards a switch to another dashboard the same way', async () => {
+    const w = await mountEditor({ id: 3, startEditing: true })
+    const guard = vi.mocked(onBeforeRouteUpdate).mock.calls.at(-1)![0] as unknown as () => Promise<boolean>
+    expect(await guard()).toBe(true)
+    await w.find('[data-field="shared"]').setValue(true)
+    vi.mocked(confirmAction).mockResolvedValue(false)
+    expect(await guard()).toBe(false)
+    expect(confirmAction).toHaveBeenCalledTimes(1)
+  })
+
+  it('asks the browser to confirm closing the tab only with unsaved changes', async () => {
+    const added = vi.spyOn(window, 'addEventListener')
+    const removed = vi.spyOn(window, 'removeEventListener')
+    const w = await mountEditor({ id: 3, startEditing: true })
+    const handler = added.mock.calls.find((c) => c[0] === 'beforeunload')![1] as (e: BeforeUnloadEvent) => void
+    const event = () => ({ preventDefault: vi.fn(), returnValue: undefined as unknown }) as unknown as BeforeUnloadEvent & { preventDefault: ReturnType<typeof vi.fn> }
+    const clean = event()
+    handler(clean)
+    expect(clean.preventDefault).not.toHaveBeenCalled()
+    expect(clean.returnValue).toBeUndefined()
+    await w.find('[data-field="name"]').setValue('Changed')
+    const dirty = event()
+    handler(dirty)
+    expect(dirty.preventDefault).toHaveBeenCalled()
+    expect(dirty.returnValue).toBe('')
+    w.unmount()
+    expect(removed).toHaveBeenCalledWith('beforeunload', handler)
+  })
+
+  it('restores the saved dashboard on Cancel and drops ?edit=1', async () => {
+    nav.route.query = { edit: '1', other: 'x' }
+    const w = await mountEditor({ id: 3, startEditing: true })
+    await w.find('[data-field="name"]').setValue('Changed')
+    await w.findAll('[data-action="remove-widget"]')[0].trigger('click')
+    await flushPromises()
+    expect(w.findAll('.cell')).toHaveLength(1)
+    await w.find('[data-action="cancel"]').trigger('click')
+    expect(w.find('h1').text()).toBe('Ops')
+    expect(w.findAll('.cell').map((c) => c.attributes('data-i'))).toEqual(['w1', 'w2'])
+    expect(w.findComponent({ name: 'GridLayout' }).props('isDraggable')).toBe(false)
+    expect(vi.mocked(apiFetch).mock.calls.some((c) => c[0] === 'PUT')).toBe(false)
+    expect(nav.replace).toHaveBeenCalledWith({ query: { other: 'x' } })
+    expect(await leaveGuard()()).toBe(true)
+  })
+
+  it('drops ?edit=1 after saving', async () => {
+    nav.route.query = { edit: '1' }
+    const w = await mountEditor({ id: 3, startEditing: true })
+    await w.find('[data-action="save"]').trigger('click')
+    await flushPromises()
+    expect(nav.replace).toHaveBeenCalledWith({ query: {} })
+  })
+
+  it('leaves the address alone when it has no edit flag', async () => {
+    const w = await mountEditor()
+    await w.find('[data-action="edit"]').trigger('click')
+    await w.find('[data-action="cancel"]').trigger('click')
+    expect(nav.replace).not.toHaveBeenCalled()
   })
 
   it('marks a dragged or resized widget as a change', async () => {

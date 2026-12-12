@@ -5,7 +5,13 @@ import { nextTick } from 'vue'
 // This file mounts the editor with the real grid-layout-plus, to check that
 // the props the editor passes are the library's own (the other editor tests
 // replace the library with a stub).
-vi.mock('vue-router', async (importOriginal) => ({ ...(await importOriginal<typeof import('vue-router')>()), onBeforeRouteLeave: vi.fn(), onBeforeRouteUpdate: vi.fn() }))
+vi.mock('vue-router', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('vue-router')>()),
+  onBeforeRouteLeave: vi.fn(),
+  onBeforeRouteUpdate: vi.fn(),
+  useRoute: () => ({ path: '/dashboards/3', query: {} }),
+  useRouter: () => ({ replace: vi.fn() }),
+}))
 vi.mock('@/api/client', async (importOriginal) => ({ ...(await importOriginal<typeof import('@/api/client')>()), apiFetch: vi.fn() }))
 vi.mock('@/components/dashboards/widgets', async () => {
   const { defineComponent, h } = await import('vue')

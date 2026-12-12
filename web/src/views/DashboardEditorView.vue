@@ -5,7 +5,7 @@
 import { GridItem, GridLayout } from 'grid-layout-plus'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import WidgetFrame from '@/components/dashboards/WidgetFrame.vue'
 import WidgetOptionsForm from '@/components/dashboards/WidgetOptionsForm.vue'
 import { WIDGET_COMPONENTS } from '@/components/dashboards/widgets'
@@ -45,6 +45,8 @@ const MIN_ROWS: Partial<Record<WidgetType, number>> = { chart: 3 }
 const props = withDefaults(defineProps<{ id: number; startEditing?: boolean }>(), { startEditing: false })
 const { t } = useI18n()
 const store = useDashboardsStore()
+const route = useRoute()
+const router = useRouter()
 
 const dashboard = ref<Dashboard | null>(null)
 const state = ref<'loading' | 'ready' | 'missing' | 'error'>('loading')
@@ -101,6 +103,20 @@ function stopEdit(): void {
   errors.value = []
   optionsOpen.value = false
   grid.value = toGrid(dashboard.value?.layout ?? emptyLayout())
+}
+
+// leaveEditAddress drops ?edit=1 (set when a new dashboard opens in edit
+// mode), so a reload after Save or Cancel shows the dashboard, not the editor.
+function leaveEditAddress(): void {
+  if (route.query.edit === undefined) return
+  const query = { ...route.query }
+  delete query.edit
+  void router.replace({ query })
+}
+
+function cancel(): void {
+  stopEdit()
+  leaveEditAddress()
 }
 
 let loadSeq = 0
@@ -187,6 +203,7 @@ async function save(): Promise<void> {
     dashboard.value = saved
     pushToast({ kind: 'success', message: t('dashboards.editor.saved') })
     stopEdit()
+    leaveEditAddress()
   } catch (err) {
     pushToast({ kind: 'error', message: errorText(err) })
   } finally {
@@ -195,7 +212,10 @@ async function save(): Promise<void> {
 }
 
 function beforeUnload(e: BeforeUnloadEvent): void {
-  if (editing.value && dirty.value) e.preventDefault()
+  if (!(editing.value && dirty.value)) return
+  e.preventDefault()
+  // Older browsers show the prompt only when returnValue is set.
+  e.returnValue = ''
 }
 
 // An async guard: the navigation waits for the answer of the confirm dialog.
@@ -251,7 +271,7 @@ onBeforeUnmount(() => {
           </select>
           <button type="button" class="btn" data-action="add" :disabled="full" @click="add">{{ t('dashboards.editor.add') }}</button>
           <span v-if="full" class="muted">{{ t('dashboards.editor.full') }}</span>
-          <button type="button" class="btn" data-action="cancel" @click="stopEdit">{{ t('p2common.actions.cancel') }}</button>
+          <button type="button" class="btn" data-action="cancel" @click="cancel">{{ t('p2common.actions.cancel') }}</button>
           <button type="button" class="btn btn--primary" data-action="save" :disabled="saving" @click="save">{{ t('p2common.actions.save') }}</button>
         </template>
         <template v-else-if="canEdit">
