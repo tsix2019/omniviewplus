@@ -193,13 +193,26 @@ onBeforeUnmount(() => {
         {{ t('containerLogs.reconnect') }}
       </button>
     </div>
-    <p class="row muted p2-log__status" role="status">
-      <span>{{ statusText }}</span>
+    <div class="row muted p2-log__status">
+      <!-- Only stream state changes are announced; the counts change with every chunk. -->
+      <span role="status">{{ statusText }}</span>
       <span>{{ t('containerLogs.lines', { shown: visible.length, total }) }}</span>
       <span v-if="dropped > 0">{{ t('containerLogs.dropped', { count: dropped }) }}</span>
-    </p>
-    <!-- Log text is attacker-influenced: it is only ever interpolated as text. -->
-    <pre ref="box" class="p2-log__body" role="log" tabindex="0" :aria-label="t('containerLogs.region', { name })">{{ text }}</pre>
+    </div>
+    <!--
+      Log text is attacker-influenced: it is only ever interpolated as text.
+      The body is rewritten on every chunk, so it is a named region that is
+      not live (role="log" would make screen readers read every chunk).
+    -->
+    <pre
+      ref="box"
+      class="p2-log__body"
+      data-log
+      role="region"
+      aria-live="off"
+      tabindex="0"
+      :aria-label="t('containerLogs.region', { name })"
+    >{{ text }}</pre>
   </div>
 </template>
 

@@ -53,8 +53,25 @@ describe('LogViewer', () => {
     h.onText('one\ntw', 1)
     h.onText('o\n', 2)
     await w.vm.$nextTick()
-    expect(w.find('[role="log"]').text()).toBe('one\ntwo')
+    expect(w.find('[data-log]').text()).toBe('one\ntwo')
     expect(w.text()).toContain('Live')
+    expect(w.text()).toContain('Showing 2 of 2 lines')
+  })
+
+  it('announces only stream state changes, not the log text or the line count', async () => {
+    const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...mountOptions() })
+    const h = lastHandlers()
+    h.onOpen()
+    h.onText('a\nb\n', 1)
+    await w.vm.$nextTick()
+    const log = w.find('[data-log]')
+    // The body is rewritten on every chunk: it must not be a live region.
+    expect(log.attributes('aria-live')).toBe('off')
+    expect(log.attributes('role')).toBe('region')
+    expect(log.attributes('aria-label')).toBe('Log output of web')
+    // The only live region holds the stream state; the count changes with every chunk.
+    const live = w.findAll('[role="status"], [role="log"], [role="alert"], [aria-live="polite"], [aria-live="assertive"]')
+    expect(live.map((e) => e.text())).toEqual(['Live'])
     expect(w.text()).toContain('Showing 2 of 2 lines')
   })
 
@@ -62,7 +79,7 @@ describe('LogViewer', () => {
     const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...mountOptions() })
     lastHandlers().onText('<img src=x onerror="alert(1)"> <a href="https://evil.example">x</a>\n', 1)
     await w.vm.$nextTick()
-    const log = w.find('[role="log"]')
+    const log = w.find('[data-log]')
     expect(log.find('img').exists()).toBe(false)
     expect(log.find('a').exists()).toBe(false)
     expect(log.text()).toBe('<img src=x onerror="alert(1)"> <a href="https://evil.example">x</a>')
@@ -72,7 +89,7 @@ describe('LogViewer', () => {
     const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...mountOptions() })
     lastHandlers().onText('GET /a 200\nGET /b 500\n', 1)
     await w.find('input[type="search"]').setValue('500')
-    expect(w.find('[role="log"]').text()).toBe('GET /b 500')
+    expect(w.find('[data-log]').text()).toBe('GET /b 500')
     expect(w.text()).toContain('Showing 1 of 2 lines')
   })
 
@@ -83,10 +100,10 @@ describe('LogViewer', () => {
     await w.find('[data-action="pause"]').trigger('click')
     h.onText('b\n', 2)
     await w.vm.$nextTick()
-    expect(w.find('[role="log"]').text()).toBe('a')
+    expect(w.find('[data-log]').text()).toBe('a')
     expect(w.text()).toContain('Paused')
     await w.find('[data-action="pause"]').trigger('click')
-    expect(w.find('[role="log"]').text()).toBe('a\nb')
+    expect(w.find('[data-log]').text()).toBe('a\nb')
   })
 
   it('shows the end reason, flushes the last partial line and offers to reconnect', async () => {
@@ -95,13 +112,13 @@ describe('LogViewer', () => {
     h.onText('partial', 1)
     h.onEnd('time limit reached')
     await w.vm.$nextTick()
-    expect(w.find('[role="log"]').text()).toBe('partial')
+    expect(w.find('[data-log]').text()).toBe('partial')
     // A documented reason is translated (A8-3).
     expect(w.text()).toContain('The stream ended: the 30-minute limit was reached.')
     await w.find('[data-action="reconnect"]').trigger('click')
     expect(openLogStream).toHaveBeenCalledTimes(2)
     // The reconnect starts from a cleared buffer: the tail is sent again.
-    expect(w.find('[role="log"]').text()).toBe('')
+    expect(w.find('[data-log]').text()).toBe('')
   })
 
   it('shows an undocumented end reason as sent, and a lost connection', async () => {
@@ -149,7 +166,7 @@ describe('LogViewer', () => {
     await w.setProps({ name: 'db' })
     expect(stop).toHaveBeenCalledTimes(1)
     expect(vi.mocked(openLogStream).mock.calls[1]![0]).toBe('/api/v1/devices/7/containers/db/logs?tail=100&follow=true')
-    expect(w.find('[role="log"]').text()).toBe('')
+    expect(w.find('[data-log]').text()).toBe('')
   })
 
   it('closes the stream while the tab is hidden and reopens it into a cleared buffer', async () => {
@@ -170,12 +187,12 @@ describe('LogViewer', () => {
     expect(stop).toHaveBeenCalledTimes(1)
     await w.vm.$nextTick()
     expect(w.text()).toContain('The stream was closed while the tab was hidden.')
-    expect(w.find('[role="log"]').text()).toBe('a\nb')
+    expect(w.find('[data-log]').text()).toBe('a\nb')
     setHidden(false)
     await w.vm.$nextTick()
     expect(openLogStream).toHaveBeenCalledTimes(2)
     // The tail lines come again, so the old ones are not kept twice.
-    expect(w.find('[role="log"]').text()).toBe('')
+    expect(w.find('[data-log]').text()).toBe('')
     w.unmount()
     // The listener is gone with the component.
     setHidden(true)
