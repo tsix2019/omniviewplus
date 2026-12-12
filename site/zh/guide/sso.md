@@ -95,7 +95,7 @@ curl -fsS -X PUT -H "Authorization: Bearer $OVP_PAT" -H "Content-Type: applicati
 
 已有用户把提供方上的身份绑定到自己的账号。既没有绑定、又没有开启 `auto_create` 时，任何人都无法通过提供方登录。
 
-- `POST /api/v1/me/oidc/link`，请求体为 `{"current_password": "...", "totp": "123456"}`，返回 `{"redirect_url": "..."}`，即要在同一个浏览器中打开的提供方页面。只有开启了两步验证的用户才需要 `totp`。该请求需要已登录的浏览器会话，API 令牌会得到 `403` `session_required`。
+- `POST /api/v1/me/oidc/link`，请求体为 `{"current_password": "...", "totp": "123456"}`，返回 `{"redirect_url": "..."}`，即要在同一个浏览器中打开的提供方页面。只有开启了两步验证的用户才需要 `totp`；它也接受该用户的恢复码，恢复码随即作废。该请求需要已登录的浏览器会话，API 令牌会得到 `403` `session_required`。
 - 错误：`400` `invalid_password`、`400` `invalid_totp`（验证码缺失、错误或已经用过）、`429` `locked`（与密码登录共用同一套锁定，这些失败也计入其中）、`429` `rate_limited`、`404` `oidc_disabled` 和 `502` `oidc_provider_unreachable`。
 - 回调必须回到持有同一用户会话的浏览器，否则结果为 `not_authorized`，不会绑定任何身份。这样借来或被盗的浏览器无法把别人的身份绑定到某个账号上。
 - 成功后浏览器回到 `/account?oidc_linked=1`。再次绑定会替换之前的身份。
@@ -103,7 +103,7 @@ curl -fsS -X PUT -H "Authorization: Bearer $OVP_PAT" -H "Content-Type: applicati
 
 ## 自动创建用户 {#auto-create}
 
-开启 `auto_create` 后，没有绑定用户的身份会得到一个新用户，角色按[角色](#roles)一节确定。用户名取自 `preferred_username` 声明；没有时取自 `email`（`@` 换成 `_`）；再没有时为 `oidc-` 加 12 位十六进制数字；名字已被占用时在后面加数字。每次创建都写入审计日志 `user.oidc_create`。
+开启 `auto_create` 后，没有绑定用户的身份会得到一个新用户，角色按[角色](#roles)一节确定。用户名取自 `preferred_username` 声明；没有时取自 `email`；字母、数字、`.`、`_` 和 `-` 以外的字符（例如 `@`）都换成 `_`，并截到 60 个字符，`agent`、`system` 和 `cli` 这几个名字会被跳过；再没有时为 `oidc-` 加 12 位十六进制数字；名字已被占用时在后面加数字。每次创建都写入审计日志 `user.oidc_create`。
 
 这样创建的用户没有密码：在管理员用 `PATCH /api/v1/users/{id}` 或 `ovp-hub user reset-password <name>` 为其设置密码之前，他们不能用密码登录，也不能解除绑定（`409` `no_password`）。
 

@@ -71,7 +71,7 @@ ICMP probes from the hub use an unprivileged ICMP socket and need no extra privi
 | `OVP_BACKUP_S3_ACCESS_KEY` | `backup.s3.access_key` | none | empty | Access key |
 | `OVP_BACKUP_S3_SECRET_KEY` | `backup.s3.secret_key` | none | empty | Secret key. Prefer the environment variable over the config file |
 | `OVP_BACKUP_S3_KEEP` | `backup.s3.keep` | none | `30` | Number of backups kept in the bucket. At least `1` |
-| `OVP_S3_ALLOW_HTTP` | `s3_allow_http` | `--s3-allow-http` | `false` | Accept a plain `http` S3 endpoint on a host that is not loopback, such as a MinIO on the local network. The backups, the whole database, then travel unencrypted, and the hub logs a warning at every start |
+| `OVP_S3_ALLOW_HTTP` | `s3_allow_http` | `--s3-allow-http` | `false` | Accept a plain `http` S3 endpoint on a host that is not loopback, such as a MinIO on the local network. The backups, the whole database, then travel unencrypted. While S3 is on and the endpoint is plain `http` to such a host, the hub logs a warning at every start |
 
 The `backup.s3.*` settings have no command-line flags. They are read only from the configuration file and the environment: the panel and the API cannot change them, and the hub never stores the keys in its database.
 
@@ -181,7 +181,7 @@ backup:
 
 - S3 backup is off while `backup.s3.endpoint` and `backup.s3.bucket` are both empty. Once either is set, the hub checks the whole section at start-up and refuses to start, with a message naming the setting, when the endpoint is invalid or the endpoint, the bucket, the access key or the secret key is missing. If only the region, the prefix or the keys are set, S3 stays off and the hub logs a warning.
 - The endpoint is `https://host[:port]`, or `host[:port]`, which also means HTTPS. It holds only scheme, host and port: no path, query or credentials. The bucket goes in `backup.s3.bucket`. Cloud-metadata addresses (`169.254.0.0/16`, `fd00:ec2::/64`) are refused, also when a host name resolves to one.
-- Plain `http://` is accepted only for `localhost`, `127.0.0.0/8` and `::1`. For any other host, such as a MinIO on the local network, give the server TLS, or set `s3_allow_http` (`OVP_S3_ALLOW_HTTP=true`, `--s3-allow-http=true`). With it, the backup crosses the network unencrypted, and the hub logs a warning at every start. (The secret key itself is never sent: requests are signed with AWS Signature Version 4.)
+- Plain `http://` is accepted only for `localhost`, `127.0.0.0/8` and `::1`. For any other host, such as a MinIO on the local network, give the server TLS, or set `s3_allow_http` (`OVP_S3_ALLOW_HTTP=true`, `--s3-allow-http=true`). With it, the backup crosses the network unencrypted, and the hub logs a warning at every start while it is in use, that is while the endpoint is plain `http` to a host that is not loopback. (The secret key itself is never sent: requests are signed with AWS Signature Version 4.)
 - The hub trusts the system's CA certificates and has no CA option for S3. For a server with a certificate from a private CA, add the CA to the system's trust store. On Linux you can instead point `SSL_CERT_FILE` at a PEM bundle; it replaces the system bundle, so include the public CAs too if the hub needs them for other connections.
 - The hub uses the proxy from `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` for S3. Through a proxy, the refusal of cloud-metadata addresses covers the proxy's address and metadata addresses written into the endpoint, not the addresses the proxy resolves the endpoint's name to.
 - The object key is `<prefix>/ovp-YYYYMMDD-HHMMSS.db`. Slashes around the prefix are ignored; an empty prefix puts the backups at the top of the bucket. The bucket must already exist.
@@ -189,13 +189,13 @@ backup:
 ### Uploads
 
 - Uploads run in the background, one at a time; a backup request does not wait for its upload. If backups finish while an upload is running, only the newest of them is uploaded next, and the hub logs that it skipped the others. When the hub shuts down, a running upload is cancelled and recorded as failed, and a waiting one is dropped with a log line. The local backup is kept in every case.
-- Files up to 256 GiB are uploaded, files above 16 MiB in parts. One upload and the clean-up after it may take at most 2 hours, which is usually the tighter limit: at 100 Mbit/s about 85 GB fit in 2 hours, and 256 GiB needs a sustained 300 Mbit/s or more.
+- Files up to 256 GiB are uploaded, files above 16 MiB in parts. One upload and the clean-up after it may take at most 2 hours, which is usually the tighter limit: at 100 Mbit/s about 90 GB (84 GiB) fit in 2 hours, and 256 GiB needs a sustained 300 Mbit/s or more.
 - When an upload is cut off, for example because the hub was killed, the bucket can keep the parts uploaded so far. They do not appear in listings but are stored and billed. Add a lifecycle rule to the bucket that aborts incomplete multipart uploads (`AbortIncompleteMultipartUpload`, for example after 1 day).
 - Error messages are cleaned and shortened, and the keys and the endpoint are replaced by `***` in them.
 
 ### Clean-up
 
-After an upload, the hub lists the objects under the prefix and deletes the oldest backups beyond `backup.s3.keep`. It considers only keys that are exactly `<prefix>/ovp-YYYYMMDD-HHMMSS.db` with a valid date and time, and orders them by that time. Nested keys, other names and other prefixes are never touched, and the backup just uploaded is never deleted, even when objects with later names exist. With more than 100,000 objects under the prefix, the clean-up stops without deleting anything.
+After an upload, the hub lists the objects under the prefix and deletes the oldest backups beyond `backup.s3.keep`. It considers only keys that are exactly `<prefix>/ovp-YYYYMMDD-HHMMSS.db` with a valid date and time, and orders them by that time. Nested keys, other names and other prefixes are never touched, and the backup just uploaded is never deleted, even when objects with later names exist. When the listing returns more than 100,000 objects whose keys start with `<prefix>/ovp-`, the clean-up stops without deleting anything.
 
 - **Use one prefix per hub.** Two hubs writing to the same bucket and prefix delete each other's backups: each keeps only the newest `backup.s3.keep` of all of them.
 - **Versioned buckets** keep what the hub deletes as noncurrent versions, which are stored and billed until a lifecycle rule expires them (`NoncurrentVersionExpiration`).

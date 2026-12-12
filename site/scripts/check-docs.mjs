@@ -87,6 +87,7 @@ const AGENT_CODE_EXTRA = [
   'OVP_PROBE_WRITE', '--probe-write', 'probe_write',
   // v0.4 (phase 2, plan 5): the optional local Prometheus endpoint.
   'OVP_METRICS_LISTEN', '--metrics-listen', 'metrics_listen',
+  'Host not allowed: scrape by IP, localhost, the machine hostname, or the host in metrics_listen',
 ]
 
 // Options of hub/installer/install.sh that take no value (the ones with a
@@ -132,7 +133,9 @@ const SSO_TOKENS = [
   'flow_expired', 'state_mismatch', 'provider_error', 'invalid_token', 'nonce_mismatch',
   'not_authorized', 'account_disabled', 'subject_in_use',
   'oidc.update', 'login.oidc', 'login.oidc_fail', 'user.oidc_create', 'user.oidc_role',
-  'user.oidc_link', 'user.oidc_unlink', 'ovp-hub user reset-password <name>',
+  'user.oidc_link', 'user.oidc_unlink', 'user.oidc_link_start', 'user.oidc_link_fail',
+  '/account?oidc_linked=1', 'GET /api/v1/system/oidc', 'PUT /api/v1/system/oidc',
+  'ovp-hub user reset-password <name>',
   'OVP_PUBLIC_URL', 'OVP_TRUSTED_PROXIES', 'HTTPS_PROXY',
 ]
 const PROMETHEUS_TOKENS = [

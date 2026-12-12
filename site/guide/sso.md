@@ -95,7 +95,7 @@ When a sign-in fails, the browser comes back to `/login?oidc_error=<code>` (to `
 
 An existing user links an identity at the provider to their account. Without a link and without `auto_create`, nobody can sign in through the provider.
 
-- `POST /api/v1/me/oidc/link` with `{"current_password": "...", "totp": "123456"}` returns `{"redirect_url": "..."}`, the provider's page to open in the same browser. `totp` is needed only when the user has two-step verification on. The request needs a signed-in browser session; API tokens get `403` `session_required`.
+- `POST /api/v1/me/oidc/link` with `{"current_password": "...", "totp": "123456"}` returns `{"redirect_url": "..."}`, the provider's page to open in the same browser. `totp` is needed only when the user has two-step verification on; it also accepts one of the user's recovery codes, which is then used up. The request needs a signed-in browser session; API tokens get `403` `session_required`.
 - Errors: `400` `invalid_password`, `400` `invalid_totp` (a missing, wrong or already used code), `429` `locked` (the same lockout as password sign-in, which these failures count towards), `429` `rate_limited`, `404` `oidc_disabled` and `502` `oidc_provider_unreachable`.
 - The callback must arrive in the browser that holds the same user's session. Otherwise it ends in `not_authorized` and nothing is linked, so a borrowed or stolen browser cannot link someone else's identity to an account.
 - On success the browser comes back to `/account?oidc_linked=1`. Linking again replaces the earlier identity.
@@ -103,7 +103,7 @@ An existing user links an identity at the provider to their account. Without a l
 
 ## Creating users automatically {#auto-create}
 
-With `auto_create` on, an identity that is not linked to a user gets a new user with the role from [Roles](#roles). The user name comes from the `preferred_username` claim, else from `email` (with `@` replaced by `_`), else `oidc-` and 12 hex digits; a number is appended when the name is taken. Each creation is written to the audit log as `user.oidc_create`.
+With `auto_create` on, an identity that is not linked to a user gets a new user with the role from [Roles](#roles). The user name comes from the `preferred_username` claim, else from `email`, with every character other than letters, digits, `.`, `_` and `-` (such as `@`) replaced by `_` and cut to 60 characters; the names `agent`, `system` and `cli` are skipped; else `oidc-` and 12 hex digits; a number is appended when the name is taken. Each creation is written to the audit log as `user.oidc_create`.
 
 A user created this way has no password: they cannot sign in with a password and cannot remove the link (`409` `no_password`) until an administrator sets a password with `PATCH /api/v1/users/{id}` or `ovp-hub user reset-password <name>`.
 
