@@ -68,27 +68,13 @@ func (e *Exporter) handle(w http.ResponseWriter, r *http.Request) error {
 
 // Export writes the whole exposition to w.
 func (e *Exporter) Export(ctx context.Context, out io.Writer) error {
-	st := e.opt.Store
-	rows, err := st.LatestAll(ctx, e.opt.Clock.Now().Add(-MaxAge).UnixMilli())
+	// One read transaction, so devices, probes and series agree.
+	snap, err := e.opt.Store.PromSnapshot(ctx, e.opt.Clock.Now().Add(-MaxAge).UnixMilli())
 	if err != nil {
 		return err
 	}
-	devices, err := st.ListDevices(ctx)
-	if err != nil {
-		return err
-	}
-	probes, err := st.ListProbes(ctx, 0)
-	if err != nil {
-		return err
-	}
-	latencies, err := st.LatestProbeLatencies(ctx)
-	if err != nil {
-		return err
-	}
-	firing, err := st.FiringAlertCountsBySeverity(ctx)
-	if err != nil {
-		return err
-	}
+	rows, devices, probes := snap.Series, snap.Devices, snap.Probes
+	latencies, firing := snap.Latencies, snap.Firing
 
 	w := promtext.NewWriter(out)
 

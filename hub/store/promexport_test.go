@@ -129,3 +129,60 @@ func TestPromExportQueries_HubProbes(t *testing.T) {
 		t.Fatalf("FiringAlertCountsBySeverity = %v, %v", firing, err)
 	}
 }
+
+// PromSnapshot returns, from one read transaction, what the individual
+// queries return.
+func TestPromSnapshot(t *testing.T) {
+	ctx := context.Background()
+	st := openOIDCTestStore(t)
+	now := oidcTestStart.UnixMilli()
+	d1, err := st.CreateDevice(ctx, "alpha", "", "hash-1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.AppendSamples([]SamplePoint{
+		{DeviceID: d1, Metric: "cpu.usage", TS: now, Value: 1},
+		{DeviceID: d1, Metric: "uptime", TS: now - 2*3600*1000, Value: 2},
+	})
+	if err := st.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	err = st.Write(ctx, func(tx *sql.Tx) error {
+		for _, q := range []struct {
+			sql  string
+			args []any
+		}{
+			{`INSERT INTO probes(id, device_id, name, kind, target, created_at, runner) VALUES (1, ?, 'site', 'http', 'https://example.com', 1, 'agent'), (2, NULL, 'edge', 'icmp', '192.0.2.10', 1, 'hub')`, []any{d1}},
+			{`INSERT INTO probe_results_raw(probe_id, ts, ok, latency_ms, detail) VALUES (1, ?, 1, 30, ''), (2, ?, 1, 7, '')`, []any{now, now}},
+			{`INSERT INTO alerts(device_id, key, kind, severity, title, detail, fired_at) VALUES (?, 'k1', 'metric', 'warning', 't', 'd', ?)`, []any{d1, now}},
+		} {
+			if _, err := tx.Exec(q.sql, q.args...); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	snap, err := st.PromSnapshot(ctx, now-3600*1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snap.Series) != 1 || snap.Series[0].Metric != "cpu.usage" || snap.Series[0].Device != "alpha" {
+		t.Fatalf("Series = %+v", snap.Series)
+	}
+	if len(snap.Devices) != 1 || snap.Devices[0].ID != d1 || snap.Devices[0].Name != "alpha" {
+		t.Fatalf("Devices = %+v", snap.Devices)
+	}
+	if len(snap.Probes) != 2 || snap.Probes[0].ID != 1 || snap.Probes[0].DeviceID != d1 || snap.Probes[1].ID != 2 || snap.Probes[1].DeviceID != 0 {
+		t.Fatalf("Probes = %+v", snap.Probes)
+	}
+	if len(snap.Latencies) != 2 || snap.Latencies[1] != 30 || snap.Latencies[2] != 7 {
+		t.Fatalf("Latencies = %v", snap.Latencies)
+	}
+	if len(snap.Firing) != 1 || snap.Firing["warning"] != 1 {
+		t.Fatalf("Firing = %v", snap.Firing)
+	}
+}
