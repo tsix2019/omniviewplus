@@ -160,6 +160,7 @@ const STALE_PANEL_TEXT = [
   '面板目前还不显示这份清单', '面板目前还没有看板编辑器', '面板目前还没有状态页编辑器', '随之后的面板更新提供',
   '面板目前只能创建一次性静默', '规则对话框暂时还没有升级字段', '面板暂时没有流量页面', '目前要通过接口创建',
   '目前要通过 [REST API]', '面板目前还不显示这些内容',
+  'Operators create these probes through the API (`POST', '这类探测由操作员通过接口创建',
 ]
 
 const problems = []
