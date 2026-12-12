@@ -4653,7 +4653,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description `device_offline`, `managed_install` (Docker or package install) or `already_up_to_date` */
+            /** @description `device_offline`, `managed_install` (Docker or package install), `already_up_to_date`, or `signature_unavailable`: the agent accepts only upgrades with the release's signed SHA256SUMS and the hub has none for that version. Turn update checks on, or put SHA256SUMS and SHA256SUMS.sig of that release into `<data_dir>/agents/<version>/`. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -4662,7 +4662,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description `download_failed`: fetching or verifying the agent from GitHub failed */
+            /** @description `download_failed`: fetching or verifying the agent from GitHub failed. `signature_mismatch`: the release's signed SHA256SUMS lists another hash for the agent file than the one this hub holds. */
             502: {
                 headers: {
                     [name: string]: unknown;
