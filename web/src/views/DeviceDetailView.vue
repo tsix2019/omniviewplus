@@ -7,6 +7,7 @@ import InventoryPanel from '@/components/device/InventoryPanel.vue'
 import LiveCards from '@/components/device/LiveCards.vue'
 import ProbesPanel from '@/components/device/ProbesPanel.vue'
 import RecentAlerts from '@/components/device/RecentAlerts.vue'
+import DeviceDeepSection from '@/components/deep/DeviceDeepSection.vue'
 import GlassCard from '@/components/GlassCard.vue'
 import RangeSelect from '@/components/RangeSelect.vue'
 import StatusPill from '@/components/StatusPill.vue'
@@ -159,6 +160,9 @@ async function upgrade(): Promise<void> {
       </div>
 
       <InventoryPanel :inventory="store.inventory" :can-refresh="canOperate" :refreshing="refreshing" @refresh="refreshInventory" />
+      <GlassCard :title="t('deep.title')">
+        <DeviceDeepSection :device="device" :latest="store.detail.latest" />
+      </GlassCard>
     </template>
 
     <p v-else class="muted">{{ t('common.loading') }}</p>

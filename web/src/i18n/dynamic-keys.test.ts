@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
 import { BOARD_METRICS } from '@/models/board'
+import { DEEP_TABS } from '@/models/capabilities'
 import { CHANNEL_FIELDS, CHANNEL_TYPES } from '@/models/channels'
 import { SORT_KEYS } from '@/models/overview'
 import { PROBE_KINDS } from '@/models/probes'
@@ -33,6 +34,7 @@ describe('keys built at run time', () => {
       ...RULE_METRICS.flatMap((m) => [metricLabelKey(m.metric), `rules.unit.${m.unit}`]),
       ...SORT_KEYS.map((k) => `overview.sort.${k}`),
       ...BOARD_METRICS.map((m) => `board.metric.${m.key}`),
+      ...DEEP_TABS.map((k) => `deep.tabs.${k}`),
       ...CHANNEL_TYPES.flatMap((c) => [`channels.type.${c}`, `channels.help.${c}`, ...CHANNEL_FIELDS[c].map((f) => `channels.field.${f.key}`)]),
     ]
     expect(need.filter((k) => !EN.has(k))).toEqual([])
