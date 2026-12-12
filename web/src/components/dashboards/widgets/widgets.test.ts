@@ -6,6 +6,7 @@ vi.mock('@/api/sse', () => ({ openStream: vi.fn(() => vi.fn()) }))
 
 import { ApiError, apiFetch } from '@/api/client'
 import { openStream } from '@/api/sse'
+import type { AlertListOptions, ChartOptions, StatOptions } from '@/models/dashboards'
 import { mountOptions } from '@/test/mount'
 import WidgetFrame from '../WidgetFrame.vue'
 import AlertListWidget from './AlertListWidget.vue'
@@ -257,21 +258,24 @@ describe('widgets of one dashboard', () => {
   })
 
   it('reload only when the options change in value, not when they are copied', async () => {
-    const chart = { devices: [1], metric: 'cpu.usage', label: '', range: '24h', stat: 'avg' }
-    const widgets = [
-      mount(ChartWidget, { props: { options: { ...chart }, title: '', height: 200 }, ...withStubs() }),
-      mount(StatWidget, { props: { options: { device: 1, metric: 'cpu.usage', label: '' }, title: '', height: 120 }, ...withStubs() }),
-      mount(AlertListWidget, { props: { options: { state: 'firing', limit: 5 }, title: '', height: 200 }, ...withStubs() }),
-    ]
+    const copy = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T
+    const chartOptions: ChartOptions = { devices: [1], metric: 'cpu.usage', label: '', range: '24h', stat: 'avg' }
+    const statOptions: StatOptions = { device: 1, metric: 'cpu.usage', label: '' }
+    const alertOptions: AlertListOptions = { state: 'firing', limit: 5 }
+    const chart = mount(ChartWidget, { props: { options: chartOptions, title: '', height: 200 }, ...withStubs() })
+    const stat = mount(StatWidget, { props: { options: statOptions, title: '', height: 120 }, ...withStubs() })
+    const alerts = mount(AlertListWidget, { props: { options: alertOptions, title: '', height: 200 }, ...withStubs() })
     await flushPromises()
     // Entering or leaving edit mode hands every widget a copy of its options.
     forgetSharedLoads()
     const before = vi.mocked(apiFetch).mock.calls.length
-    for (const w of widgets) await w.setProps({ options: JSON.parse(JSON.stringify(w.props('options'))) })
+    await chart.setProps({ options: copy(chartOptions) })
+    await stat.setProps({ options: copy(statOptions) })
+    await alerts.setProps({ options: copy(alertOptions) })
     await flushPromises()
     expect(vi.mocked(apiFetch).mock.calls.length).toBe(before)
-    await widgets[0]!.setProps({ options: { ...chart, stat: 'max' } })
-    await widgets[2]!.setProps({ options: { state: 'all', limit: 5 } })
+    await chart.setProps({ options: { ...chartOptions, stat: 'max' } })
+    await alerts.setProps({ options: { state: 'all', limit: 5 } })
     await flushPromises()
     expect(calls('/api/v1/metrics?')).toBe(2)
     expect(apiFetch).toHaveBeenCalledWith('GET', '/api/v1/alerts?state=all&limit=5')
