@@ -26,9 +26,12 @@ function isKind(value: unknown): value is SnapshotKind {
 
 export const useSnapshotStore = defineStore('p2-snapshots', () => {
   const entries = ref<Record<string, SnapshotEntry>>({})
-  // seq numbers the loads per key: an answer that arrives after a newer load
-  // started is dropped, so a slow old response never replaces a newer one.
+  // seq holds the number of the latest load per key: an answer that arrives
+  // after a newer load started is dropped, so a slow old response never
+  // replaces a newer one. The numbers come from one counter and are never
+  // reused, so a load started before clear() can never match a later one.
   const seq = new Map<string, number>()
+  let counter = 0
 
   function get<K extends SnapshotKind>(deviceId: number, kind: K): SnapshotEntry<K> | undefined {
     return entries.value[`${deviceId}:${kind}`] as SnapshotEntry<K> | undefined
@@ -36,7 +39,7 @@ export const useSnapshotStore = defineStore('p2-snapshots', () => {
 
   async function load(deviceId: number, kind: SnapshotKind): Promise<void> {
     const key = `${deviceId}:${kind}`
-    const mine = (seq.get(key) ?? 0) + 1
+    const mine = ++counter
     seq.set(key, mine)
     if (!entries.value[key]) entries.value[key] = { status: 'loading', updatedAt: 0, data: null }
     try {
@@ -67,5 +70,15 @@ export const useSnapshotStore = defineStore('p2-snapshots', () => {
     await load(deviceId, kind)
   }
 
-  return { entries, get, load, onEvent }
+  // clear forgets every snapshot of a device, for example when the user
+  // leaves its page. Answers of loads still in flight are dropped.
+  function clear(deviceId: number): void {
+    const prefix = `${deviceId}:`
+    const kept: Record<string, SnapshotEntry> = {}
+    for (const [key, entry] of Object.entries(entries.value)) if (!key.startsWith(prefix)) kept[key] = entry
+    entries.value = kept
+    for (const key of [...seq.keys()]) if (key.startsWith(prefix)) seq.delete(key)
+  }
+
+  return { entries, get, load, onEvent, clear }
 })

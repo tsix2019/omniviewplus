@@ -78,4 +78,33 @@ describe('snapshot store', () => {
     await third
     expect(store.get(7, 'containers')).toEqual({ status: 'ready', updatedAt: 70, data: containers })
   })
+
+  it('forgets every kind of one device, and drops answers of loads started before', async () => {
+    const store = useSnapshotStore()
+    vi.mocked(apiFetch).mockResolvedValue({ kind: 'containers', updated_at: 50, data: containers })
+    await store.load(7, 'containers')
+    await store.load(7, 'services')
+    await store.load(8, 'containers')
+    let answerOld: (v: unknown) => void = () => {}
+    vi.mocked(apiFetch).mockImplementationOnce(() => new Promise((resolve) => (answerOld = resolve)))
+    const inFlight = store.load(7, 'smart')
+
+    store.clear(7)
+    expect(store.get(7, 'containers')).toBeUndefined()
+    expect(store.get(7, 'services')).toBeUndefined()
+    expect(store.get(7, 'smart')).toBeUndefined()
+    expect(store.get(8, 'containers')).toEqual({ status: 'ready', updatedAt: 50, data: containers })
+    // Events no longer reload what was cleared.
+    vi.mocked(apiFetch).mockClear()
+    await store.onEvent(7, { kind: 'containers', updated_at: 60 })
+    expect(apiFetch).not.toHaveBeenCalled()
+
+    // The user comes back and a new load starts before the old one answers:
+    // the old answer must not win.
+    vi.mocked(apiFetch).mockResolvedValueOnce({ kind: 'smart', updated_at: 90, data: { disks: [] } })
+    await store.load(7, 'smart')
+    answerOld({ kind: 'smart', updated_at: 10, data: { disks: [] } })
+    await inFlight
+    expect(store.get(7, 'smart')).toEqual({ status: 'ready', updatedAt: 90, data: { disks: [] } })
+  })
 })
