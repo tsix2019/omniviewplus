@@ -192,16 +192,25 @@ export function validateWidget(w: DashboardWidget, cols: number): string[] {
   return errors
 }
 
-export function validateLayout(layout: DashboardLayout): string[] {
-  const errors = new Set<string>()
-  if (layout.widgets.length > MAX_WIDGETS) errors.add('dashboards.errors.tooMany')
+// LayoutIssue is one problem of a layout: an i18n key and, when it is about
+// one widget, the index of that widget in layout.widgets (ids may be the
+// problem, so they cannot name the widget).
+export interface LayoutIssue {
+  key: string
+  widget?: number
+}
+
+export function validateLayout(layout: DashboardLayout): LayoutIssue[] {
+  const issues: LayoutIssue[] = []
+  if (layout.widgets.length > MAX_WIDGETS) issues.push({ key: 'dashboards.errors.tooMany' })
   const ids = new Set<string>()
-  for (const w of layout.widgets) {
-    if (ids.has(w.id) || !ID_RE.test(w.id)) errors.add('dashboards.errors.duplicateId')
+  layout.widgets.forEach((w, widget) => {
+    if (!ID_RE.test(w.id)) issues.push({ key: 'dashboards.errors.badId', widget })
+    else if (ids.has(w.id)) issues.push({ key: 'dashboards.errors.duplicateId', widget })
     ids.add(w.id)
-    for (const e of validateWidget(w, layout.cols)) errors.add(e)
-  }
-  return [...errors]
+    for (const key of validateWidget(w, layout.cols)) issues.push({ key, widget })
+  })
+  return issues
 }
 
 // chartRefreshMs: how often a chart reloads. A point of a long range covers

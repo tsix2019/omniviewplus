@@ -26,6 +26,7 @@ import {
   type DashboardLayout,
   type DashboardWidget,
   type GridItem as GridCell,
+  type LayoutIssue,
   type WidgetType,
 } from '@/models/dashboards'
 import { ApiError } from '@/api/client'
@@ -53,7 +54,7 @@ const draftName = ref('')
 const draftShared = ref(false)
 const draftLayout = ref<DashboardLayout>(emptyLayout())
 const grid = ref<GridCell[]>([])
-const errors = ref<string[]>([])
+const errors = ref<LayoutIssue[]>([])
 const saving = ref(false)
 const addType = ref<WidgetType>('chart')
 const optionsOpen = ref(false)
@@ -138,7 +139,7 @@ function configure(id: string): void {
 function add(): void {
   syncGrid()
   if (!canAddWidget(draftLayout.value)) {
-    errors.value = ['dashboards.errors.tooMany']
+    errors.value = [{ key: 'dashboards.errors.tooMany' }]
     return
   }
   const result = addWidget(draftLayout.value, addType.value)
@@ -162,13 +163,23 @@ async function removeOne(id: string): Promise<void> {
   dirty.value = true
 }
 
+// issueText names the widget at fault by its title, or else by its type and
+// place in the grid (rows and columns counted from 1).
+function issueText(issue: LayoutIssue): string {
+  const message = t(issue.key)
+  const w = issue.widget === undefined ? undefined : draftLayout.value.widgets[issue.widget]
+  if (!w) return message
+  const widget = w.title.trim() || t('dashboards.errors.widgetAt', { type: t(`dashboards.types.${w.type}`), row: w.y + 1, col: w.x + 1 })
+  return t('dashboards.errors.inWidget', { widget, message })
+}
+
 function markDirty(): void {
   if (editing.value) dirty.value = true
 }
 
 async function save(): Promise<void> {
   syncGrid()
-  errors.value = [...(validName(draftName.value) ? [] : ['dashboards.errors.name']), ...validateLayout(draftLayout.value)]
+  errors.value = [...(validName(draftName.value) ? [] : [{ key: 'dashboards.errors.name' }]), ...validateLayout(draftLayout.value)]
   if (errors.value.length > 0) return
   saving.value = true
   try {
@@ -252,7 +263,7 @@ onBeforeUnmount(() => {
     </header>
 
     <ul v-if="errors.length > 0" class="p2-error" role="alert">
-      <li v-for="key in errors" :key="key">{{ t(key) }}</li>
+      <li v-for="(issue, n) in errors" :key="n">{{ issueText(issue) }}</li>
     </ul>
 
     <p v-if="state === 'loading'" class="muted">{{ t('p2common.state.loading') }}</p>

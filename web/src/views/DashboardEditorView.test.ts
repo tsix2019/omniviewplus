@@ -127,9 +127,16 @@ describe('DashboardEditorView', () => {
     const w = await mountEditor({ id: 3, startEditing: true })
     await w.find('[data-field="addType"]').setValue('chart')
     await w.find('[data-action="add"]').trigger('click')
+    // Break the titled chart too.
+    await w.findAll('[data-action="configure"]')[0].trigger('click')
+    const form = w.findComponent({ name: 'WidgetOptionsForm' })
+    form.vm.$emit('save', { ...dashboard.layout.widgets[0], options: { ...dashboard.layout.widgets[0].options, devices: [] } })
     await w.find('[data-action="save"]').trigger('click')
     await flushPromises()
-    expect(w.text()).toContain('Choose at least one device.')
+    expect(w.findAll('[role="alert"] li').map((li) => li.text())).toEqual([
+      'CPU: Choose at least one device.',
+      'Chart at row 5, column 1: Choose at least one device.',
+    ])
     expect(vi.mocked(apiFetch).mock.calls.some((c) => c[0] === 'PUT')).toBe(false)
   })
 

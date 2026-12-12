@@ -105,9 +105,26 @@ describe('validation', () => {
 
   it('checks the layout as a whole', () => {
     expect(validateLayout(emptyLayout())).toEqual([])
-    expect(validateLayout({ cols: 12, widgets: [widget({ id: 'a' }), widget({ id: 'a' })] })).toEqual(['dashboards.errors.duplicateId'])
+    expect(validateLayout({ cols: 12, widgets: [widget({ id: 'a' }), widget({ id: 'a' })] })).toEqual([{ key: 'dashboards.errors.duplicateId', widget: 1 }])
     const many = Array.from({ length: 41 }, (_, i) => widget({ id: `w${i}` }))
-    expect(validateLayout({ cols: 12, widgets: many })).toEqual(['dashboards.errors.tooMany'])
+    expect(validateLayout({ cols: 12, widgets: many })).toEqual([{ key: 'dashboards.errors.tooMany' }])
+  })
+
+  it('names the widget at fault by its place in the list', () => {
+    const layout = {
+      cols: 12,
+      widgets: [
+        widget({ id: 'ok' }),
+        widget({ id: 'bad id' }),
+        widget({ id: 'w3', type: 'stat', options: defaultOptions('stat') }),
+        widget({ id: 'w4', type: 'stat', options: defaultOptions('stat') }),
+      ],
+    } as DashboardLayout
+    expect(validateLayout(layout)).toEqual([
+      { key: 'dashboards.errors.badId', widget: 1 },
+      { key: 'dashboards.errors.noDevice', widget: 2 },
+      { key: 'dashboards.errors.noDevice', widget: 3 },
+    ])
   })
 })
 

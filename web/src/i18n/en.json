@@ -984,7 +984,10 @@
       "text": "The text can be at most 4000 characters.",
       "title": "The title can be at most 100 characters.",
       "name": "Enter a name of at most 80 characters.",
-      "ownerLimit": "A user can own at most 50 dashboards."
+      "ownerLimit": "A user can own at most 50 dashboards.",
+      "badId": "A widget id may only use letters, digits, _ and -, up to 32 characters.",
+      "inWidget": "{widget}: {message}",
+      "widgetAt": "{type} at row {row}, column {col}"
     }
   },
   "probeHub": {

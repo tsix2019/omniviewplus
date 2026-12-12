@@ -984,7 +984,10 @@
       "text": "文本最多 4000 个字符。",
       "title": "标题最多 100 个字符。",
       "name": "请填写名称，最多 80 个字符。",
-      "ownerLimit": "每个用户最多拥有 50 个看板。"
+      "ownerLimit": "每个用户最多拥有 50 个看板。",
+      "badId": "组件编号只能包含字母、数字、_ 和 -，最多 32 个字符。",
+      "inWidget": "{widget}：{message}",
+      "widgetAt": "第 {row} 行第 {col} 列的{type}"
     }
   },
   "probeHub": {
