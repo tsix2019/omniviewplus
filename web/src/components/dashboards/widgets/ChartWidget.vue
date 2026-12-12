@@ -1,17 +1,17 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseChart from '@/components/p2/BaseChart.vue'
 import HintBox from '@/components/p2/HintBox.vue'
 import { lineChart, type ChartSpec } from '@/models/chartOptions'
-import { unitForMetric, type ChartOptions } from '@/models/dashboards'
+import { chartRefreshMs, unitForMetric, type ChartOptions } from '@/models/dashboards'
 import { toLineSeries, type MetricsResponse } from '@/models/metricHistory'
 import { rangeWindow } from '@/models/metrics'
 import { withQuery } from '@/api/query'
 import { useOverviewStore } from '@/stores/overview'
+import { usePolling } from './usePolling'
 import { sharedGet, sharedNow } from './sharedLoad'
 
-const REFRESH_MS = 60_000
 const NOTE_HEIGHT = 24
 
 const props = defineProps<{ options: ChartOptions; title: string; height: number }>()
@@ -55,13 +55,7 @@ async function load(): Promise<void> {
 }
 
 watch(() => props.options, () => void load(), { deep: true, immediate: true })
-let timer: ReturnType<typeof setInterval> | undefined
-onMounted(() => {
-  timer = setInterval(() => {
-    if (!document.hidden) void load()
-  }, REFRESH_MS)
-})
-onBeforeUnmount(() => clearInterval(timer))
+usePolling(load, { interval: () => chartRefreshMs(props.options.range) })
 </script>
 
 <template>

@@ -91,6 +91,24 @@ describe('ChartWidget', () => {
     expect(option.series.map((s) => s.name)).toEqual(['web-1'])
   })
 
+  it('refreshes a 7-day chart every 5 minutes', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(Math, 'random').mockReturnValue(0)
+    try {
+      const w = mount(ChartWidget, { props: { options: { devices: [1], metric: 'cpu.usage', label: '', range: '7d', stat: 'avg' }, title: '', height: 200 }, ...withStubs() })
+      await flushPromises()
+      const metrics = () => vi.mocked(apiFetch).mock.calls.filter((c) => c[1].startsWith('/api/v1/metrics?')).length
+      expect(metrics()).toBe(1)
+      await vi.advanceTimersByTimeAsync(299_000)
+      expect(metrics()).toBe(1)
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(metrics()).toBe(2)
+      w.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('asks to be set up without devices', () => {
     const w = mount(ChartWidget, { props: { options: { devices: [], metric: 'cpu.usage', label: '', range: '24h', stat: 'avg' }, title: '', height: 200 }, ...withStubs() })
     expect(w.text()).toContain('This widget is not set up yet.')

@@ -3,6 +3,7 @@ import {
   addWidget,
   applyGrid,
   canAddWidget,
+  chartRefreshMs,
   defaultOptions,
   emptyLayout,
   MAX_WIDGETS,
@@ -124,5 +125,11 @@ describe('unitForMetric', () => {
     expect(unitForMetric('fan.rpm')).toBe('rpm')
     expect(unitForMetric('traffic.days_left')).toBe('days')
     expect(unitForMetric('load.1')).toBe('none')
+  })
+})
+
+describe('chartRefreshMs', () => {
+  it('refreshes longer ranges less often', () => {
+    expect(['1h', '6h', '24h', '7d', '30d', '1y'].map((r) => chartRefreshMs(r as never))).toEqual([60_000, 60_000, 60_000, 300_000, 900_000, 900_000])
   })
 })

@@ -1,5 +1,5 @@
 import type { Unit } from '@/models/chartOptions'
-import { RANGES } from '@/models/metrics'
+import { RANGES, type RangeKey } from '@/models/metrics'
 import type { Schemas } from '@/api/types'
 
 export type Dashboard = Schemas['Dashboard']
@@ -202,6 +202,14 @@ export function validateLayout(layout: DashboardLayout): string[] {
     for (const e of validateWidget(w, layout.cols)) errors.add(e)
   }
   return [...errors]
+}
+
+// chartRefreshMs: how often a chart reloads. A point of a long range covers
+// minutes or hours, so reloading it every minute changes nothing.
+export function chartRefreshMs(range: RangeKey): number {
+  if (range === '7d') return 5 * 60_000
+  if (range === '30d' || range === '1y') return 15 * 60_000
+  return 60_000
 }
 
 export function unitForMetric(metric: string): Unit {

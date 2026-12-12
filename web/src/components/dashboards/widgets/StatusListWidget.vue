@@ -9,6 +9,7 @@ import { probeStatus } from '@/models/probeWizard'
 import { useOverviewStore } from '@/stores/overview'
 import { useProbesStore } from '@/stores/probes'
 import { shareLoad } from './sharedLoad'
+import { usePolling } from './usePolling'
 
 const REFRESH_MS = 60_000
 
@@ -54,19 +55,13 @@ function loadProbes(): void {
 
 // The device statuses come from the overview store's shared live connection,
 // which every widget and page using it holds together.
-let timer: ReturnType<typeof setInterval> | undefined
 onMounted(() => {
   directory.startLive()
   void directory.ensureLoaded().catch(() => undefined)
-  timer = setInterval(() => {
-    if (!document.hidden) loadProbes()
-  }, REFRESH_MS)
 })
+usePolling(loadProbes, { interval: () => REFRESH_MS, skip: () => props.options.show !== 'probes' })
 watch(() => props.options.show, loadProbes, { immediate: true })
-onBeforeUnmount(() => {
-  clearInterval(timer)
-  directory.stopLive()
-})
+onBeforeUnmount(() => directory.stopLive())
 </script>
 
 <template>

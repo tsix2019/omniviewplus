@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import HintBox from '@/components/p2/HintBox.vue'
 import StatusPill from '@/components/StatusPill.vue'
@@ -8,6 +8,7 @@ import type { AlertListOptions } from '@/models/dashboards'
 import { formatDateTime } from '@/utils/format'
 import { withQuery } from '@/api/query'
 import type { Schemas } from '@/api/types'
+import { usePolling } from './usePolling'
 import { sharedGet } from './sharedLoad'
 
 const REFRESH_MS = 60_000
@@ -34,13 +35,7 @@ async function load(): Promise<void> {
 }
 
 watch(() => props.options, () => void load(), { deep: true, immediate: true })
-let timer: ReturnType<typeof setInterval> | undefined
-onMounted(() => {
-  timer = setInterval(() => {
-    if (!document.hidden) void load()
-  }, REFRESH_MS)
-})
-onBeforeUnmount(() => clearInterval(timer))
+usePolling(load, { interval: () => REFRESH_MS })
 </script>
 
 <template>

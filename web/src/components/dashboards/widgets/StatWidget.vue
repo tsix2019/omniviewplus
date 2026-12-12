@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseChart from '@/components/p2/BaseChart.vue'
 import HintBox from '@/components/p2/HintBox.vue'
@@ -11,6 +11,7 @@ import { withQuery } from '@/api/query'
 import { ApiError } from '@/api/client'
 import type { Schemas } from '@/api/types'
 import { useOverviewStore } from '@/stores/overview'
+import { usePolling } from './usePolling'
 import { sharedGet, sharedNow } from './sharedLoad'
 
 const REFRESH_MS = 60_000
@@ -60,14 +61,8 @@ async function load(): Promise<void> {
 }
 
 watch(() => props.options, () => void load(), { deep: true, immediate: true })
-let timer: ReturnType<typeof setInterval> | undefined
-onMounted(() => {
-  // A deleted device stays deleted: only new options (the watch) load again.
-  timer = setInterval(() => {
-    if (!document.hidden && !missing.value) void load()
-  }, REFRESH_MS)
-})
-onBeforeUnmount(() => clearInterval(timer))
+// A deleted device stays deleted: only new options (the watch) load again.
+usePolling(load, { interval: () => REFRESH_MS, skip: () => missing.value })
 </script>
 
 <template>
