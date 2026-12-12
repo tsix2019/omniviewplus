@@ -604,3 +604,38 @@ func TestServe_LogsAPanic(t *testing.T) {
 		t.Fatalf("after a panic: %d, want 200", rec.status)
 	}
 }
+
+const wantRefusal = "Host not allowed: scrape by IP, localhost, the machine hostname, or the host in metrics_listen\n"
+
+// A refused Host says how to scrape instead.
+func TestExporter_HostRefusalMessage(t *testing.T) {
+	addr := start(t, New())
+	rec := do(t, addr, "GET", "/metrics", "evil.example")
+	if rec.status != 403 || rec.body != wantRefusal {
+		t.Fatalf("foreign Host: %d %q, want 403 %q", rec.status, rec.body, wantRefusal)
+	}
+}
+
+// With an exposed bind Prometheus scrapes by the machine's name: the full
+// hostname and its first label pass, other names still do not.
+func TestExporter_MachineHostname(t *testing.T) {
+	e := New()
+	e.AllowMachineHostname("Agent1.Example.LAN.")
+	e.Update(testSamples(), at)
+	addr := start(t, e)
+	for host, want := range map[string]int{
+		"agent1:9101":             200,
+		"AGENT1":                  200,
+		"agent1.":                 200,
+		"agent1.example.lan:9101": 200,
+		"Agent1.Example.Lan.":     200,
+		"example.lan":             403,
+		"agent1.evil.com":         403,
+		"agent1.example.lan.evil": 403,
+		"evil.example:9101":       403,
+	} {
+		if rec := do(t, addr, "GET", "/metrics", host); rec.status != want {
+			t.Errorf("Host %q: %d, want %d", host, rec.status, want)
+		}
+	}
+}

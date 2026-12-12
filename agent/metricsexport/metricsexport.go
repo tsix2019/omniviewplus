@@ -67,6 +67,25 @@ func (e *Exporter) AllowHost(name string) {
 	}
 }
 
+// AllowMachineHostname accepts this machine's hostname in the Host header,
+// both in full and as its first label ("agent1" for "agent1.example.lan").
+// Call it before Serve when the endpoint is bound beyond loopback, where
+// Prometheus scrapes by name. DNS rebinding stays blocked: the browser of a
+// rebinding page sends the attacker's own name.
+func (e *Exporter) AllowMachineHostname(hostname string) {
+	full := normalizeHost(hostname)
+	if full == "" || net.ParseIP(full) != nil {
+		return
+	}
+	e.AllowHost(full)
+	if first, _, ok := strings.Cut(full, "."); ok {
+		e.AllowHost(first)
+	}
+}
+
+// hostRefusal is the body of the 403 answer to a foreign Host header.
+const hostRefusal = "Host not allowed: scrape by IP, localhost, the machine hostname, or the host in metrics_listen\n"
+
 // Update replaces the exported samples with a copy of the latest collection.
 func (e *Exporter) Update(samples []collector.Sample, at time.Time) {
 	cp := make([]collector.Sample, len(samples))
@@ -220,6 +239,8 @@ func (e *Exporter) serveConn(c net.Conn) {
 		var b bytes.Buffer
 		_ = Write(&b, samples, atMS)
 		body, ctype = b.Bytes(), promtext.ContentType
+	} else if status == 403 {
+		body = []byte(hostRefusal)
 	} else {
 		body = []byte(statusText(status) + "\n")
 	}

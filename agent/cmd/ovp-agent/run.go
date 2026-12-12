@@ -182,13 +182,7 @@ func serve(ctx context.Context, cfg *config.Config, clk clock.Clock, exit func(i
 			log.Warn("the local /metrics endpoint has no authentication and is reachable from other hosts",
 				"addr", cfg.MetricsListen)
 		}
-		metricsExp = metricsexport.New()
-		metricsExp.Log = log
-		// Requests must name this endpoint in Host (an IP, localhost or the
-		// configured name), so that web pages cannot read it through DNS rebinding.
-		if host, _, err := net.SplitHostPort(cfg.MetricsListen); err == nil {
-			metricsExp.AllowHost(host)
-		}
+		metricsExp = newMetricsExporter(cfg.MetricsListen, os.Hostname, log)
 		log.Info("serving local /metrics", "addr", metricsLn.Addr().String())
 	}
 
@@ -283,6 +277,25 @@ func serve(ctx context.Context, cfg *config.Config, clk clock.Clock, exit func(i
 	bg.wait()
 	log.Info("stopped")
 	return 0
+}
+
+// newMetricsExporter returns the exporter for the local /metrics endpoint
+// bound to listen. Requests must name the endpoint in Host, so that web pages
+// cannot read it through DNS rebinding: an IP, localhost, the host of listen,
+// and, when the bind reaches beyond loopback and Prometheus scrapes by name,
+// this machine's hostname.
+func newMetricsExporter(listen string, hostname func() (string, error), log *slog.Logger) *metricsexport.Exporter {
+	e := metricsexport.New()
+	e.Log = log
+	if host, _, err := net.SplitHostPort(listen); err == nil {
+		e.AllowHost(host)
+	}
+	if metricsexport.Exposed(listen) {
+		if name, err := hostname(); err == nil {
+			e.AllowMachineHostname(name)
+		}
+	}
+	return e
 }
 
 // buildHello describes this agent to the hub.

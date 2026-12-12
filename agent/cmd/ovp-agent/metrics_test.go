@@ -3,14 +3,17 @@ package main
 import (
 	"bufio"
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/tsix2019/omniviewplus/agent/config"
+	"github.com/tsix2019/omniviewplus/agent/metricsexport"
 	"github.com/tsix2019/omniviewplus/internal/clock"
 	"github.com/tsix2019/omniviewplus/internal/promtext"
 )
@@ -95,5 +98,65 @@ func TestServeExportsTheLatestCollection(t *testing.T) {
 	if c, err := net.Dial("tcp", addr); err == nil {
 		c.Close()
 		t.Error("the /metrics port is still open after serve returned")
+	}
+}
+
+// scrape serves e on a loopback port and returns the status and body of
+// GET /metrics with the given Host header.
+func scrape(t *testing.T, e *metricsexport.Exporter, host string) (int, string) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- metricsexport.Serve(ctx, ln, e) }()
+	defer func() { cancel(); wait(t, done, "the endpoint to stop") }()
+	c, err := net.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(10 * time.Second))
+	io.WriteString(c, "GET /metrics HTTP/1.1\r\nHost: "+host+"\r\n\r\n")
+	r, err := http.ReadResponse(bufio.NewReader(c), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(r.Body)
+	return r.StatusCode, string(body)
+}
+
+// With a bind beyond loopback Prometheus scrapes by the machine's name, so
+// that name is accepted in Host; on loopback it is not needed.
+func TestMetricsExporterAcceptsTheHostnameOnAnExposedBind(t *testing.T) {
+	hostname, err := os.Hostname()
+	if err != nil || hostname == "" {
+		t.Skipf("no hostname: %v", err)
+	}
+	for _, listen := range []string{":9101", "0.0.0.0:9101"} {
+		e := newMetricsExporter(listen, os.Hostname, nil)
+		if code, body := scrape(t, e, hostname+":9101"); code != 200 {
+			t.Errorf("%s, Host %s: %d %q, want 200", listen, hostname, code, body)
+		}
+		if code, body := scrape(t, e, "evil.example:9101"); code != 403 || !strings.Contains(body, "Host not allowed") {
+			t.Errorf("%s, Host evil.example: %d %q, want 403 with the hint", listen, code, body)
+		}
+	}
+	e := newMetricsExporter("127.0.0.1:9101", func() (string, error) { return "agent1.lan", nil }, nil)
+	if code, _ := scrape(t, e, "agent1:9101"); code != 403 {
+		t.Errorf("loopback bind accepts the hostname: %d", code)
+	}
+	e = newMetricsExporter(":9101", func() (string, error) { return "Agent1.Lan", nil }, nil)
+	for _, host := range []string{"agent1:9101", "AGENT1.lan.", "127.0.0.1:9101"} {
+		if code, _ := scrape(t, e, host); code != 200 {
+			t.Errorf("exposed bind, Host %s: %d, want 200", host, code)
+		}
+	}
+	// The configured listen host is accepted too.
+	e = newMetricsExporter("metrics.lan:9101", func() (string, error) { return "", errors.New("no name") }, nil)
+	if code, _ := scrape(t, e, "metrics.lan:9101"); code != 200 {
+		t.Errorf("configured host: %d, want 200", code)
 	}
 }
