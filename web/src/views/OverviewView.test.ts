@@ -21,7 +21,8 @@ async function render() {
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/', name: 'overview', component: OverviewView }, { path: '/alerts', name: 'alerts', component: Blank }] })
   await router.push('/')
   const opts = mountOptions()
-  const w = mount(OverviewView, { global: { ...opts.global, plugins: [...opts.global.plugins, router] } })
+  // The attention badge has its own tests and its own request.
+  const w = mount(OverviewView, { global: { ...opts.global, plugins: [...opts.global.plugins, router], stubs: { ...opts.global.stubs, AttentionBadge: true } } })
   await flushPromises()
   return w
 }
@@ -41,6 +42,15 @@ describe('OverviewView first load', () => {
     expect(w.text()).toContain('3 devices')
     expect(w.find('[aria-label="Summary"]').exists()).toBe(true)
     expect(w.text()).not.toContain('Retry')
+  })
+
+  it('puts the attention badge above the summary', async () => {
+    api.mockReset()
+    api.mockResolvedValueOnce(data)
+    const w = await render()
+    const html = w.html()
+    expect(html).toContain('attention-badge-stub')
+    expect(html.indexOf('attention-badge-stub')).toBeLessThan(html.indexOf('aria-label="Summary"'))
   })
 
   it('says it is loading until the first answer', async () => {

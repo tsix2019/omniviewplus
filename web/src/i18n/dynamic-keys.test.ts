@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
+import { DETAIL_KEYS, KINDS as ATTENTION_KINDS, SEVERITIES as ATTENTION_SEVERITIES } from '@/models/attention'
 import { BOARD_METRICS } from '@/models/board'
 import { DEEP_TABS } from '@/models/capabilities'
 import { CHANNEL_FIELDS, CHANNEL_TYPES } from '@/models/channels'
@@ -34,6 +35,9 @@ describe('keys built at run time', () => {
       ...['d1h', 'd4h', 'd24h', 'd7d', 'custom'].map((v) => `silences.durations.${v}`),
       ...KINDS.flatMap((k) => [`probeHub.kinds.${k.kind}`, `probeHub.kindHelp.${k.kind}`]),
       ...PROBE_STATUSES.map((s) => `probeHub.status.${s}`),
+      ...ATTENTION_KINDS.map((k) => `attention.kinds.${k}`),
+      ...ATTENTION_SEVERITIES.map((s) => `attention.group.${s}`),
+      ...DETAIL_KEYS,
       ...RULE_KINDS.map((k) => `rules.kind.${k}`),
       ...SCOPE_TYPES.map((s) => `rules.scope.${s}`),
       ...RULE_METRICS.flatMap((m) => [metricLabelKey(m.metric), `rules.unit.${m.unit}`]),

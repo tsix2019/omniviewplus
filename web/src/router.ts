@@ -20,6 +20,7 @@ export const routes: RouteRecordRaw[] = [
   { path: '/setup', name: 'setup', component: () => import('./views/SetupView.vue'), meta: { public: true, bare: true, titleKey: 'setup.welcomeTitle' } },
   { path: '/login', name: 'login', component: () => import('./views/LoginView.vue'), meta: { public: true, bare: true, titleKey: 'login.title' } },
   { path: '/', name: 'overview', component: () => import('./views/OverviewView.vue'), meta: { minRole: 'viewer', titleKey: 'nav.overview' } },
+  { path: '/attention', name: 'attention', component: () => import('./views/AttentionView.vue'), meta: { minRole: 'viewer', titleKey: 'attention.nav' } },
   { path: '/devices/:id(\\d+)', name: 'device', component: () => import('./views/DeviceDetailView.vue'), meta: { minRole: 'viewer', titleKey: 'device.title' } },
   { path: '/devices/:id(\\d+)/containers/:name', name: 'container-detail', component: () => import('./views/ContainerDetailView.vue'), meta: { minRole: 'viewer', titleKey: 'deep.tabs.containers' } },
   { path: '/board', name: 'board', component: () => import('./views/BoardView.vue'), meta: { minRole: 'viewer', titleKey: 'nav.board' } },

@@ -1,0 +1,69 @@
+import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+vi.mock('@/api/client', async (importOriginal) => ({ ...(await importOriginal<typeof import('@/api/client')>()), apiFetch: vi.fn() }))
+
+import { apiFetch } from '@/api/client'
+import { useAttentionStore } from './attention'
+
+const list = {
+  generated_at: 1000,
+  items: [
+    { kind: 'pkg_updates', severity: 'info', device_id: 1, title: 'a', detail: '', value: 3, link: '/devices/1' },
+    { kind: 'agent_offline', severity: 'critical', device_id: 2, title: 'b', detail: '', value: 10, link: '/devices/2' },
+  ],
+}
+
+describe('attention store', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.useFakeTimers()
+    vi.setSystemTime(1_000_000)
+    vi.mocked(apiFetch).mockReset()
+    vi.mocked(apiFetch).mockResolvedValue(list)
+  })
+  afterEach(() => vi.useRealTimers())
+
+  it('loads, sorts and counts', async () => {
+    const store = useAttentionStore()
+    await store.load()
+    expect(apiFetch).toHaveBeenCalledWith('GET', '/api/v1/attention')
+    expect(store.items.map((i) => i.title)).toEqual(['b', 'a'])
+    expect(store.counts).toEqual({ critical: 1, warning: 0, info: 1 })
+    expect(store.generatedAt).toBe(1000)
+  })
+
+  it('reuses the result for a minute unless forced', async () => {
+    const store = useAttentionStore()
+    await store.load()
+    await store.load()
+    expect(apiFetch).toHaveBeenCalledTimes(1)
+    vi.setSystemTime(1_000_000 + 60_001)
+    await store.load()
+    expect(apiFetch).toHaveBeenCalledTimes(2)
+    await store.load(true)
+    expect(apiFetch).toHaveBeenCalledTimes(3)
+  })
+
+  it('shares a load that is still running', async () => {
+    const store = useAttentionStore()
+    const first = store.load()
+    const second = store.load(true)
+    expect(store.loading).toBe(true)
+    await Promise.all([first, second])
+    expect(apiFetch).toHaveBeenCalledTimes(1)
+    expect(store.loading).toBe(false)
+  })
+
+  it('flags a failure and keeps the old items', async () => {
+    const store = useAttentionStore()
+    await store.load()
+    vi.mocked(apiFetch).mockRejectedValue(new Error('down'))
+    await store.load(true)
+    expect(store.failed).toBe(true)
+    expect(store.items).toHaveLength(2)
+    vi.mocked(apiFetch).mockResolvedValue(list)
+    await store.load(true)
+    expect(store.failed).toBe(false)
+  })
+})

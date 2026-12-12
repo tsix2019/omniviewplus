@@ -1,0 +1,98 @@
+import { formatNumber } from '@/utils/format'
+import type { Schemas } from '@/api/types'
+
+export type AttentionItem = Schemas['AttentionItem']
+export type AttentionKind = AttentionItem['kind']
+export type Severity = AttentionItem['severity']
+
+export const SEVERITIES: Severity[] = ['critical', 'warning', 'info']
+
+// Display order of the kinds inside one severity group.
+export const KINDS: AttentionKind[] = [
+  'firing_alert',
+  'agent_offline',
+  'pool_degraded',
+  'smart_warning',
+  'disk_forecast',
+  'cert_expiring',
+  'domain_expiring',
+  'traffic_high',
+  'agent_outdated',
+  'pkg_updates',
+]
+
+// Every key detailKey can return (for the language-file test).
+export const DETAIL_KEYS: string[] = [
+  ...KINDS.map((k) => `attention.detail.${k}`),
+  'attention.detail.expired',
+  'attention.detail.lessThanDay',
+  'attention.detail.pool_faulted',
+]
+
+export function sortItems(items: AttentionItem[]): AttentionItem[] {
+  return [...items].sort(
+    (a, b) =>
+      SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity) ||
+      KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind) ||
+      a.title.localeCompare(b.title),
+  )
+}
+
+export function groupBySeverity(items: AttentionItem[]): Array<{ severity: Severity; items: AttentionItem[] }> {
+  return SEVERITIES.map((severity) => ({ severity, items: items.filter((i) => i.severity === severity) })).filter((g) => g.items.length > 0)
+}
+
+export function countBySeverity(items: AttentionItem[]): Record<Severity, number> {
+  const counts: Record<Severity, number> = { critical: 0, warning: 0, info: 0 }
+  for (const i of items) counts[i.severity]++
+  return counts
+}
+
+// detailKey picks the i18n key and parameters that replace the hub's English
+// detail, based on kind and value (plan 4, AttentionItem.value).
+export function detailKey(item: AttentionItem): { key: string; params: Record<string, string | number> } {
+  const v = item.value
+  switch (item.kind) {
+    case 'disk_forecast':
+    case 'cert_expiring':
+    case 'domain_expiring':
+      if (v !== null && v < 0) return { key: 'attention.detail.expired', params: {} }
+      // The hub sends fractions of a day; flooring them would say "in 0 days".
+      if (v !== null && v < 1) return { key: 'attention.detail.lessThanDay', params: {} }
+      return { key: `attention.detail.${item.kind}`, params: { n: v === null ? 0 : Math.floor(v) } }
+    case 'pool_degraded':
+      return { key: v === 2 ? 'attention.detail.pool_faulted' : 'attention.detail.pool_degraded', params: {} }
+    case 'agent_offline':
+    case 'pkg_updates':
+      return { key: `attention.detail.${item.kind}`, params: { n: v === null ? 0 : Math.round(v) } }
+    case 'traffic_high':
+      return { key: 'attention.detail.traffic_high', params: { n: formatNumber(v, 1) } }
+    default:
+      return { key: `attention.detail.${item.kind}`, params: {} }
+  }
+}
+
+// showsHubDetail tells whether the hub's own detail is shown next to the
+// localised text: for alerts and disk health it is the only account of what
+// is wrong (the alert detail, the SMART reasons).
+export function showsHubDetail(item: AttentionItem): boolean {
+  return (item.kind === 'firing_alert' || item.kind === 'smart_warning') && item.detail !== ''
+}
+
+export type ItemRoute = { name: 'device'; params: { id: number } } | { name: 'probes' } | { name: 'alerts' }
+
+// itemRoute is where an item links to. It is built from the kind and the
+// device id only, never from the hub's link or the item's text: device items
+// open the device page; items without a device come from hub-run probes
+// (expiry) or their alerts.
+export function itemRoute(item: AttentionItem): ItemRoute | null {
+  if (item.device_id !== null) return { name: 'device', params: { id: item.device_id } }
+  if (item.kind === 'cert_expiring' || item.kind === 'domain_expiring') return { name: 'probes' }
+  if (item.kind === 'firing_alert') return { name: 'alerts' }
+  return null
+}
+
+export function severityTone(s: Severity): 'crit' | 'warn' | 'info' {
+  if (s === 'critical') return 'crit'
+  return s === 'warning' ? 'warn' : 'info'
+}

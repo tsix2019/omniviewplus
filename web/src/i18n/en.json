@@ -1084,6 +1084,49 @@
     },
     "stale": "Could not refresh the list. These results may be out of date."
   },
+  "attention": {
+    "nav": "Attention",
+    "title": "Needs attention",
+    "generated": "Computed {time}",
+    "empty": "Nothing needs attention.",
+    "stale": "Could not refresh the list. These items may be out of date.",
+    "filterLabel": "Filter by kind",
+    "badge": "{n} items need attention",
+    "badgeOne": "1 item needs attention",
+    "badgeCritical": "{n} critical",
+    "group": {
+      "critical": "Critical ({n})",
+      "warning": "Warning ({n})",
+      "info": "Info ({n})"
+    },
+    "kinds": {
+      "disk_forecast": "Disk filling up",
+      "cert_expiring": "Certificate",
+      "domain_expiring": "Domain",
+      "smart_warning": "Disk health",
+      "pool_degraded": "Storage pool",
+      "agent_offline": "Offline",
+      "agent_outdated": "Old agent",
+      "traffic_high": "Traffic",
+      "pkg_updates": "Updates",
+      "firing_alert": "Alert"
+    },
+    "detail": {
+      "disk_forecast": "Expected to be full in {n} days",
+      "cert_expiring": "Certificate expires in {n} days",
+      "domain_expiring": "Domain expires in {n} days",
+      "expired": "Already expired",
+      "lessThanDay": "Less than a day left",
+      "smart_warning": "The disk reports health problems",
+      "pool_degraded": "The pool is degraded",
+      "pool_faulted": "The pool is faulted",
+      "agent_offline": "Offline for {n} minutes",
+      "agent_outdated": "The agent is older than the hub",
+      "traffic_high": "{n}% of the traffic quota used",
+      "pkg_updates": "{n} package updates available",
+      "firing_alert": "Firing and not acknowledged"
+    }
+  },
   "traffic": {
     "notConfigured": "This device has no traffic plan yet.",
     "setUp": "Set up a plan",

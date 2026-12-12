@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import type { DeviceStatus, DeviceSummary } from '@/api/types'
+import AttentionBadge from '@/components/attention/AttentionBadge.vue'
 import DataTable from '@/components/DataTable.vue'
 import GlassCard from '@/components/GlassCard.vue'
 import DeviceCard from '@/components/overview/DeviceCard.vue'
@@ -109,6 +110,7 @@ const filtered = computed(() => store.filter.query !== '' || store.filter.group 
     <p v-else-if="!store.data" class="muted" role="status">{{ t('common.loading') }}</p>
 
     <template v-if="store.data">
+      <AttentionBadge />
       <section class="grid grid--tiles" :aria-label="t('overview.summary')">
         <StatTile tone="ok" :label="t('status.online')" :value="String(summary?.online ?? 0)" toggle :pressed="store.filter.status === 'online'" @click="toggleStatus('online')" />
         <StatTile tone="crit" :label="t('status.offline')" :value="String(summary?.offline ?? 0)" toggle :pressed="store.filter.status === 'offline'" @click="toggleStatus('offline')" />

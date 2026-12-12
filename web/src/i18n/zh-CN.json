@@ -1084,6 +1084,49 @@
     },
     "stale": "无法刷新列表，以下结果可能已过时。"
   },
+  "attention": {
+    "nav": "需要关注",
+    "title": "需要关注",
+    "generated": "计算于 {time}",
+    "empty": "没有需要关注的事项。",
+    "stale": "无法刷新列表，以下事项可能已过时。",
+    "filterLabel": "按类型筛选",
+    "badge": "{n} 项需要关注",
+    "badgeOne": "1 项需要关注",
+    "badgeCritical": "其中严重 {n} 项",
+    "group": {
+      "critical": "严重（{n}）",
+      "warning": "警告（{n}）",
+      "info": "提示（{n}）"
+    },
+    "kinds": {
+      "disk_forecast": "磁盘将满",
+      "cert_expiring": "证书",
+      "domain_expiring": "域名",
+      "smart_warning": "磁盘健康",
+      "pool_degraded": "存储池",
+      "agent_offline": "离线",
+      "agent_outdated": "采集端过旧",
+      "traffic_high": "流量",
+      "pkg_updates": "软件更新",
+      "firing_alert": "告警"
+    },
+    "detail": {
+      "disk_forecast": "预计 {n} 天后写满",
+      "cert_expiring": "证书 {n} 天后到期",
+      "domain_expiring": "域名 {n} 天后到期",
+      "expired": "已经到期",
+      "lessThanDay": "剩余不到一天",
+      "smart_warning": "磁盘报告健康问题",
+      "pool_degraded": "存储池已降级",
+      "pool_faulted": "存储池故障",
+      "agent_offline": "已离线 {n} 分钟",
+      "agent_outdated": "采集端版本低于服务端",
+      "traffic_high": "流量配额已用 {n}%",
+      "pkg_updates": "{n} 个软件包可更新",
+      "firing_alert": "进行中且未确认"
+    }
+  },
   "traffic": {
     "notConfigured": "这台设备还没有流量套餐。",
     "setUp": "设置套餐",
