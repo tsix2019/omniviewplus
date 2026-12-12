@@ -6,6 +6,7 @@ import { CHANNEL_FIELDS, CHANNEL_TYPES } from '@/models/channels'
 import { END_REASONS, FAIL_CODES } from '@/models/logStream'
 import { SORT_KEYS } from '@/models/overview'
 import { PROBE_KINDS } from '@/models/probes'
+import { KINDS, PROBE_STATUSES } from '@/models/probeWizard'
 import { metricLabelKey, RULE_KINDS, RULE_METRICS, SCOPE_TYPES } from '@/models/rules'
 import en from './en.json'
 
@@ -30,6 +31,8 @@ describe('keys built at run time', () => {
       ...['d1h', 'd4h', 'd24h', 'd7d', 'custom'].map((v) => `silences.durations.${v}`),
       ...['ok', 'fail', 'pending', 'disabled'].map((v) => `probes.state.${v}`),
       ...PROBE_KINDS.flatMap((k) => [`probes.kind.${k}`, `probes.targetHint.${k}`]),
+      ...KINDS.flatMap((k) => [`probeHub.kinds.${k.kind}`, `probeHub.kindHelp.${k.kind}`]),
+      ...PROBE_STATUSES.map((s) => `probeHub.status.${s}`),
       ...RULE_KINDS.map((k) => `rules.kind.${k}`),
       ...SCOPE_TYPES.map((s) => `rules.scope.${s}`),
       ...RULE_METRICS.flatMap((m) => [metricLabelKey(m.metric), `rules.unit.${m.unit}`]),

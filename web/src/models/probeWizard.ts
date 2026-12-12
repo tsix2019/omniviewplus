@@ -343,3 +343,18 @@ export function validateForm(f: ProbeForm, caps: string[] | null, original: Prob
   }
   return errors
 }
+
+// PROBE_STATUSES: what a probe row shows, as probeHub.status.* keys.
+export const PROBE_STATUSES = ['up', 'down', 'pending', 'needsUpgrade', 'notAvailable', 'disabled'] as const
+export type ProbeStatus = (typeof PROBE_STATUSES)[number]
+
+// probeStatus: a disabled probe first; then a probe the agent does not run
+// (agent_supported false), where ICMP and containers usually lack a
+// permission on a phase 2 agent and every other kind needs a newer agent;
+// then the last result.
+export function probeStatus(p: Probe): ProbeStatus {
+  if (!p.enabled) return 'disabled'
+  if (!p.agent_supported) return p.kind === 'icmp' || p.kind === 'container' ? 'notAvailable' : 'needsUpgrade'
+  if (p.last_ok === null) return 'pending'
+  return p.last_ok ? 'up' : 'down'
+}

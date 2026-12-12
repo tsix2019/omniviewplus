@@ -5,7 +5,8 @@ import type { Probe } from '@/api/types'
 import { confirmAction } from '@/composables/useConfirm'
 import { notifyError } from '@/composables/useErrorText'
 import { useNow } from '@/composables/useNow'
-import { availability, probeSeries, probeState } from '@/models/probes'
+import { probeStatus } from '@/models/probeWizard'
+import { availability, probeSeries } from '@/models/probes'
 import { useDeviceStore } from '@/stores/device'
 import { formatPercent, formatRelative } from '@/utils/format'
 import DataTable from '../DataTable.vue'
@@ -13,8 +14,8 @@ import GlassCard from '../GlassCard.vue'
 import MetricChart from '../MetricChart.vue'
 import StatusPill from '../StatusPill.vue'
 import type { Column, SortState } from '../table'
-import type { Tone } from '../tone'
-import ProbeDialog from './ProbeDialog.vue'
+import { probeStatusTone } from '../tone'
+import ProbeWizard from '../probes/ProbeWizard.vue'
 
 defineProps<{ canEdit: boolean }>()
 const { t, locale } = useI18n()
@@ -25,11 +26,9 @@ const sort = ref<SortState | null>(null)
 const dialogOpen = ref(false)
 const editing = ref<Probe | null>(null)
 
-const STATE_TONE: Record<ReturnType<typeof probeState>, Tone> = { ok: 'ok', fail: 'crit', pending: 'muted', disabled: 'muted' }
-
 const columns = computed<Column<Probe>[]>(() => [
   { key: 'name', label: t('probes.name'), sortable: true },
-  { key: 'kind', label: t('probes.kindLabel'), text: (p) => t(`probes.kind.${p.kind}`) },
+  { key: 'kind', label: t('probes.kindLabel'), text: (p) => t(`probeHub.kinds.${p.kind}`) },
   { key: 'target', label: t('probes.target') },
   { key: 'state', label: t('common.status') },
   { key: 'last_checked_at', label: t('probes.lastChecked'), sortable: true, text: (p) => formatRelative(p.last_checked_at, now.value, locale.value) },
@@ -51,6 +50,12 @@ watch(
     if (selected.value !== null) void store.loadProbeHistory(selected.value).catch(notifyError)
   },
 )
+
+// The wizard edits every kind and keeps its params (D30); the list is the
+// device store's, so it is reloaded after a save.
+function reload(): void {
+  void store.loadProbes().catch(notifyError)
+}
 
 function add(): void {
   editing.value = null
@@ -82,7 +87,7 @@ async function remove(p: Probe): Promise<void> {
     <DataTable v-model:sort="sort" :columns="columns" :rows="store.probes" :row-key="(p: Probe) => p.id" :caption="t('probes.title')" :empty-text="t('probes.empty')">
       <template #cell-target="{ row }"><span class="mono">{{ row.target }}</span></template>
       <template #cell-state="{ row }">
-        <StatusPill :tone="STATE_TONE[probeState(row)]">{{ t(`probes.state.${probeState(row)}`) }}</StatusPill>
+        <StatusPill :tone="probeStatusTone(probeStatus(row))">{{ t(`probeHub.status.${probeStatus(row)}`) }}</StatusPill>
       </template>
       <template #cell-actions="{ row }">
         <div class="row">
@@ -101,6 +106,6 @@ async function remove(p: Probe): Promise<void> {
         <MetricChart :title="t('probes.success')" :series="charts.success" unit="percent" :y-max="100" />
       </div>
     </div>
-    <ProbeDialog v-model:open="dialogOpen" :probe="editing" />
+    <ProbeWizard v-model:open="dialogOpen" :probe="editing" :device="store.id" @saved="reload" />
   </GlassCard>
 </template>

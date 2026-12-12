@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  emptyForm, emptyStep, formFromProbe, kindMeta, kindsFor, PROBE_MASK, stepNeedsWrite, toInput, validateForm, type Probe,
+  emptyForm, emptyStep, formFromProbe, kindMeta, kindsFor, PROBE_MASK, probeStatus, stepNeedsWrite, toInput, validateForm, type Probe,
 } from './probeWizard'
 
 describe('kindsFor', () => {
@@ -218,5 +218,19 @@ describe('validateForm and masked secrets (D10)', () => {
     f.steps[0].method = 'GET'
     f.steps[0].headers = []
     expect(validateForm(f, null, stored)).toEqual([])
+  })
+})
+
+describe('probeStatus', () => {
+  const p = (part: Record<string, unknown>) =>
+    ({ kind: 'http', enabled: true, agent_supported: true, last_ok: null, ...part }) as unknown as Probe
+  it('puts disabled first, then what the agent cannot run, then the last result', () => {
+    expect(probeStatus(p({ enabled: false, agent_supported: false }))).toBe('disabled')
+    expect(probeStatus(p({ kind: 'dns', agent_supported: false, last_ok: true }))).toBe('needsUpgrade')
+    expect(probeStatus(p({ kind: 'icmp', agent_supported: false }))).toBe('notAvailable')
+    expect(probeStatus(p({ kind: 'container', agent_supported: false }))).toBe('notAvailable')
+    expect(probeStatus(p({}))).toBe('pending')
+    expect(probeStatus(p({ last_ok: true }))).toBe('up')
+    expect(probeStatus(p({ last_ok: false }))).toBe('down')
   })
 })
