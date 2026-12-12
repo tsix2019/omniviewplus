@@ -11,6 +11,7 @@ import { useAuthStore } from './stores/auth'
 import './styles/tokens.css'
 import './styles/glass.css'
 import './styles/base.css'
+import './styles/p2.css'
 
 initTheme()
 

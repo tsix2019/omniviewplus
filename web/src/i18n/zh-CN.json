@@ -723,5 +723,56 @@
     "title": "页面不存在",
     "body": "面板中没有这个地址。",
     "home": "回到总览"
+  },
+  "p2common": {
+    "hint": {
+      "needs_upgrade": "需要更新的采集端。请升级这台设备上的采集端后使用。",
+      "unsupported": "这台设备不支持。",
+      "no_data": "暂无数据。",
+      "forbidden": "当前角色无权执行此操作。",
+      "error": "加载失败，请重试。"
+    },
+    "actions": {
+      "save": "保存",
+      "cancel": "取消",
+      "delete": "删除",
+      "edit": "编辑",
+      "create": "创建",
+      "close": "关闭",
+      "refresh": "刷新",
+      "copy": "复制",
+      "copied": "已复制",
+      "retry": "重试",
+      "add": "添加",
+      "remove": "移除",
+      "back": "上一步",
+      "next": "下一步",
+      "open": "打开",
+      "moveUp": "上移",
+      "moveDown": "下移"
+    },
+    "state": {
+      "loading": "加载中…",
+      "yes": "是",
+      "no": "否",
+      "unknown": "未知",
+      "enabled": "已启用",
+      "disabled": "已停用",
+      "none": "无"
+    },
+    "severity": {
+      "info": "提示",
+      "warning": "警告",
+      "critical": "严重"
+    },
+    "time": "时间",
+    "name": "名称",
+    "key": "键",
+    "value": "值",
+    "saved": "已保存。",
+    "deleted": "已删除。",
+    "failed": "请求失败：{message}",
+    "confirmTitle": "请确认",
+    "confirmDelete": "确定删除「{name}」吗？此操作不可撤销。"
   }
 }

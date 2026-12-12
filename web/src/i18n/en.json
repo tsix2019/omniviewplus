@@ -723,5 +723,56 @@
     "title": "Page not found",
     "body": "This address does not exist in the panel.",
     "home": "Go to the overview"
+  },
+  "p2common": {
+    "hint": {
+      "needs_upgrade": "This needs a newer agent. Upgrade the agent on this device to use it.",
+      "unsupported": "Not supported on this device.",
+      "no_data": "No data yet.",
+      "forbidden": "Your role does not allow this.",
+      "error": "Could not load the data. Try again."
+    },
+    "actions": {
+      "save": "Save",
+      "cancel": "Cancel",
+      "delete": "Delete",
+      "edit": "Edit",
+      "create": "Create",
+      "close": "Close",
+      "refresh": "Refresh",
+      "copy": "Copy",
+      "copied": "Copied",
+      "retry": "Retry",
+      "add": "Add",
+      "remove": "Remove",
+      "back": "Back",
+      "next": "Next",
+      "open": "Open",
+      "moveUp": "Move up",
+      "moveDown": "Move down"
+    },
+    "state": {
+      "loading": "Loading…",
+      "yes": "Yes",
+      "no": "No",
+      "unknown": "Unknown",
+      "enabled": "Enabled",
+      "disabled": "Disabled",
+      "none": "None"
+    },
+    "severity": {
+      "info": "Info",
+      "warning": "Warning",
+      "critical": "Critical"
+    },
+    "time": "Time",
+    "name": "Name",
+    "key": "Key",
+    "value": "Value",
+    "saved": "Saved.",
+    "deleted": "Deleted.",
+    "failed": "The request failed: {message}",
+    "confirmTitle": "Please confirm",
+    "confirmDelete": "Delete \"{name}\"? This cannot be undone."
   }
 }

@@ -85,3 +85,8 @@ export function formatRelative(ms: number | null | undefined, now: number, local
   if (abs < 86400) return rtf.format(Math.round(sec / 3600), 'hour')
   return rtf.format(Math.round(sec / 86400), 'day')
 }
+
+export function formatDate(ms: number | null | undefined, locale?: string): string {
+  if (missing(ms) || ms <= 0) return DASH
+  return new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }).format(new Date(ms))
+}

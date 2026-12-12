@@ -1,0 +1,39 @@
+/* Phase 2 classes that phase 1's base.css does not provide. Tokens only. */
+.p2-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: var(--ovp-space-3); }
+
+.p2-tile { display: flex; flex-direction: column; gap: var(--ovp-space-1); padding: var(--ovp-space-3); border: 1px solid var(--ovp-border); border-radius: var(--ovp-radius-md); background: var(--ovp-surface); }
+.p2-tile__label { color: var(--ovp-text-2); font-size: var(--ovp-text-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.p2-tile__value { font-size: var(--ovp-text-xl); font-variant-numeric: tabular-nums; }
+
+.p2-table { width: 100%; border-collapse: collapse; font-size: var(--ovp-text-sm); }
+.p2-table th, .p2-table td { padding: var(--ovp-space-2) var(--ovp-space-3); text-align: start; border-bottom: 1px solid var(--ovp-border); vertical-align: top; }
+.p2-table th { color: var(--ovp-text-2); font-weight: var(--ovp-weight-medium); white-space: nowrap; }
+.p2-table td.p2-num, .p2-table th.p2-num { text-align: end; font-variant-numeric: tabular-nums; }
+.p2-table-wrap { overflow-x: auto; }
+
+.p2-tabs { display: flex; gap: var(--ovp-space-1); overflow-x: auto; border-bottom: 1px solid var(--ovp-border); }
+.p2-tabs [role='tab'] { padding: var(--ovp-space-2) var(--ovp-space-4); border: 0; border-bottom: 2px solid transparent; background: none; color: var(--ovp-text-2); font: inherit; cursor: pointer; white-space: nowrap; }
+.p2-tabs [role='tab'][aria-selected='true'] { color: var(--ovp-text); border-bottom-color: var(--ovp-accent); }
+
+.p2-hint { padding: var(--ovp-space-5); border: 1px dashed var(--ovp-border-strong); border-radius: var(--ovp-radius-md); color: var(--ovp-text-2); text-align: center; }
+
+.p2-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ovp-space-3); }
+.p2-field { display: flex; flex-direction: column; gap: var(--ovp-space-1); min-width: 0; }
+.p2-field--wide { grid-column: 1 / -1; }
+.p2-field > span { color: var(--ovp-text-2); font-size: var(--ovp-text-sm); }
+.p2-field small { color: var(--ovp-text-2); }
+.p2-error { color: var(--ovp-crit); font-size: var(--ovp-text-sm); }
+
+.p2-bar { height: 8px; border-radius: var(--ovp-radius-pill); background: var(--ovp-border); overflow: hidden; }
+.p2-bar > span { display: block; height: 100%; background: var(--ovp-accent); }
+
+.p2-chart { margin: 0; }
+.p2-chart__canvas { width: 100%; }
+.p2-panel__title { margin: 0 0 var(--ovp-space-2); font-size: var(--ovp-text-md); font-weight: var(--ovp-weight-medium); }
+
+/* base.css makes controls full width; inside a .row they share the line. */
+.row > .input, .row > .select { width: auto; flex: 1 1 160px; min-width: 0; }
+
+@media (max-width: 719.98px) {
+  .p2-form { grid-template-columns: minmax(0, 1fr); }
+}
