@@ -41,7 +41,9 @@ func seedRulesV2() []seedRule {
 // SeedRulesV2 inserts the v0.3 default global rules exactly once per database.
 // Once the marker is written, rules the user edits or deletes are never restored.
 // A metric that already has a global rule (created by the user before the
-// upgrade) is skipped, so no duplicate thresholds appear.
+// upgrade) is skipped, so no duplicate thresholds appear. Once install.locale
+// is set the rules are named in that language (D39); before it, they are
+// written in English and maybeLocalize renames them later.
 func SeedRulesV2(ctx context.Context, st *store.Store, clk clock.Clock) error {
 	now := clk.Now().UnixMilli()
 	return st.Write(ctx, func(tx *sql.Tx) error {
@@ -73,6 +75,12 @@ func SeedRulesV2(ctx context.Context, st *store.Store, clk clock.Clock) error {
 		}
 		rows.Close()
 
+		var loc string // "" (not set yet) names them in English
+		if err := tx.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, installLocaleKey).Scan(&loc); err != nil &&
+			!errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+
 		for _, r := range seedRulesV2() {
 			if covered[r.metric] {
 				continue
@@ -85,7 +93,7 @@ func SeedRulesV2(ctx context.Context, st *store.Store, clk clock.Clock) error {
 				(name, scope_type, scope_value, kind, metric, label, op, threshold, recover_threshold,
 				 duration_sec, severity, repeat_sec, channel_ids, enabled, created_at)
 				VALUES (?, 'global', '', 'metric', ?, '*', ?, ?, ?, ?, ?, 1800, '[]', 1, ?)`,
-				r.name, r.metric, r.op, r.threshold, recoverAt, r.durationSec, r.severity, now); err != nil {
+				SeedName(r.name, loc), r.metric, r.op, r.threshold, recoverAt, r.durationSec, r.severity, now); err != nil {
 				return err
 			}
 		}

@@ -121,6 +121,20 @@ func (s *Store) CreateFirstAdmin(ctx context.Context, username, passwordHash, lo
 	return id, err
 }
 
+// FirstAdminLocale returns the panel language of the administrator with the
+// lowest id: the one the setup wizard created on a fresh install. ok is false
+// while no administrator exists.
+func (s *Store) FirstAdminLocale(ctx context.Context) (locale string, ok bool, err error) {
+	err = s.Reader().QueryRowContext(ctx, `SELECT locale FROM users WHERE role = 'admin' ORDER BY id LIMIT 1`).Scan(&locale)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return locale, true, nil
+}
+
 func (s *Store) UserByID(ctx context.Context, id int64) (*User, error) {
 	return scanUser(s.Reader().QueryRowContext(ctx, `SELECT `+userCols+` FROM users WHERE id = ?`, id))
 }

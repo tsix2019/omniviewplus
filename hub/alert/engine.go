@@ -53,7 +53,12 @@ type Engine struct {
 	// seededV2 is set once SeedRulesV2 has succeeded. Only the goroutine
 	// that runs tick reads or writes it.
 	seededV2 bool
-	states   map[string]*state // keyed by the alert dedup key; absent = ok
+	// localized is set once the default rules carry the install language's
+	// names (maybeLocalize); localizeErrLog rate-limits its failure log.
+	// Only the goroutine that runs tick reads or writes them.
+	localized      bool
+	localizeErrLog time.Time
+	states         map[string]*state // keyed by the alert dedup key; absent = ok
 
 	// lastRules is the last rule set ListAlertRules returned successfully.
 	// One corrupt row fails the whole list; evaluation then goes on with
@@ -181,6 +186,7 @@ func (e *Engine) tick(ctx context.Context) {
 		}
 	}
 	e.trySeedV2(ctx)
+	e.maybeLocalize(ctx) // after the seeds, so that new ones are renamed too
 	if err := e.evalOnce(ctx); err != nil {
 		slog.Error("alert: evaluation failed", "err", err)
 	}
