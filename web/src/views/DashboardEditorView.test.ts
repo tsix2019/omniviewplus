@@ -87,6 +87,25 @@ describe('DashboardEditorView', () => {
     expect(w.findAllComponents({ name: 'GridItem' }).map((c) => c.props('minH'))).toEqual([3, 1])
   })
 
+  it('gives an untitled widget the header room unless it is being edited', async () => {
+    const untitled = { ...dashboard, layout: { cols: 12, widgets: [dashboard.layout.widgets[0], { ...dashboard.layout.widgets[1], title: '' }] } }
+    vi.mocked(apiFetch).mockResolvedValue(untitled)
+    const w = await mountEditor()
+    const heights = () => w.findAll('.widget-body').map((b) => b.attributes('data-height'))
+    // h × 60 + (h − 1) × 10 − 24: only the frame padding when no header shows.
+    expect(heights()).toEqual(['206', '106'])
+    await w.find('[data-action="edit"]').trigger('click')
+    expect(heights()).toEqual(['206', '66'])
+  })
+
+  it('gives untitled stacked widgets the header room too', async () => {
+    vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('max-width'), media: q, addEventListener: () => {}, removeEventListener: () => {} }))
+    vi.mocked(apiFetch).mockResolvedValue({ ...dashboard, layout: { cols: 12, widgets: [{ ...dashboard.layout.widgets[1], title: '' }] } })
+    const w = await mountEditor()
+    expect(w.find('.widget-body').attributes('data-height')).toBe('106')
+    expect(w.find('.dash-stack > div').attributes('style')).toBe('height: 130px;')
+  })
+
   it('is read-only without can_edit', async () => {
     vi.mocked(apiFetch).mockResolvedValue({ ...dashboard, shared: true, can_edit: false })
     const w = await mountEditor({ id: 3, startEditing: true })

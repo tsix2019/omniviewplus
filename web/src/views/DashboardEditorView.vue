@@ -38,7 +38,8 @@ import { errorText } from '@/composables/useErrorText'
 const ROW_HEIGHT = 60
 const MARGIN = 10 // grid-layout-plus default margin
 // WidgetFrame: a 40 px header (32 + 8 margin) and 12 px of padding above and below.
-const FRAME_CHROME = 40 + 24
+const FRAME_PADDING = 24
+const FRAME_CHROME = 40 + FRAME_PADDING
 // A chart draws at least 120 px, which needs three rows.
 const MIN_ROWS: Partial<Record<WidgetType, number>> = { chart: 3 }
 
@@ -77,8 +78,14 @@ const cells = computed(() =>
 const stacked = computed(() => stackedOrder(layout.value.widgets))
 const full = computed(() => !canAddWidget(draftLayout.value))
 
-function contentHeight(h: number): number {
-  return h * ROW_HEIGHT + (h - 1) * MARGIN - FRAME_CHROME
+function cellHeight(h: number): number {
+  return h * ROW_HEIGHT + (h - 1) * MARGIN
+}
+
+// contentHeight leaves room for the frame header only when WidgetFrame shows
+// one: with a title, or while editing.
+function contentHeight(h: number, title: string): number {
+  return cellHeight(h) - (title !== '' || editing.value ? FRAME_CHROME : FRAME_PADDING)
 }
 
 function clone<T>(v: T): T {
@@ -292,9 +299,9 @@ onBeforeUnmount(() => {
     <template v-else>
       <p v-if="layout.widgets.length === 0" class="p2-hint">{{ t('dashboards.editor.emptyLayout') }}</p>
       <div v-else-if="narrow && !editing" class="dash-stack">
-        <div v-for="w in stacked" :key="w.id" :style="{ height: `${contentHeight(w.h) + FRAME_CHROME}px` }">
+        <div v-for="w in stacked" :key="w.id" :style="{ height: `${cellHeight(w.h)}px` }">
           <WidgetFrame :title="w.title" :type-label="t(`dashboards.types.${w.type}`)" :editing="false">
-            <component :is="WIDGET_COMPONENTS[w.type]" :options="w.options" :title="w.title" :height="contentHeight(w.h)" />
+            <component :is="WIDGET_COMPONENTS[w.type]" :options="w.options" :title="w.title" :height="contentHeight(w.h, w.title)" />
           </WidgetFrame>
         </div>
       </div>
@@ -328,7 +335,7 @@ onBeforeUnmount(() => {
             @configure="configure(c.w.id)"
             @remove="removeOne(c.w.id)"
           >
-            <component :is="WIDGET_COMPONENTS[c.w.type]" :options="c.w.options" :title="c.w.title" :height="contentHeight(c.g.h)" />
+            <component :is="WIDGET_COMPONENTS[c.w.type]" :options="c.w.options" :title="c.w.title" :height="contentHeight(c.g.h, c.w.title)" />
           </WidgetFrame>
         </GridItem>
       </GridLayout>
