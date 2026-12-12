@@ -18,7 +18,10 @@ const MAX_LINES = 5000
 // Lines are at most MAX_LINE_CHARS long; this also bounds a buffer of long lines.
 const MAX_CHARS = 4_000_000
 
-type Status = 'connecting' | 'live' | 'ended' | 'failed' | 'hidden'
+// hidden: closed while the tab was hidden, reopens when it is shown again.
+// stopped: closed while hidden and paused; it waits for Reconnect, so the
+// frozen lines the user was reading stay.
+type Status = 'connecting' | 'live' | 'ended' | 'failed' | 'hidden' | 'stopped'
 
 const tail = ref<number>(100)
 const status = ref<Status>('connecting')
@@ -99,9 +102,12 @@ function onVisibility(): void {
     if (hiddenTimer === null && (status.value === 'connecting' || status.value === 'live')) {
       hiddenTimer = setTimeout(() => {
         hiddenTimer = null
+        // The stream may have ended or failed during the grace time: its
+        // reason stays, and nothing is reopened.
+        if (status.value !== 'connecting' && status.value !== 'live') return
         close()
         append(assembler.flush())
-        status.value = 'hidden'
+        status.value = paused.value ? 'stopped' : 'hidden'
       }, HIDDEN_GRACE_MS)
     }
     return
@@ -142,6 +148,8 @@ const statusText = computed(() => {
       return endText(reason.value)
     case 'hidden':
       return t('containerLogs.hiddenPaused')
+    case 'stopped':
+      return t('containerLogs.hiddenStopped')
     default:
       if (paused.value) return t('containerLogs.paused')
       return status.value === 'live' ? t('containerLogs.live') : t('containerLogs.connecting')
@@ -189,7 +197,7 @@ onBeforeUnmount(() => {
       </button>
       <label class="check"><input v-model="autoScroll" type="checkbox" /> {{ t('containerLogs.autoScroll') }}</label>
       <button type="button" class="btn" data-action="download" :disabled="total === 0" @click="download">{{ t('containerLogs.download') }}</button>
-      <button v-if="status === 'ended' || status === 'failed'" type="button" class="btn btn--primary" data-action="reconnect" @click="connect">
+      <button v-if="status === 'ended' || status === 'failed' || status === 'stopped'" type="button" class="btn btn--primary" data-action="reconnect" @click="connect">
         {{ t('containerLogs.reconnect') }}
       </button>
     </div>

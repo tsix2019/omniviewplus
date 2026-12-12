@@ -899,6 +899,7 @@
     "endedReason": "The stream ended: {reason}",
     "lost": "The connection was lost.",
     "hiddenPaused": "The stream was closed while the tab was hidden. It reopens when you come back.",
+    "hiddenStopped": "The stream was closed while the tab was hidden. Reconnect to continue.",
     "lines": "Showing {shown} of {total} lines",
     "dropped": "{count} older lines were dropped from the buffer.",
     "region": "Log output of {name}",

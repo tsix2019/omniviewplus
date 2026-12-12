@@ -899,6 +899,7 @@
     "endedReason": "日志流已结束：{reason}",
     "lost": "连接已断开。",
     "hiddenPaused": "标签页隐藏期间日志流已关闭，回到此页时会重新打开。",
+    "hiddenStopped": "标签页隐藏期间日志流已关闭，可重新连接以继续。",
     "lines": "显示 {shown} 行，共 {total} 行",
     "dropped": "缓冲区已丢弃较早的 {count} 行。",
     "region": "{name} 的日志输出",

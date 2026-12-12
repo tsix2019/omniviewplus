@@ -213,6 +213,43 @@ describe('LogViewer', () => {
     expect(w.text()).toContain('The stream ended.')
   })
 
+  it('keeps the end reason of a stream that ends during the hidden grace time', async () => {
+    vi.useFakeTimers()
+    const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...mountOptions() })
+    const h = lastHandlers()
+    h.onOpen()
+    setHidden(true)
+    h.onEnd('time limit reached')
+    vi.advanceTimersByTime(HIDDEN_GRACE_MS)
+    setHidden(false)
+    await w.vm.$nextTick()
+    expect(openLogStream).toHaveBeenCalledTimes(1)
+    expect(w.find('[role="status"]').text()).toBe('The stream ended: the 30-minute limit was reached.')
+    expect(w.find('[data-action="reconnect"]').exists()).toBe(true)
+  })
+
+  it('keeps the frozen lines of a paused viewer that was closed while hidden', async () => {
+    vi.useFakeTimers()
+    const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...mountOptions() })
+    const h = lastHandlers()
+    h.onOpen()
+    h.onText('a\n', 1)
+    await w.find('[data-action="pause"]').trigger('click')
+    h.onText('b\n', 2)
+    setHidden(true)
+    vi.advanceTimersByTime(HIDDEN_GRACE_MS)
+    expect(stop).toHaveBeenCalledTimes(1)
+    setHidden(false)
+    await w.vm.$nextTick()
+    // No automatic reopen: that would replace what the user was reading.
+    expect(openLogStream).toHaveBeenCalledTimes(1)
+    expect(w.find('[data-log]').text()).toBe('a')
+    expect(w.find('[role="status"]').text()).toBe('The stream was closed while the tab was hidden. Reconnect to continue.')
+    expect(w.find('[data-action="download"]').attributes('disabled')).toBeUndefined()
+    await w.find('[data-action="reconnect"]').trigger('click')
+    expect(openLogStream).toHaveBeenCalledTimes(2)
+  })
+
   it('downloads the whole buffer, ignoring the filter', async () => {
     // jsdom has no object URLs; add the two functions the download uses.
     const blobs: Blob[] = []
