@@ -74,6 +74,16 @@ watch(
   },
 )
 
+// The limit needs single sign-on. Turning single sign-on off (the way back
+// when the provider is broken) also lifts the limit, so the save is never
+// refused and a disabled checkbox never stays ticked.
+watch(
+  () => form.value?.enabled,
+  (enabled) => {
+    if (form.value && enabled === false) form.value.disable_password_login = false
+  },
+)
+
 // Typing replaces the mask instead of adding to it.
 function secretFocus(): void {
   if (form.value?.client_secret !== MASK) return

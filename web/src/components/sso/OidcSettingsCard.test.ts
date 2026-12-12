@@ -181,6 +181,17 @@ describe('OidcSettingsCard', () => {
     expect(putBody()).toBeUndefined()
   })
 
+  it('lifts the password limit when single sign-on is turned off (the way back from a broken provider)', async () => {
+    serve({ ...stored, disable_password_login: true })
+    const w = mount(OidcSettingsCard, mountOptions())
+    await flushPromises()
+    expect((field(w, 'disablePassword').element as HTMLInputElement).checked).toBe(true)
+    await field(w, 'enabled').setValue(false)
+    expect((field(w, 'disablePassword').element as HTMLInputElement).checked).toBe(false)
+    await save(w)
+    expect(putBody()).toMatchObject({ enabled: false, disable_password_login: false })
+  })
+
   it('limits password sign-in only while enabled and warns about lock-outs', async () => {
     serve({ ...stored, enabled: false })
     const w = mount(OidcSettingsCard, mountOptions())
