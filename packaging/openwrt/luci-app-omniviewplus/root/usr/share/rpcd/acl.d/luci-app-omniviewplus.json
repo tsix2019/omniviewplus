@@ -1,0 +1,14 @@
+{
+	"luci-app-omniviewplus": {
+		"description": "Grant access to the OmniViewPlus agent settings",
+		"read": {
+			"ubus": {
+				"luci.omniviewplus": [ "status", "version" ]
+			},
+			"uci": [ "omniviewplus" ]
+		},
+		"write": {
+			"uci": [ "omniviewplus" ]
+		}
+	}
+}

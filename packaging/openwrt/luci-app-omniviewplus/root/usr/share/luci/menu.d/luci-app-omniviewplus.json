@@ -1,0 +1,14 @@
+{
+	"admin/services/omniviewplus": {
+		"title": "OmniViewPlus",
+		"order": 90,
+		"action": {
+			"type": "view",
+			"path": "omniviewplus/settings"
+		},
+		"depends": {
+			"acl": [ "luci-app-omniviewplus" ],
+			"uci": { "omniviewplus": true }
+		}
+	}
+}
