@@ -155,7 +155,7 @@
 
 ### 6.1 OpenWrt / ImmortalWrt / iStoreOS
 
-- **包格式**：OpenWrt 25.12 起用 apk-tools v3（`.apk`）取代 opkg（`.ipk`）；24.10 及更早仍用 ipk。两种都要出。这里的 apk 与 Alpine 的 apk v2 不同，nFPM 生成的 apk 很可能装不上 **[未核实，但可能性高]**，因此 apk 包要用 OpenWrt SDK 构建。iStoreOS 何时切换到 apk **[未核实]**。
+- **包格式**：OpenWrt 25.12 起用 apk-tools v3（`.apk`）取代 opkg（`.ipk`）；24.10 及更早仍用 ipk。两种都要出。nFPM 生成的 apk 在 OpenWrt 25.12.6（apk-tools 3.0.5）上用 `--allow-untrusted` 可以安装（2026-12-13 实测，见第 9 节；此前「装不上」的判断不成立），但仍未验证签名、conffiles 与升级路径，所以 OpenWrt 包仍以 SDK 构建为准。iStoreOS 自 25.12（基于 OpenWrt 25.12.5）起使用 apk，详见第 9 节。
 - **LuCI 应用结构**（纯 JS，不用 Lua）：`htdocs/luci-static/resources/view/<app>/*.js` 视图、`menu.d` 菜单、`acl.d` 权限，可选 ucode 的 rpcd 后端。
 - **采集端包**：`/etc/config/<app>`（UCI 配置）、`/etc/init.d/<app>`（procd 脚本，带自动重启和配置变更重载）。
 - **分发方式**：自建签名软件源（GitHub Pages）；GitHub Releases + 一键脚本；iStore 应用商店（需向 `linkease/istore-repo` 和 `linkease/openwrt-app-meta` 各提一个 PR）；官方软件源（慢）。
@@ -214,8 +214,9 @@
 
 ## 9. 尚未核实的事项
 
-- iStoreOS 切换到 apk 的具体版本
-- nFPM 生成的 apk 能否在 OpenWrt 25.12 上安装
+- ~~iStoreOS 切换到 apk 的具体版本~~ **已核实（2026-12-13 复查，原结论 2026-12-10）**：iStoreOS 25.12（基于 OpenWrt 25.12.5，正式版 25.12.5-20260911）起使用 apk，24.10 及更早为 ipk；官方不支持保留配置从 24.10 升级到 25.12（讨论 3008 另给出备份、恢复出厂、只恢复配置、再保留配置升级的变通办法）。复查时没有发现更新的正式版。来源：<https://github.com/istoreos/istoreos/discussions/3034>、<https://github.com/istoreos/istoreos/discussions/3008>、<https://www.koolcenter.com/t/topic/28135>
+- ~~nFPM 生成的 apk 能否在 OpenWrt 25.12 上安装~~ **已核实（2026-12-13），结论与此前第三方报告相反：能装**。实测：nFPM v2.49.2（`go run github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.2 pkg --packager apk`）生成的最小包，在 `openwrt/rootfs:x86_64-v25.12.6`（apk-tools 3.0.5）中 `apk add --allow-untrusted` 成功（退出码 0，`apk info -L` 列出文件，安装的脚本可运行）。此前引用的 <https://github.com/meow-rs/meow-rs/pull/713> 称会报 `v2 package format error`，本次未能复现，可能与 nFPM 或 apk-tools 的版本有关。限制：仅测了 x86_64 单文件包；没有测签名（未带 `--allow-untrusted` 时会因无签名被拒是预期行为）、conffiles、maintainer 脚本、升级与卸载。因此 OpenWrt 采集端包仍按计划用 SDK 构建（与 24.10 共用同一份 Makefile），nFPM 路线留作后备，计划 2 可据此重新评估。
+- **OpenWrt 预编译二进制包的 Makefile 约定（2026-12-13 核实）**：同一份 Makefile 由 24.10 SDK 出 ipk、25.12 SDK 出 apk；版本号须为 `X.Y.Z`（apk 显示为 `X.Y.Z-rN`），预发布版本不出 OpenWrt 包；`STRIP:=:`、`RSTRIP:=:` 防止 `sstrip` 损坏已剥离的 Go 二进制（`include/package-pack.mk` 在打包前执行 `$(RSTRIP) $(IDIR_<包>)`，两个分支都有）；自定义 `Build/Prepare` 解开不带顶层目录的发布物，`Build/Compile` 为空；conffiles 中包内不存在的路径（如状态目录 `/etc/omniviewplus/`）会自动写进 `/lib/upgrade/keep.d/<包名>`，系统升级时整个目录被保留。已核对 openwrt-25.12 与 openwrt-24.10 两个分支的 `include/package-pack.mk`：keep.d 逻辑在两个分支都存在（`[ -f "$(IDIR)/$x" ] || keepfiles+=...`，写入 `lib/upgrade/keep.d/<包名>`），因此 Task 13 的 Makefile 不必显式安装 keep.d 文件；25.12 的 apk 分支另外生成 `lib/apk/packages/<包名>.conffiles_static`。来源：OpenWrt `include/package-pack.mk`（openwrt-25.12 与 openwrt-24.10 分支）、<https://github.com/vernette/beszel-agent-openwrt>（未重新查看）
 - 哪吒当前许可证及其变更历史
 - Expo 原生标签栏转为稳定版的时间
 - F-Droid 对 FCM 的收录政策细节
