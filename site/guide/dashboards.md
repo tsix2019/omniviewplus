@@ -4,7 +4,7 @@ A dashboard is a grid of widgets: charts, single values, device or probe lists, 
 
 ## In the panel
 
-Open **Dashboards** in the side navigation (`/dashboards`); on a narrow screen, where the side navigation is hidden, use the **Dashboards** button at the top of the **Board** page (`/board`). The list shows the dashboards you can see; **New dashboard** asks for a name and whether to share it, then opens the empty dashboard. Each dashboard has its own page, `/dashboards/<id>`. **Edit** (shown to the owner and administrators) lets you rename it, share or unshare it, add widgets, drag and resize them on the grid and set each widget's options; **Save** stores the whole dashboard at once, and leaving with unsaved changes asks first. The widgets refresh themselves while the page is open, about once a minute. Below 720 px the widgets are stacked in one column and the dashboard cannot be edited.
+Open **Dashboards** in the side navigation (`/dashboards`); on a narrow screen, where the side navigation is hidden, use the **Dashboards** button at the top of the **Board** page (`/board`). The list shows the dashboards you can see; **New dashboard** asks for a name and whether to share it, then opens the empty dashboard. Each dashboard has its own page, `/dashboards/<id>`. **Edit** (shown to the owner and administrators) lets you rename it, share or unshare it, add widgets, drag and resize them on the grid and set each widget's options; **Save** stores the whole dashboard at once, and leaving with unsaved changes asks first. The widgets refresh themselves while the page is open, about once a minute, less often for long chart ranges. Below 720 px the widgets are stacked in one column and the dashboard cannot be edited.
 
 ## REST API
 
