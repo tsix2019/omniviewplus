@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -276,7 +277,7 @@ func (c *Config) Validate() error {
 	if err := validateMetricsListen(c.MetricsListen); err != nil {
 		return err
 	}
-	if _, err := c.PingTargets(); err != nil {
+	if err := c.validatePingTargets(); err != nil {
 		return err
 	}
 	return nil
@@ -406,7 +407,6 @@ func (c *Config) PingTargets() ([]netip.Addr, error) {
 		spec = DefaultWANPingTargets
 	}
 	var out []netip.Addr
-	seen := map[netip.Addr]bool{}
 	for _, part := range strings.Split(spec, ",") {
 		part = strings.TrimSpace(part)
 		if part == "" {
@@ -420,10 +420,9 @@ func (c *Config) PingTargets() ([]netip.Addr, error) {
 		if addr.IsUnspecified() || addr.IsMulticast() || addr.Zone() != "" {
 			return nil, fmt.Errorf("wan_ping_targets: %q cannot be pinged", part)
 		}
-		if seen[addr] {
+		if slices.Contains(out, addr) {
 			continue
 		}
-		seen[addr] = true
 		out = append(out, addr)
 	}
 	if len(out) == 0 {

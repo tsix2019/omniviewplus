@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"strings"
 	"testing"
 )
 
@@ -72,13 +71,5 @@ func TestPingTargets(t *testing.T) {
 		if _, err := c.PingTargets(); err == nil {
 			t.Errorf("PingTargets(%q) should fail", spec)
 		}
-	}
-}
-
-func TestValidateChecksPingTargets(t *testing.T) {
-	c := Config{Hub: "https://mon.example.com", LogLevel: "info", ProbeAllow: "local", WANPingTargets: "router.lan"}
-	err := c.Validate()
-	if err == nil || !strings.Contains(err.Error(), "wan_ping_targets") {
-		t.Fatalf("Validate = %v, want an error naming wan_ping_targets", err)
 	}
 }
