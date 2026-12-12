@@ -292,16 +292,16 @@ func readRequest(br *bufio.Reader) (r request, status int, err error) {
 	}
 	r.method, r.target = method, target
 
-	for i := 0; ; i++ {
-		if i == maxHeaders {
-			return r, 431, nil
-		}
+	for n := 0; ; n++ {
 		h, hs, err := readLine(431)
 		if err != nil || hs != 0 {
 			return r, hs, err
 		}
 		if h == "" {
 			break
+		}
+		if n == maxHeaders {
+			return r, 431, nil // header line maxHeaders+1
 		}
 		if status != 0 {
 			continue // read to the end of the header, then answer 400

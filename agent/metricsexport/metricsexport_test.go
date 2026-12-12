@@ -533,3 +533,17 @@ func FuzzServeConn(f *testing.F) {
 		}
 	})
 }
+
+// Exactly maxHeaders header lines are accepted, Host included.
+func TestExporter_HeaderLineCap(t *testing.T) {
+	addr := start(t, New())
+	req := func(n int) string {
+		return "GET /metrics HTTP/1.1\r\nHost: 127.0.0.1\r\n" + strings.Repeat("X: y\r\n", n-1) + "\r\n"
+	}
+	if rec := parseResponse(t, raw(t, addr, req(maxHeaders))); rec.status != 200 {
+		t.Errorf("%d header lines: %d, want 200", maxHeaders, rec.status)
+	}
+	if rec := parseResponse(t, raw(t, addr, req(maxHeaders+1))); rec.status != 431 {
+		t.Errorf("%d header lines: %d, want 431", maxHeaders+1, rec.status)
+	}
+}
