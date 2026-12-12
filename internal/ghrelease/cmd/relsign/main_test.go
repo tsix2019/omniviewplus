@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/tsix2019/omniviewplus/internal/ghrelease"
+	"github.com/tsix2019/omniviewplus/internal/ghrelease/ghreleasetest"
 )
 
 func env(m map[string]string) func(string) string {
@@ -247,7 +248,7 @@ func TestVerifySucceedsWithMatchingKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	pub, _ := base64.StdEncoding.DecodeString(pubB64)
-	ghrelease.SetPublicKeyForTesting(t, ed25519.PublicKey(pub))
+	ghreleasetest.SetPublicKey(t, ed25519.PublicKey(pub))
 	dir := t.TempDir()
 	in := filepath.Join(dir, "SHA256SUMS")
 	sums := []byte("aa  f\n")

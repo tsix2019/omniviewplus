@@ -21,7 +21,7 @@ import (
 	"github.com/tsix2019/omniviewplus/agent/config"
 	"github.com/tsix2019/omniviewplus/agent/state"
 	"github.com/tsix2019/omniviewplus/internal/clock"
-	"github.com/tsix2019/omniviewplus/internal/ghrelease"
+	"github.com/tsix2019/omniviewplus/internal/ghrelease/ghreleasetest"
 	"github.com/tsix2019/omniviewplus/internal/selfupdate"
 	"github.com/tsix2019/omniviewplus/proto/capability"
 	"github.com/tsix2019/omniviewplus/proto/meta"
@@ -413,7 +413,7 @@ func TestHelloAnnouncesUpgradeSignedOnlyWithKey(t *testing.T) {
 			if !withKey {
 				pub = make(ed25519.PublicKey, ed25519.PublicKeySize)
 			}
-			ghrelease.SetPublicKeyForTesting(t, pub)
+			ghreleasetest.SetPublicKey(t, pub)
 			resetDeep(t)
 			_, errOut := capture(t)
 			hub := newMiniHub(t, "ovp_dev_issued")

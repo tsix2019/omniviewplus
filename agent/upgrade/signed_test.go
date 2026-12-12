@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/tsix2019/omniviewplus/internal/ghrelease"
+	"github.com/tsix2019/omniviewplus/internal/ghrelease/ghreleasetest"
 	ovpv1 "github.com/tsix2019/omniviewplus/proto/ovp/v1"
 	"github.com/tsix2019/omniviewplus/proto/validate"
 )
@@ -27,13 +28,13 @@ func testReleaseKey(t *testing.T) (seedB64 string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ghrelease.SetPublicKeyForTesting(t, ed25519.PublicKey(pub))
+	ghreleasetest.SetPublicKey(t, ed25519.PublicKey(pub))
 	return seedB64
 }
 
 // placeholderKey restores the all-zero key of development builds.
 func placeholderKey(t *testing.T) {
-	ghrelease.SetPublicKeyForTesting(t, make(ed25519.PublicKey, ed25519.PublicKeySize))
+	ghreleasetest.SetPublicKey(t, make(ed25519.PublicKey, ed25519.PublicKeySize))
 }
 
 func sign(t *testing.T, seed string, sums []byte) []byte {

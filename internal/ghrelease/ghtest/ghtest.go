@@ -21,7 +21,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/tsix2019/omniviewplus/internal/ghrelease"
+	"github.com/tsix2019/omniviewplus/internal/ghrelease/ghreleasetest"
 )
 
 // Request records one request as the fake saw it. Host is the host the client
@@ -53,7 +53,7 @@ func New(tb testing.TB, repo string) *Server {
 	if err != nil {
 		tb.Fatal(err)
 	}
-	ghrelease.SetPublicKeyForTesting(tb, pub)
+	ghreleasetest.SetPublicKey(tb, pub)
 	s := &Server{tb: tb, priv: priv, repo: repo, releases: map[string]map[string][]byte{}}
 	s.srv = httptest.NewServer(http.HandlerFunc(s.serve))
 	tb.Cleanup(s.srv.Close)

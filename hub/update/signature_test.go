@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/tsix2019/omniviewplus/internal/ghrelease"
+	"github.com/tsix2019/omniviewplus/internal/ghrelease/ghreleasetest"
 	"github.com/tsix2019/omniviewplus/internal/ghrelease/ghtest"
 	"github.com/tsix2019/omniviewplus/proto/capability"
 	"github.com/tsix2019/omniviewplus/proto/validate"
@@ -175,7 +176,7 @@ func TestSignatureWithoutKeyIsNotOKAndQuiet(t *testing.T) {
 		t.Fatal(err)
 	}
 	logs := captureLog(r)
-	ghrelease.SetPublicKeyForTesting(t, make(ed25519.PublicKey, ed25519.PublicKeySize))
+	ghreleasetest.SetPublicKey(t, make(ed25519.PublicKey, ed25519.PublicKeySize))
 	if _, _, ok := r.Signature("0.2.0"); ok {
 		t.Fatal("ok with the placeholder key")
 	}
@@ -374,7 +375,7 @@ func TestUpgradeNoKeyBuild(t *testing.T) {
 	e := newUpgradeEnv(t, true, "")
 	e.devices.caps = []string{capability.UpgradeSigned}
 	publishSigned(e.gh, "0.2.0")
-	ghrelease.SetPublicKeyForTesting(t, make(ed25519.PublicKey, ed25519.PublicKeySize))
+	ghreleasetest.SetPublicKey(t, make(ed25519.PublicKey, ed25519.PublicKeySize))
 	if _, err := e.svc.Upgrade(context.Background(), 7, "0.2.0"); err != nil {
 		t.Fatal(err)
 	}

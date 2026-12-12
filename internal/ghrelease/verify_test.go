@@ -6,9 +6,10 @@ import (
 	"encoding/base64"
 	"errors"
 	"os"
-	"os/exec"
 	"strings"
 	"testing"
+
+	"github.com/tsix2019/omniviewplus/internal/ghrelease/ghreleasetest"
 )
 
 func testKey(t *testing.T) (seedB64 string) {
@@ -21,7 +22,7 @@ func testKey(t *testing.T) (seedB64 string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	SetPublicKeyForTesting(t, ed25519.PublicKey(pub))
+	ghreleasetest.SetPublicKey(t, ed25519.PublicKey(pub))
 	return seedB64
 }
 
@@ -117,7 +118,7 @@ func TestVerifySumsFailsClosedWithoutKey(t *testing.T) {
 	seed := testKey(t)
 	sums := []byte("aa  file-a\n")
 	sig, _ := Sign(seed, sums)
-	SetPublicKeyForTesting(t, make(ed25519.PublicKey, ed25519.PublicKeySize))
+	ghreleasetest.SetPublicKey(t, make(ed25519.PublicKey, ed25519.PublicKeySize))
 	if err := VerifySums(sums, sig); !errors.Is(err, ErrNoKey) {
 		t.Fatalf("got %v, want ErrNoKey", err)
 	}
@@ -128,7 +129,7 @@ func TestVerifySumsFailsClosedWithMalformedKey(t *testing.T) {
 	sums := []byte("aa  file-a\n")
 	sig, _ := Sign(seed, sums)
 	for _, pub := range []ed25519.PublicKey{nil, make(ed25519.PublicKey, 31)} {
-		SetPublicKeyForTesting(t, pub)
+		ghreleasetest.SetPublicKey(t, pub)
 		if err := VerifySums(sums, sig); !errors.Is(err, ErrNoKey) {
 			t.Fatalf("key len %d: got %v, want ErrNoKey", len(pub), err)
 		}
@@ -142,7 +143,7 @@ func TestEmbeddedPlaceholderKeyFailsClosed(t *testing.T) {
 	seed := testKey(t)
 	sums := []byte("aa  file-a\n")
 	sig, _ := Sign(seed, sums)
-	SetPublicKeyForTesting(t, mustDecodeKey(PublicKeyBase64))
+	ghreleasetest.SetPublicKey(t, mustDecodeKey(PublicKeyBase64))
 	if err := VerifySums(sums, sig); !errors.Is(err, ErrNoKey) {
 		t.Fatalf("got %v, want ErrNoKey", err)
 	}
@@ -278,45 +279,6 @@ func TestPubkeySourceMatchesCommittedFile(t *testing.T) {
 	}
 }
 
-func TestSetPublicKeyForTestingSwapsAndRestores(t *testing.T) {
-	orig := publicKey
-	pub := make(ed25519.PublicKey, ed25519.PublicKeySize)
-	pub[0] = 1
-	t.Run("swap", func(t *testing.T) {
-		SetPublicKeyForTesting(t, pub)
-		if !bytes.Equal(publicKey, pub) {
-			t.Fatalf("publicKey = %x, want %x", publicKey, pub)
-		}
-	})
-	if !bytes.Equal(publicKey, orig) {
-		t.Fatalf("publicKey not restored after the subtest: %x", publicKey)
-	}
-}
-
-// TestSetPublicKeyForTestingPanicsOutsideTests builds and runs a real
-// (non-test) program that calls SetPublicKeyForTesting and checks that it
-// panics instead of swapping the trust anchor.
-func TestSetPublicKeyForTestingPanicsOutsideTests(t *testing.T) {
-	if testing.Short() {
-		t.Skip("builds a program with the go tool")
-	}
-	goBin, err := exec.LookPath("go")
-	if err != nil {
-		t.Skip("go tool not found in PATH")
-	}
-	cmd := exec.Command(goBin, "run", "./testdata/prodcall")
-	out, err := cmd.CombinedOutput()
-	if err == nil {
-		t.Fatalf("program exited successfully; output:\n%s", out)
-	}
-	if !strings.Contains(string(out), "SetPublicKeyForTesting called outside of a test binary") {
-		t.Fatalf("program did not panic with the guard message; output:\n%s", out)
-	}
-	if strings.Contains(string(out), "KEY SWAPPED") {
-		t.Fatalf("the key was swapped in a production binary; output:\n%s", out)
-	}
-}
-
 func TestHasKey(t *testing.T) {
 	if PublicKeyBase64 == "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" && HasKey() {
 		t.Error("HasKey() = true with the embedded placeholder key")
@@ -326,7 +288,7 @@ func TestHasKey(t *testing.T) {
 		t.Error("HasKey() = false with a real key")
 	}
 	for _, pub := range []ed25519.PublicKey{make(ed25519.PublicKey, ed25519.PublicKeySize), nil, make(ed25519.PublicKey, 31)} {
-		SetPublicKeyForTesting(t, pub)
+		ghreleasetest.SetPublicKey(t, pub)
 		if HasKey() {
 			t.Errorf("HasKey() = true for a %d-byte zero key", len(pub))
 		}

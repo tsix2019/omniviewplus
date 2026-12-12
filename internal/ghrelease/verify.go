@@ -7,6 +7,8 @@ import (
 	"encoding/base64"
 	"errors"
 	"strings"
+
+	"github.com/tsix2019/omniviewplus/internal/ghrelease/internal/trust"
 )
 
 var (
@@ -16,7 +18,10 @@ var (
 	ErrChecksum     = errors.New("ghrelease: SHA-256 mismatch")
 )
 
-var publicKey = mustDecodeKey(PublicKeyBase64)
+// The embedded key is the trust anchor. It lives in package trust so that
+// ghreleasetest can replace it in tests without this package importing
+// testing.
+func init() { trust.PublicKey = mustDecodeKey(PublicKeyBase64) }
 
 func mustDecodeKey(s string) ed25519.PublicKey {
 	raw, err := base64.StdEncoding.DecodeString(s)
@@ -29,7 +34,7 @@ func mustDecodeKey(s string) ed25519.PublicKey {
 // HasKey reports whether a real release key is embedded (not the all-zero
 // placeholder of development builds).
 func HasKey() bool {
-	return len(publicKey) == ed25519.PublicKeySize && !bytes.Equal(publicKey, make([]byte, ed25519.PublicKeySize))
+	return len(trust.PublicKey) == ed25519.PublicKeySize && !bytes.Equal(trust.PublicKey, make([]byte, ed25519.PublicKeySize))
 }
 
 // sigFileLen is the length of a base64-encoded Ed25519 signature.
@@ -63,7 +68,7 @@ func VerifySums(sums, sig []byte) error {
 	if err != nil || len(raw) != ed25519.SignatureSize {
 		return ErrBadSignature
 	}
-	if !ed25519.Verify(publicKey, sums, raw) {
+	if !ed25519.Verify(trust.PublicKey, sums, raw) {
 		return ErrBadSignature
 	}
 	return nil

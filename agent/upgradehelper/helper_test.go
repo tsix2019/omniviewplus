@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/tsix2019/omniviewplus/internal/ghrelease"
+	"github.com/tsix2019/omniviewplus/internal/ghrelease/ghreleasetest"
 )
 
 const testID = "0123456789abcdef"
@@ -97,7 +98,7 @@ func (e *env) useKey() {
 		e.t.Fatal(err)
 	}
 	pub, _ := base64.StdEncoding.DecodeString(pubB64)
-	ghrelease.SetPublicKeyForTesting(e.t, ed25519.PublicKey(pub))
+	ghreleasetest.SetPublicKey(e.t, ed25519.PublicKey(pub))
 	e.seed = seed
 }
 
@@ -263,7 +264,7 @@ func TestRejects(t *testing.T) {
 		}, SigName},
 		{"placeholder key", func(e *env) {
 			e.stageApply("0.2.0", payload)
-			ghrelease.SetPublicKeyForTesting(e.t, make(ed25519.PublicKey, ed25519.PublicKeySize))
+			ghreleasetest.SetPublicKey(e.t, make(ed25519.PublicKey, ed25519.PublicKeySize))
 		}, "development build: the upgrade helper needs a release key"},
 		{"not listed", func(e *env) {
 			e.stageApply("0.2.0", payload)

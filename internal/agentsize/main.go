@@ -1,0 +1,232 @@
+// Command agentsize builds the agent for every target GoReleaser releases and
+// checks each binary against the size limit of acceptance criterion 4.
+//
+//	go run ./internal/agentsize [-config .goreleaser.yaml] [-out DIR]
+//
+// The target list, flags and ldflags come from the "agent" build of the
+// GoReleaser config, so CI checks exactly what a release ships. Template
+// values in ldflags ({{ .Version }} and the like) are replaced by a fixed
+// ten-character stand-in, close to the length of the real values.
+//
+// Limits: 11 MiB for linux/mips and linux/mipsle (their code is larger) and
+// for darwin, a desktop target (decision D48); 10 MiB for every other target,
+// which includes the small-flash routers and NAS devices the limit is for.
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+)
+
+const (
+	mib        = 1 << 20
+	limitSmall = 10 * mib // 10,485,760
+	limitLarge = 11 * mib // 11,534,336
+)
+
+// grConfig is the part of .goreleaser.yaml this command reads.
+type grConfig struct {
+	Builds []grBuild `yaml:"builds"`
+}
+
+type grBuild struct {
+	ID      string     `yaml:"id"`
+	Main    string     `yaml:"main"`
+	Env     []string   `yaml:"env"`
+	Flags   []string   `yaml:"flags"`
+	Ldflags []string   `yaml:"ldflags"`
+	Goos    []string   `yaml:"goos"`
+	Goarch  []string   `yaml:"goarch"`
+	Goarm   []string   `yaml:"goarm"`
+	Gomips  []string   `yaml:"gomips"`
+	Ignore  []grIgnore `yaml:"ignore"`
+}
+
+type grIgnore struct {
+	Goos   string `yaml:"goos"`
+	Goarch string `yaml:"goarch"`
+	Goarm  string `yaml:"goarm"`
+	Gomips string `yaml:"gomips"`
+}
+
+// target is one agent binary of a release.
+type target struct {
+	GOOS, GOARCH, GOARM, GOMIPS string
+}
+
+// Name is the target as the table prints it: linux/armv7, windows/amd64.
+func (t target) Name() string {
+	if t.GOARCH == "arm" {
+		return t.GOOS + "/armv" + t.GOARM
+	}
+	return t.GOOS + "/" + t.GOARCH
+}
+
+// File is the name of the built binary.
+func (t target) File() string {
+	f := "ovp-agent_" + strings.ReplaceAll(t.Name(), "/", "_")
+	if t.GOOS == "windows" {
+		f += ".exe"
+	}
+	return f
+}
+
+// Limit is the largest size the target's agent may have (see the package doc).
+func (t target) Limit() int64 {
+	switch {
+	case t.GOOS == "darwin", t.GOARCH == "mips", t.GOARCH == "mipsle":
+		return limitLarge
+	default:
+		return limitSmall
+	}
+}
+
+func (t target) env() []string {
+	env := []string{"GOOS=" + t.GOOS, "GOARCH=" + t.GOARCH}
+	if t.GOARM != "" {
+		env = append(env, "GOARM="+t.GOARM)
+	}
+	if t.GOMIPS != "" {
+		env = append(env, "GOMIPS="+t.GOMIPS)
+	}
+	return env
+}
+
+// agentBuild returns the build with id "agent".
+func agentBuild(raw []byte) (grBuild, error) {
+	var c grConfig
+	if err := yaml.Unmarshal(raw, &c); err != nil {
+		return grBuild{}, err
+	}
+	for _, b := range c.Builds {
+		if b.ID == "agent" {
+			return b, nil
+		}
+	}
+	return grBuild{}, errors.New("no build with id \"agent\"")
+}
+
+// targets expands the build matrix the way GoReleaser does: every goos and
+// goarch pair, one target per goarm for arm and per gomips for mips and
+// mipsle, minus the ignored combinations.
+func (b grBuild) targets() []target {
+	var out []target
+	for _, goos := range b.Goos {
+		for _, goarch := range b.Goarch {
+			variants := []target{{GOOS: goos, GOARCH: goarch}}
+			switch goarch {
+			case "arm":
+				variants = nil
+				for _, v := range b.Goarm {
+					variants = append(variants, target{GOOS: goos, GOARCH: goarch, GOARM: v})
+				}
+			case "mips", "mipsle", "mips64", "mips64le":
+				variants = nil
+				for _, v := range b.Gomips {
+					variants = append(variants, target{GOOS: goos, GOARCH: goarch, GOMIPS: v})
+				}
+			}
+			for _, t := range variants {
+				if !b.ignored(t) {
+					out = append(out, t)
+				}
+			}
+		}
+	}
+	return out
+}
+
+func (b grBuild) ignored(t target) bool {
+	for _, ig := range b.Ignore {
+		if (ig.Goos == "" || ig.Goos == t.GOOS) && (ig.Goarch == "" || ig.Goarch == t.GOARCH) &&
+			(ig.Goarm == "" || ig.Goarm == t.GOARM) && (ig.Gomips == "" || ig.Gomips == t.GOMIPS) {
+			return true
+		}
+	}
+	return false
+}
+
+var templateRE = regexp.MustCompile(`\{\{[^}]*\}\}`)
+
+// ldflags joins the build's ldflags with every template value replaced by a
+// fixed stand-in.
+func (b grBuild) ldflags() string {
+	parts := make([]string, 0, len(b.Ldflags))
+	for _, f := range b.Ldflags {
+		parts = append(parts, templateRE.ReplaceAllString(f, "0000000000"))
+	}
+	return strings.Join(parts, " ")
+}
+
+func main() {
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+func run(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("agentsize", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	config := fs.String("config", ".goreleaser.yaml", "GoReleaser config to read the agent build from")
+	out := fs.String("out", "build/agentsize", "directory for the built binaries")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	raw, err := os.ReadFile(*config)
+	if err != nil {
+		fmt.Fprintln(stderr, "agentsize:", err)
+		return 1
+	}
+	b, err := agentBuild(raw)
+	if err != nil {
+		fmt.Fprintf(stderr, "agentsize: %s: %v\n", *config, err)
+		return 1
+	}
+	targets := b.targets()
+	if len(targets) == 0 {
+		fmt.Fprintf(stderr, "agentsize: %s: the agent build has no targets\n", *config)
+		return 1
+	}
+	if err := os.MkdirAll(*out, 0o755); err != nil {
+		fmt.Fprintln(stderr, "agentsize:", err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "%-16s %12s %12s %10s\n", "target", "bytes", "limit", "headroom")
+	failed := 0
+	for _, t := range targets {
+		path := filepath.Join(*out, t.File())
+		cmdArgs := append([]string{"build"}, b.Flags...)
+		cmdArgs = append(cmdArgs, "-ldflags", b.ldflags(), "-o", path, b.Main)
+		cmd := exec.Command("go", cmdArgs...)
+		cmd.Env = append(append(os.Environ(), b.Env...), t.env()...)
+		cmd.Stdout, cmd.Stderr = stderr, stderr
+		if err := cmd.Run(); err != nil {
+			fmt.Fprintf(stderr, "agentsize: build %s: %v\n", t.Name(), err)
+			return 1
+		}
+		fi, err := os.Stat(path)
+		if err != nil {
+			fmt.Fprintln(stderr, "agentsize:", err)
+			return 1
+		}
+		mark := ""
+		if fi.Size() > t.Limit() {
+			mark = "  OVER"
+			failed++
+		}
+		fmt.Fprintf(stdout, "%-16s %12d %12d %10d%s\n", t.Name(), fi.Size(), t.Limit(), t.Limit()-fi.Size(), mark)
+	}
+	if failed > 0 {
+		fmt.Fprintf(stderr, "agentsize: %d of %d targets are over their size limit\n", failed, len(targets))
+		return 1
+	}
+	fmt.Fprintf(stdout, "all %d agent targets are within their size limits\n", len(targets))
+	return 0
+}
