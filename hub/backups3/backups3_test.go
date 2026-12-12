@@ -36,9 +36,13 @@ func TestParseEndpoint(t *testing.T) {
 		{"http://[::1]:9000", "[::1]:9000", false},
 	}
 	for _, c := range ok {
-		host, secure, err := parseEndpoint(c.in)
+		host, secure, err := parseEndpoint(c.in, false)
 		if err != nil || host != c.host || secure != c.secure {
 			t.Errorf("parseEndpoint(%q) = %q, %v, %v; want %q, %v", c.in, host, secure, err, c.host, c.secure)
+		}
+		// The http opt-in changes nothing for these.
+		if host2, secure2, err := parseEndpoint(c.in, true); err != nil || host2 != c.host || secure2 != c.secure {
+			t.Errorf("parseEndpoint(%q, allowHTTP) = %q, %v, %v", c.in, host2, secure2, err)
 		}
 	}
 	for _, bad := range []string{
@@ -49,8 +53,28 @@ func TestParseEndpoint(t *testing.T) {
 		"https://169.254.169.254", "http://169.254.169.254", "169.254.170.2:80", "https://[fd00:ec2::254]",
 		"https://[::ffff:169.254.169.254]",
 	} {
-		if _, _, err := parseEndpoint(bad); err == nil {
+		if _, _, err := parseEndpoint(bad, false); err == nil {
 			t.Errorf("parseEndpoint(%q) accepted", bad)
+		}
+	}
+
+	// With the explicit opt-in (decision D27), plain http to any host is
+	// accepted; everything else is still refused.
+	for in, host := range map[string]string{
+		"http://192.168.1.10:9000": "192.168.1.10:9000",
+		"http://minio.lan:9000":    "minio.lan:9000",
+		"HTTP://s3.example.com":    "s3.example.com",
+	} {
+		if h, secure, err := parseEndpoint(in, true); err != nil || h != host || secure {
+			t.Errorf("parseEndpoint(%q, allowHTTP) = %q, %v, %v; want %q, false", in, h, secure, err, host)
+		}
+	}
+	for _, bad := range []string{
+		"ftp://s3.example.com", "http://169.254.169.254", "http://[fd00:ec2::254]", "http://key:secret@minio.lan",
+		"http://minio.lan/bucket", "http://",
+	} {
+		if _, _, err := parseEndpoint(bad, true); err == nil {
+			t.Errorf("parseEndpoint(%q, allowHTTP) accepted", bad)
 		}
 	}
 }
@@ -82,6 +106,21 @@ func TestConfig(t *testing.T) {
 		if _, err := New(c, nil); err == nil {
 			t.Errorf("%s: New accepted", name)
 		}
+	}
+
+	// Plain http to a LAN host needs the explicit opt-in (decision D27).
+	lan := good
+	lan.Endpoint = "http://10.0.0.5:9000"
+	lan.AllowHTTP = true
+	if err := lan.Validate(); err != nil {
+		t.Errorf("http lan with AllowHTTP: %v", err)
+	}
+	if _, err := New(lan, nil); err != nil {
+		t.Errorf("http lan with AllowHTTP: New: %v", err)
+	}
+	lan.AllowHTTP = false
+	if err := lan.Validate(); err == nil || !strings.Contains(err.Error(), "s3_allow_http") {
+		t.Errorf("http lan without AllowHTTP: err = %v, want a hint at s3_allow_http", err)
 	}
 }
 
@@ -139,7 +178,7 @@ func TestUploadThenPrune(t *testing.T) {
 		t.Fatalf("stored object differs from the local file (present=%v, %d bytes, want %d)", ok, len(got), len(data))
 	}
 
-	removed, err := cl.Prune(ctx)
+	removed, err := cl.Prune(ctx, "ovp-20270301-120000.db")
 	if err != nil {
 		t.Fatalf("Prune: %v", err)
 	}
@@ -160,7 +199,7 @@ func TestUploadThenPrune(t *testing.T) {
 	}
 
 	// Nothing more to remove.
-	if removed, err := cl.Prune(ctx); err != nil || len(removed) != 0 {
+	if removed, err := cl.Prune(ctx, "ovp-20270301-120000.db"); err != nil || len(removed) != 0 {
 		t.Fatalf("second Prune = %v, %v", removed, err)
 	}
 }
@@ -205,7 +244,7 @@ func TestPrune_DeleteDenied(t *testing.T) {
 	f.put("hub/ovp-20270227-030000.db", []byte("a"))
 	f.put("hub/ovp-20270228-030000.db", []byte("b"))
 	f.deny(false, true)
-	removed, err := cl.Prune(context.Background())
+	removed, err := cl.Prune(context.Background(), "")
 	if err == nil || len(removed) != 0 {
 		t.Fatalf("Prune with denied delete = %v, %v; want an error and nothing removed", removed, err)
 	}
@@ -256,7 +295,7 @@ func TestPrune_HostileListing(t *testing.T) {
 	f.put("ovp-backups/ovp-20270228-030000.db", []byte("c"))
 	f.addListKeys(hostile...)
 
-	removed, err := cl.Prune(context.Background())
+	removed, err := cl.Prune(context.Background(), "")
 	if err != nil {
 		t.Fatalf("Prune: %v", err)
 	}
@@ -272,7 +311,7 @@ func TestPrune_HostileListing(t *testing.T) {
 	f2.put("ovp-20270227-030000.db", []byte("a"))
 	f2.put("ovp-20270228-030000.db", []byte("b"))
 	f2.addListKeys(hostile...)
-	removed, err = cl2.Prune(context.Background())
+	removed, err = cl2.Prune(context.Background(), "")
 	if err != nil {
 		t.Fatalf("Prune without prefix: %v", err)
 	}
@@ -295,7 +334,7 @@ func TestPrune_TooManyObjects(t *testing.T) {
 	for i := range 6 {
 		f.put(fmt.Sprintf("hub/ovp-202701%02d-030000.db", i+1), []byte("x"))
 	}
-	removed, err := cl.Prune(context.Background())
+	removed, err := cl.Prune(context.Background(), "")
 	if err == nil || len(removed) != 0 || len(f.deleted()) != 0 {
 		t.Fatalf("Prune over the listing bound = %v, %v (deleted %v); want an error and no deletes", removed, err, f.deleted())
 	}
@@ -335,7 +374,7 @@ func TestErrors_NeverCarryCredentials(t *testing.T) {
 
 	path, _ := writeBackupFile(t, "ovp-20270301-120000.db", 1024)
 	upErr := cl.Upload(context.Background(), path, "ovp-20270301-120000.db")
-	_, pruneErr := cl.Prune(context.Background())
+	_, pruneErr := cl.Prune(context.Background(), "")
 
 	// A transport error names the URL, and so the endpoint.
 	dead := httptest.NewServer(http.NotFoundHandler())
@@ -395,6 +434,17 @@ func TestConfig_NeverPrintsCredentials(t *testing.T) {
 	if l := leaked(err.Error(), "AKIAUSERINFO", "SECRETUSERINFO"); len(l) > 0 {
 		t.Fatalf("validation error %q leaks %q", err, l)
 	}
+	// Nor does printing such a config: the endpoint is printed redacted.
+	buf.Reset()
+	slog.New(slog.NewTextHandler(&buf, nil)).Info("s3", "cfg", c)
+	slog.New(slog.NewJSONHandler(&buf, nil)).Info("s3", "cfg", c)
+	out = fmt.Sprintf("%v %+v %#v %s %v %+v", c, c, c, c, &c, []Config{c}) + buf.String()
+	if l := leaked(out, "AKIAUSERINFO", "SECRETUSERINFO", c.AccessKey, c.SecretKey); len(l) > 0 {
+		t.Fatalf("user info printed: %q in %s", l, out)
+	}
+	if !strings.Contains(out, "s3.example.com") {
+		t.Fatalf("endpoint host missing: %s", out)
+	}
 }
 
 func TestTransport_RefusesCloudMetadataAtDialTime(t *testing.T) {
@@ -434,7 +484,7 @@ func TestRedirectsAreNotFollowed(t *testing.T) {
 	if err := cl.Upload(ctx, path, "ovp-20270301-120000.db"); err == nil {
 		t.Error("Upload succeeded through a redirect")
 	}
-	if _, err := cl.Prune(ctx); err == nil {
+	if _, err := cl.Prune(ctx, ""); err == nil {
 		t.Error("Prune succeeded through a redirect")
 	}
 	if n := hits.Load(); n != 0 {
@@ -491,5 +541,100 @@ func TestUpload_Multipart(t *testing.T) {
 	got, ok := f.get("hub/ovp-20270301-120000.db")
 	if !ok || !bytes.Equal(got, data) {
 		t.Fatalf("stored object differs from the local file (present=%v, %d bytes, want %d)", ok, len(got), len(data))
+	}
+}
+
+// TestUpload_MultipartAbortedOnFailure: when a part fails, the multipart
+// upload is aborted (DELETE ?uploadId), so no orphaned parts stay billed in
+// the bucket, and nothing is stored.
+func TestUpload_MultipartAbortedOnFailure(t *testing.T) {
+	f, cl := newFakeClient(t, "hub/", 1)
+	f.failPartUploads()
+	path, _ := writeBackupFile(t, "ovp-20270301-120000.db", 17<<20)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	if err := cl.Upload(ctx, path, "ovp-20270301-120000.db"); err == nil {
+		t.Fatal("Upload succeeded although every part failed")
+	}
+	if got := f.aborted(); len(got) != 1 || got[0] != "upload-1" {
+		t.Fatalf("abort requests = %q, want [upload-1]", got)
+	}
+	if len(f.keys()) != 0 {
+		t.Fatalf("objects = %v", f.keys())
+	}
+}
+
+// TestUpload_RefusesNonRegularFiles: the local path must be a regular file
+// itself, not a symbolic link to one.
+func TestUpload_RefusesNonRegularFiles(t *testing.T) {
+	f, cl := newFakeClient(t, "hub/", 1)
+	target, _ := writeBackupFile(t, "ovp-20270301-120000.db", 1024)
+	link := filepath.Join(t.TempDir(), "ovp-20270301-120000.db")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlinks unavailable here: %v", err)
+	}
+	if err := cl.Upload(context.Background(), link, "ovp-20270301-120000.db"); err == nil {
+		t.Fatal("a symbolic link accepted as the local file")
+	}
+	if len(f.keys()) != 0 {
+		t.Fatalf("objects = %v", f.keys())
+	}
+}
+
+// TestPrune_NeverRemovesTheFreshUpload: an object named in the future (a
+// clock that was wrong once, or a planted name) must not push the backup that
+// was just uploaded out of Keep.
+func TestPrune_NeverRemovesTheFreshUpload(t *testing.T) {
+	ctx := context.Background()
+	f, cl := newFakeClient(t, "hub/", 1)
+	f.put("hub/ovp-20990101-000000.db", []byte("future"))
+	path, _ := writeBackupFile(t, "ovp-20270301-120000.db", 1024)
+	if err := cl.Upload(ctx, path, "ovp-20270301-120000.db"); err != nil {
+		t.Fatal(err)
+	}
+	removed, err := cl.Prune(ctx, "ovp-20270301-120000.db")
+	if err != nil {
+		t.Fatalf("Prune: %v", err)
+	}
+	if len(removed) != 0 || len(f.deleted()) != 0 {
+		t.Fatalf("removed = %v, DELETE requests = %v; the fresh upload must stay", removed, f.deleted())
+	}
+	if _, ok := f.get("hub/ovp-20270301-120000.db"); !ok {
+		t.Fatal("the fresh upload is gone")
+	}
+}
+
+// TestPrune_OrdersByParsedTime: names are ordered by the time they encode,
+// and a name that matches the pattern but is not a valid time is never
+// touched (as phase-1 ListBackups skips it).
+func TestPrune_OrdersByParsedTime(t *testing.T) {
+	f, cl := newFakeClient(t, "hub/", 1)
+	f.put("hub/ovp-20270227-030000.db", []byte("a"))
+	f.put("hub/ovp-20270228-030000.db", []byte("b"))
+	f.put("hub/ovp-20271399-999999.db", []byte("not a time"))
+	removed, err := cl.Prune(context.Background(), "")
+	if err != nil {
+		t.Fatalf("Prune: %v", err)
+	}
+	if want := []string{"ovp-20270227-030000.db"}; !reflect.DeepEqual(removed, want) {
+		t.Fatalf("removed = %v, want %v", removed, want)
+	}
+	if _, ok := f.get("hub/ovp-20271399-999999.db"); !ok {
+		t.Fatal("a name with an invalid time was deleted")
+	}
+}
+
+// TestRedactEndpoint: only scheme and host are printed.
+func TestRedactEndpoint(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://u:p@s3.example.com": "https://s3.example.com",
+		"minio.lan:9000":             "minio.lan:9000",
+		"http://127.0.0.1:9000/":     "http://127.0.0.1:9000",
+		"":                           "",
+		"https://u:p@[":              "(invalid)",
+	} {
+		if got := redactEndpoint(in); got != want {
+			t.Errorf("redactEndpoint(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

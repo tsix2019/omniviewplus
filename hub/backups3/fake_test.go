@@ -36,7 +36,9 @@ type fakeS3 struct {
 	stall      chan struct{}     // when set, PUT waits until the client gives up or the test ends
 	uploads    map[string]upload // multipart uploads in progress, by upload id
 	nextUpload int
-	parts      int // part uploads received
+	parts      int      // part uploads received
+	failParts  bool     // when set, every part upload is answered 500
+	aborts     []string // upload ids of every abort (DELETE ?uploadId) request
 }
 
 type upload struct {
@@ -120,6 +122,20 @@ func (f *fakeS3) stallPuts() {
 	release := make(chan struct{})
 	f.stall = release
 	f.t.Cleanup(func() { close(release) })
+}
+
+// failPartUploads makes every multipart part upload fail with a 500.
+func (f *fakeS3) failPartUploads() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.failParts = true
+}
+
+// aborted returns the upload ids of all abort requests, in order.
+func (f *fakeS3) aborted() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.aborts...)
 }
 
 // partCount returns the number of multipart part uploads received.
@@ -301,6 +317,11 @@ func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		n, _ := strconv.Atoi(q.Get("partNumber"))
 		f.mu.Lock()
+		if f.failParts {
+			f.mu.Unlock()
+			s3Error(w, http.StatusInternalServerError, "InternalError")
+			return
+		}
 		u, ok := f.uploads[q.Get("uploadId")]
 		if ok && u.key == key && n >= 1 {
 			u.parts[n] = body
@@ -346,6 +367,7 @@ func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	case r.Method == http.MethodDelete && key != "" && q.Has("uploadId"):
 		f.mu.Lock()
+		f.aborts = append(f.aborts, q.Get("uploadId"))
 		delete(f.uploads, q.Get("uploadId"))
 		f.mu.Unlock()
 		w.WriteHeader(http.StatusNoContent)

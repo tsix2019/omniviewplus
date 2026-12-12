@@ -51,6 +51,9 @@ type Config struct {
 	AccessKey string
 	SecretKey string
 	Keep      int
+	// AllowHTTP accepts a plain http endpoint on any host (s3_allow_http,
+	// decision D27). Without it, http is accepted only for loopback hosts.
+	AllowHTTP bool
 }
 
 // Enabled reports whether the operator configured S3 at all. A partly filled
@@ -60,7 +63,7 @@ func (c Config) Enabled() bool { return c.Endpoint != "" || c.Bucket != "" }
 // Validate checks the configuration. Its errors never repeat the endpoint as
 // written, because it could carry user info.
 func (c Config) Validate() error {
-	if _, _, err := parseEndpoint(c.Endpoint); err != nil {
+	if _, _, err := parseEndpoint(c.Endpoint, c.AllowHTTP); err != nil {
 		return err
 	}
 	if c.Bucket == "" {
@@ -84,7 +87,7 @@ func (c Config) redacted() map[string]any {
 		return "********"
 	}
 	return map[string]any{
-		"endpoint": c.Endpoint, "region": c.Region, "bucket": c.Bucket, "prefix": c.Prefix,
+		"endpoint": redactEndpoint(c.Endpoint), "region": c.Region, "bucket": c.Bucket, "prefix": c.Prefix,
 		"access_key": mask(c.AccessKey), "secret_key": mask(c.SecretKey), "keep": c.Keep,
 	}
 }
@@ -102,7 +105,7 @@ func (c Config) GoString() string { return "backups3.Config" + c.String() }
 // LogValue keeps the keys out of logs.
 func (c Config) LogValue() slog.Value {
 	return slog.GroupValue(
-		slog.String("endpoint", c.Endpoint),
+		slog.String("endpoint", redactEndpoint(c.Endpoint)),
 		slog.String("region", c.Region),
 		slog.String("bucket", c.Bucket),
 		slog.String("prefix", c.Prefix),
@@ -112,13 +115,37 @@ func (c Config) LogValue() slog.Value {
 	)
 }
 
+// redactEndpoint returns the endpoint for printing: scheme and host only (or
+// the host alone when no scheme was written), so user info, a path or a query
+// written into it are never printed. An endpoint that does not parse prints
+// as "(invalid)".
+func redactEndpoint(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	withScheme := strings.Contains(s, "://")
+	if !withScheme {
+		s = "https://" + s
+	}
+	u, err := url.Parse(s)
+	if err != nil || u.Host == "" {
+		return "(invalid)"
+	}
+	if !withScheme {
+		return u.Host
+	}
+	return strings.ToLower(u.Scheme) + "://" + u.Host
+}
+
 // parseEndpoint accepts "https://host[:port]", "host[:port]" (HTTPS) or, for
-// a loopback host only, "http://host[:port]", and returns what minio.New
-// expects: the bare host and whether to use TLS. Plain http to any other
-// host would send the backup (the whole database) in clear, so it is refused,
-// as for OIDC issuers (decision D22). Literal cloud-metadata addresses are
-// refused here; host names that resolve to them are refused when dialling.
-func parseEndpoint(raw string) (host string, secure bool, err error) {
+// a loopback host, "http://host[:port]", and returns what minio.New expects:
+// the bare host and whether to use TLS. Plain http to any other host would
+// send the backup (the whole database) in clear, so it needs the explicit
+// opt-in allowHTTP (s3_allow_http, decision D27). Literal cloud-metadata
+// addresses are refused here; host names that resolve to them are refused
+// when dialling.
+func parseEndpoint(raw string, allowHTTP bool) (host string, secure bool, err error) {
 	s := strings.TrimSpace(raw)
 	if s == "" {
 		return "", false, errors.New("backup.s3.endpoint is required")
@@ -141,8 +168,8 @@ func parseEndpoint(raw string) (host string, secure bool, err error) {
 	case "https":
 		return u.Host, true, nil
 	case "http":
-		if !isLoopbackHost(u.Hostname()) {
-			return "", false, errors.New("backup.s3.endpoint must use https; http is allowed only for localhost and loopback addresses")
+		if !allowHTTP && !isLoopbackHost(u.Hostname()) {
+			return "", false, errors.New("backup.s3.endpoint must use https; http is allowed only for localhost and loopback addresses unless s3_allow_http is set")
 		}
 		return u.Host, false, nil
 	}
@@ -198,8 +225,24 @@ func normalizePrefix(p string) string {
 	return p + "/"
 }
 
-// backupName matches the local backup file names of phase-1 spec 8.6.
-var backupName = regexp.MustCompile(`^ovp-\d{8}-\d{6}\.db$`)
+// backupName matches the local backup file names of phase-1 spec 8.6; the
+// group is the UTC time, in backupLayout.
+var backupName = regexp.MustCompile(`^ovp-(\d{8}-\d{6})\.db$`)
+
+// backupLayout is the time layout inside a backup name (as hub/maintenance).
+const backupLayout = "20060102-150405"
+
+// backupTime returns the time encoded in a backup name, parsed as phase-1
+// ListBackups does; ok is false for a name that is not a backup name or not a
+// valid time.
+func backupTime(name string) (t time.Time, ok bool) {
+	m := backupName.FindStringSubmatch(name)
+	if m == nil {
+		return time.Time{}, false
+	}
+	t, err := time.ParseInLocation(backupLayout, m[1], time.UTC)
+	return t, err == nil
+}
 
 // Client uploads and prunes backups in one bucket and prefix.
 type Client struct {
@@ -218,7 +261,7 @@ func New(cfg Config, transport http.RoundTripper) (*Client, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
-	host, secure, err := parseEndpoint(cfg.Endpoint)
+	host, secure, err := parseEndpoint(cfg.Endpoint, cfg.AllowHTTP)
 	if err != nil {
 		return nil, err
 	}
@@ -318,6 +361,15 @@ func (c *Client) Upload(ctx context.Context, filePath, name string) error {
 	ctx, cancel := context.WithTimeout(ctx, uploadTimeout)
 	defer cancel()
 
+	// The path itself must be a regular file (no symbolic link), and what
+	// was opened must still be that file.
+	fi, err := os.Lstat(filePath)
+	if err != nil {
+		return c.wrap("upload", err)
+	}
+	if !fi.Mode().IsRegular() {
+		return errors.New("backups3: upload: the backup is not a regular file")
+	}
 	f, err := os.Open(filePath)
 	if err != nil {
 		return c.wrap("upload", err)
@@ -327,8 +379,8 @@ func (c *Client) Upload(ctx context.Context, filePath, name string) error {
 	if err != nil {
 		return c.wrap("upload", err)
 	}
-	if !st.Mode().IsRegular() {
-		return errors.New("backups3: upload: the backup is not a regular file")
+	if !st.Mode().IsRegular() || !os.SameFile(fi, st) {
+		return errors.New("backups3: upload: the backup file changed while it was opened")
 	}
 	if st.Size() > maxUploadBytes {
 		return fmt.Errorf("backups3: upload: the backup is %d bytes, over the %d byte limit", st.Size(), maxUploadBytes)
@@ -343,15 +395,21 @@ func (c *Client) Upload(ctx context.Context, filePath, name string) error {
 
 // Prune deletes all but the newest Keep backups under the prefix and returns
 // the removed file names, newest first. Only keys made of exactly the prefix
-// and a backup file name are candidates, whatever the listing returns:
-// objects that do not look like backups, nested keys and keys outside the
-// prefix are never touched, and a key listed twice counts once.
-func (c *Client) Prune(ctx context.Context) ([]string, error) {
+// and a backup file name with a valid time are candidates, whatever the
+// listing returns: objects that do not look like backups, nested keys and
+// keys outside the prefix are never touched, and a key listed twice counts
+// once. fresh (the name just uploaded; "" for none) is never deleted, even
+// when objects named later push it out of Keep.
+func (c *Client) Prune(ctx context.Context, fresh string) ([]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, pruneTimeout)
 	defer cancel() // also stops the listing goroutine if we return early
 
+	type backup struct {
+		name string
+		at   time.Time
+	}
 	seen := map[string]bool{}
-	var names []string
+	var backups []backup
 	listed := 0
 	for obj := range c.mc.ListObjects(ctx, c.bucket, minio.ListObjectsOptions{Prefix: c.prefix + "ovp-", Recursive: true}) {
 		if obj.Err != nil {
@@ -361,24 +419,36 @@ func (c *Client) Prune(ctx context.Context) ([]string, error) {
 			return nil, fmt.Errorf("backups3: list: more than %d objects under the prefix; nothing was deleted", maxListedObjects)
 		}
 		name, ok := strings.CutPrefix(obj.Key, c.prefix)
-		if !ok || !backupName.MatchString(name) || seen[name] {
+		if !ok || seen[name] {
+			continue
+		}
+		at, ok := backupTime(name)
+		if !ok {
 			continue
 		}
 		seen[name] = true
-		names = append(names, name)
+		backups = append(backups, backup{name, at})
 	}
-	sort.Sort(sort.Reverse(sort.StringSlice(names))) // the name embeds the time
+	sort.SliceStable(backups, func(i, j int) bool { // newest first
+		if !backups[i].at.Equal(backups[j].at) {
+			return backups[i].at.After(backups[j].at)
+		}
+		return backups[i].name > backups[j].name
+	})
 
 	var removed []string
 	var firstErr error
-	for i := c.keep; i < len(names); i++ {
-		if err := c.mc.RemoveObject(ctx, c.bucket, c.ObjectKey(names[i]), minio.RemoveObjectOptions{}); err != nil {
+	for _, b := range backups[min(c.keep, len(backups)):] {
+		if b.name == fresh {
+			continue // never prune the backup just uploaded
+		}
+		if err := c.mc.RemoveObject(ctx, c.bucket, c.ObjectKey(b.name), minio.RemoveObjectOptions{}); err != nil {
 			if firstErr == nil {
-				firstErr = c.wrap("delete "+c.ObjectKey(names[i]), err)
+				firstErr = c.wrap("delete "+c.ObjectKey(b.name), err)
 			}
 			continue
 		}
-		removed = append(removed, names[i])
+		removed = append(removed, b.name)
 	}
 	return removed, firstErr
 }
