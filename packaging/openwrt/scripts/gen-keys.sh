@@ -4,20 +4,25 @@
 #   private-key.pem + omniviewplus-apk.pem    EC P-256: signs the apk feeds (25.12)
 # Usage: gen-keys.sh OUTDIR
 #   OUTDIR must lie outside every git work tree. It is created (mode 0700)
-#   when missing; its parent must exist. No file in it is ever overwritten.
+#   when missing; its parent must exist. An existing OUTDIR must be yours and
+#   not writable by group or others. No file in it is ever overwritten.
 # The real keys are made once, by the maintainer (docs/maintainers/openwrt-feed.md);
 # CI uses this for throwaway keys.
 #
-# Needs docker and openssl. usign comes from the pinned OpenWrt SDK image, the
+# Needs a local Docker daemon (the usign secret key passes through it, so a
+# remote DOCKER_HOST or docker context is refused) and openssl. usign comes from the pinned OpenWrt SDK image, the
 # program that signs the feed (OVP_SDK_IMAGE overrides the image); the EC key
 # is made with the openssl commands the OpenWrt build system uses for its apk
 # key.
 #
 # The private keys are written only to OUTDIR, mode 0600, and never printed.
-# usign writes its secret key to standard output, which goes straight into
-# OUTDIR/key-build; its container has no network, a read-only root file
-# system and no log (--log-driver none), so the key is not kept anywhere else.
+# usign writes its secret key to standard output; this script holds it in
+# shell variables while it checks it, then writes it to OUTDIR/key-build. The
+# container has no network, a read-only root file system and no log
+# (--log-driver none), so the key is not kept anywhere else.
 set -eu
+# Tracing would print the keys.
+set +x
 
 # Keep in sync with check-keys.sh (test.sh checks this).
 sdk_image=${OVP_SDK_IMAGE:-ghcr.io/openwrt/sdk:x86_64-24.10.8@sha256:b28d5e4087dbd3f815a8bf5440a11e54e6bbd3d7400c3729d872e7940a4a77c1}
@@ -66,16 +71,34 @@ for f in $names; do
     fail "$out/$f exists; refusing to overwrite a key"
   fi
 done
-for tool in docker openssl base64 od; do
+for tool in docker openssl base64 od id; do
   command -v "$tool" >/dev/null 2>&1 || fail "$tool is not installed"
 done
+endpoint=$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null) ||
+  fail "cannot tell which Docker daemon docker uses"
+case "$endpoint" in
+  unix://* | npipe://*) ;;
+  *) fail "docker uses the daemon at $endpoint; the usign secret key passes through the daemon, so use a local one (unset DOCKER_HOST, docker context use default)" ;;
+esac
 
 umask 077
 [ -d "$out" ] || mkdir "$out" || fail "could not create $out"
+# Nobody else may add or swap files in OUTDIR while the keys are written.
+check_private_dir() {
+  dir=$1
+  # shellcheck disable=SC2046 # the fields of ls -ldn: mode, links, uid, ...
+  set -- $(ls -ldn "$dir")
+  [ "$3" = "$(id -u)" ] || fail "$dir is not owned by you"
+  case "$1" in
+    d????w* | d???????w*) fail "$dir is writable by group or others; use a directory only you can write to" ;;
+  esac
+}
+check_private_dir "$out"
 
 # Create the four files empty and exclusively (noclobber), so that each one
-# is new and mode 0600 before any key byte is written. A failure from here on
-# removes them again; nothing else is ever deleted.
+# is new and mode 0600 before any key byte is written, and open each once;
+# all writes go through these descriptors. A failure from here on removes the
+# files again; nothing else is ever deleted.
 created=''
 done_ok=0
 cleanup() {
@@ -89,6 +112,7 @@ for f in $names; do
   (set -C && : >"$out/$f") 2>/dev/null || fail "could not create $out/$f"
   created="$created $f"
 done
+exec 3>>"$out/key-build" 4>>"$out/omniviewplus-usign.pub" 5>>"$out/private-key.pem" 6>>"$out/omniviewplus-apk.pem"
 
 # hexpart B64 SKIP COUNT: COUNT bytes from SKIP of the base64 B64, as hex.
 hexpart() {
@@ -101,7 +125,7 @@ fi
 # Standard output: the secret key file (2 lines), then the public key file (2 lines).
 gen=$(docker run --rm --network none --read-only --tmpfs /tmp --log-driver none \
   --cap-drop ALL --security-opt no-new-privileges --entrypoint /bin/sh "$sdk_image" -c \
-  "set -eu; $usign -G -s - -p /tmp/pub -c '$comment public key'; cat /tmp/pub") ||
+  "set -eu; $usign -G -s - -p /tmp/pub -c '$comment public key'; cat /tmp/pub" 3>&- 4>&- 5>&- 6>&-) ||
   fail "usign -G failed in $sdk_image"
 [ "$(printf '%s\n' "$gen" | sed -n '$=')" = 4 ] || fail "unexpected usign output"
 sec_b64=$(printf '%s\n' "$gen" | sed -n 2p)
@@ -122,14 +146,16 @@ unset gen
   fail "the usign secret and public keys do not belong together"
 # The secret key's own comment says what it is, so that scripts that publish
 # public keys (assemble-feed.sh) can recognise and refuse it. usign ignores it.
-printf 'untrusted comment: %s secret key\n%s\n' "$comment" "$sec_b64" >>"$out/key-build"
-printf '%s\n%s\n' "$pub_c" "$pub_b64" >>"$out/omniviewplus-usign.pub"
+printf 'untrusted comment: %s secret key\n%s\n' "$comment" "$sec_b64" >&3
+printf '%s\n%s\n' "$pub_c" "$pub_b64" >&4
 unset sec_b64
 
-openssl ecparam -name prime256v1 -genkey -noout >>"$out/private-key.pem" 2>/dev/null ||
+openssl ecparam -name prime256v1 -genkey -noout 2>/dev/null >&5 3>&- 4>&- 6>&- ||
   fail "openssl could not generate the EC key"
-openssl ec -in "$out/private-key.pem" -pubout >>"$out/omniviewplus-apk.pem" 2>/dev/null ||
+exec 5>&-
+openssl ec -in "$out/private-key.pem" -pubout 2>/dev/null >&6 3>&- 4>&- ||
   fail "openssl could not derive the EC public key"
+exec 3>&- 4>&- 6>&-
 [ "$(sed -n 1p "$out/omniviewplus-apk.pem")" = '-----BEGIN PUBLIC KEY-----' ] ||
   fail "openssl wrote an unexpected public key"
 

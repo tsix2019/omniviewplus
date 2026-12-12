@@ -32,36 +32,51 @@ All three live in `packaging/openwrt/scripts/`.
 | `pins.sh check` | Fails unless install.sh pins exactly the key files in `packaging/openwrt/keys/`. `test.sh` runs it once those files exist. |
 | `check-keys.sh` | Fails unless the secrets, given as the environment variables `OVP_OPENWRT_USIGN_KEY` and `OVP_OPENWRT_APK_KEY`, belong to the committed public keys, and runs `pins.sh check`. |
 
-`gen-keys.sh` and `check-keys.sh` need Docker and openssl. usign comes from
-the OpenWrt SDK image pinned by tag and digest in both scripts (the program the
-SDK signs the feed with); the EC key is made with the openssl commands the
-OpenWrt build system uses for its own apk key. `OVP_SDK_IMAGE` overrides the
-image. To move to a newer SDK image, change the default in both scripts
-(`test.sh` checks that they agree).
+`gen-keys.sh` and `check-keys.sh` need a local Docker daemon and openssl.
+usign comes from the OpenWrt SDK image pinned by tag and digest in both
+scripts (the program the SDK signs the feed with); the EC key is made with the
+openssl commands the OpenWrt build system uses for its own apk key.
+`OVP_SDK_IMAGE` overrides the image. To move to a newer SDK image, change the
+default in both scripts (`test.sh` checks that they agree).
 
 How the scripts keep the private keys private:
 
 - `gen-keys.sh` writes the private keys only to OUTDIR, as new files of mode
-  0600; it never overwrites a file and never prints a key. It refuses an
-  OUTDIR inside this repository or inside any other git work tree. usign
-  writes its secret key to standard output, straight into `OUTDIR/key-build`,
-  from a container without network, with a read-only root file system and no
-  container log.
-- `check-keys.sh` writes neither key to disk. It pipes the apk key into
+  0600 (whatever the umask); it never overwrites a file and never prints a
+  key. It refuses an OUTDIR inside this repository or inside any other git
+  work tree, also through a symlink, and an existing OUTDIR that is not yours
+  or that group or others can write to. If it fails, it removes the files it
+  created. usign writes its secret key to standard output; the script holds it
+  in shell variables while it checks it and then writes it to
+  `OUTDIR/key-build`. usign runs in a container without network, with a
+  read-only root file system and no container log.
+- `check-keys.sh` writes neither key to disk, and does not pass the two
+  environment variables on to the programs it runs. It pipes the apk key into
   openssl, and the usign key into usign in the same kind of container, where
   usign signs a test message that it then verifies with the committed public
   key.
+- The usign secret key passes through the Docker daemon. Both scripts refuse
+  a daemon that is not a local socket (a remote `DOCKER_HOST` or docker
+  context). For the real keys, use the Docker daemon of the machine you are
+  sitting at: `unset DOCKER_HOST` and `docker context use default`.
+- Both scripts turn off shell tracing (`set +x`), so `sh -x` does not print
+  the keys. `test.sh` checks the 0600 modes, the refusals, and that no key
+  bytes appear in any output, with a stub in place of docker.
 - `.gitignore` lists `key-build`, `private-key.pem` and `*.sec`.
+  `.gitattributes` marks `packaging/openwrt/keys/*` as binary (`-text`), so
+  git never rewrites the bytes the pins are computed from.
 
 ## One-time setup (maintainer only)
 
-Do this once, on a trusted Linux or macOS machine with Docker and openssl, from
-a clean checkout of the repository. Keep the key directory outside the
-repository; `gen-keys.sh` refuses anything else.
+Do this once, on a trusted Linux or macOS machine with a local Docker daemon
+and openssl, from a clean checkout of the repository. Keep the key directory
+outside the repository; `gen-keys.sh` refuses anything else.
 
 1. Make the keys and copy the two public keys into the repository:
 
    ```bash
+   unset DOCKER_HOST
+   docker context use default
    sh packaging/openwrt/scripts/gen-keys.sh ~/ovp-feed-keys
    cp ~/ovp-feed-keys/omniviewplus-usign.pub ~/ovp-feed-keys/omniviewplus-apk.pem packaging/openwrt/keys/
    ```
@@ -73,26 +88,10 @@ repository; `gen-keys.sh` refuses anything else.
    ```
 
    In `hub/installer/install.sh`, replace the two lines it shows under
-   "Replace these lines" with the two lines under "with:", then confirm:
+   "Replace these lines" with the two lines under "with:".
 
-   ```bash
-   sh packaging/openwrt/scripts/pins.sh check
-   ```
-
-3. Store the private keys as repository secrets (Settings, Secrets and
-   variables, Actions), for example with the GitHub CLI:
-
-   ```bash
-   gh secret set OVP_OPENWRT_USIGN_KEY < ~/ovp-feed-keys/key-build
-   gh secret set OVP_OPENWRT_APK_KEY < ~/ovp-feed-keys/private-key.pem
-   gh secret list
-   ```
-
-   `gh secret list` must show both names. GitHub never shows a secret again,
-   so the backup in step 5 is the only copy you can read.
-
-4. Check that everything belongs together, run the tests, and commit only the
-   public parts:
+3. Check that the keys, the public files and the pins belong together, before
+   anything is uploaded, and run the tests:
 
    ```bash
    OVP_OPENWRT_USIGN_KEY="$(cat ~/ovp-feed-keys/key-build)" \
@@ -100,33 +99,86 @@ repository; `gen-keys.sh` refuses anything else.
      sh packaging/openwrt/scripts/check-keys.sh
    sh packaging/openwrt/scripts/test.sh
    go test ./hub/installer/ -run OpenWrt -count=1
+   ```
+
+   Expected: `check-keys.sh: OK`; `test.sh` prints
+   `pins.sh: install.sh pins the keys in packaging/openwrt/keys` and
+   `ok   pins.sh`; `go test` prints `ok`.
+
+4. Store the private keys as secrets of the main repository (Settings, Secrets
+   and variables, Actions). With the GitHub CLI, name the repository, so that
+   a checkout whose default remote is a fork does not send the keys there:
+
+   ```bash
+   gh secret set OVP_OPENWRT_USIGN_KEY --repo tsix2019/omniviewplus < ~/ovp-feed-keys/key-build
+   gh secret set OVP_OPENWRT_APK_KEY --repo tsix2019/omniviewplus < ~/ovp-feed-keys/private-key.pem
+   gh secret list --repo tsix2019/omniviewplus
+   ```
+
+   `gh secret list` must show both names. GitHub never shows a secret again,
+   so the backup in step 6 is the only copy you can read.
+
+5. Commit only the public parts:
+
+   ```bash
    git status --short
    git add packaging/openwrt/keys/omniviewplus-usign.pub packaging/openwrt/keys/omniviewplus-apk.pem hub/installer/install.sh
    git commit -m "build(openwrt): add the feed signing public keys and pin them"
    ```
 
-   Expected: `check-keys.sh: OK`; `test.sh` prints
-   `pins.sh: install.sh pins the keys in packaging/openwrt/keys` and
-   `ok   pins.sh`; `git status --short` lists only the two public keys and
-   install.sh.
+   `git status --short` must list only the two public keys and install.sh.
 
-5. Copy `~/ovp-feed-keys/key-build` and `~/ovp-feed-keys/private-key.pem` to an
+6. Copy `~/ovp-feed-keys/key-build` and `~/ovp-feed-keys/private-key.pem` to an
    offline backup (for example an encrypted USB stick), then delete
    `~/ovp-feed-keys`.
 
-## How the workflow uses them
+The hub serves the install.sh it was built with, so routers start using the
+feed with the first hub release after this commit.
 
-- Release builds run `check-keys.sh` with both secrets before anything is
-  built, so a secret that does not match the committed public keys, or pins in
-  install.sh that do not match those keys, stop the build. The SDK build step
-  gets the keys as `KEY_BUILD` and `PRIVATE_KEY`; the SDK writes them into its
-  own throwaway container and copies only `bin/` and `logs/` out, so the keys
-  do not reach the build artifacts.
-- Builds without the secrets (pull requests, checks) make throwaway keys with
-  `gen-keys.sh` in the runner's temporary directory and trust them in the
-  end-to-end test through the install.sh test hooks
-  `OVP_TEST_FEED_USIGN_SHA256` and `OVP_TEST_FEED_APK_SHA256`. Throwaway
-  private keys are never uploaded as artifacts.
+## Rules for the workflow (binding)
+
+These rules hold for `.github/workflows/openwrt.yml` and any other workflow
+that touches the feed keys. Anyone who edits those workflows must keep them.
+
+- Top-level `permissions: {}`; each job grants itself only what it needs.
+- The secrets `OVP_OPENWRT_USIGN_KEY` and `OVP_OPENWRT_APK_KEY` appear only in
+  the step-level `env:` of exactly two kinds of step:
+  - the step that runs `check-keys.sh`;
+  - the gh-action-sdk build step, as `KEY_BUILD` and `PRIVATE_KEY`.
+
+  They never appear in workflow-level or job-level `env:`. They are never
+  written to `$GITHUB_ENV`, `$GITHUB_OUTPUT`, step outputs, files in the
+  workspace, caches or artifacts.
+- Check mode (pull requests and other runs without the release secrets) never
+  references `secrets.*`, not even in a step that an `if:` skips. Use
+  separate steps for the two modes. In check mode, each build job makes its own
+  throwaway keys with `gen-keys.sh` in `$RUNNER_TEMP`, and only the public keys
+  are uploaded as artifacts. Throwaway private keys are never uploaded. The
+  end-to-end test trusts the throwaway keys through the install.sh test hooks
+  `OVP_TEST_FEED_USIGN_SHA256` and `OVP_TEST_FEED_APK_SHA256`.
+- Jobs that hold a key use these settings:
+  - `actions/checkout` with `persist-credentials: false`;
+  - `actions/setup-go` (and any other setup action) with `cache: false`;
+  - they restore no caches and run no npm or other third-party package code.
+
+  This follows the hardening of `release.yml`.
+- While a secret is in scope, nothing may print or trace it:
+  - no `set -x`;
+  - no `echo`, `printf` or `cat` of a key;
+  - no `env` or `printenv` dumps;
+  - no debug steps.
+
+  GitHub's masking of multi-line secrets has not been verified for these keys,
+  so masking must not be relied on.
+- Release builds run `check-keys.sh` before anything is built. A secret that
+  does not match the committed public keys, or pins in install.sh that do not
+  match those keys, stop the build.
+- gh-action-sdk writes `KEY_BUILD` and `PRIVATE_KEY` to `key-build` and
+  `private-key.pem` in the SDK directory of its own throwaway container, and
+  copies only `bin/` and `logs/` out. So the keys do not reach the build
+  artifacts. This was checked in the action's `entrypoint.sh` (see section 9
+  of `docs/research/2026-12-10-competitive-research.md`). Check it again before
+  moving to a new major version of the action.
 
 ## Checking a router by hand
 
@@ -145,14 +197,69 @@ install.sh your hub serves (`pins.sh print` shows both values):
 1. Make a new pair as in the one-time setup, replace the files in
    `packaging/openwrt/keys/`, update the pins in install.sh and both secrets,
    and release.
-2. Routers that installed from the feed still trust only the old key. Tell
-   users in the release notes to run the install command from the panel again
-   (it replaces the key and the feed line), or to follow the manual steps on
-   the OpenWrt documentation page.
+2. Routers that installed from the feed still trust only the old key, and a
+   hub that has not been upgraded still serves install.sh with the old pins,
+   which stops at the re-signed feed with "does not match the key pinned in
+   install.sh". Tell users in the release notes to upgrade the hub first and
+   then run the install command from the panel again (it replaces the key and
+   the feed line), or to follow the manual steps on the OpenWrt documentation
+   page.
 
 ## If a private key leaks
 
-Rotate at once as above, delete the leaked secret, and publish a security
-advisory: anyone with the key can sign a feed that routers using the old key
-accept. Routers are only exposed if an attacker can also serve that feed to
-them (GitHub Pages, or a network position between the router and Pages).
+opkg checks every feed's `Packages.sig` against every key in
+`/etc/opkg/keys/`, and apk trusts every key in `/etc/apk/keys/` for every
+repository. A router that trusts the OmniViewPlus key therefore accepts an
+index signed with it for **any** feed it uses, including the official OpenWrt
+feeds and their mirrors, not only ours. Anyone with the leaked key and a
+network position between a router and any of its feeds, or control of a
+mirror, can make the router install packages of their choice. Treat a leak as
+urgent.
+
+Maintainer steps:
+
+1. Rotate at once. Generate new keys, replace the public keys and the pins,
+   replace both repository secrets, and delete any other copy of the leaked
+   secret. Then make a hub release with the new pins and rebuild and republish
+   the feed with the new key.
+2. Find out how the key leaked, for example through workflow logs, a fork, a
+   backup or a workstation, and close that path. If a workflow leaked it,
+   review the rules above before the next release.
+3. Publish a GitHub security advisory and put it in the release notes. It must
+   state:
+   - which key leaked;
+   - its old SHA-256 values (`FEED_USIGN_SHA256` and `FEED_APK_SHA256` of the
+     old install.sh);
+   - the new values;
+   - that every feed on an affected router is exposed, not only ours;
+   - the user steps below.
+
+User steps (for the advisory). Set `OLD` to the old SHA-256 from the advisory:
+
+1. At once, remove the old key from the router. Until it is gone, run
+   `opkg update` or `apk update` only over a trusted network.
+   - opkg (24.10): the key is `/etc/opkg/keys/` followed by its 16-hex-digit
+     fingerprint. Find it by its SHA-256. This also finds keys that were added
+     by hand with `opkg-key add`:
+
+     ```sh
+     for f in /etc/opkg/keys/*; do [ "$(sha256sum "$f" | cut -d ' ' -f 1)" = "$OLD" ] && echo "$f"; done
+     ```
+
+     Delete each file it prints (`rm -f`), and remove the line with the same
+     path from `/etc/sysupgrade.conf`.
+   - apk (25.12): the key is `/etc/apk/keys/omniviewplus.pem`. Check it with
+     `sha256sum /etc/apk/keys/omniviewplus.pem`, then
+     `rm -f /etc/apk/keys/omniviewplus.pem`.
+2. Upgrade the hub to the release named in the advisory. Only that hub serves
+   an install.sh with the new pins:
+   `uclient-fetch -qO- https://HUB/install.sh | grep '^FEED_'` must print the
+   new values. Here `HUB` is your hub's address.
+3. Run the install command from the panel again. It installs the new key and
+   the feed line.
+4. Verify:
+   - `sha256sum /etc/opkg/keys/* /etc/apk/keys/* 2>/dev/null | grep "$OLD"`
+     prints nothing;
+   - the installed key's SHA-256 equals the new pin (see "Checking a router by
+     hand");
+   - `opkg update` or `apk update` succeeds.

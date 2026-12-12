@@ -218,7 +218,109 @@ img() { sed -n 's/^sdk_image=\${OVP_SDK_IMAGE:-\(.*\)}$/\1/p' "$1"; }
   fail "gen-keys.sh and check-keys.sh pin different SDK images"
 img "$here/gen-keys.sh" | grep -Eq '^ghcr\.io/openwrt/sdk:x86_64-24\.10\.8@sha256:[0-9a-f]{64}$' ||
   fail "the SDK image is not pinned by tag and digest: $(img "$here/gen-keys.sh")"
+# A symlink to a directory in the repository or in a work tree is no way round.
+ln -s "$here" "$work/to-repo"
+if gen "$work/to-repo" 2>"$work/err"; then fail "gen-keys.sh wrote into the repository through a symlink"; fi
+grep -q 'inside the repository' "$work/err" || fail "gen-keys.sh: wrong reason: $(cat "$work/err")"
+ln -s "$work/g/sub" "$work/to-tree"
+if gen "$work/to-tree" 2>"$work/err"; then fail "gen-keys.sh wrote into a git work tree through a symlink"; fi
+grep -q 'inside the git work tree' "$work/err" || fail "gen-keys.sh: wrong reason: $(cat "$work/err")"
 ok "gen-keys.sh, check-keys.sh (refusals)"
+
+# --- gen-keys.sh and check-keys.sh with a docker stub that prints a canned
+# usign -G output; the EC key comes from the real openssl.
+if command -v openssl >/dev/null 2>&1; then
+  stub="$work/stub"
+  mkdir "$stub"
+  # Secret: "EdBK", 28 bytes, fingerprint, 32-byte seed, 32-byte public half.
+  # Public: "Ed", fingerprint, the same 32 bytes.
+  seed=$(printf '%032d' 0 | tr 0 S)
+  half=$(printf '%032d' 0 | tr 0 P)
+  {
+    echo 'untrusted comment: OmniViewPlus OpenWrt feed public key'
+    printf 'EdBK%028dFPFPFPFP%s%s' 0 "$seed" "$half" | base64 | tr -d '\n'
+    echo
+    echo 'untrusted comment: OmniViewPlus OpenWrt feed public key'
+    printf 'EdFPFPFPFP%s' "$half" | base64 | tr -d '\n'
+    echo
+  } >"$stub/gen"
+  usign_secret=$(sed -n 2p "$stub/gen")
+  cat >"$stub/docker" <<'EOF'
+#!/bin/sh
+env >>"$OVP_STUB_ENV"
+case "$1" in
+  context) echo "${OVP_STUB_ENDPOINT:-unix:///var/run/docker.sock}" ;;
+  image | pull) ;;
+  run)
+    if [ -n "${OVP_STUB_FAIL:-}" ]; then echo 'stub: usign failed' >&2; exit 1; fi
+    case "$*" in *' -i '*) cat >/dev/null ;; esac
+    case "$*" in *' -G '*) cat "$OVP_STUB_GEN" ;; esac
+    ;;
+  *) exit 1 ;;
+esac
+EOF
+  chmod 755 "$stub/docker"
+  stubbed() { PATH="$stub:$PATH" OVP_STUB_GEN="$stub/gen" OVP_STUB_ENV="$work/stub-env" "$@"; }
+  # nokeys FILE: FILE holds no line of either private key.
+  nokeys() {
+    if grep -q -F -e "$usign_secret" "$1"; then fail "the usign secret key appeared in $1"; fi
+    sed '1d;$d' "$work/k/private-key.pem" >"$work/ec-body"
+    if grep -q -F -f "$work/ec-body" "$1"; then fail "the EC private key appeared in $1"; fi
+  }
+
+  # Under a careless umask and with tracing on: 0600 keys, no key bytes in any output.
+  (umask 000 && stubbed sh -x "$here/gen-keys.sh" "$work/k") >"$work/gen.out" 2>&1 || fail "gen-keys.sh: $(cat "$work/gen.out")"
+  for f in key-build private-key.pem; do
+    case $(ls -ln "$work/k/$f") in -rw-------*) ;; *) fail "$f is not 0600: $(ls -ln "$work/k/$f")" ;; esac
+  done
+  for f in omniviewplus-usign.pub omniviewplus-apk.pem; do
+    case $(ls -ln "$work/k/$f") in -rw-r--r--*) ;; *) fail "$f is not 0644: $(ls -ln "$work/k/$f")" ;; esac
+  done
+  [ "$(sed -n 2p "$work/k/key-build")" = "$usign_secret" ] || fail "key-build does not hold the usign secret"
+  sed -n 1p "$work/k/key-build" | grep -q 'secret key$' || fail "key-build does not say it is a secret key"
+  sed -n 3,4p "$stub/gen" | cmp -s - "$work/k/omniviewplus-usign.pub" ||
+    fail "omniviewplus-usign.pub is not the usign public key"
+  openssl ec -in "$work/k/private-key.pem" -pubout 2>/dev/null | cmp -s - "$work/k/omniviewplus-apk.pem" ||
+    fail "omniviewplus-apk.pem does not belong to private-key.pem"
+  nokeys "$work/gen.out"
+
+  # A failure removes what it created and nothing else.
+  mkdir "$work/k2"
+  if OVP_STUB_FAIL=1 stubbed sh "$here/gen-keys.sh" "$work/k2" 2>"$work/err"; then fail "gen-keys.sh ignored a failing usign"; fi
+  [ -z "$(ls -A "$work/k2")" ] || fail "a failed gen-keys.sh left files: $(ls -A "$work/k2")"
+  # No shared directory, no remote daemon.
+  mkdir "$work/shared"
+  chmod 777 "$work/shared"
+  if stubbed sh "$here/gen-keys.sh" "$work/shared" 2>"$work/err"; then fail "gen-keys.sh wrote into a shared directory"; fi
+  grep -q 'writable by group or others' "$work/err" || fail "gen-keys.sh: wrong reason: $(cat "$work/err")"
+  [ -z "$(ls -A "$work/shared")" ] || fail "gen-keys.sh created files in a shared directory"
+  if OVP_STUB_ENDPOINT=tcp://192.0.2.1:2375 stubbed sh "$here/gen-keys.sh" "$work/k3" 2>"$work/err"; then fail "gen-keys.sh used a remote Docker daemon"; fi
+  grep -q 'use a local one' "$work/err" || fail "gen-keys.sh: wrong reason: $(cat "$work/err")"
+
+  # check-keys.sh with tracing on: OK, no key bytes in any output, and no child
+  # process (docker here) inherits the secrets.
+  t2="$work/tree2"
+  mkdir -p "$t2/packaging/openwrt/scripts" "$t2/packaging/openwrt/keys" "$t2/hub/installer"
+  cp "$here/pins.sh" "$here/check-keys.sh" "$t2/packaging/openwrt/scripts/"
+  cp "$work/k/omniviewplus-usign.pub" "$work/k/omniviewplus-apk.pem" "$t2/packaging/openwrt/keys/"
+  printf "FEED_USIGN_SHA256='%s'\nFEED_APK_SHA256='%s'\n" "$zeros" "$zeros" >"$t2/hub/installer/install.sh"
+  sh "$t2/packaging/openwrt/scripts/pins.sh" print | sed -n '/^with:$/{n;p;n;p;}' >"$work/pins"
+  cp "$work/pins" "$t2/hub/installer/install.sh"
+  : >"$work/stub-env"
+  OVP_OPENWRT_USIGN_KEY=$(cat "$work/k/key-build") OVP_OPENWRT_APK_KEY=$(cat "$work/k/private-key.pem") \
+    stubbed sh -x "$t2/packaging/openwrt/scripts/check-keys.sh" >"$work/check.out" 2>&1 || fail "check-keys.sh: $(cat "$work/check.out")"
+  grep -qx 'check-keys.sh: OK' "$work/check.out" || fail "check-keys.sh: $(cat "$work/check.out")"
+  nokeys "$work/check.out"
+  if grep -q OVP_OPENWRT_ "$work/stub-env"; then fail "check-keys.sh passed the secrets on to docker"; fi
+  nokeys "$work/stub-env"
+  openssl ecparam -name prime256v1 -genkey -noout >"$work/other.pem" 2>/dev/null
+  if OVP_OPENWRT_USIGN_KEY=$(cat "$work/k/key-build") OVP_OPENWRT_APK_KEY=$(cat "$work/other.pem") \
+    stubbed sh "$t2/packaging/openwrt/scripts/check-keys.sh" 2>"$work/err"; then fail "check-keys.sh accepted an unrelated apk key"; fi
+  grep -q 'OVP_OPENWRT_APK_KEY does not belong' "$work/err" || fail "check-keys.sh: wrong reason: $(cat "$work/err")"
+  ok "gen-keys.sh, check-keys.sh (docker stub)"
+else
+  echo "skip gen-keys.sh, check-keys.sh (docker stub): no openssl"
+fi
 
 # --- pins.sh (only once the maintainer has generated the keys, Task 8)
 if [ -f "$here/../keys/omniviewplus-usign.pub" ] && [ -f "$here/pins.sh" ]; then
