@@ -228,36 +228,47 @@ func newFakeGitHub(t *testing.T) *fakeGitHub {
 	g.web = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		g.mu.Lock()
 		g.webPaths = append(g.webPaths, r.URL.Path)
+		b, ok := lookup(r.URL.Path, g.files)
 		g.mu.Unlock()
-		g.serve(w, r.URL.Path, g.files)
+		serve(w, b, ok)
 	}))
 	g.mirror = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		g.mu.Lock()
-		g.mirrorReq = append(g.mirrorReq, r.URL.Path)
-		g.mu.Unlock()
 		// "<mirror>/<github URL>": the original URL follows the first "/".
 		orig := strings.TrimPrefix(r.URL.Path, "/")
-		if !strings.HasPrefix(orig, g.web.URL+"/") {
-			http.NotFound(w, r)
-			return
-		}
+		g.mu.Lock()
+		g.mirrorReq = append(g.mirrorReq, r.URL.Path)
 		files := g.files
 		if g.mirrorFiles != nil {
 			files = g.mirrorFiles
 		}
-		g.serve(w, strings.TrimPrefix(orig, g.web.URL), files)
+		b, ok := lookup(strings.TrimPrefix(orig, g.web.URL), files)
+		g.mu.Unlock()
+		serve(w, b, ok && strings.HasPrefix(orig, g.web.URL+"/"))
 	}))
 	t.Cleanup(func() { g.api.Close(); g.web.Close(); g.mirror.Close() })
 	return g
 }
 
-func (g *fakeGitHub) serve(w http.ResponseWriter, path string, files map[string][]byte) {
+// lookup returns the file at the release path, under g.mu.
+func lookup(path string, files map[string][]byte) ([]byte, bool) {
 	b, ok := files[strings.TrimPrefix(path, repoPath)]
-	if !strings.HasPrefix(path, repoPath) || !ok {
+	return b, ok && strings.HasPrefix(path, repoPath)
+}
+
+func serve(w http.ResponseWriter, b []byte, ok bool) {
+	if !ok {
 		http.NotFound(w, nil)
 		return
 	}
 	w.Write(b)
+}
+
+// sync orders the test's changes to g before the script's requests, and the
+// handlers' records of them before the test reads them: the race detector
+// cannot see that order through the script process.
+func (g *fakeGitHub) sync() {
+	g.mu.Lock()
+	g.mu.Unlock()
 }
 
 // testKey is a release key made for one test.
@@ -371,7 +382,9 @@ cat "$TMP/$file"
 	if o.path != "" {
 		cmd.Env = append(cmd.Env, "PATH="+o.path)
 	}
+	g.sync()
 	out, err := cmd.CombinedOutput()
+	g.sync()
 	if ee, ok := err.(*exec.ExitError); ok {
 		return ee.ExitCode(), string(out)
 	} else if err != nil {
