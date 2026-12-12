@@ -15,7 +15,10 @@ const { t } = useI18n()
 const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
-const oidcError = computed(() => readOidcQuery(route.query).error)
+// The ?oidc_error= notice is about the last single sign-on attempt; once a
+// password attempt starts, only that attempt's error is shown.
+const oidcDismissed = ref(false)
+const oidcError = computed(() => (oidcDismissed.value ? null : readOidcQuery(route.query).error))
 const redirect = computed(() => safeRedirect(route.query.redirect))
 const form = reactive({ username: '', password: '', totp: '' })
 const step = ref<'password' | 'totp'>('password')
@@ -25,6 +28,7 @@ const codeInput = useTemplateRef<HTMLInputElement>('code')
 
 async function submit(): Promise<void> {
   error.value = ''
+  oidcDismissed.value = true
   busy.value = true
   try {
     const result = await auth.login(form.username.trim(), form.password, step.value === 'totp' ? form.totp.trim() : undefined)

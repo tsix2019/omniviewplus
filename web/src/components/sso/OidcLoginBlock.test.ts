@@ -58,8 +58,45 @@ describe('OidcLoginBlock', () => {
     await flushPromises()
     expect(w.find('[data-action="oidc"]').text()).toBe('<b>Company SSO</b>')
     expect(w.find('[data-action="oidc"] b').exists()).toBe(false)
-    expect(w.find('details').text()).toContain('Administrator sign-in')
-    expect(w.find('details [data-testid="password"]').exists()).toBe(true)
+    const toggle = w.get('[data-action="admin-password"]')
+    expect(toggle.text()).toBe('Administrator sign-in')
+    expect(toggle.attributes('aria-expanded')).toBe('false')
+    const panel = w.get(`#${toggle.attributes('aria-controls')}`)
+    expect(panel.find('[data-testid="password"]').exists()).toBe(true)
+    expect(panel.attributes('hidden')).toBeDefined()
+    await toggle.trigger('click')
+    expect(toggle.attributes('aria-expanded')).toBe('true')
+    expect(panel.attributes('hidden')).toBeUndefined()
+  })
+
+  it('keeps the password form mounted and focused while the providers load', async () => {
+    for (const adminOnly of [false, true]) {
+      let answer: (v: unknown) => void = () => {}
+      vi.mocked(apiFetch).mockImplementation(() => new Promise((resolve) => (answer = resolve)))
+      const w = mount(OidcLoginBlock, {
+        props: { oidcError: null, navigate: vi.fn() },
+        slots: { default: '<form data-testid="password"><input data-testid="user" /></form>' },
+        attachTo: document.body,
+        ...mountOptions(),
+      })
+      const input = w.get('[data-testid="user"]').element as HTMLInputElement
+      input.focus()
+      answer({ password: true, password_admin_only: adminOnly, oidc: { enabled: true, label: '' } })
+      await flushPromises()
+      expect(w.find('[data-action="oidc"]').exists()).toBe(true)
+      expect(w.get('[data-testid="user"]').element).toBe(input)
+      expect(document.activeElement).toBe(input)
+      if (adminOnly) expect(w.get('[data-action="admin-password"]').attributes('aria-expanded')).toBe('true')
+      w.unmount()
+    }
+  })
+
+  it('marks no plain text as a separator', async () => {
+    vi.mocked(apiFetch).mockResolvedValue({ password: true, password_admin_only: false, oidc: { enabled: true, label: '' } })
+    const w = mountBlock()
+    await flushPromises()
+    expect(w.text()).toContain('or')
+    expect(w.find('[role="separator"]').exists()).toBe(false)
   })
 
   it('hides the button while the password form asks for the code', async () => {

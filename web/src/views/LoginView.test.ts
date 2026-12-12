@@ -94,4 +94,17 @@ describe('LoginView', () => {
     expect(w.findComponent({ name: 'OidcLoginBlock' }).props('hideOidc')).toBe(false)
     w.unmount()
   })
+
+  it('drops the single sign-on error once a password attempt starts', async () => {
+    const { w } = await setup('/login?oidc_error=not_authorized')
+    expect(w.findComponent({ name: 'OidcLoginBlock' }).props('oidcError')).toBe('not_authorized')
+    await w.find('input[autocomplete="username"]').setValue('admin')
+    await w.find('input[type="password"]').setValue('nope')
+    api.mockRejectedValueOnce(new ApiError(401, 'invalid_credentials', 'bad'))
+    await w.find('form').trigger('submit')
+    await flushPromises()
+    expect(w.findComponent({ name: 'OidcLoginBlock' }).props('oidcError')).toBeNull()
+    expect(w.findAll('[role="alert"]')).toHaveLength(1)
+    w.unmount()
+  })
 })
