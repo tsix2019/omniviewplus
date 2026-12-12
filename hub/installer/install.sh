@@ -59,16 +59,18 @@ export LC_ALL
 # Every variable this script sets, so that none keeps a value or the export
 # flag from the caller's environment: an exported TOKEN or batch would
 # otherwise carry the token to every command run below (m3).
-unset ARCH BIN CARRIED CFG_MOVED DRY_RUN ENABLE_DOCKER ENABLE_SMART ENROLL \
-  FEED FEED_APK_SHA256 FEED_DEFAULT FEED_PIN FEED_PLACEHOLDER FEED_URL \
-  FEED_URL_GIVEN FEED_USIGN_SHA256 FETCH_TOOL GRANT HAVE_CURL HAVE_UCLIENT \
-  HUB HUB_DEFAULT INIT INSECURE INSECURE_WARNED INSTALL_DIR KEY_FP \
-  LEGACY_ENABLED MIRROR NAME NO_FEED NO_SERVICE OPENWRT OS PKG PKGS PKG_ARCH \
-  PLACING PM PROBE_WRITE PURGE REPO ROLLBACK ROOT SERIES SHA_TOOL TAKEOVER \
-  TMP TOKEN UNINSTALL WGET_KIND b back base batch bin c cfg conf d data dir \
-  f file foreign fp got gw h hdr helper_path helper_service hook hook_value \
+unset ARCH BIN CARRIED CFG_MODE CFG_MOVED DRY_RUN ENABLE_DOCKER ENABLE_SMART \
+  ENROLL FEED FEED_APK_SHA256 FEED_DEFAULT FEED_PENDING FEED_PIN \
+  FEED_PLACEHOLDER FEED_URL FEED_URL_GIVEN FEED_USIGN_SHA256 FETCH_TOOL \
+  GRANT HAVE_CURL HAVE_UCLIENT HUB HUB_DEFAULT INIT INSECURE INSECURE_WARNED \
+  INSTALL_DIR KEY_FP LEGACY_ENABLED LEGACY_RUNNING LEGACY_STOPPED MIRROR \
+  NAME NO_FEED NO_SERVICE OPENWRT OS PKG PKGS PKG_ARCH PLACING PM \
+  PROBE_WRITE PURGE REPO ROLLBACK ROOT SERIES SHA_TOOL TAKEOVER TMP TOKEN \
+  UNINSTALL WGET_KIND b back base batch bin c cfg conf d data dir f file \
+  foreign fp got gw h hdr helper_path helper_service hook hook_value \
   hub_authority info init initscript is_root key left legacy m machine me \
-  mine new old p pkgs plist rnd root svc_uid unit v want wget_version ww
+  mine n new old p pkgs plist pm_bits rnd root sig svc_uid unit v want \
+  wget_version ww
 
 # Filled in by the hub when it serves this script (the hub only fills in an
 # address made of URL-safe characters); empty when run from a plain copy.
@@ -143,8 +145,14 @@ PKGS=''     # the packages to install from the feed
 TAKEOVER=''
 ROLLBACK=0
 LEGACY_ENABLED=0
+LEGACY_RUNNING=0
+LEGACY_STOPPED=0
 CFG_MOVED=0
+CFG_MODE=''
 CARRIED=''
+# The feed was added by this run and is to be removed again if the run
+# stops before the package's agent is installed.
+FEED_PENDING=0
 
 log() { printf 'ovp-install: %s\n' "$*"; }
 die() {
@@ -740,9 +748,13 @@ cleanup() {
   if [ -n "$PLACING" ]; then
     rm -f "$PLACING"
   fi
-  # A takeover whose package install did not finish (see openwrt_install).
+  # A takeover whose package install did not finish (see openwrt_install),
+  # or a feed added by a run that stopped before the install.
   if [ "$ROLLBACK" -eq 1 ]; then
     openwrt_rollback
+  elif [ "$FEED_PENDING" -eq 1 ]; then
+    FEED_PENDING=0
+    (openwrt_drop_feeds) || true
   fi
   if [ -n "$TMP" ]; then
     rm -rf "$TMP"
@@ -1106,21 +1118,38 @@ openwrt_check_cpu() {
 # nothing.
 openwrt_check_signatures() {
   if [ "$PM" = apk ]; then
-    # apk 3 reads its long options from /etc/apk/config, or from the file
-    # APK_CONFIG names; "allow-untrusted" there turns the check off (m6,
-    # checked on 25.12.6).
-    for c in "$ROOT/etc/apk/config" "${APK_CONFIG:-}"; do
+    # apk 3.0.5 reads its long options from the file APK_CONFIG names, else
+    # /etc/apk/config, else /lib/apk/config. In any of them, allow-untrusted
+    # turns the signature check off, and keys-dir replaces /etc/apk/keys,
+    # where the pinned key goes (both checked on 25.12.6). All three files
+    # are looked at, whichever apk reads.
+    for c in "${APK_CONFIG:-}" "$ROOT/etc/apk/config" "$ROOT/lib/apk/config"; do
       if [ -z "$c" ] || [ ! -f "$c" ]; then
         continue
       fi
-      if grep -Eq '^[[:space:]]*(--)?allow-untrusted([[:space:]=]|$)' "$c"; then
-        die "apk accepts packages without a valid signature on this router ($c has an allow-untrusted line), so the packages from the feed could not be verified; remove that line, or run this with --no-feed"
+      if grep -Eq '^[[:space:]]*(--)?(allow-untrusted|keys-dir)([[:space:]=]|$)' "$c"; then
+        die "apk on this router accepts packages without a valid signature, or takes its keys from elsewhere ($c has an allow-untrusted or keys-dir line), so the packages from the feed could not be verified against the pinned key; remove that line, or run this with --no-feed"
       fi
     done
     return 0
   fi
-  if ! grep -Eq '^[[:space:]]*option[[:space:]]+check_signature([[:space:]]|$)' "$ROOT/etc/opkg.conf" 2>/dev/null; then
-    die "opkg does not check package signatures on this router (/etc/opkg.conf has no \"option check_signature\" line), so the packages from the feed could not be verified; add that line, or run this with --no-feed"
+  # opkg reads /etc/opkg.conf and /etc/opkg/*.conf. Checked on 24.10.8:
+  # without a check_signature option (in either place; its value is
+  # ignored) it checks no signature; force_checksum installs packages that
+  # do not match the signed index; verify_program replaces the signature
+  # check. force_signature is not a configuration option.
+  sig=0
+  for c in "$ROOT/etc/opkg.conf" "$ROOT"/etc/opkg/*.conf; do
+    [ -f "$c" ] || continue
+    if grep -Eq '^[[:space:]]*option[[:space:]]+(force_checksum|verify_program)([[:space:]]|$)' "$c"; then
+      die "opkg on this router is set to skip or replace the package checks ($c sets force_checksum or verify_program), so the packages from the feed could not be verified; remove that option, or run this with --no-feed"
+    fi
+    if grep -Eq '^[[:space:]]*option[[:space:]]+check_signature([[:space:]]|$)' "$c"; then
+      sig=1
+    fi
+  done
+  if [ "$sig" -eq 0 ]; then
+    die "opkg does not check package signatures on this router (no \"option check_signature\" line in /etc/opkg.conf or /etc/opkg/*.conf), so the packages from the feed could not be verified; add that line, or run this with --no-feed"
   fi
 }
 
@@ -1281,12 +1310,23 @@ openwrt_carry_state() {
       die "$new is not a directory"
     fi
     (umask 077 && mkdir -p "$new") || die "could not create $new"
+    CARRIED="$CARRIED $f"
     rm -f "$new/$f.new" || die "could not remove $new/$f.new"
     (umask 077 && set -C && cat "$old/$f" >"$new/$f.new") 2>/dev/null || die "could not copy $f to $new"
-    CARRIED="$CARRIED $f"
     mv -f "$new/$f.new" "$new/$f" || die "could not move $f into $new"
     log "copied /etc/ovp-agent/$f to /etc/omniviewplus, so that the router stays the same device"
   done
+}
+
+# perm_of FILE: the permission bits of FILE as a chmod argument such as
+# u=rw,g=r,o= (BusyBox may have no stat). Fails for set-id or sticky bits.
+perm_of() {
+  # shellcheck disable=SC2012 # BusyBox may lack stat; the name is fixed
+  pm_bits=$(ls -ld "$1" 2>/dev/null | cut -c2-10) || return 1
+  [ "${#pm_bits}" -eq 9 ] || return 1
+  case "$pm_bits" in *[!rwx-]*) return 1 ;; esac
+  printf 'u=%s,g=%s,o=%s' "$(printf '%s' "$pm_bits" | cut -c1-3 | tr -d -)" \
+    "$(printf '%s' "$pm_bits" | cut -c4-6 | tr -d -)" "$(printf '%s' "$pm_bits" | cut -c7-9 | tr -d -)"
 }
 
 # openwrt_leave_binary_install: an install made with --no-feed or "ovp-agent
@@ -1312,7 +1352,13 @@ openwrt_leave_binary_install() {
     if "$legacy" enabled >/dev/null 2>&1; then
       LEGACY_ENABLED=1
     fi
+    if "$legacy" running >/dev/null 2>&1; then
+      LEGACY_RUNNING=1
+    fi
+    # Recorded before the service is touched: from here on, a stop (a
+    # signal, a failed step) makes the rollback start it again (RR-1).
     ROLLBACK=1
+    LEGACY_STOPPED=1
     try "$legacy" stop
     try "$legacy" disable
     mv -f "$legacy" "$TAKEOVER/init" || die "could not move $legacy aside"
@@ -1332,9 +1378,10 @@ openwrt_leave_binary_install() {
   openwrt_carry_state
   cfg="$ROOT/etc/ovp-agent/config.yaml"
   if [ ! -L "$ROOT/etc/ovp-agent" ] && [ -f "$cfg" ] && [ ! -L "$cfg" ]; then
+    CFG_MODE=$(perm_of "$cfg") || CFG_MODE=''
     ROLLBACK=1
-    mv -f "$cfg" "$cfg.replaced-by-package" || die "could not rename $cfg"
     CFG_MOVED=1
+    mv -f "$cfg" "$cfg.replaced-by-package" || die "could not rename $cfg"
     chmod 0600 "$cfg.replaced-by-package" || die "could not make $cfg.replaced-by-package private"
     log "renamed /etc/ovp-agent/config.yaml to config.yaml.replaced-by-package: the package is configured in /etc/config/omniviewplus"
   fi
@@ -1346,6 +1393,7 @@ openwrt_leave_binary_install() {
 # what the user has to do.
 openwrt_rollback() {
   ROLLBACK=0
+  FEED_PENDING=0
   if openwrt_pkg_owned; then
     printf '%s\n' "ovp-install: the omniviewplus-agent package is partly installed, so the script install was not put back: remove the package with $PM, then run install.sh --no-feed with the same --hub; the device token is kept in /etc/ovp-agent" >&2
     return 0
@@ -1355,21 +1403,42 @@ openwrt_rollback() {
     mv -f "$TAKEOVER/ovp-agent" "$ROOT/usr/bin/ovp-agent" || back=0
   fi
   if [ -f "$TAKEOVER/init" ]; then
-    if mv -f "$TAKEOVER/init" "$ROOT/etc/init.d/ovp-agent"; then
+    mv -f "$TAKEOVER/init" "$ROOT/etc/init.d/ovp-agent" || back=0
+  fi
+  # config.yaml goes back before the service starts, which reads it.
+  cfg="$ROOT/etc/ovp-agent/config.yaml"
+  if [ "$CFG_MOVED" -eq 1 ] && [ -f "$cfg.replaced-by-package" ] && [ ! -e "$cfg" ]; then
+    mv -f "$cfg.replaced-by-package" "$cfg" || back=0
+  fi
+  if [ "$CFG_MOVED" -eq 1 ] && [ -f "$cfg" ]; then
+    if [ -n "$CFG_MODE" ]; then
+      chmod "$CFG_MODE" "$cfg" || back=0
+    else
+      back=0
+    fi
+  fi
+  for f in $CARRIED; do
+    rm -f "$ROOT/etc/omniviewplus/$f" "$ROOT/etc/omniviewplus/$f.new" || back=0
+  done
+  # The service was stopped (and disabled) before its init script was
+  # moved, or the run stopped in between: start it again wherever its init
+  # script is now, and check that it runs (RR-1).
+  init="$ROOT/etc/init.d/ovp-agent"
+  if [ "$LEGACY_STOPPED" -eq 1 ]; then
+    if [ -f "$init" ] && [ ! -L "$init" ]; then
       if [ "$LEGACY_ENABLED" -eq 1 ]; then
-        "$ROOT/etc/init.d/ovp-agent" enable || back=0
-        "$ROOT/etc/init.d/ovp-agent" start || back=0
+        "$init" enable || back=0
+      fi
+      if [ "$LEGACY_ENABLED" -eq 1 ] || [ "$LEGACY_RUNNING" -eq 1 ]; then
+        "$init" start || back=0
+      fi
+      if [ "$LEGACY_RUNNING" -eq 1 ] && ! openwrt_legacy_runs "$init"; then
+        back=0
       fi
     else
       back=0
     fi
   fi
-  if [ "$CFG_MOVED" -eq 1 ]; then
-    mv -f "$ROOT/etc/ovp-agent/config.yaml.replaced-by-package" "$ROOT/etc/ovp-agent/config.yaml" || back=0
-  fi
-  for f in $CARRIED; do
-    rm -f "$ROOT/etc/omniviewplus/$f" || back=0
-  done
   # In a subshell: a failure there must not end the trap.
   (openwrt_drop_feeds) || back=0
   if [ "$back" -eq 1 ]; then
@@ -1377,6 +1446,19 @@ openwrt_rollback() {
   else
     printf '%s\n' "ovp-install: the package install failed, and the script install could not be put back completely: run install.sh --no-feed with the same --hub to install the plain binary again; the device token is kept in /etc/ovp-agent" >&2
   fi
+}
+
+# openwrt_legacy_runs INIT: procd runs the service again, within 5 seconds.
+openwrt_legacy_runs() {
+  n=0
+  while [ "$n" -lt 5 ]; do
+    if "$1" running >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 1
+    n=$((n + 1))
+  done
+  return 1
 }
 
 # openwrt_has_binary_install: what openwrt_leave_binary_install takes over.
@@ -1469,10 +1551,24 @@ pm_install() {
 # (see openwrt_feed_unusable). Sets PKGS; the LuCI packages are left out,
 # with a warning, when they cannot be installed.
 openwrt_prepare() {
+  # An installed package keeps its feed whatever happens here.
+  openwrt_pkg_owned || FEED_PENDING=1
   openwrt_add_feed
   pm_update
   if ! pm_check omniviewplus-agent; then
-    openwrt_drop_feeds
+    if [ "$FEED_PENDING" -eq 1 ]; then
+      openwrt_drop_feeds
+      FEED_PENDING=0
+    fi
+    # The dry run counts the old binary's 11 MB as used (m11).
+    if grep -Eqi 'only have [0-9]+ ?kb available|no space left|not enough (free )?space|insufficient (disk )?space' "$TMP/pm.log"; then
+      if openwrt_has_binary_install; then
+        openwrt_feed_unusable "there is not enough free flash for omniviewplus-agent while the script install's binary is still in place; free some space, or remove the script install first with install.sh --uninstall (its device token stays in /etc/ovp-agent) and run this again, or keep the plain binary with --no-feed"
+      else
+        openwrt_feed_unusable "there is not enough free flash for omniviewplus-agent (about 11 MB); free some space and run this again"
+      fi
+      return 1
+    fi
     openwrt_feed_unusable "$PM cannot install omniviewplus-agent from $(openwrt_feed_dir)/ (its messages are above)"
     return 1
   fi
@@ -1494,6 +1590,7 @@ openwrt_install() {
   pm_install omniviewplus-agent || die "$PM could not install omniviewplus-agent"
   # The package's agent is in place: nothing to put back any more.
   ROLLBACK=0
+  FEED_PENDING=0
   if [ "$PKGS" != omniviewplus-agent ]; then
     # shellcheck disable=SC2086 # the package list is meant to be split
     pm_install ${PKGS#omniviewplus-agent } ||
