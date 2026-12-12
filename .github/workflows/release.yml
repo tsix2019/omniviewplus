@@ -98,10 +98,12 @@ jobs:
 
       # Builds every archive and image, writes SHA256SUMS, signs it with
       # relsign (see "signs" in .goreleaser.yaml) and uploads everything to the
-      # draft release that release-please created. The release stays a draft
-      # (see "release" in .goreleaser.yaml), which update checks never see,
-      # until the next two steps have checked it; if any step fails, it is
-      # never published.
+      # draft release that release-please created. The GitHub release stays a
+      # draft (see "release" in .goreleaser.yaml), which update checks never
+      # see, until the next two steps have checked it; if any step fails, it is
+      # never published. The container images are different: this step pushes
+      # them to ghcr.io with their version tag before any check. Only "latest",
+      # which the install guides use, waits for the last step.
       - name: Build, sign and upload
         uses: goreleaser/goreleaser-action@v7
         with:
@@ -135,3 +137,20 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false
+
+      # GoReleaser pushed the images with their version tag only. "latest"
+      # moves now that the release is checked and published, by copying the
+      # version's multi-platform manifest; pre-releases never move it.
+      - name: Move the latest image tags
+        run: |
+          set -eu
+          version="${GITHUB_REF_NAME#v}"
+          case "${version%%+*}" in
+            *-*)
+              echo "pre-release $version: latest is not moved"
+              exit 0
+              ;;
+          esac
+          for image in ghcr.io/tsix2019/omniviewplus-hub ghcr.io/tsix2019/omniviewplus-agent; do
+            docker buildx imagetools create --tag "$image:latest" "$image:$version"
+          done

@@ -201,9 +201,9 @@ dockers_v2:
     images:
       - ghcr.io/tsix2019/omniviewplus-hub
     tags:
+      # Only the version tag: "latest" is moved by the release workflow after
+      # the release is checked and published (.github/workflows/release.yml).
       - "{{ .Version }}"
-      # Pre-releases never move "latest" (an empty tag is skipped).
-      - "{{ if not .Prerelease }}latest{{ end }}"
     platforms:
       - linux/amd64
       - linux/arm64
@@ -226,9 +226,9 @@ dockers_v2:
     images:
       - ghcr.io/tsix2019/omniviewplus-agent
     tags:
+      # Only the version tag: "latest" is moved by the release workflow after
+      # the release is checked and published (.github/workflows/release.yml).
       - "{{ .Version }}"
-      # Pre-releases never move "latest" (an empty tag is skipped).
-      - "{{ if not .Prerelease }}latest{{ end }}"
     platforms:
       - linux/amd64
       - linux/arm64
