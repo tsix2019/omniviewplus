@@ -11,6 +11,7 @@ import FormField from '@/components/FormField.vue'
 import GlassCard from '@/components/GlassCard.vue'
 import OneTimeSecretDialog from '@/components/OneTimeSecretDialog.vue'
 import QrCode from '@/components/QrCode.vue'
+import OidcLinkCard from '@/components/sso/OidcLinkCard.vue'
 import SegmentedControl from '@/components/SegmentedControl.vue'
 import StatusPill from '@/components/StatusPill.vue'
 import type { Column } from '@/components/table'
@@ -20,6 +21,7 @@ import { errorText, notifyError } from '@/composables/useErrorText'
 import { useFieldErrors } from '@/composables/useFieldErrors'
 import { setTheme, themePref, type ThemePref } from '@/composables/useTheme'
 import { LOCALE_LABEL_KEYS } from '@/i18n'
+import { readOidcQuery } from '@/models/sso'
 import { hasErrors, intInRange, maxLength, required, type FormErrors } from '@/models/validation'
 import { useAuthStore } from '@/stores/auth'
 import { downloadText } from '@/utils/download'
@@ -224,6 +226,15 @@ const tokenColumns = computed<Column<ApiToken>[]>(() => [
 ])
 
 onMounted(() => loadTokens().catch(notifyError))
+
+// Captured once: the result of the OIDC callback is shown, then its two
+// parameters are removed from the address bar (force=1 and others stay).
+const oidcResult = readOidcQuery(route.query)
+onMounted(() => {
+  if (!('oidc_error' in route.query) && !('oidc_linked' in route.query)) return
+  const { oidc_error: _error, oidc_linked: _linked, ...rest } = route.query
+  void router.replace({ query: rest })
+})
 </script>
 
 <template>
@@ -295,6 +306,8 @@ onMounted(() => loadTokens().catch(notifyError))
       <div v-else><button type="button" class="btn btn--primary" :disabled="totp.busy" @click="beginTotp">{{ t('account.totpEnable') }}</button></div>
       <p v-if="totp.error" class="notice notice--crit" role="alert">{{ totp.error }}</p>
     </GlassCard>
+
+    <OidcLinkCard :oidc-error="oidcResult.error" :linked="oidcResult.linked" />
 
     <GlassCard :title="t('account.tokens')">
       <template #actions>

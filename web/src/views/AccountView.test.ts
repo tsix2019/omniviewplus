@@ -33,7 +33,7 @@ describe('AccountView', () => {
     const opts = mountOptions()
     useAuthStore().replaceUser({ id: 1, username: 'u', role: 'viewer', locale: '', totp_enabled: false, must_change_password: false, disabled: false, created_at: 1 })
     api.mockResolvedValueOnce({ items: [], next_cursor: null }) // GET /api/v1/me/tokens
-    const w = mount(AccountView, { global: { ...opts.global, plugins: [...opts.global.plugins, router] } })
+    const w = mount(AccountView, { global: { ...opts.global, plugins: [...opts.global.plugins, router], stubs: { ...opts.global.stubs, OidcLinkCard: true } } })
     await flushPromises()
     expect(w.find(QR).exists()).toBe(false)
 
@@ -65,7 +65,7 @@ describe('AccountView: turning off two-step verification', () => {
       if (path === '/api/v1/me' && method === 'GET') return { user: { ...enabled, totp_enabled: false } }
       return undefined
     })
-    const w = mount(AccountView, { global: { ...opts.global, plugins: [...opts.global.plugins, router] } })
+    const w = mount(AccountView, { global: { ...opts.global, plugins: [...opts.global.plugins, router], stubs: { ...opts.global.stubs, OidcLinkCard: true } } })
     await flushPromises()
     await w.findAll('button').find((b) => b.text() === 'Turn off')!.trigger('click')
     await flushPromises()
@@ -134,7 +134,7 @@ describe('AccountView: a failed user reload after a change that worked', () => {
       if (p === '/api/v1/me/totp/confirm') return { recovery_codes: ['aaaaa-bbbbb'] }
       return undefined
     })
-    const w = mount(AccountView, { global: { ...opts.global, plugins: [...opts.global.plugins, router] } })
+    const w = mount(AccountView, { global: { ...opts.global, plugins: [...opts.global.plugins, router], stubs: { ...opts.global.stubs, OidcLinkCard: true } } })
     await flushPromises()
     return { w, router }
   }
@@ -180,5 +180,23 @@ describe('AccountView: a failed user reload after a change that worked', () => {
     expect(toastTexts()).toContain('error: The hub cannot be reached. Check your connection.')
     expect(useAuthStore().user?.must_change_password).toBe(false)
     expect(router.currentRoute.value.name).toBe('overview')
+  })
+})
+
+describe('AccountView: the result of linking a single sign-on identity', () => {
+  it('passes the callback result to the card and removes only its parameters from the address', async () => {
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/account', name: 'account', component: AccountView }, { path: '/about', name: 'about', component: Blank }, { path: '/', name: 'overview', component: Blank }] })
+    await router.push('/account?force=1&oidc_error=subject_in_use&oidc_linked=0')
+    const opts = mountOptions()
+    useAuthStore().replaceUser({ id: 1, username: 'u', role: 'viewer', locale: '', totp_enabled: false, must_change_password: true, disabled: false, created_at: 1 })
+    api.mockReset()
+    api.mockImplementation(async () => ({ items: [], next_cursor: null }))
+    const Card = { name: 'OidcLinkCard', props: ['oidcError', 'linked'], render: () => null }
+    const w = mount(AccountView, { global: { ...opts.global, plugins: [...opts.global.plugins, router], stubs: { ...opts.global.stubs, OidcLinkCard: Card } } })
+    await flushPromises()
+    const card = w.findComponent({ name: 'OidcLinkCard' })
+    expect(card.props('oidcError')).toBe('subject_in_use')
+    expect(card.props('linked')).toBe(false)
+    expect(router.currentRoute.value.query).toEqual({ force: '1' })
   })
 })

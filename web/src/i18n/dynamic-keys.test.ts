@@ -11,6 +11,7 @@ import { SORT_KEYS } from '@/models/overview'
 import { KINDS, PROBE_STATUSES } from '@/models/probeWizard'
 import { INCIDENT_STATUSES, ITEM_TYPES, THEMES } from '@/models/statusPages'
 import { metricLabelKey, RULE_KINDS, RULE_METRICS, SCOPE_TYPES } from '@/models/rules'
+import { OIDC_ERROR_CODES, SETTINGS_ERRORS } from '@/models/sso'
 import { CYCLE_KINDS, DIRECTIONS } from '@/models/traffic'
 import en from './en.json'
 
@@ -58,6 +59,10 @@ describe('keys built at run time', () => {
       ...ITEM_TYPES.map((s) => `statusPages.items.type.${s}`),
       ...THEMES.map((s) => `statusPages.themes.${s}`),
       ...['slug', 'title', 'description', 'domain', 'domainPanel', 'items', 'itemName', 'itemTarget', 'incidentTitle', 'incidentBody', 'conflict', 'limit'].map((e) => `statusPages.errors.${e}`),
+      ...OIDC_ERROR_CODES.map((c) => `sso.errors.${c}`),
+      ...['unknown', 'link_not_authorized'].map((c) => `sso.errors.${c}`),
+      ...SETTINGS_ERRORS.map((e) => `sso.settings.errors.${e}`),
+      ...['no_password', 'oidc_disabled', 'oidc_provider_unreachable', 'public_url_required', 'password_login_disabled'].map((c) => `errors.${c}`),
       ...CHANNEL_TYPES.flatMap((c) => [`channels.type.${c}`, `channels.help.${c}`, ...CHANNEL_FIELDS[c].map((f) => `channels.field.${f.key}`)]),
     ]
     expect(need.filter((k) => !EN.has(k))).toEqual([])
