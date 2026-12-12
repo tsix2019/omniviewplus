@@ -4,6 +4,7 @@ package main
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -416,6 +417,40 @@ func TestInstallProcd(t *testing.T) {
 	}
 	if saved.StateDir != "/etc/ovp-agent" {
 		t.Errorf("state_dir = %q, want /etc/ovp-agent", saved.StateDir)
+	}
+}
+
+// A reinstall removes the backup of an earlier upgrade, which would
+// otherwise count as an upgrade awaiting confirmation.
+func TestInstallRemovesAnUpgradeBackup(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		markers []string
+		bin     string
+	}{
+		{"procd", []string{"etc/openwrt_release"}, "/usr/bin/ovp-agent"},
+		{"openrc", []string{"sbin/openrc-run"}, "/opt/ovp-agent/ovp-agent"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, rec := fakeSystem(t, "linux", nil, tc.markers...)
+			rec.userExists = true
+			if err := os.MkdirAll(filepath.Dir(s.path(tc.bin)), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for _, suffix := range []string{".bak", ".failed"} {
+				if err := os.WriteFile(s.path(tc.bin)+suffix, []byte("old"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := s.install(testConfig(), testExe); err != nil {
+				t.Fatal(err)
+			}
+			for _, suffix := range []string{".bak", ".failed"} {
+				if _, err := os.Lstat(s.path(tc.bin) + suffix); !errors.Is(err, fs.ErrNotExist) {
+					t.Errorf("%s%s is still there: %v", tc.bin, suffix, err)
+				}
+			}
+		})
 	}
 }
 

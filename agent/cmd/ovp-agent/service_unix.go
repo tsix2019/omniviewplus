@@ -398,6 +398,14 @@ func (s *system) install(cfg *config.Config, exe string) (string, error) {
 			return "", fmt.Errorf("install the binary to %s: %w", bin, err)
 		}
 	}
+	// A backup left by an earlier upgrade would count as an upgrade that
+	// awaits confirmation: the installed binary would roll back to it if it
+	// ever failed to start (upgrade.RollBackFailedStart). The root-owned
+	// layout removed it above already. Unlinking never follows a symlink.
+	if !rootOwned {
+		os.Remove(s.path(bin) + ".bak")
+		os.Remove(s.path(bin) + ".failed")
+	}
 	if dedicatedUser {
 		if err := s.link(ownedBinPath, localBinPath); err != nil {
 			return "", err

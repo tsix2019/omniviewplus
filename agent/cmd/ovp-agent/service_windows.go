@@ -571,6 +571,10 @@ func installWindowsService(cfg *config.Config, exe string) (string, error) {
 	if err := placeBinary(exe, bin); err != nil {
 		return "", fmt.Errorf("install the binary to %s: %w", bin, err)
 	}
+	// A backup left by an earlier upgrade would count as an upgrade that
+	// awaits confirmation (upgrade.RollBackFailedStart).
+	os.Remove(bin + ".bak")
+	os.Remove(bin + ".failed")
 	for _, args := range programDirACL(filepath.Dir(bin)) {
 		if err := icacls(args[0], args[1:]...); err != nil {
 			return "", err
