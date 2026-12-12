@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -522,5 +523,67 @@ func TestMeOIDC_UnlinkAudit(t *testing.T) {
 		if got[i] != want[i] {
 			t.Fatalf("user.oidc_unlink details = %v, want %v", got, want)
 		}
+	}
+}
+
+// The phase-1 CSRF rule guards link start and unlink for cookie sessions: a
+// foreign or missing Origin, or a non-JSON body, is refused with 403
+// csrf_failed before the handler runs, so the password is never checked
+// and nothing counts toward the lockout.
+func TestMeOIDC_CSRF(t *testing.T) {
+	ctx := context.Background()
+	f := newFlowFixture(t, nil)
+	sess := sessionOf(t, f.e, auth.RoleViewer)
+	viewer := f.e.UserID(auth.RoleViewer)
+	if err := f.e.Store.LinkOIDCSubject(ctx, viewer, f.key("sub-alice")); err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]func(*http.Request){
+		"cross-origin Origin": func(r *http.Request) { r.Header.Set("Origin", "https://evil.example") },
+		"missing Origin":      func(r *http.Request) { r.Header.Del("Origin") },
+		"text/plain body":     func(r *http.Request) { r.Header.Set("Content-Type", "text/plain") },
+	}
+	for name, tweak := range cases {
+		for _, c := range []struct {
+			method, path string
+			body         any
+		}{
+			{http.MethodPost, meLinkPath, linkBody("wrong password 123", "")},
+			{http.MethodDelete, meOIDCPath, map[string]any{}},
+		} {
+			req := browserRequest(t, c.method, c.path, c.body, sess)
+			tweak(req)
+			rec := httptest.NewRecorder()
+			f.e.Handler.ServeHTTP(rec, req)
+			if rec.Code != http.StatusForbidden || errorCode(rec) != "csrf_failed" {
+				t.Fatalf("%s: %s %s = %d %s", name, c.method, c.path, rec.Code, rec.Body)
+			}
+			if findCookie(rec.Header(), flowCookieName) != nil {
+				t.Fatalf("%s: the flow cookie was set", name)
+			}
+		}
+	}
+	if n := f.audits(t, "user.oidc_link_fail"); n != 0 {
+		t.Fatalf("the password was checked %d times", n)
+	}
+	if u, _ := f.e.Store.OIDCUserByID(ctx, viewer); u.Subject != f.key("sub-alice") {
+		t.Fatalf("subject = %q: an unlink went through", u.Subject)
+	}
+	// Six refused attempts with a wrong password: no lockout.
+	sessionOf(t, f.e, auth.RoleViewer)
+}
+
+// Failed link starts count on the client address too, as failed sign-ins
+// do: after five by one user, another user's password login from the same
+// address is locked.
+func TestMeOIDC_LinkFailuresCountOnTheAddress(t *testing.T) {
+	f := newFlowFixture(t, nil)
+	sess := sessionOf(t, f.e, auth.RoleViewer)
+	for range 5 {
+		browse(t, f.e, http.MethodPost, meLinkPath, linkBody("wrong password 123", ""), sess)
+	}
+	resp := passwordLogin(f.e, "operator", hubtest.Password)
+	if resp.Status != http.StatusTooManyRequests || resp.ErrorCode() != "locked" {
+		t.Fatalf("operator login from the same address = %d %s", resp.Status, resp.Body)
 	}
 }
