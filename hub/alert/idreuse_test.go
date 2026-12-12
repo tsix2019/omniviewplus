@@ -279,3 +279,57 @@ func TestEditedRuleKeepsItsAlert(t *testing.T) {
 		t.Fatalf("sent %v, want nothing", got)
 	}
 }
+
+// A rule deleted while the hub is down (or just before it stops) leaves no
+// firing row behind: DeleteAlertRule resolves it, so a restarted engine does
+// not load it and hand it to a new rule that reuses the id.
+func TestRuleDeletedBeforeRestartDoesNotLeaveFiringRow(t *testing.T) {
+	e := newEngEnv(t)
+	ctx := context.Background()
+	if err := e.eng.load(ctx); err != nil { // seeds the default rules first
+		t.Fatal(err)
+	}
+	dev := e.device("web-1", "")
+	ruleID := e.rule(store.AlertRule{Name: "Old CPU", Kind: "metric", Metric: "cpu", Label: "", Threshold: 90,
+		ChannelIDs: []int64{4}, CreatedAt: e.clk.Now().UnixMilli()})
+	e.sample(dev, "cpu", "", 95)
+	e.tick()
+	old := e.firing()
+	if len(old) != 1 {
+		t.Fatalf("setup: firing %+v", old)
+	}
+
+	// The hub stops right after the rule is deleted; no sweep runs.
+	e.clk.Advance(time.Second)
+	if err := e.st.DeleteAlertRule(ctx, ruleID); err != nil {
+		t.Fatal(err)
+	}
+	if f := e.firing(); len(f) != 0 {
+		t.Fatalf("firing after the delete: %+v", f)
+	}
+
+	eng2 := NewEngine(e.st, nil, nil, e.bus, e.clk, "")
+	out2 := &fakeSender{}
+	eng2.n = out2
+	if err := eng2.load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	again := e.rule(store.AlertRule{Name: "New CPU", Kind: "metric", Metric: "cpu", Label: "", Threshold: 80,
+		ChannelIDs: []int64{4}, CreatedAt: e.clk.Now().UnixMilli()})
+	if again != ruleID {
+		t.Fatalf("recreated rule got id %d, want the reused id %d", again, ruleID)
+	}
+	e.clk.Advance(time.Second)
+	e.sample(dev, "cpu", "", 95)
+	if err := eng2.evalOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	firing := e.firing()
+	if len(firing) != 1 || firing[0].ID == old[0].ID || firing[0].Title != "New CPU: web-1" {
+		t.Fatalf("firing %+v, want only a new row of the new rule (old row %d)", firing, old[0].ID)
+	}
+	if got := eventsOf(out2.take()); !reflect.DeepEqual(got, []string{"fired"}) {
+		t.Fatalf("sent %v, want one [fired] for the new rule", got)
+	}
+}

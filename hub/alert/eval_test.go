@@ -322,10 +322,9 @@ func TestFailedReadSkipsTheSweep(t *testing.T) {
 		e.nextEvent()
 	}
 
-	// The memory alert is now an orphan; a sweep would resolve it.
-	if err := e.st.DeleteAlertRule(context.Background(), memRule); err != nil {
-		t.Fatal(err)
-	}
+	// The memory alert is now an orphan; a sweep would resolve it. The row
+	// goes without DeleteAlertRule, which would resolve the alert itself.
+	e.exec(`DELETE FROM alert_rules WHERE id=?`, memRule)
 	fail := errors.New("database is locked")
 	realDevices, realSilences, realProbes := e.eng.listDevices, e.eng.listSilences, e.eng.listProbes
 	breaks := []struct {

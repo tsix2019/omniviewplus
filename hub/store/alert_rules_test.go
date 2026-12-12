@@ -6,6 +6,7 @@ import (
 	"errors"
 	"reflect"
 	"testing"
+	"time"
 )
 
 func TestAlertRuleCRUD(t *testing.T) {
@@ -107,4 +108,74 @@ func TestAlertRuleMalformedChannelIDs(t *testing.T) {
 	if list, err := st.ListAlertRules(ctx); err == nil {
 		t.Fatalf("list: want decode error, got %+v", list)
 	}
+}
+
+// Deleting a rule resolves its open alerts in the same transaction, matched
+// by the "rule:<id>:" key prefix only: rule 30's alert and the alert of
+// probe 3 stay open, as does an already resolved row's resolved_at.
+func TestDeleteAlertRuleResolvesItsAlerts(t *testing.T) {
+	st, clk := openTest(t)
+	ctx := context.Background()
+	dev, err := st.CreateDevice(ctx, "web-1", "", "hash-web-1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []int64{3, 30} {
+		r := AlertRule{Name: "CPU", ScopeType: "global", Kind: "metric", Metric: "cpu.usage", Op: ">", Threshold: 90,
+			Severity: "warning", Enabled: true, CreatedAt: t0}
+		got, err := st.CreateAlertRule(ctx, &r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mustExec(t, st, `UPDATE alert_rules SET id=? WHERE id=?`, id, got)
+	}
+	three, thirty := int64(3), int64(30)
+	earlier := t0 - 5000
+	insert := func(rule *int64, key string, resolved *int64) int64 {
+		t.Helper()
+		id, err := st.InsertAlert(ctx, &Alert{RuleID: rule, DeviceID: dev, Key: key, Kind: "metric", Severity: "warning",
+			Title: key, Detail: "d", FiredAt: t0 - 10_000, ResolvedAt: resolved})
+		if err != nil {
+			t.Fatalf("insert %s: %v", key, err)
+		}
+		return id
+	}
+	own := insert(&three, "rule:3:dev:1:", nil)
+	ownLabel := insert(&three, "rule:3:dev:1:/var", nil)
+	ownOld := insert(&three, "rule:3:dev:1:/tmp", &earlier)
+	other := insert(&thirty, "rule:30:dev:1:", nil)
+	probe := insert(nil, "probe:3", nil)
+
+	clk.Advance(time.Minute)
+	if err := st.DeleteAlertRule(ctx, 3); err != nil {
+		t.Fatal(err)
+	}
+	now := clk.Now().UnixMilli()
+	want := map[int64]*int64{own: &now, ownLabel: &now, ownOld: &earlier, other: nil, probe: nil}
+	for id, w := range want {
+		a, err := st.GetAlert(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if (a.ResolvedAt == nil) != (w == nil) || (w != nil && *a.ResolvedAt != *w) {
+			t.Errorf("alert %s: resolved_at %v, want %v", a.Key, ptrVal(a.ResolvedAt), ptrVal(w))
+		}
+	}
+
+	// A missing rule is ErrNotFound, and the transaction resolves nothing.
+	seven := int64(7)
+	stray := insert(&seven, "rule:7:dev:1:", nil)
+	if err := st.DeleteAlertRule(ctx, 7); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("delete missing: %v", err)
+	}
+	if a, _ := st.GetAlert(ctx, stray); a.ResolvedAt != nil {
+		t.Fatalf("deleting a missing rule resolved %s", a.Key)
+	}
+}
+
+func ptrVal(p *int64) any {
+	if p == nil {
+		return nil
+	}
+	return *p
 }

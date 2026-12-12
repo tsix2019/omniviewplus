@@ -109,6 +109,12 @@ func (s *Store) UpdateAlertRule(ctx context.Context, r *AlertRule) error {
 	})
 }
 
+// DeleteAlertRule deletes rule id and, in the same transaction, resolves its
+// open alerts: those whose key starts with "rule:<id>:" (hub/alert's key of a
+// metric rule). Otherwise a hub restarted before its sweep would load them
+// as firing and hand them to a new rule that reuses the id. Offline alerts
+// carry a rule_id too, but their key "offline:dev:<n>" is shared by every
+// offline rule, so they are left to the engine.
 func (s *Store) DeleteAlertRule(ctx context.Context, id int64) error {
 	return s.Write(ctx, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, `DELETE FROM alert_rules WHERE id=?`, id)
@@ -118,7 +124,13 @@ func (s *Store) DeleteAlertRule(ctx context.Context, id int64) error {
 		if n, _ := res.RowsAffected(); n == 0 {
 			return ErrNotFound
 		}
-		return nil
+		// A range instead of LIKE: it uses alerts_key_fired and has no
+		// wildcards. ';' is the character after ':', and the trailing ':'
+		// keeps "rule:5:" from matching "rule:50:".
+		prefix := fmt.Sprintf("rule:%d:", id)
+		_, err = tx.ExecContext(ctx, `UPDATE alerts SET resolved_at=? WHERE resolved_at IS NULL AND "key" >= ? AND "key" < ?`,
+			s.nowMS(), prefix, prefix[:len(prefix)-1]+";")
+		return err
 	})
 }
 
