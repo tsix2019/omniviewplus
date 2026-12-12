@@ -234,7 +234,10 @@ Maintainer steps:
    - that every feed on an affected router is exposed, not only ours;
    - the user steps below.
 
-User steps (for the advisory). Set `OLD` to the old SHA-256 from the advisory:
+User steps (for the advisory). Set `OLD` to the old SHA-256 from the advisory
+that fits the router: the old `FEED_USIGN_SHA256` on an opkg router
+(OpenWrt 24.10), the old `FEED_APK_SHA256` on an apk router (OpenWrt 25.12).
+For example `OLD=0123…` with the full 64 hex digits.
 
 1. At once, remove the old key from the router. Until it is gone, run
    `opkg update` or `apk update` only over a trusted network.
@@ -243,18 +246,33 @@ User steps (for the advisory). Set `OLD` to the old SHA-256 from the advisory:
      by hand with `opkg-key add`:
 
      ```sh
-     for f in /etc/opkg/keys/*; do [ "$(sha256sum "$f" | cut -d ' ' -f 1)" = "$OLD" ] && echo "$f"; done
+     if [ ${#OLD} -ne 64 ]; then echo "set OLD to the old FEED_USIGN_SHA256 first"; else
+       found=0
+       for f in /etc/opkg/keys/*; do
+         [ "$(sha256sum "$f" | cut -d ' ' -f 1)" = "$OLD" ] && { echo "$f"; found=1; }
+       done
+       [ "$found" = 1 ] || echo "no key with this SHA-256: check OLD; the key may already be gone"
+     fi
      ```
 
      Delete each file it prints (`rm -f`), and remove the line with the same
      path from `/etc/sysupgrade.conf`.
-   - apk (25.12): the key is `/etc/apk/keys/omniviewplus.pem`. Check it with
-     `sha256sum /etc/apk/keys/omniviewplus.pem`, then
-     `rm -f /etc/apk/keys/omniviewplus.pem`.
+   - apk (25.12): the key is `/etc/apk/keys/omniviewplus.pem`. Check that
+     `sha256sum /etc/apk/keys/omniviewplus.pem` prints `OLD`, then
+     `rm -f /etc/apk/keys/omniviewplus.pem`. Also remove the lines
+     `/etc/apk/keys/omniviewplus.pem` and
+     `/etc/apk/repositories.d/omniviewplus.list` from `/etc/sysupgrade.conf`.
 2. Upgrade the hub to the release named in the advisory. Only that hub serves
-   an install.sh with the new pins:
-   `uclient-fetch -qO- https://HUB/install.sh | grep '^FEED_'` must print the
-   new values. Here `HUB` is your hub's address.
+   an install.sh with the new pins. Fetch it from the hub's address exactly as
+   the panel's install command uses it, with its scheme and port (for example
+   `http://192.168.1.10:4399`):
+
+   ```sh
+   uclient-fetch -qO- "your hub URL/install.sh" | grep -E '^FEED_(USIGN|APK)_SHA256='
+   ```
+
+   Replace `your hub URL` with that address. The command must print the new
+   values from the advisory.
 3. Run the install command from the panel again. It installs the new key and
    the feed line.
 4. Verify:
