@@ -340,3 +340,22 @@ func TestPemPrintsEmbeddedKey(t *testing.T) {
 		t.Errorf("pem with an argument: exit %d, want 2", code)
 	}
 }
+
+// publicKeyPEM refuses anything but a base64 Ed25519 public key.
+func TestPublicKeyPEMRejectsBadKeys(t *testing.T) {
+	for name, key := range map[string]string{
+		"bad base64":   "not base64!",
+		"31 bytes":     base64.StdEncoding.EncodeToString(make([]byte, ed25519.PublicKeySize-1)),
+		"33 bytes":     base64.StdEncoding.EncodeToString(make([]byte, ed25519.PublicKeySize+1)),
+		"empty":        "",
+		"private seed": base64.StdEncoding.EncodeToString(make([]byte, ed25519.PrivateKeySize)),
+	} {
+		if out, err := publicKeyPEM(key); err == nil || out != "" {
+			t.Errorf("%s: got %q, %v; want an error", name, out, err)
+		}
+	}
+	if out, err := publicKeyPEM(base64.StdEncoding.EncodeToString(make([]byte, ed25519.PublicKeySize))); err != nil ||
+		out != "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n-----END PUBLIC KEY-----\n" {
+		t.Errorf("the all-zero key: got %q, %v", out, err)
+	}
+}
