@@ -1,6 +1,9 @@
 package store
 
-import "context"
+import (
+	"context"
+	"database/sql"
+)
 
 // LatestRow is the newest value of one series together with its device name.
 type LatestRow struct {
@@ -38,24 +41,26 @@ func (s *Store) LatestAll(ctx context.Context, sinceMS int64) ([]LatestRow, erro
 // probe costs one seek on the (probe_id, ts) primary key instead of a scan
 // of the whole raw table.
 func (s *Store) LatestProbeLatencies(ctx context.Context) (map[int64]int64, error) {
+	// The subquery is selected once and NULL (no results) is skipped here:
+	// filtering on it in SQL would evaluate it a second time per probe.
 	rows, err := s.Reader().QueryContext(ctx, `
-		SELECT id, ms FROM (
-			SELECT p.id AS id,
-			       (SELECT r.latency_ms FROM probe_results_raw r
-			         WHERE r.probe_id = p.id ORDER BY r.ts DESC LIMIT 1) AS ms
-			FROM probes p)
-		WHERE ms IS NOT NULL`)
+		SELECT p.id, (SELECT r.latency_ms FROM probe_results_raw r
+		               WHERE r.probe_id = p.id ORDER BY r.ts DESC LIMIT 1)
+		FROM probes p`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := map[int64]int64{}
 	for rows.Next() {
-		var id, ms int64
+		var id int64
+		var ms sql.NullInt64
 		if err := rows.Scan(&id, &ms); err != nil {
 			return nil, err
 		}
-		out[id] = ms
+		if ms.Valid {
+			out[id] = ms.Int64
+		}
 	}
 	return out, rows.Err()
 }
