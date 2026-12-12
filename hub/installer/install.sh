@@ -91,6 +91,7 @@ FEED_URL=''
 FEED_URL_GIVEN=0
 NO_SERVICE=0
 NO_FEED=0
+PURGE=0
 # '' = not given (the agent keeps the stored choice), 1 = grant, 0 = revoke.
 ENABLE_DOCKER=''
 ENABLE_SMART=''
@@ -161,7 +162,11 @@ Usage: install.sh [options]
                         --probe-write=false turns it off again
   --uninstall           remove the service and the binary; the installed
                         binary is not run, and the configuration file, the
-                        state directory and the service user are kept
+                        state directory and the service user are kept.
+                        OpenWrt: remove the packages and the feed, and keep
+                        /etc/config/omniviewplus and /etc/omniviewplus
+  --purge               OpenWrt, with --uninstall: remove those too, and
+                        /etc/ovp-agent (the device token is lost)
   --insecure-download   allow https downloads with BusyBox (non-GNU) wget,
                         which does not verify TLS certificates (not
                         recommended)
@@ -222,6 +227,7 @@ while [ $# -gt 0 ]; do
     --probe-write) PROBE_WRITE=1; shift ;;
     --probe-write=*) grant_value --probe-write "${1#*=}"; PROBE_WRITE=$GRANT; shift ;;
     --uninstall) UNINSTALL=1; shift ;;
+    --purge) PURGE=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     --insecure-download) INSECURE=1; shift ;;
     -h | --help) usage; exit 0 ;;
@@ -235,6 +241,9 @@ HUB="${HUB%/}"
 MIRROR="${MIRROR%/}"
 [ -n "$FEED_URL" ] || FEED_URL="$FEED_DEFAULT"
 FEED_URL="${FEED_URL%/}"
+if [ "$PURGE" -eq 1 ] && [ "$UNINSTALL" -eq 0 ]; then
+  die "--purge goes with --uninstall"
+fi
 
 detect_os() {
   case "$(uname -s)" in
@@ -1177,7 +1186,115 @@ EOF
   "$init" restart || die "could not start the omniviewplus service"
 }
 
+# openwrt_carry_state: the script install kept the device token and the
+# machine ID in /etc/ovp-agent, the package keeps them in /etc/omniviewplus
+# (P3-b). They are copied, not moved, so that a failed install leaves the
+# old ones; a file already in /etc/omniviewplus is kept. Only regular files
+# are read, and the copies are created with mode 0600.
+openwrt_carry_state() {
+  old="$ROOT/etc/ovp-agent"
+  new="$ROOT/etc/omniviewplus"
+  if [ -L "$old" ] || [ ! -d "$old" ]; then
+    return 0
+  fi
+  for f in state.json machine-id; do
+    is_state "$old/$f" || continue
+    if [ -e "$new/$f" ] || [ -L "$new/$f" ]; then
+      continue
+    fi
+    if [ -L "$new" ] || { [ -e "$new" ] && [ ! -d "$new" ]; }; then
+      die "$new is not a directory"
+    fi
+    (umask 077 && mkdir -p "$new") || die "could not create $new"
+    rm -f "$new/$f.new" || die "could not remove $new/$f.new"
+    (umask 077 && set -C && cat "$old/$f" >"$new/$f.new") 2>/dev/null || die "could not copy $f to $new"
+    mv -f "$new/$f.new" "$new/$f" || die "could not move $f into $new"
+    log "copied /etc/ovp-agent/$f to /etc/omniviewplus, so that the router stays the same device"
+  done
+}
+
+# openwrt_leave_binary_install: an install made with --no-feed or "ovp-agent
+# install" (/etc/init.d/ovp-agent, /usr/bin/ovp-agent, /etc/ovp-agent) is
+# taken over by the package. Its service is stopped and removed through its
+# init script, which is root's, as --uninstall does; its binary is deleted,
+# never run (A6). Removing it before the package goes in also frees the
+# flash the package needs. The package's service does not start while the
+# old one is enabled (P3-b). The old config.yaml is put aside (A14): the
+# package is configured in UCI only. /etc/ovp-agent itself is kept.
+openwrt_leave_binary_install() {
+  legacy="$ROOT/etc/init.d/ovp-agent"
+  if [ -f "$legacy" ] || [ -L "$legacy" ]; then
+    log "moving the script install (/etc/init.d/ovp-agent) to the package"
+    remove_service "$ROOT"
+  fi
+  if ! openwrt_pkg_owned; then
+    for f in ovp-agent ovp-agent.bak ovp-agent.failed; do
+      remove_known "$ROOT/usr/bin/$f"
+    done
+  fi
+  openwrt_carry_state
+  cfg="$ROOT/etc/ovp-agent/config.yaml"
+  if [ ! -L "$ROOT/etc/ovp-agent" ] && [ -f "$cfg" ] && [ ! -L "$cfg" ]; then
+    mv -f "$cfg" "$cfg.replaced-by-package" || die "could not rename $cfg"
+    log "renamed /etc/ovp-agent/config.yaml to config.yaml.replaced-by-package: the package is configured in /etc/config/omniviewplus"
+  fi
+}
+
+# openwrt_has_binary_install: what openwrt_leave_binary_install takes over.
+openwrt_has_binary_install() {
+  [ -f "$ROOT/etc/init.d/ovp-agent" ] || [ -L "$ROOT/etc/init.d/ovp-agent" ] ||
+    { ! openwrt_pkg_owned && { [ -f "$ROOT/usr/bin/ovp-agent" ] || [ -L "$ROOT/usr/bin/ovp-agent" ]; }; }
+}
+
+# openwrt_uninstall_packages: stops the service and removes the packages,
+# the LuCI translation first. Like opkg and apk themselves, this keeps the
+# changed /etc/config/omniviewplus and the device token in /etc/omniviewplus
+# (P3-c); openwrt_purge removes them. The init script is the package's,
+# root's file; ovp-agent is never run.
+openwrt_uninstall_packages() {
+  init="$ROOT/etc/init.d/omniviewplus"
+  if [ -f "$init" ] && [ ! -L "$init" ]; then
+    try "$init" stop
+    try "$init" disable
+  fi
+  for p in luci-i18n-omniviewplus-zh-cn luci-app-omniviewplus omniviewplus-agent; do
+    pkg_installed "$p" || continue
+    if [ "$PM" = apk ]; then
+      apk del "$p" || die "apk del $p failed"
+    else
+      opkg remove "$p" || die "opkg remove $p failed"
+    fi
+  done
+  if openwrt_pkg_owned; then
+    die "the omniviewplus-agent package is still installed; remove it with $PM and run this again"
+  fi
+  # A script install left next to the package.
+  remove_service "$ROOT"
+  # The status file and the credentials the service wrote on the RAM disk.
+  remove_owned_dir "$ROOT/var/run/ovp-agent"
+  # rpcd drops the removed luci.omniviewplus object.
+  if [ -f "$ROOT/etc/init.d/rpcd" ] && [ ! -L "$ROOT/etc/init.d/rpcd" ]; then
+    try "$ROOT/etc/init.d/rpcd" reload
+  fi
+  log "removed the omniviewplus packages"
+}
+
+# openwrt_purge: --purge. The configuration with the tokens, the state with
+# the device token (the package's and the script install's) and the
+# run-time files. All of them are root's on OpenWrt; remove_owned_dir
+# checks that.
+openwrt_purge() {
+  for f in omniviewplus omniviewplus-opkg omniviewplus.apk-new; do
+    remove_known "$ROOT/etc/config/$f"
+  done
+  remove_owned_dir "$ROOT/etc/omniviewplus"
+  remove_owned_dir "$ROOT/etc/ovp-agent"
+  remove_owned_dir "$ROOT/var/run/ovp-agent"
+  log "--purge: removed /etc/config/omniviewplus, /etc/omniviewplus and /etc/ovp-agent with the device token"
+}
+
 openwrt_install() {
+  openwrt_leave_binary_install
   openwrt_add_feed
   # shellcheck disable=SC2046 # the package list is meant to be split
   set -- $(openwrt_packages)
@@ -1220,18 +1337,61 @@ if [ -f "$ROOT/etc/openwrt_release" ] && { [ -z "${OVP_INSTALL_DIR:-}" ] || [ -n
 fi
 
 if [ "$UNINSTALL" -eq 1 ]; then
+  # Elsewhere the state directory belongs to the service user, and root
+  # does not walk it.
+  if [ "$PURGE" -eq 1 ] && [ "$OPENWRT" -eq 0 ]; then
+    die "--purge is only supported on OpenWrt; elsewhere remove the configuration file and the state directory by hand (see the install guide)"
+  fi
+  PKG=0
+  if [ "$OPENWRT" -eq 1 ] && openwrt_pkg_owned; then
+    [ -n "$PM" ] || die "the omniviewplus-agent package is installed, but neither opkg nor apk was found"
+    PKG=1
+  fi
   if [ "$DRY_RUN" -eq 1 ]; then
-    log "[dry-run] stop and remove the ovp-agent service (the installed binary is not run)"
-    if [ "$INIT" = systemd ]; then
-      log "[dry-run] stop and remove the upgrade helper units ovp-agent-upgrade.path and ovp-agent-upgrade.service"
+    if [ "$PKG" -eq 1 ]; then
+      log "[dry-run] stop the omniviewplus service and remove its packages with $PM (ovp-agent is not run)"
+      log "[dry-run] remove /var/run/ovp-agent, and the script install's service if there is one"
+    else
+      log "[dry-run] stop and remove the ovp-agent service (the installed binary is not run)"
+      if [ "$INIT" = systemd ]; then
+        log "[dry-run] stop and remove the upgrade helper units ovp-agent-upgrade.path and ovp-agent-upgrade.service"
+      fi
+      log "[dry-run] remove /usr/local/bin/ovp-agent, /usr/bin/ovp-agent and /opt/ovp-agent"
     fi
-    log "[dry-run] remove /usr/local/bin/ovp-agent, /usr/bin/ovp-agent and /opt/ovp-agent"
-    log "[dry-run] keep the configuration file, the state directory and the service user"
+    if [ "$OPENWRT" -eq 1 ]; then
+      log "[dry-run] remove the OmniViewPlus feed and its key"
+    fi
+    if [ "$PURGE" -eq 1 ]; then
+      log "[dry-run] --purge: remove /etc/config/omniviewplus, /etc/omniviewplus and /etc/ovp-agent, with the device token"
+    elif [ "$OPENWRT" -eq 1 ]; then
+      log "[dry-run] keep /etc/config/omniviewplus, /etc/omniviewplus and /etc/ovp-agent (--purge removes them)"
+    else
+      log "[dry-run] keep the configuration file, the state directory and the service user"
+    fi
     exit 0
   fi
   need_root
-  uninstall_agent
-  log "ovp-agent removed; the configuration file, the state directory and the service user were kept"
+  if [ "$OPENWRT" -eq 1 ]; then
+    trap cleanup EXIT
+    trap 'exit 1' HUP INT TERM
+    make_tmp
+  fi
+  if [ "$PKG" -eq 1 ]; then
+    openwrt_uninstall_packages
+  else
+    uninstall_agent
+  fi
+  if [ "$OPENWRT" -eq 1 ]; then
+    openwrt_drop_feeds
+  fi
+  if [ "$PURGE" -eq 1 ]; then
+    openwrt_purge
+    log "ovp-agent removed with its configuration and state"
+  elif [ "$OPENWRT" -eq 1 ]; then
+    log "ovp-agent removed; /etc/config/omniviewplus, /etc/omniviewplus and /etc/ovp-agent were kept, so that a new install is the same device (--uninstall --purge removes them)"
+  else
+    log "ovp-agent removed; the configuration file, the state directory and the service user were kept"
+  fi
   exit 0
 fi
 
@@ -1300,6 +1460,9 @@ fi
 if [ "$DRY_RUN" -eq 1 ]; then
   if [ "$FEED" -eq 1 ]; then
     log "[dry-run] check the feed key $FEED_URL/$(openwrt_key_name) against the SHA-256 pinned in install.sh"
+    if openwrt_has_binary_install; then
+      log "[dry-run] stop and remove the script install's service and binary (not run), copy state.json and machine-id to /etc/omniviewplus, rename /etc/ovp-agent/config.yaml"
+    fi
     log "[dry-run] add the feed $(openwrt_feed_dir)/ and its key, keep both over sysupgrade"
     log "[dry-run] $PM: install $(openwrt_packages)"
     log "[dry-run] set omniviewplus.main.hub=$HUB (token not shown) in /etc/config/omniviewplus, enable and start the omniviewplus service"
