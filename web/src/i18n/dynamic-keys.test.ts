@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { BOARD_METRICS } from '@/models/board'
 import { DEEP_TABS } from '@/models/capabilities'
 import { CHANNEL_FIELDS, CHANNEL_TYPES } from '@/models/channels'
+import { END_REASONS, FAIL_CODES } from '@/models/logStream'
 import { SORT_KEYS } from '@/models/overview'
 import { PROBE_KINDS } from '@/models/probes'
 import { metricLabelKey, RULE_KINDS, RULE_METRICS, SCOPE_TYPES } from '@/models/rules'
@@ -35,6 +36,8 @@ describe('keys built at run time', () => {
       ...SORT_KEYS.map((k) => `overview.sort.${k}`),
       ...BOARD_METRICS.map((m) => `board.metric.${m.key}`),
       ...DEEP_TABS.map((k) => `deep.tabs.${k}`),
+      ...Object.values(END_REASONS).map((k) => `containerLogs.reason.${k}`),
+      ...FAIL_CODES.map((c) => `containerLogs.fail.${c}`),
       ...CHANNEL_TYPES.flatMap((c) => [`channels.type.${c}`, `channels.help.${c}`, ...CHANNEL_FIELDS[c].map((f) => `channels.field.${f.key}`)]),
     ]
     expect(need.filter((k) => !EN.has(k))).toEqual([])

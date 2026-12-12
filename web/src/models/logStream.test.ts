@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest'
-import { CONNECTION_LOST, logStreamUrl, openLogStream, SseParser } from './logStream'
+import { CONNECTION_LOST, isContainerName, logStreamUrl, openLogStream, SseParser } from './logStream'
 
 function handlers() {
   return {
@@ -39,6 +39,13 @@ describe('logStreamUrl', () => {
   })
   it('encodes the container name as one path segment', () => {
     expect(logStreamUrl(7, '../x?y', 100, false)).toBe('/api/v1/devices/7/containers/..%2Fx%3Fy/logs?tail=100&follow=false')
+  })
+})
+
+describe('isContainerName', () => {
+  it('accepts the names the hub accepts and nothing else', () => {
+    expect(['web', 'my_app.1-2', 'a'.repeat(128)].map(isContainerName)).toEqual([true, true, true])
+    expect(['', '-web', '../x', 'a/b', 'a b', 'a%2Fb', 'a'.repeat(129)].map(isContainerName)).toEqual(Array(7).fill(false))
   })
 })
 

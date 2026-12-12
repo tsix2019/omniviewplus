@@ -123,3 +123,41 @@ export function openLogStream(url: string, handlers: LogStreamHandlers, fetchFn:
     controller.abort()
   }
 }
+
+// END_REASONS maps the eof reasons the hub documents (openapi
+// streamContainerLogs) to keys under containerLogs.reason. Any other text
+// (for example an error of the container runtime) is shown as sent.
+export const END_REASONS: Readonly<Record<string, string>> = {
+  'time limit reached': 'timeLimit',
+  'agent disconnected': 'agentDisconnected',
+  'agent reconnected': 'agentReconnected',
+  'client too slow': 'clientTooSlow',
+  'too many streams': 'tooManyStreams',
+  'container logs are disabled': 'logsDisabled',
+  'hub shutting down': 'hubShutdown',
+  'credentials no longer valid': 'credentialsRevoked',
+  'credentials could not be checked': 'credentialsUnchecked',
+}
+
+// FAIL_CODES are the error codes of a refused stream that have their own
+// text under containerLogs.fail; others use containerLogs.fail.other.
+export const FAIL_CODES = [
+  'capability_missing',
+  'agent_offline',
+  'too_many_streams',
+  'forbidden',
+  'read_only_token',
+  'event_stream_required',
+  'unauthorized',
+  'bad_request',
+  'not_found',
+] as const
+
+const CONTAINER_NAME = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/
+
+// isContainerName applies the hub's rule for container names (openapi
+// streamContainerLogs), so a name from the address bar that cannot exist is
+// refused before any request.
+export function isContainerName(name: string): boolean {
+  return CONTAINER_NAME.test(name)
+}

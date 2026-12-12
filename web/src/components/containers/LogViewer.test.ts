@@ -1,0 +1,218 @@
+import { enableAutoUnmount, mount } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+vi.mock('@/api/client', async (importOriginal) => ({ ...(await importOriginal<typeof import('@/api/client')>()), apiFetch: vi.fn() }))
+vi.mock('@/models/logStream', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/models/logStream')>()),
+  openLogStream: vi.fn(),
+}))
+vi.mock('@/utils/navigation', () => ({ hardNavigate: vi.fn() }))
+
+import { HIDDEN_GRACE_MS } from '@/api/sse'
+import { CONNECTION_LOST, openLogStream, type LogStreamHandlers } from '@/models/logStream'
+import { useAuthStore } from '@/stores/auth'
+import { mountOptions } from '@/test/mount'
+import { signInAs } from '@/test/session'
+import { hardNavigate } from '@/utils/navigation'
+import LogViewer from './LogViewer.vue'
+
+// Mounted viewers listen on document: unmount each one after its test.
+enableAutoUnmount(afterEach)
+
+const stop = vi.fn()
+
+function lastHandlers(): LogStreamHandlers {
+  const calls = vi.mocked(openLogStream).mock.calls
+  return calls[calls.length - 1]![1]
+}
+
+let hidden = false
+function setHidden(value: boolean): void {
+  hidden = value
+  document.dispatchEvent(new Event('visibilitychange'))
+}
+
+describe('LogViewer', () => {
+  beforeEach(() => {
+    stop.mockClear()
+    vi.mocked(openLogStream).mockReset()
+    vi.mocked(openLogStream).mockReturnValue(stop)
+    hidden = false
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('opens the stream and shows assembled lines', async () => {
+    const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...mountOptions() })
+    expect(vi.mocked(openLogStream).mock.calls[0]![0]).toBe('/api/v1/devices/7/containers/web/logs?tail=100&follow=true')
+    expect(w.text()).toContain('Connecting…')
+    const h = lastHandlers()
+    h.onOpen()
+    h.onText('one\ntw', 1)
+    h.onText('o\n', 2)
+    await w.vm.$nextTick()
+    expect(w.find('[role="log"]').text()).toBe('one\ntwo')
+    expect(w.text()).toContain('Live')
+    expect(w.text()).toContain('Showing 2 of 2 lines')
+  })
+
+  it('shows log text as plain text, never as markup', async () => {
+    const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...mountOptions() })
+    lastHandlers().onText('<img src=x onerror="alert(1)"> <a href="https://evil.example">x</a>\n', 1)
+    await w.vm.$nextTick()
+    const log = w.find('[role="log"]')
+    expect(log.find('img').exists()).toBe(false)
+    expect(log.find('a').exists()).toBe(false)
+    expect(log.text()).toBe('<img src=x onerror="alert(1)"> <a href="https://evil.example">x</a>')
+  })
+
+  it('filters by keyword without losing lines', async () => {
+    const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...mountOptions() })
+    lastHandlers().onText('GET /a 200\nGET /b 500\n', 1)
+    await w.find('input[type="search"]').setValue('500')
+    expect(w.find('[role="log"]').text()).toBe('GET /b 500')
+    expect(w.text()).toContain('Showing 1 of 2 lines')
+  })
+
+  it('freezes the view while paused and catches up on resume', async () => {
+    const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...mountOptions() })
+    const h = lastHandlers()
+    h.onText('a\n', 1)
+    await w.find('[data-action="pause"]').trigger('click')
+    h.onText('b\n', 2)
+    await w.vm.$nextTick()
+    expect(w.find('[role="log"]').text()).toBe('a')
+    expect(w.text()).toContain('Paused')
+    await w.find('[data-action="pause"]').trigger('click')
+    expect(w.find('[role="log"]').text()).toBe('a\nb')
+  })
+
+  it('shows the end reason, flushes the last partial line and offers to reconnect', async () => {
+    const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...mountOptions() })
+    const h = lastHandlers()
+    h.onText('partial', 1)
+    h.onEnd('time limit reached')
+    await w.vm.$nextTick()
+    expect(w.find('[role="log"]').text()).toBe('partial')
+    // A documented reason is translated (A8-3).
+    expect(w.text()).toContain('The stream ended: the 30-minute limit was reached.')
+    await w.find('[data-action="reconnect"]').trigger('click')
+    expect(openLogStream).toHaveBeenCalledTimes(2)
+    // The reconnect starts from a cleared buffer: the tail is sent again.
+    expect(w.find('[role="log"]').text()).toBe('')
+  })
+
+  it('shows an undocumented end reason as sent, and a lost connection', async () => {
+    const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...mountOptions() })
+    lastHandlers().onEnd('Error: No such container: web')
+    await w.vm.$nextTick()
+    expect(w.text()).toContain('The stream ended: Error: No such container: web')
+    await w.find('[data-action="reconnect"]').trigger('click')
+    lastHandlers().onEnd(CONNECTION_LOST)
+    await w.vm.$nextTick()
+    expect(w.text()).toContain('The connection was lost.')
+  })
+
+  it('explains a refused stream', async () => {
+    const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...mountOptions() })
+    lastHandlers().onFail('agent_offline', 409)
+    await w.vm.$nextTick()
+    expect(w.text()).toContain('The agent is offline.')
+    expect(w.find('[data-action="reconnect"]').exists()).toBe(true)
+  })
+
+  it('sends the user to the login page when the session has ended', async () => {
+    const options = mountOptions()
+    signInAs('operator')
+    const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...options })
+    lastHandlers().onFail('unauthorized', 401)
+    await w.vm.$nextTick()
+    expect(useAuthStore().user).toBeNull()
+    expect(hardNavigate).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(hardNavigate).mock.calls[0]![0]).toMatch(/^\/login\b/)
+  })
+
+  it('reopens the stream when the tail changes and stops it on unmount', async () => {
+    const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...mountOptions() })
+    await w.find('select').setValue('500')
+    expect(stop).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(openLogStream).mock.calls[1]![0]).toContain('tail=500')
+    w.unmount()
+    expect(stop).toHaveBeenCalledTimes(2)
+  })
+
+  it('reopens the stream for another container', async () => {
+    const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...mountOptions() })
+    lastHandlers().onText('old\n', 1)
+    await w.setProps({ name: 'db' })
+    expect(stop).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(openLogStream).mock.calls[1]![0]).toBe('/api/v1/devices/7/containers/db/logs?tail=100&follow=true')
+    expect(w.find('[role="log"]').text()).toBe('')
+  })
+
+  it('closes the stream while the tab is hidden and reopens it into a cleared buffer', async () => {
+    vi.useFakeTimers()
+    const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...mountOptions() })
+    const h = lastHandlers()
+    h.onOpen()
+    h.onText('a\nb\n', 1)
+    // A short switch away keeps the stream.
+    setHidden(true)
+    vi.advanceTimersByTime(HIDDEN_GRACE_MS - 1)
+    setHidden(false)
+    vi.advanceTimersByTime(HIDDEN_GRACE_MS)
+    expect(stop).not.toHaveBeenCalled()
+    // A longer one closes it, so it holds no agent slot or browser connection.
+    setHidden(true)
+    vi.advanceTimersByTime(HIDDEN_GRACE_MS)
+    expect(stop).toHaveBeenCalledTimes(1)
+    await w.vm.$nextTick()
+    expect(w.text()).toContain('The stream was closed while the tab was hidden.')
+    expect(w.find('[role="log"]').text()).toBe('a\nb')
+    setHidden(false)
+    await w.vm.$nextTick()
+    expect(openLogStream).toHaveBeenCalledTimes(2)
+    // The tail lines come again, so the old ones are not kept twice.
+    expect(w.find('[role="log"]').text()).toBe('')
+    w.unmount()
+    // The listener is gone with the component.
+    setHidden(true)
+    vi.advanceTimersByTime(HIDDEN_GRACE_MS)
+    setHidden(false)
+    expect(openLogStream).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not reopen a stream that had ended when the tab is shown again', async () => {
+    vi.useFakeTimers()
+    const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...mountOptions() })
+    lastHandlers().onEnd('')
+    setHidden(true)
+    vi.advanceTimersByTime(HIDDEN_GRACE_MS)
+    setHidden(false)
+    await w.vm.$nextTick()
+    expect(openLogStream).toHaveBeenCalledTimes(1)
+    expect(w.text()).toContain('The stream ended.')
+  })
+
+  it('downloads the whole buffer, ignoring the filter', async () => {
+    // jsdom has no object URLs; add the two functions the download uses.
+    const blobs: Blob[] = []
+    Object.assign(URL, { createObjectURL: (b: Blob) => (blobs.push(b), 'blob:x'), revokeObjectURL: vi.fn() })
+    let name = ''
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      name = this.download
+    })
+    const w = mount(LogViewer, { props: { deviceId: 7, name: 'web' }, ...mountOptions() })
+    lastHandlers().onText('a\nb\n', 1)
+    await w.find('input[type="search"]').setValue('a')
+    await w.find('[data-action="pause"]').trigger('click')
+    lastHandlers().onText('c\n', 2)
+    await w.find('[data-action="download"]').trigger('click')
+    expect(click).toHaveBeenCalledTimes(1)
+    expect(name).toMatch(/^web-.+\.log$/)
+    // Every buffered line, not only the filtered or the frozen ones.
+    expect(blobs[0]!.size).toBe('a\nb\nc\n'.length)
+  })
+})

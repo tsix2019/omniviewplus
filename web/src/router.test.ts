@@ -20,6 +20,7 @@ vi.mock('./views/AboutView.vue', page)
 vi.mock('./views/AccountView.vue', page)
 vi.mock('./views/AlertsView.vue', page)
 vi.mock('./views/BoardView.vue', page)
+vi.mock('./views/ContainerDetailView.vue', page)
 vi.mock('./views/DeviceDetailView.vue', page)
 vi.mock('./views/LoginView.vue', page)
 vi.mock('./views/NotFoundView.vue', page)
@@ -107,6 +108,8 @@ describe('role-based route guards', () => {
     expect((await go('/devices/12')).name).toBe('device')
     expect((await go('/devices/12.5')).name).toBe('not-found')
     expect((await go('/devices/nas.local')).name).toBe('not-found')
+    expect((await go('/devices/12/containers/web')).name).toBe('container-detail')
+    expect((await go('/devices/x/containers/web')).name).toBe('not-found')
   })
 })
 
@@ -146,7 +149,7 @@ describe('route names used in the source', () => {
 
   it('define every route the plan lists', () => {
     const router = createAppRouter(createMemoryHistory())
-    const all = ['setup', 'login', 'overview', 'device', 'board', 'alerts', 'settings', 'settings-devices', 'settings-rules', 'settings-channels', 'settings-silences', 'settings-users', 'settings-audit', 'settings-system', 'account', 'about', 'not-found']
+    const all = ['setup', 'login', 'overview', 'device', 'container-detail', 'board', 'alerts', 'settings', 'settings-devices', 'settings-rules', 'settings-channels', 'settings-silences', 'settings-users', 'settings-audit', 'settings-system', 'account', 'about', 'not-found']
     expect(all.filter((n) => !router.hasRoute(n))).toEqual([])
   })
 })
