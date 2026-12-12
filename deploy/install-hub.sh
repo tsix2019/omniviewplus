@@ -283,8 +283,7 @@ remove_owned_dir() {
   me=$(id -u)
   mine=$(find "$1/." -prune -user "$me" -print) || die "could not check the owner of $1"
   if [ -n "$mine" ]; then
-    foreign=$(find "$1" -type d \( ! -user "$me" -o -perm -0002 -o -perm -0020 \) -print) ||
-      die "could not check the directories in $1"
+    foreign=$(foreign_dirs "$1" "$me") || die "could not check the directories in $1"
     if [ -n "$foreign" ]; then
       die "another account can write to $(printf '%s' "$foreign" | sed -n 1p) in $1. $(by_hand_hint "$1")"
     fi
@@ -304,6 +303,13 @@ remove_owned_dir() {
     left=$(find "$1/." ! -name . -prune -print 2>/dev/null | sed 's|.*/||' | sed 5q | tr '\n' ' ')
     die "could not remove everything in $1 (left: $left). $(by_hand_hint "$1")"
   fi
+}
+
+# foreign_dirs DIR UID: prints the directories in DIR (DIR included) that
+# UID does not own or that the group or others may write to. -prune stops at
+# each one: root does not walk into a tree another account controls.
+foreign_dirs() {
+  find "$1" -type d \( ! -user "$2" -o -perm -0002 -o -perm -0020 \) -prune -print
 }
 
 # by_hand_hint DIR: how to remove a directory of the service user by hand

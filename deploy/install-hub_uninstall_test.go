@@ -198,3 +198,48 @@ func TestInstallHubUninstallUsesRemoveOwnedDir(t *testing.T) {
 		}
 	}
 }
+
+// libCall runs one of install-hub.sh's functions through the
+// OVP_INSTALL_HUB_LIB hook: sh -c '. script; <call>' with args as $2...
+func libCall(t *testing.T, call string, env []string, args ...string) (string, error) {
+	t.Helper()
+	script, err := filepath.Abs("install-hub.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("sh", append([]string{"-c", `. "$1"; shift; ` + call, "t", script}, args...)...)
+	cmd.Env = append(append(os.Environ(), "OVP_INSTALL_HUB_LIB=1"), env...)
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+// The check before root deletes a directory of its own ($ENV_DIR) stops at
+// the first directory another account can write to: root does not walk into
+// it. Runs as any user (world-writable directories match for everyone).
+func TestInstallHubForeignDirsDoesNotDescend(t *testing.T) {
+	dir := t.TempDir()
+	for _, rel := range []string{"open", "open/inner", "open/inner/deeper", "plain"} {
+		p := filepath.Join(dir, rel)
+		if err := os.Mkdir(p, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if strings.HasPrefix(rel, "open") {
+			if err := os.Chmod(p, 0o777); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	out, err := libCall(t, `foreign_dirs "$1" "$(id -u)"`, nil, dir)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	var printed []string
+	for _, l := range strings.Split(strings.TrimSpace(out), "\n") {
+		if !strings.HasPrefix(l, "ovp-install-hub: ") { // the test hook's notice on stderr
+			printed = append(printed, l)
+		}
+	}
+	if got, want := strings.Join(printed, "\n"), filepath.Join(dir, "open"); got != want {
+		t.Fatalf("foreign_dirs printed %q, want only %q", got, want)
+	}
+}
