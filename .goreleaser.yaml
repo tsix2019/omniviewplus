@@ -189,6 +189,11 @@ release:
   name_template: "v{{ .Version }}"
   use_existing_draft: true
   draft: true
+  # A version with a pre-release part (v1.0.0-rc.1) is marked as a
+  # pre-release, so GitHub never serves it as /releases/latest, which hub
+  # update checks, install.sh and install-hub.sh read. The publish step in
+  # release.yml sets the flag again and decides "Latest" explicitly.
+  prerelease: auto
   # Keep the notes release-please wrote.
   mode: keep-existing
   replace_existing_artifacts: true

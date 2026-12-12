@@ -138,10 +138,25 @@ jobs:
           (cd build/agents && sha256sum ovp-agent_*) | sort -k2 |
             diff - <(grep -E '  ovp-agent_[^ ]+_(linux|windows|darwin)_[a-z0-9]+(\.exe)?$' published/SHA256SUMS | sort -k2)
 
+      # A pre-release (a version with a "-" part, the same rule as GoReleaser's
+      # "prerelease: auto") is published as a pre-release and never marked
+      # "Latest": /releases/latest, which hub update checks and both install
+      # scripts read, keeps pointing at the last full release.
       - name: Publish the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false
+        run: |
+          set -eu
+          version="${GITHUB_REF_NAME#v}"
+          case "${version%%+*}" in
+            *-*)
+              echo "pre-release $version: published as a pre-release, not marked Latest"
+              gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
+              ;;
+            *)
+              gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease=false --latest
+              ;;
+          esac
 
       # GoReleaser pushed the images with their version tag only. "latest"
       # moves now that the release is checked and published, by copying the
