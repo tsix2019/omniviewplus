@@ -1,8 +1,11 @@
 package alert
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -283,5 +286,44 @@ func TestEngineLocalizesAfterSetup(t *testing.T) {
 	firing := e.firing()
 	if len(firing) != 1 || !strings.HasPrefix(firing[0].Title, "CPU 使用率过高: web-1") {
 		t.Fatalf("firing: %+v", firing)
+	}
+}
+
+// Renaming the seeds logs one Info line with the number of rules renamed;
+// a later call, with the marker set, logs nothing.
+func TestLocalizeSeedsLogsHowManyWereRenamed(t *testing.T) {
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	e := newEngEnv(t)
+	e.seedAll()
+	ctx := context.Background()
+	cpu := e.ruleByName("High CPU usage")
+	cpu.Threshold = 95 // modified: keeps its name
+	if err := e.st.UpdateAlertRule(ctx, &cpu); err != nil {
+		t.Fatal(err)
+	}
+	before := e.ruleNames()
+	if err := localizeSeeds(ctx, e.st, "zh-CN"); err != nil {
+		t.Fatal(err)
+	}
+	renamed := 0
+	for id, name := range e.ruleNames() {
+		if name != before[id] {
+			renamed++
+		}
+	}
+	if renamed != len(before)-1 {
+		t.Fatalf("setup: %d of %d rules renamed", renamed, len(before))
+	}
+	if err := localizeSeeds(ctx, e.st, "zh-CN"); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(logs.String()), "\n")
+	if len(lines) != 1 || !strings.Contains(lines[0], "level=INFO") ||
+		!strings.Contains(lines[0], "renamed="+strconv.Itoa(renamed)) || !strings.Contains(lines[0], "locale=zh-CN") {
+		t.Fatalf("log %q; want one INFO line with renamed=%d and the locale", lines, renamed)
 	}
 }

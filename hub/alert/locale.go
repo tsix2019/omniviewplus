@@ -98,9 +98,12 @@ func seedDefs() []seedDef {
 
 // localizeSeeds renames, once per database, every global rule that still
 // equals a seed definition exactly (name, kind, metric, label, op, threshold)
-// to its name in loc. It writes seedLocalizedKey in the same transaction.
+// to its name in loc. It writes seedLocalizedKey in the same transaction and,
+// once that commits, logs how many rules it renamed.
 func localizeSeeds(ctx context.Context, st *store.Store, loc string) error {
-	return st.Write(ctx, func(tx *sql.Tx) error {
+	renamed, ran := int64(0), false
+	err := st.Write(ctx, func(tx *sql.Tx) error {
+		renamed, ran = 0, false
 		var done string
 		err := tx.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, seedLocalizedKey).Scan(&done)
 		if err == nil {
@@ -114,15 +117,23 @@ func localizeSeeds(ctx context.Context, st *store.Store, loc string) error {
 			if name == d.name {
 				continue
 			}
-			if _, err := tx.ExecContext(ctx, `UPDATE alert_rules SET name = ?
+			res, err := tx.ExecContext(ctx, `UPDATE alert_rules SET name = ?
 				WHERE scope_type = 'global' AND name = ? AND kind = ? AND metric = ? AND label = ? AND op = ? AND threshold = ?`,
-				name, d.name, d.kind, d.metric, d.label, d.op, d.threshold); err != nil {
+				name, d.name, d.kind, d.metric, d.label, d.op, d.threshold)
+			if err != nil {
 				return err
 			}
+			n, _ := res.RowsAffected()
+			renamed += n
 		}
+		ran = true
 		_, err = tx.ExecContext(ctx, `INSERT INTO settings (key, value) VALUES (?, ?)`, seedLocalizedKey, loc)
 		return err
 	})
+	if err == nil && ran {
+		slog.Info("alert: named the default rules in the install language", "locale", loc, "renamed", renamed)
+	}
+	return err
 }
 
 // maybeLocalize names the default rules in the language chosen at setup
