@@ -49,8 +49,8 @@ The hub builds a page at most once every 30 seconds and rebuilds it at once afte
 
 | Item | Status |
 |---|---|
-| Device | `unknown` if it has never connected or was deleted. `down` while its offline alert is firing, or when its agent is not connected and it has not reported for 5 minutes. Otherwise `up` |
-| Probe | `unknown` if it is disabled, has no result yet or was deleted. `up` if its last result succeeded. `down` if it failed and its probe alert is firing, `degraded` if it failed but no alert is firing (yet) |
+| Device | `unknown` if it has never connected. `down` while its offline alert is firing, or when its agent is not connected and it has not reported for 5 minutes. Otherwise `up` |
+| Probe | `unknown` if it is disabled or has no result yet. `up` if its last result succeeded. `down` if it failed and its probe alert is firing, `degraded` if it failed but no alert is firing (yet) |
 | Heading | Always `unknown`; headings do not count towards the overall status |
 
 A probe run by an agent gets new results only while that agent is connected. While the agent is offline, the probe keeps showing its last status, which may be stale; put the device on the page as well to show that it is down.

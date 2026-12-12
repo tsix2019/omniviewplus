@@ -19,6 +19,7 @@ The request body is `{"name": "...", "shared": false, "layout": {...}}`. `name` 
 - You see the dashboards you own and every dashboard marked `shared`. An administrator sees all of them.
 - Only the owner and administrators can change or delete a dashboard. Any owner may share their own.
 - A dashboard you cannot see answers `404`, as if it did not exist; one you can see but not change answers `403`.
+- Deleting a user also deletes every dashboard that user owns, shared ones included.
 - Each user can own at most 50 dashboards. One more gets `409` with the code `limit_reached`.
 - A `read`-scope API token reads with its user's role, so an administrator's read token sees every dashboard. It can never change one: `can_edit` is always `false` for it, and its writes are refused with `403` `read_only_token`.
 
