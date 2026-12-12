@@ -47,18 +47,22 @@ func runAgent(args []string) int {
 		config.Usage(stdout)
 		return 0
 	}
-	if err != nil {
-		fmt.Fprintln(stderr, "ovp-agent:", err)
-		return 2
+	if err == nil {
+		err = cfg.Validate()
 	}
-	if err := cfg.Validate(); err != nil {
-		fmt.Fprintln(stderr, "ovp-agent:", err)
-		return startFailed(context.Background(), slog.New(slog.NewTextHandler(stderr, nil)))
+	// The configuration is checked here, inside the service callback, so
+	// that the Windows service control manager receives the exit code (2,
+	// or 11 after a rollback) as the service's own and applies the
+	// recovery actions.
+	start := func(ctx context.Context) int {
+		if err != nil {
+			fmt.Fprintln(stderr, "ovp-agent:", err)
+			return startFailed(ctx, slog.New(slog.NewTextHandler(stderr, nil)))
+		}
+		return serve(ctx, cfg, clock.Real(), os.Exit)
 	}
 	// Started by the Windows service control manager: let it drive the lifetime.
-	if handled, code := runAsService(func(ctx context.Context) int {
-		return serve(ctx, cfg, clock.Real(), os.Exit)
-	}); handled {
+	if handled, code := runAsService(start); handled {
 		return code
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -69,16 +73,17 @@ func runAgent(args []string) int {
 		<-ctx.Done()
 		stop()
 	}()
-	return serve(ctx, cfg, clock.Real(), os.Exit)
+	return start(ctx)
 }
 
 // rollBackFailedStart is upgrade.RollBackFailedStart; tests replace it.
 var rollBackFailedStart = upgrade.RollBackFailedStart
 
-// startFailed returns the exit code of "run" when the configuration does not
-// let the agent start: 2, or selfupdate.ExitRolledBack when this binary was
-// just upgraded and the previous one is back in place (a setting this
-// version refuses, such as a hub address with user info since 0.5.0).
+// startFailed returns the exit code of "run" when the agent cannot start: 2,
+// or selfupdate.ExitRolledBack when an upgrade awaits confirmation and the
+// previous binary is back in place (this version refuses something the
+// previous one ran with, such as a hub address with user info since 0.5.0).
+// Failures that a retry can cure return 2 directly instead.
 func startFailed(ctx context.Context, log *slog.Logger) int {
 	if rollBackFailedStart(ctx, upgradeHelperSpool(), log) {
 		return selfupdate.ExitRolledBack
@@ -215,7 +220,10 @@ func serve(ctx context.Context, cfg *config.Config, clk clock.Clock, exit func(i
 	if cfg.MetricsListen != "" {
 		metricsLn, err = net.Listen("tcp", cfg.MetricsListen)
 		if err != nil {
-			return fail(fmt.Errorf("metrics_listen: %w", err))
+			// Most likely the port is still taken: the service manager
+			// retries, and Guard still rolls back after 60 seconds.
+			fmt.Fprintln(stderr, "ovp-agent: metrics_listen:", err)
+			return 2
 		}
 		if metricsexport.Exposed(cfg.MetricsListen) {
 			log.Warn("the local /metrics endpoint has no authentication and is reachable from other hosts",

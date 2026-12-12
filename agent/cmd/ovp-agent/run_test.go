@@ -6,6 +6,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -304,6 +305,39 @@ func TestRunRollsBackAFreshUpgradeThatRefusesTheConfiguration(t *testing.T) {
 	}
 	if strings.Contains(errOut.String(), "s3cret") {
 		t.Errorf("stderr shows the password: %s", errOut)
+	}
+}
+
+// A configuration file this version cannot read rolls back too.
+func TestRunRollsBackAFreshUpgradeThatCannotLoadTheConfiguration(t *testing.T) {
+	capture(t)
+	missing := filepath.Join(t.TempDir(), "none.yaml")
+	spools := fakeRollBack(t, true)
+	if code := dispatch([]string{"run", "--config", missing}); code != selfupdate.ExitRolledBack || len(*spools) != 1 {
+		t.Errorf("exit code %d with %d rollback checks, want %d and 1", code, len(*spools), selfupdate.ExitRolledBack)
+	}
+}
+
+// A metrics_listen port that is still taken is retried by the service
+// manager, not answered with a rollback.
+func TestServeDoesNotRollBackWhenTheMetricsPortIsTaken(t *testing.T) {
+	resetDeep(t)
+	_, errOut := capture(t)
+	spools := fakeRollBack(t, true)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	cfg := &config.Config{
+		Hub: "https://mon.example.com", Token: "ovp_dev_x", StateDir: t.TempDir(),
+		Collectors: "all", ProbeAllow: "local", LogLevel: "warn", MetricsListen: ln.Addr().String(),
+	}
+	if code := serve(context.Background(), cfg, clock.Real(), func(int) {}); code != 2 || len(*spools) != 0 {
+		t.Errorf("exit code %d with %d rollback checks, want 2 and 0; stderr: %s", code, len(*spools), errOut)
+	}
+	if !strings.Contains(errOut.String(), "metrics_listen") {
+		t.Errorf("stderr does not name metrics_listen: %s", errOut)
 	}
 }
 
