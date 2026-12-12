@@ -13,6 +13,7 @@ import (
 
 	"github.com/tsix2019/omniviewplus/agent/config"
 	"github.com/tsix2019/omniviewplus/agent/state"
+	"github.com/tsix2019/omniviewplus/internal/installtype"
 	"github.com/tsix2019/omniviewplus/internal/selfupdate"
 )
 
@@ -136,6 +137,9 @@ func runInstall(args []string) int {
 		fmt.Fprintln(stderr, "ovp-agent:", err)
 		return 2
 	}
+	if packageOwned("install") {
+		return 1
+	}
 	// Without the flag the value from the configuration file stays, so a
 	// re-install keeps the earlier choice.
 	if dockerSet {
@@ -238,6 +242,9 @@ func runUninstall(args []string) int {
 		fmt.Fprintln(stderr, "ovp-agent: uninstall takes no arguments besides --force")
 		return 2
 	}
+	if packageOwned("uninstall") {
+		return 1
+	}
 	if uninstallService == nil {
 		fmt.Fprintln(stderr, errUnsupported)
 		return 1
@@ -252,4 +259,15 @@ func runUninstall(args []string) int {
 	}
 	fmt.Fprintln(stdout, note)
 	return 0
+}
+
+// packageOwned reports, after saying so, that a package manager installed
+// this agent (OVP_INSTALL_TYPE or the package's marker file): its service and
+// binary belong to the package, so install and uninstall leave them alone.
+func packageOwned(cmd string) bool {
+	if config.InstallType(os.Getenv) != installtype.Package {
+		return false
+	}
+	fmt.Fprintf(stderr, "ovp-agent: %s: this agent was installed by a package manager; configure it in /etc/config/omniviewplus on OpenWrt and remove it with the package manager\n", cmd)
+	return true
 }

@@ -275,6 +275,37 @@ func TestLevelAndInstallType(t *testing.T) {
 	}
 }
 
+// An SSH shell on OpenWrt lacks the procd instance's OVP_INSTALL_TYPE; the
+// package's marker file says "package" there (p3-01 preflight B6).
+func TestInstallTypeFromPackageMarker(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the marker is only read outside Windows")
+	}
+	marker := filepath.Join(t.TempDir(), "install-type")
+	orig := PackageMarker
+	PackageMarker = marker
+	t.Cleanup(func() { PackageMarker = orig })
+
+	if got := InstallType(env(nil)); got != "binary" {
+		t.Errorf("without marker: %q, want binary", got)
+	}
+	if err := os.WriteFile(marker, []byte("package\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := InstallType(env(nil)); got != "package" {
+		t.Errorf("with marker: %q, want package", got)
+	}
+	if got := InstallType(env(map[string]string{"OVP_INSTALL_TYPE": "docker"})); got != "docker" {
+		t.Errorf("OVP_INSTALL_TYPE must win over the marker: %q", got)
+	}
+	if err := os.WriteFile(marker, []byte("something else\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := InstallType(env(nil)); got != "binary" {
+		t.Errorf("unknown marker content: %q, want binary", got)
+	}
+}
+
 func TestSaveReplacesTheFileWithMode0600(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows: ovp-agent install creates the file with its DACL first and Save writes into it")

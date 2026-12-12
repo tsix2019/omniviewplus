@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -427,5 +428,55 @@ func TestTakeBool(t *testing.T) {
 		if (err == nil) != c.ok || err == nil && (value != c.value || set != c.set || !slices.Equal(rest, c.rest)) {
 			t.Errorf("takeBool(%q) = %q, %v, %v, %v; want %q, %v, %v, ok %v", c.args, rest, value, set, err, c.rest, c.value, c.set, c.ok)
 		}
+	}
+}
+
+// usePackageMarker makes config.InstallType report "package" through the
+// marker file the OpenWrt package installs (p3-01 preflight B6).
+func usePackageMarker(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the marker is only read outside Windows")
+	}
+	t.Setenv("OVP_INSTALL_TYPE", "")
+	marker := filepath.Join(t.TempDir(), "install-type")
+	if err := os.WriteFile(marker, []byte("package\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	orig := config.PackageMarker
+	config.PackageMarker = marker
+	t.Cleanup(func() { config.PackageMarker = orig })
+}
+
+// A package-owned agent must not install a second service or delete the
+// package's binary: the package manager owns both.
+func TestInstallAndUninstallRefusedForPackage(t *testing.T) {
+	_, errOut := capture(t)
+	calls := 0
+	path := installEnv(t, func(*config.Config, string, bool) (string, error) {
+		calls++
+		return "", nil
+	}, func() (string, error) {
+		calls++
+		return "", nil
+	})
+	usePackageMarker(t)
+	if code := dispatch([]string{"install", "--config", path, "--token", "ovp_dev_x"}); code != 1 {
+		t.Errorf("install: exit code %d, want 1", code)
+	}
+	if code := dispatch([]string{"uninstall"}); code != 1 {
+		t.Errorf("uninstall: exit code %d, want 1", code)
+	}
+	if calls != 0 {
+		t.Errorf("%d platform hook calls, want none", calls)
+	}
+	if n := strings.Count(errOut.String(), "installed by a package manager"); n != 2 {
+		t.Errorf("stderr says %q %d times, want 2: %q", "installed by a package manager", n, errOut)
+	}
+	// The procd instance's environment says the same.
+	config.PackageMarker = filepath.Join(t.TempDir(), "absent")
+	t.Setenv("OVP_INSTALL_TYPE", "package")
+	if code := dispatch([]string{"uninstall"}); code != 1 || calls != 0 {
+		t.Errorf("OVP_INSTALL_TYPE=package: exit code %d, %d calls", code, calls)
 	}
 }

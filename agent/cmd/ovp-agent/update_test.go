@@ -105,3 +105,17 @@ func TestRunUpdateChecksTheExecutable(t *testing.T) {
 		t.Errorf("stderr = %q", errOut)
 	}
 }
+
+// From an SSH shell on OpenWrt only the package's marker file tells update
+// that the package manager owns the binary (p3-01 preflight B6).
+func TestRunUpdateSeesThePackageMarker(t *testing.T) {
+	t.Setenv("OVP_UPDATE_CHECK", "")
+	usePackageMarker(t)
+	got := captureUpdate(t)
+	if code := runUpdate([]string{"--check"}); code != 0 || len(*got) != 1 {
+		t.Fatalf("exit %d, %d calls", code, len(*got))
+	}
+	if it := (*got)[0].InstallType; it != "package" {
+		t.Errorf("InstallType = %q, want package", it)
+	}
+}

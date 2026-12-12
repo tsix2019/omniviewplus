@@ -385,10 +385,20 @@ func (c *Config) marshal() ([]byte, error) {
 	return yaml.Marshal(&n)
 }
 
+// PackageMarker is the file an OS package (the OpenWrt omniviewplus-agent)
+// installs with the content "package". A variable for tests.
+var PackageMarker = "/usr/share/ovp-agent/install-type"
+
 // InstallType reports how this agent was installed: OVP_INSTALL_TYPE
-// (docker, package) or "binary". The rule lives in installtype.FromEnv.
+// (docker, package), else the content of PackageMarker, else "binary". The
+// marker covers commands run from a login shell, which lacks the service's
+// environment. The rule for the values lives in installtype.FromEnv.
 func InstallType(getenv func(string) string) string {
-	return installtype.FromEnv(getenv("OVP_INSTALL_TYPE"))
+	if v := getenv("OVP_INSTALL_TYPE"); strings.TrimSpace(v) != "" || runtime.GOOS == "windows" {
+		return installtype.FromEnv(v)
+	}
+	b, _ := os.ReadFile(PackageMarker)
+	return installtype.FromEnv(string(b))
 }
 
 // DefaultWANPingTargets are pinged through every WAN when wan_ping_targets
