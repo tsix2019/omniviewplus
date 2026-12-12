@@ -102,6 +102,124 @@ if sh "$here/assemble-feed.sh" "$art" "$work/badkeys" "$work/out3" 2>"$work/err"
 grep -q 'missing key' "$work/err" || fail "assemble-feed.sh: wrong reason: $(cat "$work/err")"
 ok "assemble-feed.sh"
 
+# --- pins.sh against a throwaway tree (only public-key-shaped test data)
+tree="$work/tree"
+tk="$tree/packaging/openwrt/keys"
+mkdir -p "$tree/packaging/openwrt/scripts" "$tk" "$tree/hub/installer"
+cp "$here/pins.sh" "$tree/packaging/openwrt/scripts/"
+pins() { sh "$tree/packaging/openwrt/scripts/pins.sh" "$@"; }
+sha() { sha256sum "$1" | cut -d ' ' -f 1; }
+zeros=0000000000000000000000000000000000000000000000000000000000000000
+# A usign public key file: a comment line and base64 of "Ed", the 8-byte
+# keynum (fingerprint) and the 32-byte key.
+usign_pub() { # KEYNUM_OCTAL KEYBYTE
+  printf 'untrusted comment: test public key\n%s\n' \
+    "$(printf "Ed$1%032d" "$2" | base64 | tr -d '\n')"
+}
+usign_pub '\001\043\105\147\211\253\315\357' 0 >"$tk/omniviewplus-usign.pub"
+# An EC P-256 public key: the fixed SubjectPublicKeyInfo prefix and 64 point bytes.
+p256='\060\131\060\023\006\007\052\206\110\316\075\002\001\006\010\052\206\110\316\075\003\001\007\003\102\000\004'
+{
+  echo '-----BEGIN PUBLIC KEY-----'
+  printf "$p256%064d" 0 | base64 | tr -d '\n' | fold -w 64
+  echo
+  echo '-----END PUBLIC KEY-----'
+} >"$tk/omniviewplus-apk.pem"
+usum=$(sha "$tk/omniviewplus-usign.pub")
+asum=$(sha "$tk/omniviewplus-apk.pem")
+pinfile() { printf "x=1\nFEED_USIGN_SHA256='%s'\nFEED_APK_SHA256='%s'\ny=2\n" "$1" "$2" >"$tree/hub/installer/install.sh"; }
+
+pinfile "$usum" "$asum"
+pins check >"$work/out.txt" || fail "pins.sh rejected matching pins"
+grep -qx 'pins.sh: install.sh pins the keys in packaging/openwrt/keys' "$work/out.txt" || fail "pins.sh check: $(cat "$work/out.txt")"
+pins print >"$work/out.txt"
+grep -q 'already pins' "$work/out.txt" || fail "pins.sh print, matching: $(cat "$work/out.txt")"
+
+pinfile "$zeros" "$zeros"
+pins print >"$work/out.txt"
+[ "$(sed -n '/^with:$/{n;p;}' "$work/out.txt")" = "FEED_USIGN_SHA256='$usum'" ] || fail "pins.sh print: $(cat "$work/out.txt")"
+[ "$(sed -n '/^with:$/{n;n;p;}' "$work/out.txt")" = "FEED_APK_SHA256='$asum'" ] || fail "pins.sh print: $(cat "$work/out.txt")"
+grep -qx "FEED_USIGN_SHA256='$zeros'" "$work/out.txt" || fail "pins.sh print does not show the line to replace"
+grep -q "sha256sum /etc/opkg/keys/0123456789abcdef" "$work/out.txt" || fail "pins.sh print: router key name: $(cat "$work/out.txt")"
+if pins check 2>"$work/err"; then fail "pins.sh accepted the placeholder"; fi
+grep -q 'placeholder' "$work/err" || fail "pins.sh: wrong reason: $(cat "$work/err")"
+
+pinfile "$usum" "$zeros"
+if pins check 2>"$work/err"; then fail "pins.sh accepted a placeholder apk pin"; fi
+grep -q 'FEED_APK_SHA256' "$work/err" || fail "pins.sh: wrong reason: $(cat "$work/err")"
+
+# The fingerprint is random and public, so a key that copies it must still
+# fail the pin (P3-f).
+mkdir "$work/forged"
+cp "$tk/omniviewplus-usign.pub" "$work/forged/"
+usign_pub '\001\043\105\147\211\253\315\357' 7 >"$tk/omniviewplus-usign.pub"
+pinfile "$usum" "$asum"
+if pins check 2>"$work/err"; then fail "pins.sh accepted a key that only shares the fingerprint"; fi
+grep -q 'FEED_USIGN_SHA256' "$work/err" || fail "pins.sh: wrong reason: $(cat "$work/err")"
+cp "$work/forged/omniviewplus-usign.pub" "$tk/"
+
+printf "FEED_USIGN_SHA256='%s'\nFEED_USIGN_SHA256='%s'\nFEED_APK_SHA256='%s'\n" "$usum" "$usum" "$asum" >"$tree/hub/installer/install.sh"
+if pins check 2>"$work/err"; then fail "pins.sh accepted two FEED_USIGN_SHA256 lines"; fi
+grep -q 'one FEED_USIGN_SHA256' "$work/err" || fail "pins.sh: wrong reason: $(cat "$work/err")"
+pinfile "$usum" "$asum"
+
+# Private keys are refused: a usign secret key (104 bytes) and an EC private key.
+mv "$tk/omniviewplus-usign.pub" "$work/usign.pub"
+printf 'untrusted comment: test secret key\n%s\n' "$(printf 'EdBK%0100d' 0 | base64 | tr -d '\n')" >"$tk/omniviewplus-usign.pub"
+if pins print >/dev/null 2>"$work/err"; then fail "pins.sh accepted a usign secret key"; fi
+grep -q 'not a usign public key' "$work/err" || fail "pins.sh: wrong reason: $(cat "$work/err")"
+mv "$work/usign.pub" "$tk/omniviewplus-usign.pub"
+mv "$tk/omniviewplus-apk.pem" "$work/apk.pem"
+printf -- '-----BEGIN EC PRIVATE KEY-----\nxx\n-----END EC PRIVATE KEY-----\n' >"$tk/omniviewplus-apk.pem"
+if pins check 2>"$work/err"; then fail "pins.sh accepted an EC private key"; fi
+grep -q 'not an EC P-256 public key' "$work/err" || fail "pins.sh: wrong reason: $(cat "$work/err")"
+rm "$tk/omniviewplus-apk.pem"
+if pins check 2>"$work/err"; then fail "pins.sh accepted a missing key"; fi
+grep -q 'missing' "$work/err" || fail "pins.sh: wrong reason: $(cat "$work/err")"
+mv "$work/apk.pem" "$tk/omniviewplus-apk.pem"
+pins check >/dev/null || fail "pins.sh rejected the restored keys"
+if pins 2>/dev/null; then fail "pins.sh ran without a command"; fi
+ok "pins.sh (throwaway tree)"
+
+# --- gen-keys.sh and check-keys.sh: the refusals that come before any key is made
+# (making keys needs docker and openssl: docs/maintainers/openwrt-feed.md)
+gen() { sh "$here/gen-keys.sh" "$@"; }
+# Not inside the repository, even in a directory that does not exist yet.
+if gen "$here/gen-keys-test-out" 2>"$work/err"; then fail "gen-keys.sh wrote into the repository"; fi
+grep -q 'inside the repository' "$work/err" || fail "gen-keys.sh: wrong reason: $(cat "$work/err")"
+[ ! -e "$here/gen-keys-test-out" ] || fail "a refused gen-keys.sh created $here/gen-keys-test-out"
+# Not inside any other git work tree.
+mkdir -p "$work/g/.git" "$work/g/sub"
+if gen "$work/g/sub/keys" 2>"$work/err"; then fail "gen-keys.sh wrote into a git work tree"; fi
+grep -q 'inside the git work tree' "$work/err" || fail "gen-keys.sh: wrong reason: $(cat "$work/err")"
+[ ! -e "$work/g/sub/keys" ] || fail "a refused gen-keys.sh created $work/g/sub/keys"
+# Never over an existing file, a dangling symlink included.
+mkdir "$work/ex"
+echo keep >"$work/ex/private-key.pem"
+if gen "$work/ex" 2>"$work/err"; then fail "gen-keys.sh overwrote a key"; fi
+grep -q 'private-key.pem exists; refusing to overwrite a key' "$work/err" || fail "gen-keys.sh: wrong reason: $(cat "$work/err")"
+[ "$(cat "$work/ex/private-key.pem")" = keep ] || fail "a refused gen-keys.sh changed private-key.pem"
+[ "$(ls "$work/ex")" = private-key.pem ] || fail "a refused gen-keys.sh created files: $(ls "$work/ex")"
+rm "$work/ex/private-key.pem"
+ln -s "$work/nowhere" "$work/ex/key-build"
+if gen "$work/ex" 2>"$work/err"; then fail "gen-keys.sh wrote through a symlink"; fi
+grep -q 'key-build exists' "$work/err" || fail "gen-keys.sh: wrong reason: $(cat "$work/err")"
+[ ! -e "$work/nowhere" ] || fail "gen-keys.sh wrote through a symlink"
+if gen "$work/missing/keys" 2>"$work/err"; then fail "gen-keys.sh accepted a missing parent"; fi
+grep -q 'does not exist' "$work/err" || fail "gen-keys.sh: wrong reason: $(cat "$work/err")"
+[ ! -e "$work/missing" ] || fail "gen-keys.sh created a missing parent"
+if gen 2>/dev/null; then fail "gen-keys.sh ran without OUTDIR"; fi
+if (unset OVP_OPENWRT_USIGN_KEY OVP_OPENWRT_APK_KEY && sh "$here/check-keys.sh") 2>"$work/err"; then fail "check-keys.sh ran without secrets"; fi
+grep -q 'OVP_OPENWRT_USIGN_KEY is empty' "$work/err" || fail "check-keys.sh: wrong reason: $(cat "$work/err")"
+# Both scripts use the same pinned SDK image.
+# shellcheck disable=SC2016 # a literal ${...} in the sed pattern
+img() { sed -n 's/^sdk_image=\${OVP_SDK_IMAGE:-\(.*\)}$/\1/p' "$1"; }
+[ "$(img "$here/gen-keys.sh")" = "$(img "$here/check-keys.sh")" ] ||
+  fail "gen-keys.sh and check-keys.sh pin different SDK images"
+img "$here/gen-keys.sh" | grep -Eq '^ghcr\.io/openwrt/sdk:x86_64-24\.10\.8@sha256:[0-9a-f]{64}$' ||
+  fail "the SDK image is not pinned by tag and digest: $(img "$here/gen-keys.sh")"
+ok "gen-keys.sh, check-keys.sh (refusals)"
+
 # --- pins.sh (only once the maintainer has generated the keys, Task 8)
 if [ -f "$here/../keys/omniviewplus-usign.pub" ] && [ -f "$here/pins.sh" ]; then
   sh "$here/pins.sh" check

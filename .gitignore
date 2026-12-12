@@ -32,3 +32,9 @@ site/.vitepress/dist/
 site/.vitepress/cache/
 site/.vitepress/generated/
 _linkcheck/
+
+# OpenWrt feed signing keys: private keys never belong in the repository
+# (packaging/openwrt/scripts/gen-keys.sh refuses to write into it)
+key-build
+private-key.pem
+*.sec
