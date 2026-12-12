@@ -3,6 +3,7 @@ import { computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import HintBox from '@/components/p2/HintBox.vue'
 import StatusPill from '@/components/StatusPill.vue'
+import type { Tone } from '@/components/tone'
 import { CAP, hasCap, type Device, type LatestValue } from '@/models/capabilities'
 import { valueOf } from '@/models/metricHistory'
 import { formatBytes, formatNumber, formatPercent } from '@/utils/format'
@@ -49,8 +50,16 @@ function iface(d: Schemas['SmartDisk']): string {
   return d.rpm > 0 ? `${d.interface} · ${d.rpm} RPM` : d.interface
 }
 
-const POOL_TONE = { ok: 'ok', degraded: 'warn', failed: 'crit' } as const
-const POOL_TEXT = { ok: 'deep.pools.healthOk', degraded: 'deep.pools.healthDegraded', failed: 'deep.pools.healthFailed' } as const
+const POOL_TONE: Record<string, Tone> = { ok: 'ok', degraded: 'warn', failed: 'crit' }
+const POOL_TEXT: Record<string, string> = { ok: 'deep.pools.healthOk', degraded: 'deep.pools.healthDegraded', failed: 'deep.pools.healthFailed' }
+
+// A health value newer than this panel is shown as sent, in a neutral tone.
+function poolTone(health: string): Tone {
+  return Object.hasOwn(POOL_TONE, health) ? POOL_TONE[health]! : 'muted'
+}
+function poolText(health: string): string {
+  return Object.hasOwn(POOL_TEXT, health) ? t(POOL_TEXT[health]!) : health
+}
 
 function poolPct(p: Schemas['PoolInfo']): number | null {
   return p.total > 0 && p.used > 0 ? Math.min((p.used / p.total) * 100, 100) : null
@@ -145,7 +154,7 @@ function poolPct(p: Schemas['PoolInfo']): number | null {
         <section v-for="p in pools.data.pools" :key="`${p.type}:${p.name}`" class="p2-tile">
           <div class="row">
             <strong>{{ p.type }}:{{ p.name }}</strong>
-            <StatusPill :tone="POOL_TONE[p.health]">{{ t(POOL_TEXT[p.health]) }}</StatusPill>
+            <StatusPill :tone="poolTone(p.health)">{{ poolText(p.health) }}</StatusPill>
             <span class="muted">{{ p.state }}</span>
           </div>
           <template v-if="poolPct(p) !== null">

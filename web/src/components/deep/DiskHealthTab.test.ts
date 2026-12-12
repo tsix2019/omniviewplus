@@ -63,4 +63,13 @@ describe('DiskHealthTab', () => {
     expect(w.find('[data-kind="unsupported"]').text()).toContain('--enable-smart')
     expect(w.text()).toContain('zfs:tank')
   })
+
+  it('shows a pool health value it does not know as plain text with a neutral tone', async () => {
+    vi.mocked(apiFetch).mockResolvedValue({ kind: 'pools', updated_at: 1, data: { pools: [{ ...pools.pools[0], health: 'resilvering' }] } })
+    const w = mount(DiskHealthTab, { props: { device: device(['snapshot.pools']), latest: [] }, ...mountOptions() })
+    await flushPromises()
+    const pill = w.find('.pill')
+    expect(pill.text()).toBe('resilvering')
+    expect(pill.classes()).toContain('pill--muted')
+  })
 })
