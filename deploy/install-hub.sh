@@ -258,6 +258,60 @@ download_release() {
   [ "$got" = "$want" ] || die "SHA-256 mismatch for $file: want $want, got $got"
 }
 
+# SVC_USER owns $PREFIX (the hub updates itself in place) and $DATA_DIR.
+SVC_USER=ovp-hub
+
+# remove_owned_dir DIR: deletes DIR for --uninstall. $PREFIX and $DATA_DIR
+# belong to the service user, who could hold a directory open inside them
+# and swap an entry for a symlink while rm walks the tree; rm, which goes by
+# path, would then delete through the link with root's rights. So root never
+# walks such a tree: the contents are deleted with the rights of the service
+# user, and root only removes the then empty DIR, which cannot be swapped
+# (its parent is root's). Anything left is named. A directory owned by the
+# account running this script ($ENV_DIR) is deleted directly, but only if no
+# other account can write anywhere in it. (The same approach as
+# remove_owned_dir in install.sh, phase-1 decision 2.)
+remove_owned_dir() {
+  if [ -L "$1" ]; then
+    die "$1 is a symlink, not the hub's directory; remove it by hand"
+  fi
+  [ -d "$1" ] || return 0
+  if [ "$DRY_RUN" -eq 1 ]; then
+    log "[dry-run] remove $1 (the contents as the $SVC_USER user if it owns it, then the empty directory)"
+    return 0
+  fi
+  me=$(id -u)
+  mine=$(find "$1/." -prune -user "$me" -print) || die "could not check the owner of $1"
+  if [ -n "$mine" ]; then
+    foreign=$(find "$1" -type d \( ! -user "$me" -o -perm -0002 -o -perm -0020 \) -print) ||
+      die "could not check the directories in $1"
+    if [ -n "$foreign" ]; then
+      die "another account can write to $(printf '%s' "$foreign" | sed -n 1p) in $1. $(by_hand_hint "$1")"
+    fi
+    rm -rf "$1" || die "could not remove $1"
+    return 0
+  fi
+  svc_uid=$(id -u "$SVC_USER" 2>/dev/null) || svc_uid=''
+  if [ "$me" -ne 0 ] || [ -z "$svc_uid" ] || [ -z "$(find "$1/." -prune -user "$svc_uid" -print)" ]; then
+    die "$1 belongs neither to this account nor to the $SVC_USER user; remove it by hand"
+  fi
+  command -v su >/dev/null 2>&1 || die "su is needed to remove $1 as the $SVC_USER user. $(by_hand_hint "$1")"
+  # The command is a fixed string: su runs it in DIR, the working directory
+  # it inherits from this subshell, so no path is put into it.
+  (cd "$1" && su -s /bin/sh -c 'rm -rf -- ./* ./.[!.]* ./..?*' "$SVC_USER") ||
+    log "removing the contents of $1 as the $SVC_USER user reported an error"
+  if ! rmdir "$1" 2>/dev/null; then
+    left=$(find "$1/." ! -name . -prune -print 2>/dev/null | sed 's|.*/||' | sed 5q | tr '\n' ' ')
+    die "could not remove everything in $1 (left: $left). $(by_hand_hint "$1")"
+  fi
+}
+
+# by_hand_hint DIR: how to remove a directory of the service user by hand
+# without the race that remove_owned_dir avoids.
+by_hand_hint() {
+  printf '%s' "Remove it by hand, but not with a plain rm -rf as root while processes of the $SVC_USER user may run: they could swap a directory in $1 for a symlink, and rm would then delete files outside it. Either kill every process of that user (pkill -KILL -u $SVC_USER, then check that pgrep -u $SVC_USER prints nothing) and delete $1 as root, or empty it as the $SVC_USER user, who can only empty it, and then rmdir $1 as root."
+}
+
 # set_version takes the value of --version, with or without a leading "v".
 # An empty one is an error: it would quietly mean "the latest release".
 set_version() {
@@ -316,9 +370,10 @@ if [ "$UNINSTALL" -eq 1 ]; then
   run systemctl disable --now ovp-hub.service || true
   run rm -f "$UNIT" "$LINK"
   run systemctl daemon-reload
-  run rm -rf "$PREFIX"
+  remove_owned_dir "$PREFIX"
   if [ "$PURGE" -eq 1 ]; then
-    run rm -rf "$DATA_DIR" "$ENV_DIR"
+    remove_owned_dir "$DATA_DIR"
+    remove_owned_dir "$ENV_DIR"
     log "ovp-hub and its data were removed"
   else
     log "ovp-hub was removed; data kept in $DATA_DIR (use --purge to delete it)"

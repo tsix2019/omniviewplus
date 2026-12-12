@@ -1,0 +1,200 @@
+//go:build linux
+
+package deploy
+
+import (
+	"os"
+	"os/exec"
+	"os/user"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// removeOwnedDir runs install-hub.sh's remove_owned_dir on dir as the
+// current user (root), through the OVP_INSTALL_HUB_LIB hook.
+func removeOwnedDir(t *testing.T, dir string) (string, error) {
+	t.Helper()
+	script, err := filepath.Abs("install-hub.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("sh", "-c", `. "$1"; remove_owned_dir "$2"`, "t", script, dir)
+	cmd.Env = append(os.Environ(), "OVP_INSTALL_HUB_LIB=1")
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+// --uninstall never lets root walk a tree the ovp-hub user owns ($PREFIX,
+// and $DATA_DIR with --purge): the contents are deleted as ovp-hub and root
+// only removes the empty directory, so a symlink the service user planted
+// cannot make root delete files outside it. A root-owned leftover is named,
+// with the safe ways to remove it by hand. Needs root and an ovp-hub user.
+func TestInstallHubUninstallDeletesAsTheServiceUser(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("needs root")
+	}
+	u, err := user.Lookup("ovp-hub")
+	if err != nil {
+		t.Skip("needs an ovp-hub user")
+	}
+	uid, _ := strconv.Atoi(u.Uid)
+	gid, _ := strconv.Atoi(u.Gid)
+
+	setup := func(t *testing.T) (root, owned, victim string) {
+		root = t.TempDir()
+		for _, d := range []string{filepath.Dir(root), root} {
+			if err := os.Chmod(d, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// A root file outside the directory, reachable through a symlink
+		// the service user put inside it.
+		victim = filepath.Join(root, "etc", "victim")
+		if err := os.MkdirAll(filepath.Dir(victim), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(victim, []byte("keep"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		owned = filepath.Join(root, "opt", "ovp-hub")
+		for _, rel := range []string{"ovp-hub", "agents/ovp-agent_1.0.0_linux_amd64", ".ovp-hub-update-1/ovp-hub", "..x"} {
+			p := filepath.Join(owned, rel)
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte("x"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.Symlink(filepath.Dir(victim), filepath.Join(owned, "agents", "link")); err != nil {
+			t.Fatal(err)
+		}
+		if err := filepath.Walk(owned, func(p string, _ os.FileInfo, err error) error {
+			if err != nil {
+				return err
+			}
+			return os.Lchown(p, uid, gid)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return root, owned, victim
+	}
+
+	t.Run("removed", func(t *testing.T) {
+		_, owned, victim := setup(t)
+		out, err := removeOwnedDir(t, owned)
+		if err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		if _, err := os.Lstat(owned); !os.IsNotExist(err) {
+			t.Errorf("%s is still there: %v\n%s", owned, err, out)
+		}
+		if _, err := os.Stat(victim); err != nil {
+			t.Errorf("a file outside the directory was deleted through the symlink: %v", err)
+		}
+	})
+	t.Run("root-owned leftover", func(t *testing.T) {
+		_, owned, victim := setup(t)
+		if err := os.MkdirAll(filepath.Join(owned, "pinned"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(owned, "pinned", "keep"), []byte("keep"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		out, err := removeOwnedDir(t, owned)
+		if err == nil || !strings.Contains(out, "could not remove everything") || !strings.Contains(out, "pinned") {
+			t.Fatalf("err = %v, want a report of the leftover\n%s", err, out)
+		}
+		for _, want := range []string{"pkill -KILL -u ovp-hub", "pgrep -u ovp-hub", "empty it as the ovp-hub user",
+			"rmdir", "not with a plain rm -rf as root"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("the refusal lacks %q\n%s", want, out)
+			}
+		}
+		if _, err := os.Stat(filepath.Join(owned, "pinned", "keep")); err != nil {
+			t.Errorf("root deleted inside the service user's directory: %v", err)
+		}
+		if _, err := os.Lstat(filepath.Join(owned, "ovp-hub")); !os.IsNotExist(err) {
+			t.Errorf("the service user's files were not removed: %v", err)
+		}
+		if _, err := os.Stat(victim); err != nil {
+			t.Errorf("a file outside the directory was deleted through the symlink: %v", err)
+		}
+	})
+	t.Run("root-owned directory", func(t *testing.T) {
+		root := t.TempDir()
+		env := filepath.Join(root, "etc", "ovp-hub")
+		if err := os.MkdirAll(env, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(env, "ovp-hub.env"), []byte("OVP_LISTEN=:4399\n"), 0o640); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := removeOwnedDir(t, env); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		if _, err := os.Lstat(env); !os.IsNotExist(err) {
+			t.Errorf("%s is still there: %v", env, err)
+		}
+	})
+	t.Run("root-owned directory others can write to", func(t *testing.T) {
+		root := t.TempDir()
+		dir := filepath.Join(root, "opt", "ovp-hub")
+		if err := os.MkdirAll(filepath.Join(dir, "agents"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Lchown(filepath.Join(dir, "agents"), uid, gid); err != nil {
+			t.Fatal(err)
+		}
+		out, err := removeOwnedDir(t, dir)
+		if err == nil || !strings.Contains(out, "another account can write to") {
+			t.Fatalf("err = %v, want a refusal\n%s", err, out)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "agents")); err != nil {
+			t.Errorf("the directory was removed anyway: %v", err)
+		}
+	})
+	t.Run("another owner", func(t *testing.T) {
+		root := t.TempDir()
+		dir := filepath.Join(root, "opt", "ovp-hub")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Lchown(dir, 4321, 4321); err != nil {
+			t.Fatal(err)
+		}
+		out, err := removeOwnedDir(t, dir)
+		if err == nil || !strings.Contains(out, "belongs neither to this account nor to the ovp-hub user") {
+			t.Fatalf("err = %v, want a refusal\n%s", err, out)
+		}
+	})
+	t.Run("symlink", func(t *testing.T) {
+		root := t.TempDir()
+		link := filepath.Join(root, "ovp-hub")
+		if err := os.Symlink(root, link); err != nil {
+			t.Fatal(err)
+		}
+		out, err := removeOwnedDir(t, link)
+		if err == nil || !strings.Contains(out, "is a symlink") {
+			t.Fatalf("err = %v, want a refusal\n%s", err, out)
+		}
+	})
+}
+
+// The uninstall steps go through remove_owned_dir; no rm -rf of the
+// service user's directories is left in the script.
+func TestInstallHubUninstallUsesRemoveOwnedDir(t *testing.T) {
+	s := read(t, "install-hub.sh")
+	for _, want := range []string{`remove_owned_dir "$PREFIX"`, `remove_owned_dir "$DATA_DIR"`, `remove_owned_dir "$ENV_DIR"`} {
+		if !strings.Contains(s, want) {
+			t.Errorf("install-hub.sh lacks %s", want)
+		}
+	}
+	for _, bad := range []string{`rm -rf "$PREFIX"`, `rm -rf "$DATA_DIR"`} {
+		if strings.Contains(s, bad) {
+			t.Errorf("install-hub.sh still runs %s", bad)
+		}
+	}
+}
