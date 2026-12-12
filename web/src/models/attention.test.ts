@@ -59,9 +59,10 @@ describe('attention model', () => {
 
   // Links come from the kind and the device id only, never from the hub's
   // link or any text of the item.
-  it('links devices by the named route and hub items to their page', () => {
+  it('links alerts to the alerts page, devices by the named route and hub items to their page', () => {
     expect(itemRoute(item({ device_id: 7, link: '//evil.example' }))).toEqual({ name: 'device', params: { id: 7 } })
-    expect(itemRoute(item({ kind: 'firing_alert', device_id: 3, link: '/alerts' }))).toEqual({ name: 'device', params: { id: 3 } })
+    // Alerts are acknowledged on the alerts page, so they always link there.
+    expect(itemRoute(item({ kind: 'firing_alert', device_id: 3, link: '/devices/3' }))).toEqual({ name: 'alerts' })
     expect(itemRoute(item({ kind: 'cert_expiring', device_id: null, link: 'javascript:alert(1)' }))).toEqual({ name: 'probes' })
     expect(itemRoute(item({ kind: 'domain_expiring', device_id: null }))).toEqual({ name: 'probes' })
     expect(itemRoute(item({ kind: 'firing_alert', device_id: null }))).toEqual({ name: 'alerts' })

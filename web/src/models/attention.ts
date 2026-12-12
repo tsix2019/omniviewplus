@@ -91,13 +91,13 @@ export function showsHubDetail(item: AttentionItem): boolean {
 export type ItemRoute = { name: 'device'; params: { id: number } } | { name: 'probes' } | { name: 'alerts' }
 
 // itemRoute is where an item links to. It is built from the kind and the
-// device id only, never from the hub's link or the item's text: device items
-// open the device page; items without a device come from hub-run probes
-// (expiry) or their alerts.
+// device id only, never from the hub's link or the item's text: alerts open
+// the alerts page, where they are acknowledged; other device items open the
+// device page; expiry items without a device come from hub-run probes.
 export function itemRoute(item: AttentionItem): ItemRoute | null {
+  if (item.kind === 'firing_alert') return { name: 'alerts' }
   if (item.device_id !== null) return { name: 'device', params: { id: item.device_id } }
   if (item.kind === 'cert_expiring' || item.kind === 'domain_expiring') return { name: 'probes' }
-  if (item.kind === 'firing_alert') return { name: 'alerts' }
   return null
 }
 

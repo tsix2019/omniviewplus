@@ -60,6 +60,7 @@ describe('AttentionView', () => {
       items: [
         { kind: 'firing_alert', severity: 'critical', device_id: null, title: '<img src=x onerror=alert(1)>', detail: '<b>cpu</b> 97%', value: 97, link: 'javascript:alert(1)' },
         { kind: 'agent_offline', severity: 'critical', device_id: null, title: 'orphan', detail: '', value: 9, link: '/devices/9' },
+        { kind: 'firing_alert', severity: 'warning', device_id: 4, title: 'disk on db', detail: '', value: 91, link: '/devices/4' },
       ],
     })
     const w = mount(AttentionView, mountOptions())
@@ -70,6 +71,7 @@ describe('AttentionView', () => {
     expect(w.text()).toContain('<b>cpu</b> 97%')
     expect(linkTo(w, '<img src=x onerror=alert(1)>')).toEqual({ name: 'alerts' })
     expect(linkTo(w, 'orphan')).toBeUndefined()
+    expect(linkTo(w, 'disk on db')).toEqual({ name: 'alerts' })
     expect(w.text()).toContain('orphan')
   })
 
