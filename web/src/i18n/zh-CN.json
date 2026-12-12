@@ -878,7 +878,6 @@
     "value": "值",
     "saved": "已保存。",
     "deleted": "已删除。",
-    "failed": "请求失败：{message}",
     "confirmTitle": "请确认",
     "confirmDelete": "确定删除「{name}」吗？此操作不可撤销。"
   },

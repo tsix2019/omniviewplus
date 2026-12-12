@@ -878,7 +878,6 @@
     "value": "Value",
     "saved": "Saved.",
     "deleted": "Deleted.",
-    "failed": "The request failed: {message}",
     "confirmTitle": "Please confirm",
     "confirmDelete": "Delete \"{name}\"? This cannot be undone."
   },
