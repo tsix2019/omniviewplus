@@ -84,6 +84,30 @@ func TestDockerSocketAppearingLaterIsDeclared(t *testing.T) {
 	}
 }
 
+// Once the socket has been seen, probe.container stays declared, like the
+// containers collector's capability: a socket that is briefly missing when
+// the agent reconnects (dockerd restarting while the hub restarts) must not
+// drop every container probe for the whole next connection.
+func TestDockerSocketOnceSeenStaysDeclared(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "docker.sock")
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := NewRunner(mustAllowlist(t, "none"), clock.Real(), "unix://"+path, nil)
+	if !capability.Has(r.Capabilities(), capability.ProbeContainer) {
+		t.Fatalf("capabilities %v must include %s while the socket exists", r.Capabilities(), capability.ProbeContainer)
+	}
+	ln.Close()
+	os.Remove(path)
+	if _, err := os.Stat(path); err == nil {
+		t.Fatal("the socket is still there")
+	}
+	if !capability.Has(r.Capabilities(), capability.ProbeContainer) {
+		t.Fatalf("capabilities %v must keep %s after the socket has been seen once", r.Capabilities(), capability.ProbeContainer)
+	}
+}
+
 // listenUnix serves a unix socket that accepts and closes connections.
 func listenUnix(t *testing.T) string {
 	t.Helper()

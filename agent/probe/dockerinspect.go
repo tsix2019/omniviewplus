@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net"
 	"os"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -17,7 +18,10 @@ import (
 // dockerInspector answers container probes through the agent's Docker Engine
 // API client (the same one the container collector uses): one read-only
 // GET /containers/{name}/json per run.
-type dockerInspector struct{ c *dockerapi.Client }
+type dockerInspector struct {
+	c    *dockerapi.Client
+	seen atomic.Bool // Available reported true once: it stays true
+}
 
 // dialSocket connects to the daemon socket once and hangs up; tests replace
 // it.
@@ -59,18 +63,24 @@ func NewDockerInspector(host string) iprobe.ContainerInspector {
 }
 
 // Available reports whether the daemon socket exists and may be connected
-// to (always true for a TCP host). Asked for every Hello.
+// to (always true for a TCP host). Asked for every Hello. Like the
+// containers collector's capability, it is sticky: once the socket has been
+// seen it stays true, so that a socket briefly missing at a reconnect
+// (dockerd restarting) does not drop every container probe for the whole
+// connection; while the daemon is away the probe itself reports the error.
 func (d *dockerInspector) Available() bool {
-	path := d.c.SocketPath()
-	if path == "" {
+	if d.seen.Load() {
 		return true
 	}
-	if _, err := os.Stat(path); err != nil {
-		return false
+	if path := d.c.SocketPath(); path != "" {
+		if _, err := os.Stat(path); err != nil {
+			return false
+		}
+		if err := dialSocket(path); err != nil && isDenied(err) {
+			return false
+		}
 	}
-	if err := dialSocket(path); err != nil && isDenied(err) {
-		return false
-	}
+	d.seen.Store(true)
 	return true
 }
 

@@ -38,7 +38,8 @@ type FamilyPinger interface {
 //
 // An inspector whose runtime may come and go (a socket that appears after
 // the agent started) also implements Available() bool; Capabilities then
-// declares probe.container only while it reports true.
+// declares probe.container only while it reports true. The agent's Docker
+// inspector keeps reporting true once the socket has been seen.
 type ContainerInspector interface {
 	InspectContainer(ctx context.Context, name string) (state, health string, err error)
 }

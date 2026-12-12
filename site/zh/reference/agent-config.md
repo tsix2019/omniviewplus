@@ -118,7 +118,7 @@ log_level: info
 
 - 磁盘健康需要安装 smartmontools（7.0 或更新，提供 `smartctl --json`）。未安装时 `smart` 的指标显示为「不支持」。在 systemd 下采集端还需要 `--enable-smart`（见[容器与 SMART 数据的访问权限](#privileges)）。
 - GPU：Nvidia 需要 `nvidia-smi`；AMD 读取内核 sysfs，无需额外工具；Intel 需要 `intel_gpu_top`（igt-gpu-tools）并以 root 运行采集端，而在 systemd 和 OpenRC 下采集端不是 root。没有 root 时，Intel GPU 的利用率和功耗没有数据。Intel 不提供显存和温度。
-- 容器：采集端用户需要能访问容器运行时的套接字。在 systemd 下，这正是 `--enable-docker` 授予的权限。如果先装采集端、后装 Docker，请带 `--enable-docker` 重新运行安装脚本，它会用新出现的 `docker` 组重写单元并重启采集端。（采集端已有权限、套接字只是后来才出现时，它会自动开始采集；服务端在采集端下一次连接时得知容器日志和容器快照可用。）
+- 容器：采集端用户需要能访问容器运行时的套接字。在 systemd 下，这正是 `--enable-docker` 授予的权限。如果先装采集端、后装 Docker，请带 `--enable-docker` 重新运行安装脚本，它会用新出现的 `docker` 组重写单元并重启采集端。（采集端已有权限、套接字只是后来才出现时，它会自动开始采集；但服务端要等采集端下一次连接时，才得知容器日志、容器快照和容器探测可用，而采集端不会为此自动重连。想立即生效，请重启采集端，例如 `sudo systemctl restart ovp-agent`。套接字一旦出现过，这些能力就一直保持声明，直到采集端停止，即使 Docker 重启时套接字短暂消失也一样。）
 - 能访问 Docker 套接字等同于拥有这台机器的 root 权限。不希望授予时，不要加 `--enable-docker`，或者把采集器 `containers` 关掉（`OVP_COLLECTORS=all,-containers`）。
 - 采集端每 30 分钟读取一次 SMART 数据，这会唤醒处于休眠状态的硬盘。
 - 失败单元的统计需要 systemd。在加固过的 systemd 单元下，`dnf` 和 `yum` 只读取已有的缓存（`-C`），所以 `pkg.updates` 的新旧取决于系统上一次刷新元数据的时间。`btrfs filesystem usage` 在没有 `CAP_SYS_ADMIN` 时能否工作，尚未在真实系统上验证。
