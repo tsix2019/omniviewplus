@@ -112,6 +112,25 @@ describe('StatWidget', () => {
     expect(w.findComponent({ name: 'BaseChart' }).exists()).toBe(false)
   })
 
+  it('stops polling a device that no longer exists until its options change', async () => {
+    vi.useFakeTimers()
+    try {
+      const w = mount(StatWidget, { props: { options: { device: 9, metric: 'cpu.usage', label: '' }, title: '', height: 120 }, ...withStubs() })
+      await flushPromises()
+      expect(w.text()).toContain('This device no longer exists.')
+      const calls = vi.mocked(apiFetch).mock.calls.length
+      await vi.advanceTimersByTimeAsync(5 * 60_000)
+      expect(vi.mocked(apiFetch).mock.calls.length).toBe(calls)
+      await w.setProps({ options: { device: 1, metric: 'cpu.usage', label: '' } })
+      await flushPromises()
+      expect(apiFetch).toHaveBeenCalledWith('GET', '/api/v1/devices/1')
+      expect(w.text()).toContain('42.0%')
+      w.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('says when its device no longer exists', async () => {
     const w = mount(StatWidget, { props: { options: { device: 9, metric: 'cpu.usage', label: '' }, title: '', height: 120 }, ...withStubs() })
     await flushPromises()

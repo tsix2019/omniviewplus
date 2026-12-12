@@ -59,8 +59,9 @@ async function load(): Promise<void> {
 watch(() => props.options, () => void load(), { deep: true, immediate: true })
 let timer: ReturnType<typeof setInterval> | undefined
 onMounted(() => {
+  // A deleted device stays deleted: only new options (the watch) load again.
   timer = setInterval(() => {
-    if (!document.hidden) void load()
+    if (!document.hidden && !missing.value) void load()
   }, REFRESH_MS)
 })
 onBeforeUnmount(() => clearInterval(timer))
