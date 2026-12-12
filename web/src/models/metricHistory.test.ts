@@ -12,7 +12,9 @@ const latest = [
 ]
 
 describe('metricHistory', () => {
-  beforeEach(() => vi.mocked(apiFetch).mockReset())
+  beforeEach(() => {
+    vi.mocked(apiFetch).mockReset()
+  })
 
   it('requests a window ending now', async () => {
     vi.mocked(apiFetch).mockResolvedValue({ from: 0, to: 0, series: [] })

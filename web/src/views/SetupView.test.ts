@@ -26,7 +26,9 @@ async function mountSetup() {
 const admin = { id: 1, username: 'admin', role: 'admin', locale: 'en', totp_enabled: false, must_change_password: false, disabled: false, created_at: 1 }
 
 describe('SetupView', () => {
-  beforeEach(() => api.mockReset())
+  beforeEach(() => {
+    api.mockReset()
+  })
 
   it('validates the form and creates the administrator', async () => {
     const { w, router } = await mountSetup()

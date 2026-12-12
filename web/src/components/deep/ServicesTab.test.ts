@@ -17,7 +17,9 @@ function answer(data: { failed_units: Array<{ unit: string; description: string 
 }
 
 describe('ServicesTab', () => {
-  beforeEach(() => vi.mocked(apiFetch).mockReset())
+  beforeEach(() => {
+    vi.mocked(apiFetch).mockReset()
+  })
 
   it('lists failed units and counts package updates', async () => {
     answer({ failed_units: [{ unit: 'nginx.service', description: 'A web server' }], pkg_manager: 'apt', pkg_updates: 3 })
