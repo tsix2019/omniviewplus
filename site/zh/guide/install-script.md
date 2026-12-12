@@ -21,6 +21,8 @@ curl -fsSL https://mon.example.com/install.sh | sh -s -- --hub https://mon.examp
 4. 先运行一次下载的采集端，确认它能在本机运行。
 5. 执行 `ovp-agent install`：把采集端复制到最终位置、写入配置文件并注册服务。
 
+在 OpenWrt 上，脚本默认从 OmniViewPlus 的签名软件源安装软件包 `omniviewplus-agent`，装有 LuCI 时还安装 `luci-app-omniviewplus`；无法使用软件源时才回到上面的步骤。`--no-feed` 直接要求按上面的步骤安装。见 [OpenWrt、ImmortalWrt 与 iStoreOS](/zh/guide/install-openwrt)。
+
 ### 校验和能防什么
 
 - 从你的服务端下载时，脚本用服务端的 `/dl/SHA256SUMS` 校验文件。这份清单由服务端自己生成，没有签名，所以它只能防止下载损坏，并且信任服务端。请给服务端配置 `https` 地址（`OVP_PUBLIC_URL`），否则网络路径上的任何人都能把文件和清单一起替换。
@@ -29,7 +31,7 @@ curl -fsSL https://mon.example.com/install.sh | sh -s -- --hub https://mon.examp
 
 ### 已测试的平台
 
-systemd 和 Docker 路径由 CI 与自动化测试覆盖。Windows 服务、launchd、procd 和 OpenRC 的安装路径，在本版本中尚未在真实系统上测试过，欢迎反馈（请提交 issue）。
+systemd 和 Docker 路径由 CI 与自动化测试覆盖。Windows 服务、launchd、procd 和 OpenRC 的安装路径，在本版本中尚未在真实系统上测试过。在 OpenWrt 上，这既包括从软件源安装（有一项自动测试在 OpenWrt x86_64 容器中运行它），也包括安装采集端二进制：两者都还没有在真实路由器上测试过（见[验证状态](/zh/guide/install-openwrt#验证状态)）。欢迎反馈（请提交 issue）。
 
 ### 脚本参数
 
@@ -40,14 +42,17 @@ systemd 和 Docker 路径由 CI 与自动化测试覆盖。Windows 服务、laun
 | `--enroll-token <token>` | 注册令牌，用一条命令登记多台机器。也可以从 `OVP_ENROLL_TOKEN` 读取 |
 | `--name <name>` | 设备首次登记时使用的显示名 |
 | `--github-mirror <prefix>` | 回退到 GitHub 下载时使用的镜像前缀 |
-| `--no-service` | 只安装二进制，不注册服务 |
+| `--no-service` | 只安装二进制，不注册服务（在 OpenWrt 上也不安装软件包） |
+| `--no-feed` | OpenWrt：安装采集端二进制及其自带的服务 `/etc/init.d/ovp-agent`，不从 OmniViewPlus 软件源安装软件包 |
+| `--feed-url <url>` | OpenWrt：使用软件源的这个副本，代替 `https://tsix2019.github.io/omniviewplus/openwrt`。只接受 `https`；它的公钥必须仍是脚本中固定的那一个，并且脚本在无法使用它时停止，不改为安装二进制 |
 | `--enable-docker` | 允许采集端使用容器运行时的套接字，用于容器指标和日志。只对 systemd 生效。会让采集端等同于 root，见[容器与 SMART 数据的访问权限](/zh/reference/agent-config#privileges) |
 | `--enable-smart` | 允许采集端用 `smartctl` 读取 SMART 数据。只对 systemd 生效。会让采集端等同于 root，见[容器与 SMART 数据的访问权限](/zh/reference/agent-config#privileges) |
 | `--disable-docker`、`--disable-smart` | 收回授权。选择保存在配置文件里，所以不带这几个参数运行时会保留之前的授权 |
 | `--probe-write` | 允许多步骤探测发送 `POST`、`PUT`、`DELETE` 请求、请求体和提取的值；不开启时只发送 `GET` 和 `HEAD`。对所有服务管理器都生效。`--probe-write=false` 关闭；不带这个参数运行时保留已保存的选择。见[探测中的写请求](/zh/reference/agent-config#probe-write) |
 | `--insecure-download` | 允许用 BusyBox `wget` 下载 `https` 地址，它不校验证书。不推荐 |
 | `--dry-run` | 只打印将要执行的操作，不做任何改动 |
-| `--uninstall` | 移除服务和采集端，不运行已安装的二进制。配置文件、状态目录和服务用户会保留 |
+| `--uninstall` | 移除服务和采集端，不运行已安装的二进制。配置文件、状态目录和服务用户会保留。在 OpenWrt 上，它删除软件包、软件源及其公钥，保留 `/etc/config/omniviewplus`、`/etc/omniviewplus` 和 `/etc/ovp-agent` |
+| `--purge` | 只用于 OpenWrt，与 `--uninstall` 一起使用：同时删除 `/etc/config/omniviewplus`、`/etc/omniviewplus` 和 `/etc/ovp-agent`，设备令牌随之删除。在其他系统上脚本拒绝这个参数，请手动删除配置文件和状态目录 |
 
 ### 容器与 SMART 数据
 
@@ -91,7 +96,8 @@ export OVP_TOKEN
 |---|---|---|
 | systemd | `/etc/systemd/system/ovp-agent.service`，带加固选项；以及[升级助手](#upgrade-helper)的单元 `ovp-agent-upgrade.path` 和 `ovp-agent-upgrade.service` | 专用用户 `ovp-agent`；升级助手以 `root` 运行 |
 | OpenRC | `/etc/init.d/ovp-agent` | 专用用户 `ovp-agent` |
-| procd（OpenWrt） | `/etc/init.d/ovp-agent`，带自动重启 | `root` |
+| procd（OpenWrt，采集端二进制） | `/etc/init.d/ovp-agent`，带自动重启 | `root` |
+| procd（OpenWrt，软件包） | 软件包 `omniviewplus-agent` 提供的 `/etc/init.d/omniviewplus`，带自动重启 | `root` |
 | launchd（macOS） | `/Library/LaunchDaemons/com.tsix2019.omniviewplus.agent.plist` | `root` |
 
 ### 文件的位置
@@ -100,7 +106,8 @@ export OVP_TOKEN
 |---|---|---|---|
 | systemd | `/opt/ovp-agent/ovp-agent`，属于 `root`（并链接为 `/usr/local/bin/ovp-agent`） | `/etc/ovp-agent/config.yaml` | `/var/lib/ovp-agent`，其中有升级助手的投递目录 `/var/lib/ovp-agent/upgrade` |
 | OpenRC | `/opt/ovp-agent/ovp-agent`，属于服务用户（并链接为 `/usr/local/bin/ovp-agent`） | `/etc/ovp-agent/config.yaml` | `/var/lib/ovp-agent` |
-| procd（OpenWrt） | `/usr/bin/ovp-agent` | `/etc/ovp-agent/config.yaml` | `/etc/ovp-agent`（这样重启后不会丢失） |
+| procd（OpenWrt，采集端二进制） | `/usr/bin/ovp-agent` | `/etc/ovp-agent/config.yaml` | `/etc/ovp-agent`（这样重启后不会丢失） |
+| procd（OpenWrt，软件包） | `/usr/bin/ovp-agent` | `/etc/config/omniviewplus`（UCI） | `/etc/omniviewplus` |
 | launchd（macOS） | `/usr/local/bin/ovp-agent` | `/usr/local/etc/ovp-agent/config.yaml` | `/usr/local/var/ovp-agent` |
 
 配置文件里保存着令牌，所以只有 `root` 可读；在 systemd 和 OpenRC 上，服务用户也可读。如果系统没有受支持的服务管理器，`ovp-agent install` 会给出提示并停止；这时请用自己的守护程序运行 `ovp-agent run`。
@@ -182,9 +189,15 @@ curl -fsSL https://mon.example.com/install.sh | sh -s -- --uninstall
 
 脚本通过服务管理器（`systemctl`、`rc-service` 和 `rc-update`、OpenWrt 上的 init 脚本，或 `launchctl`）停止并移除服务，然后删除二进制和 `/opt/ovp-agent`。在 systemd 上，它先停止并移除升级助手的单元。它不运行已安装的 `ovp-agent`。归 root 所有的 `/opt/ovp-agent`（v0.4 起的 systemd 安装）会被直接删除，除非其中有其他账户能写入的目录；这时脚本会停止并给出它的名字。在 OpenRC 上，以及尚未转换的 systemd 安装中，`/opt/ovp-agent` 属于服务用户，服务用户可能在删除过程中把其中的某个目录换成符号链接，所以 root 从不遍历这个目录。脚本改为以 `ovp-agent` 用户的身份（通过 `su`）删除其中的内容，这样即使链接被替换，能删到的也只是该用户本来就能删除的文件。随后 root 删除已经清空的目录。如果有剩余内容，例如服务用户无法删除的文件，脚本会列出它并停止，请手动删除。缺少 `su` 时，脚本也会这样停止。手动删除时，要么先结束该用户的所有进程（`pkill -KILL -u ovp-agent`，然后确认 `pgrep -u ovp-agent` 没有任何输出），再以 root 身份删除；要么以 `ovp-agent` 用户的身份清空目录（该用户只能清空，不能删除目录本身），再以 root 身份执行 `rmdir /opt/ovp-agent`。在这些进程可能仍在运行时，不要直接执行 `sudo rm -rf /opt/ovp-agent`，否则符号链接的竞争问题又会出现。
 
+在装有软件包的 OpenWrt 上，脚本停止服务 `/etc/init.d/omniviewplus`，用 opkg 或 apk 删除软件包，然后删除 OmniViewPlus 软件源、它的公钥和它在 `/etc/sysupgrade.conf` 中加入的行，如果旁边还有采集端二进制的安装，也一并删除。在 OpenWrt 上它保留 `/etc/config/omniviewplus`、`/etc/omniviewplus` 和 `/etc/ovp-agent`，这样重新安装后仍是同一台设备；`--uninstall --purge` 会把它们连同设备令牌一起删除。见 OpenWrt 页面的[卸载](/zh/guide/install-openwrt#卸载)一节。
+
 ### 改用 OpenWrt 软件包 {#openwrt-package}
 
-从 v0.5.0 起，OpenWrt 有专门的软件包 `omniviewplus-agent`：配置在 `/etc/config/omniviewplus`，以服务 `/etc/init.d/omniviewplus` 运行，状态保存在 `/etc/omniviewplus`。用本脚本或 `ovp-agent install` 安装的采集端则使用 `/etc/init.d/ovp-agent` 和 `/etc/ovp-agent`。两个采集端会把同一台路由器上报两次，所以只要 `/etc/init.d/ovp-agent` 仍处于启用状态或仍在运行，软件包的服务就不启动，原因可用 `logread -e omniviewplus` 查看。要一次性迁移并保留设备及其历史数据，请在安装软件包之前执行：
+从 v0.5.0 起，OpenWrt 有专门的软件包 `omniviewplus-agent`：配置在 `/etc/config/omniviewplus`，以服务 `/etc/init.d/omniviewplus` 运行，状态保存在 `/etc/omniviewplus`。用本脚本加 `--no-feed`、用本脚本的早期版本或用 `ovp-agent install` 安装的采集端，则使用 `/etc/init.d/ovp-agent` 和 `/etc/ovp-agent`。两个采集端会把同一台路由器上报两次，所以只要 `/etc/init.d/ovp-agent` 仍处于启用状态或仍在运行，软件包的服务就不启动，原因可用 `logread -e omniviewplus` 查看。
+
+安装脚本会替你完成迁移：在路由器上用相同的 `--hub`、不加 `--no-feed` 再运行一次即可。不需要令牌，因为路由器保存着自己的设备令牌。脚本会停止并停用旧服务，把 `state.json` 和 `machine-id` 复制到 `/etc/omniviewplus`，把 `/etc/ovp-agent/config.yaml` 改名为 `config.yaml.replaced-by-package`，然后安装软件包；安装失败时，把旧的安装原样恢复。详细说明（包括闪存放不下两者时怎么办）见[从脚本安装迁移](/zh/guide/install-openwrt#from-script-install)。
+
+如果要手动迁移并保留设备及其历史数据，请在安装软件包之前执行：
 
 ```sh
 /etc/init.d/ovp-agent stop
@@ -215,7 +228,7 @@ rm /etc/init.d/ovp-agent
 /etc/init.d/omniviewplus start
 ```
 
-软件包支持 x86_64、aarch64、带 FPU 的 ARMv7、mipsel、mips、riscv64，以及支持 SSE2 的 32 位 x86（`x86/generic` 目标）。没有 FPU 的 ARMv7 目标（例如 `bcm53xx`，即 Netgear R7000、华硕 RT-AC68U 等）以及 `x86/legacy`、`x86/geode` 目标没有这个软件包，因为采集端二进制无法在这些处理器上运行。采集端二进制约占 11 MB 闪存。
+软件包支持 x86_64、aarch64、带 FPU 的 ARMv7、mipsel、mips、riscv64，以及支持 SSE2 的 32 位 x86（`x86/generic` 目标）。没有 FPU 的 ARMv7 目标（例如 `bcm53xx`，即 Netgear R7000、华硕 RT-AC68U 等）以及 `x86/legacy`、`x86/geode` 目标没有这个软件包，因为采集端二进制无法在这些处理器上运行。采集端二进制约占 11 MB 闪存。软件源只提供其中一部分包架构的软件包，列表见 [OpenWrt 页面](/zh/guide/install-openwrt#适用版本)。
 
 ## Windows 采集端
 

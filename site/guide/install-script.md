@@ -21,6 +21,8 @@ Run it as root. The script:
 4. Runs the downloaded agent once to make sure it works on this machine.
 5. Runs `ovp-agent install`, which copies the agent to its final location, writes the configuration file and registers the service.
 
+On OpenWrt the script installs the packages `omniviewplus-agent` and, with LuCI, `luci-app-omniviewplus` from the signed OmniViewPlus package feed by default, and falls back to the steps above when it cannot. `--no-feed` asks for the steps above directly. See [OpenWrt, ImmortalWrt and iStoreOS](/guide/install-openwrt).
+
 ### What the checksum protects against
 
 - From your hub, the script checks the file against the hub's `/dl/SHA256SUMS`. The hub generates that list itself and does not sign it, so this guards against damaged downloads but trusts the hub. Give the hub an `https` address (`OVP_PUBLIC_URL`), otherwise anyone on the network path can swap both files.
@@ -29,7 +31,7 @@ Run it as root. The script:
 
 ### Tested platforms
 
-The systemd and Docker paths are exercised by CI and automated tests. The Windows service, launchd, procd and OpenRC install paths have not yet been tested on real systems for this release. Reports are welcome: please open an issue.
+The systemd and Docker paths are exercised by CI and automated tests. The Windows service, launchd, procd and OpenRC install paths have not yet been tested on real systems for this release. On OpenWrt, this holds for both the install from the package feed, which an automated test runs in OpenWrt x86_64 containers, and the plain binary: neither has been tested on a real router (see [Verification status](/guide/install-openwrt#verification-status)). Reports are welcome: please open an issue.
 
 ### Script options
 
@@ -40,14 +42,17 @@ The systemd and Docker paths are exercised by CI and automated tests. The Window
 | `--enroll-token <token>` | Enrollment token, for registering many machines with one command. Also read from `OVP_ENROLL_TOKEN` |
 | `--name <name>` | Display name used when the device registers for the first time |
 | `--github-mirror <prefix>` | Download mirror prefix used when falling back to GitHub |
-| `--no-service` | Install the binary but do not register a service |
+| `--no-service` | Install the binary but do not register a service (on OpenWrt: no packages either) |
+| `--no-feed` | OpenWrt: install the plain binary and its own service `/etc/init.d/ovp-agent` instead of the packages from the OmniViewPlus feed |
+| `--feed-url <url>` | OpenWrt: use this copy of the package feed instead of `https://tsix2019.github.io/omniviewplus/openwrt`. Only `https`; its key must still be the one pinned in the script, and the script stops instead of falling back to the plain binary |
 | `--enable-docker` | Let the agent use the container runtime socket, for container metrics and logs. systemd only. Makes the agent root-equivalent; see [Access to containers and SMART data](/reference/agent-config#privileges) |
 | `--enable-smart` | Let the agent read SMART data with `smartctl`. systemd only. Makes the agent root-equivalent; see [Access to containers and SMART data](/reference/agent-config#privileges) |
 | `--disable-docker`, `--disable-smart` | Take a grant back. The choice is kept in the configuration file, so a run without any of these options keeps the earlier grant |
 | `--probe-write` | Let multistep probes send `POST`, `PUT` and `DELETE` requests, request bodies and extracted values; without it they send only `GET` and `HEAD`. Applies on every service manager. `--probe-write=false` turns it off again; a run without the option keeps the stored choice. See [Write requests in probes](/reference/agent-config#probe-write) |
 | `--insecure-download` | Allow `https` downloads with BusyBox `wget`, which does not verify certificates. Not recommended |
 | `--dry-run` | Print what would be done without changing anything |
-| `--uninstall` | Remove the service and the agent without running the installed binary. The configuration file, the state directory and the service user are kept |
+| `--uninstall` | Remove the service and the agent without running the installed binary. The configuration file, the state directory and the service user are kept. On OpenWrt it removes the packages, the feed and its key, and keeps `/etc/config/omniviewplus`, `/etc/omniviewplus` and `/etc/ovp-agent` |
+| `--purge` | OpenWrt only, with `--uninstall`: also remove `/etc/config/omniviewplus`, `/etc/omniviewplus` and `/etc/ovp-agent`, with the device token. Elsewhere the script refuses it; remove the configuration file and the state directory by hand |
 
 ### Containers and SMART data
 
@@ -91,7 +96,8 @@ In a root shell, export `OVP_TOKEN` and run `sh -s -- --hub ...` without sudo. T
 |---|---|---|
 | systemd | `/etc/systemd/system/ovp-agent.service`, with hardening options, and the [upgrade helper](#upgrade-helper) units `ovp-agent-upgrade.path` and `ovp-agent-upgrade.service` | dedicated user `ovp-agent`; the upgrade helper runs as `root` |
 | OpenRC | `/etc/init.d/ovp-agent` | dedicated user `ovp-agent` |
-| procd (OpenWrt) | `/etc/init.d/ovp-agent`, with respawn | `root` |
+| procd (OpenWrt, plain binary) | `/etc/init.d/ovp-agent`, with respawn | `root` |
+| procd (OpenWrt, package) | `/etc/init.d/omniviewplus` from the package `omniviewplus-agent`, with respawn | `root` |
 | launchd (macOS) | `/Library/LaunchDaemons/com.tsix2019.omniviewplus.agent.plist` | `root` |
 
 ### Where the files go
@@ -100,7 +106,8 @@ In a root shell, export `OVP_TOKEN` and run `sh -s -- --hub ...` without sudo. T
 |---|---|---|---|
 | systemd | `/opt/ovp-agent/ovp-agent`, owned by `root` (also linked as `/usr/local/bin/ovp-agent`) | `/etc/ovp-agent/config.yaml` | `/var/lib/ovp-agent`, with the upgrade helper's spool `/var/lib/ovp-agent/upgrade` |
 | OpenRC | `/opt/ovp-agent/ovp-agent`, owned by the service user (also linked as `/usr/local/bin/ovp-agent`) | `/etc/ovp-agent/config.yaml` | `/var/lib/ovp-agent` |
-| procd (OpenWrt) | `/usr/bin/ovp-agent` | `/etc/ovp-agent/config.yaml` | `/etc/ovp-agent` (so that it survives a reboot) |
+| procd (OpenWrt, plain binary) | `/usr/bin/ovp-agent` | `/etc/ovp-agent/config.yaml` | `/etc/ovp-agent` (so that it survives a reboot) |
+| procd (OpenWrt, package) | `/usr/bin/ovp-agent` | `/etc/config/omniviewplus` (UCI) | `/etc/omniviewplus` |
 | launchd (macOS) | `/usr/local/bin/ovp-agent` | `/usr/local/etc/ovp-agent/config.yaml` | `/usr/local/var/ovp-agent` |
 
 The configuration file holds the token, so it is readable only by `root` and, on systemd and OpenRC, by the service user. If the system has no supported service manager, `ovp-agent install` stops with a message; run `ovp-agent run` from your own supervisor in that case.
@@ -182,9 +189,15 @@ curl -fsSL https://mon.example.com/install.sh | sh -s -- --uninstall
 
 The script stops and removes the service with the service manager (`systemctl`, `rc-service` and `rc-update`, the init script on OpenWrt, or `launchctl`), then deletes the binaries and `/opt/ovp-agent`. Under systemd it stops and removes the upgrade helper units first. It does not run the installed `ovp-agent`. A root-owned `/opt/ovp-agent` (systemd from v0.4 on) is deleted directly, unless another account can write to a directory inside it; the script then stops and names it. Under OpenRC, and in a systemd install that has not been switched, root never walks through `/opt/ovp-agent`, because the service user owns it and could swap a directory in it for a symlink while it is being deleted. Instead, the script deletes the contents as the `ovp-agent` user (through `su`), so a swapped link can only reach files that user could delete anyway. Root then removes the empty directory. If anything is left, such as a file the service user cannot delete, the script names it and stops, and you remove it by hand. It stops the same way when `su` is missing. To remove the directory by hand, either kill every process of the `ovp-agent` user first (`pkill -KILL -u ovp-agent`, then check that `pgrep -u ovp-agent` prints nothing) and delete it as root, or empty it as the `ovp-agent` user, who can only empty it, not remove it, and then run `rmdir /opt/ovp-agent` as root. Do not run a plain `sudo rm -rf /opt/ovp-agent` while those processes may still run, because that brings the symlink race back.
 
+On OpenWrt with the package installed, the script stops the service `/etc/init.d/omniviewplus` and removes the packages with opkg or apk, then the OmniViewPlus feed, its key and the lines it added to `/etc/sysupgrade.conf`, and a plain binary install next to it. On OpenWrt it keeps `/etc/config/omniviewplus`, `/etc/omniviewplus` and `/etc/ovp-agent`, so that a new install is the same device; `--uninstall --purge` removes them as well, with the device token. See [Uninstall](/guide/install-openwrt#uninstall) on the OpenWrt page.
+
 ### Moving to the OpenWrt package {#openwrt-package}
 
-From v0.5.0 on, OpenWrt has a package, `omniviewplus-agent`. It is configured in `/etc/config/omniviewplus`, runs as the service `/etc/init.d/omniviewplus` and keeps its state in `/etc/omniviewplus`. An agent set up with this script or with `ovp-agent install` uses `/etc/init.d/ovp-agent` and `/etc/ovp-agent` instead. Two agents would report the router twice, so the package's service does not start while `/etc/init.d/ovp-agent` is enabled or still running; `logread -e omniviewplus` shows why. To move once and keep the device and its history, run this before you install the package:
+From v0.5.0 on, OpenWrt has a package, `omniviewplus-agent`. It is configured in `/etc/config/omniviewplus`, runs as the service `/etc/init.d/omniviewplus` and keeps its state in `/etc/omniviewplus`. An agent set up with this script with `--no-feed`, with an earlier version of this script or with `ovp-agent install` uses `/etc/init.d/ovp-agent` and `/etc/ovp-agent` instead. Two agents would report the router twice, so the package's service does not start while `/etc/init.d/ovp-agent` is enabled or still running; `logread -e omniviewplus` shows why.
+
+The install script makes the move for you: run it again on the router with the same `--hub`, without `--no-feed`. It needs no token, because the router keeps its device token. It stops and disables the old service, copies `state.json` and `machine-id` to `/etc/omniviewplus`, renames `/etc/ovp-agent/config.yaml` to `config.yaml.replaced-by-package` and installs the package; if that fails, it puts the old install back. The details, including what to do when the flash is too small for both, are in [Moving from a script install](/guide/install-openwrt#from-script-install).
+
+To move by hand instead, and keep the device and its history, run this before you install the package:
 
 ```sh
 /etc/init.d/ovp-agent stop
@@ -215,7 +228,7 @@ rm /etc/init.d/ovp-agent
 /etc/init.d/omniviewplus start
 ```
 
-The package is built for x86_64, aarch64, ARMv7 with an FPU, mipsel, mips, riscv64 and 32-bit x86 with SSE2 (the `x86/generic` target). There is none for ARMv7 targets without an FPU, such as `bcm53xx` (Netgear R7000, ASUS RT-AC68U and similar), nor for the `x86/legacy` and `x86/geode` targets: the agent binary cannot run on these processors. The agent binary takes about 11 MB of flash.
+The package is built for x86_64, aarch64, ARMv7 with an FPU, mipsel, mips, riscv64 and 32-bit x86 with SSE2 (the `x86/generic` target). There is none for ARMv7 targets without an FPU, such as `bcm53xx` (Netgear R7000, ASUS RT-AC68U and similar), nor for the `x86/legacy` and `x86/geode` targets: the agent binary cannot run on these processors. The agent binary takes about 11 MB of flash. The package feed holds only some of these package architectures; the list is on the [OpenWrt page](/guide/install-openwrt#supported-versions).
 
 ## Agent on Windows
 

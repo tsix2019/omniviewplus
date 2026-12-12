@@ -36,6 +36,11 @@ export const zh: LocaleSpecificConfig<DefaultTheme.Config> = {
         ],
       },
       {
+        text: '安装',
+        collapsed: false,
+        items: [{ text: 'OpenWrt / iStoreOS', link: '/zh/guide/install-openwrt' }],
+      },
+      {
         text: '使用',
         items: [
           { text: '告警与通知', link: '/zh/guide/alerts' },

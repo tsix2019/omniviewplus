@@ -36,6 +36,11 @@ export const en: LocaleSpecificConfig<DefaultTheme.Config> = {
         ],
       },
       {
+        text: 'Installation',
+        collapsed: false,
+        items: [{ text: 'OpenWrt / iStoreOS', link: '/guide/install-openwrt' }],
+      },
+      {
         text: 'Using OmniViewPlus',
         items: [
           { text: 'Alerts and notifications', link: '/guide/alerts' },

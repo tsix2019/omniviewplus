@@ -26,6 +26,8 @@ const PAGES = [
   'reference/agent-config.md',
   'api/index.md',
   'contact.md',
+  // Phase 3, plan 2: OpenWrt platform page.
+  'guide/install-openwrt.md',
 ]
 
 // Phase 1 spec, section 8.2.
@@ -99,6 +101,8 @@ const AGENT_CODE_EXTRA = [
 const INSTALL_SCRIPT_FLAGS = [
   '--no-service', '--enable-docker', '--enable-smart', '--disable-docker', '--disable-smart',
   '--uninstall', '--insecure-download', '--dry-run', '--probe-write',
+  // phase 3, plan 2: OpenWrt (install from the feed or not; remove the configuration too).
+  '--no-feed', '--purge',
 ]
 
 // Phase 1 spec, section 9.3, and the v0.3 types (phase 2 spec, section 7.5).
