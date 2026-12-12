@@ -145,6 +145,25 @@ ed25519_ok() {
   return 0
 }
 
+# The D44 refusals: with --github-mirror, a host whose openssl is missing or
+# cannot verify Ed25519 is not let through.
+NO_OPENSSL_MSG='--github-mirror needs a signature check, but openssl is not installed'
+old_openssl_msg() {
+  printf '%s' "--github-mirror needs a signature check, but this openssl cannot verify Ed25519 signatures (OpenSSL 3.0 or newer is needed; found: $(openssl version 2>&1 | head -n 1))"
+}
+
+# dry_run_openssl reports, for --dry-run with --github-mirror, whether this
+# host would refuse the install.
+dry_run_openssl() {
+  if ! command -v openssl >/dev/null 2>&1; then
+    log "[dry-run] this host would refuse: $NO_OPENSSL_MSG; $WAYS_OUT"
+  elif ! ed25519_ok; then
+    log "[dry-run] this host would refuse: $(old_openssl_msg); $WAYS_OUT"
+  else
+    log "[dry-run] this host's openssl verifies Ed25519 signatures"
+  fi
+}
+
 # verify_sums_sig checks $BASE/SHA256SUMS.sig against $TMP/sums with the
 # release key (D42, D44). With --github-mirror it must verify: the mirror is
 # what the signature guards against. Without one, the files come from
@@ -169,12 +188,12 @@ verify_sums_sig() {
     die "SHA256SUMS.sig is not a base64 Ed25519 signature: refusing to install"
   fi
   if ! command -v openssl >/dev/null 2>&1; then
-    [ -z "$MIRROR" ] || die "--github-mirror needs a signature check, but openssl is not installed; $WAYS_OUT"
+    [ -z "$MIRROR" ] || die "$NO_OPENSSL_MSG; $WAYS_OUT"
     log "warning: openssl is not installed; SHA256SUMS is checked by its SHA-256 only"
     return 0
   fi
   if ! ed25519_ok; then
-    [ -z "$MIRROR" ] || die "--github-mirror needs a signature check, but this openssl cannot verify Ed25519 signatures (OpenSSL 3.0 or newer is needed; found: $(openssl version 2>&1 | head -n 1)); $WAYS_OUT"
+    [ -z "$MIRROR" ] || die "$(old_openssl_msg); $WAYS_OUT"
     log "warning: this openssl cannot verify Ed25519 signatures; SHA256SUMS is checked by its SHA-256 only"
     return 0
   fi
@@ -313,6 +332,11 @@ if [ -n "$MIRROR" ] && [ "$RELEASE_KEY_PEM" = "$PLACEHOLDER_KEY_PEM" ]; then
   die "release key not set: this install-hub.sh has no release signing key embedded, so downloads through --github-mirror cannot be verified; run it without --github-mirror"
 fi
 
+cleanup() {
+  [ -z "$TMP" ] || rm -rf "$TMP"
+  [ -z "$STAGE" ] || rm -rf "$STAGE"
+}
+
 if [ "$DRY_RUN" -eq 1 ]; then
   if [ -n "$VERSION" ]; then
     log "[dry-run] install release v$VERSION (--version)"
@@ -326,6 +350,10 @@ if [ "$DRY_RUN" -eq 1 ]; then
     log "[dry-run] no release key is embedded in this script: SHA256SUMS.sig is not checked"
   elif [ -n "$MIRROR" ]; then
     log "[dry-run] verify SHA256SUMS.sig with the embedded release key and openssl (required with --github-mirror: OpenSSL 3.0 or newer)"
+    # The self-test only writes into a private temporary directory.
+    TMP=$(mktemp -d)
+    trap cleanup EXIT
+    dry_run_openssl
   else
     log "[dry-run] verify SHA256SUMS.sig with the embedded release key and openssl (skipped with a warning without OpenSSL 3.0 or newer)"
   fi
@@ -334,10 +362,6 @@ if [ "$DRY_RUN" -eq 1 ]; then
   exit 0
 fi
 
-cleanup() {
-  [ -z "$TMP" ] || rm -rf "$TMP"
-  [ -z "$STAGE" ] || rm -rf "$STAGE"
-}
 TMP=$(mktemp -d)
 trap cleanup EXIT
 trap 'exit 1' INT TERM

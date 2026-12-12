@@ -717,7 +717,7 @@ func TestInstallHubDryRun(t *testing.T) {
 			}
 			code, out = run("--dry-run", "--github-mirror", "https://mirror.example/")
 			if ghrelease.HasKey() {
-				wantOut(t, "--github-mirror", code, out, 0, "verify SHA256SUMS.sig with the embedded release key and openssl (required with --github-mirror")
+				wantOut(t, "--github-mirror", code, out, 0, "verify SHA256SUMS.sig with the embedded release key and openssl (required with --github-mirror", "[dry-run] this host")
 			} else {
 				wantOut(t, "--github-mirror", code, out, 1, msgKeyNotSet)
 				code, out = run("--dry-run")
@@ -744,6 +744,50 @@ func TestInstallHubLibHookIsVisible(t *testing.T) {
 			}
 			if strings.Contains(stdout.String(), "[dry-run]") {
 				t.Errorf("the script ran past the hook:\n%s", stdout.String())
+			}
+		})
+	}
+}
+
+// --dry-run with --github-mirror also says whether this host's openssl
+// would let the install through (D44). dry_run_openssl is what it runs once
+// a release key is embedded; with the placeholder key the mirror is refused
+// before that (TestInstallHubDryRun).
+func TestInstallHubDryRunReportsOpenSSL(t *testing.T) {
+	for _, sh := range shells(t) {
+		t.Run(sh.name, func(t *testing.T) {
+			script, _ := filepath.Abs("install-hub.sh")
+			run := func(path string) string {
+				t.Helper()
+				cmd := exec.Command(sh.argv[0], append(append([]string{}, sh.argv[1:]...), "-c",
+					`. "$1"; MIRROR=https://mirror.example; TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT; dry_run_openssl`, "t", script)...)
+				cmd.Env = append(os.Environ(), "OVP_INSTALL_HUB_LIB=1", "PATH="+path)
+				out, err := cmd.Output()
+				if err != nil {
+					t.Fatalf("%v\n%s", err, out)
+				}
+				return string(out)
+			}
+			const refuse = "[dry-run] this host would refuse: "
+			for _, c := range []struct {
+				name, path string
+				want       []string
+			}{
+				{"no openssl", pathWithoutOpenSSL(t), []string{refuse + msgNoOpenSSL, msgWaysOut}},
+				{"openssl fails", pathWith(t, "exit 1"), []string{refuse + msgNoEd25519, msgWaysOut}},
+				{"openssl accepts anything", pathWith(t, fakeOpenSSLAcceptsAll), []string{refuse + msgNoEd25519, msgWaysOut}},
+			} {
+				out := run(c.path)
+				for _, w := range c.want {
+					if !strings.Contains(out, w) {
+						t.Errorf("%s: output lacks %q:\n%s", c.name, w, out)
+					}
+				}
+			}
+			if ed25519OK(t, sh) {
+				if out := run(os.Getenv("PATH")); !strings.Contains(out, "[dry-run] this host's openssl verifies Ed25519 signatures") || strings.Contains(out, "refuse") {
+					t.Errorf("working openssl:\n%s", out)
+				}
 			}
 		})
 	}
