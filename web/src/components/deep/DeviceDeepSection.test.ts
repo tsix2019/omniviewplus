@@ -56,6 +56,8 @@ describe('DeviceDeepSection', () => {
     const tabs = w.findAll('[role="tab"]')
     expect(tabs.map((t) => t.text())).toEqual(['Sensors', 'Containers'])
     expect(tabs[0]!.attributes('aria-selected')).toBe('true')
+    // Only the selected tab points at a panel: the others' panels are not rendered.
+    expect(tabs.map((t) => t.attributes('aria-controls'))).toEqual(['deep-panel-sensors', undefined])
     expect(w.find('.tab-body').text()).toBe('SENSORS')
     await tabs[1]!.trigger('click')
     expect(w.find('.tab-body').text()).toBe('CONTAINERS')

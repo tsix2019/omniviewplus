@@ -90,7 +90,7 @@ onBeforeUnmount(() => {
         type="button"
         role="tab"
         :aria-selected="tab.key === current.key"
-        :aria-controls="`deep-panel-${tab.key}`"
+        :aria-controls="tab.key === current.key ? `deep-panel-${tab.key}` : undefined"
         :tabindex="tab.key === current.key ? 0 : -1"
         @click="active = tab.key"
         @keydown.right.prevent="move(1)"
