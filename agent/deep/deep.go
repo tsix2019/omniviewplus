@@ -16,7 +16,9 @@ import (
 )
 
 // Sender writes one message to the live connection right away. It returns
-// false when the agent is offline. It must be safe for concurrent use.
+// false when the agent is offline or the connection cannot take the message
+// now (transport.Client.Send: its queue is full). It must be safe for
+// concurrent use.
 type Sender func(m *ovpv1.AgentMessage) bool
 
 type Options struct {
@@ -76,6 +78,7 @@ func New(o Options) *Extension {
 	if o.ContainerLogs && o.Logs != nil && e.containers != nil {
 		e.logs = newLogManager(o.Logs, o.Send, o.Clock)
 		e.logs.base = o.Context
+		e.logs.online = e.connected.Load
 	}
 	return e
 }

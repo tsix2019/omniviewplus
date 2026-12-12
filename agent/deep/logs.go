@@ -18,6 +18,14 @@ const (
 	logChunkBytes  = 32 << 10               // below validate.MaxLogChunkBytes (64 KiB)
 	logMinGap      = 100 * time.Millisecond // at most 10 chunks/second per stream (hub limit: 20)
 	logMaxDuration = 30 * time.Minute
+	// A send the transport refuses while the agent is connected (its queue
+	// is full) is tried again, waiting logRetryMin and doubling up to
+	// logRetryMax, for at most logRetryBudget; then the stream ends with
+	// an error.
+	logRetryMin    = 50 * time.Millisecond
+	logRetryMax    = time.Second
+	logRetryBudget = 30 * time.Second
+	errQueueFull   = "agent send queue full"
 )
 
 // LogBackend opens a container's log stream as plain bytes.
@@ -34,6 +42,10 @@ type logManager struct {
 	clk     clock.Clock
 	minGap  time.Duration
 	base    context.Context // the agent's shutdown context; parent of every stream
+	// online reports whether the agent is connected (Extension.OnConnected
+	// until OnDisconnected). While it is, a refused send means the
+	// transport's queue is full, not that the connection is gone.
+	online func() bool
 
 	mu      sync.Mutex
 	streams map[uint64]context.CancelFunc
@@ -45,6 +57,7 @@ func newLogManager(b LogBackend, send Sender, clk clock.Clock) *logManager {
 	return &logManager{
 		backend: b, send: send, clk: clk, minGap: logMinGap,
 		base: context.Background(), streams: map[uint64]context.CancelFunc{},
+		online: func() bool { return false },
 	}
 }
 
@@ -56,10 +69,45 @@ func errText(err error) string {
 	return s
 }
 
-func sendEOF(send Sender, id uint64, msg string) {
-	send(&ovpv1.AgentMessage{Body: &ovpv1.AgentMessage_LogChunk{
+func eofMessage(id uint64, msg string) *ovpv1.AgentMessage {
+	return &ovpv1.AgentMessage{Body: &ovpv1.AgentMessage_LogChunk{
 		LogChunk: &ovpv1.LogChunk{StreamId: id, Eof: true, Error: msg},
-	}})
+	}}
+}
+
+func sendEOF(send Sender, id uint64, msg string) {
+	send(eofMessage(id, msg))
+}
+
+// deliver sends msg. The transport refuses a message both when the agent is
+// offline and when its queue is full; only the second can pass, so while the
+// agent is connected deliver waits and tries again, for up to
+// logRetryBudget. It returns false when msg was not sent: the stream was
+// cancelled (by the hub, a disconnect or shutdown), the agent is offline, or
+// the budget ran out.
+func (m *logManager) deliver(ctx context.Context, msg *ovpv1.AgentMessage) bool {
+	wait := logRetryMin
+	var deadline time.Time
+	for {
+		if m.send(msg) {
+			return true
+		}
+		if ctx.Err() != nil || !m.online() {
+			return false
+		}
+		now := m.clk.Now()
+		if deadline.IsZero() {
+			deadline = now.Add(logRetryBudget)
+		} else if !now.Before(deadline) {
+			return false
+		}
+		select {
+		case <-m.clk.After(wait):
+		case <-ctx.Done():
+			return false
+		}
+		wait = min(2*wait, logRetryMax)
+	}
 }
 
 func (m *logManager) active() int {
@@ -187,11 +235,16 @@ func (m *logManager) pump(ctx context.Context, req *ovpv1.LogRequest) {
 				return // cancelled or shutting down: send nothing more
 			}
 			data := append([]byte(nil), buf[:n]...)
-			ok := m.send(&ovpv1.AgentMessage{Body: &ovpv1.AgentMessage_LogChunk{
+			ok := m.deliver(ctx, &ovpv1.AgentMessage{Body: &ovpv1.AgentMessage_LogChunk{
 				LogChunk: &ovpv1.LogChunk{StreamId: id, Data: data},
 			}})
 			if !ok {
-				return // connection lost; the hub side is gone too
+				if ctx.Err() == nil && m.online() {
+					// Still connected, but the transport took nothing for
+					// logRetryBudget: end the stream so the viewer stops.
+					m.deliver(ctx, eofMessage(id, errQueueFull))
+				}
+				return // or the connection is lost: the hub side is gone too
 			}
 			sent, last = true, m.clk.Now()
 		}

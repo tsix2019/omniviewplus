@@ -134,9 +134,9 @@ func serve(ctx context.Context, cfg *config.Config, clk clock.Clock, exit func(i
 	if cfg.ProbeWrite {
 		log.Warn("probe_write is on: multistep probes may send POST, PUT and DELETE requests with bodies to allowed targets")
 	}
-	// The probe kinds this host can run are fixed at start-up and declared
-	// in the Hello: icmp only without extra privileges (D9), container only
-	// with Docker access (--enable-docker, D1).
+	// The probe kinds this host can run are declared in each Hello: icmp
+	// only without extra privileges (D9, decided at start-up), container
+	// only while the Docker socket can be reached (--enable-docker, D1).
 	probeRunner := probe.NewRunner(allow, clk, cfg.DockerHost, roots)
 	probeRunner.AllowWrite = cfg.ProbeWrite
 	probeRunner.Log = log

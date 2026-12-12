@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsix2019/omniviewplus/agent/collector"
 	"github.com/tsix2019/omniviewplus/agent/dockerapi"
 	"github.com/tsix2019/omniviewplus/agent/dockerapi/dockertest"
 	"github.com/tsix2019/omniviewplus/internal/clock"
@@ -349,5 +350,123 @@ func TestLogStreamSendsNothingAfterCancel(t *testing.T) {
 	case msg := <-s.ch:
 		t.Fatalf("sent after cancel: %v", msg)
 	default:
+	}
+}
+
+// busySink refuses messages the way transport.Client.Send does when its
+// queue is full, while the agent stays connected.
+type busySink struct {
+	*chanSink
+	mu      sync.Mutex
+	refuse  int                              // refuse this many more messages
+	refuseF func(m *ovpv1.AgentMessage) bool // refuse every message it matches
+	refused int
+}
+
+func (b *busySink) send(m *ovpv1.AgentMessage) bool {
+	b.mu.Lock()
+	if b.refuse > 0 || (b.refuseF != nil && b.refuseF(m)) {
+		if b.refuse > 0 {
+			b.refuse--
+		}
+		b.refused++
+		b.mu.Unlock()
+		return false
+	}
+	b.mu.Unlock()
+	return b.chanSink.send(m)
+}
+
+func (b *busySink) refusedCount() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.refused
+}
+
+// nextAdvancing waits for the next message, moving the fake clock on so
+// that a pump waiting to retry gets to run.
+func nextAdvancing(t *testing.T, s *chanSink, clk *clock.Fake, step time.Duration) *ovpv1.LogChunk {
+	t.Helper()
+	var c *ovpv1.LogChunk
+	eventually(t, func() bool {
+		select {
+		case msg := <-s.ch:
+			c = msg.GetLogChunk()
+			return true
+		default:
+			clk.Advance(step)
+			return false
+		}
+	})
+	return c
+}
+
+// A full transport queue while the agent is still connected is not a lost
+// connection: the chunk is sent again once there is room, and nothing is lost.
+func TestLogStreamRetriesWhileSendQueueIsFull(t *testing.T) {
+	b, clk := newPipeBackend(), testClock()
+	s := &busySink{chanSink: newChanSink(), refuse: 3}
+	m := newLogManager(b, s.send, clk)
+	m.minGap = 0
+	m.online = func() bool { return true }
+	m.start(request(7, "web"))
+	w := b.writer(t, "web")
+	w.Write([]byte("first"))
+	if c := nextAdvancing(t, s.chanSink, clk, 100*time.Millisecond); c.GetStreamId() != 7 || string(c.GetData()) != "first" {
+		t.Fatalf("chunk = %v", c)
+	}
+	if n := s.refusedCount(); n != 3 {
+		t.Fatalf("refused %d sends, want 3 before the chunk went through", n)
+	}
+	w.Close()
+	if c := s.next(t); !c.GetEof() || c.GetError() != "" {
+		t.Fatalf("eof chunk = %v", c)
+	}
+	m.wg.Wait()
+}
+
+// When the queue stays full, the stream ends with an explicit error instead
+// of silently: the panel's viewer stops rather than waiting for data that
+// will never come.
+func TestLogStreamEndsWithErrorWhenSendQueueStaysFull(t *testing.T) {
+	b, clk := newPipeBackend(), testClock()
+	s := &busySink{chanSink: newChanSink(), refuseF: func(m *ovpv1.AgentMessage) bool { return !m.GetLogChunk().GetEof() }}
+	m := newLogManager(b, s.send, clk)
+	m.minGap = 0
+	m.online = func() bool { return true }
+	m.start(request(8, "web"))
+	w := b.writer(t, "web")
+	w.Write([]byte("never delivered"))
+	c := nextAdvancing(t, s.chanSink, clk, time.Second)
+	if c.GetStreamId() != 8 || !c.GetEof() || c.GetError() != "agent send queue full" || len(c.GetData()) != 0 {
+		t.Fatalf("chunk = %v, want an EOF with the queue error", c)
+	}
+	m.wg.Wait()
+	if _, err := w.Write([]byte("more")); err == nil {
+		t.Fatal("the backend stream must be closed after the stream ended")
+	}
+	if m.active() != 0 {
+		t.Fatal("stream not removed")
+	}
+}
+
+// The Extension reports its connection state to the log streams: while it is
+// connected a refused send is a full queue, after a disconnect it is not.
+func TestExtensionTellsLogStreamsWhetherItIsConnected(t *testing.T) {
+	containers := &fakeSnap{kind: "containers", supported: true}
+	e := New(Options{
+		Collectors: []collector.Collector{containers}, Send: newChanSink().send, Clock: testClock(),
+		Logs: newPipeBackend(), ContainerLogs: true,
+	})
+	if e.logs.online() {
+		t.Fatal("online before OnConnected")
+	}
+	e.OnConnected()
+	if !e.logs.online() {
+		t.Fatal("not online after OnConnected")
+	}
+	e.OnDisconnected()
+	if e.logs.online() {
+		t.Fatal("online after OnDisconnected")
 	}
 }
