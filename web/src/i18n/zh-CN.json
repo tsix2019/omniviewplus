@@ -774,5 +774,88 @@
     "failed": "请求失败：{message}",
     "confirmTitle": "请确认",
     "confirmDelete": "确定删除「{name}」吗？此操作不可撤销。"
+  },
+  "deep": {
+    "title": "硬件与容器",
+    "tabs": {
+      "sensors": "传感器",
+      "gpu": "GPU",
+      "disks": "磁盘健康",
+      "containers": "容器",
+      "services": "服务",
+      "traffic": "流量账本"
+    },
+    "updatedAt": "更新于 {time}",
+    "sensors": {
+      "temperature": "温度",
+      "fans": "风扇",
+      "noTemps": "没有上报温度传感器。",
+      "noFans": "没有上报风扇。"
+    },
+    "gpu": {
+      "usage": "使用率",
+      "memory": "显存",
+      "temperature": "温度",
+      "power": "功耗",
+      "usageHistory": "GPU 使用率",
+      "tempHistory": "GPU 温度"
+    },
+    "smart": {
+      "title": "SMART",
+      "disk": "磁盘",
+      "model": "型号",
+      "capacity": "容量",
+      "interface": "接口",
+      "health": "健康",
+      "passed": "通过",
+      "failed": "异常",
+      "notSupported": "无 SMART 数据",
+      "temp": "温度",
+      "powerOnHours": "通电时间（小时）",
+      "reallocated": "重映射扇区",
+      "pending": "待映射扇区",
+      "wear": "磨损",
+      "mediaErrors": "介质错误",
+      "attributes": "{name} 的全部属性",
+      "attrId": "编号",
+      "attrName": "属性",
+      "attrValue": "当前值",
+      "attrWorst": "最差值",
+      "attrThresh": "阈值",
+      "attrRaw": "原始值",
+      "empty": "没有上报磁盘。"
+    },
+    "pools": {
+      "title": "存储池",
+      "healthOk": "正常",
+      "healthDegraded": "降级",
+      "healthFailed": "故障",
+      "usage": "已用 {used}，共 {total}",
+      "members": "成员",
+      "empty": "没有存储池。"
+    },
+    "containers": {
+      "name": "名称",
+      "image": "镜像",
+      "state": "状态",
+      "health": "健康",
+      "cpu": "CPU",
+      "memory": "内存",
+      "network": "网络（收 / 发）",
+      "restarts": "重启次数",
+      "ports": "端口",
+      "truncated": "仅显示按名称排序的前 {shown} 个，共 {total} 个容器。",
+      "empty": "没有容器。"
+    },
+    "services": {
+      "failedUnits": "失败的单元",
+      "unit": "单元",
+      "description": "说明",
+      "noFailed": "没有失败的单元。",
+      "updates": "软件包更新",
+      "updatesCount": "有 {count} 个软件包可以升级（{manager}）。",
+      "updatesNone": "所有软件包都是最新的（{manager}）。",
+      "updatesUnknown": "可升级的软件包数量未知。"
+    }
   }
 }

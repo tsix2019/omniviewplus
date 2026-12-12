@@ -774,5 +774,88 @@
     "failed": "The request failed: {message}",
     "confirmTitle": "Please confirm",
     "confirmDelete": "Delete \"{name}\"? This cannot be undone."
+  },
+  "deep": {
+    "title": "Hardware and containers",
+    "tabs": {
+      "sensors": "Sensors",
+      "gpu": "GPU",
+      "disks": "Disk health",
+      "containers": "Containers",
+      "services": "Services",
+      "traffic": "Traffic"
+    },
+    "updatedAt": "Updated {time}",
+    "sensors": {
+      "temperature": "Temperature",
+      "fans": "Fans",
+      "noTemps": "No temperature sensors reported.",
+      "noFans": "No fans reported."
+    },
+    "gpu": {
+      "usage": "Usage",
+      "memory": "Memory",
+      "temperature": "Temperature",
+      "power": "Power",
+      "usageHistory": "GPU usage",
+      "tempHistory": "GPU temperature"
+    },
+    "smart": {
+      "title": "SMART",
+      "disk": "Disk",
+      "model": "Model",
+      "capacity": "Capacity",
+      "interface": "Interface",
+      "health": "Health",
+      "passed": "Passed",
+      "failed": "Failed",
+      "notSupported": "No SMART data",
+      "temp": "Temperature",
+      "powerOnHours": "Power-on hours",
+      "reallocated": "Reallocated",
+      "pending": "Pending",
+      "wear": "Wear",
+      "mediaErrors": "Media errors",
+      "attributes": "All attributes of {name}",
+      "attrId": "ID",
+      "attrName": "Attribute",
+      "attrValue": "Value",
+      "attrWorst": "Worst",
+      "attrThresh": "Threshold",
+      "attrRaw": "Raw",
+      "empty": "No disks reported."
+    },
+    "pools": {
+      "title": "Storage pools",
+      "healthOk": "Healthy",
+      "healthDegraded": "Degraded",
+      "healthFailed": "Failed",
+      "usage": "{used} of {total}",
+      "members": "Members",
+      "empty": "No storage pools."
+    },
+    "containers": {
+      "name": "Name",
+      "image": "Image",
+      "state": "State",
+      "health": "Health",
+      "cpu": "CPU",
+      "memory": "Memory",
+      "network": "Network (rx / tx)",
+      "restarts": "Restarts",
+      "ports": "Ports",
+      "truncated": "Showing the first {shown} of {total} containers, sorted by name.",
+      "empty": "No containers."
+    },
+    "services": {
+      "failedUnits": "Failed units",
+      "unit": "Unit",
+      "description": "Description",
+      "noFailed": "No failed units.",
+      "updates": "Package updates",
+      "updatesCount": "{count} packages can be upgraded ({manager}).",
+      "updatesNone": "All packages are up to date ({manager}).",
+      "updatesUnknown": "The number of upgradable packages is unknown."
+    }
   }
 }
