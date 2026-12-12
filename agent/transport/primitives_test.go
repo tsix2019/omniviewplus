@@ -15,6 +15,9 @@ func TestWSURL(t *testing.T) {
 		"https://mon.example.com/":     "wss://mon.example.com/ws/agent",
 		"http://127.0.0.1:4399":        "ws://127.0.0.1:4399/ws/agent",
 		"https://example.com/ovp/?x=1": "wss://example.com/ovp/ws/agent",
+		// Never dialled (config.Validate rejects user info), but dial errors
+		// print this URL, so it must not carry a secret either.
+		"https://u:p@example.com/#f": "wss://example.com/ws/agent",
 	}
 	for in, want := range ok {
 		if got, err := WSURL(in); err != nil || got != want {

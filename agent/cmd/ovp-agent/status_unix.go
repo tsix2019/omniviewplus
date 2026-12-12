@@ -16,5 +16,6 @@ import (
 type agentStatus = status.Writer
 
 func newAgentStatus(cfg *config.Config, clk clock.Clock, log *slog.Logger) *agentStatus {
-	return status.New(cfg.StatusFile, meta.Version, cfg.Hub, clk, log)
+	// The status file is world-readable: no query or fragment either.
+	return status.New(cfg.StatusFile, meta.Version, config.HubForLog(cfg.Hub), clk, log)
 }

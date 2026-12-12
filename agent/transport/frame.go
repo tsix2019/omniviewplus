@@ -40,7 +40,7 @@ func WSURL(hub string) (string, error) {
 		return "", fmt.Errorf("transport: hub URL %q has no host", hub)
 	}
 	u.Path = strings.TrimRight(u.Path, "/") + "/ws/agent"
-	u.RawQuery, u.Fragment = "", ""
+	u.User, u.RawQuery, u.Fragment = nil, "", ""
 	return u.String(), nil
 }
 

@@ -262,6 +262,10 @@ func (c *Config) Validate() error {
 	if c.Hub == "" {
 		return errors.New("hub address is required (--hub, OVP_HUB or `hub:` in the config file)")
 	}
+	// Checked first and without echoing the address: it holds a secret.
+	if hubHasUserInfo(c.Hub) {
+		return errors.New("hub address must not contain a user name or password: the hub authenticates the agent by its token, and the address is shown in logs and service listings")
+	}
 	u, err := url.Parse(c.Hub)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return fmt.Errorf("hub address %q must look like https://mon.example.com", c.Hub)
@@ -442,4 +446,28 @@ func (c *Config) PingTargets() ([]netip.Addr, error) {
 		return nil, fmt.Errorf("wan_ping_targets: %d addresses, at most %d", len(out), MaxWANPingTargets)
 	}
 	return out, nil
+}
+
+// hubHasUserInfo reports whether the authority of hub (the part between
+// "scheme://" and the path) contains "@", also when the scheme is missing.
+func hubHasUserInfo(hub string) bool {
+	rest := hub
+	if i := strings.Index(rest, "://"); i >= 0 {
+		rest = rest[i+3:]
+	}
+	if i := strings.IndexAny(rest, "/?#"); i >= 0 {
+		rest = rest[:i]
+	}
+	return strings.Contains(rest, "@")
+}
+
+// HubForLog returns hub with only scheme, host and path, for log lines: user
+// info, query and fragment may hold secrets and are dropped.
+func HubForLog(hub string) string {
+	u, err := url.Parse(hub)
+	if err != nil {
+		return "(unparsable hub address)"
+	}
+	u.User, u.RawQuery, u.ForceQuery, u.Fragment, u.RawFragment = nil, "", false, "", ""
+	return u.String()
 }

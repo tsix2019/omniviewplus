@@ -207,6 +207,33 @@ func TestValidate(t *testing.T) {
 	}
 }
 
+// A hub address with user info would reach logs and the service manager's
+// environment; the hub authenticates agents by token only (P3-r).
+func TestValidateRejectsHubUserInfo(t *testing.T) {
+	for _, hub := range []string{
+		"https://user:s3cret@mon.example.com",
+		"https://user@mon.example.com",
+		"http://:s3cret@mon.example.com:8080/base",
+		"user:s3cret@mon.example.com", // no scheme: the generic error would echo it
+	} {
+		c := Config{Hub: hub, LogLevel: "info", ProbeAllow: "local"}
+		err := c.Validate()
+		if err == nil {
+			t.Errorf("%s: accepted", hub)
+			continue
+		}
+		if msg := err.Error(); !strings.Contains(msg, "user name or password") || strings.Contains(msg, "s3cret") ||
+			strings.Contains(msg, "user@") || strings.Contains(msg, "example.com") {
+			t.Errorf("%s: error %q must explain the reason without echoing the address", hub, msg)
+		}
+	}
+	// An "@" in the path is not user info.
+	ok := Config{Hub: "https://mon.example.com/a@b", LogLevel: "info", ProbeAllow: "local"}
+	if err := ok.Validate(); err != nil {
+		t.Errorf("@ in the path rejected: %v", err)
+	}
+}
+
 func TestStaticToken(t *testing.T) {
 	c := Config{Token: "ovp_dev_inline", TokenFile: "ignored"}
 	if tok, err := c.StaticToken(); err != nil || tok != "ovp_dev_inline" {
@@ -441,5 +468,19 @@ func TestSaveOmitsDefaultV02Settings(t *testing.T) {
 	}
 	if back.DockerHost != "unix:///run/podman/podman.sock" || back.ContainerLogs {
 		t.Errorf("non-default values lost: %+v", back)
+	}
+}
+
+// The hub address in log lines keeps scheme, host and path only.
+func TestHubForLog(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://mon.example.com":                   "https://mon.example.com",
+		"https://mon.example.com/ovp/?key=s3cret#x": "https://mon.example.com/ovp/",
+		"https://u:s3cret@mon.example.com":          "https://mon.example.com",
+		"%zz":                                       "(unparsable hub address)",
+	} {
+		if got := HubForLog(in); got != want {
+			t.Errorf("HubForLog(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

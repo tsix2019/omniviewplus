@@ -22,7 +22,7 @@
 
 | 环境变量 | 参数 | 文件键 | 默认值 | 说明 |
 |---|---|---|---|---|
-| `OVP_HUB` | `--hub` | `hub` | 无，必填 | 服务端地址，`http` 或 `https` 地址，例如 `https://mon.example.com` |
+| `OVP_HUB` | `--hub` | `hub` | 无，必填 | 服务端地址，`http` 或 `https` 地址，例如 `https://mon.example.com`。地址中不能带用户名或密码（`user:pass@`）：采集端用令牌认证，而地址会出现在日志和服务列表中 |
 | `OVP_TOKEN` | `--token` | `token` | 空 | 设备令牌 |
 | `OVP_TOKEN_FILE` | `--token-file` | `token_file` | 空 | 从这个文件读取设备令牌 |
 | `OVP_ENROLL_TOKEN` | `--enroll-token` | `enroll_token` | 空 | 注册令牌，用于首次连接时登记本机 |

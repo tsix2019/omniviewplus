@@ -300,7 +300,7 @@ func serve(ctx context.Context, cfg *config.Config, clk clock.Clock, exit func(i
 
 	stopStatus := sw.Start(ctx)
 	defer stopStatus() // removes the status file after a clean stop
-	log.Info("starting", "version", meta.Version, "hub", cfg.Hub)
+	log.Info("starting", "version", meta.Version, "hub", config.HubForLog(cfg.Hub))
 	if err := client.Run(ctx); errors.Is(err, transport.ErrProtocolMismatch) {
 		// Reconnecting cannot help. Stay up so the service manager does not
 		// restart us in a loop; a pending upgrade still rolls back via Guard.

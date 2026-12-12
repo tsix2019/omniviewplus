@@ -22,7 +22,7 @@ Use the flag `--config <path>` to load a different file. A file named this way m
 
 | Environment variable | Flag | File key | Default | Description |
 |---|---|---|---|---|
-| `OVP_HUB` | `--hub` | `hub` | none, required | Address of the hub, an `http` or `https` URL such as `https://mon.example.com` |
+| `OVP_HUB` | `--hub` | `hub` | none, required | Address of the hub, an `http` or `https` URL such as `https://mon.example.com`. It must not contain a user name or password (`user:pass@`): the agent authenticates with its token, and the address appears in logs and service listings |
 | `OVP_TOKEN` | `--token` | `token` | empty | Device token |
 | `OVP_TOKEN_FILE` | `--token-file` | `token_file` | empty | Read the device token from this file |
 | `OVP_ENROLL_TOKEN` | `--enroll-token` | `enroll_token` | empty | Enrollment token, used to register the machine on first contact |
