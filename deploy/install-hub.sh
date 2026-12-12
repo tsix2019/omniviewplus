@@ -199,9 +199,10 @@ verify_sums_sig() {
     return 0
   fi
   printf '%s\n' "$RELEASE_KEY_PEM" >"$TMP/release.pem"
-  openssl base64 -d -A -in "$TMP/sums.sig" -out "$TMP/sums.sig.bin" 2>/dev/null &&
-    [ "$(size_of "$TMP/sums.sig.bin")" = 64 ] ||
+  if ! { openssl base64 -d -A -in "$TMP/sums.sig" -out "$TMP/sums.sig.bin" 2>/dev/null &&
+    [ "$(size_of "$TMP/sums.sig.bin")" = 64 ]; }; then
     die "SHA256SUMS.sig is not a base64 Ed25519 signature: refusing to install"
+  fi
   ossl_verify "$TMP/release.pem" "$TMP/sums" "$TMP/sums.sig.bin" ||
     die "SHA256SUMS.sig does not match SHA256SUMS: refusing to install"
   log "verified SHA256SUMS.sig with the release key"

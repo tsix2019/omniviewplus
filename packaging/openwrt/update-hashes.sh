@@ -57,7 +57,7 @@ while [ $# -gt 0 ]; do
 	esac
 done
 if [ -n "$sums" ] || [ -n "$sig" ]; then
-	[ -n "$sums" ] && [ -n "$sig" ] || usage
+	if [ -z "$sums" ] || [ -z "$sig" ]; then usage; fi
 fi
 
 cd "$(dirname "$0")/../.."
