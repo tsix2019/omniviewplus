@@ -49,10 +49,26 @@
 #                    trust the OpenWrt feed key with this SHA-256 instead of
 #                    the pinned one, for feeds signed with throwaway keys
 #                    (logged as a WARNING on stderr)
+#   OVP_TEST_FEED_HTTP=1
+#                    accept an http:// --feed-url, for a test feed on the
+#                    local machine (logged as a WARNING on stderr)
 set -eu
 umask 022
 LC_ALL=C
 export LC_ALL
+# Every variable this script sets, so that none keeps a value or the export
+# flag from the caller's environment: an exported TOKEN or batch would
+# otherwise carry the token to every command run below (m3).
+unset ARCH BIN CARRIED CFG_MOVED DRY_RUN ENABLE_DOCKER ENABLE_SMART ENROLL \
+  FEED FEED_APK_SHA256 FEED_DEFAULT FEED_PIN FEED_PLACEHOLDER FEED_URL \
+  FEED_URL_GIVEN FEED_USIGN_SHA256 FETCH_TOOL GRANT HAVE_CURL HAVE_UCLIENT \
+  HUB HUB_DEFAULT INIT INSECURE INSECURE_WARNED INSTALL_DIR KEY_FP \
+  LEGACY_ENABLED MIRROR NAME NO_FEED NO_SERVICE OPENWRT OS PKG PKGS PKG_ARCH \
+  PLACING PM PROBE_WRITE PURGE REPO ROLLBACK ROOT SERIES SHA_TOOL TAKEOVER \
+  TMP TOKEN UNINSTALL WGET_KIND b back base batch bin c cfg conf d data dir \
+  f file foreign fp got gw h hdr helper_path helper_service hook hook_value \
+  hub_authority info init initscript is_root key left legacy m machine me \
+  mine new old p pkgs plist rnd root svc_uid unit v want wget_version ww
 
 # Filled in by the hub when it serves this script (the hub only fills in an
 # address made of URL-safe characters); empty when run from a plain copy.
@@ -121,6 +137,14 @@ PKG_ARCH='' # OpenWrt package architecture, e.g. mipsel_24kc
 FEED=0      # 1: install from the OpenWrt package feed
 FEED_PIN='' # SHA-256 the feed key must have
 KEY_FP=''   # usign fingerprint of the feed key (opkg), names its key file
+PKGS=''     # the packages to install from the feed
+# The takeover of a script install (openwrt_leave_binary_install): what it
+# moved aside, so that a failed package install can put it back.
+TAKEOVER=''
+ROLLBACK=0
+LEGACY_ENABLED=0
+CFG_MOVED=0
+CARRIED=''
 
 log() { printf 'ovp-install: %s\n' "$*"; }
 die() {
@@ -448,7 +472,8 @@ is_hex64() {
   return 0
 }
 
-# verify FILE WANT_HEX
+# verify FILE WANT_HEX [MESSAGE]
+# MESSAGE replaces the error for a mismatch.
 # Exits on any failure: a download that does not verify is never used and
 # never replaced by one from another source.
 verify() {
@@ -456,7 +481,7 @@ verify() {
   got=$(sha256_of "$1") || got=''
   got=$(printf '%s' "$got" | tr 'A-F' 'a-f')
   is_hex64 "$got" || die "could not compute the SHA-256 of $(basename "$1") with $SHA_TOOL"
-  [ "$got" = "$2" ] || die "SHA-256 mismatch for $(basename "$1"): want $2, got $got"
+  [ "$got" = "$2" ] || die "${3:-SHA-256 mismatch for $(basename "$1"): want $2, got $got}"
   return 0
 }
 
@@ -715,6 +740,10 @@ cleanup() {
   if [ -n "$PLACING" ]; then
     rm -f "$PLACING"
   fi
+  # A takeover whose package install did not finish (see openwrt_install).
+  if [ "$ROLLBACK" -eq 1 ]; then
+    openwrt_rollback
+  fi
   if [ -n "$TMP" ]; then
     rm -rf "$TMP"
   fi
@@ -815,12 +844,12 @@ openwrt_detect() {
   esac
 }
 
-# openwrt_unsupported: the release binary cannot run on this router (P3-s).
-# It needs a VFP unit on ARMv7 (GOARM=7) and SSE2 on x86 (GO386=sse2), and
+# openwrt_unsupported: the feed has no package for this target (P3-s): the
+# package's DEPENDS leave out ARMv7 without an FPU and x86 without SSE2.
 # OpenWrt names its ARM package architectures after the FPU: one without
 # "_vfp" or "_neon" has none (arm_cortex-a9 of bcm53xx). i386_pentium-mmx
-# is x86 legacy and geode, without SSE2. Older ARM and x86 CPUs, MIPS64 and
-# PowerPC are already refused by detect_arch.
+# is x86 legacy and geode. This only decides about the feed; whether the
+# plain binary runs is checked on the CPU itself (openwrt_check_cpu).
 openwrt_unsupported() {
   case "$PKG_ARCH" in
     arm_*_vfp* | arm_*_neon*) return 1 ;;
@@ -1012,26 +1041,37 @@ openwrt_pick_pin() {
   fi
 }
 
-# openwrt_feed_ready: downloads the feed key into $TMP and checks it against
-# FEED_PIN. Returns 1 (fall back to the plain binary) when the feed has no
-# packages for this architecture; dies when the key does not match, since
-# that is never a reason to trust another source more. The index is only
-# fetched to see whether it exists: opkg and apk check its signature.
-openwrt_feed_ready() {
-  dir=$(openwrt_feed_dir)
-  if ! fetch "$dir/$(openwrt_index_name)" "$TMP/feed.index" 2>/dev/null; then
-    log "the feed has no packages for $PKG_ARCH: $dir/"
-    return 1
+# openwrt_feed_unusable REASON: the feed cannot be used. With --feed-url
+# the user asked for that feed, so the script stops; otherwise it says why
+# and returns 1, and the plain binary is installed instead.
+openwrt_feed_unusable() {
+  if [ "$FEED_URL_GIVEN" -eq 1 ]; then
+    die "$1; --feed-url was given, so the plain binary is not installed instead (run this with --no-feed for it)"
   fi
+  log "$1"
+  return 1
+}
+
+# openwrt_feed_ready: downloads the feed key into $TMP and checks it against
+# FEED_PIN; dies when it does not match, since that is never a reason to
+# trust another source more. Returns 1 (see openwrt_feed_unusable) when the
+# feed cannot be reached or has no packages for this architecture. The
+# index is only fetched to see whether it exists: opkg and apk check its
+# signature.
+openwrt_feed_ready() {
+  # The key lies at the root of every feed: if it cannot be fetched, the
+  # feed cannot be reached at all.
   key=$(openwrt_key_name)
   if ! fetch "$FEED_URL/$key" "$TMP/feed.key" 2>/dev/null; then
-    log "could not download the feed key $FEED_URL/$key"
+    openwrt_feed_unusable "could not download $FEED_URL/$key: the feed cannot be reached, or it is broken"
     return 1
   fi
-  got=$(sha256_of "$TMP/feed.key") || got=''
-  got=$(printf '%s' "$got" | tr 'A-F' 'a-f')
-  is_hex64 "$got" || die "could not compute the SHA-256 of the feed key with $SHA_TOOL"
-  [ "$got" = "$FEED_PIN" ] || die "the key served by $FEED_URL does not match the key pinned in install.sh"
+  verify "$TMP/feed.key" "$FEED_PIN" "the key served by $FEED_URL does not match the key pinned in install.sh"
+  dir=$(openwrt_feed_dir)
+  if ! fetch "$dir/$(openwrt_index_name)" "$TMP/feed.index" 2>/dev/null; then
+    openwrt_feed_unusable "the feed has no packages for $PKG_ARCH: $dir/"
+    return 1
+  fi
   if [ "$PM" = opkg ]; then
     KEY_FP=$(usign_fingerprint "$TMP/feed.key") || KEY_FP=''
     is_fp "$KEY_FP" || die "$FEED_URL/$key is not a usign public key"
@@ -1039,11 +1079,46 @@ openwrt_feed_ready() {
   return 0
 }
 
+# openwrt_check_cpu: P3-s at run time, for the plain binary on OpenWrt.
+# Go's runtime stops at once on an ARMv7 CPU without VFPv3 (GOARM=7) and on
+# x86 without SSE2 (GO386=sse2); the kernel lists what the CPU has. When
+# /proc/cpuinfo cannot be read, the check of the downloaded binary decides.
+openwrt_check_cpu() {
+  info="$ROOT/proc/cpuinfo"
+  [ -r "$info" ] || return 0
+  case "$ARCH" in
+    armv7)
+      if ! grep -Eq '^Features[[:space:]]*:(.*[[:space:]])?(vfpv3|vfpv4)([[:space:]]|$)' "$info"; then
+        die "ovp-agent cannot run on this CPU: /proc/cpuinfo lists no VFPv3 floating point unit (Features: vfpv3 or vfpv4), which the ARMv7 build needs"
+      fi
+      ;;
+    386)
+      if ! grep -Eq '^flags[[:space:]]*:(.*[[:space:]])?sse2([[:space:]]|$)' "$info"; then
+        die "ovp-agent cannot run on this CPU: /proc/cpuinfo lists no SSE2 (flags: sse2), which the x86 build needs"
+      fi
+      ;;
+  esac
+  return 0
+}
+
 # opkg checks signatures only with "option check_signature" in
 # /etc/opkg.conf (the default); without it the pinned key would guard
 # nothing.
 openwrt_check_signatures() {
-  [ "$PM" = opkg ] || return 0
+  if [ "$PM" = apk ]; then
+    # apk 3 reads its long options from /etc/apk/config, or from the file
+    # APK_CONFIG names; "allow-untrusted" there turns the check off (m6,
+    # checked on 25.12.6).
+    for c in "$ROOT/etc/apk/config" "${APK_CONFIG:-}"; do
+      if [ -z "$c" ] || [ ! -f "$c" ]; then
+        continue
+      fi
+      if grep -Eq '^[[:space:]]*(--)?allow-untrusted([[:space:]=]|$)' "$c"; then
+        die "apk accepts packages without a valid signature on this router ($c has an allow-untrusted line), so the packages from the feed could not be verified; remove that line, or run this with --no-feed"
+      fi
+    done
+    return 0
+  fi
   if ! grep -Eq '^[[:space:]]*option[[:space:]]+check_signature([[:space:]]|$)' "$ROOT/etc/opkg.conf" 2>/dev/null; then
     die "opkg does not check package signatures on this router (/etc/opkg.conf has no \"option check_signature\" line), so the packages from the feed could not be verified; add that line, or run this with --no-feed"
   fi
@@ -1208,6 +1283,7 @@ openwrt_carry_state() {
     (umask 077 && mkdir -p "$new") || die "could not create $new"
     rm -f "$new/$f.new" || die "could not remove $new/$f.new"
     (umask 077 && set -C && cat "$old/$f" >"$new/$f.new") 2>/dev/null || die "could not copy $f to $new"
+    CARRIED="$CARRIED $f"
     mv -f "$new/$f.new" "$new/$f" || die "could not move $f into $new"
     log "copied /etc/ovp-agent/$f to /etc/omniviewplus, so that the router stays the same device"
   done
@@ -1215,28 +1291,91 @@ openwrt_carry_state() {
 
 # openwrt_leave_binary_install: an install made with --no-feed or "ovp-agent
 # install" (/etc/init.d/ovp-agent, /usr/bin/ovp-agent, /etc/ovp-agent) is
-# taken over by the package. Its service is stopped and removed through its
-# init script, which is root's, as --uninstall does; its binary is deleted,
-# never run (A6). Removing it before the package goes in also frees the
-# flash the package needs. The package's service does not start while the
-# old one is enabled (P3-b). The old config.yaml is put aside (A14): the
-# package is configured in UCI only. /etc/ovp-agent itself is kept.
+# taken over by the package. It runs only once the package manager has
+# confirmed it can install the agent (openwrt_prepare). Its service is
+# stopped and disabled through its init script, which is root's; the init
+# script and the binary are moved aside into $TMP, never run (A6), which
+# also frees the flash the package needs. The package's service does not
+# start while the old one is enabled (P3-b). The old config.yaml, which may
+# hold the device token, is renamed and made 0600 (A14): the package is
+# configured in UCI only. /etc/ovp-agent itself is kept. Until the
+# package's agent is in place, ROLLBACK makes the EXIT trap put everything
+# back (openwrt_rollback, I-1).
 openwrt_leave_binary_install() {
+  TAKEOVER="$TMP/takeover"
+  mkdir -p "$TAKEOVER" || die "could not create $TAKEOVER"
   legacy="$ROOT/etc/init.d/ovp-agent"
-  if [ -f "$legacy" ] || [ -L "$legacy" ]; then
+  if [ -L "$legacy" ]; then
+    remove_known "$legacy"
+  elif [ -f "$legacy" ]; then
     log "moving the script install (/etc/init.d/ovp-agent) to the package"
-    remove_service "$ROOT"
+    if "$legacy" enabled >/dev/null 2>&1; then
+      LEGACY_ENABLED=1
+    fi
+    ROLLBACK=1
+    try "$legacy" stop
+    try "$legacy" disable
+    mv -f "$legacy" "$TAKEOVER/init" || die "could not move $legacy aside"
   fi
   if ! openwrt_pkg_owned; then
-    for f in ovp-agent ovp-agent.bak ovp-agent.failed; do
-      remove_known "$ROOT/usr/bin/$f"
-    done
+    bin="$ROOT/usr/bin/ovp-agent"
+    if [ -L "$bin" ]; then
+      remove_known "$bin"
+    elif [ -f "$bin" ]; then
+      ROLLBACK=1
+      mv -f "$bin" "$TAKEOVER/ovp-agent" || die "could not move $bin aside"
+    fi
+    # Left by the self-upgrade; only these exact names.
+    remove_known "$ROOT/usr/bin/ovp-agent.bak"
+    remove_known "$ROOT/usr/bin/ovp-agent.failed"
   fi
   openwrt_carry_state
   cfg="$ROOT/etc/ovp-agent/config.yaml"
   if [ ! -L "$ROOT/etc/ovp-agent" ] && [ -f "$cfg" ] && [ ! -L "$cfg" ]; then
+    ROLLBACK=1
     mv -f "$cfg" "$cfg.replaced-by-package" || die "could not rename $cfg"
+    CFG_MOVED=1
+    chmod 0600 "$cfg.replaced-by-package" || die "could not make $cfg.replaced-by-package private"
     log "renamed /etc/ovp-agent/config.yaml to config.yaml.replaced-by-package: the package is configured in /etc/config/omniviewplus"
+  fi
+}
+
+# openwrt_rollback: puts back what openwrt_leave_binary_install moved aside,
+# when the script stops before the package's agent is installed. It runs
+# from the EXIT trap, so it does not stop at the first error; it ends with
+# what the user has to do.
+openwrt_rollback() {
+  ROLLBACK=0
+  if openwrt_pkg_owned; then
+    printf '%s\n' "ovp-install: the omniviewplus-agent package is partly installed, so the script install was not put back: remove the package with $PM, then run install.sh --no-feed with the same --hub; the device token is kept in /etc/ovp-agent" >&2
+    return 0
+  fi
+  back=1
+  if [ -f "$TAKEOVER/ovp-agent" ]; then
+    mv -f "$TAKEOVER/ovp-agent" "$ROOT/usr/bin/ovp-agent" || back=0
+  fi
+  if [ -f "$TAKEOVER/init" ]; then
+    if mv -f "$TAKEOVER/init" "$ROOT/etc/init.d/ovp-agent"; then
+      if [ "$LEGACY_ENABLED" -eq 1 ]; then
+        "$ROOT/etc/init.d/ovp-agent" enable || back=0
+        "$ROOT/etc/init.d/ovp-agent" start || back=0
+      fi
+    else
+      back=0
+    fi
+  fi
+  if [ "$CFG_MOVED" -eq 1 ]; then
+    mv -f "$ROOT/etc/ovp-agent/config.yaml.replaced-by-package" "$ROOT/etc/ovp-agent/config.yaml" || back=0
+  fi
+  for f in $CARRIED; do
+    rm -f "$ROOT/etc/omniviewplus/$f" || back=0
+  done
+  # In a subshell: a failure there must not end the trap.
+  (openwrt_drop_feeds) || back=0
+  if [ "$back" -eq 1 ]; then
+    printf '%s\n' "ovp-install: the package install failed; the script install (/etc/init.d/ovp-agent) was put back as it was" >&2
+  else
+    printf '%s\n' "ovp-install: the package install failed, and the script install could not be put back completely: run install.sh --no-feed with the same --hub to install the plain binary again; the device token is kept in /etc/ovp-agent" >&2
   fi
 }
 
@@ -1293,20 +1432,75 @@ openwrt_purge() {
   log "--purge: removed /etc/config/omniviewplus, /etc/omniviewplus and /etc/ovp-agent with the device token"
 }
 
-openwrt_install() {
-  openwrt_leave_binary_install
-  openwrt_add_feed
-  # shellcheck disable=SC2046 # the package list is meant to be split
-  set -- $(openwrt_packages)
+# pm_update: refreshes the package lists; a failure of another feed must
+# not stop the install.
+pm_update() {
   if [ "$PM" = apk ]; then
     apk update || log "apk update reported errors; continuing"
-    apk add "$@" || die "apk add $* failed"
   else
     opkg update || log "opkg update reported errors; continuing"
-    opkg install "$@" || die "opkg install $* failed"
+  fi
+}
+
+# pm_check PACKAGE...: the package manager could install them, with their
+# dependencies (a dry run); its messages are shown when it could not.
+pm_check() {
+  if [ "$PM" = apk ]; then
+    apk add -s "$@" >"$TMP/pm.log" 2>&1 && return 0
+  else
+    opkg install --noaction "$@" >"$TMP/pm.log" 2>&1 && return 0
+  fi
+  sed 's/^/  /' "$TMP/pm.log" >&2
+  return 1
+}
+
+# pm_install PACKAGE...
+pm_install() {
+  if [ "$PM" = apk ]; then
+    apk add "$@"
+  else
+    opkg install "$@"
+  fi
+}
+
+# openwrt_prepare: adds the feed, refreshes the package lists and asks the
+# package manager whether it can install the agent before anything of a
+# script install is touched (I-1). Without that, the feed is removed again
+# (see openwrt_feed_unusable). Sets PKGS; the LuCI packages are left out,
+# with a warning, when they cannot be installed.
+openwrt_prepare() {
+  openwrt_add_feed
+  pm_update
+  if ! pm_check omniviewplus-agent; then
+    openwrt_drop_feeds
+    openwrt_feed_unusable "$PM cannot install omniviewplus-agent from $(openwrt_feed_dir)/ (its messages are above)"
+    return 1
+  fi
+  PKGS=$(openwrt_packages)
+  if [ "$PKGS" != omniviewplus-agent ]; then
+    # shellcheck disable=SC2086 # the package list is meant to be split
+    if ! pm_check $PKGS; then
+      log "warning: $PM cannot install ${PKGS#omniviewplus-agent }; installing the agent without its LuCI page"
+      PKGS=omniviewplus-agent
+    fi
+  fi
+  return 0
+}
+
+# openwrt_install: takes over a script install, installs the packages,
+# writes the configuration and starts the service. Runs with set -e.
+openwrt_install() {
+  openwrt_leave_binary_install
+  pm_install omniviewplus-agent || die "$PM could not install omniviewplus-agent"
+  # The package's agent is in place: nothing to put back any more.
+  ROLLBACK=0
+  if [ "$PKGS" != omniviewplus-agent ]; then
+    # shellcheck disable=SC2086 # the package list is meant to be split
+    pm_install ${PKGS#omniviewplus-agent } ||
+      log "warning: $PM could not install ${PKGS#omniviewplus-agent }; the agent works without its LuCI page"
   fi
   openwrt_configure
-  log "installed $*; the omniviewplus service is running and the device will appear on the hub within 30 seconds (logread -e omniviewplus shows why it does not)"
+  log "installed $PKGS; the omniviewplus service is running and the device will appear on the hub within 30 seconds (logread -e omniviewplus shows why it does not)"
 }
 
 detect_os
@@ -1382,6 +1576,9 @@ if [ "$UNINSTALL" -eq 1 ]; then
     uninstall_agent
   fi
   if [ "$OPENWRT" -eq 1 ]; then
+    # Left by the self-upgrade of a script install; only these exact names.
+    remove_known "$ROOT/usr/bin/ovp-agent.bak"
+    remove_known "$ROOT/usr/bin/ovp-agent.failed"
     openwrt_drop_feeds
   fi
   if [ "$PURGE" -eq 1 ]; then
@@ -1412,9 +1609,15 @@ hub_authority=${hub_authority%%[/?#]*}
 case "$hub_authority" in
   *@*) die "--hub must not contain a user name or password" ;;
 esac
+# https only (m1): opkg and apk check the signatures, but an http feed can
+# be held back at an old signed state or blocked.
 case "$FEED_URL" in
-  http://* | https://*) ;;
-  *) die "--feed-url must start with http:// or https://" ;;
+  https://*) ;;
+  http://*)
+    [ "${OVP_TEST_FEED_HTTP:-}" = 1 ] || die "--feed-url must start with https://"
+    printf 'ovp-install: WARNING: test hook OVP_TEST_FEED_HTTP: accepting the http:// feed address\n' >&2
+    ;;
+  *) die "--feed-url must start with https://" ;;
 esac
 # It becomes a line of opkg's or apk's configuration.
 case "$FEED_URL" in
@@ -1422,24 +1625,27 @@ case "$FEED_URL" in
 esac
 
 if [ "$OPENWRT" -eq 1 ]; then
-  if [ -n "$PKG_ARCH" ] && openwrt_unsupported; then
-    die "ovp-agent cannot run on this router's CPU ($PKG_ARCH): it needs an FPU on ARMv7 and SSE2 on x86; see the OpenWrt guide for the supported targets"
-  fi
   if [ "$NO_FEED" -eq 1 ]; then
     log "--no-feed: installing the plain binary"
   elif [ "$NO_SERVICE" -eq 1 ]; then
     log "--no-service: installing the plain binary, not the packages"
   elif [ -z "$PM" ] || [ -z "$PKG_ARCH" ]; then
-    log "cannot use the package feed here; installing the plain binary instead (as with --no-feed)"
+    openwrt_feed_unusable "cannot use the package feed here: no opkg or apk, or no package architecture in /etc/openwrt_release" || true
+  elif openwrt_unsupported; then
+    # The feed has no package for a target without an FPU or SSE2 (P3-s);
+    # whether the plain binary runs is checked on the CPU itself.
+    openwrt_feed_unusable "the feed has no package for $PKG_ARCH, a target without an FPU (ARMv7) or SSE2 (x86)" || true
   else
     openwrt_pick_pin
     if [ -n "$FEED_PIN" ]; then
       FEED=1
-    else
-      log "installing the plain binary instead (as with --no-feed)"
     fi
   fi
-  [ "$FEED" -eq 1 ] || openwrt_no_binary_over_package
+  if [ "$FEED" -eq 0 ]; then
+    [ "$NO_FEED" -eq 1 ] || [ "$NO_SERVICE" -eq 1 ] || log "installing the plain binary instead (as with --no-feed)"
+    openwrt_no_binary_over_package
+    openwrt_check_cpu
+  fi
 fi
 if [ "$FEED" -eq 1 ]; then
   openwrt_check_values
@@ -1508,15 +1714,16 @@ trap 'exit 1' HUP INT TERM
 make_tmp
 
 if [ "$FEED" -eq 1 ]; then
-  # openwrt_feed_ready runs as a condition, where set -e does not apply:
-  # it handles each failure itself. openwrt_install, which changes the
-  # system, runs with set -e.
-  if openwrt_feed_ready; then
+  # openwrt_feed_ready and openwrt_prepare run as conditions, where set -e
+  # does not apply: they handle each failure themselves. openwrt_install,
+  # which takes over a script install, runs with set -e.
+  if openwrt_feed_ready && openwrt_prepare; then
     openwrt_install
     exit 0
   fi
   log "installing the plain binary instead (as with --no-feed)"
   openwrt_no_binary_over_package
+  openwrt_check_cpu
   if [ -z "$TOKEN" ] && [ -z "$ENROLL" ]; then
     die "one of --token or --enroll-token is required for the plain binary"
   fi

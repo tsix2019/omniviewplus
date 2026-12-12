@@ -29,6 +29,15 @@ log_call() {
   printf '%s\n' "$*" >>"$OVP_FAKE_CMDS"
   { printf '== %s\n' "$*"; env; } >>"$OVP_FAKE_ENV"
 }
+# OVP_FAKE_PM_FAIL makes installing that package fail before anything is
+# written, OVP_FAKE_PM_PARTIAL after the agent's files are in place, and
+# OVP_FAKE_SIM_FAIL makes the dry run (--noaction, -s) fail for it.
+sim() {
+  for p in "$@"; do
+    [ "$p" != "${OVP_FAKE_SIM_FAIL:-}" ] || exit 1
+  done
+  exit 0
+}
 pkg_add() {
   [ "$1" != "${OVP_FAKE_PM_FAIL:-}" ] || exit 1
   mkdir -p "$R/.pkg" && : >"$R/.pkg/$1"
@@ -42,6 +51,7 @@ pkg_add() {
       chmod 644 "$R/etc/config/omniviewplus"
     fi
   fi
+  [ "$1" != "${OVP_FAKE_PM_PARTIAL:-}" ] || exit 1
 }
 # Like opkg and apk, removal keeps the modified configuration file.
 pkg_del() {
@@ -56,7 +66,11 @@ const (
 	fakeOpkgSh = "#!/bin/sh\n" + fakePkgFns + `log_call opkg "$@"
 case "$1" in
   update) ;;
-  install) shift; for p in "$@"; do pkg_add "$p"; done ;;
+  install)
+    shift
+    [ "$1" != --noaction ] || { shift; sim "$@"; }
+    for p in "$@"; do pkg_add "$p"; done
+    ;;
   remove) pkg_del "$2" ;;
   list-installed) [ ! -f "$R/.pkg/$2" ] || echo "$2 - 9.9.9-r1" ;;
   *) exit 1 ;;
@@ -67,7 +81,11 @@ exit 0
 case "$1" in
   --print-arch) echo "$OVP_FAKE_ARCH" ;;
   update) ;;
-  add) shift; for p in "$@"; do pkg_add "$p"; done ;;
+  add)
+    shift
+    [ "$1" != -s ] || { shift; sim "$@"; }
+    for p in "$@"; do pkg_add "$p"; done
+    ;;
   del) pkg_del "$2" ;;
   info) [ "$2" = -e ] && [ -f "$R/.pkg/$3" ] || exit 1 ;;
   *) exit 1 ;;
@@ -86,7 +104,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 case "$1" in
-  batch) { echo '== batch'; cat; } >>"$OVP_FAKE_UCI" ;;
+  batch) { echo "== batch $(ls -l "$OVP_TEST_ROOT/etc/config/omniviewplus" | cut -c1-10)"; cat; } >>"$OVP_FAKE_UCI" ;;
   get) sed -n "s/^set $2=//p" "$OVP_FAKE_UCI" | tail -n 1 | sed "s/^'//; s/'\$//; s/'\\\\''/'/g" ;;
   *) exit 1 ;;
 esac
@@ -204,8 +222,22 @@ func newFakeOpenWrt(t *testing.T, pm, arch string, luci bool) *fakeOpenWrt {
 		"OVP_FAKE_ARCH=" + arch,
 		"OVP_TEST_FEED_USIGN_SHA256=" + hexSum([]byte(testUsignPub)),
 		"OVP_TEST_FEED_APK_SHA256=" + hexSum([]byte(testApkPem)),
+		// The test feed is a local http server.
+		"OVP_TEST_FEED_HTTP=1",
 	}
 	return o
+}
+
+var feedDefaultRE = regexp.MustCompile(`(?m)^FEED_DEFAULT='[^']*'$`)
+
+// defaultFeed returns the script with this router's test feed as the
+// built-in feed address, for runs without --feed-url.
+func (o *fakeOpenWrt) defaultFeed(t *testing.T, script string) string {
+	t.Helper()
+	if len(feedDefaultRE.FindAllString(script, -1)) != 1 {
+		t.Fatal("install.sh does not have one FEED_DEFAULT line")
+	}
+	return feedDefaultRE.ReplaceAllString(script, "FEED_DEFAULT='"+o.feedURL()+"'")
 }
 
 func (o *fakeOpenWrt) feedURL() string { return o.feed.URL + "/openwrt" }
@@ -215,7 +247,7 @@ func (o *fakeOpenWrt) feedURL() string { return o.feed.URL + "/openwrt" }
 func (o *fakeOpenWrt) pinned() {
 	var env []string
 	for _, e := range o.env {
-		if !strings.HasPrefix(e, "OVP_TEST_FEED_") {
+		if !strings.HasPrefix(e, "OVP_TEST_FEED_USIGN_SHA256=") && !strings.HasPrefix(e, "OVP_TEST_FEED_APK_SHA256=") {
 			env = append(env, e)
 		}
 	}
@@ -386,7 +418,10 @@ func TestInstallShOpenWrtOpkgFeed(t *testing.T) {
 	cfg := "uci -q -c " + o.root + "/etc/config "
 	if !inOrder(r.cmds,
 		"opkg update",
-		"opkg install omniviewplus-agent luci-app-omniviewplus luci-i18n-omniviewplus-zh-cn",
+		"opkg install --noaction omniviewplus-agent",
+		"opkg install --noaction omniviewplus-agent luci-app-omniviewplus luci-i18n-omniviewplus-zh-cn",
+		"opkg install omniviewplus-agent",
+		"opkg install luci-app-omniviewplus luci-i18n-omniviewplus-zh-cn",
 		cfg+"batch",
 		cfg+"get omniviewplus.main.hub",
 		cfg+"get omniviewplus.main.enabled",
@@ -395,7 +430,8 @@ func TestInstallShOpenWrtOpkgFeed(t *testing.T) {
 	) {
 		t.Errorf("unexpected command sequence:\n%s", r.cmds)
 	}
-	wantBatch := "== batch\n" +
+	// The file is private before the batch with the token runs.
+	wantBatch := "== batch -rw-------\n" +
 		"set omniviewplus.main=agent\n" +
 		"set omniviewplus.main.hub='http://hub.test:4399'\n" +
 		"set omniviewplus.main.token='tok-123'\n" +
@@ -435,7 +471,7 @@ func TestInstallShOpenWrtApkFeed(t *testing.T) {
 		t.Error("opkg's configuration was touched")
 	}
 	cfg := "uci -q -c " + o.root + "/etc/config "
-	if !inOrder(r.cmds, "apk --print-arch", "apk update", "apk add omniviewplus-agent", cfg+"batch", "init enable", "init restart") {
+	if !inOrder(r.cmds, "apk --print-arch", "apk update", "apk add -s omniviewplus-agent", "apk add omniviewplus-agent", cfg+"batch", "init enable", "init restart") {
 		t.Errorf("unexpected command sequence:\n%s", r.cmds)
 	}
 	if !strings.Contains(r.uci, "set omniviewplus.main.enroll_token='enr-1'\ndelete omniviewplus.main.token\n") {
@@ -522,10 +558,12 @@ func TestInstallShOpenWrtProbeWrite(t *testing.T) {
 	}
 }
 
+// Without --feed-url, a feed that has nothing for this router leads to the
+// plain binary, and the output says why (m2).
 func TestInstallShOpenWrtFallsBackToBinary(t *testing.T) {
 	o := newFakeOpenWrt(t, "opkg", "aarch64_cortex-a72", false) // the feed has nothing for it
 	hub, _ := agentHub(t)
-	r := o.install(t, "--hub", hub.URL, "--token", "tok-123", "--feed-url", o.feedURL())
+	r := o.run(t, o.defaultFeed(t, render(installSh, "")), nil, "--hub", hub.URL, "--token", "tok-123")
 	if r.code != 0 {
 		t.Fatalf("exit %d\n%s", r.code, r.out)
 	}
@@ -598,7 +636,8 @@ func TestInstallShOpenWrtKeyPins(t *testing.T) {
 		o := newFakeOpenWrt(t, "opkg", "mipsel_24kc", false)
 		o.pinned()
 		hub, _ := agentHub(t)
-		r := o.install(t, "--hub", hub.URL, "--token", "t")
+		// The pins are set to the placeholder here, whatever install.sh holds.
+		r := o.run(t, o.defaultFeed(t, withPins(t, zeros, zeros)), nil, "--hub", hub.URL, "--token", "t")
 		if r.code != 0 || !strings.Contains(r.out, "this install.sh has no pinned feed key yet") ||
 			!strings.Contains(r.out, "installing the plain binary instead") || !strings.Contains(r.agent, argv("install", "--hub", hub.URL)) {
 			t.Fatalf("exit %d\n%s\nagent:\n%s", r.code, r.out, r.agent)
@@ -610,7 +649,7 @@ func TestInstallShOpenWrtKeyPins(t *testing.T) {
 	t.Run("placeholder with --feed-url: refused", func(t *testing.T) {
 		o := newFakeOpenWrt(t, "apk", "riscv64_generic", false)
 		o.pinned()
-		r := o.install(t, "--hub", "http://hub.test", "--token", "t", "--feed-url", o.feedURL())
+		r := o.run(t, withPins(t, zeros, zeros), nil, "--hub", "http://hub.test", "--token", "t", "--feed-url", o.feedURL())
 		if r.code == 0 || !strings.Contains(r.out, "feed key not set") || !strings.Contains(r.out, "--no-feed") {
 			t.Fatalf("exit %d\n%s", r.code, r.out)
 		}
@@ -622,7 +661,7 @@ func TestInstallShOpenWrtKeyPins(t *testing.T) {
 		o := newFakeOpenWrt(t, "opkg", "mipsel_24kc", false)
 		o.pinned()
 		r := o.run(t, withPins(t, usignSum, zeros), nil, "--hub", "http://hub.test", "--token", "t", "--feed-url", o.feedURL())
-		if r.code != 0 || !hasLine(r.cmds, "opkg install omniviewplus-agent") || strings.Contains(r.out, "WARNING") {
+		if r.code != 0 || !hasLine(r.cmds, "opkg install omniviewplus-agent") || strings.Contains(r.out, "OVP_TEST_FEED_USIGN_SHA256") {
 			t.Fatalf("exit %d\n%s\n%s", r.code, r.out, r.cmds)
 		}
 	})
@@ -715,23 +754,60 @@ func TestInstallShOpenWrtNeedsOpkgSignatureCheck(t *testing.T) {
 	}
 }
 
-// P3-s: the release binary cannot run on ARMv7 without an FPU or on x86
-// without SSE2.
+// P3-s: the feed has no package for ARMv7 without an FPU or x86 without
+// SSE2. The architecture name only decides about the feed: the plain
+// binary is then checked on the CPU itself (m4).
 func TestInstallShOpenWrtUnsupportedTargets(t *testing.T) {
+	hub, _ := agentHub(t)
 	for _, arch := range []string{"arm_cortex-a9", "arm_cortex-a7", "i386_pentium-mmx"} {
 		o := newFakeOpenWrt(t, "opkg", arch, false)
-		for _, args := range [][]string{nil, {"--no-feed"}} {
-			r := o.install(t, append([]string{"--hub", "http://hub.test", "--token", "t", "--feed-url", o.feedURL()}, args...)...)
-			if r.code == 0 || !strings.Contains(r.out, "ovp-agent cannot run on this router's CPU ("+arch+")") || r.cmds != "" || r.agent != "" {
-				t.Errorf("%s %q: exit %d\n%s", arch, args, r.code, r.out)
-			}
+		r := o.run(t, o.defaultFeed(t, render(installSh, "")), nil, "--hub", hub.URL, "--token", "t")
+		if r.code != 0 || !strings.Contains(r.out, "the feed has no package for "+arch) || r.cmds != "" ||
+			!strings.Contains(r.agent, argv("install", "--hub", hub.URL)) {
+			t.Errorf("%s: exit %d\n%s", arch, r.code, r.out)
+		}
+		r = o.install(t, "--hub", hub.URL, "--token", "t", "--feed-url", o.feedURL())
+		if r.code == 0 || !strings.Contains(r.out, "--feed-url was given") || r.agent != "" {
+			t.Errorf("%s with --feed-url: exit %d\n%s", arch, r.code, r.out)
 		}
 	}
 	for _, arch := range []string{"arm_cortex-a9_vfpv3-d16", "arm_cortex-a7_neon-vfpv4", "i386_pentium4"} {
 		o := newFakeOpenWrt(t, "opkg", arch, false)
 		r := o.install(t, "--hub", "http://hub.test", "--token", "t", "--feed-url", o.feedURL(), "--dry-run")
-		if r.code != 0 || strings.Contains(r.out, "cannot run") {
+		if r.code != 0 || !strings.Contains(r.out, "[dry-run] add the feed") {
 			t.Errorf("%s: exit %d\n%s", arch, r.code, r.out)
+		}
+	}
+}
+
+// m4: the plain binary is refused on a CPU that Go's runtime would reject
+// at once: ARMv7 without VFPv3, x86 without SSE2, as /proc/cpuinfo says.
+func TestInstallShOpenWrtChecksTheCPU(t *testing.T) {
+	agent := fakeAgent(t)
+	for _, c := range []struct {
+		machine, goArch, cpuinfo string
+		ok                       bool
+	}{
+		{"armv7l", "armv7", "processor\t: 0\nFeatures\t: half thumb fastmult vfp edsp tls\n", false},
+		{"armv7l", "armv7", "processor\t: 0\nFeatures\t: half thumb fastmult vfp edsp neon vfpv3 tls vfpv4 idiva\n", true},
+		{"armv7l", "armv7", "Features\t: swp half thumb fastmult vfp edsp vfpv3 vfpv3d16\n", true},
+		{"i686", "386", "flags\t\t: fpu vme de pse tsc msr cx8 mmx\n", false},
+		{"i686", "386", "flags\t\t: fpu vme de mmx fxsr sse sse2\n", true},
+	} {
+		o := newFakeOpenWrt(t, "opkg", "arm_cortex-a7", false)
+		mustWrite(t, filepath.Join(o.bin, "uname"), "#!/bin/sh\ncase \"$1\" in -m) echo "+c.machine+" ;; *) echo Linux ;; esac\n", 0o755)
+		mustWrite(t, o.path("proc/cpuinfo"), c.cpuinfo, 0o644)
+		name := "ovp-agent_9.9.9_linux_" + c.goArch
+		hub := fakeHub(t, map[string][]byte{"SHA256SUMS": []byte(hexSum(agent) + "  " + name + "\n"), name: agent})
+		r := o.install(t, "--hub", hub.URL, "--token", "t", "--no-feed")
+		if c.ok {
+			if r.code != 0 || !strings.Contains(r.agent, argv("install", "--hub", hub.URL)) {
+				t.Errorf("%s %q: exit %d\n%s", c.machine, c.cpuinfo, r.code, r.out)
+			}
+			continue
+		}
+		if r.code == 0 || !strings.Contains(r.out, "ovp-agent cannot run on this CPU") || r.agent != "" {
+			t.Errorf("%s %q: exit %d\n%s", c.machine, c.cpuinfo, r.code, r.out)
 		}
 	}
 }
@@ -773,7 +849,9 @@ func TestInstallShOpenWrtReplacesBinaryInstall(t *testing.T) {
 	mustWrite(t, o.path("usr/bin/ovp-agent.bak"), "old", 0o755)
 	mustWrite(t, o.path("etc/ovp-agent/state.json"), `{"device_id":"d1"}`, 0o600)
 	mustWrite(t, o.path("etc/ovp-agent/machine-id"), "m1", 0o600)
-	mustWrite(t, o.path("etc/ovp-agent/config.yaml"), "hub: http://hub.test\n", 0o600)
+	mustWrite(t, o.path("etc/ovp-agent/config.yaml"), "hub: http://hub.test\n", 0o644)
+	mustWrite(t, o.path("usr/bin/ovp-agent.failed"), "old", 0o755)
+	mustWrite(t, o.path("usr/bin/.ovp-agent-upgrade-1"), "keep", 0o600)
 
 	r := o.install(t, "--hub", "http://hub.test", "--feed-url", o.feedURL())
 	if r.code != 0 {
@@ -782,11 +860,16 @@ func TestInstallShOpenWrtReplacesBinaryInstall(t *testing.T) {
 	if r.agent != "" {
 		t.Errorf("the old binary was run: %q", r.agent)
 	}
-	if !inOrder(r.cmds, "legacy-init stop", "legacy-init disable", "opkg install omniviewplus-agent", "init restart") {
-		t.Errorf("the old service was not removed first:\n%s", r.cmds)
+	// The package manager confirms it can install the agent before the
+	// script install is touched (I-1).
+	if !inOrder(r.cmds, "opkg install --noaction omniviewplus-agent", "legacy-init enabled", "legacy-init stop", "legacy-init disable",
+		"opkg install omniviewplus-agent", "init restart") {
+		t.Errorf("unexpected command sequence:\n%s", r.cmds)
 	}
 	o.gone(t, "etc/init.d/ovp-agent")
 	o.gone(t, "usr/bin/ovp-agent.bak")
+	o.gone(t, "usr/bin/ovp-agent.failed")
+	o.exists(t, "usr/bin/.ovp-agent-upgrade-1")
 	if got := o.read(t, "usr/bin/ovp-agent"); got != "pkg-binary\n" {
 		t.Errorf("/usr/bin/ovp-agent = %q, want the package's", got)
 	}
@@ -801,6 +884,10 @@ func TestInstallShOpenWrtReplacesBinaryInstall(t *testing.T) {
 	o.gone(t, "etc/ovp-agent/config.yaml")
 	if got := o.read(t, "etc/ovp-agent/config.yaml.replaced-by-package"); got != "hub: http://hub.test\n" {
 		t.Errorf("config.yaml.replaced-by-package = %q", got)
+	}
+	// It may hold the old device token (m7).
+	if m := o.mode(t, "etc/ovp-agent/config.yaml.replaced-by-package"); m != 0o600 {
+		t.Errorf("config.yaml.replaced-by-package has mode %v, want 0600", m)
 	}
 	o.exists(t, "etc/ovp-agent/state.json")
 	if strings.Contains(r.uci, "token") {
@@ -930,6 +1017,9 @@ func TestInstallShOpenWrtUninstallBinaryInstall(t *testing.T) {
 	mustWrite(t, o.path("etc/init.d/ovp-agent"), fakeInit("legacy-init"), 0o755)
 	mustWrite(t, o.path("usr/bin/ovp-agent"), string(testBinary(t)), 0o755)
 	mustWrite(t, o.path("etc/ovp-agent/state.json"), "{}", 0o600)
+	mustWrite(t, o.path("usr/bin/ovp-agent.bak"), "old", 0o755)
+	mustWrite(t, o.path("usr/bin/ovp-agent.failed"), "old", 0o755)
+	mustWrite(t, o.path("usr/bin/ovp-agent-other"), "keep", 0o755)
 	mustWrite(t, o.path("etc/opkg/keys/"+fakeFP), testUsignPub, 0o644)
 	mustWrite(t, o.path("etc/opkg/customfeeds.conf"), "src/gz other http://x\n# omniviewplus key "+fakeFP+"\nsrc/gz omniviewplus http://f/24.10/x\n", 0o644)
 	mustWrite(t, o.path("etc/sysupgrade.conf"), "/etc/foo\n/etc/opkg/keys/"+fakeFP+"\n", 0o644)
@@ -944,9 +1034,10 @@ func TestInstallShOpenWrtUninstallBinaryInstall(t *testing.T) {
 	if strings.TrimSpace(r.cmds) != "legacy-init stop\nlegacy-init disable" {
 		t.Errorf("calls:\n%s", r.cmds)
 	}
-	for _, p := range []string{"etc/init.d/ovp-agent", "usr/bin/ovp-agent", "etc/opkg/keys/" + fakeFP} {
+	for _, p := range []string{"etc/init.d/ovp-agent", "usr/bin/ovp-agent", "usr/bin/ovp-agent.bak", "usr/bin/ovp-agent.failed", "etc/opkg/keys/" + fakeFP} {
 		o.gone(t, p)
 	}
+	o.exists(t, "usr/bin/ovp-agent-other")
 	if got := o.read(t, "etc/opkg/customfeeds.conf"); got != "src/gz other http://x\n" {
 		t.Errorf("customfeeds.conf = %q", got)
 	}
@@ -1003,11 +1094,13 @@ func TestInstallShPurgeArguments(t *testing.T) {
 func TestInstallShRejectsBadFeedURL(t *testing.T) {
 	o := newFakeOpenWrt(t, "opkg", "mipsel_24kc", false)
 	for url, want := range map[string]string{
-		"ftp://x":           "--feed-url must start with http:// or https://",
-		"http://x/a b":      "--feed-url may only hold",
-		"http://x/\nsrc/gz": "--feed-url may only hold",
+		"ftp://x":            "--feed-url must start with https://",
+		"http://x/openwrt":   "--feed-url must start with https://",
+		"https://x/a b":      "--feed-url may only hold",
+		"https://x/\nsrc/gz": "--feed-url may only hold",
 	} {
-		r := o.install(t, "--hub", "http://hub.test:4399", "--token", "t", "--feed-url", url)
+		// Without the test hook, http is refused (m1).
+		r := o.run(t, render(installSh, ""), []string{"OVP_TEST_FEED_HTTP="}, "--hub", "http://hub.test:4399", "--token", "t", "--feed-url", url)
 		if r.code == 0 || !strings.Contains(r.out, "ovp-install: error: "+want) || r.cmds != "" {
 			t.Errorf("%q: exit %d\n%s", url, r.code, r.out)
 		}
@@ -1032,5 +1125,231 @@ func TestInstallShRejectsHubUserInfo(t *testing.T) {
 	r2 := o.install(t, "--hub", "https://hub.example/a@b", "--token", "t", "--feed-url", o.feedURL())
 	if r2.code == 0 || !strings.Contains(r2.out, `--hub must not contain "@" on OpenWrt`) {
 		t.Errorf("exit %d\n%s", r2.code, r2.out)
+	}
+}
+
+// takeoverRouter is a router with a script install: its init script, which
+// logs its calls and says it is enabled, the old binary (the fake agent,
+// which must never run), and its state and configuration.
+func takeoverRouter(t *testing.T, pm, arch string) *fakeOpenWrt {
+	t.Helper()
+	o := newFakeOpenWrt(t, pm, arch, true)
+	mustWrite(t, o.path("etc/init.d/ovp-agent"), fakeInit("legacy-init"), 0o755)
+	mustWrite(t, o.path("usr/bin/ovp-agent"), string(testBinary(t)), 0o755)
+	mustWrite(t, o.path("etc/ovp-agent/state.json"), `{"device_id":"d1"}`, 0o600)
+	mustWrite(t, o.path("etc/ovp-agent/machine-id"), "m1", 0o600)
+	mustWrite(t, o.path("etc/ovp-agent/config.yaml"), "hub: http://hub.test\n", 0o600)
+	return o
+}
+
+// I-1: the takeover waits until the package manager has confirmed it can
+// install the agent; if it cannot, nothing of the script install changes.
+func TestInstallShOpenWrtTakeoverWaitsForThePackageManager(t *testing.T) {
+	for _, pm := range []string{"opkg", "apk"} {
+		arch := map[string]string{"opkg": "mipsel_24kc", "apk": "riscv64_generic"}[pm]
+		o := takeoverRouter(t, pm, arch)
+		r := o.run(t, render(installSh, ""), []string{"OVP_FAKE_SIM_FAIL=omniviewplus-agent"},
+			"--hub", "http://hub.test", "--feed-url", o.feedURL())
+		if r.code == 0 || !strings.Contains(r.out, pm+" cannot install omniviewplus-agent from") || !strings.Contains(r.out, "--feed-url was given") {
+			t.Fatalf("%s: exit %d\n%s", pm, r.code, r.out)
+		}
+		if strings.Contains(r.cmds, "legacy-init") || r.agent != "" {
+			t.Errorf("%s: the script install was touched:\n%s%s", pm, r.cmds, r.agent)
+		}
+		for _, p := range []string{"etc/init.d/ovp-agent", "usr/bin/ovp-agent", "etc/ovp-agent/config.yaml"} {
+			o.exists(t, p)
+		}
+		o.gone(t, "etc/omniviewplus/state.json")
+		o.gone(t, "etc/apk/keys/omniviewplus.pem")
+		o.gone(t, "etc/opkg/keys/"+fakeFP)
+		if got := o.read(t, "etc/sysupgrade.conf"); got != "/etc/foo\n" {
+			t.Errorf("%s: sysupgrade.conf = %q", pm, got)
+		}
+	}
+}
+
+// I-1: when the package install itself fails after the takeover, the
+// script install is put back as it was and started again.
+func TestInstallShOpenWrtTakeoverRollsBack(t *testing.T) {
+	for _, pm := range []string{"opkg", "apk"} {
+		arch := map[string]string{"opkg": "mipsel_24kc", "apk": "riscv64_generic"}[pm]
+		o := takeoverRouter(t, pm, arch)
+		bin := o.read(t, "usr/bin/ovp-agent")
+		r := o.run(t, render(installSh, ""), []string{"OVP_FAKE_PM_FAIL=omniviewplus-agent"},
+			"--hub", "http://hub.test", "--token", "ovp_dev_Rollback1", "--feed-url", o.feedURL())
+		if r.code == 0 || !strings.Contains(r.out, "the script install (/etc/init.d/ovp-agent) was put back as it was") {
+			t.Fatalf("%s: exit %d\n%s", pm, r.code, r.out)
+		}
+		if !inOrder(r.cmds, "legacy-init stop", "legacy-init disable", "legacy-init enable", "legacy-init start") {
+			t.Errorf("%s: the old service was not started again:\n%s", pm, r.cmds)
+		}
+		if r.agent != "" {
+			t.Errorf("%s: the old binary was run: %q", pm, r.agent)
+		}
+		if got := o.read(t, "usr/bin/ovp-agent"); got != bin {
+			t.Errorf("%s: the old binary was not put back", pm)
+		}
+		if got := o.read(t, "etc/init.d/ovp-agent"); got != fakeInit("legacy-init") {
+			t.Errorf("%s: /etc/init.d/ovp-agent = %q", pm, got)
+		}
+		if got := o.read(t, "etc/ovp-agent/config.yaml"); got != "hub: http://hub.test\n" {
+			t.Errorf("%s: config.yaml = %q", pm, got)
+		}
+		o.gone(t, "etc/ovp-agent/config.yaml.replaced-by-package")
+		o.gone(t, "etc/omniviewplus/state.json")
+		o.gone(t, "etc/omniviewplus/machine-id")
+		o.gone(t, "etc/apk/repositories.d/omniviewplus.list")
+		if got := o.read(t, "etc/sysupgrade.conf"); got != "/etc/foo\n" {
+			t.Errorf("%s: sysupgrade.conf = %q", pm, got)
+		}
+		noSecret(t, r, "ovp_dev_Rollback1")
+	}
+
+	// A half-installed package is not overwritten; the output says what to do.
+	o := takeoverRouter(t, "opkg", "mipsel_24kc")
+	r := o.run(t, render(installSh, ""), []string{"OVP_FAKE_PM_PARTIAL=omniviewplus-agent"},
+		"--hub", "http://hub.test", "--feed-url", o.feedURL())
+	if r.code == 0 || !strings.Contains(r.out, "partly installed") || !strings.Contains(r.out, "install.sh --no-feed") {
+		t.Fatalf("exit %d\n%s", r.code, r.out)
+	}
+	if got := o.read(t, "usr/bin/ovp-agent"); got != "pkg-binary\n" {
+		t.Errorf("the package's binary was replaced: %q", got)
+	}
+}
+
+// LuCI packages that cannot be installed do not stop the agent's install.
+func TestInstallShOpenWrtSkipsLuCIItCannotInstall(t *testing.T) {
+	o := newFakeOpenWrt(t, "opkg", "mipsel_24kc", true)
+	r := o.run(t, render(installSh, ""), []string{"OVP_FAKE_SIM_FAIL=luci-app-omniviewplus"},
+		"--hub", "http://hub.test", "--token", "t", "--feed-url", o.feedURL())
+	if r.code != 0 || !strings.Contains(r.out, "installing the agent without its LuCI page") {
+		t.Fatalf("exit %d\n%s", r.code, r.out)
+	}
+	if !hasLine(r.cmds, "opkg install omniviewplus-agent") || strings.Contains(r.cmds, "opkg install luci") {
+		t.Errorf("calls:\n%s", r.cmds)
+	}
+}
+
+// m2: a feed that cannot be reached is told apart from one without
+// packages for this router; with --feed-url either one stops the script.
+func TestInstallShOpenWrtFeedFailures(t *testing.T) {
+	hub, _ := agentHub(t)
+	o := newFakeOpenWrt(t, "opkg", "mipsel_24kc", false)
+	delete(o.feedFiles, "/openwrt/omniviewplus-usign.pub")
+	r := o.run(t, o.defaultFeed(t, render(installSh, "")), nil, "--hub", hub.URL, "--token", "t")
+	if r.code != 0 || !strings.Contains(r.out, "the feed cannot be reached, or it is broken") ||
+		strings.Contains(r.out, "has no packages") || !strings.Contains(r.agent, argv("install", "--hub", hub.URL)) {
+		t.Errorf("default feed unreachable: exit %d\n%s", r.code, r.out)
+	}
+	r = o.install(t, "--hub", hub.URL, "--token", "t", "--feed-url", o.feedURL())
+	if r.code == 0 || !strings.Contains(r.out, "the feed cannot be reached") || !strings.Contains(r.out, "--feed-url was given") || r.agent != "" {
+		t.Errorf("--feed-url unreachable: exit %d\n%s", r.code, r.out)
+	}
+
+	o = newFakeOpenWrt(t, "opkg", "aarch64_cortex-a72", false)
+	r = o.install(t, "--hub", hub.URL, "--token", "t", "--feed-url", o.feedURL())
+	if r.code == 0 || !strings.Contains(r.out, "the feed has no packages for aarch64_cortex-a72") || r.agent != "" {
+		t.Errorf("--feed-url without packages: exit %d\n%s", r.code, r.out)
+	}
+}
+
+// m6: apk set to accept unsigned packages would make the pin worthless.
+func TestInstallShOpenWrtRefusesUntrustedApk(t *testing.T) {
+	o := newFakeOpenWrt(t, "apk", "riscv64_generic", false)
+	mustWrite(t, o.path("etc/apk/config"), "interactive\nallow-untrusted\n", 0o644)
+	r := o.install(t, "--hub", "http://hub.test", "--token", "t", "--feed-url", o.feedURL())
+	if r.code == 0 || !strings.Contains(r.out, "apk accepts packages without a valid signature") || strings.Contains(r.cmds, "apk add") {
+		t.Errorf("exit %d\n%s", r.code, r.out)
+	}
+	if err := os.Remove(o.path("etc/apk/config")); err != nil {
+		t.Fatal(err)
+	}
+	conf := filepath.Join(t.TempDir(), "apk.conf")
+	mustWrite(t, conf, "allow-untrusted\n", 0o644)
+	r = o.run(t, render(installSh, ""), []string{"APK_CONFIG=" + conf}, "--hub", "http://hub.test", "--token", "t", "--feed-url", o.feedURL())
+	if r.code == 0 || !strings.Contains(r.out, "apk accepts packages without a valid signature") {
+		t.Errorf("APK_CONFIG: exit %d\n%s", r.code, r.out)
+	}
+}
+
+// m3: variables the caller exported under the names the script uses
+// itself never carry a token to the commands it runs.
+func TestInstallShOpenWrtIgnoresExportedInternals(t *testing.T) {
+	o := newFakeOpenWrt(t, "opkg", "mipsel_24kc", false)
+	r := o.run(t, render(installSh, ""), []string{"TOKEN=x", "ENROLL=y", "batch=z", "b=1", "PM=apk", "ROOT=/"},
+		"--hub", "http://hub.test", "--token", "ovp_dev_Exported1", "--enroll-token", "ovp_enr_Exported2", "--feed-url", o.feedURL())
+	if r.code != 0 {
+		t.Fatalf("exit %d\n%s", r.code, r.out)
+	}
+	noSecret(t, r, "ovp_dev_Exported1", "ovp_enr_Exported2")
+	for _, v := range []string{"TOKEN=", "ENROLL=", "batch=", "\nb=", "\nPM=", "\nROOT="} {
+		if strings.Contains("\n"+r.env, "\n"+strings.TrimPrefix(v, "\n")) {
+			t.Errorf("%s reached the environment of the commands", v)
+		}
+	}
+}
+
+// The unset line at the top must name every variable the script sets.
+func TestInstallShUnsetsItsVariables(t *testing.T) {
+	m := regexp.MustCompile(`\nunset ((?:[^\n\\]|\\\n)*)\n`).FindStringSubmatch(installSh)
+	if m == nil {
+		t.Fatal("no unset line")
+	}
+	unset := map[string]bool{}
+	for _, w := range strings.Fields(strings.ReplaceAll(m[1], "\\\n", " ")) {
+		unset[w] = true
+	}
+	assigned := regexp.MustCompile(`(?m)^[ \t]*(?:for ([A-Za-z_][A-Za-z0-9_]*) in |([A-Za-z_][A-Za-z0-9_]*)=)`)
+	for _, a := range assigned.FindAllStringSubmatch(installSh, -1) {
+		name := a[1] + a[2]
+		if strings.HasPrefix(name, "OVP_") || name == "LC_ALL" || unset[name] {
+			continue
+		}
+		t.Errorf("%s is set but not in the unset line", name)
+	}
+}
+
+// Symlinks are never followed by --purge or by the takeover (m5).
+func TestInstallShOpenWrtSymlinks(t *testing.T) {
+	outside := t.TempDir()
+	secret := filepath.Join(outside, "secret")
+	mustWrite(t, secret, "secret", 0o600)
+
+	o := installedOpenWrt(t, "opkg", "mipsel_24kc", false)
+	if err := os.Remove(o.path("etc/config/omniviewplus")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(secret, o.path("etc/config/omniviewplus")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(o.path("etc/omniviewplus")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, o.path("etc/omniviewplus")); err != nil {
+		t.Fatal(err)
+	}
+	r := o.install(t, "--uninstall", "--purge")
+	if r.code == 0 || !strings.Contains(r.out, "symlink") {
+		t.Errorf("exit %d\n%s", r.code, r.out)
+	}
+	o.gone(t, "etc/config/omniviewplus")
+	if b, err := os.ReadFile(secret); err != nil || string(b) != "secret" {
+		t.Errorf("the symlink target was changed: %q, %v", b, err)
+	}
+
+	o = takeoverRouter(t, "opkg", "mipsel_24kc")
+	if err := os.Remove(o.path("etc/ovp-agent/state.json")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(secret, o.path("etc/ovp-agent/state.json")); err != nil {
+		t.Fatal(err)
+	}
+	r = o.install(t, "--hub", "http://hub.test", "--token", "t", "--feed-url", o.feedURL())
+	if r.code != 0 {
+		t.Fatalf("exit %d\n%s", r.code, r.out)
+	}
+	o.gone(t, "etc/omniviewplus/state.json")
+	if got := o.read(t, "etc/omniviewplus/machine-id"); got != "m1" {
+		t.Errorf("machine-id = %q", got)
 	}
 }
