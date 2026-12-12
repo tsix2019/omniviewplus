@@ -81,10 +81,12 @@ describe('plan form', () => {
     expect(formToInput({ ...f, quotaGiB: 1 }).quota_bytes).toBe(GIB)
   })
 
-  it('sends the shown anchor date when the cycle kind changes', () => {
+  it('sends an anchor only when the date was changed, whatever the cycle kind', () => {
     const f = planToForm(plan({ cycle_kind: 'days', anchor_at: new Date(2027, 0, 3, 14, 37).getTime() }))
-    expect(formToInput({ ...f, cycleKind: 'manual' }).anchor_at).toBe(new Date(2027, 0, 3).getTime())
+    // The hub keeps the anchor for the same kind and starts now for another.
+    expect(formToInput({ ...f, cycleKind: 'manual' }).anchor_at).toBeUndefined()
     expect(formToInput({ ...f, cycleKind: 'manual', anchorDate: '' }).anchor_at).toBeUndefined()
+    expect(formToInput({ ...f, cycleKind: 'manual', anchorDate: '2027-01-04' }).anchor_at).toBe(new Date(2027, 0, 4).getTime())
   })
 
   it('omits the anchor for monthly plans and when left empty, and the expiry when empty', () => {
@@ -135,6 +137,22 @@ describe('plan form', () => {
     // The hub refuses more than 1024 raw bytes before it trims anything.
     expect(validatePlanForm({ ...ok, price: `${' '.repeat(1024)}x` }, NOW)).toEqual(['traffic.errors.price'])
     expect(validatePlanForm({ ...ok, iface: `${' '.repeat(1024)}x` }, NOW)).toEqual(['traffic.errors.iface'])
+  })
+
+  it('trims only the white space Go trims, so a byte order mark still counts', () => {
+    const ok = emptyPlanForm('UTC')
+    const price = `\uFEFF${'x'.repeat(62)}\uFEFF`
+    expect(price.trim()).toHaveLength(62)
+    expect(validatePlanForm({ ...ok, price }, NOW)).toEqual(['traffic.errors.price'])
+    expect(validatePlanForm({ ...ok, price: `\u3000\u00A0${'x'.repeat(64)}\u2028\t` }, NOW)).toEqual([])
+    expect(formToInput({ ...ok, iface: '\uFEFFeth0 ' }).iface).toBe('\uFEFFeth0')
+  })
+
+  it('refuses dates before 1970', () => {
+    const ok = emptyPlanForm('UTC')
+    expect(validatePlanForm({ ...ok, expiresDate: '1969-12-31' }, NOW)).toEqual(['traffic.errors.expires'])
+    expect(validatePlanForm({ ...ok, cycleKind: 'manual', anchorDate: '1969-12-31' }, NOW)).toEqual(['traffic.errors.anchor'])
+    expect(validatePlanForm({ ...ok, expiresDate: '1970-01-02' }, NOW)).toEqual([])
   })
 
   it('caps the quota at 2^53 bytes', () => {

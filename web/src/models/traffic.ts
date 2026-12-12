@@ -39,9 +39,9 @@ export interface PlanForm {
   cycleKind: CycleKind
   cycleDay: number
   cycleDays: number
-  // YYYY-MM-DD in the browser's zone. Unused for monthly. Left as filled in
-  // (same cycle kind) it is not sent, so the hub keeps the stored anchor;
-  // empty lets the hub keep it (same kind) or use the current time.
+  // YYYY-MM-DD in the browser's zone. Unused for monthly. Empty or left as
+  // filled in, it is not sent: the hub then keeps the stored anchor for the
+  // same cycle kind and starts the cycle now for another kind.
   anchorDate: string
   tz: string
   quotaGiB: number // 0 = no quota
@@ -53,6 +53,16 @@ export interface PlanForm {
 
 function pad(n: number): string {
   return String(n).padStart(2, '0')
+}
+
+// GO_SPACE is Unicode White_Space, the set Go's strings.TrimSpace removes.
+// String.prototype.trim also removes U+FEFF, which the hub keeps and counts.
+const GO_SPACE = '[\\t\\n\\v\\f\\r \\u0085\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000]'
+const GO_TRIM = new RegExp(`^${GO_SPACE}+|${GO_SPACE}+$`, 'g')
+
+// goTrimSpace trims like the hub's strings.TrimSpace.
+export function goTrimSpace(s: string): string {
+  return s.replace(GO_TRIM, '')
 }
 
 // utf8Length counts the bytes of s in UTF-8, the way the hub limits text.
@@ -106,30 +116,30 @@ export function planToForm(p: TrafficPlan): PlanForm {
   }
 }
 
-// anchorToSend is the anchor date the form would send: none for monthly
-// plans, for an empty field, and for the date it was filled with while the
-// cycle kind is unchanged (the hub then keeps the exact stored anchor).
+// anchorToSend is the anchor date the form would send: only one the user
+// changed. Nothing for monthly plans, for an empty field, or for the date
+// the form was filled with, whatever the cycle kind: the hub then keeps the
+// exact stored anchor (same kind) or starts the cycle now (another kind).
 function anchorToSend(f: PlanForm): string | null {
   if (f.cycleKind === 'monthly' || f.anchorDate === '') return null
-  const o = f.origin
-  if (o && o.cycleKind === f.cycleKind && o.anchorDate === f.anchorDate) return null
+  if (f.origin && f.origin.anchorDate === f.anchorDate) return null
   return f.anchorDate
 }
 
 export function formToInput(f: PlanForm): TrafficPlanInput {
   const o = f.origin
   const input: TrafficPlanInput = {
-    iface: f.iface.trim(),
+    iface: goTrimSpace(f.iface),
     cycle_kind: f.cycleKind,
     // Only the cycle field of the chosen kind; the other is sent as 0, which
     // the hub reads as its default. A leftover value of another kind could
     // be out of range and make the hub refuse the whole plan.
     cycle_day: f.cycleKind === 'monthly' ? f.cycleDay : 0,
     cycle_days: f.cycleKind === 'days' ? f.cycleDays : 0,
-    tz: f.tz.trim(),
+    tz: goTrimSpace(f.tz),
     quota_bytes: o && f.quotaGiB === o.quotaGiB ? o.quotaBytes : Math.round(f.quotaGiB * GIB),
     direction: f.direction,
-    price: f.price.trim(),
+    price: goTrimSpace(f.price),
   }
   const anchor = anchorToSend(f)
   if (anchor !== null) {
@@ -152,7 +162,7 @@ function intIn(n: number, min: number, max: number): boolean {
 // textTooLong applies the hub's two byte limits: max after trimming, and
 // 1024 for the raw value.
 function textTooLong(s: string, max: number): boolean {
-  return utf8Length(s) > MAX_RAW_BYTES || utf8Length(s.trim()) > max
+  return utf8Length(s) > MAX_RAW_BYTES || utf8Length(goTrimSpace(s)) > max
 }
 
 // validatePlanForm mirrors the hub's checks (hub/traffic/routes.go) and
@@ -165,10 +175,16 @@ export function validatePlanForm(f: PlanForm, now: number): string[] {
   const anchor = anchorToSend(f)
   if (anchor !== null) {
     const at = parseDateInput(anchor)
-    if (at === null || at > now) errors.push('traffic.errors.anchor')
+    // The hub refuses a negative anchor, and reads 0 as "not set".
+    if (at === null || at <= 0 || at > now) errors.push('traffic.errors.anchor')
   }
-  if (f.expiresDate !== '' && parseDateInput(f.expiresDate) === null) errors.push('traffic.errors.expires')
-  if (f.tz.trim() === '' || utf8Length(f.tz.trim()) > MAX_TZ_BYTES) errors.push('traffic.errors.tz')
+  if (f.expiresDate !== '') {
+    // expires_at has a minimum of 1: a day before 1970 is refused.
+    const at = parseDateInput(f.expiresDate)
+    if (at === null || at <= 0) errors.push('traffic.errors.expires')
+  }
+  const tz = goTrimSpace(f.tz)
+  if (tz === '' || utf8Length(tz) > MAX_TZ_BYTES) errors.push('traffic.errors.tz')
   if (textTooLong(f.price, MAX_PRICE_BYTES)) errors.push('traffic.errors.price')
   if (textTooLong(f.iface, MAX_IFACE_BYTES)) errors.push('traffic.errors.iface')
   return errors

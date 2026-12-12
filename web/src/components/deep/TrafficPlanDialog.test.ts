@@ -68,10 +68,13 @@ describe('TrafficPlanDialog', () => {
     expect(body).toMatchObject({ cycle_kind: 'manual', quota_bytes: 1_000_000_000, expires_at: stored.expires_at })
   })
 
-  it('says that an empty start means now for a new plan or another cycle kind', async () => {
+  it('says when the cycle starts now', async () => {
     const w = mount(TrafficPlanDialog, { props: { open: true, deviceId: 7, plan: stored, ifaces: [] }, ...mountOptions() })
     await w.find('[data-field="cycleKind"]').setValue('days')
-    expect(w.text()).toContain('Leave empty to start the cycle now.')
+    expect(w.text()).toContain('With another cycle kind the cycle starts now, unless you pick a different date.')
+    await w.find('[data-action="save"]').trigger('click')
+    await flushPromises()
+    expect(putBody()).not.toHaveProperty('anchor_at')
     const fresh = mount(TrafficPlanDialog, { props: { open: true, deviceId: 8, plan: null, ifaces: [] }, ...mountOptions() })
     await fresh.find('[data-field="cycleKind"]').setValue('manual')
     expect(fresh.text()).toContain('Leave empty to start the cycle now.')

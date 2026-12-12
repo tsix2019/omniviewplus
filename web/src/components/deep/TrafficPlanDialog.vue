@@ -21,11 +21,15 @@ const errors = ref<string[]>([])
 const serverError = ref('')
 const saving = ref(false)
 
-// An empty start keeps the stored anchor only for the plan's own cycle
-// kind; for a new plan or another kind the hub starts the cycle now.
-const anchorHelp = computed(() =>
-  form.value.origin?.cycleKind === form.value.cycleKind ? t('traffic.form.anchorHelp') : t('traffic.form.anchorHelpNow'),
-)
+// The start date is sent only when the user changes it. Otherwise the hub
+// keeps the stored anchor for the plan's own cycle kind, and starts the
+// cycle now for a new plan or another kind, even while the field still
+// shows the old date.
+const anchorHelp = computed(() => {
+  const origin = form.value.origin
+  if (!origin) return t('traffic.form.anchorHelpNow')
+  return origin.cycleKind === form.value.cycleKind ? t('traffic.form.anchorHelp') : t('traffic.form.anchorHelpKindChange')
+})
 
 watch(
   open,
