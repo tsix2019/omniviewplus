@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('@/api/client', async (importOriginal) => ({ ...(await importOriginal<typeof import('@/api/client')>()), apiFetch: vi.fn() }))
 
 import { apiFetch } from '@/api/client'
+import { defineComponent, h, nextTick, ref } from 'vue'
+import AttentionBadge from '@/components/attention/AttentionBadge.vue'
 import { mountOptions } from '@/test/mount'
 import AttentionView from './AttentionView.vue'
 
@@ -132,6 +134,27 @@ describe('AttentionView refresh', () => {
     expect(w.findAll('[data-item]')).toHaveLength(3)
     expect(w.find('[data-notice="stale"]').text()).toBe('Could not refresh the list. These items may be out of date.')
     w.unmount()
+  })
+
+  it('shares one timer with the overview badge', async () => {
+    const page = ref(true)
+    const Both = defineComponent({ render: () => [h(AttentionBadge), page.value ? h(AttentionView) : null] })
+    const w = mount(Both, mountOptions())
+    await flushPromises()
+    expect(vi.getTimerCount()).toBe(1)
+    expect(apiFetch).toHaveBeenCalledTimes(1)
+    vi.advanceTimersByTime(60_000)
+    await flushPromises()
+    expect(apiFetch).toHaveBeenCalledTimes(2)
+    // The badge keeps polling once the page is gone.
+    page.value = false
+    await nextTick()
+    expect(vi.getTimerCount()).toBe(1)
+    vi.advanceTimersByTime(60_000)
+    await flushPromises()
+    expect(apiFetch).toHaveBeenCalledTimes(3)
+    w.unmount()
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   it('stops polling when it leaves the page', async () => {

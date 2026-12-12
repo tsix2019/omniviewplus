@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('@/api/client', async (importOriginal) => ({ ...(await importOriginal<typeof import('@/api/client')>()), apiFetch: vi.fn() }))
 
 import { apiFetch } from '@/api/client'
-import { useAttentionStore } from './attention'
+import { POLL_MS, useAttentionStore } from './attention'
 
 const list = {
   generated_at: 1000,
@@ -65,5 +65,76 @@ describe('attention store', () => {
     vi.mocked(apiFetch).mockResolvedValue(list)
     await store.load(true)
     expect(store.failed).toBe(false)
+  })
+
+  describe('polling', () => {
+    let hidden = false
+    beforeEach(() => {
+      hidden = false
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden })
+    })
+    afterEach(() => {
+      Reflect.deleteProperty(document, 'hidden')
+    })
+
+    function setHidden(v: boolean): void {
+      hidden = v
+      document.dispatchEvent(new Event('visibilitychange'))
+    }
+
+    it('shares one timer between its users and stops with the last', async () => {
+      const store = useAttentionStore()
+      store.startPolling()
+      store.startPolling()
+      expect(vi.getTimerCount()).toBe(1)
+      store.stopPolling()
+      expect(vi.getTimerCount()).toBe(1)
+      await vi.advanceTimersByTimeAsync(POLL_MS)
+      expect(apiFetch).toHaveBeenCalledTimes(1)
+      store.stopPolling()
+      expect(vi.getTimerCount()).toBe(0)
+      store.stopPolling()
+      store.startPolling()
+      expect(vi.getTimerCount()).toBe(1)
+      store.stopPolling()
+      expect(vi.getTimerCount()).toBe(0)
+    })
+
+    it('skips a tick while hidden or still loading', async () => {
+      const store = useAttentionStore()
+      store.startPolling()
+      hidden = true
+      await vi.advanceTimersByTimeAsync(POLL_MS)
+      expect(apiFetch).not.toHaveBeenCalled()
+      hidden = false
+      vi.mocked(apiFetch).mockReturnValue(new Promise(() => {}) as never)
+      await vi.advanceTimersByTimeAsync(POLL_MS)
+      expect(apiFetch).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(POLL_MS)
+      expect(apiFetch).toHaveBeenCalledTimes(1)
+      store.stopPolling()
+    })
+
+    it('reloads when the tab becomes visible again, only while polling', async () => {
+      const store = useAttentionStore()
+      await store.load()
+      store.startPolling()
+      setHidden(true)
+      vi.setSystemTime(1_000_000 + POLL_MS + 1)
+      setHidden(false)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(apiFetch).toHaveBeenCalledTimes(2)
+      // Back within the cache period: nothing to fetch.
+      setHidden(true)
+      setHidden(false)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(apiFetch).toHaveBeenCalledTimes(2)
+      store.stopPolling()
+      vi.setSystemTime(1_000_000 + 3 * POLL_MS)
+      setHidden(true)
+      setHidden(false)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(apiFetch).toHaveBeenCalledTimes(2)
+    })
   })
 })

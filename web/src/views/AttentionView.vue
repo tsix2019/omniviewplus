@@ -6,11 +6,7 @@ import StatusPill from '@/components/StatusPill.vue'
 import { detailKey, groupBySeverity, itemRoute, KINDS, severityTone, showsHubDetail, type AttentionItem, type AttentionKind } from '@/models/attention'
 import { formatDateTime } from '@/utils/format'
 import GlassCard from '@/components/GlassCard.vue'
-import { CACHE_MS, useAttentionStore } from '@/stores/attention'
-
-// The list has no live events, so the page polls it; the hub computes it
-// at most once per cache period anyway.
-const REFRESH_MS = CACHE_MS
+import { useAttentionStore } from '@/stores/attention'
 
 const { t, locale } = useI18n()
 const store = useAttentionStore()
@@ -30,18 +26,12 @@ function toggleKind(kind: AttentionKind): void {
   kindFilter.value = activeKind.value === kind ? null : kind
 }
 
-// poll skips a tick while the tab is hidden or a load is still running.
-function poll(): void {
-  if (document.hidden || store.loading) return
-  void store.load(true)
-}
-
-let timer: ReturnType<typeof setInterval> | undefined
+// The list has no live events; the store polls it while the page is open.
 onMounted(() => {
   void store.load()
-  timer = setInterval(poll, REFRESH_MS)
+  store.startPolling()
 })
-onBeforeUnmount(() => clearInterval(timer))
+onBeforeUnmount(() => store.stopPolling())
 </script>
 
 <template>

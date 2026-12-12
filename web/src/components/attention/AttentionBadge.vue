@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted } from 'vue'
+import { computed, onBeforeUnmount, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import StatusPill from '@/components/StatusPill.vue'
 import { useAttentionStore } from '@/stores/attention'
@@ -9,8 +9,13 @@ const store = useAttentionStore()
 const total = computed(() => store.items.length)
 
 // The store caches the list for a minute, so going back and forth between
-// the overview and the attention page does not ask the hub each time.
-onMounted(() => void store.load())
+// the overview and the attention page does not ask the hub each time, and
+// it shares one poll between the badge and the page.
+onMounted(() => {
+  void store.load()
+  store.startPolling()
+})
+onBeforeUnmount(() => store.stopPolling())
 </script>
 
 <template>
