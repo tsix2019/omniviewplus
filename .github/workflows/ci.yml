@@ -248,6 +248,9 @@ jobs:
           test "$(wc -l < dist/SHA256SUMS)" -eq 28
           grep -E '^[0-9a-f]{64}  ovp-agent_[^ /]+_linux_amd64$' dist/SHA256SUMS
           grep -E '^[0-9a-f]{64}  ovp-agent_[^ /]+_windows_amd64\.exe$' dist/SHA256SUMS
+          test "$(find build/agents -maxdepth 1 -name 'ovp-agent_*' -type f | wc -l)" -eq 11
+          (cd build/agents && sha256sum ovp-agent_*) | sort -k2 |
+            diff - <(grep -E '  ovp-agent_[^ ]+_(linux|windows|darwin)_[a-z0-9]+(\.exe)?$' dist/SHA256SUMS | sort -k2)
           for arch in amd64 arm64 armv7 386 riscv64 mipsle mips; do
             ls dist/ovp-agent_*_linux_"$arch".tar.gz
           done

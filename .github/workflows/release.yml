@@ -132,6 +132,11 @@ jobs:
           test "$(wc -l < published/SHA256SUMS)" -eq 28
           grep -E '^[0-9a-f]{64}  ovp-agent_[^ /]+_linux_amd64$' published/SHA256SUMS
           grep -E '^[0-9a-f]{64}  ovp-agent_[^ /]+_windows_amd64\.exe$' published/SHA256SUMS
+          # The signed hashes of the uncompressed agents are those of the files
+          # in build/agents/, which the hub archives and images bundle.
+          test "$(find build/agents -maxdepth 1 -name 'ovp-agent_*' -type f | wc -l)" -eq 11
+          (cd build/agents && sha256sum ovp-agent_*) | sort -k2 |
+            diff - <(grep -E '  ovp-agent_[^ ]+_(linux|windows|darwin)_[a-z0-9]+(\.exe)?$' published/SHA256SUMS | sort -k2)
 
       - name: Publish the release
         env:
