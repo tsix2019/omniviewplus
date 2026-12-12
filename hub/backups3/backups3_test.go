@@ -623,3 +623,39 @@ func TestPrune_OrdersByParsedTime(t *testing.T) {
 		t.Fatal("a name with an invalid time was deleted")
 	}
 }
+
+// TestConfig_PartlySet: settings without endpoint and bucket leave S3 off;
+// PartlySet tells serve to warn about it.
+func TestConfig_PartlySet(t *testing.T) {
+	for _, c := range []Config{{AccessKey: "a"}, {SecretKey: "s"}, {Region: "eu"}, {Prefix: "hub"}} {
+		c.Keep = 30
+		if c.Enabled() || !c.PartlySet() {
+			t.Errorf("%v: Enabled = %v, PartlySet = %v; want false, true", c, c.Enabled(), c.PartlySet())
+		}
+	}
+	for _, c := range []Config{{Keep: 30}, {Endpoint: "https://s3.example.com", AccessKey: "a"}, {Bucket: "b", SecretKey: "s"}} {
+		if c.PartlySet() {
+			t.Errorf("%v: PartlySet = true", c)
+		}
+	}
+}
+
+// TestConfig_PlainHTTPRemote: true only for an http endpoint on a host that
+// is not loopback, the case s3_allow_http exists for.
+func TestConfig_PlainHTTPRemote(t *testing.T) {
+	for ep, want := range map[string]bool{
+		"http://10.0.0.5:9000":  true,
+		"HTTP://minio.lan":      true,
+		"http://127.0.0.1:9000": false,
+		"http://localhost:9000": false,
+		"http://[::1]:9000":     false,
+		"https://10.0.0.5:9000": false,
+		"minio.lan:9000":        false,
+		"":                      false,
+		"http://u:p@[":          false,
+	} {
+		if got := (Config{Endpoint: ep}).PlainHTTPRemote(); got != want {
+			t.Errorf("PlainHTTPRemote(%q) = %v, want %v", ep, got, want)
+		}
+	}
+}

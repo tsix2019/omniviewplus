@@ -371,8 +371,8 @@ func (a *app) serve(ctx context.Context) (err error) {
 		Keep:      a.cfg.Backup.S3.Keep,
 		AllowHTTP: a.cfg.S3AllowHTTP,
 	}
-	if a.cfg.S3AllowHTTP {
-		a.log.Warn("s3_allow_http is set: an S3 backup endpoint on any host may use plain http, and the backups (the whole database) then travel unencrypted")
+	if s3cfg.PartlySet() {
+		a.log.Warn("S3 backup is off: backup.s3.endpoint and backup.s3.bucket are empty, but other backup.s3 settings are set")
 	}
 	if s3cfg.Enabled() {
 		// A nil transport keeps backups3's dial guard against cloud
@@ -380,6 +380,10 @@ func (a *app) serve(ctx context.Context) (err error) {
 		s3client, err := backups3.New(s3cfg, nil)
 		if err != nil {
 			return err // a half-filled backup.s3 section stops start-up with a clear message
+		}
+		if s3cfg.PlainHTTPRemote() { // accepted only with s3_allow_http
+			a.log.Warn("s3_allow_http: the S3 backup endpoint uses plain http to a host that is not loopback; the backups (the whole database) travel unencrypted",
+				"endpoint", config.RedactEndpoint(s3cfg.Endpoint))
 		}
 		// One background worker uploads at a time; it stops with the
 		// other background tasks, before the store is closed. Each run is

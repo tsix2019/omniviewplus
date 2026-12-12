@@ -61,6 +61,23 @@ type Config struct {
 // configuration counts as enabled so that Validate can say what is missing.
 func (c Config) Enabled() bool { return c.Endpoint != "" || c.Bucket != "" }
 
+// PartlySet reports settings that leave S3 off although the operator wrote
+// some of them: keys, region or prefix without endpoint and bucket.
+func (c Config) PartlySet() bool {
+	return !c.Enabled() && (c.AccessKey != "" || c.SecretKey != "" || c.Region != "" || c.Prefix != "")
+}
+
+// PlainHTTPRemote reports an http endpoint on a host that is not loopback:
+// the case that needs AllowHTTP, where the backups travel unencrypted.
+func (c Config) PlainHTTPRemote() bool {
+	s := strings.TrimSpace(c.Endpoint)
+	if !strings.Contains(s, "://") {
+		return false // no scheme means https
+	}
+	u, err := url.Parse(s)
+	return err == nil && strings.EqualFold(u.Scheme, "http") && u.Hostname() != "" && !isLoopbackHost(u.Hostname())
+}
+
 // Validate checks the configuration. Its errors never repeat the endpoint as
 // written, because it could carry user info.
 func (c Config) Validate() error {

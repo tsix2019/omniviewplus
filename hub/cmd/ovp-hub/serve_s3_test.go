@@ -41,22 +41,62 @@ func TestServeRefusesIncompleteS3Config(t *testing.T) {
 	}
 }
 
-// With --s3-allow-http=true a LAN http endpoint is accepted, and serve warns.
+// warnLines returns the WARN lines of logs that contain sub.
+func warnLines(logs, sub string) []string {
+	var out []string
+	for _, line := range strings.Split(logs, "\n") {
+		if strings.Contains(line, "level=WARN") && strings.Contains(line, sub) {
+			out = append(out, line)
+		}
+	}
+	return out
+}
+
+// With --s3-allow-http=true a LAN http endpoint is accepted and serve warns;
+// the flag alone, or with a loopback http endpoint, is not worth a warning.
 func TestServeS3AllowHTTPWarns(t *testing.T) {
+	for name, tc := range map[string]struct {
+		yaml string
+		warn bool
+	}{
+		"lan http": {"backup:\n  s3:\n    endpoint: http://10.0.0.5:9000\n    bucket: b\n    access_key: a\n    secret_key: very-secret\n", true},
+		"loopback": {"backup:\n  s3:\n    endpoint: http://127.0.0.1:9000\n    bucket: b\n    access_key: a\n    secret_key: very-secret\n", false},
+		"no s3":    {"log_level: info\n", false},
+	} {
+		dir := filepath.Join(t.TempDir(), "data")
+		writeHubConfig(t, dir, tc.yaml)
+		s := startServeArgs(t, dir, "--s3-allow-http=true")
+		if code := s.stop(t); code != 0 {
+			t.Fatalf("%s: serve exited with code %d:\n%s", name, code, s.logs.String())
+		}
+		if got := len(warnLines(s.logs.String(), "s3_allow_http")) > 0; got != tc.warn || strings.Contains(s.logs.String(), "very-secret") {
+			t.Fatalf("%s: s3_allow_http warning = %v, want %v (or the secret was logged):\n%s", name, got, tc.warn, s.logs.String())
+		}
+	}
+}
+
+// Keys without endpoint and bucket leave S3 off; serve says so once,
+// without the secret.
+func TestServeWarnsAboutPartlySetS3(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "data")
-	writeHubConfig(t, dir, "backup:\n  s3:\n    endpoint: http://10.0.0.5:9000\n    bucket: b\n    access_key: a\n    secret_key: very-secret\n")
-	s := startServeArgs(t, dir, "--s3-allow-http=true")
+	writeHubConfig(t, dir, "backup:\n  s3:\n    access_key: AKIA-access-id\n    secret_key: very-secret\n")
+	s := startServe(t, dir)
 	if code := s.stop(t); code != 0 {
 		t.Fatalf("serve exited with code %d:\n%s", code, s.logs.String())
 	}
-	var warned bool
-	for _, line := range strings.Split(s.logs.String(), "\n") {
-		if strings.Contains(line, "level=WARN") && strings.Contains(line, "s3_allow_http") {
-			warned = true
-		}
+	logs := s.logs.String()
+	if n := len(warnLines(logs, "S3 backup is off")); n != 1 || strings.Contains(logs, "very-secret") || strings.Contains(logs, "AKIA-access-id") {
+		t.Fatalf("want one warning that S3 is off and no key in the logs:\n%s", logs)
 	}
-	if !warned || strings.Contains(s.logs.String(), "very-secret") {
-		t.Fatalf("no s3_allow_http warning (or the secret was logged):\n%s", s.logs.String())
+
+	// A complete configuration or none at all: no such warning.
+	dir = filepath.Join(t.TempDir(), "data")
+	s = startServe(t, dir)
+	if code := s.stop(t); code != 0 {
+		t.Fatalf("serve exited with code %d:\n%s", code, s.logs.String())
+	}
+	if n := len(warnLines(s.logs.String(), "S3 backup is off")); n != 0 {
+		t.Fatalf("warning without any S3 setting:\n%s", s.logs.String())
 	}
 }
 
