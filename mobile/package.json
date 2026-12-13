@@ -14,7 +14,9 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "jest",
-    "check:manifest": "node scripts/check-manifest.mjs"
+    "check:manifest": "node scripts/check-manifest.mjs",
+    "gen:api": "node ../web/scripts/gen-api.mjs --out src/api/schema.d.ts",
+    "check:api": "node ../web/scripts/gen-api.mjs --out src/api/schema.d.ts --check"
   },
   "dependencies": {
     "@react-native-async-storage/async-storage": "2.2.0",

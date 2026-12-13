@@ -1,7 +1,9 @@
 // Generates src/api/schema.d.ts from proto/openapi.yaml.
 //   node scripts/gen-api.mjs          write the file
 //   node scripts/gen-api.mjs --check  exit 1 if the committed file is stale
+//   --out <file>                      use another output file (the mobile app shares this script)
 import { readFile, writeFile } from 'node:fs/promises'
+import { resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import openapiTS, { astToString } from 'openapi-typescript'
 
@@ -17,24 +19,36 @@ export async function generate() {
   return (HEADER + astToString(ast)).replace(/\r\n/g, '\n')
 }
 
+export function parseArgs(argv) {
+  let out = OUTPUT
+  const i = argv.indexOf('--out')
+  if (i !== -1) {
+    const value = argv[i + 1]
+    if (!value || value.startsWith('--')) throw new Error('gen-api: --out needs a file path')
+    out = resolve(value)
+  }
+  return { check: argv.includes('--check'), out }
+}
+
 async function main() {
+  const { check, out } = parseArgs(process.argv.slice(2))
   const fresh = await generate()
-  if (process.argv.includes('--check')) {
+  if (check) {
     let current = ''
     try {
-      current = (await readFile(OUTPUT, 'utf8')).replace(/\r\n/g, '\n')
+      current = (await readFile(out, 'utf8')).replace(/\r\n/g, '\n')
     } catch {
       current = ''
     }
     if (current !== fresh) {
-      console.error('gen-api: src/api/schema.d.ts is out of date; run `pnpm --dir web run gen:api`')
+      console.error(`gen-api: ${out} is out of date; run the project's gen:api script`)
       process.exit(1)
     }
-    console.log('gen-api: src/api/schema.d.ts is up to date')
+    console.log(`gen-api: ${out} is up to date`)
     return
   }
-  await writeFile(OUTPUT, fresh)
-  console.log('gen-api: wrote src/api/schema.d.ts')
+  await writeFile(out, fresh)
+  console.log(`gen-api: wrote ${out}`)
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
