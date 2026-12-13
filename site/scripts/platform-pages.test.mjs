@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { PLATFORM_SECTIONS, codeBlocks, pairProblems, platformPageProblems, unlistedInstallPages } from './platform-pages.mjs'
+import {
+  PLATFORM_SECTIONS,
+  codeBlocks,
+  pageLink,
+  pairProblems,
+  platformPageProblems,
+  sidebarGroupLinks,
+  unlistedInstallPages,
+} from './platform-pages.mjs'
 
 // A page with the given level-2 sections, each followed by `body`, and
 // `status` as the first line under the last one.
@@ -172,4 +180,46 @@ test('verification status lines that disagree between the languages are reported
   assert.equal(pairProblems(enV, page(PLATFORM_SECTIONS.zh, '**未验证。**')).length, 1)
   // A malformed status line is reported by platformPageProblems, not here.
   assert.deepEqual(pairProblems(page(PLATFORM_SECTIONS.en, 'Works.'), zh), [])
+})
+
+test('pageLink gives the site path of a page in each language', () => {
+  assert.equal(pageLink('guide/install-proxmox.md', 'en'), '/guide/install-proxmox')
+  assert.equal(pageLink('guide/install-proxmox.md', 'zh'), '/zh/guide/install-proxmox')
+})
+
+// The shape of the sidebar in .vitepress/locales/<lang>.ts.
+const locale = `export const en = {
+  themeConfig: {
+    nav: [{ text: 'Installation', link: '/guide/nav-only' }],
+    sidebar: [
+      {
+        text: 'Getting started',
+        items: [{ text: 'Install with Docker', link: '/guide/install-docker' }],
+      },
+      {
+        text: 'Installation',
+        collapsed: false,
+        items: [
+          { text: 'Overview', link: '/guide/install-overview' },
+          { text: 'Proxmox VE', link: '/guide/install-proxmox' },
+        ],
+      },
+      {
+        text: 'Using OmniViewPlus',
+        items: [{ text: 'FAQ', link: '/guide/faq' }],
+      },
+    ],
+  },
+}`
+
+test('sidebarGroupLinks returns the links of one sidebar group only', () => {
+  assert.deepEqual(sidebarGroupLinks(locale, 'Installation'), ['/guide/install-overview', '/guide/install-proxmox'])
+  assert.deepEqual(sidebarGroupLinks(locale, 'Getting started'), ['/guide/install-docker'])
+})
+
+test('sidebarGroupLinks returns null without such a group', () => {
+  assert.equal(sidebarGroupLinks(locale, 'Install'), null)
+  assert.equal(sidebarGroupLinks(locale.replace('sidebar:', 'other:'), 'Installation'), null)
+  // An item with the same text is not a group.
+  assert.equal(sidebarGroupLinks("sidebar: [{ text: 'X', items: [{ text: '安装', link: '/a' }] }]", '安装'), null)
 })

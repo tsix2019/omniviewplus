@@ -38,7 +38,19 @@ export const zh: LocaleSpecificConfig<DefaultTheme.Config> = {
       {
         text: '安装',
         collapsed: false,
-        items: [{ text: 'OpenWrt / iStoreOS', link: '/zh/guide/install-openwrt' }],
+        items: [
+          { text: '总览', link: '/zh/guide/install-overview' },
+          { text: 'OpenWrt / iStoreOS', link: '/zh/guide/install-openwrt' },
+          { text: '群晖', link: '/zh/guide/install-synology' },
+          { text: '威联通', link: '/zh/guide/install-qnap' },
+          { text: '飞牛 fnOS', link: '/zh/guide/install-fnos' },
+          { text: 'unRAID', link: '/zh/guide/install-unraid' },
+          { text: 'CasaOS / ZimaOS', link: '/zh/guide/install-casaos' },
+          { text: 'TrueNAS SCALE', link: '/zh/guide/install-truenas' },
+          { text: 'Proxmox VE', link: '/zh/guide/install-proxmox' },
+          { text: 'Kubernetes', link: '/zh/guide/install-kubernetes' },
+          { text: '包管理器', link: '/zh/guide/install-packages' },
+        ],
       },
       {
         text: '使用',

@@ -5,13 +5,21 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { pairProblems, platformPageProblems, unlistedInstallPages } from './platform-pages.mjs'
+import {
+  GENERIC_INSTALL_PAGES,
+  pageLink,
+  pairProblems,
+  platformPageProblems,
+  sidebarGroupLinks,
+  unlistedInstallPages,
+} from './platform-pages.mjs'
 
 const siteDir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
 // Platform installation pages (phase 3 spec, section 6): guide/install-<name>.md.
 // List a new platform page here. It then has to exist in both languages
-// (check 1) and to follow the fixed structure (check 6, platform-pages.mjs).
+// (check 1), to follow the fixed structure (check 6, platform-pages.mjs), and
+// to be linked from the installation overview and the sidebar (check 7).
 // An install-<name>.md that is neither listed here nor one of the generic
 // installation pages is reported.
 const PLATFORM_PAGES = [
@@ -36,6 +44,7 @@ const PAGES = [
   'guide/quick-start.md',
   'guide/install-docker.md',
   'guide/install-script.md',
+  'guide/install-overview.md',
   'guide/alerts.md',
   'guide/attention.md',
   'guide/dashboards.md',
@@ -312,6 +321,36 @@ for (const page of platformPages) {
   const zhText = read(`zh/${page}`)
   if (enText !== null && zhText !== null) {
     for (const problem of pairProblems(enText, zhText)) problems.push(`zh/${page}: ${problem}`)
+  }
+}
+
+// 7. The installation overview links every installation page, and the
+// sidebar group "Installation" lists the overview and every platform page, in
+// both languages, so that a new platform page cannot be left out of either.
+const SIDEBARS = {
+  en: ['.vitepress/locales/en.ts', 'Installation'],
+  zh: ['.vitepress/locales/zh.ts', '安装'],
+}
+const OVERVIEW = 'guide/install-overview.md'
+for (const lang of ['en', 'zh']) {
+  const overview = lang === 'en' ? OVERVIEW : `zh/${OVERVIEW}`
+  const text = read(overview)
+  if (text !== null) {
+    // null is reported by check 1
+    for (const page of [...GENERIC_INSTALL_PAGES.filter((p) => p !== OVERVIEW), ...platformPages]) {
+      const link = pageLink(page, lang)
+      if (!text.includes(`](${link})`)) problems.push(`${overview}: does not link the installation page ${link}`)
+    }
+  }
+  const [file, title] = SIDEBARS[lang]
+  const links = sidebarGroupLinks(read(file) ?? '', title)
+  if (links === null) {
+    problems.push(`${file}: the sidebar has no group "${title}"`)
+    continue
+  }
+  for (const page of [OVERVIEW, ...platformPages]) {
+    const link = pageLink(page, lang)
+    if (!links.includes(link)) problems.push(`${file}: the sidebar group "${title}" does not list ${link}`)
   }
 }
 

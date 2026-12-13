@@ -157,3 +157,22 @@ export function unlistedInstallPages(pages, listed) {
     .filter((p) => !GENERIC_INSTALL_PAGES.includes(p) && !listed.includes(p))
     .sort()
 }
+
+// pageLink returns the site path of a page given by its English path, such
+// as guide/install-proxmox.md: /guide/install-proxmox in English and
+// /zh/guide/install-proxmox in Chinese.
+export function pageLink(page, lang) {
+  return `${lang === 'zh' ? '/zh/' : '/'}${page.replace(/\.md$/, '')}`
+}
+
+// sidebarGroupLinks returns the links of the sidebar group titled title, in
+// order, from the source of a locale file (.vitepress/locales/<lang>.ts), or
+// null when its sidebar has no such group. A group is an object whose first
+// key is its text and which has an items array; its items are flat objects.
+export function sidebarGroupLinks(source, title) {
+  const start = source.indexOf('sidebar:')
+  if (start < 0) return null
+  const escaped = title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const m = new RegExp(`\\{\\s*text:\\s*'${escaped}',[^{}\\]]*?items:\\s*\\[([^\\]]*)\\]`).exec(source.slice(start))
+  return m ? [...m[1].matchAll(/link:\s*'([^']*)'/g)].map((l) => l[1]) : null
+}

@@ -38,7 +38,19 @@ export const en: LocaleSpecificConfig<DefaultTheme.Config> = {
       {
         text: 'Installation',
         collapsed: false,
-        items: [{ text: 'OpenWrt / iStoreOS', link: '/guide/install-openwrt' }],
+        items: [
+          { text: 'Overview', link: '/guide/install-overview' },
+          { text: 'OpenWrt / iStoreOS', link: '/guide/install-openwrt' },
+          { text: 'Synology', link: '/guide/install-synology' },
+          { text: 'QNAP', link: '/guide/install-qnap' },
+          { text: 'fnOS', link: '/guide/install-fnos' },
+          { text: 'unRAID', link: '/guide/install-unraid' },
+          { text: 'CasaOS / ZimaOS', link: '/guide/install-casaos' },
+          { text: 'TrueNAS SCALE', link: '/guide/install-truenas' },
+          { text: 'Proxmox VE', link: '/guide/install-proxmox' },
+          { text: 'Kubernetes', link: '/guide/install-kubernetes' },
+          { text: 'Package managers', link: '/guide/install-packages' },
+        ],
       },
       {
         text: 'Using OmniViewPlus',
