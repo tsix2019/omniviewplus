@@ -1,5 +1,5 @@
 import type { Severity } from '@/api/types';
-import { parseIdParam } from '@/navigation/links';
+import { parseIdParam } from '@/navigation/ids';
 
 /** The part of an expo-notifications Notification this module reads. */
 export interface PushLike {

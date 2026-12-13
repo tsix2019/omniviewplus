@@ -41,12 +41,21 @@ function leave(): void {
  * One alert, read from GET /api/v1/alerts/{id} (P4-f), with a cached copy
  * from the alert lists shown while it loads. Push notifications open it too
  * (openAlertFromPush).
+ *
+ * With review=ack (a notification's "Review & acknowledge", P4-s) it asks the
+ * user to acknowledge, on the hub's own copy of the alert as just fetched,
+ * never on the text of the push (which anyone holding the push token could
+ * forge): a prompt naming the hub, or why there is nothing to acknowledge.
+ * Nothing is posted until the user presses Acknowledge.
  */
 export default function AlertDetailScreen() {
   const { t, i18n } = useTranslation();
   const { spacing } = useTheme();
   const stackOptions = useStackScreenOptions();
-  const id = parseIdParam(useLocalSearchParams().id);
+  const params = useLocalSearchParams();
+  const id = parseIdParam(params.id);
+  const review = params.review === 'ack';
+  const [reviewed, setReviewed] = useState(false);
   const hub = useActiveHub();
   const query = useAlert(id);
   const ack = useAckFeedback({ onGone: leave });
@@ -57,6 +66,9 @@ export default function AlertDetailScreen() {
   const alert = query.data;
   const duration = useDurationText(alert ? alertDurationSeconds(alert, now) : null);
   const allowAck = hub ? canAck(hub.user.role) : false;
+  // The review prompt only stands on an answer fetched now, not on a cached
+  // copy (placeholder or restored from disk) or one a failed refetch left.
+  const reviewReady = review && !reviewed && query.isSuccess && query.isFetchedAfterMount && !query.isPlaceholderData;
 
   let content: ReactNode;
   if (id === null || (!alert && isApiError(query.error) && query.error.status === 404)) {
@@ -70,8 +82,26 @@ export default function AlertDetailScreen() {
   } else {
     const firing = alert.resolved_at === null;
     const detail = alertDetail(alert, t, i18n.language);
+    let reviewBanner: ReactNode = null;
+    if (reviewReady) {
+      if (!firing) reviewBanner = <Banner tone="info" title={t('push.reviewResolved')} testID="ack-review" />;
+      else if (alert.acked_by !== '')
+        reviewBanner = (
+          <Banner tone="info" title={t('push.reviewAcked', { user: alert.acked_by })} testID="ack-review" />
+        );
+      else if (allowAck)
+        reviewBanner = (
+          <Banner
+            tone="warning"
+            title={t('push.reviewTitle', { hub: hub?.name ?? '' })}
+            message={t('push.reviewMessage')}
+            testID="ack-review"
+          />
+        );
+    }
     content = (
       <>
+        {reviewBanner}
         <Card>
           <View style={{ gap: spacing.sm }}>
             <SeverityBadge severity={alert.severity} />
@@ -100,11 +130,14 @@ export default function AlertDetailScreen() {
             />
           ) : null}
         </Card>
-        {isAckable(alert) && allowAck ? (
+        {isAckable(alert) && allowAck && (!review || reviewed || reviewReady) ? (
           <Button
             label={t('alerts.ack')}
             loading={ack.pendingId === alert.id}
-            onPress={() => ack.acknowledge(alert.id)}
+            onPress={() => {
+              setReviewed(true);
+              ack.acknowledge(alert.id);
+            }}
           />
         ) : null}
         {isAckable(alert) && !allowAck ? (

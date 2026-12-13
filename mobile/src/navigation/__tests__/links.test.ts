@@ -4,9 +4,11 @@ import { hubRecord } from '@/test/fixtures';
 
 import {
   alertHref,
+  alertReviewHref,
   deviceHref,
   hubForInstance,
   openAlertFromPush,
+  openAlertReviewFromPush,
   openDeviceFromPush,
   panelDeviceUrl,
   parseIdParam,
@@ -74,5 +76,15 @@ describe('links', () => {
     expect(openDeviceFromPush('inst-b', 4)).toBe(true);
     expect(useHubs.getState().activeHubId).toBe('b');
     expect(router.push).toHaveBeenCalledWith('/device/4');
+  });
+
+  it('opens an alert for review on the hub named in a push (P4-s)', () => {
+    expect(alertReviewHref(9)).toBe('/alert/9?review=ack');
+    useHubs.setState({ hubs: [hub('a', 'inst-a'), hub('b', 'inst-b'), hub('c', 'inst-c', true)], activeHubId: 'a' });
+    expect(openAlertReviewFromPush('inst-b', 9)).toBe(true);
+    expect(useHubs.getState().activeHubId).toBe('b');
+    expect(router.push).toHaveBeenCalledWith('/alert/9?review=ack');
+    expect(openAlertReviewFromPush('inst-c', 9)).toBe(false);
+    expect(router.push).toHaveBeenCalledTimes(1);
   });
 });

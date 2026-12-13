@@ -1,5 +1,8 @@
 import * as Notifications from 'expo-notifications';
 
+import { useHubs } from '@/stores/hubs';
+import { hubRecord, resetStores } from '@/test/fixtures';
+
 import { installNotificationHandler, notificationBehavior, setupNotificationCategories } from '../setup';
 
 describe('notification setup', () => {
@@ -20,7 +23,7 @@ describe('notification setup', () => {
 
   it('the installed handler reads the push it is given', async () => {
     installNotificationHandler();
-    const { handleNotification } = jest.mocked(Notifications.setNotificationHandler).mock.calls[0][0]!;
+    const { handleNotification } = jest.mocked(Notifications.setNotificationHandler).mock.calls.at(-1)![0]!;
     const passive = {
       request: { content: { data: null }, trigger: { type: 'push', payload: { aps: { 'interruption-level': 'passive' } } } },
     };
@@ -28,6 +31,27 @@ describe('notification setup', () => {
       shouldShowBanner: true,
       shouldPlaySound: false,
     });
+  });
+
+  it('hides, in the foreground, pushes from a hub that is not signed in here', async () => {
+    const hub = 'a'.repeat(32);
+    await resetStores();
+    expect(notificationBehavior({ hub, alertId: 1, event: 'fired', severity: 'critical' }, false)).toEqual({
+      shouldShowBanner: false,
+      shouldShowList: false,
+      shouldPlaySound: false,
+      shouldSetBadge: false,
+    });
+    installNotificationHandler();
+    const { handleNotification } = jest.mocked(Notifications.setNotificationHandler).mock.calls.at(-1)![0]!;
+    const fromHub = {
+      request: { content: { data: { hub, alert_id: '1', event: 'fired', severity: 'critical' } }, trigger: null },
+    };
+    await expect(handleNotification(fromHub as never)).resolves.toMatchObject({ shouldShowBanner: false });
+    useHubs.setState({ hubs: [{ ...hubRecord('h1'), instanceId: hub }], activeHubId: 'h1' });
+    await expect(handleNotification(fromHub as never)).resolves.toMatchObject({ shouldShowBanner: true });
+    useHubs.setState({ hubs: [{ ...hubRecord('h1', true), instanceId: hub }], activeHubId: 'h1' });
+    await expect(handleNotification(fromHub as never)).resolves.toMatchObject({ shouldShowBanner: false });
   });
 
   it('registers the acknowledge action for fired alerts', async () => {

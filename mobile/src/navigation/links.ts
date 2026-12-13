@@ -20,18 +20,21 @@ export function alertHref(id: number): string {
   return `/alert/${id}`;
 }
 
+/**
+ * The alert screen asking the user to acknowledge (P4-s): what a
+ * notification's "Review & acknowledge" opens. Nothing is posted until the
+ * user confirms there, against the hub's own copy of the alert.
+ */
+export function alertReviewHref(id: number): string {
+  return `/alert/${id}?review=ack`;
+}
+
 /** The device id lets the probe screen load the probe from its device and follow it live. */
 export function probeHref(id: number, deviceId?: number | null): string {
   return deviceId ? `/probe/${id}?device=${deviceId}` : `/probe/${id}`;
 }
 
-/** A positive integer route parameter, or null. */
-export function parseIdParam(raw: string | string[] | undefined): number | null {
-  const value = Array.isArray(raw) ? raw[0] : raw;
-  if (value === undefined || !/^[1-9][0-9]{0,15}$/.test(value)) return null;
-  const id = Number(value);
-  return Number.isSafeInteger(id) ? id : null;
-}
+export { parseIdParam } from './ids';
 
 export function panelDeviceUrl(baseUrl: string, id: number): string {
   return buildUrl(baseUrl, `/devices/${id}`);
@@ -61,4 +64,9 @@ export function openAlertFromPush(instanceId: string, alertId: number): boolean 
 
 export function openDeviceFromPush(instanceId: string, deviceId: number): boolean {
   return openFromPush(instanceId, deviceHref(deviceId));
+}
+
+/** A notification's "Review & acknowledge" (P4-s): the alert on the right hub, asking before acknowledging. */
+export function openAlertReviewFromPush(instanceId: string, alertId: number): boolean {
+  return openFromPush(instanceId, alertReviewHref(alertId));
 }

@@ -1,7 +1,9 @@
 import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
 import { AccessibilityInfo } from 'react-native';
 
+import { hubQueryKey } from '@/api/query';
 import type { Alert, Role } from '@/api/types';
+import { keys } from '@/data/keys';
 import { renderWithProviders } from '@/test/render';
 import { resetTestState, seedHub, testQueryClient } from '@/test/fakeHub';
 
@@ -144,5 +146,79 @@ describe('AlertDetailScreen', () => {
     const fake = await open('viewer');
     expect(await screen.findByText('This alert does not exist on the server.')).toBeOnTheScreen();
     expect(fake.requests).toHaveLength(0);
+  });
+});
+
+// P4-s: the notification's "Review & acknowledge" opens this screen with
+// review=ack. Nothing is posted until the user presses Acknowledge here, and
+// the text shown is the hub's own alert, never the push's.
+describe('AlertDetailScreen opened to review an acknowledgement (P4-s)', () => {
+  beforeEach(() => {
+    useLocalSearchParams.mockReturnValue({ id: '9', review: 'ack' });
+  });
+
+  it('shows the hub alert and asks before acknowledging', async () => {
+    const fake = await open('operator');
+    expect(await screen.findByText('Acknowledge this alert on Home?')).toBeOnTheScreen();
+    expect(screen.getByText('Disk almost full')).toBeOnTheScreen();
+    expect(screen.getByText('disk.usage{/} = 97 (threshold > 90 for 60 s)')).toBeOnTheScreen();
+    expect(fake.requests.map((r) => `${r.method} ${r.path}`)).toEqual(['GET /api/v1/alerts/9']);
+    await fireEvent.press(screen.getByRole('button', { name: 'Acknowledge' }));
+    await waitFor(() => expect(fake.requests.map((r) => `${r.method} ${r.path}`)).toContain('POST /api/v1/alerts/9/ack'));
+    expect(await screen.findByText('ops')).toBeOnTheScreen();
+    expect(screen.queryByText('Acknowledge this alert on Home?')).toBeNull();
+  });
+
+  it('says so when the alert is already acknowledged', async () => {
+    const fake = await open('operator');
+    fake.setRoute('GET /api/v1/alerts/9', { body: { ...FIRING, acked_by: 'ops', acked_at: NOW } });
+    await screen.unmount();
+    await renderWithProviders(<AlertDetailScreen />, { queryClient: testQueryClient() });
+    expect(await screen.findByText('This alert was already acknowledged by ops.')).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Acknowledge' })).toBeNull();
+  });
+
+  it('says so when the alert is already resolved', async () => {
+    const fake = await open('operator');
+    fake.setRoute('GET /api/v1/alerts/9', { body: { ...FIRING, resolved_at: NOW } });
+    await screen.unmount();
+    await renderWithProviders(<AlertDetailScreen />, { queryClient: testQueryClient() });
+    expect(await screen.findByText('This alert is already resolved. There is nothing to acknowledge.')).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Acknowledge' })).toBeNull();
+  });
+
+  it('tells a viewer that only operators can acknowledge', async () => {
+    const fake = await open('viewer');
+    await screen.findByText('Disk almost full');
+    expect(screen.queryByText('Acknowledge this alert on Home?')).toBeNull();
+    expect(screen.getAllByText('Only operators and administrators can acknowledge alerts.').length).toBeGreaterThan(0);
+    expect(fake.requests.map((r) => r.method)).toEqual(['GET']);
+  });
+
+  it('asks in Chinese', async () => {
+    await open('operator', 'zh-CN');
+    expect(await screen.findByText('确认 Home 上的这条告警？')).toBeOnTheScreen();
+  });
+
+  it('asks only on a copy fetched now, not on a cached one the hub did not confirm', async () => {
+    const fake = await seedHub(
+      { 'GET /api/v1/alerts/9': { status: 500, body: { error: { code: 'internal', message: 'x' } } } },
+      { role: 'operator' },
+    );
+    const client = testQueryClient();
+    client.setQueryData(hubQueryKey(fake.hub.id, ...keys.alert(9)), FIRING);
+    await renderWithProviders(<AlertDetailScreen />, { queryClient: client });
+    expect(await screen.findByText('Disk almost full')).toBeOnTheScreen();
+    await waitFor(() => expect(fake.requests.map((r) => r.path)).toContain('/api/v1/alerts/9'));
+    await act(async () => {});
+    expect(screen.queryByText('Acknowledge this alert on Home?')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Acknowledge' })).toBeNull();
+  });
+
+  it('shows no review prompt without review=ack', async () => {
+    useLocalSearchParams.mockReturnValue({ id: '9', review: 'yes' });
+    await open('operator');
+    await screen.findByText('Disk almost full');
+    expect(screen.queryByText('Acknowledge this alert on Home?')).toBeNull();
   });
 });

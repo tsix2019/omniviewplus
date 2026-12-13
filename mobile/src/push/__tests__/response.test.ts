@@ -1,9 +1,7 @@
+import { router } from 'expo-router';
 import { Alert as NativeAlert } from 'react-native';
 
-import { ApiError } from '@/api/errors';
 import { apiForHub } from '@/api/session';
-import type { Alert } from '@/api/types';
-import { patchAlertCaches } from '@/data/alerts';
 import { initI18n } from '@/i18n';
 import { useHubs, type HubRecord } from '@/stores/hubs';
 import { hubRecord, resetStores } from '@/test/fixtures';
@@ -11,7 +9,7 @@ import { hubRecord, resetStores } from '@/test/fixtures';
 import { defaultResponseDeps, handleNotificationResponse, openAlertUrl, type ResponseDeps } from '../response';
 
 jest.mock('@/api/session', () => ({ apiForHub: jest.fn() }));
-jest.mock('@/data/alerts', () => ({ patchAlertCaches: jest.fn() }));
+jest.mock('expo-router', () => ({ router: { push: jest.fn() } }));
 
 const HUB_A = 'a'.repeat(32);
 
@@ -42,8 +40,8 @@ function deps(over: Partial<ResponseDeps> = {}): ResponseDeps {
     findHub: jest.fn((instanceId: string) => (instanceId === HUB_A ? hub('h2') : null)),
     hubSignedOut: jest.fn(() => false),
     openAlert: jest.fn(() => true),
+    openAlertReview: jest.fn(() => true),
     openAlertList: jest.fn(),
-    ack: jest.fn(async () => undefined),
     report: jest.fn(),
     t: (key, options) => (options ? `${key}:${JSON.stringify(options)}` : key),
     ...over,
@@ -75,8 +73,8 @@ describe('handleNotificationResponse', () => {
   it('opens the alert on the right hub on tap', async () => {
     const d = deps();
     await handleNotificationResponse(push(TAP, { hub: HUB_A, alert_id: '9', event: 'fired' }), d);
-    expect(d.ack).not.toHaveBeenCalled();
     expect(d.openAlert).toHaveBeenCalledWith(HUB_A, 9);
+    expect(d.openAlertReview).not.toHaveBeenCalled();
     expect(d.report).not.toHaveBeenCalled();
   });
 
@@ -87,54 +85,46 @@ describe('handleNotificationResponse', () => {
     expect(d.openAlert).not.toHaveBeenCalled();
   });
 
-  it('acknowledges first when the action was pressed', async () => {
+  // P4-s: the push may be forged (the relay is not authenticated), so the
+  // action only opens the hub's own alert, where the user confirms.
+  it('"Review & acknowledge" opens the alert for review and posts nothing', async () => {
     const d = deps();
     await handleNotificationResponse(push('ack', { hub: HUB_A, alert_id: '9', event: 'fired' }), d);
-    expect(d.ack).toHaveBeenCalledWith(expect.objectContaining({ id: 'h2' }), 9);
-    expect(d.report).toHaveBeenCalledWith('push.ackDone');
-    expect(d.openAlert).toHaveBeenCalledWith(HUB_A, 9);
+    expect(d.openAlertReview).toHaveBeenCalledWith(HUB_A, 9);
+    expect(d.openAlert).not.toHaveBeenCalled();
+    expect(d.report).not.toHaveBeenCalled();
+    expect(Object.keys(d)).not.toContain('ack');
   });
 
-  it('does not acknowledge for a viewer', async () => {
+  it('opens the review for a viewer too; the alert screen says who may acknowledge', async () => {
     const d = deps({ findHub: jest.fn(() => hub('h2', 'viewer')) });
     await handleNotificationResponse(push('ack', { hub: HUB_A, alert_id: '9', event: 'fired' }), d);
-    expect(d.ack).not.toHaveBeenCalled();
-    expect(d.openAlert).toHaveBeenCalledWith(HUB_A, 9);
+    expect(d.openAlertReview).toHaveBeenCalledWith(HUB_A, 9);
   });
 
-  it('does not acknowledge on a plain tap or without an alert id', async () => {
+  it('opens the alert list when the action comes without an alert id', async () => {
     const d = deps();
-    await handleNotificationResponse(push(TAP, { hub: HUB_A, alert_id: '9', event: 'fired' }), d);
     await handleNotificationResponse(push('ack', { hub: HUB_A, event: 'fired' }), d);
-    expect(d.ack).not.toHaveBeenCalled();
-  });
-
-  it('reports a failed acknowledgement and still opens the alert', async () => {
-    const d = deps({
-      ack: jest.fn(async () => {
-        throw new ApiError({ kind: 'http', status: 403, code: 'forbidden' });
-      }),
-    });
-    await handleNotificationResponse(push('ack', { hub: HUB_A, alert_id: '9', event: 'fired' }), d);
-    expect(jest.mocked(d.report).mock.calls[0][0]).toMatch(/^push\.ackFailed:/);
-    expect(jest.mocked(d.report).mock.calls[0][0]).toContain('errors.forbidden');
-    expect(d.openAlert).toHaveBeenCalled();
+    expect(d.openAlertReview).not.toHaveBeenCalled();
+    expect(d.openAlertList).toHaveBeenCalledWith(expect.objectContaining({ id: 'h2' }));
   });
 
   it('says so when the hub is not in the app', async () => {
     const d = deps();
     await handleNotificationResponse(push(TAP, { hub: 'c'.repeat(32), alert_id: '1', event: 'fired' }), d);
-    expect(d.report).toHaveBeenCalledWith('push.hubMissing');
+    await handleNotificationResponse(push('ack', { hub: 'c'.repeat(32), alert_id: '1', event: 'fired' }), d);
+    expect(d.report).toHaveBeenNthCalledWith(1, 'push.hubMissing');
+    expect(d.report).toHaveBeenNthCalledWith(2, 'push.hubMissing');
     expect(d.openAlert).not.toHaveBeenCalled();
+    expect(d.openAlertReview).not.toHaveBeenCalled();
     expect(d.openAlertList).not.toHaveBeenCalled();
   });
 
-  it('says so when the user is signed out of that hub, and does not acknowledge', async () => {
+  it('says so when the user is signed out of that hub', async () => {
     const d = deps({ findHub: jest.fn(() => null), hubSignedOut: jest.fn((id: string) => id === HUB_A) });
     await handleNotificationResponse(push('ack', { hub: HUB_A, alert_id: '1', event: 'fired' }), d);
-    expect(d.ack).not.toHaveBeenCalled();
     expect(d.report).toHaveBeenCalledWith('push.hubSignedOut');
-    expect(d.openAlert).not.toHaveBeenCalled();
+    expect(d.openAlertReview).not.toHaveBeenCalled();
   });
 
   it('does nothing for a push that names no hub', async () => {
@@ -142,22 +132,21 @@ describe('handleNotificationResponse', () => {
     await handleNotificationResponse(push('ack', { alert_id: '1', event: 'fired' }), d);
     await handleNotificationResponse(push(TAP, { hub: 'not-a-hub', alert_id: '1' }), d);
     expect(d.findHub).not.toHaveBeenCalled();
-    expect(d.ack).not.toHaveBeenCalled();
     expect(d.report).not.toHaveBeenCalled();
     expect(d.openAlert).not.toHaveBeenCalled();
+    expect(d.openAlertReview).not.toHaveBeenCalled();
     expect(d.openAlertList).not.toHaveBeenCalled();
   });
 
   it('reads the hubs only once they are loaded (cold start)', async () => {
     const loaded = gate();
     const d = deps({ ready: jest.fn(() => loaded.promise) });
-    const done = handleNotificationResponse(push('ack', { hub: HUB_A, alert_id: '9', event: 'fired' }), d);
+    const done = handleNotificationResponse(push(TAP, { hub: HUB_A, alert_id: '9', event: 'fired' }), d);
     await flush();
     expect(d.findHub).not.toHaveBeenCalled();
-    expect(d.ack).not.toHaveBeenCalled();
     loaded.open();
     await done;
-    expect(d.ack).toHaveBeenCalled();
+    expect(d.openAlert).toHaveBeenCalled();
   });
 
   describe('behind the app lock (P4-h, P4-o)', () => {
@@ -172,18 +161,16 @@ describe('handleNotificationResponse', () => {
       expect(d.openAlert).toHaveBeenCalledWith(HUB_A, 9);
     });
 
-    it('acknowledges without unlocking, but shows nothing until unlock', async () => {
+    it('opens the review only after unlock, and looks nothing up before', async () => {
       const lock = gate();
       const d = deps({ unobscured: jest.fn(() => lock.promise) });
       const done = handleNotificationResponse(push('ack', { hub: HUB_A, alert_id: '9', event: 'fired' }), d);
       await flush();
-      expect(d.ack).toHaveBeenCalledWith(expect.objectContaining({ id: 'h2' }), 9);
-      expect(d.report).not.toHaveBeenCalled();
-      expect(d.openAlert).not.toHaveBeenCalled();
+      expect(d.findHub).not.toHaveBeenCalled();
+      expect(d.openAlertReview).not.toHaveBeenCalled();
       lock.open();
       await done;
-      expect(d.report).toHaveBeenCalledWith('push.ackDone');
-      expect(d.openAlert).toHaveBeenCalledWith(HUB_A, 9);
+      expect(d.openAlertReview).toHaveBeenCalledWith(HUB_A, 9);
     });
 
     it('says the hub is missing when it was removed while the app was locked', async () => {
@@ -205,37 +192,25 @@ describe('handleNotificationResponse', () => {
     it('the newest notification wins when several wait for the unlock', async () => {
       const lock = gate();
       const d = deps({ unobscured: jest.fn(() => lock.promise) });
-      const first = handleNotificationResponse(push(TAP, { hub: HUB_A, alert_id: '1', event: 'fired' }), d);
+      const first = handleNotificationResponse(push('ack', { hub: HUB_A, alert_id: '1', event: 'fired' }), d);
       await flush();
       const second = handleNotificationResponse(push(TAP, { hub: HUB_A, alert_id: '2', event: 'fired' }), d);
       await flush();
       lock.open();
       await Promise.all([first, second]);
+      expect(d.openAlertReview).not.toHaveBeenCalled();
+      expect(d.report).not.toHaveBeenCalled();
       expect(d.openAlert).toHaveBeenCalledTimes(1);
       expect(d.openAlert).toHaveBeenCalledWith(HUB_A, 2);
     });
   });
 
   it('reports a hub that disappeared when the alert could not be opened', async () => {
-    const d = deps({ openAlert: jest.fn(() => false) });
+    const d = deps({ openAlert: jest.fn(() => false), openAlertReview: jest.fn(() => false) });
     await handleNotificationResponse(push(TAP, { hub: HUB_A, alert_id: '9', event: 'fired' }), d);
-    expect(d.report).toHaveBeenCalledWith('push.hubMissing');
-  });
-
-  it('logs nothing, even when acknowledging fails', async () => {
-    const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map((m) =>
-      jest.spyOn(console, m).mockImplementation(() => undefined),
-    );
-    const d = deps({
-      ack: jest.fn(async () => {
-        throw new Error('boom');
-      }),
-    });
     await handleNotificationResponse(push('ack', { hub: HUB_A, alert_id: '9', event: 'fired' }), d);
-    for (const spy of spies) {
-      expect(spy).not.toHaveBeenCalled();
-      spy.mockRestore();
-    }
+    expect(d.report).toHaveBeenNthCalledWith(1, 'push.hubMissing');
+    expect(d.report).toHaveBeenNthCalledWith(2, 'push.hubMissing');
   });
 });
 
@@ -256,21 +231,26 @@ describe('defaultResponseDeps', () => {
     expect(defaultResponseDeps.hubSignedOut('c'.repeat(32))).toBe(false);
   });
 
-  it('acknowledges with the phone token of that hub and patches the cached alert', async () => {
-    const answer = { id: 9, acked_by: 'u' } as unknown as Alert;
-    const post = jest.fn(async () => answer);
-    jest.mocked(apiForHub).mockReturnValue({ post } as never);
-    const target = hubRecord('h1');
-    await defaultResponseDeps.ack(target, 9);
-    expect(apiForHub).toHaveBeenCalledWith(target);
-    expect(post).toHaveBeenCalledWith('/api/v1/alerts/9/ack');
-    expect(patchAlertCaches).toHaveBeenCalledWith(expect.anything(), 'h1', answer);
+  it('the action makes no request: it switches hub and opens the review screen', async () => {
+    const operator = { ...hubRecord('h1'), instanceId: HUB_A, user: { id: 1, username: 'u', role: 'operator' as const } };
+    useHubs.setState({ hubs: [{ ...hubRecord('h0'), instanceId: 'b'.repeat(32) }, operator], activeHubId: 'h0' });
+    const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map((m) =>
+      jest.spyOn(console, m).mockImplementation(() => undefined),
+    );
+    await handleNotificationResponse(push('ack', { hub: HUB_A, alert_id: '9', event: 'fired' }));
+    expect(apiForHub).not.toHaveBeenCalled();
+    expect(useHubs.getState().activeHubId).toBe('h1');
+    expect(router.push).toHaveBeenCalledWith('/alert/9?review=ack');
+    for (const spy of spies) {
+      expect(spy).not.toHaveBeenCalled();
+      spy.mockRestore();
+    }
   });
 
   it('reports with a plain dialog that carries no alert text', () => {
     const spy = jest.spyOn(NativeAlert, 'alert').mockImplementation(() => undefined);
-    defaultResponseDeps.report('Alert acknowledged.');
-    expect(spy).toHaveBeenCalledWith('OmniViewPlus', 'Alert acknowledged.');
+    defaultResponseDeps.report('This notification is from a server that is not added in this app.');
+    expect(spy).toHaveBeenCalledWith('OmniViewPlus', 'This notification is from a server that is not added in this app.');
     spy.mockRestore();
   });
 });
