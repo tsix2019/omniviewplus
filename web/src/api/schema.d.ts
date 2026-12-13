@@ -3381,9 +3381,16 @@ export interface components {
             devices: components["schemas"]["MobileSummaryDevice"][];
             top_alert: components["schemas"]["MobileSummaryAlert"];
         };
+        /**
+         * @description Counted as in GET /api/v1/overview: a device that has never connected is neither online
+         *     nor offline, and alerts and probes of the hub's own probes (no device) count too.
+         */
         MobileSummaryCounts: {
+            /** @description Devices whose agent is connected. */
             online: number;
+            /** @description Devices that have connected before but are not connected now. */
             offline: number;
+            /** @description Alerts that fire now. */
             firing: number;
             /** @description Enabled probes whose last check failed. */
             probes_down: number;

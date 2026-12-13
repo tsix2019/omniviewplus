@@ -4364,10 +4364,13 @@ components:
     MobileSummaryCounts:
       type: object
       required: [online, offline, firing, probes_down]
+      description: |
+        Counted as in GET /api/v1/overview: a device that has never connected is neither online
+        nor offline, and alerts and probes of the hub's own probes (no device) count too.
       properties:
-        online: { type: integer }
-        offline: { type: integer }
-        firing: { type: integer }
+        online: { type: integer, description: Devices whose agent is connected. }
+        offline: { type: integer, description: Devices that have connected before but are not connected now. }
+        firing: { type: integer, description: Alerts that fire now. }
         probes_down: { type: integer, description: Enabled probes whose last check failed. }
 
     MobileSummaryDevice:
