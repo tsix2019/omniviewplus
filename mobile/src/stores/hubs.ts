@@ -1,9 +1,9 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
-import { createJSONStorage, persist } from 'zustand/middleware';
+import { persist } from 'zustand/middleware';
 
 import type { Role } from '@/api/types';
 
+import { loadFailureGuard, safeJSONStorage } from './persistSafety';
 import { deleteTokens, loadTokens, saveTokens, type HubTokens } from './secureTokens';
 
 export interface HubUser {
@@ -86,6 +86,49 @@ function newId(): string {
 
 function hostOf(baseUrl: string): string {
   return baseUrl.replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+}
+
+const ROLES: readonly Role[] = ['viewer', 'operator', 'admin'];
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isNullableString(value: unknown): value is string | null {
+  return value === null || typeof value === 'string';
+}
+
+function isHubRecord(value: unknown): value is HubRecord {
+  if (!isObject(value) || !isObject(value.user)) return false;
+  const { user } = value;
+  return (
+    typeof value.id === 'string' &&
+    /^[A-Za-z0-9]+$/.test(value.id) &&
+    typeof value.baseUrl === 'string' &&
+    typeof value.name === 'string' &&
+    isNullableString(value.instanceId) &&
+    isNullableString(value.version) &&
+    typeof user.id === 'number' &&
+    typeof user.username === 'string' &&
+    ROLES.includes(user.role as Role) &&
+    typeof value.addedAt === 'number' &&
+    typeof value.signedOut === 'boolean'
+  );
+}
+
+/**
+ * The persisted hub list, keeping only well-formed records (a damaged value
+ * must not crash the app). Nothing stored keeps the current list.
+ */
+export function restoreHubs(
+  persisted: unknown,
+  current: Pick<HubsState, 'hubs' | 'activeHubId'>,
+): Pick<HubsState, 'hubs' | 'activeHubId'> {
+  if (persisted === undefined || persisted === null) return { hubs: current.hubs, activeHubId: current.activeHubId };
+  const value = isObject(persisted) ? persisted : {};
+  const hubs = Array.isArray(value.hubs) ? value.hubs.filter(isHubRecord) : [];
+  const activeHubId = typeof value.activeHubId === 'string' ? value.activeHubId : null;
+  return { hubs, activeHubId };
 }
 
 function isSignedIn(hubs: readonly HubRecord[], id: string): boolean {
@@ -175,8 +218,10 @@ export const useHubs = create<HubsState>()(
     {
       name: 'ovp.hubs.v1',
       version: 1,
-      storage: createJSONStorage(() => AsyncStorage),
+      storage: safeJSONStorage<Pick<HubsState, 'hubs' | 'activeHubId'>>(),
       partialize: (state) => ({ hubs: state.hubs, activeHubId: state.activeHubId }),
+      merge: (persisted, current) => ({ ...current, ...restoreHubs(persisted, current) }),
+      onRehydrateStorage: loadFailureGuard<HubsState>('ovp.hubs.v1'),
     },
   ),
 );

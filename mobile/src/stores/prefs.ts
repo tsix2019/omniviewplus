@@ -1,6 +1,7 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
-import { createJSONStorage, persist } from 'zustand/middleware';
+import { persist } from 'zustand/middleware';
+
+import { loadFailureGuard, safeJSONStorage } from './persistSafety';
 
 export type ThemeMode = 'system' | 'light' | 'dark';
 export type LanguagePref = 'system' | 'zh-CN' | 'en';
@@ -10,6 +11,20 @@ export interface PrefsState {
   language: LanguagePref;
   setThemeMode(mode: ThemeMode): void;
   setLanguage(language: LanguagePref): void;
+}
+
+const THEME_MODES: readonly ThemeMode[] = ['system', 'light', 'dark'];
+const LANGUAGES: readonly LanguagePref[] = ['system', 'zh-CN', 'en'];
+
+type StoredPrefs = Pick<PrefsState, 'themeMode' | 'language'>;
+
+/** The persisted preferences; unknown or damaged values keep the current (default) ones. */
+export function restorePrefs(persisted: unknown, current: StoredPrefs): StoredPrefs {
+  const value = (typeof persisted === 'object' && persisted !== null ? persisted : {}) as Record<string, unknown>;
+  return {
+    themeMode: THEME_MODES.includes(value.themeMode as ThemeMode) ? (value.themeMode as ThemeMode) : current.themeMode,
+    language: LANGUAGES.includes(value.language as LanguagePref) ? (value.language as LanguagePref) : current.language,
+  };
 }
 
 // Non-secret preferences. Later plans add fields here; zustand merges the
@@ -25,8 +40,10 @@ export const usePrefs = create<PrefsState>()(
     {
       name: 'ovp.prefs.v1',
       version: 1,
-      storage: createJSONStorage(() => AsyncStorage),
+      storage: safeJSONStorage<StoredPrefs>(),
       partialize: (state) => ({ themeMode: state.themeMode, language: state.language }),
+      merge: (persisted, current) => ({ ...current, ...restorePrefs(persisted, current) }),
+      onRehydrateStorage: loadFailureGuard<PrefsState>('ovp.prefs.v1'),
     },
   ),
 );

@@ -2,6 +2,7 @@ import type { ApiClient } from '@/api/client';
 import { mobileLogin, pairComplete, type MobileDeviceInfo, type MobileSession } from '@/api/mobileAuth';
 import { addHubSession, publicApi, type RevokeResult } from '@/api/session';
 import { useHubs, type HubRecord, type NewHub } from '@/stores/hubs';
+import { whenStoreLoaded } from '@/stores/persistSafety';
 
 import { deviceInfo } from './device';
 import type { PairingTarget } from './pairingUri';
@@ -26,13 +27,8 @@ export interface ConnectDeps {
  * the pairing screen before the start screen has waited for it).
  */
 export function whenHubsHydrated(): Promise<void> {
-  if (useHubs.persist.hasHydrated()) return Promise.resolve();
-  return new Promise((resolve) => {
-    const off = useHubs.persist.onFinishHydration(() => {
-      off();
-      resolve();
-    });
-  });
+  // A hub list that could not be read or migrated counts as loaded (empty).
+  return whenStoreLoaded(useHubs);
 }
 
 export const defaultConnectDeps: ConnectDeps = {
