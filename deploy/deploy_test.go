@@ -4,6 +4,7 @@ package deploy
 
 import (
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -216,4 +217,70 @@ func TestNginxLocationsKeepForwardingHeaders(t *testing.T) {
 			}
 		}
 	}
+}
+
+// The relay image is built from source (deploy/RELAY.md). Every base image
+// is pinned by digest, and the build fetches nothing: no module proxy, no
+// toolchain download, no apk.
+func TestRelayDockerfile(t *testing.T) {
+	file := read(t, "Dockerfile.relay")
+	wantAll(t, "Dockerfile.relay", file,
+		"COPY relay ./relay",
+		"go build -trimpath",
+		"./relay/cmd/ovp-relay",
+		"GOPROXY=off",
+		"GOTOOLCHAIN=local",
+		"/etc/ssl/certs/ca-certificates.crt",
+		"USER 10001:10001",
+		"EXPOSE 8080",
+		"HEALTHCHECK",
+		"http://127.0.0.1:8080/healthz",
+		`ENTRYPOINT ["/usr/local/bin/ovp-relay"]`,
+	)
+	code := active(file)
+	from := regexp.MustCompile(`(?m)^FROM .*$`).FindAllString(code, -1)
+	pinned := regexp.MustCompile(`^FROM (golang:1\.26|alpine:3)@sha256:[0-9a-f]{64}( AS build)?$`)
+	if len(from) != 2 || !strings.HasPrefix(from[0], "FROM golang:1.26@") || !strings.HasSuffix(from[0], " AS build") ||
+		!strings.HasPrefix(from[1], "FROM alpine:3@") {
+		t.Fatalf("FROM lines = %q; want a golang:1.26 build stage and an alpine:3 runtime", from)
+	}
+	for _, f := range from {
+		if !pinned.MatchString(f) {
+			t.Errorf("%q is not pinned by digest", f)
+		}
+	}
+	if strings.Contains(code, "apk add") {
+		t.Error("the image installs packages at build time; the base image's CA bundle is enough")
+	}
+}
+
+// RELAY.md has a Chinese and an English section that carry the same facts.
+func TestRelayDoc(t *testing.T) {
+	doc := read(t, "RELAY.md")
+	wantAll(t, "RELAY.md", doc,
+		"RELAY_LISTEN", "APNS_KEY_FILE", "APNS_KEY_ID", "APNS_TEAM_ID", "APNS_TOPIC",
+		"FCM_SERVICE_ACCOUNT_FILE", "RELAY_TRUSTED_PROXIES", "OVP_PUSH_RELAY_URL",
+		"docker build -f deploy/Dockerfile.relay", "POST /v1/push", "GET /healthz",
+		"com.tsix2019.omniviewplus",
+	)
+	if strings.Contains(doc, "0.5.0") {
+		t.Error("RELAY.md: phase 4 ships as v0.6.0")
+	}
+	_, rest, ok := strings.Cut(doc, "\n## 中文\n")
+	zh, en, ok2 := strings.Cut(rest, "\n## English\n")
+	if !ok || !ok2 {
+		t.Fatal(`RELAY.md: want a "## 中文" section followed by a "## English" section`)
+	}
+	shared := []string{
+		"RELAY_LISTEN", "APNS_KEY_FILE", "APNS_KEY_ID", "APNS_TEAM_ID", "APNS_TOPIC",
+		"FCM_SERVICE_ACCOUNT_FILE", "RELAY_TRUSTED_PROXIES", "OVP_PUSH_RELAY_URL",
+		"POST /v1/push", "GET /healthz", "docker build -f deploy/Dockerfile.relay --build-arg VERSION=0.6.0",
+		// P4-k: a relay misconfiguration is a provider error, not a dead token.
+		"DeviceTokenNotForTopic", "SENDER_ID_MISMATCH", "provider_error", "invalid_token",
+		// The fail-closed limiter table and its log summary.
+		"10,000", "push_limited", "X-Forwarded-For",
+		"docs/verification/p4-relay.md",
+	}
+	wantAll(t, "RELAY.md (中文)", zh, append(shared, "未验证", "不运行公共中继", "管理员")...)
+	wantAll(t, "RELAY.md (English)", en, append(shared, "not verified", "does not run a public relay", "administrator")...)
 }

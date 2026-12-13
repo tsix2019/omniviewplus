@@ -1,0 +1,37 @@
+# Push relay for the OmniViewPlus phone app (ovp-relay). Built from source,
+# from the repository root:
+#   docker build -f deploy/Dockerfile.relay --build-arg VERSION=0.6.0 -t ovp-relay .
+# Configuration: see deploy/RELAY.md. The release workflow does not build or
+# push this image; the project runs no public relay.
+#
+# Both base images are pinned by digest (index digests, so every platform
+# resolves). The build fetches nothing: the relay imports only the standard
+# library and two packages of this module, so the module proxy and the
+# toolchain download are switched off, and the runtime image installs no
+# packages.
+
+# golang:1.26 is go1.26.12, the toolchain go.mod names.
+FROM golang:1.26@sha256:65d5c09dbab15c96ac2601955ba8041a92bebc1ccba60a5a4ddb92565566ce45 AS build
+WORKDIR /src
+ENV CGO_ENABLED=0 GOPROXY=off GOTOOLCHAIN=local GOFLAGS=-mod=readonly
+COPY go.mod go.sum ./
+COPY internal/clock ./internal/clock
+COPY proto/meta ./proto/meta
+COPY relay ./relay
+ARG VERSION=dev
+RUN go build -trimpath \
+    -ldflags "-s -w -X github.com/tsix2019/omniviewplus/proto/meta.Version=${VERSION}" \
+    -o /out/ovp-relay ./relay/cmd/ovp-relay
+
+# alpine:3 is 3.25.0. Its ca-certificates-bundle provides the CA file Go
+# reads for the TLS connections to APNs, FCM and Google OAuth.
+FROM alpine:3@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+RUN test -s /etc/ssl/certs/ca-certificates.crt
+COPY --from=build /out/ovp-relay /usr/local/bin/ovp-relay
+USER 10001:10001
+ENV RELAY_LISTEN=:8080
+EXPOSE 8080
+# Assumes the default RELAY_LISTEN (:8080); adjust the URL below if it changes.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
+  CMD ["wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+ENTRYPOINT ["/usr/local/bin/ovp-relay"]

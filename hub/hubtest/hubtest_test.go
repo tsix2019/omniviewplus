@@ -310,7 +310,7 @@ func TestOnlyTestsImportHubtest(t *testing.T) {
 	if _, err := exec.LookPath("go"); err != nil {
 		t.Skip("the go tool is not on PATH")
 	}
-	for _, main := range []string{"hub/cmd/ovp-hub", "agent/cmd/ovp-agent"} {
+	for _, main := range []string{"hub/cmd/ovp-hub", "agent/cmd/ovp-agent", "relay/cmd/ovp-relay"} {
 		cmd := exec.Command("go", "list", "-tags", "nowebui", "-deps", "-f", "{{.ImportPath}}",
 			"github.com/tsix2019/omniviewplus/"+main)
 		cmd.Stderr = os.Stderr
