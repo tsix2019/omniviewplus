@@ -1,0 +1,178 @@
+package mobile
+
+import (
+	"errors"
+	"fmt"
+	"math"
+	"net/http"
+	"net/url"
+	"strconv"
+
+	"github.com/tsix2019/omniviewplus/hub/api"
+	"github.com/tsix2019/omniviewplus/hub/auth"
+	"github.com/tsix2019/omniviewplus/hub/store"
+)
+
+func init() { routeSets = append(routeSets, (*Service).registerPairRoutes) }
+
+func (s *Service) registerPairRoutes(srv *api.Server) {
+	srv.Handle("POST /api/v1/mobile/pair/start", auth.RoleViewer, s.handlePairStart)
+	srv.HandlePublic("POST /api/v1/mobile/pair/complete", s.public(s.handlePairComplete))
+	srv.HandlePublic("POST /api/v1/mobile/login", s.public(s.handleLogin))
+}
+
+type pairStartJSON struct {
+	Code      string `json:"code"`
+	ExpiresAt int64  `json:"expires_at"`
+	QR        string `json:"qr"`
+	HubURL    string `json:"hub_url"`
+}
+
+type userJSON struct {
+	ID       int64  `json:"id"`
+	Username string `json:"username"`
+	Role     string `json:"role"`
+}
+
+type sessionJSON struct {
+	Token       string   `json:"token"`
+	WidgetToken string   `json:"widget_token"`
+	DeviceID    int64    `json:"device_id"`
+	User        userJSON `json:"user"`
+	Hub         hubJSON  `json:"hub"`
+}
+
+func errPasswordChange() error {
+	return api.Error(http.StatusForbidden, "password_change_required", "change your password in the web panel first")
+}
+
+// handlePairStart issues a pairing code for the signed-in user. The QR text
+// carries the code and its 128-bit key (P4-e); the key appears nowhere else,
+// in no audit entry and in no log.
+func (s *Service) handlePairStart(w http.ResponseWriter, r *http.Request) error {
+	if err := api.RequireSession(r); err != nil {
+		return err
+	}
+	p, _ := auth.FromContext(r.Context())
+	code, key, expires, err := s.pair.start(p.UserID)
+	if errors.Is(err, errTooManyCodes) {
+		return api.Error(http.StatusTooManyRequests, "rate_limited", "too many pairing codes are open; try again in a few minutes")
+	}
+	if err != nil {
+		return err
+	}
+	hub := s.hubURL(r)
+	s.srv.Audit(r, "mobile.pair_start", "user:"+strconv.FormatInt(p.UserID, 10), nil)
+	w.Header().Set("Cache-Control", "no-store")
+	api.WriteJSON(w, http.StatusOK, pairStartJSON{
+		Code:      code,
+		ExpiresAt: expires.UnixMilli(),
+		QR:        "ovp://pair?u=" + url.QueryEscape(hub) + "&c=" + code + "&k=" + key,
+		HubURL:    hub,
+	})
+	return nil
+}
+
+// handlePairComplete exchanges a pairing code for the phone's tokens. With
+// the QR key the code is checked by completeQR, which failed manual entries
+// cannot void; without it, by complete (manual entry). A request with a key
+// never falls back to manual entry.
+func (s *Service) handlePairComplete(w http.ResponseWriter, r *http.Request) error {
+	if ok, retry := s.completeLimit.allow(api.ClientIP(r)); !ok {
+		w.Header().Set("Retry-After", strconv.FormatInt(max(1, int64(math.Ceil(retry.Seconds()))), 10))
+		return api.Error(http.StatusTooManyRequests, "rate_limited", "too many pairing attempts; try again later")
+	}
+	var in struct {
+		Code       string `json:"code"`
+		Key        string `json:"key"`
+		Name       string `json:"name"`
+		Platform   string `json:"platform"`
+		AppVersion string `json:"app_version"`
+	}
+	if err := api.DecodeJSON(r, &in); err != nil {
+		return err
+	}
+	d, err := checkDevice(in.Name, in.Platform, in.AppVersion)
+	if err != nil {
+		return err
+	}
+	invalid := api.Error(http.StatusUnauthorized, "invalid_pair_code", "the pairing code is wrong or has expired; create a new one in the web panel")
+	var uid int64
+	if in.Key != "" {
+		uid, err = s.pair.completeQR(normalizeCode(in.Code), in.Key)
+	} else {
+		uid, err = s.pair.complete(normalizeCode(in.Code))
+	}
+	if err != nil {
+		s.srv.Audit(r, "mobile.pair_fail", "mobile", map[string]any{"reason": "code"})
+		return invalid
+	}
+	u, err := s.st.UserByID(r.Context(), uid)
+	if errors.Is(err, store.ErrNotFound) || (err == nil && u.Disabled) {
+		s.srv.Audit(r, "mobile.pair_fail", "user:"+strconv.FormatInt(uid, 10), map[string]any{"reason": "user"})
+		return invalid
+	}
+	if err != nil {
+		return err
+	}
+	if u.MustChangePassword {
+		return errPasswordChange()
+	}
+	return s.issue(w, r, u, d, "mobile.pair")
+}
+
+// handleLogin signs a phone in with a password. The check is the web
+// login's (api.CheckPasswordSignIn: one failure counter and lockout, the
+// same audit entries and OIDC policy); no cookie session is created.
+func (s *Service) handleLogin(w http.ResponseWriter, r *http.Request) error {
+	var in struct {
+		Username   string `json:"username"`
+		Password   string `json:"password"`
+		TOTP       string `json:"totp"`
+		Name       string `json:"name"`
+		Platform   string `json:"platform"`
+		AppVersion string `json:"app_version"`
+	}
+	if err := api.DecodeJSON(r, &in); err != nil {
+		return err
+	}
+	d, err := checkDevice(in.Name, in.Platform, in.AppVersion)
+	if err != nil {
+		return err // before CheckLogin: not a failed sign-in
+	}
+	u, err := s.srv.CheckPasswordSignIn(r, in.Username, in.Password, in.TOTP)
+	if err != nil {
+		return err
+	}
+	if u.MustChangePassword {
+		return errPasswordChange()
+	}
+	return s.issue(w, r, u, d, "mobile.login")
+}
+
+// issue creates the phone, audits it and writes the session response.
+func (s *Service) issue(w http.ResponseWriter, r *http.Request, u *store.User, d deviceInfo, action string) error {
+	toks, err := s.auth.IssueMobile(r.Context(), u.ID, d.name, d.platform, d.appVersion)
+	if errors.Is(err, store.ErrMobileDeviceLimit) {
+		return api.Error(http.StatusConflict, "too_many_devices",
+			fmt.Sprintf("a user can have at most %d phones; revoke one in the web panel", store.MaxMobileDevicesPerUser))
+	}
+	if err != nil {
+		return err
+	}
+	hub, err := s.hubInfo(r.Context())
+	if err != nil {
+		return err
+	}
+	s.auditAs(r, u, action, "mobile_device:"+strconv.FormatInt(toks.DeviceID, 10),
+		map[string]any{"name": d.name, "platform": d.platform})
+	w.Header().Set("Cache-Control", "no-store")
+	api.WriteJSON(w, http.StatusOK, sessionJSON{
+		Token:       toks.Token,
+		WidgetToken: toks.WidgetToken,
+		DeviceID:    toks.DeviceID,
+		User:        userJSON{ID: u.ID, Username: u.Username, Role: u.Role},
+		Hub:         hub,
+	})
+	return nil
+}
