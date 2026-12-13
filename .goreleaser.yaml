@@ -83,6 +83,7 @@ builds:
       - -X github.com/tsix2019/omniviewplus/proto/meta.Version={{ .Version }}
       - -X github.com/tsix2019/omniviewplus/proto/meta.Commit={{ .ShortCommit }}
       - -X github.com/tsix2019/omniviewplus/proto/meta.Date={{ slice .CommitDate 0 10 }}
+      - -X github.com/tsix2019/omniviewplus/proto/meta.PushRelayURL={{ envOrDefault "OVP_PUSH_RELAY_URL" "" }}
     goos:
       - linux
       - windows

@@ -188,9 +188,54 @@ func TestGoreleaserOnlyGeneratesManifests(t *testing.T) {
 		t.Error(".goreleaser.yaml mentions OVP_PKG_REPO_TOKEN")
 	}
 	envTemplate := regexp.MustCompile(`\{\{[^}]*(\.Env\b|\benv\b|envOrDefault|isEnvSet)[^}]*\}\}`)
-	if m := envTemplate.Find(raw); m != nil {
+	if m := envTemplate.Find(withoutPushRelayURL(t, raw)); m != nil {
 		t.Errorf(".goreleaser.yaml reads the environment in a template: %s", m)
 	}
+}
+
+// pushRelayTemplate is the one environment read .goreleaser.yaml may have:
+// the hub's built-in push relay (p4-01 Task 9, preflight A3). It is not a
+// secret: release.yml takes it from the variables of environment "release",
+// and it ends up readable in every hub binary.
+const pushRelayTemplate = `{{ envOrDefault "OVP_PUSH_RELAY_URL" "" }}`
+
+// withoutPushRelayURL checks the push relay template is used only as the
+// last -X of the hub build, never by the agent (B12), and that release.yml
+// never feeds it a secret; it returns raw without that template.
+func withoutPushRelayURL(t *testing.T, raw []byte) []byte {
+	t.Helper()
+	var f struct {
+		Builds []struct {
+			ID      string   `yaml:"id"`
+			Ldflags []string `yaml:"ldflags"`
+		} `yaml:"builds"`
+	}
+	if err := yaml.Unmarshal(raw, &f); err != nil {
+		t.Fatal(err)
+	}
+	want := "-X github.com/tsix2019/omniviewplus/proto/meta.PushRelayURL=" + pushRelayTemplate
+	for _, b := range f.Builds {
+		has := slices.ContainsFunc(b.Ldflags, func(l string) bool { return strings.Contains(l, "PushRelayURL") })
+		switch {
+		case b.ID == "hub" && (len(b.Ldflags) == 0 || b.Ldflags[len(b.Ldflags)-1] != want):
+			t.Errorf("hub build: the last ldflag must be %q, got %q", want, b.Ldflags)
+		case b.ID != "hub" && has:
+			t.Errorf("build %s sets PushRelayURL: only ovp-hub gets the push relay", b.ID)
+		}
+	}
+	if n := bytes.Count(raw, []byte(pushRelayTemplate)); n != 1 {
+		t.Errorf(".goreleaser.yaml uses %s %d times, want once", pushRelayTemplate, n)
+	}
+
+	wf, err := os.ReadFile("../../.github/workflows/release.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(wf, []byte("OVP_PUSH_RELAY_URL: ${{ vars.OVP_PUSH_RELAY_URL }}")) ||
+		regexp.MustCompile(`secrets\.OVP_PUSH_RELAY_URL|OVP_PUSH_RELAY_URL:\s*\$\{\{\s*secrets\.`).Match(wf) {
+		t.Error("release.yml must set OVP_PUSH_RELAY_URL from vars.OVP_PUSH_RELAY_URL and never from a secret")
+	}
+	return bytes.Replace(raw, []byte(pushRelayTemplate), nil, 1)
 }
 
 // Every top-level key of the config is one that has been reviewed: a new

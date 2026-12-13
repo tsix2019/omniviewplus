@@ -223,6 +223,13 @@ jobs:
       # signing key; only the packages job's push step gets it. GoReleaser is
       # pinned: the cask hook and the checks of the manifests depend on what
       # this version writes.
+      # OVP_PUSH_RELAY_URL is a variable of the GitHub Environment "release"
+      # (not a repository variable, and not a secret): the hub's built-in push
+      # relay, which .goreleaser.yaml injects into ovp-hub only, never into
+      # ovp-agent. Unset, as for v0.6.0, it is empty and the hub has no
+      # built-in relay. Set it before tagging and do not change it between the
+      # draft and the publish: a re-run would build a hub that differs from
+      # the signed SHA256SUMS (docs/maintainers/release-secrets.md).
       - name: Build, sign and upload
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
@@ -232,6 +239,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           OVP_RELEASE_SIGNING_KEY: ${{ secrets.OVP_RELEASE_SIGNING_KEY }}
+          OVP_PUSH_RELAY_URL: ${{ vars.OVP_PUSH_RELAY_URL }}
 
       # verify uses only the embedded public key; no private key here. The
       # files are downloaded from the draft, so this checks what GoReleaser

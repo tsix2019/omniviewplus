@@ -298,6 +298,12 @@ func (a *app) serve(ctx context.Context) (err error) {
 	// here, calls RegisterRoutes and a.background(engine.Run).
 	disp := notify.NewDispatcher(a.st, a.box, a.clk)
 	defer disp.Close()
+	// Phase 4: the app channel pushes to paired phones through the relay.
+	// It holds the store, so it belongs to this dispatcher (Use), not to the
+	// global channel registry: serve can run more than once in a process
+	// (p4-01 preflight C1). meta.PushRelayURL is the built-in relay, set at
+	// build time from OVP_PUSH_RELAY_URL and empty unless set.
+	disp.Use(notify.NewAppChannel(a.st, meta.PushRelayURL))
 	a.api.OnSecurity(disp.Security)
 
 	engine := alert.NewEngine(a.st, a.ing, disp, a.bus, a.clk, a.cfg.PublicURL)
@@ -306,7 +312,7 @@ func (a *app) serve(ctx context.Context) (err error) {
 	a.background(engine.Run)
 
 	// Phase 4: the phone app's routes (pairing, sign-in, push registration,
-	// the list of paired phones). p4-01 Task 9 adds the app channel here.
+	// the list of paired phones). The app channel is on disp above.
 	mobile.New(mobile.Options{Store: a.st, Ingest: a.ing, Clock: a.clk, PublicURL: a.cfg.PublicURL}).RegisterRoutes(a.api)
 
 	// Probes the hub runs itself (runner=hub), and the heartbeat endpoint
