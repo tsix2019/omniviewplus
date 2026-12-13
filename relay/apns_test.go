@@ -179,9 +179,14 @@ func TestAPNsErrors(t *testing.T) {
 		throttled bool
 	}{
 		{400, "BadDeviceToken", true, false},
-		{400, "DeviceTokenNotForTopic", true, false},
+		// A topic mismatch means the relay is misconfigured, not that the
+		// token is dead: the hub must keep it (P4-k).
+		{400, "DeviceTokenNotForTopic", false, false},
 		{410, "Unregistered", true, false},
 		{410, "ExpiredToken", true, false},
+		{410, "SomeNewReason", true, false}, // any 410 retires the token
+		{403, "InvalidProviderToken", false, false},
+		{429, "TooManyProviderTokenUpdates", false, false}, // our fault, not the token's
 		{429, "TooManyRequests", false, true},
 		{400, "BadCollapseId", false, false},
 		{500, "InternalServerError", false, false},
@@ -244,8 +249,21 @@ func TestAPNsProviderTokenLifetime(t *testing.T) {
 		t.Fatal("refreshed within 20 minutes")
 	}
 	f.clk.Advance(16 * time.Minute)
-	if send() == second {
+	third := send()
+	if third == second {
 		t.Fatal("stale token kept after 21 minutes")
+	}
+
+	// InvalidProviderToken marks the token stale the same way.
+	f.respond(403, "InvalidProviderToken")
+	send()
+	f.respond(200, "")
+	if send() != third {
+		t.Fatal("refreshed within 20 minutes of an InvalidProviderToken")
+	}
+	f.clk.Advance(20 * time.Minute)
+	if send() == third {
+		t.Fatal("token not refreshed 20 minutes after an InvalidProviderToken")
 	}
 }
 
@@ -275,5 +293,32 @@ func TestNewHTTP2ClientNegotiatesHTTP2(t *testing.T) {
 	body, _ := io.ReadAll(resp.Body)
 	if resp.ProtoMajor != 2 || string(body) != "2" {
 		t.Fatalf("client HTTP/%d, server saw HTTP/%s", resp.ProtoMajor, body)
+	}
+}
+
+// The payload is not HTML-escaped: "<" stays one byte instead of six, so a
+// body within Check's limits fits APNs' 4096 bytes.
+func TestAPNsPayloadIsNotHTMLEscaped(t *testing.T) {
+	f := newAPNsFixture(t)
+	m := apnsMessage("warning")
+	m.Title, m.Body = "a<b & c>d", strings.Repeat("<&>", 340)
+	if err := f.a.Send(context.Background(), m); err != nil {
+		t.Fatal(err)
+	}
+	alert := f.last(t).body["aps"].(map[string]any)["alert"].(map[string]any)
+	if alert["title"] != m.Title || alert["body"] != m.Body {
+		t.Fatalf("alert = %v", alert)
+	}
+}
+
+// A key that is not P-256 fails with a fixed error instead of panicking,
+// and nothing is sent.
+func TestAPNsRejectsANonP256Key(t *testing.T) {
+	f := newAPNsFixture(t)
+	p384, _ := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	a := NewAPNs(APNsConfig{KeyID: "K", TeamID: "T", Key: p384, Client: f.srv.Client(), ProductionURL: f.srv.URL}, f.clk)
+	err := a.Send(context.Background(), apnsMessage("warning"))
+	if err == nil || err.Error() != errAPNsKey.Error() || f.count() != 0 {
+		t.Fatalf("err = %v, %d requests", err, f.count())
 	}
 }

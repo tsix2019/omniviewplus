@@ -6,7 +6,6 @@ import (
 	"crypto/rsa"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -27,7 +26,14 @@ const (
 
 	fcmTTL         = "3600s"
 	fcmTokenMargin = 5 * time.Minute
-	fcmErrorType   = "type.googleapis.com/google.firebase.fcm.v1.FcmError"
+	// fcmTokenTimeout bounds one shared token exchange; it runs under its
+	// own context, not that of the send that started it.
+	fcmTokenTimeout = 15 * time.Second
+	// fcmTokenBackoff is how long a failed exchange is not retried: while
+	// Google refuses the assertion every message fails at once instead of
+	// signing and posting again.
+	fcmTokenBackoff = 30 * time.Second
+	fcmErrorType    = "type.googleapis.com/google.firebase.fcm.v1.FcmError"
 )
 
 // ServiceAccount holds the fields of a Google service account key file
@@ -44,7 +50,8 @@ type ServiceAccount struct {
 func ParseServiceAccount(data []byte) (*ServiceAccount, *rsa.PrivateKey, error) {
 	var sa ServiceAccount
 	if err := json.Unmarshal(data, &sa); err != nil {
-		return nil, nil, fmt.Errorf("relay: service account file: %w", err)
+		// Not %w: a syntax error quotes input, which may be key material.
+		return nil, nil, errors.New("relay: service account file is not valid JSON")
 	}
 	if sa.Type != "service_account" || sa.ProjectID == "" || sa.ClientEmail == "" || sa.PrivateKey == "" {
 		return nil, nil, errors.New("relay: not a service account key file (type service_account, project_id, client_email and private_key are required)")
@@ -70,9 +77,20 @@ type FCM struct {
 	cfg FCMConfig
 	clk clock.Clock
 
-	mu      sync.Mutex
-	access  string
-	expires time.Time
+	mu       sync.Mutex
+	access   string
+	expires  time.Time
+	inflight *tokenFetch // the exchange under way, if any
+	failErr  error       // the last failed exchange's error, returned until failEnd
+	failEnd  time.Time
+}
+
+// tokenFetch is one shared token exchange; access and err are set before
+// done is closed.
+type tokenFetch struct {
+	done   chan struct{}
+	access string
+	err    error
 }
 
 // NewFCM fills in the defaults of cfg and returns the sender.
@@ -89,15 +107,74 @@ func NewFCM(cfg FCMConfig, clk clock.Clock) *FCM {
 	return &FCM{cfg: cfg, clk: clk}
 }
 
-// accessToken returns an OAuth 2.0 access token, exchanging a fresh signed
-// JWT for one when the cached token expires within five minutes.
+// accessToken returns an OAuth 2.0 access token. When the cached one
+// expires within five minutes it joins (or starts) one shared exchange,
+// which runs under its own bounded context, so a caller that gives up
+// neither cancels it for the others nor holds anyone up: each waiter stops
+// when its own ctx ends. A failed exchange is not retried for
+// fcmTokenBackoff; until then its error is returned at once.
 func (f *FCM) accessToken(ctx context.Context) (string, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	now := f.clk.Now()
 	if f.access != "" && now.Before(f.expires.Add(-fcmTokenMargin)) {
-		return f.access, nil
+		access := f.access
+		f.mu.Unlock()
+		return access, nil
 	}
+	if f.failErr != nil && now.Before(f.failEnd) {
+		err := f.failErr
+		f.mu.Unlock()
+		return "", err
+	}
+	fl := f.inflight
+	if fl == nil {
+		fl = &tokenFetch{done: make(chan struct{})}
+		f.inflight = fl
+		go f.exchange(fl)
+	}
+	f.mu.Unlock()
+	select {
+	case <-fl.done:
+		return fl.access, fl.err
+	case <-ctx.Done():
+		return "", errors.New("fcm: gave up waiting for the access token")
+	}
+}
+
+// exchange runs one token exchange and publishes its outcome to the cache
+// and to everyone waiting on fl.
+func (f *FCM) exchange(fl *tokenFetch) {
+	ctx, cancel := context.WithTimeout(context.Background(), fcmTokenTimeout)
+	defer cancel()
+	now := f.clk.Now()
+	access, lifetime, err := f.fetchTokenSafely(ctx, now)
+	f.mu.Lock()
+	if err == nil {
+		f.access, f.expires, f.failErr = access, now.Add(lifetime), nil
+	} else {
+		f.failErr, f.failEnd = err, f.clk.Now().Add(fcmTokenBackoff)
+	}
+	f.inflight = nil
+	f.mu.Unlock()
+	fl.access, fl.err = access, err
+	close(fl.done)
+}
+
+// fetchTokenSafely is fetchToken with a recover: the exchange goroutine is
+// outside the server's per-send recover, so a panic here would end the
+// process and leave the waiters hanging. The panic value is dropped.
+func (f *FCM) fetchTokenSafely(ctx context.Context, now time.Time) (access string, lifetime time.Duration, err error) {
+	defer func() {
+		if recover() != nil {
+			access, lifetime, err = "", 0, errors.New("fcm: token exchange failed")
+		}
+	}()
+	return f.fetchToken(ctx, now)
+}
+
+// fetchToken signs a JWT assertion issued at now and exchanges it for an
+// access token. Its errors are fixed texts or a ProviderError.
+func (f *FCM) fetchToken(ctx context.Context, now time.Time) (string, time.Duration, error) {
 	header := map[string]string{"alg": "RS256", "typ": "JWT"}
 	if kid := f.cfg.Account.PrivateKeyID; kid != "" {
 		header["kid"] = kid
@@ -107,17 +184,17 @@ func (f *FCM) accessToken(ctx context.Context) (string, error) {
 		"iss": f.cfg.Account.ClientEmail, "scope": FCMScope, "aud": GoogleTokenURL, "iat": iat, "exp": iat + 3600,
 	})
 	if err != nil {
-		return "", err
+		return "", 0, NewProviderError(0, "oauth_token", nil)
 	}
 	form := url.Values{"grant_type": {"urn:ietf:params:oauth:grant-type:jwt-bearer"}, "assertion": {assertion}}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, f.cfg.TokenURL, strings.NewReader(form.Encode()))
 	if err != nil {
-		return "", errors.New("fcm: cannot build the token request")
+		return "", 0, errors.New("fcm: cannot build the token request")
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	resp, err := f.cfg.Client.Do(req)
 	if err != nil {
-		return "", errors.New("fcm: token request failed")
+		return "", 0, errors.New("fcm: token request failed")
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
@@ -126,10 +203,9 @@ func (f *FCM) accessToken(ctx context.Context) (string, error) {
 		ExpiresIn   int64  `json:"expires_in"`
 	}
 	if resp.StatusCode != http.StatusOK || json.Unmarshal(body, &tr) != nil || tr.AccessToken == "" || tr.ExpiresIn <= 0 {
-		return "", NewProviderError(resp.StatusCode, "oauth_token", nil)
+		return "", 0, NewProviderError(resp.StatusCode, "oauth_token", nil)
 	}
-	f.access, f.expires = tr.AccessToken, now.Add(time.Duration(tr.ExpiresIn)*time.Second)
-	return f.access, nil
+	return tr.AccessToken, time.Duration(tr.ExpiresIn) * time.Second, nil
 }
 
 func (f *FCM) dropAccess() {
@@ -196,7 +272,7 @@ func (f *FCM) Send(ctx context.Context, m *Message) error {
 	if err != nil {
 		return err
 	}
-	body, err := json.Marshal(map[string]fcmMessage{"message": buildFCM(m)})
+	body, err := marshalJSON(map[string]fcmMessage{"message": buildFCM(m)})
 	if err != nil {
 		return err
 	}
@@ -243,7 +319,12 @@ func fcmReason(body []byte) (string, error) {
 		}
 	}
 	switch reason {
-	case "UNREGISTERED", "SENDER_ID_MISMATCH":
+	// Only UNREGISTERED retires the token. SENDER_ID_MISMATCH is
+	// deliberately absent (P4-k): FCM gives it for every token when the
+	// relay's service account belongs to another Firebase project than the
+	// app, and mapping it to ErrInvalidToken would make every hub drop every
+	// phone's token over one relay misconfiguration.
+	case "UNREGISTERED":
 		return reason, ErrInvalidToken
 	case "QUOTA_EXCEEDED":
 		return reason, ErrThrottled

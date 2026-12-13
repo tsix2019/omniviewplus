@@ -119,3 +119,36 @@ func TestKeyParsingRejectsTheWrongKind(t *testing.T) {
 		t.Error("garbage was accepted")
 	}
 }
+
+// Key errors are fixed texts: a parser error could quote key bytes.
+func TestKeyParsingErrorsAreFixed(t *testing.T) {
+	rk, _ := rsa.GenerateKey(rand.Reader, 2048)
+	p384, _ := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	badDER := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte("\x30\x03SECRET-KEY-BYTES")})
+	for name, c := range map[string]struct {
+		data []byte
+		want string
+	}{
+		"garbage": {[]byte("SECRET not pem"), "relay: expected a PEM block of type PRIVATE KEY (PKCS #8)"},
+		"bad DER": {badDER, "relay: the key is not a valid PKCS #8 private key"},
+		"RSA key": {pemPKCS8(t, rk), "relay: the APNs key must be a P-256 EC key"},
+		"P-384":   {pemPKCS8(t, p384), "relay: the APNs key must be a P-256 EC key"},
+	} {
+		if _, err := ParseECPrivateKeyPEM(c.data); err == nil || err.Error() != c.want {
+			t.Errorf("%s: err = %v; want %q", name, err, c.want)
+		}
+	}
+	if _, err := ParseRSAPrivateKeyPEM(badDER); err == nil || err.Error() != "relay: the key is not a valid PKCS #8 private key" {
+		t.Errorf("RSA, bad DER: err = %v", err)
+	}
+}
+
+func TestSignES256RefusesOtherCurves(t *testing.T) {
+	p384, _ := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	if _, err := signES256(p384, map[string]string{"alg": "ES256"}, map[string]any{}); err == nil {
+		t.Fatal("signed ES256 with a P-384 key")
+	}
+	if _, err := signES256(nil, map[string]string{"alg": "ES256"}, map[string]any{}); err == nil {
+		t.Fatal("signed ES256 without a key")
+	}
+}

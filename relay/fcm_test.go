@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -22,6 +23,7 @@ import (
 
 type fcmCall struct {
 	auth string
+	raw  []byte
 	body map[string]any
 }
 
@@ -36,6 +38,9 @@ type fcmFixture struct {
 	tokenStatus int
 	sendStatus  int
 	sendBody    string
+
+	gate    chan struct{} // when set, the token endpoint waits for it to close
+	entered chan struct{} // signalled when a token request reaches the gate
 }
 
 func serviceAccountJSON(t *testing.T, key any) []byte {
@@ -67,6 +72,13 @@ func newFCMFixture(t *testing.T) *fcmFixture {
 		}
 		_ = r.ParseForm()
 		fx.mu.Lock()
+		gate, entered := fx.gate, fx.entered
+		fx.mu.Unlock()
+		if gate != nil {
+			entered <- struct{}{}
+			<-gate
+		}
+		fx.mu.Lock()
 		fx.tokenCalls = append(fx.tokenCalls, r.PostForm)
 		n, status := len(fx.tokenCalls), fx.tokenStatus
 		fx.mu.Unlock()
@@ -83,7 +95,7 @@ func newFCMFixture(t *testing.T) *fcmFixture {
 		var body map[string]any
 		_ = json.Unmarshal(raw, &body)
 		fx.mu.Lock()
-		fx.sends = append(fx.sends, fcmCall{auth: r.Header.Get("Authorization"), body: body})
+		fx.sends = append(fx.sends, fcmCall{auth: r.Header.Get("Authorization"), raw: raw, body: body})
 		status, reply := fx.sendStatus, fx.sendBody
 		fx.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
@@ -216,7 +228,9 @@ func TestFCMErrors(t *testing.T) {
 		invalid, throttle bool
 	}{
 		{404, fcmError(404, "NOT_FOUND", "UNREGISTERED"), "UNREGISTERED", true, false},
-		{403, fcmError(403, "PERMISSION_DENIED", "SENDER_ID_MISMATCH"), "SENDER_ID_MISMATCH", true, false},
+		// A sender mismatch means the relay's service account belongs to
+		// another project: a misconfiguration, so the hub keeps the token (P4-k).
+		{403, fcmError(403, "PERMISSION_DENIED", "SENDER_ID_MISMATCH"), "SENDER_ID_MISMATCH", false, false},
 		{400, fcmError(400, "INVALID_ARGUMENT", "INVALID_ARGUMENT"), "INVALID_ARGUMENT", false, false},
 		{429, fcmError(429, "RESOURCE_EXHAUSTED", "QUOTA_EXCEEDED"), "QUOTA_EXCEEDED", false, true},
 		{404, fcmError(404, "NOT_FOUND", ""), "NOT_FOUND", false, false},
@@ -328,5 +342,129 @@ func TestFCMTransportErrors(t *testing.T) {
 	f = NewFCM(FCMConfig{Account: sa, Key: parsed, TokenURL: tokens.URL, BaseURL: dead.URL}, clk)
 	if err := f.Send(context.Background(), fcmAlert("warning")); err == nil || err.Error() != "fcm: request failed" {
 		t.Fatalf("FCM down: err = %v", err)
+	}
+}
+
+// After a failed exchange the relay waits 30 s before asking Google again;
+// meanwhile every message fails at once with the same provider error.
+func TestFCMTokenExchangeBacksOff(t *testing.T) {
+	fx := newFCMFixture(t)
+	fx.set(400, 200, `{"name":"x"}`)
+	failsWithOAuth := func(when string) {
+		t.Helper()
+		var pe *ProviderError
+		if err := fx.f.Send(context.Background(), fcmAlert("warning")); !errors.As(err, &pe) || pe.Reason != "oauth_token" || ResultOf(err).Error != ResultProviderError {
+			t.Fatalf("%s: err = %v", when, err)
+		}
+	}
+	for range 3 {
+		failsWithOAuth("right after the failure")
+	}
+	fx.clk.Advance(29 * time.Second)
+	failsWithOAuth("after 29 s")
+	if tokens, sends := fx.counts(); tokens != 1 || sends != 0 {
+		t.Fatalf("%d token calls, %d sends during the back-off; want 1, 0", tokens, sends)
+	}
+	fx.set(200, 200, `{"name":"x"}`)
+	fx.clk.Advance(2 * time.Second)
+	if err := fx.f.Send(context.Background(), fcmAlert("warning")); err != nil {
+		t.Fatal(err)
+	}
+	if tokens, _ := fx.counts(); tokens != 2 {
+		t.Fatalf("token calls = %d; want 2 after the back-off", tokens)
+	}
+}
+
+// The exchange is shared and runs under its own context: a waiter whose
+// context ends gives up at once, and the caller that started the exchange
+// giving up does not cancel it for the others.
+func TestFCMTokenExchangeOutlivesItsCaller(t *testing.T) {
+	fx := newFCMFixture(t)
+	gate, entered := make(chan struct{}), make(chan struct{}, 4)
+	fx.mu.Lock()
+	fx.gate, fx.entered = gate, entered
+	fx.mu.Unlock()
+	defer func() {
+		select {
+		case <-gate:
+		default:
+			close(gate)
+		}
+	}()
+	within := func(what string, ch <-chan error) error {
+		t.Helper()
+		select {
+		case err := <-ch:
+			return err
+		case <-time.After(10 * time.Second): // a failure guard, not a wait
+			t.Fatalf("%s did not return", what)
+			return nil
+		}
+	}
+
+	ctxA, cancelA := context.WithCancel(context.Background())
+	errA := make(chan error, 1)
+	go func() { errA <- fx.f.Send(ctxA, fcmAlert("warning")) }()
+	<-entered // the exchange is in flight
+
+	ctxB, cancelB := context.WithCancel(context.Background())
+	cancelB()
+	errB := make(chan error, 1)
+	go func() { errB <- fx.f.Send(ctxB, fcmAlert("warning")) }()
+	if err := within("a waiter with an ended context", errB); err == nil {
+		t.Fatal("a waiter with an ended context succeeded")
+	}
+
+	cancelA()
+	if err := within("the first caller", errA); err == nil {
+		t.Fatal("the first caller succeeded after its context ended")
+	}
+	errC := make(chan error, 1)
+	go func() { errC <- fx.f.Send(context.Background(), fcmAlert("warning")) }()
+	close(gate)
+	if err := within("a later caller", errC); err != nil {
+		t.Fatal(err)
+	}
+	if tokens, sends := fx.counts(); tokens != 1 || sends != 1 {
+		t.Fatalf("%d token calls, %d sends; want 1, 1", tokens, sends)
+	}
+}
+
+// The FCM body is not HTML-escaped.
+func TestFCMBodyIsNotHTMLEscaped(t *testing.T) {
+	fx := newFCMFixture(t)
+	m := fcmAlert("warning")
+	m.Body = "a<b & c>d"
+	if err := fx.f.Send(context.Background(), m); err != nil {
+		t.Fatal(err)
+	}
+	if raw := string(fx.sendAt(0).raw); !strings.Contains(raw, `"a<b & c>d"`) {
+		t.Fatalf("body = %s", raw)
+	}
+}
+
+// Service account errors are fixed texts: a JSON or key parser error could
+// quote bytes of the private key.
+func TestParseServiceAccountErrorsAreFixed(t *testing.T) {
+	for name, c := range map[string]struct {
+		data string
+		want string
+	}{
+		"broken JSON": {`{"type":"service_account","private_key":"SECRET` + "\x01", "relay: service account file is not valid JSON"},
+		"bad key":     {`{"type":"service_account","project_id":"p","client_email":"e","private_key":"-----BEGIN PRIVATE KEY-----\nU0VDUkVULUtFWQ==\n-----END PRIVATE KEY-----\n"}`, "relay: the key is not a valid PKCS #8 private key"},
+	} {
+		if _, _, err := ParseServiceAccount([]byte(c.data)); err == nil || err.Error() != c.want {
+			t.Errorf("%s: err = %v; want %q", name, err, c.want)
+		}
+	}
+}
+
+// The shared exchange runs in its own goroutine, outside the server's
+// recover: a panic there must become an error, not end the process.
+func TestFCMExchangePanicIsContained(t *testing.T) {
+	key, _ := rsa.GenerateKey(rand.Reader, 2048)
+	f := NewFCM(FCMConfig{Account: nil, Key: key, TokenURL: "http://127.0.0.1:1/token"}, clock.NewFake(time.Unix(1_790_000_000, 0)))
+	if err := f.Send(context.Background(), fcmAlert("warning")); err == nil || ResultOf(err).Error != ResultProviderError {
+		t.Fatalf("err = %v", err)
 	}
 }

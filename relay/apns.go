@@ -126,7 +126,7 @@ func apnsPayload(m *Message) ([]byte, error) {
 			out[k] = v
 		}
 	}
-	return json.Marshal(out)
+	return marshalJSON(out)
 }
 
 // Send delivers one checked message to APNs.
@@ -180,7 +180,12 @@ func (a *APNs) Send(ctx context.Context, m *Message) error {
 	_ = json.Unmarshal(body, &e)
 	var cause error
 	switch e.Reason {
-	case "BadDeviceToken", "DeviceTokenNotForTopic", "Unregistered", "ExpiredToken":
+	// Only answers about this one token retire it. DeviceTokenNotForTopic
+	// is deliberately absent (P4-k): APNs gives it for every token when the
+	// relay's topic or team does not match the app, and mapping it to
+	// ErrInvalidToken would make every hub drop every phone's token over
+	// one relay misconfiguration. It stays a plain provider error.
+	case "BadDeviceToken", "Unregistered", "ExpiredToken":
 		cause = ErrInvalidToken
 	case "TooManyRequests":
 		cause = ErrThrottled
