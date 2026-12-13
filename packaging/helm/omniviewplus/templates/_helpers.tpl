@@ -53,3 +53,24 @@ Call with: list "<setting name>" <address>
 {{- fail (printf "%s must not contain a user name or password (user@ or user:password@): OmniViewPlus authenticates with tokens, and the address is readable in the pod spec" (index . 0)) }}
 {{- end }}
 {{- end }}
+
+{{/*
+Name of the Secret that holds the agent's enrollment token.
+*/}}
+{{- define "omniviewplus.agent.secretName" -}}
+{{- .Values.agent.existingSecret | default (printf "%s-agent" (include "omniviewplus.fullname" .)) }}
+{{- end }}
+
+{{/*
+Hub address the agent connects to.
+*/}}
+{{- define "omniviewplus.agent.hubUrl" -}}
+{{- if .Values.agent.hubUrl }}
+{{- include "omniviewplus.noUserInfo" (list "agent.hubUrl" .Values.agent.hubUrl) }}
+{{- .Values.agent.hubUrl }}
+{{- else if .Values.hub.enabled }}
+{{- printf "http://%s-hub.%s.svc:%d" (include "omniviewplus.fullname" .) .Release.Namespace (int .Values.hub.service.port) }}
+{{- else }}
+{{- fail "agent.hubUrl is required when hub.enabled is false" }}
+{{- end }}
+{{- end }}

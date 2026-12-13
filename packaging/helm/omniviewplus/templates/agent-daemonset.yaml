@@ -1,0 +1,166 @@
+{{- if .Values.agent.enabled }}
+{{- if and (not .Values.agent.enrollToken) (not .Values.agent.existingSecret) }}
+{{- fail "agent.enabled needs an enrollment token: set agent.existingSecret (recommended) or agent.enrollToken" }}
+{{- end }}
+{{- $image := printf "%s:%s" .Values.agent.image.repository (.Values.agent.image.tag | default .Chart.AppVersion) }}
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: {{ include "omniviewplus.fullname" . }}-agent
+  labels:
+    {{- include "omniviewplus.labels" . | nindent 4 }}
+    app.kubernetes.io/component: agent
+spec:
+  selector:
+    matchLabels:
+      {{- include "omniviewplus.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: agent
+  updateStrategy:
+    type: RollingUpdate
+  template:
+    metadata:
+      labels:
+        {{- include "omniviewplus.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: agent
+      {{- if or (not .Values.agent.existingSecret) .Values.agent.podAnnotations }}
+      annotations:
+        {{- if not .Values.agent.existingSecret }}
+        # Restart the pods when the chart-managed token changes.
+        checksum/enroll-token: {{ .Values.agent.enrollToken | sha256sum | quote }}
+        {{- end }}
+        {{- with .Values.agent.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- end }}
+    spec:
+      automountServiceAccountToken: false
+      # No <SERVICE>_PORT variables: with some release names they would start
+      # with OVP_, the agent's settings prefix.
+      enableServiceLinks: false
+      # Network metrics and probes are about the node itself.
+      hostNetwork: true
+      # Process probes see the node's processes.
+      hostPID: true
+      # Still resolve the hub's Service name while on the host network.
+      dnsPolicy: ClusterFirstWithHostNet
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if .Values.agent.state.hostPath }}
+      initContainers:
+        # The kubelet creates the hostPath directory as root (0755). This hands
+        # it to user 10001, the agent's user, and is the only step that runs as
+        # root. It needs CHOWN and nothing else: chmod runs while root still
+        # owns the directory. A directory owned by another user makes chmod
+        # fail, so the pod does not start rather than take that directory over.
+        - name: state-dir
+          image: {{ $image | quote }}
+          imagePullPolicy: {{ .Values.agent.image.pullPolicy }}
+          command:
+            - /bin/sh
+            - -c
+            - 'd=/var/lib/ovp-agent; if [ "$(stat -c %u:%g "$d")" != 10001:10001 ]; then chmod 0700 "$d" && chown 10001:10001 "$d"; fi'
+          securityContext:
+            runAsUser: 0
+            runAsGroup: 0
+            runAsNonRoot: false
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+              add:
+                - CHOWN
+          volumeMounts:
+            - name: state
+              mountPath: /var/lib/ovp-agent
+      {{- end }}
+      containers:
+        - name: agent
+          image: {{ $image | quote }}
+          imagePullPolicy: {{ .Values.agent.image.pullPolicy }}
+          env:
+            - name: OVP_HUB
+              value: {{ include "omniviewplus.agent.hubUrl" . | quote }}
+            - name: OVP_ENROLL_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "omniviewplus.agent.secretName" . }}
+                  key: {{ .Values.agent.secretKey }}
+            # Where the node's file systems are mounted below (decision P3-g,
+            # as in deploy/docker-compose.yml). HOST_ROOT makes disk usage
+            # describe the node's file systems.
+            - name: HOST_PROC
+              value: "/host/proc"
+            - name: HOST_SYS
+              value: "/host/sys"
+            - name: HOST_ETC
+              value: "/host/root/etc"
+            - name: HOST_ROOT
+              value: "/host/root"
+            {{- with .Values.agent.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          # The image's user; no privileges and no capabilities. ICMP probes
+          # work where the node's net.ipv4.ping_group_range includes 10001.
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          {{- with .Values.agent.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: proc
+              mountPath: /host/proc
+              readOnly: true
+            - name: sys
+              mountPath: /host/sys
+              readOnly: true
+            - name: root
+              mountPath: /host/root
+              readOnly: true
+              # Compose's rslave: file systems the node mounts later show up.
+              mountPropagation: HostToContainer
+            - name: state
+              mountPath: /var/lib/ovp-agent
+      volumes:
+        - name: proc
+          hostPath:
+            path: /proc
+            type: Directory
+        - name: sys
+          hostPath:
+            path: /sys
+            type: Directory
+        - name: root
+          hostPath:
+            path: /
+            type: Directory
+        - name: state
+          {{- if .Values.agent.state.hostPath }}
+          hostPath:
+            path: {{ .Values.agent.state.hostPath }}
+            type: DirectoryOrCreate
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+      {{- with .Values.agent.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.agent.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

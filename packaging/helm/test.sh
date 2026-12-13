@@ -139,4 +139,71 @@ fi
 
 # --- agent cases ---
 
+c=agent
+out=$(render "$c" --set agent.enabled=true --set agent.enrollToken=ovp_enr_test)
+conform "$c" "$out"
+want_count "$c" "$out" DaemonSet 1
+want_count "$c" "$out" Secret 1
+want_count "$c" "$out" StatefulSet 1
+has "$c" "$out" 'name: ovp-omniviewplus-agent'
+has "$c" "$out" 'image: "ghcr.io/tsix2019/omniviewplus-agent:latest"'
+has "$c" "$out" 'hostNetwork: true'
+has "$c" "$out" 'hostPID: true'
+has "$c" "$out" 'dnsPolicy: ClusterFirstWithHostNet'
+has "$c" "$out" 'value: "http://ovp-omniviewplus-hub.monitoring.svc:4399"'
+has "$c" "$out" 'name: OVP_ENROLL_TOKEN'
+has "$c" "$out" 'key: enroll-token'
+has "$c" "$out" 'enroll-token: "ovp_enr_test"'
+has "$c" "$out" 'checksum/enroll-token:'
+has "$c" "$out" 'mountPath: /host/root'
+has "$c" "$out" 'mountPropagation: HostToContainer'
+# Decision P3-n: a state directory of its own, not the native agent's.
+has "$c" "$out" 'path: /var/lib/ovp-agent-k8s'
+if grep -qE '^ *path: /var/lib/ovp-agent$' <<<"$out"; then
+  fail "$c: the native agent's state directory /var/lib/ovp-agent is a hostPath"
+fi
+has "$c" "$out" 'type: DirectoryOrCreate'
+has "$c" "$out" 'name: HOST_PROC'
+has "$c" "$out" 'name: HOST_ROOT'
+has "$c" "$out" 'value: "/host/root"'
+has "$c" "$out" 'app.kubernetes.io/component: agent'
+# The three host mounts are read-only; only the state directory is writable.
+[[ "$(grep -c 'readOnly: true' <<<"$out")" -eq 3 ]] || fail "$c: want exactly 3 read-only mounts"
+hasnt "$c" "$out" 'privileged: true'
+# Only the init container that hands the state directory to user 10001 runs
+# as root, with CHOWN as its only capability.
+[[ "$(grep -c 'runAsUser: 0' <<<"$out")" -eq 1 ]] || fail "$c: want exactly one container running as root"
+has "$c" "$out" '- CHOWN'
+hasnt "$c" "$out" 'FOWNER'
+
+c=agent-existing-secret
+out=$(render "$c" -f "$CHART/ci/agent-values.yaml")
+conform "$c" "$out"
+want_count "$c" "$out" DaemonSet 1
+want_count "$c" "$out" Secret 0
+has "$c" "$out" 'name: ovp-enroll'
+has "$c" "$out" 'operator: Exists'
+has "$c" "$out" 'kubernetes.io/os: linux'
+has "$c" "$out" 'memory: 64Mi'
+hasnt "$c" "$out" 'checksum/enroll-token:'
+
+c=agent-only
+out=$(render "$c" --set hub.enabled=false --set agent.enabled=true \
+  --set agent.hubUrl=https://mon.example.com --set agent.existingSecret=ovp-enroll \
+  --set agent.secretKey=token --set agent.state.hostPath=)
+conform "$c" "$out"
+want_count "$c" "$out" StatefulSet 0
+want_count "$c" "$out" Service 0
+want_count "$c" "$out" DaemonSet 1
+has "$c" "$out" 'value: "https://mon.example.com"'
+has "$c" "$out" 'key: token'
+hasnt "$c" "$out" 'initContainers:'
+hasnt "$c" "$out" 'DirectoryOrCreate'
+
+refuse agent-no-token 'agent.enabled needs an enrollment token' --set agent.enabled=true
+refuse agent-no-hub 'agent.hubUrl is required when hub.enabled is false' \
+  --set hub.enabled=false --set agent.enabled=true --set agent.existingSecret=ovp-enroll
+refuse agent-hub-userinfo 'agent.hubUrl must not contain a user name or password' \
+  --set agent.enabled=true --set agent.existingSecret=ovp-enroll --set 'agent.hubUrl=https://u:p@mon.example.com'
+
 echo "helm-test: OK"

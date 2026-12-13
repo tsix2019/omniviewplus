@@ -455,10 +455,149 @@ func checkHub(t *testing.T, where string, m manifest) {
 	}
 }
 
-// checkAgent is completed by the agent DaemonSet task.
+// The agent's view of the node, as in deploy/docker-compose.yml (decision
+// P3-g, pre-flight A11): HOST_* point at read-only host mounts, and the root
+// mount follows mounts the node makes later (HostToContainer is Compose's
+// rslave). TestAgentMatchesDeployCompose ties both to the Compose file.
+var (
+	agentHostEnv = map[string]string{
+		"HOST_PROC": "/host/proc",
+		"HOST_SYS":  "/host/sys",
+		"HOST_ETC":  "/host/root/etc",
+		"HOST_ROOT": "/host/root",
+	}
+	// agentMounts in Compose notation: host path, container path, options.
+	agentMounts = []string{"/proc:/host/proc:ro", "/sys:/host/sys:ro", "/:/host/root:ro,rslave"}
+)
+
+const (
+	// agentStateDir is the agent image's OVP_STATE_DIR.
+	agentStateDir = "/var/lib/ovp-agent"
+	// agentStateHostDir is the default hostPath behind it (decision P3-n):
+	// not /var/lib/ovp-agent, the state directory of a native install on
+	// the same node (pre-flight B11).
+	agentStateHostDir = "/var/lib/ovp-agent-k8s"
+)
+
+// agentStateScript is the only thing that runs as root: it hands a state
+// directory the kubelet created (root, 0755) to the agent's user. It needs
+// CHOWN for chown; chmod runs while root still owns the directory, so FOWNER
+// is not needed, and a directory that belongs to another user stops the pod
+// (chmod fails) instead of being taken over.
+const agentStateScript = `d=/var/lib/ovp-agent; if [ "$(stat -c %u:%g "$d")" != 10001:10001 ]; then chmod 0700 "$d" && chown 10001:10001 "$d"; fi`
+
+// checkAgent checks the agent DaemonSet: host network and PID namespace, the
+// agent image as user 10001 without privileges or added capabilities, the
+// host mounts of agentMounts read-only plus one writable state directory,
+// HOST_* as agentHostEnv, a hub address without user info and the enrollment
+// token from a Secret. An init container may only run agentStateScript, as
+// root with CHOWN alone, on the state directory.
 func checkAgent(t *testing.T, where string, m manifest) {
 	t.Helper()
-	t.Errorf("%s: the chart has no agent yet", where)
+	p := m.Spec.Template.Spec
+	if !p.HostNetwork || !p.HostPID || p.DNSPolicy != "ClusterFirstWithHostNet" {
+		t.Errorf("%s: hostNetwork=%v hostPID=%v dnsPolicy=%q, want true, true, ClusterFirstWithHostNet", where, p.HostNetwork, p.HostPID, p.DNSPolicy)
+	}
+	if sc := p.SecurityContext; sc != nil && (sc.RunAsUser != nil || sc.RunAsNonRoot != nil || sc.FSGroup != nil) {
+		t.Errorf("%s: the pod securityContext sets users; set them per container", where)
+	}
+	if len(p.Containers) != 1 {
+		t.Fatalf("%s: %d containers, want 1", where, len(p.Containers))
+	}
+	c := p.Containers[0]
+	if c.Name != "agent" || !strings.HasPrefix(c.Image, agentImage) || len(c.Command) > 0 {
+		t.Errorf("%s: container %s, image %q, command %v; want agent, %s..., the image's command", where, c.Name, c.Image, c.Command, agentImage)
+	}
+	if sc := c.SecurityContext; sc == nil || sc.RunAsNonRoot == nil || !*sc.RunAsNonRoot || sc.RunAsUser == nil || *sc.RunAsUser != imageUID ||
+		(sc.Capabilities != nil && len(sc.Capabilities.Add) > 0) {
+		t.Errorf("%s: agent securityContext %+v, want runAsNonRoot, user %d, no added capabilities", where, sc, imageUID)
+	}
+
+	// Volumes: exactly the host mounts and the state directory.
+	vols := map[string]volume{}
+	for _, v := range p.Volumes {
+		vols[v.Name] = v
+	}
+	var got []string
+	stateRW := false
+	for _, vm := range c.VolumeMounts {
+		v, ok := vols[vm.Name]
+		switch {
+		case !ok:
+			t.Errorf("%s: mount %s has no volume", where, vm.Name)
+		case vm.MountPath == agentStateDir:
+			stateRW = !vm.ReadOnly && vm.MountPropagation == ""
+			if v.EmptyDir == nil && (v.HostPath == nil || v.HostPath.Path != agentStateHostDir || v.HostPath.Type != "DirectoryOrCreate") {
+				t.Errorf("%s: the state volume is %+v, want an emptyDir or hostPath %s (DirectoryOrCreate)", where, v, agentStateHostDir)
+			}
+		case v.HostPath == nil:
+			t.Errorf("%s: %s on %s is not a host mount", where, vm.Name, vm.MountPath)
+		default:
+			opts := ""
+			if vm.ReadOnly {
+				opts = "ro"
+			}
+			switch vm.MountPropagation {
+			case "":
+			case "HostToContainer":
+				opts += ",rslave"
+			default:
+				opts += ",propagation=" + vm.MountPropagation
+			}
+			got = append(got, v.HostPath.Path+":"+vm.MountPath+":"+opts)
+		}
+	}
+	if !slices.Equal(slices.Sorted(slices.Values(got)), slices.Sorted(slices.Values(agentMounts))) {
+		t.Errorf("%s: host mounts %v, want exactly %v", where, got, agentMounts)
+	}
+	if !stateRW {
+		t.Errorf("%s: no writable mount on %s (it keeps the device token)", where, agentStateDir)
+	}
+	if len(p.Volumes) != len(c.VolumeMounts) {
+		t.Errorf("%s: %d volumes for %d mounts; every volume is mounted by the agent", where, len(p.Volumes), len(c.VolumeMounts))
+	}
+
+	// Environment.
+	env := map[string]envVar{}
+	for _, e := range c.Env {
+		env[e.Name] = e
+	}
+	for k, want := range agentHostEnv {
+		if e := env[k]; e.Value == nil || *e.Value != want {
+			t.Errorf("%s: %s is not %q", where, k, want)
+		}
+	}
+	if e := env["OVP_HUB"]; e.Value == nil || *e.Value == "" || strings.Contains(*e.Value, "@") {
+		t.Errorf("%s: OVP_HUB is missing, empty or holds user info", where)
+	}
+	if e := env["OVP_ENROLL_TOKEN"]; e.ValueFrom == nil || e.ValueFrom.SecretKeyRef == nil || e.ValueFrom.SecretKeyRef.Name == "" {
+		t.Errorf("%s: OVP_ENROLL_TOKEN does not come from a Secret", where)
+	}
+	if _, ok := env["OVP_INSTALL_TYPE"]; ok {
+		t.Errorf("%s: OVP_INSTALL_TYPE is set; the image's docker keeps the agent from upgrading itself", where)
+	}
+
+	// The init container.
+	switch len(p.InitContainers) {
+	case 0:
+		if v := vols["state"]; v.HostPath != nil {
+			t.Errorf("%s: a hostPath state directory without the init container that hands it to user %d", where, imageUID)
+		}
+	case 1:
+		ic := p.InitContainers[0]
+		sc := ic.SecurityContext
+		if ic.Image != c.Image || !slices.Equal(ic.Command, []string{"/bin/sh", "-c", agentStateScript}) {
+			t.Errorf("%s: init container %s runs %v in %q; want agentStateScript in the agent image", where, ic.Name, ic.Command, ic.Image)
+		}
+		if sc == nil || sc.RunAsUser == nil || *sc.RunAsUser != 0 || sc.Capabilities == nil || !slices.Equal(sc.Capabilities.Add, []string{"CHOWN"}) {
+			t.Errorf("%s: init container securityContext %+v; want root with CHOWN as the only capability", where, sc)
+		}
+		if len(ic.Env)+len(ic.EnvFrom) != 0 || len(ic.VolumeMounts) != 1 || ic.VolumeMounts[0].Name != "state" || ic.VolumeMounts[0].MountPath != agentStateDir {
+			t.Errorf("%s: init container has env %v and mounts %+v; want no env and only the state directory", where, ic.Env, ic.VolumeMounts)
+		}
+	default:
+		t.Errorf("%s: %d init containers, want at most 1", where, len(p.InitContainers))
+	}
 }
 
 func TestHubRenders(t *testing.T) {
@@ -531,5 +670,121 @@ func TestChartFilesAreYAML(t *testing.T) {
 		if err := yaml.Unmarshal(b, &v); err != nil {
 			t.Errorf("%s: %v", f, err)
 		}
+	}
+}
+
+const testToken = "ovp_enr_0123456789abcdefghijABCDEFGHIJ_-0123456789x"
+
+func TestAgentRenders(t *testing.T) {
+	for _, args := range [][]string{
+		{"--set", "agent.enabled=true", "--set", "agent.enrollToken=" + testToken},
+		{"-f", filepath.Join(chartDir, "ci", "agent-values.yaml")},
+		{"--set", "hub.enabled=false", "--set", "agent.enabled=true", "--set", "agent.hubUrl=https://mon.example.com",
+			"--set", "agent.existingSecret=ovp-enroll", "--set", "agent.secretKey=token", "--set", "agent.state.hostPath="},
+		{"--set", "agent.enabled=true", "--set", "agent.existingSecret=ovp-enroll", "--set", "fullnameOverride=mon",
+			"--set", "agent.extraEnv[0].name=OVP_COLLECTORS", "--set", "agent.extraEnv[0].value=all",
+			"--set", "agent.podAnnotations.a=b", "--set", "imagePullSecrets[0].name=reg"},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			t.Parallel()
+			ms := render(t, args...)
+			one(t, ms, "DaemonSet")
+		})
+	}
+}
+
+func TestAgentDefaults(t *testing.T) {
+	ms := render(t, "--set", "agent.enabled=true", "--set", "agent.enrollToken="+testToken)
+	ds := one(t, ms, "DaemonSet")
+	if ds.Metadata.Name != "ovp-omniviewplus-agent" || ds.Metadata.Labels["app.kubernetes.io/component"] != "agent" {
+		t.Errorf("DaemonSet %s with labels %v", ds.Metadata.Name, ds.Metadata.Labels)
+	}
+	p := ds.Spec.Template.Spec
+	env := map[string]envVar{}
+	for _, e := range p.Containers[0].Env {
+		env[e.Name] = e
+	}
+	if v := env["OVP_HUB"].Value; v == nil || *v != "http://ovp-omniviewplus-hub.monitoring.svc:4399" {
+		t.Errorf("OVP_HUB = %v, want the release's hub Service", v)
+	}
+	if ref := env["OVP_ENROLL_TOKEN"].ValueFrom.SecretKeyRef; ref.Name != "ovp-omniviewplus-agent" || ref.Key != "enroll-token" {
+		t.Errorf("OVP_ENROLL_TOKEN from %s/%s, want ovp-omniviewplus-agent/enroll-token", ref.Name, ref.Key)
+	}
+	sec := one(t, ms, "Secret")
+	if sec.Metadata.Name != "ovp-omniviewplus-agent" || sec.StringData["enroll-token"] != testToken {
+		t.Errorf("Secret %s does not hold the token under enroll-token", sec.Metadata.Name)
+	}
+	if ds.Spec.Template.Metadata.Annotations["checksum/enroll-token"] == "" {
+		t.Error("no checksum/enroll-token annotation: pods would keep an old token")
+	}
+	found := false
+	for _, v := range p.Volumes {
+		found = found || (v.Name == "state" && v.HostPath != nil && v.HostPath.Path == agentStateHostDir)
+	}
+	if !found || len(p.InitContainers) != 1 {
+		t.Errorf("the state directory is not hostPath %s with its init container", agentStateHostDir)
+	}
+}
+
+func TestAgentRefuses(t *testing.T) {
+	refuse(t, "agent.enabled needs an enrollment token", "", "--set", "agent.enabled=true")
+	refuse(t, "agent.hubUrl is required when hub.enabled is false", "",
+		"--set", "hub.enabled=false", "--set", "agent.enabled=true", "--set", "agent.existingSecret=ovp-enroll")
+	// Decision P3-r.
+	for _, u := range []string{"https://agent:s3cr3t-pw@mon.example.com", "s3cr3t-pw@mon.example.com:4399"} {
+		refuse(t, "agent.hubUrl must not contain a user name or password", "s3cr3t-pw",
+			"--set", "agent.enabled=true", "--set", "agent.existingSecret=ovp-enroll", "--set", "agent.hubUrl="+u)
+	}
+}
+
+// The host env and mounts are those of the agent service in
+// deploy/docker-compose.yml (commented out there), both ways.
+func TestAgentMatchesDeployCompose(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", "deploy", "docker-compose.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var block []string
+	in := false
+	for _, l := range strings.Split(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n") {
+		if l == "  # agent:" {
+			in = true
+		} else if in && !strings.HasPrefix(l, "  #") {
+			break
+		}
+		if in {
+			block = append(block, strings.TrimPrefix(strings.TrimPrefix(l, "  #"), " "))
+		}
+	}
+	var c struct {
+		Services map[string]struct {
+			Environment map[string]string `yaml:"environment"`
+			Volumes     []string          `yaml:"volumes"`
+		} `yaml:"services"`
+	}
+	if err := yaml.Unmarshal([]byte("services:\n  "+strings.Join(block, "\n  ")+"\n"), &c); err != nil {
+		t.Fatalf("deploy/docker-compose.yml agent block: %v", err)
+	}
+	ref, ok := c.Services["agent"]
+	if !ok {
+		t.Fatal("deploy/docker-compose.yml: no commented-out agent service")
+	}
+	host := map[string]string{}
+	for k, v := range ref.Environment {
+		if strings.HasPrefix(k, "HOST_") {
+			host[k] = v
+		}
+	}
+	if !maps.Equal(host, agentHostEnv) {
+		t.Errorf("HOST_* variables: deploy/docker-compose.yml has %v, the chart test has %v", host, agentHostEnv)
+	}
+	var mounts []string
+	for _, v := range ref.Volumes {
+		if !strings.HasSuffix(v, ":"+agentStateDir) {
+			mounts = append(mounts, v)
+		}
+	}
+	if !slices.Equal(slices.Sorted(slices.Values(mounts)), slices.Sorted(slices.Values(agentMounts))) {
+		t.Errorf("host mounts: deploy/docker-compose.yml has %v, the chart test has %v", mounts, agentMounts)
 	}
 }

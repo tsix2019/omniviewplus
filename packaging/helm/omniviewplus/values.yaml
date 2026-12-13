@@ -61,3 +61,39 @@ hub:
   nodeSelector: {}
   tolerations: []
   affinity: {}
+
+agent:
+  # -- Run the agent on every node. Needs an enrollment token, which you create
+  # in the hub's web panel first, so this is off for the first install.
+  enabled: false
+  image:
+    repository: ghcr.io/tsix2019/omniviewplus-agent
+    # -- Image tag. Empty means the chart's appVersion.
+    tag: ""
+    pullPolicy: IfNotPresent
+  # -- Hub address. Empty means the hub deployed by this release (its Service
+  # inside the cluster). Required when hub.enabled is false. No user name or
+  # password in it (user@...): the chart refuses those.
+  hubUrl: ""
+  # -- Name of an existing Secret that holds the enrollment token (recommended).
+  existingSecret: ""
+  # -- Key inside the Secret that holds the token.
+  secretKey: enroll-token
+  # -- Enrollment token. The chart stores it in a Secret of its own.
+  # Prefer existingSecret so that the token does not end up in your values file
+  # or in Helm's release history.
+  enrollToken: ""
+  state:
+    # -- Directory on the node that keeps the agent's identity and device token,
+    # so that a node stays the same device when its pod is recreated. It is not
+    # /var/lib/ovp-agent, the directory of an agent installed on the node itself.
+    # Empty uses an emptyDir: every new pod then enrolls as a new device.
+    hostPath: /var/lib/ovp-agent-k8s
+  # -- Extra environment variables, e.g. [{name: OVP_COLLECTORS, value: "all,-diskio"}].
+  extraEnv: []
+  resources: {}
+  podAnnotations: {}
+  nodeSelector: {}
+  # -- Tolerations of the agent pods. To also run on control-plane and other
+  # tainted nodes use: [{operator: Exists}].
+  tolerations: []

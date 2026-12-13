@@ -1,0 +1,12 @@
+# Used by packaging/helm/test.sh and chart_test.go: list- and map-valued
+# settings of the agent.
+agent:
+  enabled: true
+  existingSecret: ovp-enroll
+  tolerations:
+    - operator: Exists
+  nodeSelector:
+    kubernetes.io/os: linux
+  resources:
+    limits:
+      memory: 64Mi

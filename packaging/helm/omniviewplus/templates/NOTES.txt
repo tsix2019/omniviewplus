@@ -28,3 +28,19 @@ WARNING: hub.persistence.enabled is false. All data, including the master key,
 is lost when the pod is deleted.
 {{- end }}
 {{- end }}
+{{- if .Values.agent.enabled }}
+
+The agent runs on every node as DaemonSet {{ include "omniviewplus.fullname" . }}-agent and reports to
+{{ include "omniviewplus.agent.hubUrl" . }}. Nodes appear in the overview about 30 seconds after
+their pod starts. The agent pods use the host network, the host PID namespace
+and read-only host mounts (hostPath), so the namespace must allow privileged
+pods (Pod Security Standard "privileged"); the containers themselves are not
+privileged.
+{{- else if .Values.hub.enabled }}
+
+3. To monitor the nodes of this cluster, create an enrollment token in the web
+   panel (Settings, Devices) with at least one use per node, then:
+
+     kubectl -n {{ .Release.Namespace }} create secret generic ovp-enroll --from-literal=enroll-token=<token>
+     helm upgrade {{ .Release.Name }} oci://ghcr.io/tsix2019/charts/omniviewplus -n {{ .Release.Namespace }} --reuse-values --version {{ .Chart.Version }} --set agent.enabled=true --set agent.existingSecret=ovp-enroll
+{{- end }}
