@@ -9,7 +9,7 @@ import OverviewLayout from '../../../app/(tabs)/overview/_layout';
 import SettingsRoute from '../../../app/(tabs)/settings/index';
 import SettingsLayout from '../../../app/(tabs)/settings/_layout';
 import TabsLayout from '../../../app/(tabs)/_layout';
-import AlertsPlaceholder from '@/screens/tabs/AlertsPlaceholder';
+import AlertsScreen from '@/screens/alerts/AlertsScreen';
 import AttentionScreen from '@/screens/attention/AttentionScreen';
 import OverviewScreen from '@/screens/overview/OverviewScreen';
 import SettingsPlaceholder from '@/screens/tabs/SettingsPlaceholder';
@@ -161,7 +161,7 @@ describe('TabStack', () => {
 describe('tab routes', () => {
   it('only re-export the screens from src/screens', () => {
     expect(OverviewRoute).toBe(OverviewScreen);
-    expect(AlertsRoute).toBe(AlertsPlaceholder);
+    expect(AlertsRoute).toBe(AlertsScreen);
     expect(AttentionRoute).toBe(AttentionScreen);
     expect(SettingsRoute).toBe(SettingsPlaceholder);
   });

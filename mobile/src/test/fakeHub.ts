@@ -92,9 +92,12 @@ export async function seedHub(routes: FakeRoutes = {}, options: SeedOptions = {}
   };
 }
 
-/** A client for tests: no retries, nothing is garbage-collected during a test. */
+/**
+ * A client for tests: no retries, nothing is garbage-collected during a test.
+ * A finite mutation gcTime would leave a timer running after the test.
+ */
 export function testQueryClient(): QueryClient {
   return new QueryClient({
-    defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { retry: false } },
+    defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { retry: false, gcTime: Infinity } },
   });
 }

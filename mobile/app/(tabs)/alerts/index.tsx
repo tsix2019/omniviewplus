@@ -1,1 +1,1 @@
-export { default } from '@/screens/tabs/AlertsPlaceholder';
+export { default } from '@/screens/alerts/AlertsScreen';
