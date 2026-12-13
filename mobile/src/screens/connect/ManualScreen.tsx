@@ -15,6 +15,22 @@ type Field = 'address' | 'code' | 'username' | 'password' | 'totp';
 
 const URL_ERRORS = { empty: 'connect.urlRequired', invalid: 'connect.urlInvalid' } as const;
 
+/** A recovery code as the hub issues it (hub/auth/totp.go): "xxxxx-xxxxx", lower-case base32. */
+const RECOVERY_CODE = /^[a-z2-7]{5}-[a-z2-7]{5}$/;
+const RECOVERY_CODE_LENGTH = 11;
+
+/**
+ * The second factor as the hub accepts it in MobileLoginRequest.totp, or null
+ * when the hub would refuse it anyway. Like hub/auth, a TOTP code is exactly 6
+ * digits after trimming, and a recovery code is compared trimmed and
+ * lower-cased; the lower-cased form is what is sent.
+ */
+export function normalizeSecondFactor(input: string): string | null {
+  const value = input.trim().toLowerCase();
+  if (/^[0-9]{6}$/.test(value) || RECOVERY_CODE.test(value)) return value;
+  return null;
+}
+
 /** Adds a hub by typed address plus a pairing code (never a key) or user name and password. */
 export default function ManualScreen() {
   const { t } = useTranslation();
@@ -42,7 +58,10 @@ export default function ManualScreen() {
     if (mode === 'password') {
       if (username.trim() === '') errors.username = t('connect.required');
       if (password === '') errors.password = t('connect.required');
-      if (showTotp && totp.trim() === '') errors.totp = t('connect.required');
+      if (showTotp) {
+        if (totp.trim() === '') errors.totp = t('connect.required');
+        else if (normalizeSecondFactor(totp) === null) errors.totp = t('connect.totpInvalid');
+      }
     }
     setFieldErrors(errors);
     attempt.clearError(attemptMode);
@@ -57,7 +76,7 @@ export default function ManualScreen() {
       connectWithPassword(url, {
         username: username.trim(),
         password,
-        ...(showTotp ? { totp: totp.trim() } : {}),
+        ...(showTotp ? { totp: normalizeSecondFactor(totp) ?? '' } : {}),
       }),
     );
     if (needsTotp(err)) setShowTotp(true);
@@ -129,15 +148,20 @@ export default function ManualScreen() {
             textContentType="password"
           />
           {showTotp ? (
+            // Not a number pad: a recovery code (xxxxx-xxxxx) has letters.
+            // The one-time-code hints still let the system offer a code.
             <TextField
               label={t('connect.totpLabel')}
+              helper={t('connect.totpHelper')}
               error={fieldErrors.totp}
               value={totp}
               onChangeText={setTotp}
-              keyboardType="number-pad"
+              autoCapitalize="none"
+              autoCorrect={false}
+              spellCheck={false}
               autoComplete="one-time-code"
               textContentType="oneTimeCode"
-              maxLength={8}
+              maxLength={RECOVERY_CODE_LENGTH}
             />
           ) : null}
         </>

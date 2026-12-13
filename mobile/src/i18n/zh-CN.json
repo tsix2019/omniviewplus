@@ -84,6 +84,8 @@
     "usernameLabel": "用户名",
     "passwordLabel": "密码",
     "totpLabel": "两步验证码",
+    "totpHelper": "身份验证器 App 中的 6 位验证码，或一个恢复码（xxxxx-xxxxx）。",
+    "totpInvalid": "请输入 6 位验证码，或形如 abcde-fghij 的恢复码。",
     "required": "此项必填。",
     "submitPair": "配对",
     "submitLogin": "登录",

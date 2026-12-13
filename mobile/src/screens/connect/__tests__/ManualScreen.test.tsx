@@ -3,7 +3,7 @@ import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
 import { ApiError } from '@/api/errors';
 import { renderWithProviders } from '@/test/render';
 
-import ManualScreen from '../ManualScreen';
+import ManualScreen, { normalizeSecondFactor } from '../ManualScreen';
 
 jest.mock('expo-router', () => ({
   router: { push: jest.fn(), replace: jest.fn(), dismissTo: jest.fn(), back: jest.fn() },
@@ -205,5 +205,84 @@ describe('ManualScreen', () => {
     expect(router.dismissTo).not.toHaveBeenCalled();
     await fireEvent.press(screen.getByRole('button', { name: 'Continue' }));
     expect(router.dismissTo).toHaveBeenCalledWith('/overview');
+  });
+  it('accepts a recovery code in the two-step field and sends it as the hub stores it', async () => {
+    actions.connectWithPassword
+      .mockRejectedValueOnce(new ApiError({ kind: 'http', status: 401, code: 'totp_required' }))
+      .mockResolvedValueOnce(DONE);
+    await renderWithProviders(<ManualScreen />);
+    await typeInto('Server address', 'hub.example.com');
+    await fireEvent.press(screen.getByRole('radio', { name: 'Use a password' }));
+    await typeInto('Username', 'admin');
+    await typeInto('Password', 'pw');
+    await fireEvent.press(screen.getByRole('button', { name: 'Sign in' }));
+    await screen.findByText('Enter your two-step verification code.');
+
+    // A recovery code has letters: the field must not be a number pad.
+    const field = screen.getByLabelText('Two-step verification code');
+    expect(field.props.keyboardType).not.toBe('number-pad');
+    expect(field.props.autoCapitalize).toBe('none');
+    expect(field.props.autoCorrect).toBe(false);
+    expect(field.props.maxLength).toBe(11);
+    expect(screen.getByText(/or a recovery code/)).toBeOnTheScreen();
+
+    await typeInto('Two-step verification code', 'ABCDE-FGH23');
+    await fireEvent.press(screen.getByRole('button', { name: 'Sign in' }));
+    await waitFor(() => expect(router.dismissTo).toHaveBeenCalledWith('/overview'));
+    expect(actions.connectWithPassword).toHaveBeenLastCalledWith('https://hub.example.com', {
+      username: 'admin',
+      password: 'pw',
+      totp: 'abcde-fgh23',
+    });
+  });
+
+  it('refuses a two-step entry that is neither a 6-digit code nor a recovery code', async () => {
+    actions.connectWithPassword.mockRejectedValueOnce(new ApiError({ kind: 'http', status: 401, code: 'totp_required' }));
+    await renderWithProviders(<ManualScreen />);
+    await typeInto('Server address', 'hub.example.com');
+    await fireEvent.press(screen.getByRole('radio', { name: 'Use a password' }));
+    await typeInto('Username', 'admin');
+    await typeInto('Password', 'pw');
+    await fireEvent.press(screen.getByRole('button', { name: 'Sign in' }));
+    await screen.findByText('Enter your two-step verification code.');
+    expect(actions.connectWithPassword).toHaveBeenCalledTimes(1);
+
+    await typeInto('Two-step verification code', '12345');
+    await fireEvent.press(screen.getByRole('button', { name: 'Sign in' }));
+    expect(screen.getByText('Enter the 6-digit code or a recovery code such as abcde-fghij.')).toBeOnTheScreen();
+    expect(actions.connectWithPassword).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('normalizeSecondFactor', () => {
+  // The hub (hub/auth): a TOTP code is exactly 6 digits after trimming; a
+  // recovery code is compared trimmed and lower-cased, and is issued as
+  // "xxxxx-xxxxx" in lower-case base32 (a-z, 2-7).
+  it.each([
+    ['123456', '123456'],
+    [' 012345 ', '012345'],
+    ['abcde-fgh23', 'abcde-fgh23'],
+    ['ABCDE-FGH23', 'abcde-fgh23'],
+    ['  qrstu-vwxyz\n', 'qrstu-vwxyz'],
+    ['22222-77777', '22222-77777'],
+  ])('accepts %j as %j', (input, want) => {
+    expect(normalizeSecondFactor(input)).toBe(want);
+  });
+
+  it.each([
+    '',
+    '12345',
+    '1234567',
+    '12345678',
+    '123 456',
+    'abcdefghij',
+    'abcde fghij',
+    'abcde-fghi1',
+    'abcde-fgh80',
+    'abcd-efghij',
+    'abcde-fghijk',
+    '１２３４５６',
+  ])('refuses %j', (input) => {
+    expect(normalizeSecondFactor(input)).toBeNull();
   });
 });

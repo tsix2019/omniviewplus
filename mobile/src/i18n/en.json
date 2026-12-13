@@ -84,6 +84,8 @@
     "usernameLabel": "Username",
     "passwordLabel": "Password",
     "totpLabel": "Two-step verification code",
+    "totpHelper": "The 6-digit code from your authenticator app, or a recovery code (xxxxx-xxxxx).",
+    "totpInvalid": "Enter the 6-digit code or a recovery code such as abcde-fghij.",
     "required": "This field is required.",
     "submitPair": "Pair",
     "submitLogin": "Sign in",
