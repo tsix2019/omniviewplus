@@ -4,7 +4,6 @@ import { usePrefs } from '@/stores/prefs';
 import { resetTestState, seedHub } from '@/test/fakeHub';
 import { renderWithProviders } from '@/test/render';
 
-import { AboutRow } from '../AboutRow';
 import NotificationsScreen from '../NotificationsScreen';
 import SettingsScreen, { ROLE_KEYS } from '../SettingsScreen';
 
@@ -108,8 +107,11 @@ describe('NotificationsScreen (placeholder until p4-04)', () => {
   });
 });
 
-describe('AboutRow (extension point for p4-04)', () => {
-  it('draws nothing yet', () => {
-    expect(AboutRow()).toBeNull();
+describe('AboutRow (extension point filled by p4-04 Task 12)', () => {
+  it('ends the settings page with the about section', async () => {
+    await renderWithProviders(<SettingsScreen />);
+    expect(screen.getByTestId('about-row')).toBeOnTheScreen();
+    await fireEvent.press(screen.getAllByText('About').at(-1)!);
+    expect(router.push).toHaveBeenLastCalledWith('/settings/about');
   });
 });

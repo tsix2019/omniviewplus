@@ -9,7 +9,7 @@ export const unstable_settings = { anchor: 'index' };
 
 /**
  * The settings tab's stack (p4-02 convention: a tab with sub-screens uses its
- * own Stack instead of TabStack). Plan 4 adds <Stack.Screen name="about">.
+ * own Stack instead of TabStack). Plan 4 Task 12 added <Stack.Screen name="about">.
  */
 export default function SettingsLayout() {
   const { t } = useTranslation();
@@ -20,6 +20,7 @@ export default function SettingsLayout() {
       <Stack.Screen name="hubs" options={{ title: t('hubs.title') }} />
       <Stack.Screen name="notifications" options={{ title: t('settings.notificationsSection') }} />
       <Stack.Screen name="status-pages" options={{ title: t('statusPages.title') }} />
+      <Stack.Screen name="about" options={{ title: t('about.title') }} />
     </Stack>
   );
 }
