@@ -15,7 +15,7 @@ const BRANCH = `:matches(${TEXT}.consequent, ${TEXT}.alternate, ${TEXT}.right)`;
 const COND = ':matches(ConditionalExpression, LogicalExpression)';
 // Props whose string value is shown or read out to the user.
 const TEXT_PROPS =
-  'JSXAttribute[name.name=/^(accessibilityLabel|accessibilityHint|aria-label|title|subtitle|placeholder|label|helper|message|actionLabel|headerTitle|tabBarLabel|alt)$/]';
+  'JSXAttribute[name.name=/^(accessibilityLabel|accessibilityHint|aria-label|title|subtitle|placeholder|label|helper|message|actionLabel|value|caption|headerTitle|tabBarLabel|alt)$/]';
 // Screen options such as <Stack.Screen options={{ title: … }} />.
 const OPTION_TEXT =
   'JSXAttribute[name.name="options"] > JSXExpressionContainer > ObjectExpression > Property[key.name=/^(title|headerTitle|headerBackTitle|tabBarLabel|tabBarAccessibilityLabel)$/]';
