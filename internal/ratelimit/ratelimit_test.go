@@ -76,7 +76,7 @@ func TestWindowKeysIPv6ByPrefix(t *testing.T) {
 	if allowed != 10 {
 		t.Errorf("one /64 got %d hits through, want 10", allowed)
 	}
-	if n := len(l.hits); n != 1 {
+	if n := len(l.tab.m); n != 1 {
 		t.Errorf("one /64 holds %d keys, want 1", n)
 	}
 	if ok, _ := l.Allow("2001:db8:1:3::1"); !ok {
@@ -106,11 +106,11 @@ func TestWindowCapsKeys(t *testing.T) {
 		if ok, _ := l.Allow(fmt.Sprintf("2001:db8:%x:%x::1", i>>16, i&0xffff)); !ok {
 			t.Fatalf("first hit of client %d refused", i)
 		}
-		if n := len(l.hits); n > MaxKeys {
+		if n := len(l.tab.m); n > MaxKeys {
 			t.Fatalf("after %d clients the limiter holds %d keys, cap %d", i+1, n, MaxKeys)
 		}
 	}
-	if n := len(l.hits); n != MaxKeys {
+	if n := len(l.tab.m); n != MaxKeys {
 		t.Fatalf("limiter holds %d keys, want the cap %d", n, MaxKeys)
 	}
 	if ok, _ := l.Allow("198.51.100.1"); ok {
@@ -121,7 +121,7 @@ func TestWindowCapsKeys(t *testing.T) {
 			t.Fatalf("untracked client refused on hit %d while the table is full", i+1)
 		}
 	}
-	if _, tracked := l.hits["203.0.113.9"]; tracked {
+	if _, tracked := l.tab.m["203.0.113.9"]; tracked {
 		t.Error("an untracked client was recorded past the cap")
 	}
 
@@ -129,7 +129,7 @@ func TestWindowCapsKeys(t *testing.T) {
 	if ok, _ := l.Allow("203.0.113.9"); !ok {
 		t.Fatal("first hit after the sweep refused")
 	}
-	if n := len(l.hits); n != 1 {
+	if n := len(l.tab.m); n != 1 {
 		t.Errorf("after the windows ended the limiter holds %d keys, want 1", n)
 	}
 }
@@ -156,7 +156,7 @@ func TestWindowSweepsWhenFullAtMostOncePerSecond(t *testing.T) {
 	}
 	clk.Advance(30 * time.Second) // t0+60s: the periodic sweep drops the first key only
 	l.Allow("198.51.100.2")
-	if n := len(l.hits); n != MaxKeys {
+	if n := len(l.tab.m); n != MaxKeys {
 		t.Fatalf("limiter holds %d keys, want the cap %d", n, MaxKeys)
 	}
 
@@ -172,7 +172,7 @@ func TestWindowSweepsWhenFullAtMostOncePerSecond(t *testing.T) {
 	if !limited("203.0.113.3") {
 		t.Fatal("a new client was let through untracked although stale keys filled the table")
 	}
-	if n := len(l.hits); n != 2 {
+	if n := len(l.tab.m); n != 2 {
 		t.Errorf("after the extra sweep the limiter holds %d keys, want 2", n)
 	}
 }
@@ -185,7 +185,7 @@ func TestWindowHoldsAtMostLimitHitsPerKey(t *testing.T) {
 	for i := 0; i < 10000; i++ {
 		l.Allow("a")
 		clk.Advance(time.Second)
-		if n := len(l.hits["a"]); n > 5 {
+		if n := len(l.tab.m["a"]); n > 5 {
 			t.Fatalf("after %d hits the key holds %d entries, limit 5", i+1, n)
 		}
 	}

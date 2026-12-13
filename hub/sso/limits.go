@@ -15,10 +15,6 @@ const (
 	// audit row) without getting in the way of people signing in.
 	flowRateLimit  = 60
 	flowRateWindow = time.Minute
-	// rateMaxKeys caps the client keys the limiter tracks; a client that
-	// arrives while the table is full is let through untracked (D20).
-	rateMaxKeys = 10000
-
 	// maxUsedFlows caps the flows remembered as used. Each record lives
 	// until its cookie would have expired (flowTTL).
 	maxUsedFlows = 50000
@@ -29,63 +25,22 @@ const (
 	anonLogEvery = time.Minute
 )
 
-// rateLimiter is a fixed-window limiter keyed by client address. IPv6
-// clients are counted per /64 (D20), as the status page limiter does.
+// rateLimiter is a fixed-window limiter keyed by client address. It is
+// ratelimit.Fixed, the one the status page uses too: IPv6 clients are
+// counted per /64, at most ratelimit.MaxKeys clients are tracked and a new
+// client is let through untracked while the table is full (D20).
 type rateLimiter struct {
-	clk    clock.Clock
-	limit  int
-	window time.Duration
-
-	mu      sync.Mutex
-	buckets map[string]*rateBucket
-	sweptAt time.Time
-}
-
-type rateBucket struct {
-	start time.Time
-	n     int
+	f *ratelimit.Fixed
 }
 
 func newRateLimiter(clk clock.Clock, limit int, window time.Duration) *rateLimiter {
-	return &rateLimiter{clk: clk, limit: limit, window: window, buckets: map[string]*rateBucket{}}
-}
-
-func rateKey(client string) string {
-	return ratelimit.Key(client)
+	return &rateLimiter{f: ratelimit.NewFixed(clk, limit, window)}
 }
 
 // allow records one request for client. Over the limit it returns false and
 // the time until the client's window ends.
 func (l *rateLimiter) allow(client string) (bool, time.Duration) {
-	key := rateKey(client)
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	now := l.clk.Now()
-	// Sweep once per window, and at most once a second while the table is
-	// full, so a flood of new clients does not scan it on every request.
-	if now.Sub(l.sweptAt) >= l.window || (len(l.buckets) >= rateMaxKeys && now.Sub(l.sweptAt) >= time.Second) {
-		for k, b := range l.buckets {
-			if now.Sub(b.start) >= l.window {
-				delete(l.buckets, k)
-			}
-		}
-		l.sweptAt = now
-	}
-	b := l.buckets[key]
-	switch {
-	case b == nil && len(l.buckets) >= rateMaxKeys:
-		return true, 0
-	case b == nil:
-		b = &rateBucket{start: now}
-		l.buckets[key] = b
-	case now.Sub(b.start) >= l.window:
-		*b = rateBucket{start: now}
-	}
-	if b.n >= l.limit {
-		return false, b.start.Add(l.window).Sub(now)
-	}
-	b.n++
-	return true, 0
+	return l.f.Allow(client)
 }
 
 // usedFlows makes each flow cookie single-use on the server as well: the

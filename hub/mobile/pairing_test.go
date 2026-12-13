@@ -1,6 +1,7 @@
 package mobile
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
@@ -82,7 +83,10 @@ func TestPairCodeExpires(t *testing.T) {
 	}
 }
 
-func TestFiveFailuresVoidEveryOpenCode(t *testing.T) {
+// TestFiveFailuresVoidManualEntryOfEveryOpenCode: a failed manual entry
+// counts against every open code, and five of them end manual entry of a
+// code (its QR key still works: TestScanPairingIgnoresFailedGuesses).
+func TestFiveFailuresVoidManualEntryOfEveryOpenCode(t *testing.T) {
 	p, _ := newTestPairing()
 	code, _ := mustStart(t, p, 1)
 	wrong := "00000000"
@@ -201,12 +205,29 @@ func TestPairKeyIs128BitsAndOnlyItsHashIsKept(t *testing.T) {
 	if want := sha256.Sum256([]byte(key)); e.keyHash != want {
 		t.Fatalf("stored key hash = %x; want sha256(key) %x", e.keyHash, want)
 	}
+	// No field may hold the key, as text or as its 16 raw bytes.
 	v := reflect.ValueOf(*e)
 	for i := 0; i < v.NumField(); i++ {
-		if f := v.Field(i); f.Kind() == reflect.String && strings.Contains(f.String(), key) {
+		if b := fieldBytes(v.Field(i)); bytes.Contains(b, []byte(key)) || bytes.Contains(b, raw) {
 			t.Fatalf("field %s holds the plain key", v.Type().Field(i).Name)
 		}
 	}
+}
+
+// fieldBytes returns the contents of a string, byte slice or byte array
+// field (exported or not), and nil for any other kind.
+func fieldBytes(f reflect.Value) []byte {
+	switch {
+	case f.Kind() == reflect.String:
+		return []byte(f.String())
+	case (f.Kind() == reflect.Slice || f.Kind() == reflect.Array) && f.Type().Elem().Kind() == reflect.Uint8:
+		b := make([]byte, f.Len())
+		for j := range b {
+			b[j] = byte(f.Index(j).Uint())
+		}
+		return b
+	}
+	return nil
 }
 
 // TestScanPairingIgnoresFailedGuesses: P4-e. Wrong manual entries void the

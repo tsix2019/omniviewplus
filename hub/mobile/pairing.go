@@ -179,6 +179,9 @@ func randomDigits(n int) (string, error) {
 // shared sliding-window limiter (internal/ratelimit, preflight B4), so it
 // follows D20: IPv6 per /64, at most ratelimit.MaxKeys clients, new clients
 // let through untracked while the table is full, and no per-request scans.
+// Failing open is safe here: the guess resistance of pairing comes from the
+// per-code cap of pairMaxFailures and from the 128-bit QR key, not from
+// this limiter, which only keeps one client from hogging the endpoint.
 type windowLimiter struct {
 	w *ratelimit.Window
 }
