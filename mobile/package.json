@@ -98,7 +98,8 @@
     "testPathIgnorePatterns": [
       "/node_modules/",
       "<rootDir>/android/",
-      "<rootDir>/ios/"
+      "<rootDir>/ios/",
+      "<rootDir>/scripts/.*\\.test\\.mjs$"
     ],
     "modulePathIgnorePatterns": [
       "<rootDir>/android/",
