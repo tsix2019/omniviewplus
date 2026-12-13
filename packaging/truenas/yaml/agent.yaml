@@ -9,8 +9,10 @@
 # reported as not supported (the image has no smartctl or zpool), and the
 # NAS's containers only with the Docker socket, see below.
 #
-# TrueNAS has no .env file for these apps and does not interpolate ${...}:
-# type the values into OVP_HUB and one token below before pasting.
+# TrueNAS has no .env file for these apps: a ${...} reference is resolved
+# from an empty environment, so it becomes empty and only a default written
+# into it survives (as in ${DOCKER_GID:-999} below). Type the values into
+# OVP_HUB and one token below before pasting.
 #   OVP_TOKEN         from Settings > Devices > Add device in the panel
 #   OVP_ENROLL_TOKEN  or from Settings > Devices > New enrollment token
 # After the first start the device token is kept in the ovp-agent-state

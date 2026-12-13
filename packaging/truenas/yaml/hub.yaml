@@ -1,8 +1,9 @@
 # OmniViewPlus hub for TrueNAS (24.10 and later): Apps > Discover > the menu
 # (three dots) > Install via YAML. Name "omniviewplus-hub", paste this file,
 # Save. Then open http://<TrueNAS>:4399 and create the administrator.
-# TrueNAS has no .env file for these apps: edit the values below before
-# pasting (it does not interpolate ${...} from anywhere).
+# TrueNAS has no .env file for these apps: a ${...} reference is resolved
+# from an empty environment and becomes empty, so edit the values below
+# before pasting.
 # Documentation: https://tsix2019.github.io/omniviewplus/guide/install-truenas
 services:
   hub:

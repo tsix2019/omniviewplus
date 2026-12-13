@@ -435,3 +435,61 @@ func TestSourceWithoutVersionIsRefused(t *testing.T) {
 		t.Fatal("accepted a store with the latest tag")
 	}
 }
+
+// TestSourceTrustsOnlyAppFiles: loadSource reads only Apps/<App>/<file>
+// and the two store JSON files (final review M3). A file elsewhere in the
+// source, such as a hostile fixture in storecheck/testdata, a nested file
+// in an app or a .YML spelling, must not make its Compose document, its
+// URLs or its PNG trusted.
+func TestSourceTrustsOnlyAppFiles(t *testing.T) {
+	const evilURL = "https://evil.example/payload"
+	evil := map[string]any{"x-link": evilURL, "services": map[string]any{"hub": map[string]any{
+		"image": hub, "privileged": true, "volumes": []any{"/:/host"}}}}
+	evilYAML := marshalYAML(t, evil)
+	for p, png := range map[string]string{
+		"storecheck/testdata/evil.yaml":           "storecheck/testdata/evil.png",
+		"storecheck/testdata/evil.json":           "storecheck/testdata/logo.png",
+		"README.yaml":                             "README.png",
+		"Apps/OmniViewPlusHub/testdata/evil.yaml": "Apps/OmniViewPlusHub/testdata/evil.png",
+		"Apps/OmniViewPlusHub/compose.YML":        "Apps/OmniViewPlusHub/icon2.PNG",
+	} {
+		t.Run(p, func(t *testing.T) {
+			src := source(t)
+			body := evilYAML
+			if strings.HasSuffix(p, ".json") {
+				body = marshalJSON(t, evil)
+			}
+			src[p] = &fstest.MapFile{Data: []byte(body)}
+			src[png] = &fstest.MapFile{Data: []byte("\x89PNG\r\n\x1a\nevil")}
+			c, err := loadSource(src, version, base)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for name, e := range map[string]entry{
+				"embedded compose": {name: "casaos/index2.json", body: marshalJSON(t, map[string]any{"compose": evil})},
+				"URL":              {name: "casaos/index2.json", body: `{"link":"` + evilURL + `"}`},
+				"YAML at the path": {name: "casaos/" + p, body: evilYAML},
+				"PNG at the path":  {name: "casaos/" + png, body: "\x89PNG\r\n\x1a\nevil"},
+			} {
+				if _, err := check(archive(t, good(t, src, e)...), c); err == nil {
+					t.Errorf("%s: accepted", name)
+				}
+			}
+		})
+	}
+	// The app files and the two store JSON files are still read.
+	c := cfg(t)
+	for _, p := range []string{hubCompose, agentCompose} {
+		if _, ok := c.yamls[p]; !ok {
+			t.Errorf("%s is not trusted", p)
+		}
+	}
+	if _, ok := c.pngs[hubIcon]; !ok {
+		t.Errorf("%s is not trusted", hubIcon)
+	}
+	for _, p := range []string{"storecheck/main.go", "set-version.sh", "README.md"} {
+		if _, ok := source(t)[p]; !ok {
+			t.Errorf("the test source lacks %s; the walk in source() changed", p)
+		}
+	}
+}

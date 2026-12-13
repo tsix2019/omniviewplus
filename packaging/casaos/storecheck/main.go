@@ -6,8 +6,12 @@
 //	    -base-url https://tsix2019.github.io/omniviewplus/casaos casaos-store.tar.gz
 //
 // DIR is a copy of packaging/casaos from the release's commit after
-// "set-version.sh X.Y.Z DIR": the pinned app files. The store must do what
-// those files do and nothing else:
+// "set-version.sh X.Y.Z DIR": the pinned app files. Only the app files are
+// read and trusted: Apps/<App>/docker-compose.yml, Apps/<App>/*.png,
+// store-config.json and supported-languages.json (see trusted). Everything
+// else in DIR, such as storecheck's own code and test data, README.md and
+// set-version.sh, is ignored. The store must do what those files do and
+// nothing else:
 //
 //   - The archive holds only regular files and directories, all below
 //     casaos/, with clean relative names and no duplicates, and a non-empty
@@ -148,8 +152,28 @@ func main() {
 	fmt.Println("storecheck: images:", strings.Join(images, " "))
 }
 
-// loadSource reads the pinned app files: every .yml, .yaml, .json and .png
-// below the root of fsys.
+// trustedTop are the store files at the root of the source that loadSource
+// reads besides the apps.
+var trustedTop = map[string]bool{"store-config.json": true, "supported-languages.json": true}
+
+// trusted reports whether loadSource reads the source file p: one of
+// trustedTop, or directly in an app directory Apps/<App>/ the Compose file
+// docker-compose.yml or a .png (names compared exactly, so compose.YML or
+// icon.PNG is not trusted). A store file at another path then has no
+// source file to match, and storecheck refuses it.
+func trusted(p string) bool {
+	if trustedTop[p] {
+		return true
+	}
+	parts := strings.Split(p, "/")
+	if len(parts) != 3 || parts[0] != "Apps" || parts[1] == "" {
+		return false
+	}
+	return parts[2] == "docker-compose.yml" || (len(parts[2]) > len(".png") && strings.HasSuffix(parts[2], ".png"))
+}
+
+// loadSource reads the pinned app files below the root of fsys, the files
+// for which trusted is true, and ignores every other file.
 func loadSource(fsys fs.FS, version, baseURL string) (*config, error) {
 	cfg := &config{
 		images: map[string]bool{
@@ -166,10 +190,10 @@ func loadSource(fsys fs.FS, version, baseURL string) (*config, error) {
 		if err != nil || d.IsDir() {
 			return err
 		}
-		ext := strings.ToLower(path.Ext(p))
-		if ext != ".yml" && ext != ".yaml" && ext != ".json" && ext != ".png" {
+		if !trusted(p) {
 			return nil
 		}
+		ext := path.Ext(p)
 		b, err := fs.ReadFile(fsys, p)
 		if err != nil {
 			return err

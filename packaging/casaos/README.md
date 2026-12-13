@@ -24,7 +24,9 @@ also goes through the shared checks of `packaging/nas`.
 Clients do not read these files directly. On every release (not for
 pre-releases), the release workflow
 
-1. copies this directory and pins both apps to the release with
+1. copies the store files only (`Apps/`, `store-config.json` and
+   `supported-languages.json`, not `storecheck/`, this README or
+   `set-version.sh`) and pins both apps to the release with
    `sh set-version.sh X.Y.Z <copy>` (image tag and `x-casaos.version`),
 2. builds the static store with `IceWhaleTech/build-appstore-action`
    (tag `v1.1.3`, commit `c9bb47fad5b32d7928a07978fad68801f52e910f`) and the
