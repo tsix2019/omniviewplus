@@ -238,6 +238,11 @@
 - 群晖 spk 在非 root 下能读取的指标范围
 - 文中各产品的内存占用数字（多来自博客）
 
+### NAS 打包核实记录（第 3 期计划 3）
+
+- **群晖 DSM 7**（2026-12-13 核实，读官方页面，无真机）：spk 成员中「必需」的是 `INFO`、`package.tgz`、`scripts`、`conf`、`PACKAGE_ICON.PNG`、`PACKAGE_ICON_256.PNG`，`WIZARD_UIFILES`、`LICENSE` 为可选；官方介绍页没有写 spk 外层本身的格式（不压缩的 tar 来自 SynoCommunity 等第三方，未在官方页面核实）。`INFO` 的必需字段为 `package`、`version`、`os_min_ver`、`description`、`arch`、`maintainer`；DSM 7 的 `os_min_ver` 至少 `7.0-40000`；`version` 格式为「功能号-构建号」（如 `1.2.3-0001`），各段须为数字，所以 `0.5.0-rc.1` 这类预发布版本号不能直接用；`arch` 默认 `noarch`，取值见附录 A，官方建议不要把多个平台的二进制打进同一个 spk。`conf/privilege` 的 `run-as` 在官方页面上可写 `package` 或 `root`；权限机制概述页说 DSM 7.0 强制套件降低权限、以普通用户运行。「第三方套件要以 root 运行须经群晖签名或审核」官方页面没有明说，仍以第三方来源为准。签名页（toolkit/sign_package，标题注明仅 DSM 6.X）写明签名机制在 DSM 7.0 之后已废弃。FHS 页：`/var/packages/<包名>/var`、`etc`、`home` 在卸载和升级时都保留，`tmp`、`target` 会被删除。Container Manager「项目」帮助页：新建项目时填项目名、路径（项目工作目录），来源可「上传 docker-compose.yml」或在编辑器里写；「清理」对应 `docker-compose down`，页面写「删除容器、网络、卷和映像」，这句话与 Compose 自己对 `down` 的说明相同，而 `docker compose down` 不加 `--volumes` 时不删除命名卷，所以「清理」后命名卷（服务端数据、采集端设备令牌）是否保留未核实；「删除」会删除项目的全部容器和数据。帮助页没有提项目文件夹里的 `.env` 是否被读取（Compose 本身会读项目目录里的 `.env`）。以上三点（清理是否删卷、`.env`、手动安装未签名套件时要把信任级别设为「任何发行者」）都以第 3 期计划 3 任务 12 的真机结果为准。来源：help.synology.com/developer-guide（synology_package/introduction、synology_package/INFO_necessary_fields、privilege/preface、privilege/privilege_config、integrate_dsm/fhs、toolkit/sign_package）、kb.synology.com/en-global/DSM/help/ContainerManager/docker_project。
+- **群晖 Container Manager 项目文件的容器模型（2026-12-13，第 3 期计划 3 任务 2）**：按决定 P3-g 与 `deploy/docker-compose.yml` 一致：采集端以用户 10001、非特权运行，挂载 `/proc`、`/sys`、`/`（只读，`/` 带 `rslave`）并设 `HOST_ROOT=/host/root`；Docker 套接字和 `group_add` 默认注释掉，附 D4 警告。`packaging/synology/compose/{hub,agent}.yaml` 已用 `docker:29.7.2-cli`（Docker Compose v5.5.0，按摘要固定）的 `docker compose config` 校验通过；未设 `OVP_HUB` 时 Compose 报错并给出提示。真机上未验证：DSM 的 `/` 是否为 shared 挂载（`rslave` 需要），以及 `docker.sock` 的属组（决定 `DOCKER_GID`，常见为 0）。
+
 ## 10. 来源
 
 **多节点监控**
