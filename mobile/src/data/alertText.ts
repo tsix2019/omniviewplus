@@ -1,7 +1,9 @@
 import type { TFunction } from 'i18next';
 
-import type { Alert, ProbeKind } from '@/api/types';
+import type { Alert } from '@/api/types';
 import { stripHidden } from '@/format/text';
+
+import { probeKindKey } from './probeModel';
 
 // An alert's detail in the reader's language, built from its structured facts
 // (D38, p4-03 preflight B1). A port of web/src/models/alertText.ts: the same
@@ -43,24 +45,6 @@ function numberFormat(locale: string): (n: number) => string {
 
 /** i18next's t, from useTranslation() or i18n.getFixedT(language). */
 export type Translate = TFunction;
-
-/** Language-pack keys of the probe kinds in proto/openapi.yaml (ProbeKind). */
-export const PROBE_KIND_KEYS = {
-  http: 'probe.kindHttp',
-  tcp: 'probe.kindTcp',
-  process: 'probe.kindProcess',
-  icmp: 'probe.kindIcmp',
-  dns: 'probe.kindDns',
-  tls: 'probe.kindTls',
-  container: 'probe.kindContainer',
-  multistep: 'probe.kindMultistep',
-  domain: 'probe.kindDomain',
-  push: 'probe.kindPush',
-} as const satisfies Record<ProbeKind, string>;
-
-function probeKindKey(kind: string): string | null {
-  return Object.prototype.hasOwnProperty.call(PROBE_KIND_KEYS, kind) ? PROBE_KIND_KEYS[kind as ProbeKind] : null;
-}
 
 /**
  * Phrases `alert` in the language `locale` that `t` translates to. Alerts

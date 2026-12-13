@@ -65,12 +65,18 @@ export const PROBE_KIND_KEYS = {
   push: 'probe.kindPush',
 } as const satisfies Record<ProbeKind, string>;
 
+/** The language-pack key naming a probe kind (preflight A12); null for a kind this app does not know. */
+export function probeKindKey(kind: string): string | null {
+  return Object.prototype.hasOwnProperty.call(PROBE_KIND_KEYS, kind) ? PROBE_KIND_KEYS[kind as ProbeKind] : null;
+}
+
 /** The part of i18next's t these helpers use. */
 export type Translate = (key: string) => string;
 
 /** The kind in the reader's language; a kind this app does not know (a newer hub) as the hub names it. */
 export function probeKindName(kind: string, t: Translate): string {
-  return Object.prototype.hasOwnProperty.call(PROBE_KIND_KEYS, kind) ? t(PROBE_KIND_KEYS[kind as ProbeKind]) : stripHidden(kind);
+  const key = probeKindKey(kind);
+  return key ? t(key) : stripHidden(kind);
 }
 
 /**

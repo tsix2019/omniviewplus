@@ -1,7 +1,8 @@
 import type { Alert, ProbeKind } from '@/api/types';
 import i18n, { initI18n, type Language } from '@/i18n';
 
-import { alertDetail, PROBE_KIND_KEYS, type Translate } from '../alertText';
+import { alertDetail, type Translate } from '../alertText';
+import { PROBE_KIND_KEYS } from '../probeModel';
 
 function alert(over: Partial<Alert>): Alert {
   return {
