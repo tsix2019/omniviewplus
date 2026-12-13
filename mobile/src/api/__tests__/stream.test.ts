@@ -8,6 +8,8 @@ interface Script {
   /** After the chunks: 'close' ends the body, 'hang' waits until aborted. */
   end?: 'close' | 'hang';
   headers?: Record<string, string>;
+  /** The transport promise never settles and ignores the abort signal. */
+  stall?: boolean;
 }
 
 const encoder = new TextEncoder();
@@ -17,6 +19,7 @@ function scripted(scripts: Script[]) {
   const transport: StreamTransport = async (url, init) => {
     calls.push({ url, headers: init.headers });
     const script = scripts[Math.min(calls.length - 1, scripts.length - 1)];
+    if (script.stall) return new Promise<never>(() => undefined);
     if (script.status === 0) throw new Error('network down');
     const lower: Record<string, string> = {};
     for (const [key, value] of Object.entries(script.headers ?? {})) lower[key.toLowerCase()] = value;
@@ -112,6 +115,7 @@ describe('openHubStream', () => {
     s.stream.close();
     await flush();
     expect(s.states).toEqual(['connecting', 'open', 'closed']);
+    expect(jest.getTimerCount()).toBe(0);
   });
 
   it('decodes UTF-8 split across chunks without the global TextDecoder (preflight C3)', async () => {
@@ -229,6 +233,99 @@ describe('openHubStream', () => {
     await flush();
   });
 
+  it('caps Retry-After at 10 minutes', async () => {
+    const s = open([{ status: 503, headers: { 'Retry-After': '3600' } }, { status: 200, end: 'hang' }]);
+    await flush();
+    await jest.advanceTimersByTimeAsync(599999);
+    expect(s.calls).toHaveLength(1);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(s.calls).toHaveLength(2);
+    s.stream.close();
+    await flush();
+  });
+
+  it('treats a connect that never answers as a drop (review I1)', async () => {
+    const s = open([{ status: 200, stall: true }, { status: 200, chunks: ['data: 1\n\n'], end: 'hang' }], {
+      idleTimeoutMs: 45000,
+    });
+    await flush();
+    expect(s.states).toEqual(['connecting']);
+    await jest.advanceTimersByTimeAsync(44999);
+    expect(s.states).toEqual(['connecting']);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(s.states).toEqual(['connecting', 'reconnecting']);
+    expect(s.calls).toHaveLength(1);
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(s.calls).toHaveLength(2);
+    expect(s.events).toEqual([{ event: 'message', data: 1 }]);
+    expect(s.states).toEqual(['connecting', 'reconnecting', 'open']);
+    s.stream.close();
+    await flush();
+    expect(s.states[s.states.length - 1]).toBe('closed');
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('closes while a connect hangs', async () => {
+    const s = open([{ status: 200, stall: true }]);
+    await flush();
+    expect(s.states).toEqual(['connecting']);
+    s.stream.close();
+    await flush();
+    expect(s.states).toEqual(['connecting', 'closed']);
+    expect(jest.getTimerCount()).toBe(0);
+    await jest.advanceTimersByTimeAsync(120000);
+    expect(s.calls).toHaveLength(1);
+  });
+
+  it('closes while getToken hangs', async () => {
+    const s = open([{ status: 200, end: 'hang' }], { getToken: () => new Promise<string>(() => undefined) });
+    await flush();
+    s.stream.close();
+    await flush();
+    expect(s.calls).toHaveLength(0);
+    expect(s.states).toEqual(['connecting', 'closed']);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('stays open while keep-alives arrive more often than the idle timeout', async () => {
+    const calls: number[] = [];
+    const transport: StreamTransport = async (_url, init) => {
+      calls.push(1);
+      return {
+        status: 200,
+        body: {
+          getReader: () => ({
+            read: () =>
+              new Promise<{ done: boolean; value?: Uint8Array }>((resolve, reject) => {
+                const timer = setTimeout(() => resolve({ done: false, value: encoder.encode(': keep-alive\n\n') }), 20000);
+                init.signal.addEventListener('abort', () => {
+                  clearTimeout(timer);
+                  reject(new Error('aborted'));
+                });
+              }),
+            cancel: () => Promise.resolve(),
+          }),
+        },
+      };
+    };
+    const states: StreamState[] = [];
+    const stream = openHubStream({
+      url: 'http://hub/api/v1/stream',
+      getToken: () => 'ovp_mob_abc',
+      onEvent: () => undefined,
+      onState: (st) => states.push(st),
+      transport,
+      idleTimeoutMs: 45000,
+    });
+    await jest.advanceTimersByTimeAsync(100000);
+    expect(calls).toHaveLength(1);
+    expect(states).toEqual(['connecting', 'open']);
+    stream.close();
+    await flush();
+    expect(states).toEqual(['connecting', 'open', 'closed']);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
   it('stops on 401 and reports the token that failed', async () => {
     const s = open([{ status: 401 }]);
     await flush();
@@ -285,6 +382,7 @@ describe('openHubStream', () => {
     await jest.advanceTimersByTimeAsync(120000);
     expect(s.calls).toHaveLength(1);
     expect(s.states[s.states.length - 1]).toBe('closed');
+    expect(jest.getTimerCount()).toBe(0);
   });
 
   it('delivers no events after close', async () => {

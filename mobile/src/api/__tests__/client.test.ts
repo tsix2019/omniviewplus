@@ -129,6 +129,18 @@ describe('createApiClient', () => {
     expect(onUnauthorized).toHaveBeenCalledTimes(1);
   });
 
+  it('still rejects with the 401 ApiError when onUnauthorized throws', async () => {
+    const { fetchImpl } = recorder(fakeResponse(401, { error: { code: 'unauthorized', message: 'sign in' } }));
+    const onUnauthorized = jest.fn(() => {
+      throw new Error('secure store failed');
+    });
+    const api = createApiClient({ baseUrl: 'http://h', getToken: () => 'ovp_mob_abc', onUnauthorized, fetchImpl });
+    const err = await api.get('/api/v1/me').catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err).toMatchObject({ status: 401, code: 'unauthorized' });
+    expect(onUnauthorized).toHaveBeenCalledTimes(1);
+  });
+
   it('reports a network failure', async () => {
     const fetchImpl: FetchLike = async () => {
       throw new TypeError('Network request failed');

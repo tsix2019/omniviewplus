@@ -47,7 +47,7 @@ describe('createUtf8Decoder', () => {
   });
 
   it('replaces invalid sequences like TextDecoder does', () => {
-    const reference = new TextDecoder();
+    const reference = new TextDecoder('utf-8', { ignoreBOM: true });
     const samples = [
       [0xff],
       [0xc0, 0x80],
@@ -56,6 +56,7 @@ describe('createUtf8Decoder', () => {
       [0xe4, 0xb8, 0x41], // truncated, then ASCII
       [0x80, 0x41],
       [0xf0, 0x9f, 0x92],
+      [0xef, 0xbb, 0xbf, 0x41], // a byte order mark is kept as U+FEFF
     ];
     for (const sample of samples) {
       const bytes = Uint8Array.from(sample);
@@ -76,7 +77,7 @@ describe('createUtf8Decoder', () => {
       seed = (seed * 1103515245 + 12345) % 2 ** 31;
       return seed / 2 ** 31;
     };
-    const reference = new TextDecoder();
+    const reference = new TextDecoder('utf-8', { ignoreBOM: true });
     const pool = encoder.encode('aé中\u{1F4F1}');
     for (let round = 0; round < 300; round += 1) {
       const length = Math.floor(next() * 40);

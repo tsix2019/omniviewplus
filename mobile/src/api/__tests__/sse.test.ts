@@ -30,10 +30,17 @@ describe('createSseParser', () => {
     parser.push('event: al');
     parser.push('ert.fired\r');
     parser.push('\ndata: {"id"');
-    parser.push(':9}\r\n\r');
+    parser.push(':9}\r\n');
     expect(messages).toEqual([]);
-    parser.push('\n');
+    // A CR at the end of a chunk ends the line at once; the LF that may
+    // follow in the next chunk is dropped.
+    parser.push('\r');
     expect(messages).toEqual([{ event: 'alert.fired', data: '{"id":9}', id: null }]);
+    parser.push('\ndata: 2\n\n');
+    expect(messages).toEqual([
+      { event: 'alert.fired', data: '{"id":9}', id: null },
+      { event: 'message', data: '2', id: null },
+    ]);
   });
 
   it('keeps the last id and resets the event name after each message', () => {
@@ -54,12 +61,33 @@ describe('createSseParser', () => {
     ]);
   });
 
-  it('accepts a lone CR as a line end', () => {
+  it('accepts a lone CR as a line end and dispatches without waiting for more', () => {
     const { messages, parser } = collect();
-    parser.push('data: x\r\rdata: y\r\r ');
+    parser.push('data: x\r\rdata: y\r\r');
     expect(messages).toEqual([
       { event: 'message', data: 'x', id: null },
       { event: 'message', data: 'y', id: null },
     ]);
+  });
+
+  it('strips a byte order mark at the start of the stream only', () => {
+    const { messages, parser } = collect();
+    parser.push('');
+    parser.push('\uFEFFdata: a\n\n');
+    parser.push('\uFEFFdata: b\n\n');
+    expect(messages).toEqual([{ event: 'message', data: 'a', id: null }]);
+  });
+
+  it('ignores an id that contains NUL', () => {
+    const { messages, parser } = collect();
+    parser.push('id: 1\n\nid: a\u0000b\ndata: x\n\n');
+    expect(messages).toEqual([{ event: 'message', data: 'x', id: '1' }]);
+  });
+
+  it('parses a long line delivered one character at a time', () => {
+    const { messages, parser } = collect();
+    const data = 'x'.repeat(200000);
+    for (const ch of `data: ${data}\n\n`) parser.push(ch);
+    expect(messages).toEqual([{ event: 'message', data, id: null }]);
   });
 });

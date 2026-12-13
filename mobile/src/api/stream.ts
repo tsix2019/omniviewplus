@@ -53,6 +53,10 @@ export interface HubStream {
 // The request itself is wrong or not allowed; retrying cannot help.
 const FATAL_STATUS = new Set([400, 401, 403, 404]);
 
+// A proxy in front of the hub may ask for hours; the stream retries after at
+// most this long while the app is in the foreground.
+const MAX_RETRY_AFTER_MS = 10 * 60 * 1000;
+
 export function reconnectDelay(attempt: number, baseMs: number, maxMs: number, random: number): number {
   const exponential = Math.min(maxMs, baseMs * 2 ** (attempt - 1));
   return Math.round(exponential * (0.5 + random * 0.5));
@@ -69,6 +73,19 @@ function discard(response: StreamResponse): void {
   } catch {
     // Ignore: the connection is gone either way.
   }
+}
+
+// A promise that rejects once the signal aborts, so an await raced against
+// it always unwinds even if the awaited operation ignores the signal.
+function abortedPromise(signal: AbortSignal): { promise: Promise<never>; dispose(): void } {
+  let onAbort: () => void = () => undefined;
+  const promise = new Promise<never>((_resolve, reject) => {
+    onAbort = () => reject(new Error('aborted'));
+  });
+  promise.catch(() => undefined);
+  if (signal.aborted) onAbort();
+  else signal.addEventListener('abort', onAbort);
+  return { promise, dispose: () => signal.removeEventListener('abort', onAbort) };
 }
 
 export function openHubStream(options: HubStreamOptions): HubStream {
@@ -97,7 +114,7 @@ export function openHubStream(options: HubStreamOptions): HubStream {
     });
   }
 
-  async function pump(reader: StreamReader, current: AbortController): Promise<void> {
+  async function pump(reader: StreamReader, aborted: Promise<never>, arm: () => void): Promise<void> {
     // Own decoder: Hermes' TextDecoder stream mode is not verified (preflight C3, D10).
     const decoder = createUtf8Decoder();
     const parser = createSseParser((message) => {
@@ -110,25 +127,10 @@ export function openHubStream(options: HubStreamOptions): HubStream {
       if (!closed) options.onEvent({ event: message.event, data });
     });
 
-    // An abort (close, idle timeout) ends the loop even if the reader never
-    // settles its pending read.
-    let rejectAborted: (reason: Error) => void = () => undefined;
-    const aborted = new Promise<never>((_resolve, reject) => {
-      rejectAborted = reject;
-    });
-    aborted.catch(() => undefined);
-    const onAbort = () => rejectAborted(new Error('aborted'));
-    if (current.signal.aborted) onAbort();
-    else current.signal.addEventListener('abort', onAbort);
-
-    let idle: ReturnType<typeof setTimeout> | null = null;
-    const arm = () => {
-      if (idle) clearTimeout(idle);
-      idle = setTimeout(() => current.abort(), idleMs);
-    };
-    arm();
     try {
       for (;;) {
+        // Raced against the abort (close, idle timeout) so the loop ends even
+        // if the reader never settles its pending read (#49720).
         const { done, value } = await Promise.race([reader.read(), aborted]);
         if (done) {
           parser.push(decoder.end());
@@ -138,8 +140,6 @@ export function openHubStream(options: HubStreamOptions): HubStream {
         if (value) parser.push(decoder.decode(value));
       }
     } finally {
-      if (idle) clearTimeout(idle);
-      current.signal.removeEventListener('abort', onAbort);
       try {
         // expo/fetch may throw here when the stream is already torn down.
         void reader.cancel().catch(() => undefined);
@@ -157,12 +157,30 @@ export function openHubStream(options: HubStreamOptions): HubStream {
       controller = current;
       let fatal = false;
       let retryAfterMs = 0;
+      const aborted = abortedPromise(current.signal);
+      // One timer bounds both the connect (token, request, response headers)
+      // and every silence after it: no byte for idleMs counts as a drop. The
+      // hub answers at once with `: ok`, then a keep-alive every 20 s.
+      let idle: ReturnType<typeof setTimeout> | null = null;
+      const arm = () => {
+        if (idle) clearTimeout(idle);
+        idle = setTimeout(() => current.abort(), idleMs);
+      };
+      arm();
       try {
-        const token = await options.getToken();
+        const token = await Promise.race([Promise.resolve(options.getToken()), aborted.promise]);
         if (closed) break;
         const headers: Record<string, string> = { Accept: 'text/event-stream', 'Cache-Control': 'no-cache' };
         if (token) headers.Authorization = `Bearer ${token}`;
-        const response = await transport(options.url, { headers, signal: current.signal });
+        const pending = transport(options.url, { headers, signal: current.signal });
+        let response: StreamResponse;
+        try {
+          response = await Promise.race([pending, aborted.promise]);
+        } catch (err) {
+          // Gave up waiting: free the response if it still arrives.
+          void pending.then(discard, () => undefined);
+          throw err;
+        }
         if (closed) {
           discard(response);
           break;
@@ -177,16 +195,18 @@ export function openHubStream(options: HubStreamOptions): HubStream {
         } else if (response.status === 200 && response.body) {
           attempt = 0;
           setState('open');
-          await pump(response.body.getReader(), current);
+          await pump(response.body.getReader(), aborted.promise, arm);
         } else {
           // 429 (too_many_streams, rate_limited), 5xx: wait at least as long
           // as the hub asks (preflight B7).
-          retryAfterMs = (readRetryAfter(response.headers ?? undefined) ?? 0) * 1000;
+          retryAfterMs = Math.min((readRetryAfter(response.headers ?? undefined) ?? 0) * 1000, MAX_RETRY_AFTER_MS);
           discard(response);
         }
       } catch {
         // Network error, abort or idle timeout: retry below.
       } finally {
+        if (idle) clearTimeout(idle);
+        aborted.dispose();
         controller = null;
         current.abort();
       }

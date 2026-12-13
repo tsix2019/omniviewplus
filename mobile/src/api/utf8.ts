@@ -11,7 +11,8 @@ const BATCH = 1024;
 
 /**
  * Incremental UTF-8 decoder following the WHATWG Encoding Standard (the same
- * output as TextDecoder without `fatal`). The SSE stream uses it instead of
+ * output as TextDecoder with `fatal: false` and `ignoreBOM: true`; the SSE
+ * parser drops a leading byte order mark itself). The SSE stream uses it instead of
  * TextDecoder's `{ stream: true }` mode, which Hermes is not verified to
  * support (phase 4 plan 2 preflight C3, D10).
  */

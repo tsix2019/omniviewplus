@@ -159,7 +159,13 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     }
 
     const error = readErrorBody(data);
-    if (status === 401 && sentToken !== null) options.onUnauthorized?.(sentToken);
+    if (status === 401 && sentToken !== null) {
+      try {
+        options.onUnauthorized?.(sentToken);
+      } catch {
+        // The caller still gets the 401 below, not the callback's own failure.
+      }
+    }
     throw new ApiError({ kind: 'http', status, code: error?.code, message: error?.message, retryAfter });
   }
 
