@@ -1,8 +1,9 @@
 import { focusManager, onlineManager } from '@tanstack/react-query';
 import * as Network from 'expo-network';
+import { act, renderHook } from '@testing-library/react-native';
 import { AppState, type AppStateStatus } from 'react-native';
 
-import { installNetworkManagers } from '../network';
+import { installNetworkManagers, useOnline } from '../network';
 
 type Listener = (state: { isConnected?: boolean }) => void;
 
@@ -46,5 +47,19 @@ describe('installNetworkManagers', () => {
     onChange('active');
     expect(focusManager.isFocused()).toBe(true);
     appStateListen.mockRestore();
+  });
+});
+
+describe('useOnline', () => {
+  it('re-renders with the online state TanStack Query holds', async () => {
+    // Subscribing may start the expo-network listener again; keep its first
+    // reading from landing in the middle of this test.
+    (Network.getNetworkStateAsync as jest.Mock).mockImplementationOnce(() => new Promise(() => {}));
+    const view = await renderHook(() => useOnline());
+    await act(async () => onlineManager.setOnline(false));
+    expect(view.result.current).toBe(false);
+    await act(async () => onlineManager.setOnline(true));
+    expect(view.result.current).toBe(true);
+    await view.unmount();
   });
 });

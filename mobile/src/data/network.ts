@@ -39,10 +39,14 @@ export function installNetworkManagers(): void {
   });
 }
 
+// Module-level so React keeps one subscription: a new subscribe function on
+// every render would drop the last listener, which makes TanStack tear down
+// and restart the expo-network listener, and its first reading could then
+// overwrite a newer state.
+const subscribeOnline = (onChange: () => void) => onlineManager.subscribe(onChange);
+const readOnline = () => onlineManager.isOnline();
+
 /** Whether TanStack Query currently considers the phone online. */
 export function useOnline(): boolean {
-  return useSyncExternalStore(
-    (onChange) => onlineManager.subscribe(onChange),
-    () => onlineManager.isOnline(),
-  );
+  return useSyncExternalStore(subscribeOnline, readOnline);
 }
