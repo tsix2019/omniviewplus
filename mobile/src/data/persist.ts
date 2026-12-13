@@ -20,7 +20,8 @@ import { cacheMetaFor, currentOwner, ownerOf, stampOwner } from './owner';
 //
 // What keeps it safe (p4-03 preflight C3, controller amendments):
 // - Only successful queries of the kinds in PERSISTED_PARTS are written. The
-//   hardware inventory (MAC and public IP addresses) never is.
+//   hardware inventory (MAC and public IP addresses) never is, and the
+//   agents' connection addresses (last_ip) are blanked before a write (P4-m).
 // - Every query names the hub user its data was fetched for (./owner.ts),
 //   stamped when the data arrives. A query is written and restored only while
 //   its hub is signed in with that same owner, and the check runs again at
@@ -110,18 +111,46 @@ function isKeptQuery(value: unknown, hubs: readonly HubRecord[], now: number): v
   return shouldPersistKey(value.queryKey) && ownedNow(value.queryKey, value.meta, hubs);
 }
 
+/** A copy of `item` with last_ip blanked; `item` itself when there is no address to remove. */
+function blankLastIp(item: unknown): unknown {
+  return isObject(item) && typeof item.last_ip === 'string' && item.last_ip !== '' ? { ...item, last_ip: '' } : item;
+}
+
+/**
+ * The query's data as it may be written to disk (controller decision P4-m):
+ * the agents' connection addresses (`last_ip`, which may be a public address)
+ * in the overview and device detail are blanked. The in-memory query keeps
+ * them; a restored entry shows '' until it is fetched again. Data of an
+ * unexpected shape is left as it is.
+ */
+function withoutAddresses(query: DehydratedQuery): DehydratedQuery {
+  const data: unknown = query.state.data;
+  if (!isObject(data)) return query;
+  let next: Record<string, unknown> = data;
+  if (query.queryKey[2] === 'overview' && Array.isArray(data.devices)) {
+    const devices = data.devices.map(blankLastIp);
+    if (devices.some((d, i) => d !== (data.devices as unknown[])[i])) next = { ...data, devices };
+  } else if (query.queryKey[2] === 'device') {
+    const device = blankLastIp(data.device);
+    if (device !== data.device) next = { ...data, device };
+  }
+  return next === data ? query : { ...query, state: { ...query.state, data: next } };
+}
+
 /**
  * The part of a persisted client that may be shown to the hubs' current
  * users: well-formed, successful, persistable queries whose owner is the user
- * now signed in to their hub. Null when the value is not a persisted client
- * at all. Mutations are never kept.
+ * now signed in to their hub, without the agents' addresses. Null when the
+ * value is not a persisted client at all. Mutations are never kept.
  */
 export function filterPersistedClient(raw: unknown, hubs: readonly HubRecord[]): PersistedClient | null {
   if (!isObject(raw) || typeof raw.timestamp !== 'number' || typeof raw.buster !== 'string') return null;
   const state = raw.clientState;
   if (!isObject(state) || !Array.isArray(state.queries)) return null;
   const now = Date.now();
-  const queries = state.queries.filter((q: unknown): q is DehydratedQuery => isKeptQuery(q, hubs, now));
+  const queries = state.queries
+    .filter((q: unknown): q is DehydratedQuery => isKeptQuery(q, hubs, now))
+    .map(withoutAddresses);
   return { timestamp: raw.timestamp, buster: raw.buster, clientState: { queries, mutations: [] } };
 }
 

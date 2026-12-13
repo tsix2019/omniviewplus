@@ -151,6 +151,66 @@ describe('the persisted cache', () => {
     expect(after.getQueryData(hubQueryKey(hub.id, 'metrics', 1, 'cpu', '1h'))).toBeUndefined();
   });
 
+  it('never writes the agent connection addresses (last_ip) to disk, and keeps them in memory (P4-m)', async () => {
+    const { hub } = await seedHub();
+    const before = newClient();
+    const overview = {
+      ...OVERVIEW,
+      devices: [
+        { id: 1, name: 'nas-7f3a', last_ip: '198.51.100.23' },
+        { id: 2, name: 'router-2b', last_ip: '2001:db8::17' },
+      ],
+    };
+    const detail = { device: { id: 1, name: 'nas-7f3a', last_ip: '198.51.100.23' }, latest: [] };
+    seedQuery(before, hub, ['overview'], overview);
+    seedQuery(before, hub, ['device', 1], detail);
+    await save(before);
+
+    const raw = (await stored()) ?? '';
+    expect(raw).toContain('router-2b');
+    expect(raw).not.toContain('198.51.100.23');
+    expect(raw).not.toContain('2001:db8::17');
+    // Memory keeps the full value until the next fetch replaces it anyway.
+    expect(before.getQueryData(hubQueryKey(hub.id, 'overview'))).toEqual(overview);
+    expect(before.getQueryData(hubQueryKey(hub.id, 'device', 1))).toEqual(detail);
+
+    const after = newClient();
+    await restore(after);
+    expect(after.getQueryData(hubQueryKey(hub.id, 'overview'))).toEqual({
+      ...OVERVIEW,
+      devices: [
+        { id: 1, name: 'nas-7f3a', last_ip: '' },
+        { id: 2, name: 'router-2b', last_ip: '' },
+      ],
+    });
+    expect(after.getQueryData(hubQueryKey(hub.id, 'device', 1))).toEqual({
+      device: { id: 1, name: 'nas-7f3a', last_ip: '' },
+      latest: [],
+    });
+  });
+
+  it('blanks last_ip in a cache written before P4-m when it is read or rewritten', async () => {
+    const { hub } = await seedHub();
+    const client = newClient();
+    seedQuery(client, hub, ['device', 1], { device: { id: 1, last_ip: '198.51.100.23' }, latest: [] });
+    const old = dehydrate(client, { shouldDehydrateQuery: () => true });
+    const raw = { timestamp: Date.now(), buster: persistOptions.buster, clientState: old };
+    expect(JSON.stringify(filterPersistedClient(raw, useHubs.getState().hubs))).not.toContain('198.51.100.23');
+  });
+
+  it('leaves malformed device and overview data to the other checks instead of failing the write', async () => {
+    const { hub } = await seedHub();
+    const client = newClient();
+    seedQuery(client, hub, ['overview'], { devices: [null, 3, { id: 1, last_ip: 7 }] });
+    seedQuery(client, hub, ['device', 1], { device: null });
+    seedQuery(client, hub, ['device', 2], 'text');
+    await save(client);
+    const after = newClient();
+    await restore(after);
+    expect(after.getQueryData(hubQueryKey(hub.id, 'overview'))).toEqual({ devices: [null, 3, { id: 1, last_ip: 7 }] });
+    expect(after.getQueryData(hubQueryKey(hub.id, 'device', 2))).toBe('text');
+  });
+
   it('never shows one user the data another user cached on the same hub', async () => {
     const { hub } = await seedHub();
     const before = newClient();
