@@ -44,7 +44,7 @@ const ROLES: readonly Role[] = ['viewer', 'operator', 'admin'];
 
 // Token formats from the phase 4 spec 4.2 / p4-01 OpenAPI (preflight B6).
 const MOBILE_TOKEN = /^ovp_mob_[A-Za-z0-9_-]{43}$/;
-const WIDGET_TOKEN = /^ovp_wgt_[A-Za-z0-9_-]{43}$/;
+export const WIDGET_TOKEN = /^ovp_wgt_[A-Za-z0-9_-]{43}$/;
 
 // The hub answers 400 when a value has more characters (code points) than
 // this, so the app shortens them first.

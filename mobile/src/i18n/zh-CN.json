@@ -475,5 +475,23 @@
     "hubMissing": "这条通知来自一个未在本 App 中添加的服务端。",
     "hubSignedOut": "你已退出发出这条通知的服务端。重新登录该服务端后才能打开。",
     "ongoingBody": "{{hub}} 上有严重告警"
+  },
+  "widget": {
+    "online": "在线",
+    "offline": "离线",
+    "firing": "告警中",
+    "cpu": "CPU",
+    "mem": "内存",
+    "disk": "磁盘",
+    "deviceOffline": "离线",
+    "noAlerts": "没有进行中的告警",
+    "firingCount": "{{n}} 条告警",
+    "updated": "更新于 {{time}}",
+    "signedOut": "请打开 App 重新登录",
+    "noHub": "请打开 App 添加服务端",
+    "noDevices": "请在 App 中选择设备",
+    "loading": "正在等待数据，请打开 App 刷新",
+    "detailsHidden": "打开 App 查看详情",
+    "criticalFiring": "严重告警"
   }
 }
