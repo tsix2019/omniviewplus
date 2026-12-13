@@ -42,7 +42,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: hub
-          image: "{{ .Values.hub.image.repository }}:{{ .Values.hub.image.tag | default .Chart.AppVersion }}"
+          image: {{ include "omniviewplus.image" (list .Values.hub.image .Chart.AppVersion) | quote }}
           imagePullPolicy: {{ .Values.hub.image.pullPolicy | quote }}
           {{- if or .Values.hub.publicUrl .Values.hub.trustedProxies .Values.hub.extraEnv }}
           env:

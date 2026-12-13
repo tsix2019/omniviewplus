@@ -219,7 +219,7 @@ func TestRefusesReviewProbes(t *testing.T) {
 	render(t, append(slices.Clone(agent), "--set", "agent.state.hostPath=/var/lib/ovp-agent-k8s/cluster-a")...)
 	refuse(t, "hub.extraEnv: OVP_MASTER_KEY holds a secret", "supersecret",
 		"--set", "hub.extraEnv[0].name=OVP_MASTER_KEY", "--set", "hub.extraEnv[0].value=supersecret")
-	for _, name := range []string{"OVP_BACKUP_S3_SECRET_KEY", "OVP_BACKUP_S3_ACCESS_KEY", "MY_PASSWORD", "OVP_ENROLL_TOKEN"} {
+	for _, name := range []string{"OVP_BACKUP_S3_SECRET_KEY", "OVP_BACKUP_S3_ACCESS_KEY", "MY_PASSWORD", "OVP_TOKEN"} {
 		refuse(t, "holds a secret", "supersecret", append(slices.Clone(agent),
 			"--set", "agent.extraEnv[0].name="+name, "--set", "agent.extraEnv[0].value=supersecret")...)
 	}

@@ -1,8 +1,8 @@
 {{- if .Values.agent.enabled }}
-{{- if and (not .Values.agent.enrollToken) (not .Values.agent.existingSecret) }}
+{{- if and (not (include "omniviewplus.agent.enrollToken" .)) (not .Values.agent.existingSecret) }}
 {{- fail "agent.enabled needs an enrollment token: set agent.existingSecret (recommended) or agent.enrollToken" }}
 {{- end }}
-{{- $image := printf "%s:%s" .Values.agent.image.repository (.Values.agent.image.tag | default .Chart.AppVersion) }}
+{{- $image := include "omniviewplus.image" (list .Values.agent.image .Chart.AppVersion) }}
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
@@ -53,7 +53,7 @@ spec:
         # it to user 10001, the agent's user, and is the only step that runs as
         # root. It needs CHOWN and nothing else: chmod runs while root still
         # owns the directory. It only takes over an empty directory, which is
-        # what the kubelet creates: a directory with contents not owned by
+        # what the kubelet creates (and fails if it cannot list it): a directory with contents not owned by
         # 10001, or owned by another user (chmod fails), stops the pod. The
         # path itself is limited to /var/lib/ovp-agent-k8s (omniviewplus.validate).
         - name: state-dir
@@ -62,7 +62,7 @@ spec:
           command:
             - /bin/sh
             - -c
-            - 'd=/var/lib/ovp-agent; if [ "$(stat -c %u:%g "$d")" != 10001:10001 ]; then [ -z "$(ls -A "$d")" ] || { echo "$d is not empty and not owned by 10001: not taking it over" >&2; exit 1; }; chmod 0700 "$d" && chown 10001:10001 "$d"; fi'
+            - 'd=/var/lib/ovp-agent; if [ "$(stat -c %u:%g "$d")" != 10001:10001 ]; then e=$(ls -A "$d") || { echo "cannot list $d: not taking it over" >&2; exit 1; }; [ -z "$e" ] || { echo "$d is not empty and not owned by 10001: not taking it over" >&2; exit 1; }; chmod 0700 "$d" && chown 10001:10001 "$d"; fi'
           securityContext:
             runAsUser: 0
             runAsGroup: 0

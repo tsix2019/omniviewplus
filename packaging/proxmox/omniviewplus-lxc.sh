@@ -76,6 +76,10 @@ VERSION=''
 # CT_CREATED: this run created container $CTID; CT_DONE: the install finished.
 CT_CREATED=0
 CT_DONE=0
+# RUN_MARKER: a random word this run writes into the description of the
+# container it creates. Cleanup destroys $CTID only while it still carries
+# it, never a container someone else created under the same ID meanwhile.
+RUN_MARKER=''
 
 TMP=''
 ARCH=''
@@ -168,7 +172,7 @@ parse_args() {
 check_host() {
   [ "$(id -u)" -eq 0 ] || die "please run as root on the Proxmox VE node"
   local tool
-  for tool in pct pveam pvesh pvesm curl openssl sha256sum tar; do
+  for tool in pct pveam pvesh pvesm curl openssl sha256sum tar od; do
     command -v "$tool" >/dev/null 2>&1 || die "$tool not found: run this on a Proxmox VE node"
   done
 }
@@ -359,7 +363,7 @@ create_container() {
     --net0 "$net" \
     --onboot 1 \
     --tags omniviewplus \
-    --description 'OmniViewPlus hub (https://github.com/tsix2019/omniviewplus)' >/dev/null ||
+    --description "OmniViewPlus hub (https://github.com/tsix2019/omniviewplus) $RUN_MARKER" >/dev/null ||
     die "pct create failed"
   CT_CREATED=1
   pct start "$CTID" || die "pct start $CTID failed"
@@ -453,6 +457,12 @@ cleanup() {
     if [ "$KEEP_ON_FAILURE" -eq 1 ]; then
       log "keeping the unfinished container $CTID (--keep-on-failure); remove it with: pct stop $CTID; pct destroy $CTID"
     else
+      local conf
+      conf=$(pct config "$CTID" 2>/dev/null) || conf=''
+      if [ -z "$RUN_MARKER" ] || ! grep -qF -- "$RUN_MARKER" <<<"$conf"; then
+        log "warning: container $CTID does not carry this run's marker ($RUN_MARKER) any more; not destroying it"
+        return 0
+      fi
       log "removing the unfinished container $CTID"
       pct stop "$CTID" >/dev/null 2>&1 || true
       pct destroy "$CTID" >/dev/null 2>&1 ||
@@ -467,6 +477,8 @@ main() {
   host_arch
   TMP=$(mktemp -d)
   trap cleanup EXIT
+  RUN_MARKER="ovp-run-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
+  check_value "run marker" "$RUN_MARKER" 'ovp-run-[0-9a-f]{16}'
   trap 'exit 1' INT TERM
   # Everything is verified before a container is created.
   check_release_key

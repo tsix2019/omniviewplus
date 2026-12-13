@@ -15,6 +15,8 @@ hub:
     repository: ghcr.io/tsix2019/omniviewplus-hub
     # -- Image tag. Empty means the chart's appVersion (the release the chart was published with).
     tag: ""
+    # -- Pin the image by digest (sha256:<64 hex digits>). Takes precedence over tag.
+    digest: ""
     pullPolicy: IfNotPresent
   # -- Address users and agents reach the hub at, e.g. https://mon.example.com.
   # Sets OVP_PUBLIC_URL; used in install commands and notification links.
@@ -41,6 +43,9 @@ hub:
     className: ""
     # -- The hub holds long-lived connections (agent WebSockets, live updates).
     # Raise your controller's read timeout here.
+    # Annotations are passed to the Ingress as given. Controller-specific ones,
+    # snippets in particular (e.g. nginx configuration-snippet), can change how
+    # the controller routes this host; what you put here is your responsibility.
     annotations: {}
     host: mon.example.com
     path: /
@@ -72,6 +77,8 @@ agent:
     repository: ghcr.io/tsix2019/omniviewplus-agent
     # -- Image tag. Empty means the chart's appVersion.
     tag: ""
+    # -- Pin the image by digest (sha256:<64 hex digits>). Takes precedence over tag.
+    digest: ""
     pullPolicy: IfNotPresent
   # -- Hub address. Empty means the hub deployed by this release (its Service
   # inside the cluster). Required when hub.enabled is false. No user name or
@@ -81,7 +88,8 @@ agent:
   existingSecret: ""
   # -- Key inside the Secret that holds the token.
   secretKey: enroll-token
-  # -- Enrollment token. The chart stores it in a Secret of its own.
+  # -- Enrollment token. The chart stores it in a Secret of its own. One
+  # trailing newline is removed (--set-file agent.enrollToken=<file> works).
   # Prefer existingSecret so that the token does not end up in your values file
   # or in Helm's release history.
   enrollToken: ""

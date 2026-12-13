@@ -33,8 +33,8 @@ const (
 	release     = "ovp"
 	namespace   = "monitoring"
 
-	hubImage   = "ghcr.io/tsix2019/omniviewplus-hub:"
-	agentImage = "ghcr.io/tsix2019/omniviewplus-agent:"
+	hubImage   = "ghcr.io/tsix2019/omniviewplus-hub"
+	agentImage = "ghcr.io/tsix2019/omniviewplus-agent"
 	// imageUID is the user both images run as (deploy/Dockerfile.*).
 	imageUID = 10001
 )
@@ -170,6 +170,15 @@ type (
 		} `yaml:"httpGet"`
 	}
 )
+
+// imageRef is a tag or a digest after the repository.
+var imageRef = regexp.MustCompile(`^(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}|@sha256:[a-f0-9]{64})$`)
+
+// isImage reports whether image is repo with a tag or a digest.
+func isImage(image, repo string) bool {
+	rest, ok := strings.CutPrefix(image, repo)
+	return ok && imageRef.MatchString(rest)
+}
 
 // helmPath returns helm's path or skips the test (fails it with OVP_TEST_HELM).
 func helmPath(t *testing.T) string {
@@ -398,7 +407,8 @@ func checkPodCommon(t *testing.T, where string, p podSpec) {
 			t.Errorf("%s: capabilities do not drop ALL", cw)
 		}
 		for _, e := range c.Env {
-			if (slices.Contains(secretEnv, e.Name) || secretName.MatchString(e.Name)) && e.Value != nil {
+			// packaging/nas's isSecretVar: *_FILE names hold a path.
+			if (slices.Contains(secretEnv, e.Name) || (secretName.MatchString(e.Name) && !strings.HasSuffix(e.Name, "_FILE"))) && e.Value != nil {
 				t.Errorf("%s: %s has a literal value; it must come from a Secret", cw, e.Name)
 			}
 		}
@@ -427,8 +437,8 @@ func checkHub(t *testing.T, where string, m manifest) {
 		t.Fatalf("%s: %d init containers and %d containers, want 0 and 1", where, len(p.InitContainers), len(p.Containers))
 	}
 	c := p.Containers[0]
-	if !strings.HasPrefix(c.Image, hubImage) {
-		t.Errorf("%s: image %q does not start with %q", where, c.Image, hubImage)
+	if !isImage(c.Image, hubImage) {
+		t.Errorf("%s: image %q is not %s:<tag> or %s@sha256:<digest>", where, c.Image, hubImage, hubImage)
 	}
 	if c.SecurityContext != nil && c.SecurityContext.Capabilities != nil && len(c.SecurityContext.Capabilities.Add) > 0 {
 		t.Errorf("%s: adds capabilities %v", where, c.SecurityContext.Capabilities.Add)
@@ -482,9 +492,10 @@ const (
 // agentStateScript is the only thing that runs as root: it hands a state
 // directory the kubelet created (root, 0755, empty) to the agent's user. It
 // needs CHOWN for chown; chmod runs while root still owns the directory, so
-// FOWNER is not needed. A directory with contents, or one that belongs to
-// another user (chmod fails), stops the pod instead of being taken over.
-const agentStateScript = `d=/var/lib/ovp-agent; if [ "$(stat -c %u:%g "$d")" != 10001:10001 ]; then [ -z "$(ls -A "$d")" ] || { echo "$d is not empty and not owned by 10001: not taking it over" >&2; exit 1; }; chmod 0700 "$d" && chown 10001:10001 "$d"; fi`
+// FOWNER is not needed. A directory with contents, one it cannot list, or one
+// that belongs to another user (chmod fails) stops the pod instead of being
+// taken over. TestStateScript runs it against fake tools.
+const agentStateScript = `d=/var/lib/ovp-agent; if [ "$(stat -c %u:%g "$d")" != 10001:10001 ]; then e=$(ls -A "$d") || { echo "cannot list $d: not taking it over" >&2; exit 1; }; [ -z "$e" ] || { echo "$d is not empty and not owned by 10001: not taking it over" >&2; exit 1; }; chmod 0700 "$d" && chown 10001:10001 "$d"; fi`
 
 // agentStateHostPath is what agent.state.hostPath may be: the chart's own
 // directory or one directory below it (the template refuses anything else).
@@ -509,7 +520,7 @@ func checkAgent(t *testing.T, where string, m manifest) {
 		t.Fatalf("%s: %d containers, want 1", where, len(p.Containers))
 	}
 	c := p.Containers[0]
-	if c.Name != "agent" || !strings.HasPrefix(c.Image, agentImage) || len(c.Command) > 0 {
+	if c.Name != "agent" || !isImage(c.Image, agentImage) || len(c.Command) > 0 {
 		t.Errorf("%s: container %s, image %q, command %v; want agent, %s..., the image's command", where, c.Name, c.Image, c.Command, agentImage)
 	}
 	if sc := c.SecurityContext; sc == nil || sc.RunAsNonRoot == nil || !*sc.RunAsNonRoot || sc.RunAsUser == nil || *sc.RunAsUser != imageUID ||

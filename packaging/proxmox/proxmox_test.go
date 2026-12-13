@@ -26,6 +26,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strings"
@@ -420,6 +421,21 @@ case "$1" in
   status)
     echo "pct $*" >>"$FAKE_DIR/log"
     exit 2 ;;
+  create)
+    echo "pct $*" >>"$FAKE_DIR/log"
+    [ -z "${FAKE_FAIL_CREATE:-}" ] || exit 1
+    while [ $# -gt 0 ]; do
+      [ "$1" = --description ] && printf '%s' "$2" >"$FAKE_DIR/description"
+      shift
+    done ;;
+  config)
+    echo "pct $*" >>"$FAKE_DIR/log"
+    if [ -n "${FAKE_OTHER_CONTAINER:-}" ]; then
+      echo "description: somebody else's container"
+    else
+      echo "arch: amd64"
+      echo "description: $(cat "$FAKE_DIR/description")"
+    fi ;;
   push)
     echo "pct $*" >>"$FAKE_DIR/log"
     cp "$3" "$FAKE_DIR/pushed" ;;
@@ -540,7 +556,7 @@ func TestInstallsAVerifiedRelease(t *testing.T) {
 		"pveam download local " + tmpl,
 		"pvesh get /cluster/nextid",
 		"pvesm status --storage local-lvm",
-		"pct create 123 local:vztmpl/" + tmpl + " --hostname omniviewplus --ostype debian --unprivileged 1 --features nesting=1 --cores 1 --memory 512 --swap 512 --rootfs local-lvm:4 --net0 name=eth0,bridge=vmbr0,ip=dhcp --onboot 1 --tags omniviewplus --description OmniViewPlus hub (https://github.com/tsix2019/omniviewplus)",
+		"pct create 123 local:vztmpl/" + tmpl + " --hostname omniviewplus --ostype debian --unprivileged 1 --features nesting=1 --cores 1 --memory 512 --swap 512 --rootfs local-lvm:4 --net0 name=eth0,bridge=vmbr0,ip=dhcp --onboot 1 --tags omniviewplus --description OmniViewPlus hub (https://github.com/tsix2019/omniviewplus) ovp-run-",
 		"pct start 123",
 		"pct exec 123 -- hostname -I",
 		"pct exec 123 -- env DEBIAN_FRONTEND=noninteractive apt-get -qq update",
@@ -554,9 +570,12 @@ func TestInstallsAVerifiedRelease(t *testing.T) {
 		t.Fatalf("calls:\n%s\nwant %d calls:\n%s", r.log, len(wantLog), strings.Join(wantLog, "\n"))
 	}
 	for i, want := range wantLog {
-		if !strings.HasPrefix(lines[i], want) || (!strings.HasSuffix(want, " ") && lines[i] != want) {
+		if !strings.HasPrefix(lines[i], want) || (!strings.HasSuffix(want, " ") && !strings.HasSuffix(want, "ovp-run-") && lines[i] != want) {
 			t.Errorf("call %d is\n  %s\nwant\n  %s", i+1, lines[i], want)
 		}
+	}
+	if !regexp.MustCompile(` ovp-run-[0-9a-f]{16}$`).MatchString(lines[6]) {
+		t.Errorf("pct create does not end with a run marker: %q", lines[6])
 	}
 	if !strings.HasSuffix(lines[11], " /root/ovp-hub.tar.gz --perms 0600") {
 		t.Errorf("the archive is pushed as %q", lines[11])
@@ -822,14 +841,31 @@ func TestRemovesAnUnfinishedContainer(t *testing.T) {
 			if r.err == nil || !strings.Contains(r.out, c.want) {
 				t.Fatalf("want a failure with %q: %v\n%s", c.want, r.err, r.out)
 			}
-			destroyed := strings.Contains(r.log, "pct stop 123\npct destroy 123\n")
+			destroyed := strings.Contains(r.log, "pct config 123\npct stop 123\npct destroy 123\n")
 			if destroyed == c.keep {
 				t.Errorf("destroyed=%v with --keep-on-failure=%v:\n%s", destroyed, c.keep, r.log)
 			}
 		})
 	}
+	// pct create fails (the ID was taken meanwhile): nothing is ours to destroy.
+	r := run(t, g, script, "export FAKE_FAIL_CREATE=1")
+	if r.err == nil || !strings.Contains(r.out, "pct create failed") {
+		t.Fatalf("want pct create failed: %v\n%s", r.err, r.out)
+	}
+	if strings.Contains(r.log, "pct destroy") || strings.Contains(r.log, "pct stop") || strings.Contains(r.log, "pct config") {
+		t.Errorf("touched container 123 after a failed pct create:\n%s", r.log)
+	}
+	// The container under our ID no longer carries this run's marker:
+	// somebody else's, so it is left alone.
+	r = run(t, g, script, "export FAKE_FAIL_INSTALL=1 FAKE_OTHER_CONTAINER=1", "--no-os-upgrade")
+	if r.err == nil || !strings.Contains(r.out, "does not carry this run's marker") {
+		t.Fatalf("want the marker warning: %v\n%s", r.err, r.out)
+	}
+	if strings.Contains(r.log, "pct destroy") || strings.Contains(r.log, "pct stop") || !strings.Contains(r.log, "pct config 123") {
+		t.Errorf("want pct config and no stop or destroy:\n%s", r.log)
+	}
 	// A refusal before pct create destroys nothing (no container is ours).
-	r := run(t, g, script, ":", "--bridge", "bad,x")
+	r = run(t, g, script, ":", "--bridge", "bad,x")
 	if strings.Contains(r.log, "pct destroy") {
 		t.Errorf("destroyed a container it did not create:\n%s", r.log)
 	}

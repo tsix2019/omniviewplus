@@ -103,6 +103,7 @@ whatever is enabled. Values are also quoted where they are used.
 {{- $v := index $.Values $c }}
 {{- include "omniviewplus.match" (list (printf "%s.image.repository" $c) $v.image.repository $repo "an image repository such as ghcr.io/tsix2019/omniviewplus-hub") }}
 {{- with $v.image.tag }}{{ include "omniviewplus.match" (list (printf "%s.image.tag" $c) . $tag "an image tag") }}{{ end }}
+{{- with $v.image.digest }}{{ include "omniviewplus.match" (list (printf "%s.image.digest" $c) . "^sha256:[a-f0-9]{64}$" "a digest such as sha256:<64 hex digits>") }}{{ end }}
 {{- include "omniviewplus.match" (list (printf "%s.image.pullPolicy" $c) $v.image.pullPolicy "^(Always|IfNotPresent|Never)$" "Always, IfNotPresent or Never") }}
 {{- include "omniviewplus.checkEnv" (list (printf "%s.extraEnv" $c) $v.extraEnv) }}
 {{- range $k, $_ := $v.podAnnotations }}
@@ -134,7 +135,7 @@ whatever is enabled. Values are also quoted where they are used.
 {{- end }}
 {{- with .Values.agent.existingSecret }}{{ include "omniviewplus.match" (list "agent.existingSecret" . $dnsSub "the name of a Secret") }}{{ end }}
 {{- include "omniviewplus.match" (list "agent.secretKey" .Values.agent.secretKey "^[-._A-Za-z0-9]+$" "a Secret key (A-Z, a-z, 0-9, -, _, .)") }}
-{{- with .Values.agent.enrollToken }}{{ include "omniviewplus.match" (list "agent.enrollToken" . "^[A-Za-z0-9_-]+$" "an enrollment token (ovp_enr_...)") }}{{ end }}
+{{- with include "omniviewplus.agent.enrollToken" . }}{{ include "omniviewplus.match" (list "agent.enrollToken" . "^[A-Za-z0-9_-]+$" "an enrollment token (ovp_enr_...)") }}{{ end }}
 {{- /*
 The state directory is the hostPath that the init container chmods and
 chowns as root on every node, so only a directory of the chart's own is
@@ -147,19 +148,51 @@ allowed: /var/lib/ovp-agent-k8s or one directory below it. Never /, /var/lib,
 {{- end }}
 
 {{/*
-checkEnv NAME LIST: extraEnv entries need a valid name, and a variable that
-carries a secret (OVP_MASTER_KEY, tokens, passwords, keys) must come from a
-Secret (valueFrom), not a literal value anyone who can read pods can see.
+checkEnv NAME LIST: extraEnv entries need a valid name and must not set a
+variable the chart or the image sets itself (OVP_HUB, the token, HOST_*, the
+install type, the data and state directories, the listen address): those
+are fixed or have their own setting, which is checked. A variable that
+carries a secret must come from a Secret (valueFrom), not a literal value
+anyone who can read pods can see. The secret rule is packaging/nas's
+(isSecretVar): the listed names, or TOKEN, SECRET, PASSWORD, PASSWD or
+PRIVATE in the name unless it ends in _FILE (a path, like OVP_TLS_KEY).
 Call with: list "<setting>" <list>
 */}}
 {{- define "omniviewplus.checkEnv" -}}
 {{- $name := index . 0 }}
+{{- $owned := list "OVP_HUB" "OVP_ENROLL_TOKEN" "OVP_PUBLIC_URL" "OVP_TRUSTED_PROXIES" "OVP_INSTALL_TYPE" "OVP_STATE_DIR" "OVP_DATA_DIR" "OVP_LISTEN" }}
+{{- $secrets := list "OVP_TOKEN" "OVP_ENROLL_TOKEN" "OVP_MASTER_KEY" "OVP_BACKUP_S3_ACCESS_KEY" "OVP_BACKUP_S3_SECRET_KEY" }}
 {{- range (index . 1) }}
 {{- if not (and (kindIs "map" .) (regexMatch "^[A-Za-z_][A-Za-z0-9_]*$" (toString .name))) }}
 {{- fail (printf "%s: every entry needs a name made of A-Z, a-z, 0-9 and _" $name) }}
 {{- end }}
-{{- if and (hasKey . "value") (regexMatch "(?i)TOKEN|SECRET|PASSWORD|PASSWD|PRIVATE|MASTER_KEY|_KEY$" .name) }}
+{{- if or (has (upper .name) $owned) (hasPrefix "HOST_" (upper .name)) }}
+{{- fail (printf "%s: %s is set by the chart or the image; use its own setting instead of extraEnv" $name .name) }}
+{{- end }}
+{{- $secret := or (has .name $secrets) (and (regexMatch "TOKEN|SECRET|PASSWORD|PASSWD|PRIVATE" .name) (not (hasSuffix "_FILE" .name))) }}
+{{- if and (hasKey . "value") $secret }}
 {{- fail (printf "%s: %s holds a secret; take it from a Secret with valueFrom.secretKeyRef (or hub.envFromSecret), not a literal value" $name .name) }}
 {{- end }}
 {{- end }}
+{{- end }}
+
+{{/*
+image IMAGE APPVERSION: repository@digest when image.digest is set, else
+repository:tag, the tag defaulting to the chart's appVersion.
+*/}}
+{{- define "omniviewplus.image" -}}
+{{- $i := index . 0 }}
+{{- if $i.digest }}
+{{- printf "%s@%s" $i.repository $i.digest }}
+{{- else }}
+{{- printf "%s:%s" $i.repository ($i.tag | default (index . 1)) }}
+{{- end }}
+{{- end }}
+
+{{/*
+The enrollment token without one trailing newline, so that
+--set-file agent.enrollToken=<file> works with a file that ends in one.
+*/}}
+{{- define "omniviewplus.agent.enrollToken" -}}
+{{- .Values.agent.enrollToken | toString | trimSuffix "\n" }}
 {{- end }}

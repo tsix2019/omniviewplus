@@ -232,6 +232,16 @@ refuse agent-apparmor 'agent.podAnnotations must not set AppArmor or seccomp pro
   --set 'agent.podAnnotations.container\.apparmor\.security\.beta\.kubernetes\.io/agent=unconfined'
 refuse hub-seccomp 'hub.podAnnotations must not set AppArmor or seccomp profiles' \
   --set 'hub.podAnnotations.seccomp\.security\.alpha\.kubernetes\.io/pod=unconfined'
+# extraEnv can't override what the chart sets (here: around the P3-r check).
+refuse agent-env-owned 'agent.extraEnv: OVP_HUB is set by the chart or the image' \
+  --set agent.enabled=true --set agent.existingSecret=s --set 'agent.extraEnv[0].name=OVP_HUB' --set 'agent.extraEnv[0].value=https://u:p@h'
+# Images pinned by digest.
+digest=sha256:$(printf '0123456789abcdef%.0s' 1 2 3 4)
+out=$(render digest --set "hub.image.digest=$digest" --set "agent.image.digest=$digest" --set agent.enabled=true --set agent.existingSecret=s)
+conform digest "$out"
+has digest "$out" "image: \"ghcr.io/tsix2019/omniviewplus-hub@$digest\""
+has digest "$out" "image: \"ghcr.io/tsix2019/omniviewplus-agent@$digest\""
+refuse digest-bad 'hub.image.digest must be a digest' --set hub.image.digest=sha256:abc
 refuse agent-hub-userinfo 'agent.hubUrl must not contain a user name or password' \
   --set agent.enabled=true --set agent.existingSecret=ovp-enroll --set 'agent.hubUrl=https://u:p@mon.example.com'
 
