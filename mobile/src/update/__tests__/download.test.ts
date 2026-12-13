@@ -108,6 +108,8 @@ describe('guardedFetcher', () => {
     expect(res.status).toBe(200);
     expect(raw).toHaveBeenCalledTimes(2);
     for (const call of raw.mock.calls) expect(call[1].headers).toEqual({ 'User-Agent': 'OmniViewPlus' });
+    // Ends the transfer and with it the request's timers.
+    await res.body?.getReader().cancel();
   });
 
   it('never contacts a host outside GitHub and the starting origin', async () => {
@@ -344,7 +346,14 @@ describe('timedFetcher', () => {
   });
 
   it('keeps the final URL so the API host check still applies', async () => {
-    const res = { ...response({ chunks: [bytes('{}')] }), url: 'https://evil.example/x' };
-    await expect(fetchLatestRelease(timedFetcher(async () => res))).rejects.toMatchObject({ reason: 'bad_response' });
+    jest.useFakeTimers();
+    try {
+      const res = { ...response({ chunks: [bytes('{}')] }), url: 'https://evil.example/x' };
+      await expect(fetchLatestRelease(timedFetcher(async () => res))).rejects.toMatchObject({ reason: 'bad_response' });
+      // The refused body is cancelled, which stops the request's timers at once.
+      expect(jest.getTimerCount()).toBe(0);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

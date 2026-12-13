@@ -253,6 +253,9 @@ describe('AlertDetailScreen opened to review an acknowledgement (P4-s)', () => {
     const stored = new QueryClient();
     stored.setQueryData(hubQueryKey(fake.hub.id, ...keys.alert(9)), FIRING, { updatedAt: Date.now() - 60_000 });
     await act(async () => hydrate(client, dehydrate(stored)));
+    // Its unobserved query would otherwise keep a 5-minute garbage-collection
+    // timer alive after the test, and Jest's worker with it.
+    stored.clear();
     expect(await screen.findByText('Disk almost full')).toBeOnTheScreen();
     expect(screen.queryByText('Acknowledge this alert on Home?')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Acknowledge' })).toBeNull();

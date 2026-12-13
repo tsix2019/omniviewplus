@@ -111,13 +111,29 @@ export function parseRelease(raw: unknown): ReleaseInfo {
 const tooLarge = (what: string, limit: number) => new ReleaseError('bad_response', `${what} exceeds ${limit} bytes`);
 
 /**
+ * Cancels the body of a response that is refused before it is read, so the
+ * transfer (and the fetcher's timers, which stop when the body is cancelled
+ * or read to the end) ends now rather than at the fetcher's time-out.
+ */
+async function releaseBody(response: FetchResponse): Promise<void> {
+  try {
+    await response.body?.getReader().cancel();
+  } catch {
+    // Nothing to release.
+  }
+}
+
+/**
  * Reads the body, refusing more than limit bytes: first by the declared
  * Content-Length, then while streaming (the reader is cancelled at the first
  * chunk past the cap), or, without a readable body, after arrayBuffer().
  */
 async function readCapped(response: FetchResponse, limit: number, what: string): Promise<Uint8Array> {
   const declared = response.headers?.get('content-length')?.trim();
-  if (declared !== undefined && /^[0-9]+$/.test(declared) && Number(declared) > limit) throw tooLarge(what, limit);
+  if (declared !== undefined && /^[0-9]+$/.test(declared) && Number(declared) > limit) {
+    await releaseBody(response);
+    throw tooLarge(what, limit);
+  }
   const reader = response.body?.getReader();
   if (reader === undefined) {
     let buffer: ArrayBuffer;
@@ -171,6 +187,7 @@ export async function fetchLatestRelease(fetcher: Fetcher = defaultFetcher): Pro
   if (!response.ok) throw new ReleaseError('network', `release check failed: HTTP ${response.status}`);
   // Like Go, refuse an answer redirected to another host.
   if (typeof response.url === 'string' && response.url !== '' && !response.url.startsWith(`${API_ORIGIN}/`)) {
+    await releaseBody(response);
     throw new ReleaseError('bad_response', 'release response came from another host');
   }
   const bytes = await readCapped(response, MAX_API_BYTES, 'release response');
