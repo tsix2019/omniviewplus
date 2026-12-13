@@ -18,9 +18,12 @@ const { AndroidConfig, withAndroidManifest, withDangerousMod } = require('expo/c
 const BACKUP_RULES_RESOURCE = 'ovp_backup_rules';
 const DATA_EXTRACTION_RULES_RESOURCE = 'ovp_data_extraction_rules';
 
+// expo.modules.widgets.xml is where expo-widgets keeps what the widgets show
+// (hub name, device names, the alert title): it stays on this phone too.
 const PLAIN_PREFS_ONLY = [
   '    <include domain="sharedpref" path="."/>',
   '    <exclude domain="sharedpref" path="SecureStore"/>',
+  '    <exclude domain="sharedpref" path="expo.modules.widgets.xml"/>',
 ].join('\n');
 
 // Android 11 and lower (android:fullBackupContent).

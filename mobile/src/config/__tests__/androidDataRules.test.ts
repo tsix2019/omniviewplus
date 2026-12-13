@@ -24,10 +24,16 @@ function section(xml: string, name: string): string[] {
     .filter((line) => line.startsWith('<include') || line.startsWith('<exclude'));
 }
 
-// Only these may leave the phone: shared preferences other than secure-store's.
-// AsyncStorage (the hub list, the preferences and the persisted query cache)
-// lives in the RKStorage database, which is not included and so stays behind.
-const ONLY_PLAIN_PREFS = ['<include domain="sharedpref" path="."/>', '<exclude domain="sharedpref" path="SecureStore"/>'];
+// Only these may leave the phone: shared preferences other than secure-store's
+// and the widgets' (expo-widgets keeps the hub name, device names and the
+// alert title there, p4-04 Task 8 review M7). AsyncStorage (the hub list, the
+// preferences and the persisted query cache) lives in the RKStorage
+// database, which is not included and so stays behind.
+const ONLY_PLAIN_PREFS = [
+  '<include domain="sharedpref" path="."/>',
+  '<exclude domain="sharedpref" path="SecureStore"/>',
+  '<exclude domain="sharedpref" path="expo.modules.widgets.xml"/>',
+];
 
 describe('Android backup and device-transfer rules', () => {
   it('replaces the expo-secure-store rules with the app’s own', () => {

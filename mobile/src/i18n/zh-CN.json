@@ -486,6 +486,7 @@
     "mem": "内存",
     "disk": "磁盘",
     "deviceOffline": "离线",
+    "notConnected": "未连接",
     "noAlerts": "没有进行中的告警",
     "firingCount": "{{n}} 条告警",
     "updated": "更新于 {{time}}",

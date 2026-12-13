@@ -1,34 +1,29 @@
 import { features } from '@/config/features';
 import i18n from '@/i18n';
-import { openAlertUrl } from '@/push/response';
+import { openAlertUrl } from '@/push/deepLink';
 import { usePushStatus } from '@/push/store';
-import { getHubTokens, useHubs, type HubRecord, type HubsState } from '@/stores/hubs';
+import { getHubTokens, useHubs, type HubRecord } from '@/stores/hubs';
+import { isStoreLoaded } from '@/stores/persistSafety';
 import { usePrefs } from '@/stores/prefs';
 import type { HubTokens } from '@/stores/secureTokens';
+import { whenHydrated } from '@/stores/whenHydrated';
 
 import { widgetLabels, type WidgetLabels } from './labels';
-import { buildWidgetProps, type WidgetPropsInput, type WidgetPropsSet } from './props';
+import { buildWidgetProps, type WidgetPropsInput } from './props';
 import { ongoingAlert, widgetSet } from './registry';
 import { fetchSummary, type MobileSummary, type SummaryResult } from './summary';
+import { createRefreshThrottle, type RefreshOutcome, type RefreshThrottle } from './throttle';
 import type { OngoingAlert, WidgetSet } from './types';
 
-/**
- * "throttled": the same refresh ran less than REFRESH_MIN_INTERVAL_MS ago (a
- * catch-up refresh is scheduled). "superseded": the hub the widgets show
- * changed while the summary was loading, so the answer was dropped.
- */
-export type RefreshOutcome = 'skipped' | 'ok' | 'signedOut' | 'noHub' | 'error' | 'throttled' | 'superseded';
+export type { RefreshOutcome, RefreshThrottle };
 
-type HubState = Pick<HubsState, 'hubs' | 'activeHubId'>;
+/** The last summary drawn, kept in memory only, so a settings change can redraw without the network. */
+export interface SnapshotMemory {
+  last: { identity: string; summary: MobileSummary } | null;
+}
 
-export interface RefreshThrottle {
-  /**
-   * Runs `task` unless a refresh with the same key started less than the
-   * interval ago; then it calls `retry` once the interval is over. A running
-   * refresh with the same key is shared; different ones run one at a time.
-   * Never rejects (a failed task counts as "error").
-   */
-  run(key: string, force: boolean, task: () => Promise<RefreshOutcome>, retry: () => void): Promise<RefreshOutcome>;
+export function createSnapshotMemory(): SnapshotMemory {
+  return { last: null };
 }
 
 export interface RefreshDeps {
@@ -42,10 +37,13 @@ export interface RefreshDeps {
   labels(): WidgetLabels;
   /** Live Activity / ongoing notification only where push via the relay works (spec 9). */
   ongoingAllowed(hub: HubRecord): boolean;
-  /** The user hides notification details (pushPrivacy "generic"); default false. */
+  /** The user hides notification details (pushPrivacy "generic"); default false. Read when drawing. */
   hideDetails?(): boolean;
+  /** Resolves once the hubs, preferences and push status are loaded; awaited before anything is read (review I2). */
+  ready?(): Promise<void>;
   /** Without one every call refreshes (tests); the app's default deps carry the shared throttle. */
   throttle?: RefreshThrottle | null;
+  memory?: SnapshotMemory;
 }
 
 export interface RefreshOptions {
@@ -67,55 +65,25 @@ export function widgetHub(state: { hubs: readonly HubRecord[]; activeHubId: stri
 }
 
 /** Which session's data the widgets show: another value means the old data must go. */
-function hubIdentity(hub: HubRecord | null): string | null {
+export function widgetHubIdentity(hub: HubRecord | null): string | null {
   return hub ? `${hub.id}|${hub.user.id}|${hub.instanceId ?? ''}|${hub.signedOut ? 'out' : 'in'}` : null;
 }
 
-export function createRefreshThrottle(options: {
-  minIntervalMs: number;
-  now?: () => number;
-  schedule?: (fn: () => void, ms: number) => void;
-}): RefreshThrottle {
-  const now = options.now ?? Date.now;
-  const schedule = options.schedule ?? ((fn: () => void, ms: number) => void setTimeout(fn, ms));
-  let last: { key: string; at: number } | null = null;
-  let running: { key: string; promise: Promise<RefreshOutcome> } | null = null;
-  let tail: Promise<unknown> = Promise.resolve();
-  let retryPending = false;
-
-  return {
-    run(key, force, task, retry) {
-      if (running && running.key === key) return running.promise;
-      const at = now();
-      const elapsed = last && last.key === key ? at - last.at : Infinity;
-      // A clock set back counts as "long ago".
-      if (!force && elapsed >= 0 && elapsed < options.minIntervalMs) {
-        if (!retryPending) {
-          retryPending = true;
-          schedule(() => {
-            retryPending = false;
-            retry();
-          }, options.minIntervalMs - elapsed);
-        }
-        return Promise.resolve('throttled');
-      }
-      last = { key, at };
-      const promise = tail.then(task).then(
-        (outcome) => outcome,
-        (): RefreshOutcome => 'error',
-      );
-      const entry = { key, promise };
-      running = entry;
-      tail = promise;
-      void promise.then(() => {
-        if (running === entry) running = null;
-      });
-      return promise;
-    },
-  };
+/** Everything the drawing depends on besides the session and the summary. */
+export function widgetViewKey(deps: RefreshDeps): string {
+  const hub = widgetHub(deps.hubState());
+  return JSON.stringify([
+    hub?.name ?? null,
+    hub ? deps.deviceIds(hub.id) : [],
+    hub ? deps.ongoingAllowed(hub) : false,
+    deps.hideDetails?.() ?? false,
+    // The label strings (the language); JSON leaves out the functions.
+    deps.labels(),
+  ]);
 }
 
 const sharedThrottle = createRefreshThrottle({ minIntervalMs: REFRESH_MIN_INTERVAL_MS });
+const sharedMemory = createSnapshotMemory();
 
 export function defaultRefreshDeps(): RefreshDeps {
   return {
@@ -131,15 +99,40 @@ export function defaultRefreshDeps(): RefreshDeps {
       const state = usePushStatus.getState().hubs[hub.id];
       return prefs.pushEnabled && prefs.pushOngoing && state?.registered === true && state.pushAvailable;
     },
-    hideDetails: () => usePrefs.getState().pushPrivacy === 'generic',
+    // Until the user's choice is known, details count as hidden (review I2).
+    hideDetails: () => !isStoreLoaded(usePrefs) || usePrefs.getState().pushPrivacy === 'generic',
+    ready: async () => {
+      await Promise.all([whenHydrated(useHubs), whenHydrated(usePrefs), whenHydrated(usePushStatus)]);
+    },
     throttle: sharedThrottle,
+    memory: sharedMemory,
   };
 }
 
-function render(widgets: WidgetSet, props: WidgetPropsSet): void {
+/** Draws all three widgets; the privacy setting and the labels are read now, not when a request started. */
+function draw(
+  deps: RefreshDeps,
+  widgets: WidgetSet,
+  state: WidgetPropsInput['state'],
+  hub: HubRecord | null,
+  summary: MobileSummary | null,
+  deviceIdsChosen: boolean,
+): void {
+  const props = buildWidgetProps({
+    state,
+    hubName: hub?.name ?? '',
+    summary,
+    labels: deps.labels(),
+    deviceIdsChosen,
+    hideDetails: deps.hideDetails?.() ?? false,
+  });
   widgets.status.updateSnapshot(props.status);
   widgets.devices.updateSnapshot(props.devices);
   widgets.alert.updateSnapshot(props.alert);
+}
+
+function remember(deps: RefreshDeps, last: SnapshotMemory['last']): void {
+  if (deps.memory) deps.memory.last = last;
 }
 
 async function endOngoing(deps: RefreshDeps): Promise<void> {
@@ -154,8 +147,7 @@ async function syncOngoing(
   deps: RefreshDeps,
   hub: HubRecord,
   summary: MobileSummary,
-  labels: WidgetLabels,
-  hideDetails: boolean,
+  stillShown: () => boolean,
 ): Promise<void> {
   const top = summary.top_alert;
   if (!deps.ongoing) return;
@@ -163,6 +155,8 @@ async function syncOngoing(
     await endOngoing(deps);
     return;
   }
+  const labels = deps.labels();
+  const hideDetails = deps.hideDetails?.() ?? false;
   // Like a "generic" push: no alert title and no hub name on the lock screen.
   const title = hideDetails ? labels.criticalFiring : top.title;
   try {
@@ -183,30 +177,25 @@ async function syncOngoing(
   } catch {
     // Live Activities may be switched off by the user; the widgets still count.
   }
+  // The shown hub changed while the activity was starting: end it again (review M8).
+  if (!stillShown()) await endOngoing(deps);
+}
+
+/** The summary's devices in the order of the current choice (a redraw after the choice changed). */
+function chosenDevices(summary: MobileSummary, ids: readonly number[]): MobileSummary['devices'] {
+  return ids.flatMap((id) => summary.devices.filter((d) => d.id === id));
 }
 
 async function runRefresh(deps: RefreshDeps, widgets: WidgetSet): Promise<RefreshOutcome> {
-  const labels = deps.labels();
-  const hideDetails = deps.hideDetails?.() ?? false;
   const hub = widgetHub(deps.hubState());
-  const identity = hubIdentity(hub);
-  const stillShown = () => hubIdentity(widgetHub(deps.hubState())) === identity;
+  const identity = widgetHubIdentity(hub);
+  const stillShown = () => widgetHubIdentity(widgetHub(deps.hubState())) === identity;
   const deviceIds = hub ? deps.deviceIds(hub.id) : [];
-  const show = (state: WidgetPropsInput['state'], summary: MobileSummary | null) =>
-    render(
-      widgets,
-      buildWidgetProps({
-        state,
-        hubName: hub?.name ?? '',
-        summary,
-        labels,
-        deviceIdsChosen: deviceIds.length > 0,
-        hideDetails,
-      }),
-    );
+  const chosen = deviceIds.length > 0;
 
   if (!hub) {
-    show('noHub', null);
+    draw(deps, widgets, 'noHub', null, null, chosen);
+    remember(deps, null);
     await endOngoing(deps);
     return 'noHub';
   }
@@ -220,7 +209,8 @@ async function runRefresh(deps: RefreshDeps, widgets: WidgetSet): Promise<Refres
     if (!stillShown()) return 'superseded';
   }
   if (!tokens) {
-    show('signedOut', null);
+    draw(deps, widgets, 'signedOut', hub, null, chosen);
+    remember(deps, null);
     await endOngoing(deps);
     return 'signedOut';
   }
@@ -229,28 +219,17 @@ async function runRefresh(deps: RefreshDeps, widgets: WidgetSet): Promise<Refres
   // Another hub, user or session now: this answer must not reach the widgets.
   if (!stillShown()) return 'superseded';
   if (result.kind === 'unauthorized') {
-    show('signedOut', null);
+    draw(deps, widgets, 'signedOut', hub, null, chosen);
+    remember(deps, null);
     await endOngoing(deps);
     return 'signedOut';
   }
+  // A failure keeps the last snapshot.
   if (result.kind === 'error') return 'error';
-  show('ok', result.summary);
-  await syncOngoing(deps, hub, result.summary, labels, hideDetails);
+  draw(deps, widgets, 'ok', hub, result.summary, chosen);
+  remember(deps, { identity: identity ?? '', summary: result.summary });
+  await syncOngoing(deps, hub, result.summary, stillShown);
   return 'ok';
-}
-
-/** Everything the output depends on except the summary itself; a change skips the throttle. */
-function refreshKey(deps: RefreshDeps): string {
-  const hub = widgetHub(deps.hubState());
-  return JSON.stringify([
-    hubIdentity(hub),
-    hub?.name ?? null,
-    hub ? deps.deviceIds(hub.id) : [],
-    hub ? deps.ongoingAllowed(hub) : false,
-    deps.hideDetails?.() ?? false,
-    // The label strings (the language); JSON leaves out the functions.
-    deps.labels(),
-  ]);
 }
 
 export async function refreshWidgets(
@@ -259,6 +238,11 @@ export async function refreshWidgets(
 ): Promise<RefreshOutcome> {
   const widgets = deps.widgets;
   if (!widgets) return 'skipped';
+  try {
+    await deps.ready?.();
+  } catch {
+    return 'error';
+  }
   const task = async (): Promise<RefreshOutcome> => {
     try {
       return await runRefresh(deps, widgets);
@@ -267,61 +251,63 @@ export async function refreshWidgets(
     }
   };
   if (!deps.throttle) return task();
-  return deps.throttle.run(refreshKey(deps), options.force === true, task, () => {
+  const key = JSON.stringify([widgetHubIdentity(widgetHub(deps.hubState())), widgetViewKey(deps)]);
+  return deps.throttle.run(key, options.force === true, task, () => {
     void refreshWidgets(deps);
   });
 }
 
+/**
+ * Redraws the widgets and the ongoing alert for changed settings (hide
+ * details, the ongoing-alert switch, the language, the device choice) from
+ * the summary in memory, without the network (review I3). Without a summary
+ * of the current session in memory, hidden details still take effect: the
+ * widgets get a placeholder and the ongoing alert ends. Never rejects.
+ */
+export async function rerenderWidgets(deps: RefreshDeps = defaultRefreshDeps()): Promise<void> {
+  const widgets = deps.widgets;
+  if (!widgets) return;
+  try {
+    await deps.ready?.();
+    const hub = widgetHub(deps.hubState());
+    const identity = widgetHubIdentity(hub);
+    const stillShown = () => widgetHubIdentity(widgetHub(deps.hubState())) === identity;
+    if (!hub || hub.signedOut) {
+      draw(deps, widgets, hub ? 'signedOut' : 'noHub', hub, null, true);
+      remember(deps, null);
+      await endOngoing(deps);
+      return;
+    }
+    const last = deps.memory?.last ?? null;
+    if (last && last.identity === identity) {
+      const ids = deps.deviceIds(hub.id);
+      const summary = { ...last.summary, devices: chosenDevices(last.summary, ids) };
+      draw(deps, widgets, 'ok', hub, summary, ids.length > 0);
+      await syncOngoing(deps, hub, last.summary, stillShown);
+      return;
+    }
+    if (deps.hideDetails?.() ?? false) {
+      // What the widgets show now may hold a title from before: replace it.
+      draw(deps, widgets, 'loading', hub, null, true);
+      await endOngoing(deps);
+      return;
+    }
+    if (!deps.ongoingAllowed(hub)) await endOngoing(deps);
+  } catch {
+    // The next refresh draws again.
+  }
+}
+
 /** Overwrites the widgets with a placeholder that carries no hub data and ends the ongoing alert. */
-function clearWidgets(deps: RefreshDeps, hub: HubRecord | null): void {
+export function clearWidgetData(deps: RefreshDeps, hub: HubRecord | null): void {
+  remember(deps, null);
   const widgets = deps.widgets;
   if (!widgets) return;
   const state: WidgetPropsInput['state'] = !hub ? 'noHub' : hub.signedOut ? 'signedOut' : 'loading';
   try {
-    render(
-      widgets,
-      buildWidgetProps({ state, hubName: hub?.name ?? '', summary: null, labels: deps.labels(), deviceIdsChosen: true }),
-    );
+    draw(deps, widgets, state, hub, null, true);
   } catch {
-    // The refresh below writes again.
+    // The refresh that follows writes again.
   }
   void endOngoing(deps);
-}
-
-export interface WatchDeps {
-  refresh: RefreshDeps;
-  /** usePrefs.forgetWidgetHub */
-  forgetDevices(hubId: string): void;
-  /** useHubs.subscribe */
-  subscribe(listener: (state: HubState, previous: HubState) => void): () => void;
-}
-
-export function defaultWatchDeps(): WatchDeps {
-  return {
-    refresh: defaultRefreshDeps(),
-    forgetDevices: (hubId) => usePrefs.getState().forgetWidgetHub(hubId),
-    subscribe: (listener) => useHubs.subscribe(listener),
-  };
-}
-
-/**
- * Keeps the widgets (stored outside the app lock) from showing a session
- * that is gone. When the hub they show is removed, signed out, signed in as
- * another user or reinstalled at the same address, its data is overwritten
- * at once, before any network request, and a refresh follows. Removing a hub
- * or a change of its user or instance also forgets its widget devices.
- * Returns the unsubscribe function; the app services (Task 10) start it once.
- */
-export function watchWidgetHub(deps: WatchDeps = defaultWatchDeps()): () => void {
-  return deps.subscribe((state, previous) => {
-    for (const old of previous.hubs) {
-      const now = state.hubs.find((h) => h.id === old.id);
-      const reinstalled = old.instanceId !== null && now?.instanceId !== old.instanceId;
-      if (!now || now.user.id !== old.user.id || reinstalled) deps.forgetDevices(old.id);
-    }
-    const shown = widgetHub(state);
-    if (hubIdentity(shown) === hubIdentity(widgetHub(previous))) return;
-    clearWidgets(deps.refresh, shown);
-    void refreshWidgets(deps.refresh, { force: true });
-  });
 }

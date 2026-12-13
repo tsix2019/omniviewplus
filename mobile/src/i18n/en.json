@@ -486,6 +486,7 @@
     "mem": "Mem",
     "disk": "Disk",
     "deviceOffline": "Offline",
+    "notConnected": "Not connected",
     "noAlerts": "No firing alerts",
     "firingCount": "{{n}} firing",
     "updated": "Updated {{time}}",

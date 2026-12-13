@@ -30,9 +30,14 @@ export interface StatusWidgetProps {
   updated: string;
 }
 
+/** As in the overview: a device that never connected is neither online nor offline. */
+export type DeviceCellStatus = 'online' | 'offline' | 'never';
+
 export interface DeviceCell {
   name: string;
   online: boolean;
+  /** Show offlineLabel for "offline" and notConnectedLabel for "never". */
+  status: DeviceCellStatus;
   cpu: string;
   mem: string;
   disk: string;
@@ -47,6 +52,7 @@ export interface DevicesWidgetProps {
   memLabel: string;
   diskLabel: string;
   offlineLabel: string;
+  notConnectedLabel: string;
   updated: string;
 }
 

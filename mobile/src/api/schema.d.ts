@@ -3399,7 +3399,13 @@ export interface components {
             /** Format: int64 */
             id: number;
             name: string;
+            /** @description True when status is online. Kept for apps that read only this field. */
             online: boolean;
+            /**
+             * @description As in GET /api/v1/overview; `never` is a device that has never connected (neither online nor offline).
+             * @enum {string}
+             */
+            status: "online" | "offline" | "never";
             /** @description cpu.usage in %; null when offline or unknown. */
             cpu: number | null;
             /** @description mem.usage in %; null when offline or unknown. */

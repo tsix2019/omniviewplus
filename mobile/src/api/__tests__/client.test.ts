@@ -74,6 +74,15 @@ describe('createApiClient', () => {
     }
   });
 
+  it('follows redirects unless a request asks for another redirect mode', async () => {
+    const { calls, fetchImpl } = recorder(fakeResponse(200, {}));
+    const api = createApiClient({ baseUrl: 'https://hub.example.com', getToken: () => 'ovp_mob_abc', fetchImpl });
+    await api.get('/a');
+    await api.get('/b', { redirect: 'error' });
+    expect('redirect' in calls[0].init).toBe(false);
+    expect(calls[1].init.redirect).toBe('error');
+  });
+
   it('sends no Authorization header without a token or with auth: false', async () => {
     const { calls, fetchImpl } = recorder(fakeResponse(200, {}));
     await createApiClient({ baseUrl: 'http://h', getToken: () => null, fetchImpl }).get('/a');

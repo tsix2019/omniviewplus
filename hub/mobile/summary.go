@@ -45,6 +45,7 @@ type summaryDevice struct {
 	ID      int64    `json:"id"`
 	Name    string   `json:"name"`
 	Online  bool     `json:"online"`
+	Status  string   `json:"status"`
 	CPU     *float64 `json:"cpu"`
 	Mem     *float64 `json:"mem"`
 	DiskMax *float64 `json:"disk_max"`
@@ -190,7 +191,9 @@ func (s *Service) buildSummary(ctx context.Context, ids []int64, now time.Time) 
 		if !ok {
 			continue
 		}
-		d := summaryDevice{ID: id, Name: display.Clean(name, maxNameRunes), Online: status[id] == "online"}
+		// status is the overview's three-way value (online, offline,
+		// never); online stays for apps that only read the boolean.
+		d := summaryDevice{ID: id, Name: display.Clean(name, maxNameRunes), Online: status[id] == "online", Status: status[id]}
 		if d.Online {
 			cpu, mem, diskMax := api.DeviceLoad(s.st, id)
 			d.CPU, d.Mem, d.DiskMax = round1(cpu), round1(mem), round1(diskMax)

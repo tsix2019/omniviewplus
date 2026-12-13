@@ -66,6 +66,7 @@ export function buildWidgetProps(input: WidgetPropsInput): WidgetPropsSet {
   const cells = (summary?.devices ?? []).slice(0, MAX_DEVICES).map((d) => ({
     name: d.name,
     online: d.online,
+    status: d.status,
     cpu: percent(d.cpu),
     mem: percent(d.mem),
     disk: percent(d.disk_max),
@@ -81,6 +82,7 @@ export function buildWidgetProps(input: WidgetPropsInput): WidgetPropsSet {
     memLabel: labels.mem,
     diskLabel: labels.disk,
     offlineLabel: labels.deviceOffline,
+    notConnectedLabel: labels.notConnected,
     updated,
   };
 
@@ -91,7 +93,8 @@ export function buildWidgetProps(input: WidgetPropsInput): WidgetPropsSet {
   const alert: AlertWidgetProps = {
     state,
     message,
-    hubName,
+    // Hidden details: neither the alert title nor where it fires (review M2).
+    hubName: input.hideDetails ? '' : hubName,
     firing: counts.firing,
     title,
     severity: top ? top.severity : 'none',

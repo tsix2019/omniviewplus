@@ -17,7 +17,15 @@ export interface HttpRequestInit {
    * any cookie a hub (or a proxy in front of it) sets and sending it back.
    */
   credentials: 'omit';
+  /** Left out (the platform follows redirects) unless a request sets RequestOptions.redirect. */
+  redirect?: RequestRedirectMode;
 }
+
+/**
+ * 'error' fails the request on any redirect, so a bearer token never
+ * follows one to another URL (the widget summary uses it, review M3).
+ */
+export type RequestRedirectMode = 'follow' | 'error';
 
 export type FetchLike = (url: string, init: HttpRequestInit) => Promise<HttpResponse>;
 
@@ -31,6 +39,7 @@ export interface RequestOptions {
   /** Send the bearer token. Default true. */
   auth?: boolean;
   timeoutMs?: number;
+  redirect?: RequestRedirectMode;
 }
 
 export interface ApiClientOptions {
@@ -131,13 +140,9 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     let retryAfter: number | null;
     let text: string;
     try {
-      const response = await fetchImpl(buildUrl(baseUrl, path, opts.query), {
-        method,
-        headers,
-        body,
-        signal: controller.signal,
-        credentials: 'omit',
-      });
+      const init: HttpRequestInit = { method, headers, body, signal: controller.signal, credentials: 'omit' };
+      if (opts.redirect) init.redirect = opts.redirect;
+      const response = await fetchImpl(buildUrl(baseUrl, path, opts.query), init);
       status = response.status;
       retryAfter = readRetryAfter(response.headers);
       text = status === 204 ? '' : await response.text();

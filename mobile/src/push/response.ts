@@ -14,10 +14,8 @@ import { extractPushData, type PushLike } from './payload';
 // Nothing in this module logs, and it makes no request: a push token never
 // comes near it, and the payload is only parsed for routing.
 
-/** Deep link used by Live Activities; handled by app/open-alert.tsx. */
-export function openAlertUrl(instanceId: string, alertId: number): string {
-  return `ovp://open-alert?hub=${encodeURIComponent(instanceId)}&alert=${alertId}`;
-}
+// The deep link lives in a module without dependencies (the widgets use it).
+export { openAlertUrl } from './deepLink';
 
 export interface ResponseLike {
   actionIdentifier: string;

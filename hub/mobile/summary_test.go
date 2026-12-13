@@ -31,6 +31,7 @@ type summary struct {
 		ID      int64    `json:"id"`
 		Name    string   `json:"name"`
 		Online  bool     `json:"online"`
+		Status  string   `json:"status"`
 		CPU     *float64 `json:"cpu"`
 		Mem     *float64 `json:"mem"`
 		DiskMax *float64 `json:"disk_max"`
@@ -45,8 +46,8 @@ type summary struct {
 
 type summaryFixture struct {
 	*testEnv
-	phone   session
-	nas, pi int64
+	phone          session
+	nas, pi, spare int64
 }
 
 func (e *testEnv) exec(query string, args ...any) {
@@ -94,7 +95,8 @@ func newSummaryFixture(t *testing.T) *summaryFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.Store.CreateDevice(ctx, "spare", "", "hash-spare", ""); err != nil {
+	spare, err := e.Store.CreateDevice(ctx, "spare", "", "hash-spare", "")
+	if err != nil {
 		t.Fatal(err)
 	}
 	online[nas] = true
@@ -115,7 +117,7 @@ func newSummaryFixture(t *testing.T) *summaryFixture {
 	e.fireAlert(nil, "k0", "info", "hub probe failed", now-9000)
 	e.failingProbe(nas, "web")
 	e.failingProbe(nil, "router")
-	return &summaryFixture{testEnv: e, phone: e.pair("viewer", "iPhone", "ios"), nas: nas, pi: pi}
+	return &summaryFixture{testEnv: e, phone: e.pair("viewer", "iPhone", "ios"), nas: nas, pi: pi, spare: spare}
 }
 
 func (f *summaryFixture) get(token, query string) (summary, *resp) {
@@ -155,10 +157,39 @@ func TestSummaryContent(t *testing.T) {
 		t.Fatalf("top_alert = %+v", s.TopAlert)
 	}
 
+	if nas.Status != "online" || pi.Status != "offline" {
+		t.Fatalf("status: nas %q, pi %q", nas.Status, pi.Status)
+	}
+
 	// The phone token works too; without ?devices= the list is empty, not null.
 	s, r = f.get(f.phone.Token, "")
 	if len(s.Devices) != 0 || !strings.Contains(string(r.Body), `"devices":[]`) {
 		t.Fatalf("without ?devices=: %s", r.Body)
+	}
+}
+
+// Each device carries the overview's three-way status (api.DeviceStatus):
+// a device that never connected is "never", not "offline"; online stays a
+// boolean for older apps.
+func TestSummaryDeviceStatus(t *testing.T) {
+	f := newSummaryFixture(t)
+	s, r := f.get(f.phone.WidgetToken, "?devices="+itoa(f.spare)+","+itoa(f.pi)+","+itoa(f.nas))
+	want := []struct {
+		id     int64
+		status string
+		online bool
+	}{{f.spare, "never", false}, {f.pi, "offline", false}, {f.nas, "online", true}}
+	if len(s.Devices) != len(want) {
+		t.Fatalf("devices = %s", r.Body)
+	}
+	for i, w := range want {
+		d := s.Devices[i]
+		if d.ID != w.id || d.Status != w.status || d.Online != w.online {
+			t.Errorf("device %d = %+v; want status %q, online %v", i, d, w.status, w.online)
+		}
+	}
+	if spare := s.Devices[0]; spare.CPU != nil || spare.Mem != nil || spare.DiskMax != nil {
+		t.Errorf("never-connected spare = %+v; want null metrics", spare)
 	}
 }
 

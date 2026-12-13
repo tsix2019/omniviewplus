@@ -13,6 +13,9 @@ const MAX_NAME_CHARS = 64;
 const MAX_TITLE_CHARS = 80;
 const SEVERITIES: readonly Severity[] = ['info', 'warning', 'critical'];
 
+export type SummaryDeviceStatus = MobileSummary['devices'][number]['status'];
+const DEVICE_STATUSES: readonly SummaryDeviceStatus[] = ['online', 'offline', 'never'];
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -33,10 +36,11 @@ function isPercent(value: unknown): value is number | null {
   return value === null || (typeof value === 'number' && Number.isFinite(value));
 }
 
-// Line breaks become spaces; other control characters and bidi overrides
-// (which could disguise a title on the home screen) are dropped.
+// Line breaks become spaces; other control characters, bidi overrides and
+// zero-width or invisible format characters (which could disguise a title
+// on the home screen) are dropped.
 const LINE_BREAKS = /[\t\n\r\u2028\u2029]/g;
-const INVISIBLE = /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+const INVISIBLE = /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g;
 
 function cleanText(value: string, maxChars: number): string {
   const clean = value.replace(LINE_BREAKS, ' ').replace(INVISIBLE, '');
@@ -61,11 +65,18 @@ export function parseSummary(raw: unknown): MobileSummary | null {
     if (!isRecord(d)) return null;
     if (!isId(d.id) || typeof d.name !== 'string' || typeof d.online !== 'boolean') return null;
     if (!isPercent(d.cpu) || !isPercent(d.mem) || !isPercent(d.disk_max)) return null;
+    // The three-way status (online, offline, never connected); a hub that
+    // sends only the boolean gets online or offline. Both must agree.
+    let status: SummaryDeviceStatus | null = null;
+    if (d.status === undefined) status = d.online ? 'online' : 'offline';
+    else if (DEVICE_STATUSES.includes(d.status as SummaryDeviceStatus)) status = d.status as SummaryDeviceStatus;
+    if (status === null || (status === 'online') !== d.online) return null;
     if (outDevices.length < MAX_DEVICES) {
       outDevices.push({
         id: d.id,
         name: cleanText(d.name, MAX_NAME_CHARS),
         online: d.online,
+        status,
         cpu: d.cpu,
         mem: d.mem,
         disk_max: d.disk_max,
@@ -122,7 +133,11 @@ export async function fetchSummary(
   const api = createApiClient({ baseUrl, getToken: () => widgetToken, fetchImpl, timeoutMs: 10_000 });
   const devices = deviceQuery(deviceIds);
   try {
-    const raw = await api.get<unknown>('/api/v1/mobile/summary', { query: devices ? { devices } : undefined });
+    // A redirect fails the request rather than carry the token to another URL.
+    const raw = await api.get<unknown>('/api/v1/mobile/summary', {
+      query: devices ? { devices } : undefined,
+      redirect: 'error',
+    });
     const summary = parseSummary(raw);
     return summary ? { kind: 'ok', summary } : { kind: 'error' };
   } catch (e) {

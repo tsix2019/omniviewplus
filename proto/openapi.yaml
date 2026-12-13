@@ -4375,11 +4375,15 @@ components:
 
     MobileSummaryDevice:
       type: object
-      required: [id, name, online, cpu, mem, disk_max]
+      required: [id, name, online, status, cpu, mem, disk_max]
       properties:
         id: { type: integer, format: int64 }
         name: { type: string }
-        online: { type: boolean }
+        online: { type: boolean, description: "True when status is online. Kept for apps that read only this field." }
+        status:
+          type: string
+          enum: [online, offline, never]
+          description: As in GET /api/v1/overview; `never` is a device that has never connected (neither online nor offline).
         cpu: { type: number, nullable: true, description: "cpu.usage in %; null when offline or unknown." }
         mem: { type: number, nullable: true, description: "mem.usage in %; null when offline or unknown." }
         disk_max: { type: number, nullable: true, description: "Highest disk.usage of all mount points in %; null when offline or unknown." }

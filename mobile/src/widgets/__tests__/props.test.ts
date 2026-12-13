@@ -11,8 +11,9 @@ const SUMMARY: MobileSummary = {
   hub_name: 'home',
   counts: { online: 12, offline: 1, firing: 2, probes_down: 0 },
   devices: [
-    { id: 1, name: 'nas', online: true, cpu: 12.46, mem: 48.1, disk_max: 71 },
-    { id: 2, name: 'pi', online: false, cpu: null, mem: null, disk_max: null },
+    { id: 1, name: 'nas', online: true, status: 'online', cpu: 12.46, mem: 48.1, disk_max: 71 },
+    { id: 2, name: 'pi', online: false, status: 'offline', cpu: null, mem: null, disk_max: null },
+    { id: 3, name: 'spare', online: false, status: 'never', cpu: null, mem: null, disk_max: null },
   ],
   top_alert: { id: 9, severity: 'critical', title: 'nas offline', fired_at: AT - 60_000 },
 };
@@ -45,9 +46,12 @@ describe('buildWidgetProps', () => {
       updated: 'widget.updated{"time":"09:05"}',
     });
     expect(p.devices.devices).toEqual([
-      { name: 'nas', online: true, cpu: '12%', mem: '48%', disk: '71%' },
-      { name: 'pi', online: false, cpu: '–', mem: '–', disk: '–' },
+      { name: 'nas', online: true, status: 'online', cpu: '12%', mem: '48%', disk: '71%' },
+      { name: 'pi', online: false, status: 'offline', cpu: '–', mem: '–', disk: '–' },
+      { name: 'spare', online: false, status: 'never', cpu: '–', mem: '–', disk: '–' },
     ]);
+    // A device that never connected is "Not connected", not "Offline" (as the overview).
+    expect(p.devices).toMatchObject({ offlineLabel: 'widget.deviceOffline', notConnectedLabel: 'widget.notConnected' });
     expect(p.alert).toMatchObject({
       state: 'ok',
       firing: 2,
@@ -116,7 +120,8 @@ describe('buildWidgetProps', () => {
       deviceIdsChosen: true,
       hideDetails: true,
     });
-    expect(p.alert).toMatchObject({ title: 'widget.detailsHidden', severity: 'critical', firing: 2 });
+    expect(p.alert).toMatchObject({ title: 'widget.detailsHidden', severity: 'critical', firing: 2, hubName: '' });
+    expect(JSON.stringify(p.alert)).not.toContain('Home');
     expect(JSON.stringify(p)).not.toContain('nas offline');
   });
 
@@ -125,6 +130,6 @@ describe('buildWidgetProps', () => {
     const text = JSON.stringify(p);
     // No device or alert ids, no hub address, no raw timestamps.
     expect(text).not.toMatch(/"id"|baseUrl|fired_at|"at"/);
-    expect(Object.keys(p.devices.devices[0]).sort()).toEqual(['cpu', 'disk', 'mem', 'name', 'online']);
+    expect(Object.keys(p.devices.devices[0]).sort()).toEqual(['cpu', 'disk', 'mem', 'name', 'online', 'status']);
   });
 });

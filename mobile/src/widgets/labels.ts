@@ -9,6 +9,8 @@ export interface WidgetLabels {
   mem: string;
   disk: string;
   deviceOffline: string;
+  /** A device that has never connected (not "offline"). */
+  notConnected: string;
   noAlerts: string;
   signedOut: string;
   noHub: string;
@@ -33,6 +35,7 @@ export function widgetLabels(t: Translate): WidgetLabels {
     mem: t('widget.mem'),
     disk: t('widget.disk'),
     deviceOffline: t('widget.deviceOffline'),
+    notConnected: t('widget.notConnected'),
     noAlerts: t('widget.noAlerts'),
     signedOut: t('widget.signedOut'),
     noHub: t('widget.noHub'),
