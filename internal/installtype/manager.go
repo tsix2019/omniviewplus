@@ -141,7 +141,9 @@ func WriteMarker(exe, manager string) (err error) {
 		}
 	}()
 	_, err = f.WriteString(manager + "\n")
-	if err == nil {
+	// CreateTemp makes the file 0600. On Windows Chmod would only clear a
+	// read-only attribute the new file does not have, so it is left out there.
+	if err == nil && runtime.GOOS != "windows" {
 		err = f.Chmod(0o644)
 	}
 	if err == nil {

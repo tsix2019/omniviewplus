@@ -20,6 +20,7 @@ import (
 
 	"github.com/tsix2019/omniviewplus/agent/config"
 	"github.com/tsix2019/omniviewplus/agent/state"
+	"github.com/tsix2019/omniviewplus/internal/installtype"
 )
 
 type execResult struct {
@@ -164,21 +165,128 @@ func TestServiceAccount(t *testing.T) {
 // The program directory: the service account gets Modify, inherited by the
 // files, so that the self-upgrade can rename and replace the binary; the
 // LocalService grant of earlier versions is removed. Well-known SIDs keep
-// icacls independent of the display language.
+// icacls independent of the display language. A package manager's copy is
+// upgraded by that package manager, never by the service, which may then
+// only read and run it: the record next to the binary stays an
+// administrator's.
 func TestProgramDirACL(t *testing.T) {
 	dir := `C:\Program Files\OmniViewPlus\agent`
-	got := programDirACL(dir)
-	want := [][]string{
-		{dir, "/grant:r", "*" + serviceSID + ":(OI)(CI)M"},
-		{dir, "/remove:g", "*S-1-5-19"},
-	}
-	if len(got) != len(want) {
-		t.Fatalf("icacls calls = %q, want %q", got, want)
-	}
-	for i := range want {
-		if strings.Join(got[i], "|") != strings.Join(want[i], "|") {
-			t.Errorf("icacls call %d = %q, want %q", i, got[i], want[i])
+	for _, c := range []struct {
+		managed bool
+		perm    string
+	}{{false, "M"}, {true, "RX"}} {
+		got := programDirACL(dir, c.managed)
+		want := [][]string{
+			{dir, "/grant:r", "*" + serviceSID + ":(OI)(CI)" + c.perm},
+			{dir, "/remove:g", "*S-1-5-19"},
 		}
+		if len(got) != len(want) {
+			t.Fatalf("managed %v: icacls calls = %q, want %q", c.managed, got, want)
+		}
+		for i := range want {
+			if strings.Join(got[i], "|") != strings.Join(want[i], "|") {
+				t.Errorf("managed %v: icacls call %d = %q, want %q", c.managed, i, got[i], want[i])
+			}
+		}
+	}
+}
+
+// recordACLs replaces setACL with a recorder and returns the calls.
+func recordACLs(t *testing.T) *[][]string {
+	t.Helper()
+	var calls [][]string
+	orig := setACL
+	setACL = func(path string, args ...string) error {
+		calls = append(calls, append([]string{path}, args...))
+		return nil
+	}
+	t.Cleanup(func() { setACL = orig })
+	return &calls
+}
+
+// putBinary writes a fake agent binary at p.
+func putBinary(t *testing.T, p string) string {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte("agent binary"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// Installed from Scoop or WinGet, the service copy records the package
+// manager next to it, so that the service reports a managed install and
+// never replaces itself, and its directory is made read-only for the
+// service. Reinstalling from the service copy keeps the record; installing a
+// plain download removes it and gives the self-upgrade its Modify grant back.
+func TestPlaceServiceBinaryRecordsThePackageManager(t *testing.T) {
+	acls := recordACLs(t)
+	base := t.TempDir()
+	bin := filepath.Join(base, "Program Files", "OmniViewPlus", "agent", "ovp-agent.exe")
+	scoop := putBinary(t, filepath.Join(base, "Users", "me", "scoop", "apps", "ovp-agent", "1.2.3", "ovp-agent.exe"))
+	winget := putBinary(t, filepath.Join(base, "Users", "me", "AppData", "Local", "Microsoft", "WinGet", "Packages",
+		"tsix2019.OmniViewPlusAgent_Microsoft.Winget.Source_8wekyb3d8bbwe", "ovp-agent.exe"))
+	plain := putBinary(t, filepath.Join(base, "Downloads", "ovp-agent.exe"))
+	record := func() string {
+		b, err := os.ReadFile(bin + installtype.MarkerSuffix)
+		if errors.Is(err, os.ErrNotExist) {
+			return "none"
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+
+	for _, c := range []struct{ name, exe, record, perm string }{
+		{"from Scoop", scoop, "scoop\n", "RX"},
+		{"again from the service copy", bin, "scoop\n", "RX"},
+		{"from WinGet", winget, "winget\n", "RX"},
+		{"from a plain download", plain, "none", "M"},
+		{"again from the service copy without a record", bin, "none", "M"},
+	} {
+		*acls = nil
+		putBinary(t, bin+".bak")
+		if err := placeServiceBinary(c.exe, bin); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if b, err := os.ReadFile(bin); err != nil || string(b) != "agent binary" {
+			t.Errorf("%s: service binary = %q, %v", c.name, b, err)
+		}
+		if got := record(); got != c.record {
+			t.Errorf("%s: record = %q, want %q", c.name, got, c.record)
+		}
+		if len(*acls) == 0 || (*acls)[0][2] != "*"+serviceSID+":(OI)(CI)"+c.perm {
+			t.Errorf("%s: icacls calls = %q, want the service granted %s", c.name, *acls, c.perm)
+		}
+		if _, err := os.Stat(bin + ".bak"); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s: an upgrade backup was left: %v", c.name, err)
+		}
+	}
+}
+
+// A record next to any binary but the service's own copy is not trusted:
+// whoever may write that directory could plant one and turn the
+// self-upgrade off. The service copy's directory is the program directory,
+// whose binary install runs only from an administrator's --force.
+func TestPlaceServiceBinaryIgnoresOtherRecords(t *testing.T) {
+	acls := recordACLs(t)
+	base := t.TempDir()
+	bin := filepath.Join(base, "Program Files", "OmniViewPlus", "agent", "ovp-agent.exe")
+	plain := putBinary(t, filepath.Join(base, "Downloads", "ovp-agent.exe"))
+	if err := os.WriteFile(plain+installtype.MarkerSuffix, []byte("winget\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := placeServiceBinary(plain, bin); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(bin + installtype.MarkerSuffix); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a record was written from an untrusted one: %v", err)
+	}
+	if len(*acls) == 0 || !strings.HasSuffix((*acls)[0][2], ":(OI)(CI)M") {
+		t.Errorf("icacls calls = %q, want the self-upgrade's Modify grant", *acls)
 	}
 }
 

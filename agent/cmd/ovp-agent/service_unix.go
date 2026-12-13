@@ -20,6 +20,7 @@ import (
 
 	"github.com/tsix2019/omniviewplus/agent/config"
 	"github.com/tsix2019/omniviewplus/agent/deep"
+	"github.com/tsix2019/omniviewplus/internal/installtype"
 	"github.com/tsix2019/omniviewplus/internal/selfupdate"
 	"github.com/tsix2019/omniviewplus/internal/shellquote"
 	"github.com/tsix2019/omniviewplus/proto/meta"
@@ -189,7 +190,14 @@ func lookupIDs(owner, group string) (uid, gid int, err error) {
 // its directory belong to the service user, so a compromised service could
 // have replaced the file that "sudo ovp-agent" now executes. Without root,
 // update and diagnose run with the rights of their user and are not checked.
+// Before all that, install refuses a binary from Homebrew unless --force:
+// Homebrew provides only the command-line tool (P3-k).
 func (s *system) preflight(exe string, c privCheck) (warning string, err error) {
+	if c.cmd == "install" && !c.force && installtype.ManagerFromPath(exe) != "" {
+		return "", fmt.Errorf("refusing to install %s as a service: Homebrew provides only the command-line tool, and its files belong to the account that runs brew. "+
+			"To run the agent as a service, install it with install.sh, which downloads and verifies a root-owned copy that upgrades itself. "+
+			"If you have checked this file yourself, run the command again with --force", exe)
+	}
 	if s.euid != 0 {
 		if c.needAdmin {
 			return "", errors.New("managing the service needs root; run the command again with sudo")
@@ -359,6 +367,10 @@ func (s *system) install(cfg *config.Config, exe string) (string, error) {
 	mgr, err := s.manager()
 	if err != nil {
 		return "", err
+	}
+	if mgr == mgrLaunchd && !s.force && s.homebrewLink(localBinPath) {
+		return "", fmt.Errorf("%s is Homebrew's link to its ovp-agent, and the service's binary goes there; "+
+			`remove the cask first ("brew uninstall --cask ovp-agent"; Homebrew provides only the command-line tool), or run the command again with --force to replace the link`, localBinPath)
 	}
 	dedicatedUser := mgr == mgrSystemd || mgr == mgrOpenRC
 	rootOwned := mgr == mgrSystemd // plan p2-07, D34-D36; OpenRC keeps the phase 1 layout (D35)
@@ -631,6 +643,14 @@ func (s *system) placeBinary(exe, dst, owner string, always bool) error {
 		return err
 	}
 	return nil
+}
+
+// homebrewLink reports whether p is a symlink into Homebrew's tree, even a
+// dangling one. On Intel Macs Homebrew links its binaries into
+// /usr/local/bin, where the launchd service's binary goes.
+func (s *system) homebrewLink(p string) bool {
+	target, err := os.Readlink(s.path(p))
+	return err == nil && installtype.ManagerFromPath(target) != ""
 }
 
 // convertToRootOwned gives /opt/ovp-agent and the binary in it to root,

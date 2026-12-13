@@ -1396,3 +1396,98 @@ func TestPreflightSystemdOldLayoutAdvice(t *testing.T) {
 		t.Errorf("uninstall: err = %v", err)
 	}
 }
+
+// Homebrew provides only the command-line tool (P3-k): install refuses a
+// binary from a Homebrew directory, with or without root, before it checks
+// anything else, and points at install.sh. With --force the root checks of
+// phase 2 still decide: the Caskroom belongs to the account that ran brew.
+func TestPreflightRefusesHomebrewBinaries(t *testing.T) {
+	install := privCheck{cmd: "install", needAdmin: true}
+	forced := privCheck{cmd: "install", needAdmin: true, force: true}
+	for _, exe := range []string{
+		"/opt/homebrew/Caskroom/ovp-agent/1.2.3/ovp-agent",
+		"/usr/local/Caskroom/ovp-agent/1.2.3/ovp-agent",
+		"/opt/homebrew/Cellar/ovp-agent/1.2.3/bin/ovp-agent",
+		"/home/linuxbrew/.linuxbrew/Caskroom/ovp-agent/1.2.3/ovp-agent",
+	} {
+		for _, euid := range []int{0, 501} {
+			s, rec := fakeSystem(t, "darwin", nil)
+			s.euid = euid
+			_, err := s.preflight(exe, install)
+			if err == nil {
+				t.Errorf("%s as uid %d: no error", exe, euid)
+				continue
+			}
+			for _, want := range []string{exe, "Homebrew", "install.sh", "--force"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("%s as uid %d: error %q lacks %q", exe, euid, err, want)
+				}
+			}
+			if len(rec.inspected) != 0 {
+				t.Errorf("%s: owners were checked before the refusal: %q", exe, rec.inspected)
+			}
+		}
+
+		s, rec := fakeSystem(t, "darwin", nil)
+		user := pathInfo{uid: 501, gid: 20, mode: 0o755}
+		rec.infos = map[string]pathInfo{s.path(exe): user, s.path(filepath.Dir(exe)): user}
+		if warning, err := s.preflight(exe, forced); err != nil || !strings.Contains(warning, "owned by uid 501") {
+			t.Errorf("%s with --force: warning %q, err %v; want the root preflight's warning", exe, warning, err)
+		}
+		s.euid = 501
+		if _, err := s.preflight(exe, forced); err == nil || !strings.Contains(err.Error(), "needs root") {
+			t.Errorf("%s with --force, not root: err = %v", exe, err)
+		}
+	}
+
+	// The other commands are not concerned: update prints the brew command.
+	s, _ := fakeSystem(t, "darwin", nil)
+	s.euid = 501
+	if warning, err := s.preflight("/opt/homebrew/Caskroom/ovp-agent/1.2.3/ovp-agent", privCheck{cmd: "update"}); warning != "" || err != nil {
+		t.Errorf("update: warning %q, err %v; want neither", warning, err)
+	}
+}
+
+// On Intel Macs Homebrew links the cask's binary to /usr/local/bin/ovp-agent,
+// the path of the launchd service's binary. install (also when install.sh
+// runs it) leaves that link alone unless --force: replacing it would break
+// brew upgrade, and the service must not run the user's file either.
+func TestInstallLaunchdKeepsTheHomebrewLink(t *testing.T) {
+	s, rec := fakeSystem(t, "darwin", nil)
+	link := s.path(localBinPath)
+	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../Caskroom/ovp-agent/1.2.3/ovp-agent", link); err != nil {
+		t.Fatal(err)
+	}
+	isLink := func() bool {
+		fi, err := os.Lstat(link)
+		return err == nil && fi.Mode()&os.ModeSymlink != 0
+	}
+
+	_, err := s.install(testConfig(), testExe)
+	if err == nil || !strings.Contains(err.Error(), "brew uninstall --cask ovp-agent") || !strings.Contains(err.Error(), "--force") {
+		t.Fatalf("err = %v, want advice to remove the cask first", err)
+	}
+	if !isLink() {
+		t.Error("install replaced the Homebrew link")
+	}
+	for _, p := range []string{launchdPlistPath, testConfig().Path} {
+		if s.existsL(p) {
+			t.Errorf("%s was written although install refused", p)
+		}
+	}
+	if len(rec.cmds) != 0 {
+		t.Errorf("commands ran although install refused: %v", rec.cmds)
+	}
+
+	// With --force the link gives way to the service's own copy.
+	s.force = true
+	if _, err := s.install(testConfig(), testExe); err != nil {
+		t.Fatal(err)
+	}
+	if isLink() || readFile(t, s, localBinPath) != "agent binary" {
+		t.Error("with --force the service binary should have replaced the link")
+	}
+}

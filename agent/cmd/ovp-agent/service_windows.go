@@ -20,6 +20,7 @@ import (
 	"github.com/tsix2019/omniviewplus/agent/config"
 	"github.com/tsix2019/omniviewplus/agent/state"
 	"github.com/tsix2019/omniviewplus/internal/clock"
+	"github.com/tsix2019/omniviewplus/internal/installtype"
 	"github.com/tsix2019/omniviewplus/proto/meta"
 )
 
@@ -69,10 +70,17 @@ func withServiceAccount(c mgr.Config) mgr.Config {
 // programDirACL returns the icacls calls (arguments without the program)
 // that let the service account modify dir, which the self-upgrade needs to
 // rename and replace the binary there, and that take away the LocalService
-// grant an earlier version made.
-func programDirACL(dir string) [][]string {
+// grant an earlier version made. A managed install (a package manager's
+// copy) never upgrades itself, so there the service account may only read
+// and run: the package manager record next to the binary then stays an
+// administrator's, and the service cannot remove it.
+func programDirACL(dir string, managed bool) [][]string {
+	perm := "M"
+	if managed {
+		perm = "RX"
+	}
 	return [][]string{
-		{dir, "/grant:r", "*" + serviceSID + ":(OI)(CI)M"},
+		{dir, "/grant:r", "*" + serviceSID + ":(OI)(CI)" + perm},
 		{dir, "/remove:g", sidLocalService},
 	}
 }
@@ -88,6 +96,7 @@ var (
 	enableOwnerPrivileges = enablePrivileges
 	createEntryHandle     = windows.CreateFile
 	setEntrySecurity      = windows.SetSecurityInfo
+	setACL                = icacls
 )
 
 // administratorsSID is BUILTIN\Administrators, which install makes the owner
@@ -529,6 +538,40 @@ func placeBinary(exe, dst string) error {
 	return nil
 }
 
+// placeServiceBinary copies exe to bin, the binary the service runs, and
+// sets the program directory's ACL. Scoop and WinGet keep their binary in
+// the installing user's profile, so the service runs a copy, whose path no
+// longer shows the package manager: the record written next to it keeps the
+// copy a managed install that never replaces itself (internal/installtype).
+// It comes from exe's path or, when install runs from the service copy
+// itself (which windowsPreflight allows only with --force), from that copy's
+// record; a record next to any other binary is not trusted, since whoever may
+// write there could plant one. A plain download removes the record.
+func placeServiceBinary(exe, bin string) error {
+	manager := installtype.ManagerFromPath(exe)
+	if manager == "" && strings.EqualFold(filepath.Clean(exe), filepath.Clean(bin)) {
+		manager = installtype.ReadMarker(bin)
+	}
+	// Without a record the service account may modify the directory, so
+	// that the self-upgrade can rename files next to the executable.
+	if err := placeBinary(exe, bin); err != nil {
+		return fmt.Errorf("install the binary to %s: %w", bin, err)
+	}
+	// A backup left by an earlier upgrade would count as an upgrade that
+	// awaits confirmation (upgrade.RollBackFailedStart).
+	os.Remove(bin + ".bak")
+	os.Remove(bin + ".failed")
+	for _, args := range programDirACL(filepath.Dir(bin), manager != "") {
+		if err := setACL(args[0], args[1:]...); err != nil {
+			return err
+		}
+	}
+	if err := installtype.WriteMarker(bin, manager); err != nil {
+		return fmt.Errorf("record the package manager next to %s: %w", bin, err)
+	}
+	return nil
+}
+
 // validateInstall runs every check that only reads, so that a refused
 // reinstall leaves the running service alone. secureStateDir and writeConfig
 // check the owners again once the directories exist.
@@ -566,19 +609,8 @@ func installWindowsService(cfg *config.Config, exe string) (string, error) {
 		}
 	}
 
-	// Binary: a directory the service account may modify, so that the
-	// self-upgrade can rename files next to the executable.
-	if err := placeBinary(exe, bin); err != nil {
-		return "", fmt.Errorf("install the binary to %s: %w", bin, err)
-	}
-	// A backup left by an earlier upgrade would count as an upgrade that
-	// awaits confirmation (upgrade.RollBackFailedStart).
-	os.Remove(bin + ".bak")
-	os.Remove(bin + ".failed")
-	for _, args := range programDirACL(filepath.Dir(bin)) {
-		if err := icacls(args[0], args[1:]...); err != nil {
-			return "", err
-		}
+	if err := placeServiceBinary(exe, bin); err != nil {
+		return "", err
 	}
 
 	// The service account must write the state directory and read the
@@ -658,6 +690,7 @@ func uninstallWindowsService() (string, error) {
 	bin := windowsBinaryPath(os.Getenv("ProgramFiles"))
 	os.Remove(bin + ".bak")
 	os.Remove(bin + ".failed")
+	os.Remove(bin + installtype.MarkerSuffix)
 	note := "the " + serviceName + " service was removed; the configuration file and the state directory were kept"
 	if err := os.Remove(bin); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return note + "; delete " + bin + " by hand (it is in use)", nil
