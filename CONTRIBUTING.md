@@ -22,7 +22,8 @@ By taking part you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md). Se
 | `web/` | The web panel (Vue 3 + TypeScript) |
 | `site/` | This project's website and documentation (VitePress) |
 | `scripts/`, `deploy/` | Build scripts, Dockerfiles, Compose file, systemd unit, nginx example |
-| `docs/` | Design documents, research and the roadmap |
+| `packaging/` | Platform packages and their tests: the NAS packages and templates (`synology/`, `qnap/`, `fnos/`, `unraid/`, `casaos/`, `truenas/`, tested by `nas/`), OpenWrt, Proxmox VE, Helm, iStore and the shared icons |
+| `docs/` | Design documents, research, the roadmap and maintainer procedures (`docs/maintainers/`) |
 
 `agent/` and `hub/` depend only on `proto/` and `internal/`, never on each other.
 
@@ -66,6 +67,10 @@ go run ./internal/ghrelease/cmd/relsign pem   # in deploy/install-hub.sh, make t
 ```
 
 Store the printed private key as the `OVP_RELEASE_SIGNING_KEY` secret and nowhere else. `deploy/install-hub_sig_test.go` fails until the key in `install-hub.sh` matches `pubkey.go`.
+
+### NAS packages
+
+The NAS packages only place the release's agent binary or image, turn the platform's settings into `OVP_*` variables and register the service. `go test ./packaging/nas/` checks every NAS file: the Compose files against the agent container model of `deploy/docker-compose.yml`, the unRAID templates, the TrueNAS catalog templates, and the package scripts, which it runs on Linux only (they need GNU tar and skip on Windows and macOS). Vendor tools (QNAP's QDK, fnpack, the TrueNAS catalog's `ci.py`) run only in `.github/workflows/nas.yml`. How the packages are built and attached to a release, and the maintainer steps they still need, are in [docs/maintainers/nas-packages.md](docs/maintainers/nas-packages.md). A NAS page on the site stays "Not verified" until someone has followed it on a real device and recorded the model and version.
 
 ### Web panel
 

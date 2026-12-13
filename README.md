@@ -85,11 +85,14 @@ Default alert rules exist from the start. Add a channel under **Settings → Cha
 
 The systemd and Docker paths are exercised by CI and automated tests. The Windows service, launchd, procd and OpenRC install paths have not yet been tested on real systems for this release. Several features are covered by automated tests only and have not yet been checked on real hardware or against the real services: SMART and GPU collection, container logs on a real host, Podman, the Discord, Slack, Gotify, Server酱 and PushPlus channels, ICMP, DNS and domain probes on real networks, single sign-on with a real identity provider, S3 uploads and Prometheus scrapes. The documentation marks them. Reports from those platforms and services are welcome: please open an issue.
 
+The NAS packages and templates (from v0.5.0) have not been tested on a real NAS yet: the Synology package and Container Manager project, the QNAP app and Container Station application, the fnOS apps, the unRAID templates, the CasaOS / ZimaOS app store and the TrueNAS Install via YAML files. Their pages say "Not verified". The Synology package runs the agent as an unprivileged package user, the QNAP app runs it as root, and every agent container runs as the unprivileged user 10001 without the Docker socket. The `.spk`, `.qpkg` and `.fpk` files are unsigned convenience files that are not covered by `SHA256SUMS.sig`.
+
 ## Documentation
 
 - [Quick start](https://tsix2019.github.io/omniviewplus/guide/quick-start.html)
 - [Install with Docker](https://tsix2019.github.io/omniviewplus/guide/install-docker.html)
 - [Install with the script](https://tsix2019.github.io/omniviewplus/guide/install-script.html)
+- NAS: [Synology](https://tsix2019.github.io/omniviewplus/guide/install-synology.html), [QNAP](https://tsix2019.github.io/omniviewplus/guide/install-qnap.html), [fnOS](https://tsix2019.github.io/omniviewplus/guide/install-fnos.html), [unRAID](https://tsix2019.github.io/omniviewplus/guide/install-unraid.html), [CasaOS and ZimaOS](https://tsix2019.github.io/omniviewplus/guide/install-casaos.html), [TrueNAS SCALE](https://tsix2019.github.io/omniviewplus/guide/install-truenas.html)
 - [Hub configuration](https://tsix2019.github.io/omniviewplus/reference/hub-config.html) and [agent configuration](https://tsix2019.github.io/omniviewplus/reference/agent-config.html)
 - [Alerts and notifications](https://tsix2019.github.io/omniviewplus/guide/alerts.html), including probes and the traffic ledger
 - [Needs attention](https://tsix2019.github.io/omniviewplus/guide/attention.html)

@@ -234,14 +234,37 @@
 - 哪吒当前许可证及其变更历史
 - Expo 原生标签栏转为稳定版的时间
 - F-Droid 对 FCM 的收录政策细节
-- CasaOS 官方商店的提交流程
-- 群晖 spk 在非 root 下能读取的指标范围
+- CasaOS 官方商店的提交流程（2026-12-13 已查到：向 `IceWhaleTech/CasaOS-AppStore` 提 PR，见下文「NAS 打包核实记录」；尚未提交）
+- 群晖 spk 在非 root 下能读取的指标范围（2026-12-13 已草拟清单，见下文「NAS 打包核实记录」；仍待真机测量）
 - 文中各产品的内存占用数字（多来自博客）
 
 ### NAS 打包核实记录（第 3 期计划 3）
 
 - **群晖 DSM 7**（2026-12-13 核实，读官方页面，无真机）：spk 成员中「必需」的是 `INFO`、`package.tgz`、`scripts`、`conf`、`PACKAGE_ICON.PNG`、`PACKAGE_ICON_256.PNG`，`WIZARD_UIFILES`、`LICENSE` 为可选；官方介绍页没有写 spk 外层本身的格式（不压缩的 tar 来自 SynoCommunity 等第三方，未在官方页面核实）。`INFO` 的必需字段为 `package`、`version`、`os_min_ver`、`description`、`arch`、`maintainer`；DSM 7 的 `os_min_ver` 至少 `7.0-40000`；`version` 格式为「功能号-构建号」（如 `1.2.3-0001`），各段须为数字，所以 `0.5.0-rc.1` 这类预发布版本号不能直接用；`arch` 默认 `noarch`，取值见附录 A，官方建议不要把多个平台的二进制打进同一个 spk。`conf/privilege` 的 `run-as` 在官方页面上可写 `package` 或 `root`；权限机制概述页说 DSM 7.0 强制套件降低权限、以普通用户运行。「第三方套件要以 root 运行须经群晖签名或审核」官方页面没有明说，仍以第三方来源为准。签名页（toolkit/sign_package，标题注明仅 DSM 6.X）写明签名机制在 DSM 7.0 之后已废弃。FHS 页：`/var/packages/<包名>/var`、`etc`、`home` 在卸载和升级时都保留，`tmp`、`target` 会被删除。Container Manager「项目」帮助页：新建项目时填项目名、路径（项目工作目录），来源可「上传 docker-compose.yml」或在编辑器里写；「清理」对应 `docker-compose down`，页面写「删除容器、网络、卷和映像」，这句话与 Compose 自己对 `down` 的说明相同，而 `docker compose down` 不加 `--volumes` 时不删除命名卷，所以「清理」后命名卷（服务端数据、采集端设备令牌）是否保留未核实；「删除」会删除项目的全部容器和数据。帮助页没有提项目文件夹里的 `.env` 是否被读取（Compose 本身会读项目目录里的 `.env`）。以上三点（清理是否删卷、`.env`、手动安装未签名套件时要把信任级别设为「任何发行者」）都以第 3 期计划 3 任务 12 的真机结果为准。来源：help.synology.com/developer-guide（synology_package/introduction、synology_package/INFO_necessary_fields、privilege/preface、privilege/privilege_config、integrate_dsm/fhs、toolkit/sign_package）、kb.synology.com/en-global/DSM/help/ContainerManager/docker_project。
 - **群晖 Container Manager 项目文件的容器模型（2026-12-13，第 3 期计划 3 任务 2）**：按决定 P3-g 与 `deploy/docker-compose.yml` 一致：采集端以用户 10001、非特权运行，挂载 `/proc`、`/sys`、`/`（只读，`/` 带 `rslave`）并设 `HOST_ROOT=/host/root`；Docker 套接字和 `group_add` 默认注释掉，附 D4 警告。`packaging/synology/compose/{hub,agent}.yaml` 已用 `docker:29.7.2-cli`（Docker Compose v5.5.0，按摘要固定）的 `docker compose config` 校验通过；未设 `OVP_HUB` 时 Compose 报错并给出提示。真机上未验证：DSM 的 `/` 是否为 shared 挂载（`rslave` 需要），以及 `docker.sock` 的属组（决定 `DOCKER_GID`，常见为 0）。
+- **群晖 spk 在套件用户下能读取的指标（2026-12-13 草拟，第 3 期计划 3 任务 3；未在真机上测量）**：套件以 `run-as: package` 运行。预计可用：CPU、内存、负载、网络、磁盘 I/O、各存储空间的磁盘用量（statfs）、温度（hwmon 对普通用户可读时）、md 阵列（`/proc/mdstat`）、失败的 systemd 单元（`systemctl list-units` 不需要特权）、进程（其他用户进程的部分字段可能缺失）、探测。不可用：SMART（需要直接访问设备）、容器（需要 `docker.sock`）、btrfs 存储池用量（`btrfs filesystem usage` 需要 CAP_SYS_ADMIN）、GPU（DSM 上没有 `nvidia-smi`）。DSM 与 QTS 都不会重启退出的采集端。以 root 运行 `ovp-agent diagnose` 时会拒绝不属于 root 的套件程序（预检 A13），所以测量时不能对套件程序加 `--force`，要用从发布物核对过的、属于 root 的副本。以第 3 期计划 3 任务 12 的真机结果为准，结果写进 `site/guide/install-synology.md` 的已知限制。
+- **威联通**（2026-12 核实；QDK 2.5.4 与两个 deb 摘要取自计划，未在实施时下载核对（决定 P3-j），首次 CI 运行时核实）：QNAP 未发布 QDK 的 Docker 镜像，官方的 Ubuntu 安装方式是 GitHub Releases 上的 deb（v2.5.4，amd64/arm64）；本项目在固定摘要的 Ubuntu 容器中安装该 deb，以 root 在 `--network none` 的容器里执行 `qbuild`（决定 P3-x），产出 `x86_64` 与 `arm_64` 两个 qpkg。QTS 以 root 运行应用的服务脚本，所以 QPKG 安装时把安装目录交给 0:0 并去掉组与其他用户的写权限，服务脚本在属主或权限不对时拒绝启动（失败即关闭）。未签名应用需在 App Center 的设置中允许安装没有有效数字签名的应用程序（「QTS 5.0.1 起固件更新后默认关闭」取自计划，未核实）。Container Station 3 的「应用程序」直接接受 Docker Compose YAML；它能否从变量或 `.env` 取值未核实。真机待核实：QTS busybox `find` 是否支持 `-user`、`-perm -NNNN`、`-type l`、`-exec … +`，`chown -h`，QDK 的 `CMD_CHOWN` 是否为单一路径，`qbuild` 是否遵循 `TAR_OPTIONS`，安装目录 `ls -ln` 的属主，QDK 头部是否记录构建日期（是否可复现），QTS 在安装后写入的文件会不会让启动检查拒绝启动，安装目录各级父目录的 `ls -ld`。来源：github.com/qnap-dev/QDK（README、docs/QDK-Developer-Guide.md）、qnap.com 的数字签名 FAQ 与 Container Station 3 教程。
+- **飞牛 fnOS**（2026-12 核实；fnpack 未下载运行，目录结构、manifest 键、`TRIM_*` 变量、`--nosign` 均未核实（决定 P3-j）；`fnpack.sha256` 为全零占位，维护者记录真实校验和之前发布中没有 fpk）：fnpack 1.3.4 可在 Linux、Windows、macOS 上运行，`fnpack create <名> --template docker` 生成 Docker 应用骨架（`manifest`、`config/privilege`、`config/resource`、`cmd/`、`wizard/`、`app/docker/docker-compose.yaml`、图标）；`config/resource` 用 `docker-project` 声明 Compose 项目，Compose 中可用 `TRIM_SERVICE_PORT`、`TRIM_PKGVAR` 等变量。正式签名需在飞牛开发者中心申请证书（可选的维护者事项，决定 P3-i），`fnpack build --nosign` 的包只用于本地调试、不能提交上架。向导值以环境变量形式提供给生命周期脚本；是否也参与 Compose 变量替换文档未写明，本项目由安装脚本写入环境文件 `agent.env`（0600）再由 Compose 的 `env_file` 读取。`env_file` 中的值用单引号写入，已用 `docker:29.7.2-cli`（按摘要固定）实测按字面读取：`$HOME`、`${X:-y}`、`#1`、`"q"` 都原样保留。未签名包能否在应用中心界面手动安装以第 3 期计划 3 任务 12 的真机结果为准。来源：developer.fnnas.com（cli/fnpack、examples/docker、core-concepts 下的 manifest、framework、environment-variables、wizard、resource、app-entry、icon，quick-started/app-signing）。
+- **unRAID（2026-12-13 核实，读源码与官方页面，无真机）**：
+  - CA 现在通过 ca.unraid.net/submit 网页提交：Validate → Scan → 审核。要求：公开 GitHub 仓库，根目录有 OSI 许可证；每个应用一个 XML，放在 `templates/` 下；根目录 `ca_profile.xml` 的 `<Profile>` 非空；账号须开 2FA。
+  - dockerMan 的 Path 访问模式只接受 `rw`/`ro` 及其 `,slave`/`,shared` 变体，其他值静默改成 `rw`。所以模板把 `/` 挂成 `ro`；`ro,slave` 要求 `/` 在 dockerd 的挂载命名空间里是 shared/slave，而 Unraid 只把 `/mnt` 设为 rshared，是否可行未核实。按决定 P3-y，`/mnt` 另以 `ro,slave` 挂到 `/host/root/mnt`，之后挂载的磁盘也能看到。
+  - 采集端以镜像用户 10001 运行，状态放在命名卷 `omniviewplus-agent-state`（dockerMan 把非路径的主机值原样交给 `docker run -v`）；不用 99:100，因为 UID 99 与 SMB 来宾和大多数容器共用，加上 `--pid=host` 就能读取并向它们的进程发信号。服务端仍用 `--user 99:100`：新 appdata 目录在 Apply 时由 dockerMan 建为 99:100，权限 0777 减去 umask。
+  - 采集端持有启动时已挂载的每个文件系统的副本：卸载 Unassigned Devices 磁盘或远程共享、`cryptsetup close`、导出存储池可能报「busy」，或界面显示已卸载而内核仍占用；应先停止采集端。之后经 slave 传播进入容器的挂载保留宿主机的挂载选项，只要文件权限允许用户 10001，在容器里很可能可写。
+  - `TemplateURL` 不会用来刷新已安装的模板，副本须随主仓库更新。
+  - 真机待核实：appdata 99:100、`/` 视图是否包括阵列和存储池、`/mnt` 的 slave 挂载、之后挂载的磁盘是否可写、「busy」的表现、dockerMan 是否留下名为 `omniviewplus-agent-state` 的空目录。
+- **CasaOS / ZimaOS（2026-12-13 核实）**：
+  - 商店改为 v2 协议：源文件为 `store-config.json`、`supported-languages.json`（字符串数组）和 `Apps/<应用>/docker-compose.yml`。
+  - `x-casaos` 必需 `id`（反向域名）、`main`（服务名）、`icon`、`title`、`category`、`version`；有网页时还要 `port_map`（字符串）与 `index`。类别固定 9 个。服务级 `x-casaos` 是旧写法，v2 构建会去掉。
+  - 由 `IceWhaleTech/build-appstore-action`（v1.1.3 = c9bb47f…）生成静态 `store.json`，构建时检查镜像架构。ZimaOS 按地址导入；本项目的商店地址为 `https://tsix2019.github.io/omniviewplus/casaos/store.json`，随每个正式版构建并由官网提供。
+  - CasaOS 0.4.x 只支持 zip 地址（v1），能否读 v2 未确认。
+  - 文档对命名卷、特权、host 网络、docker.sock 没有规定。官方商店的提交方式是向 `IceWhaleTech/CasaOS-AppStore` 提 PR（见其 `CONTRIBUTING.md`），属维护者手动步骤，尚未提交。
+- **TrueNAS（2026-12-13 核实）**：
+  - Install via YAML 入口：Apps → Discover → ⋮。中间件用 `docker compose -f <文件> -p ix-<应用> up` 运行，没有 `.env`、不指定项目目录，所以不做 `${…}` 替换：`${VAR}` 变成空值，`${VAR:?}` 导致安装失败。论坛上的功能请求尚未实现。因此 `packaging/truenas/yaml/agent.yaml` 留空值，由用户粘贴前填写。
+  - 社区目录库最新为 2.3.23。`RESTRICTED_IN` 禁止挂载 `/` 与 `/mnt` 本身，`/proc`、`/sys` 可以只读挂载。所以目录版采集端没有 `HOST_ROOT`，按决定 P3-y 以 `OVP_COLLECTORS=all,-disk` 运行，完全不上报磁盘用量（磁盘 I/O 仍上报）。
+  - 检测到但未声明的风险会报错。
+  - `item.yaml`、`templates/library`，以及 `app.yaml` 中的 `lib_version_hash`、`capabilities`、`run_as_context`、`risks` 由工具生成。
+  - 来源：github.com/truenas/apps、github.com/truenas/middleware（plugins/apps/compose_utils.py）、apps.truenas.com、forums.truenas.com/t/31134。
+- **官网平台页的写法（2026-12-13，第 3 期计划 3 任务 10）**：六个 NAS 页面一律标「未验证」。群晖页提醒用「停止」而不是「清理」（清理是否删除命名卷未核实），采集端容器的 `.env` 以 0600 权限写入且令牌不出现在命令行上；Container Manager 是否读取 `.env`、DSM 上的 `rslave`、`docker.sock` 的属组列为待核实。面板文字统一为：「添加设备」给出一次性的设备令牌，「新建注册令牌」是另一个按钮。
 
 ## 10. 来源
 
