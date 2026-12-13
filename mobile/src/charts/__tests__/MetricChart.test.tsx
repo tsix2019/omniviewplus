@@ -71,12 +71,15 @@ describe('MetricChart', () => {
       { id: 'cpu.usage|', name: 'pi', points: [{ ts: 1, value: 20 }, { ts: 2, value: 21 }] },
     ];
     const errors = jest.spyOn(console, 'error').mockImplementation(() => undefined);
-    await renderWithProviders(<MetricChart title="CPU" series={series} range="1h" unit="percent" />);
-    expect(screen.getByText('nas 11%')).toBeOnTheScreen();
-    expect(screen.getByText('pi 21%')).toBeOnTheScreen();
-    // React warns about two children with the same key.
-    expect(errors.mock.calls.filter((call) => String(call[0]).includes('same key'))).toEqual([]);
-    errors.mockRestore();
+    try {
+      await renderWithProviders(<MetricChart title="CPU" series={series} range="1h" unit="percent" />);
+      expect(screen.getByText('nas 11%')).toBeOnTheScreen();
+      expect(screen.getByText('pi 21%')).toBeOnTheScreen();
+      // React warns about two children with the same key.
+      expect(errors.mock.calls.filter((call) => String(call[0]).includes('same key'))).toEqual([]);
+    } finally {
+      errors.mockRestore();
+    }
   });
 
   it('scales the axis text with the system font size, up to 1.3 times', async () => {

@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { memo, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { View } from 'react-native';
 
@@ -35,16 +35,22 @@ const SERIES_NAMES = {
 
 /**
  * A chart draws at most SERIES_KEYS.length series (one per disk can be more):
- * then the ones with the highest latest value come first, so the fullest disks
- * are drawn. "Show data" and the spoken summary still cover every series.
+ * then the ones with the highest latest value are drawn, so the fullest disks
+ * show. The drawn ones keep the hub's order, and so their colours, while their
+ * rank changes (review M4); the rest follow, also in the hub's order. "Show
+ * data" and the spoken summary still cover every series.
  */
 export function drawOrder(series: readonly ChartSeries[]): ChartSeries[] {
   if (series.length <= SERIES_KEYS.length) return [...series];
   const last = (s: ChartSeries) => seriesStats(s)?.last ?? -Infinity;
-  return series
-    .map((s) => ({ s, last: last(s) }))
-    .sort((a, b) => b.last - a.last || 0)
-    .map(({ s }) => s);
+  const drawn = new Set(
+    series
+      .map((s, index) => ({ index, last: last(s) }))
+      .sort((a, b) => b.last - a.last || a.index - b.index)
+      .slice(0, SERIES_KEYS.length)
+      .map(({ index }) => index),
+  );
+  return [...series.filter((_, i) => drawn.has(i)), ...series.filter((_, i) => !drawn.has(i))];
 }
 
 function DeviceChart({ deviceId, chart, range }: { deviceId: number; chart: ChartDef; range: RangeKey }) {
@@ -81,21 +87,28 @@ function DeviceChart({ deviceId, chart, range }: { deviceId: number; chart: Char
 }
 
 export interface DeviceChartsProps {
-  device: Device;
+  deviceId: number;
+  /** Device.unsupported: the same array while only the device's numbers change. */
+  unsupported: Device['unsupported'];
   range: RangeKey;
   onRangeChange: (range: RangeKey) => void;
 }
 
-/** CPU, memory, disk and network history over the chosen range; a chart the agent cannot report says so. */
-export function DeviceCharts({ device, range, onRangeChange }: DeviceChartsProps) {
+/**
+ * CPU, memory, disk and network history over the chosen range; a chart the
+ * agent cannot report says so. Memoised on narrow props: a live report (every
+ * second while the page is open) changes the device's numbers, not its
+ * history, so the charts do not render again (review I1).
+ */
+export const DeviceCharts = memo(function DeviceCharts({ deviceId, unsupported, range, onRangeChange }: DeviceChartsProps) {
   const { t } = useTranslation();
   const options = RANGE_KEYS.map((key) => ({ value: key, label: t(RANGE_SHORT[key]) }));
   return (
     <Section title={t('device.charts')}>
       <SegmentedControl options={options} value={range} onChange={onRangeChange} accessibilityLabel={t('chart.rangeLabel')} />
       {DEVICE_CHARTS.map((chart) =>
-        chartSupported(device, chart) ? (
-          <DeviceChart key={chart.id} deviceId={device.id} chart={chart} range={range} />
+        chartSupported({ unsupported }, chart) ? (
+          <DeviceChart key={chart.id} deviceId={deviceId} chart={chart} range={range} />
         ) : (
           <Card key={chart.id}>
             <AppText variant="headline" accessibilityRole="header">
@@ -109,4 +122,4 @@ export function DeviceCharts({ device, range, onRangeChange }: DeviceChartsProps
       )}
     </Section>
   );
-}
+});

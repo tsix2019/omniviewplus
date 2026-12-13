@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { memo, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { isApiError } from '@/api/errors';
@@ -23,11 +23,16 @@ const TITLES = {
   services: 'device.services',
 } as const satisfies Record<SnapshotKind, string>;
 
-const POOL_HEALTH: Record<string, string> = {
+const POOL_HEALTH = {
   ok: 'device.poolOk',
   degraded: 'device.poolDegraded',
   failed: 'device.poolFailed',
-};
+} as const;
+
+/** The language-pack key of a pool health, or null for one this app does not know (own keys only, review M6). */
+function poolHealthKey(health: string): string | null {
+  return Object.prototype.hasOwnProperty.call(POOL_HEALTH, health) ? POOL_HEALTH[health as keyof typeof POOL_HEALTH] : null;
+}
 
 // The hub stores the agent's document as sent: a Go nil list arrives as null,
 // and an older or newer agent may leave a field out. Read lists defensively so
@@ -69,7 +74,7 @@ function Smart({ data }: { data: Partial<SmartSnapshot> }) {
         <ListRow
           key={disk.name || String(i)}
           title={disk.name}
-          subtitle={[disk.model, formatBytes(disk.capacity)].filter((s) => s !== '').join(' · ')}
+          subtitle={[disk.model, formatBytes(disk.capacity)].filter((s) => typeof s === 'string' && s !== '').join(' · ')}
           value={!disk.supported ? t('device.smartUnsupported') : disk.passed ? t('device.smartPassed') : t('device.smartFailed')}
         />
       ))}
@@ -82,7 +87,7 @@ function Pools({ data }: { data: Partial<PoolsSnapshot> }) {
   return (
     <Card padded={false}>
       {list<PoolsSnapshot['pools'][number]>(data.pools).map((pool, i) => {
-        const health = POOL_HEALTH[pool.health] as string | undefined;
+        const health = poolHealthKey(pool.health);
         return (
           <ListRow
             key={`${pool.type}:${pool.name}:${i}`}
@@ -157,8 +162,19 @@ function SnapshotSection({ deviceId, kind }: { deviceId: number; kind: SnapshotK
   return <Section title={t(TITLES[kind])}>{body}</Section>;
 }
 
-/** Phase 2 sections, shown only for the snapshot kinds the agent announced (Device.capabilities, preflight A6). */
-export function SnapshotSections({ deviceId, capabilities }: { deviceId: number; capabilities: readonly string[] }) {
+/**
+ * Phase 2 sections, shown only for the snapshot kinds the agent announced
+ * (Device.capabilities, preflight A6). Memoised: a live report keeps the
+ * capabilities array, so up to 200 container rows do not render again every
+ * second (review I1).
+ */
+export const SnapshotSections = memo(function SnapshotSections({
+  deviceId,
+  capabilities,
+}: {
+  deviceId: number;
+  capabilities: readonly string[];
+}) {
   return (
     <>
       {snapshotKinds(capabilities).map((kind) => (
@@ -166,4 +182,4 @@ export function SnapshotSections({ deviceId, capabilities }: { deviceId: number;
       ))}
     </>
   );
-}
+});

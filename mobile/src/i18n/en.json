@@ -328,7 +328,7 @@
     "rpm": "{{v}} rpm",
     "watts": "{{v}} W",
     "gpus": "GPUs",
-    "gpuUsage": "Usage",
+    "gpuUsageNamed": "{{name}} usage",
     "gpuMemory": "Video memory {{used}} of {{total}}",
     "probes": "Probes",
     "noProbes": "No probes on this device.",
@@ -382,7 +382,9 @@
     "routerDown": "✕ Down",
     "routerLatency": "WAN latency",
     "routerLoss": "WAN packet loss",
+    "routerMwan3Offline": "mwan3: offline",
     "routerConnections": "Connections",
+    "routerDhcpLeases": "DHCP leases",
     "routerLastReported": "Last reported {{ago}}",
     "routerWifiClients": "Wi-Fi clients"
   },

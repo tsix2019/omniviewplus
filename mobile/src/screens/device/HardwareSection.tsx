@@ -1,5 +1,4 @@
-import type { UseQueryResult } from '@tanstack/react-query';
-import { useMemo, type ReactNode } from 'react';
+import { memo, useMemo, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import type { Inventory } from '@/api/types';
@@ -7,6 +6,8 @@ import { Section } from '@/components/Section';
 import { parseHardware, parseNetInfo, type HardwareInfo, type NetInfo } from '@/data/hardware';
 import { formatBytes } from '@/format/units';
 import { AppText, Card, ErrorState, ListRow, SkeletonList } from '@/ui';
+
+import type { QueryState } from './ActivitySections';
 
 type Translate = ReturnType<typeof useTranslation>['t'];
 
@@ -84,14 +85,14 @@ function hardwareRows(t: Translate, hw: HardwareInfo | null, net: NetInfo | null
  * The agent's hardware and network inventory. It is never written to the disk
  * cache (C3), so offline before the first fetch it shows its loading or error state.
  */
-export function HardwareSection({ query }: { query: UseQueryResult<Inventory, Error> }) {
+export const HardwareSection = memo(function HardwareSection({ data, error, onRetry }: QueryState<Inventory>) {
   const { t } = useTranslation();
   const rows = useMemo(
-    () => hardwareRows(t, parseHardware(query.data?.hardware), parseNetInfo(query.data?.netinfo)),
-    [query.data, t],
+    () => hardwareRows(t, parseHardware(data?.hardware), parseNetInfo(data?.netinfo)),
+    [data, t],
   );
   let body: ReactNode;
-  if (query.data) {
+  if (data) {
     body =
       rows.length === 0 ? (
         <AppText variant="footnote" tone="secondary">
@@ -104,10 +105,10 @@ export function HardwareSection({ query }: { query: UseQueryResult<Inventory, Er
           ))}
         </Card>
       );
-  } else if (query.isError) {
-    body = <ErrorState error={query.error} onRetry={() => void query.refetch()} />;
+  } else if (error) {
+    body = <ErrorState error={error} onRetry={onRetry} />;
   } else {
     body = <SkeletonList rows={3} />;
   }
   return <Section title={t('device.hardware')}>{body}</Section>;
-}
+});

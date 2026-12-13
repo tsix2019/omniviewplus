@@ -30,17 +30,30 @@ import { useLiveTopics } from './useLiveTopics';
 
 // The data of the device detail screen. Every hook takes `id: number | null`
 // and asks nothing while it is null.
+//
+// The device, its probes, its alerts and its snapshots do not refetch when the
+// app returns to the foreground: useDeviceLive's resync refetches exactly
+// these when the stream reopens, and a focus refetch as well would be a second
+// request that the resync cancels (Task 10 review). A screen that is covered
+// catches up when it gets the focus back (useLiveTopics).
+const RESYNCED = { refetchOnWindowFocus: false } as const;
 
 export function useDevice(id: number | null) {
-  return useHubQuery(keys.device(id ?? 0), (api) => fetchDevice(api, id ?? 0), { enabled: id !== null });
+  return useHubQuery(keys.device(id ?? 0), (api) => fetchDevice(api, id ?? 0), { enabled: id !== null, ...RESYNCED });
 }
 
 export function useDeviceProbes(id: number | null) {
-  return useHubQuery(keys.deviceProbes(id ?? 0), (api) => fetchDeviceProbes(api, id ?? 0), { enabled: id !== null });
+  return useHubQuery(keys.deviceProbes(id ?? 0), (api) => fetchDeviceProbes(api, id ?? 0), {
+    enabled: id !== null,
+    ...RESYNCED,
+  });
 }
 
 export function useDeviceAlerts(id: number | null) {
-  return useHubQuery(keys.deviceAlerts(id ?? 0), (api) => fetchDeviceAlerts(api, id ?? 0), { enabled: id !== null });
+  return useHubQuery(keys.deviceAlerts(id ?? 0), (api) => fetchDeviceAlerts(api, id ?? 0), {
+    enabled: id !== null,
+    ...RESYNCED,
+  });
 }
 
 /**
@@ -59,6 +72,7 @@ export function useInventory(id: number | null) {
 export function useSnapshot(id: number | null, kind: SnapshotKind, enabled: boolean) {
   return useHubQuery(keys.snapshot(id ?? 0, kind), (api) => fetchSnapshot(api, id ?? 0, kind), {
     enabled: enabled && id !== null,
+    ...RESYNCED,
   });
 }
 

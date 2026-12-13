@@ -85,7 +85,7 @@ export function ResourceSections({ index }: { index: LatestIndex }) {
                 <AppText variant="subhead" weight="600">
                   {gpu.label}
                 </AppText>
-                <UsageBar label={t('device.gpuUsage')} value={gpu.usage} />
+                <UsageBar label={t('device.gpuUsageNamed', { name: gpu.label })} value={gpu.usage} />
                 {gpu.memTotal !== null ? (
                   <AppText variant="caption" tone="secondary">
                     {t('device.gpuMemory', { used: formatBytes(gpu.memUsed), total: formatBytes(gpu.memTotal) })}

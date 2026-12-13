@@ -328,7 +328,7 @@
     "rpm": "{{v}} 转/分",
     "watts": "{{v}} W",
     "gpus": "GPU",
-    "gpuUsage": "使用率",
+    "gpuUsageNamed": "{{name}} 使用率",
     "gpuMemory": "显存 {{used}} / {{total}}",
     "probes": "探测",
     "noProbes": "这台设备没有探测。",
@@ -382,7 +382,9 @@
     "routerDown": "✕ 已断开",
     "routerLatency": "WAN 延迟",
     "routerLoss": "WAN 丢包率",
+    "routerMwan3Offline": "mwan3：离线",
     "routerConnections": "连接数",
+    "routerDhcpLeases": "DHCP 租约",
     "routerLastReported": "最后上报于 {{ago}}",
     "routerWifiClients": "Wi-Fi 客户端"
   },

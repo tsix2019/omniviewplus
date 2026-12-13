@@ -9,22 +9,26 @@ import { useAgo } from '@/format/useNow';
 import { AppText, Card, ListRow } from '@/ui';
 
 /**
- * A router value this much older than the device's newest report has stopped
+ * A router value this much older than the device's last report has stopped
  * coming. The hub keeps a series' last value for ever (hub/store/batch.go), and
  * a WAN that was disabled, or a radio that was switched off, stops sending
  * (P3-q), so its row would otherwise show its last state as if it were current.
- * Measured against the newest report rather than the clock, so an offline
- * device (its header already says when it was last seen) marks nothing.
+ * Measured against the device's last_seen, which only the agent's reports move
+ * (not against the clock, nor the newest value: the hub writes traffic.* values
+ * every minute even while the router is away, review M1), so an offline device,
+ * whose header already says when it was last seen, marks nothing.
  */
 export const ROUTER_STALE_MS = 5 * 60_000;
 
-/** When the matching value was reported, if that is more than ROUTER_STALE_MS before the newest report; else null. */
-export function staleSince(latest: readonly LatestValue[], match: (v: LatestValue) => boolean): number | null {
+/** When the matching value was reported, if that is more than ROUTER_STALE_MS before `lastReport`; else null. */
+export function staleSince(
+  latest: readonly LatestValue[],
+  match: (v: LatestValue) => boolean,
+  lastReport: number,
+): number | null {
   const value = latest.find(match);
   if (!value) return null;
-  let newest = -Infinity;
-  for (const v of latest) if (v.ts > newest) newest = v.ts;
-  return newest - value.ts > ROUTER_STALE_MS ? value.ts : null;
+  return lastReport - value.ts > ROUTER_STALE_MS ? value.ts : null;
 }
 
 function byLabel(metric: string, first: string, rest: string) {
@@ -56,18 +60,21 @@ function RouterRow({ row }: { row: Row }) {
  * tracked connections and Wi-Fi clients. Shown only when the device reports
  * router metrics; the traffic ledger stays in the web panel ("Open in the web panel").
  */
-export function RouterSection({ latest }: { latest: readonly LatestValue[] }) {
+export function RouterSection({ latest, lastSeen }: { latest: readonly LatestValue[]; lastSeen: number }) {
   const { t } = useTranslation();
   const info = useMemo(() => routerInfo(latest), [latest]);
   const rows = useMemo(() => {
     if (!info) return [];
     const out: Row[] = [];
+    const stale = (match: (v: LatestValue) => boolean) => staleSince(latest, match, lastSeen);
     for (const wan of info.wans) {
       out.push({
         key: `wan-${wan.iface}`,
         title: t('device.routerWan', { name: wan.iface }),
+        // Up on the link but taken out of the balancing by mwan3, as the panel's pill says (review M2).
+        subtitle: wan.mwan3Online === false ? t('device.routerMwan3Offline') : undefined,
         value: wan.up ? t('device.routerUp') : t('device.routerDown'),
-        since: staleSince(latest, (v) => v.metric === 'wan.up' && v.label === wan.iface),
+        since: stale((v) => v.metric === 'wan.up' && v.label === wan.iface),
       });
       for (const target of wan.targets) {
         const where = [wan.iface, target.target].filter((s) => s !== '').join(' · ');
@@ -76,14 +83,14 @@ export function RouterSection({ latest }: { latest: readonly LatestValue[] }) {
           title: t('device.routerLatency'),
           subtitle: where,
           value: formatLatency(target.latencyMs),
-          since: staleSince(latest, byLabel('wan.latency_ms', wan.iface, target.target)),
+          since: stale(byLabel('wan.latency_ms', wan.iface, target.target)),
         });
         out.push({
           key: `loss-${wan.iface}-${target.target}`,
           title: t('device.routerLoss'),
           subtitle: where,
           value: formatPercent(target.lossPct),
-          since: staleSince(latest, byLabel('wan.loss_pct', wan.iface, target.target)),
+          since: stale(byLabel('wan.loss_pct', wan.iface, target.target)),
         });
       }
     }
@@ -96,7 +103,7 @@ export function RouterSection({ latest }: { latest: readonly LatestValue[] }) {
           max !== null && max > 0
             ? t('device.usedOfTotal', { used: formatNumber(count), total: formatNumber(max) })
             : formatNumber(count),
-        since: staleSince(latest, (v) => v.metric === 'conntrack.count' && v.label === ''),
+        since: stale((v) => v.metric === 'conntrack.count' && v.label === ''),
       });
     }
     if (info.wifiClients !== null) {
@@ -107,12 +114,20 @@ export function RouterSection({ latest }: { latest: readonly LatestValue[] }) {
           title: net.ssid || net.radio,
           subtitle: net.ssid ? net.radio : undefined,
           value: formatNumber(net.clients),
-          since: staleSince(latest, byLabel('wifi.clients', net.radio, net.ssid)),
+          since: stale(byLabel('wifi.clients', net.radio, net.ssid)),
         });
       }
     }
+    if (info.dhcpLeases !== null) {
+      out.push({
+        key: 'dhcp',
+        title: t('device.routerDhcpLeases'),
+        value: formatNumber(info.dhcpLeases),
+        since: stale((v) => v.metric === 'dhcp.leases' && v.label === ''),
+      });
+    }
     return out;
-  }, [info, latest, t]);
+  }, [info, latest, lastSeen, t]);
 
   if (!info) return null;
   return (

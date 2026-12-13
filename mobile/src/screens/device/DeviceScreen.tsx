@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { Stack, useLocalSearchParams } from 'expo-router';
-import { useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Linking } from 'react-native';
 
@@ -48,6 +48,13 @@ export default function DeviceScreen() {
 
   const data = detail.data;
   const index = useMemo(() => indexLatest(data?.latest ?? []), [data]);
+  // Stable retries, so the memoised sections skip renders for live reports (review I1).
+  const { refetch: refetchProbes } = probes;
+  const { refetch: refetchAlerts } = alerts;
+  const { refetch: refetchInventory } = inventory;
+  const retryProbes = useCallback(() => void refetchProbes(), [refetchProbes]);
+  const retryAlerts = useCallback(() => void refetchAlerts(), [refetchAlerts]);
+  const retryInventory = useCallback(() => void refetchInventory(), [refetchInventory]);
   const notFound = id === null || (isApiError(detail.error) && detail.error.status === 404);
 
   const refresh = () => {
@@ -84,12 +91,18 @@ export default function DeviceScreen() {
           onOpenPanel={hub ? () => void Linking.openURL(panelDeviceUrl(hub.baseUrl, data.device.id)) : undefined}
         />
         <LiveCards device={data.device} index={index} />
-        <RouterSection latest={data.latest} />
-        <DeviceCharts device={data.device} range={range} onRangeChange={setRange} />
+        <RouterSection latest={data.latest} lastSeen={data.device.last_seen} />
+        <DeviceCharts deviceId={data.device.id} unsupported={data.device.unsupported} range={range} onRangeChange={setRange} />
         <ResourceSections index={index} />
-        <ProbesSection deviceId={data.device.id} query={probes} />
-        <RecentAlertsSection query={alerts} />
-        <HardwareSection query={inventory} />
+        <ProbesSection
+          deviceId={data.device.id}
+          capabilities={data.device.capabilities}
+          data={probes.data}
+          error={probes.error}
+          onRetry={retryProbes}
+        />
+        <RecentAlertsSection data={alerts.data} error={alerts.error} onRetry={retryAlerts} />
+        <HardwareSection data={inventory.data} error={inventory.error} onRetry={retryInventory} />
         <SnapshotSections deviceId={data.device.id} capabilities={data.device.capabilities} />
       </>
     );

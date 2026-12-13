@@ -1,3 +1,4 @@
+import { focusManager } from '@tanstack/react-query';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
 import { Linking } from 'react-native';
 
@@ -5,6 +6,7 @@ import type { Alert, DeviceDetail, MetricSeries, Probe } from '@/api/types';
 import { renderWithProviders } from '@/test/render';
 import { queryParams, resetTestState, seedHub, testQueryClient, type FakeRequest, type FakeRoutes } from '@/test/fakeHub';
 
+import { drawOrder } from '../DeviceCharts';
 import DeviceScreen from '../DeviceScreen';
 
 jest.mock('expo-router', () => ({
@@ -14,14 +16,23 @@ jest.mock('expo-router', () => ({
   useIsFocused: () => true,
 }));
 jest.mock('@/api/useHubStream', () => ({ useHubStream: jest.fn(() => 'open') }));
-
-// The first test of a cold run also pays for compiling the screen.
-jest.setTimeout(20_000);
+// Pass-through doubles, so the render-count test sees which charts and rows render again.
+jest.mock('@/charts/MetricChart', () => {
+  const actual = jest.requireActual('@/charts/MetricChart');
+  return { ...actual, MetricChart: jest.fn(actual.MetricChart) };
+});
+jest.mock('@/ui', () => {
+  const actual = jest.requireActual('@/ui');
+  return { ...actual, ListRow: jest.fn(actual.ListRow) };
+});
 
 const { Stack, useLocalSearchParams } = jest.requireMock('expo-router') as {
   Stack: { Screen: jest.Mock };
   useLocalSearchParams: jest.Mock;
 };
+const { useHubStream } = jest.requireMock('@/api/useHubStream') as { useHubStream: jest.Mock };
+const { MetricChart } = jest.requireMock('@/charts/MetricChart') as { MetricChart: jest.Mock };
+const { ListRow } = jest.requireMock('@/ui') as { ListRow: jest.Mock };
 
 const MINUTE = 60_000;
 const NOW = Date.now();
@@ -126,7 +137,29 @@ function metricRequests(fake: { requests: FakeRequest[] }, metric: string): Fake
 beforeEach(async () => {
   await resetTestState();
   useLocalSearchParams.mockReturnValue({ id: '4' });
+  useHubStream.mockImplementation(() => 'open');
 });
+
+afterEach(() => {
+  jest.useRealTimers();
+  focusManager.setFocused(undefined);
+});
+
+/** The onEvent the screen last handed to the stream. */
+function streamHandler(): (e: unknown) => void {
+  return useHubStream.mock.calls[useHubStream.mock.calls.length - 1][1] as (e: unknown) => void;
+}
+
+/** Advances fake timers and settles promises. */
+async function tick(ms = 0): Promise<void> {
+  await act(async () => {
+    await jest.advanceTimersByTimeAsync(ms);
+  });
+}
+
+function countRequests(fake: { requests: FakeRequest[] }, path: string): number {
+  return fake.requests.filter((r) => r.path === path).length;
+}
 
 describe('DeviceScreen header and live numbers', () => {
   it('shows live numbers and marks unsupported metrics', async () => {
@@ -163,11 +196,12 @@ describe('DeviceScreen header and live numbers', () => {
     expect(screen.getByLabelText('CPU, —')).toBeOnTheScreen();
   });
 
-  it('leaves out an address that was not kept in the offline cache', async () => {
-    const fake = await seedHub(routes(detail({ last_ip: '' })));
+  // A restored cache entry has last_ip '' (P4-m); the header then names the host only.
+  it('shows only the host name when the address is empty', async () => {
+    await seedHub(routes(detail({ last_ip: '' })));
     await renderWithProviders(<DeviceScreen />, { queryClient: testQueryClient() });
     expect(await screen.findByText('nas.lan')).toBeOnTheScreen();
-    expect(fake.requests.length).toBeGreaterThan(0);
+    expect(screen.queryByText(/nas\.lan · /)).toBeNull();
   });
 
   it('opens the device in the web panel', async () => {
@@ -435,7 +469,8 @@ describe('DeviceScreen resources and activity', () => {
     expect(screen.getByRole('header', { name: 'Sensors' })).toBeOnTheScreen();
     expect(screen.getByText('51 °C')).toBeOnTheScreen();
     expect(screen.getByText('1200 rpm')).toBeOnTheScreen();
-    expect(screen.getByLabelText('Usage, 30%')).toBeOnTheScreen();
+    // The bar names its GPU, so two GPUs can be told apart (review M9).
+    expect(screen.getByLabelText('GPU 0 usage, 30%')).toBeOnTheScreen();
     expect(screen.getByText('Video memory 1.0 GiB of 4.0 GiB')).toBeOnTheScreen();
     expect(screen.getByText('Read 4.0 KiB/s · Write 0 B/s')).toBeOnTheScreen();
   });
@@ -537,5 +572,119 @@ describe('DeviceScreen router section (P4-g)', () => {
   it('says so when the router reports no WAN', async () => {
     await open(routes(detail({}, [{ metric: 'dhcp.leases', label: '', ts: NOW, value: 4 }])));
     expect(screen.getByText('No WAN interface reported.')).toBeOnTheScreen();
+  });
+});
+
+describe('DeviceScreen fix round 1', () => {
+  // Review I1: the agent reports every second while the page is open.
+  it('renders only what a live report changes', async () => {
+    await openFull();
+    await screen.findByText('nginx');
+    await waitFor(() => expect(screen.getByText('Download 2.0 KiB/s')).toBeOnTheScreen());
+    const chartRenders = () => MetricChart.mock.calls.length;
+    const rowRenders = (title: string) => ListRow.mock.calls.filter(([props]) => props.title === title).length;
+    const charts = chartRenders();
+    const rows = ['nginx', 'web check', 'Disk almost full', 'Processor'].map(rowRenders);
+
+    await act(async () => {
+      streamHandler()({
+        event: 'metrics',
+        data: { ts: NOW + 1000, samples: [{ metric: 'cpu.usage', label: '', value: 77 }] },
+      });
+    });
+    expect(await screen.findByLabelText('CPU, 77%')).toBeOnTheScreen();
+    expect(chartRenders()).toBe(charts);
+    expect(['nginx', 'web check', 'Disk almost full', 'Processor'].map(rowRenders)).toEqual(rows);
+  });
+
+  // Review: one request per query when the app resumes on the page, from the stream's resync.
+  it('costs one request per query when the app resumes on the page', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
+    const fake = await seedHub(fullRoutes());
+    await renderWithProviders(<DeviceScreen />, { queryClient: testQueryClient() });
+    await tick(10);
+    // Older than the client's stale time, so a focus refetch would happen.
+    await tick(15_000);
+    const paths = ['/api/v1/devices/4', '/api/v1/devices/4/probes', '/api/v1/alerts', '/api/v1/devices/4/snapshots/containers'];
+    const before = paths.map((p) => countRequests(fake, p));
+    expect(before).toEqual([1, 1, 1, 1]);
+    // To the background: the stream closes.
+    await act(async () => focusManager.setFocused(false));
+    useHubStream.mockImplementation(() => 'closed');
+    await fireEvent.press(screen.getByRole('radio', { name: '24 h' }));
+    // Back: the app is focused again and the stream reopens, which resyncs.
+    await act(async () => focusManager.setFocused(true));
+    useHubStream.mockImplementation(() => 'open');
+    await fireEvent.press(screen.getByRole('radio', { name: '1 h' }));
+    await tick(2000);
+    expect(paths.map((p) => countRequests(fake, p))).toEqual([2, 2, 2, 2]);
+  });
+
+  it('keeps the drawn disks in their own order, so their colours stay', () => {
+    const disk = (id: string, last: number) => ({ id, name: id, points: [{ ts: 1, value: last }] });
+    const values = [50, 90, 10, 80, 70, 60, 5, 40, 30, 20];
+    const list = values.map((v, i) => disk(`d${i}`, v));
+    // d6 and d2 are the emptiest and are not drawn; the other eight keep the hub's order.
+    expect(drawOrder(list).map((s) => s.id)).toEqual(['d0', 'd1', 'd3', 'd4', 'd5', 'd7', 'd8', 'd9', 'd2', 'd6']);
+  });
+
+  // Task 13 re-review: the rows read the device's capabilities, as the probe detail and the web do.
+  it('explains a probe the agent does not run from the device capabilities', async () => {
+    const table = fullRoutes(detail({ capabilities: ['snapshot.containers', 'probe.dns'] }));
+    table['GET /api/v1/devices/4/probes'] = {
+      body: { items: [{ ...PROBE, kind: 'tls', target: 'nas.lan:443', agent_supported: false }], next_cursor: null },
+    };
+    await openFull(table);
+    // Guessed from the kind alone a TLS probe would read "needs an upgrade"; this agent announces
+    // probe.dns, so it is current and only lacks the permission.
+    expect(screen.getByRole('button', { name: 'web check, TLS certificate · nas.lan:443, ⚠︎ Not available on the device' })).toBeOnTheScreen();
+  });
+
+  it('strips hidden characters from probe names', async () => {
+    const table = fullRoutes();
+    table['GET /api/v1/devices/4/probes'] = { body: { items: [{ ...PROBE, name: 'web\u200b check\u202e' }], next_cursor: null } };
+    await openFull(table);
+    expect(screen.getByText('web check')).toBeOnTheScreen();
+  });
+
+  it('shows a SMART disk without a model and an odd pool health plainly', async () => {
+    const table = fullRoutes(detail({ capabilities: ['snapshot.smart', 'snapshot.pools'] }));
+    table['GET /api/v1/devices/4/snapshots/smart'] = {
+      body: { kind: 'smart', updated_at: NOW, data: { disks: [{ name: 'sda', capacity: 1024 ** 4, supported: true, passed: true }] } },
+    };
+    table['GET /api/v1/devices/4/snapshots/pools'] = {
+      body: {
+        kind: 'pools',
+        updated_at: NOW,
+        data: { pools: [{ type: 'md', name: 'md0', health: 'constructor', state: '', used: 0, total: 0, members: [] }] },
+      },
+    };
+    await openFull(table);
+    expect(await screen.findByText('1.0 TiB')).toBeOnTheScreen();
+    expect(await screen.findByText('constructor')).toBeOnTheScreen();
+  });
+
+  const ROUTER: DeviceDetail['latest'] = [
+    { metric: 'wan.up', label: 'wan', ts: NOW, value: 1 },
+    { metric: 'wan.mwan3_online', label: 'wan', ts: NOW, value: 0 },
+    { metric: 'dhcp.leases', label: '', ts: NOW, value: 12 },
+  ];
+
+  it('notes a WAN that mwan3 took offline and shows the DHCP leases', async () => {
+    await open(routes(detail({}, ROUTER)));
+    expect(screen.getByLabelText('WAN wan, mwan3: offline, ✓ Up')).toBeOnTheScreen();
+    expect(screen.getByLabelText('DHCP leases, 12')).toBeOnTheScreen();
+  });
+
+  // Review M1: the hub writes traffic values every minute even while the router is away.
+  it('marks nothing on an offline router whose hub-written traffic values are fresh', async () => {
+    const away = NOW - 60 * MINUTE;
+    const latest = [
+      ...ROUTER.map((v) => ({ ...v, ts: away })),
+      { metric: 'traffic.used', label: '', ts: NOW, value: 1024 },
+    ];
+    await open(routes(detail({ online: false, status: 'offline', last_seen: away }, latest)));
+    expect(screen.getByRole('header', { name: 'Router' })).toBeOnTheScreen();
+    expect(screen.queryByText(/Last reported/)).toBeNull();
   });
 });
