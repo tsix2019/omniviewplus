@@ -271,7 +271,10 @@
   },
   "chart": {
     "a11y": "{{title}}，{{range}}。{{details}}",
-    "seriesStats": "{{name}}：最低 {{min}}，平均 {{avg}}，最高 {{max}}，最新 {{last}}。",
+    "seriesStats": "{{name}}：最低 {{min}}，平均 {{avg}}，最高 {{max}}，最新 {{last}}，{{trend}}。",
+    "trendUp": "呈上升趋势",
+    "trendDown": "呈下降趋势",
+    "trendSteady": "基本平稳",
     "legend": "{{name}} {{value}}",
     "showData": "以表格查看数据",
     "hideData": "隐藏数据表",

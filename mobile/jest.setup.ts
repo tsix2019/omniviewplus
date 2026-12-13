@@ -103,11 +103,54 @@ jest.mock('react-native-gesture-handler/ReanimatedSwipeable', () => {
 jest.mock('victory-native', () => {
   const React = require('react');
   const { View } = require('react-native');
-  return {
-    CartesianChart: (props: { data: unknown[]; yKeys: string[] }) =>
-      React.createElement(View, { testID: 'cartesian-chart', data: props.data, yKeys: props.yKeys }),
-    Line: () => null,
-  };
+  // Calls the chart's `children` render prop with points built from `data`, the
+  // way the real chart does, and renders each Line as a View (testID
+  // 'chart-line') carrying its props. A render prop that throws, returns no
+  // lines or passes a line without a points array or colour fails the test.
+  // The props types are inline: babel-plugin-jest-hoist rejects a type alias declared in the factory.
+  function CartesianChart(props: {
+    data: Record<string, unknown>[];
+    xKey: string;
+    yKeys: string[];
+    domain?: unknown;
+    xAxis?: unknown;
+    yAxis?: unknown;
+    children?: (args: unknown) => unknown;
+  }) {
+    if (typeof props.children !== 'function') throw new Error('CartesianChart double: children must be a render function');
+    const points: Record<string, { x: number; xValue: unknown; y: number | null; yValue: number | null }[]> = {};
+    for (const key of props.yKeys) {
+      points[key] = props.data.map((row, index) => {
+        if (row[props.xKey] === undefined) throw new Error(`CartesianChart double: row ${index} has no "${props.xKey}"`);
+        const value = row[key];
+        const y = typeof value === 'number' ? value : null;
+        return { x: index, xValue: row[props.xKey], y, yValue: y };
+      });
+    }
+    return React.createElement(
+      View,
+      {
+        testID: 'cartesian-chart',
+        data: props.data,
+        xKey: props.xKey,
+        yKeys: props.yKeys,
+        domain: props.domain,
+        xAxis: props.xAxis,
+        yAxis: props.yAxis,
+      },
+      props.children({
+        points,
+        chartBounds: { left: 0, right: 300, top: 0, bottom: 180 },
+        canvasSize: { width: 300, height: 180 },
+      }),
+    );
+  }
+  function Line(props: { points?: unknown; color?: unknown }) {
+    if (!Array.isArray(props.points)) throw new Error('Line double: points must be an array');
+    if (typeof props.color !== 'string' || props.color === '') throw new Error('Line double: color must be a colour string');
+    return React.createElement(View, { testID: 'chart-line', ...props });
+  }
+  return { CartesianChart, Line };
 });
 
 jest.mock('react-native-skia', () => ({

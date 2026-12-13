@@ -271,7 +271,10 @@
   },
   "chart": {
     "a11y": "{{title}}, {{range}}. {{details}}",
-    "seriesStats": "{{name}}: lowest {{min}}, average {{avg}}, highest {{max}}, latest {{last}}.",
+    "seriesStats": "{{name}}: lowest {{min}}, average {{avg}}, highest {{max}}, latest {{last}}, {{trend}}.",
+    "trendUp": "rising",
+    "trendDown": "falling",
+    "trendSteady": "steady",
     "legend": "{{name}} {{value}}",
     "showData": "Show data",
     "hideData": "Hide data",
