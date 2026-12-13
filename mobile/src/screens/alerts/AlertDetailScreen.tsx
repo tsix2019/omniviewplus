@@ -56,7 +56,11 @@ export default function AlertDetailScreen() {
   const id = parseIdParam(params.id);
   const review = params.review === 'ack';
   const [reviewed, setReviewed] = useState(false);
+  // The review belongs to this visit: what was on screen before it opened
+  // does not count, and neither does another hub switched to later.
+  const [mountedAt] = useState(Date.now);
   const hub = useActiveHub();
+  const [openedHubId] = useState(() => hub?.id ?? null);
   const query = useAlert(id);
   const ack = useAckFeedback({ onGone: leave });
   const now = useNow();
@@ -66,9 +70,21 @@ export default function AlertDetailScreen() {
   const alert = query.data;
   const duration = useDurationText(alert ? alertDurationSeconds(alert, now) : null);
   const allowAck = hub ? canAck(hub.user.role) : false;
-  // The review prompt only stands on an answer fetched now, not on a cached
-  // copy (placeholder or restored from disk) or one a failed refetch left.
-  const reviewReady = review && !reviewed && query.isSuccess && query.isFetchedAfterMount && !query.isPlaceholderData;
+  // The review prompt only stands on the hub's answer to a GET that completed
+  // after this screen opened. dataUpdatedAt moves only when a fetch succeeds:
+  // a copy restored from disk keeps its stored time, and live patches
+  // (mergeLive) keep the time of the fetch they patch. So a placeholder from
+  // the lists, a restored copy, a live-patched copy and the copy a failed
+  // refetch left never show it. It also stays with the hub it was opened for.
+  const sameHub = hub !== null && hub.id === openedHubId;
+  const reviewReady =
+    review &&
+    sameHub &&
+    !reviewed &&
+    query.isSuccess &&
+    !query.isPlaceholderData &&
+    query.isFetchedAfterMount &&
+    query.dataUpdatedAt >= mountedAt;
 
   let content: ReactNode;
   if (id === null || (!alert && isApiError(query.error) && query.error.status === 404)) {
@@ -130,7 +146,7 @@ export default function AlertDetailScreen() {
             />
           ) : null}
         </Card>
-        {isAckable(alert) && allowAck && (!review || reviewed || reviewReady) ? (
+        {isAckable(alert) && allowAck && (!review || reviewReady || (reviewed && sameHub)) ? (
           <Button
             label={t('alerts.ack')}
             loading={ack.pendingId === alert.id}

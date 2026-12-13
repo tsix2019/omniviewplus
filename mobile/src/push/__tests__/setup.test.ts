@@ -1,7 +1,7 @@
 import * as Notifications from 'expo-notifications';
 
 import { useHubs } from '@/stores/hubs';
-import { hubRecord, resetStores } from '@/test/fixtures';
+import { hubRecord, newHub, resetStores } from '@/test/fixtures';
 
 import { installNotificationHandler, notificationBehavior, setupNotificationCategories } from '../setup';
 
@@ -52,6 +52,28 @@ describe('notification setup', () => {
     await expect(handleNotification(fromHub as never)).resolves.toMatchObject({ shouldShowBanner: true });
     useHubs.setState({ hubs: [{ ...hubRecord('h1', true), instanceId: hub }], activeHubId: 'h1' });
     await expect(handleNotification(fromHub as never)).resolves.toMatchObject({ shouldShowBanner: false });
+  });
+
+  it('waits for the stored hubs before judging a push from a cold start', async () => {
+    const hub = 'a'.repeat(32);
+    await resetStores();
+    await useHubs.getState().addHub({ ...newHub('https://one.example.com'), instanceId: hub });
+    const loaded = jest.spyOn(useHubs.persist, 'hasHydrated').mockReturnValue(false);
+    installNotificationHandler();
+    const { handleNotification } = jest.mocked(Notifications.setNotificationHandler).mock.calls.at(-1)![0]!;
+    const fromHub = {
+      request: { content: { data: { hub, alert_id: '1', event: 'fired', severity: 'critical' } }, trigger: null },
+    };
+    let result: unknown = null;
+    const pending = handleNotification(fromHub as never).then((r) => {
+      result = r;
+    });
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+    expect(result).toBeNull();
+    loaded.mockRestore();
+    await useHubs.persist.rehydrate();
+    await pending;
+    expect(result).toMatchObject({ shouldShowBanner: true, shouldShowList: true });
   });
 
   it('registers the acknowledge action for fired alerts', async () => {

@@ -1,9 +1,14 @@
+import { dehydrate, hashKey, hydrate, QueryClient } from '@tanstack/react-query';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
 import { AccessibilityInfo } from 'react-native';
 
 import { hubQueryKey } from '@/api/query';
 import type { Alert, Role } from '@/api/types';
 import { keys } from '@/data/keys';
+import { mergeLive } from '@/data/liveCache';
+import { cacheOwner, stampOwner } from '@/data/owner';
+import { useHubs } from '@/stores/hubs';
+import { fakeResponse, newHub } from '@/test/fixtures';
 import { renderWithProviders } from '@/test/render';
 import { resetTestState, seedHub, testQueryClient } from '@/test/fakeHub';
 
@@ -212,6 +217,83 @@ describe('AlertDetailScreen opened to review an acknowledgement (P4-s)', () => {
     await waitFor(() => expect(fake.requests.map((r) => r.path)).toContain('/api/v1/alerts/9'));
     await act(async () => {});
     expect(screen.queryByText('Acknowledge this alert on Home?')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Acknowledge' })).toBeNull();
+  });
+
+  // Held GETs are always let go, so a failing test cannot leave one hanging.
+  const held: (() => void)[] = [];
+  afterEach(() => {
+    for (const release of held.splice(0)) release();
+  });
+
+  /** Holds GET /api/v1/alerts/9 until release() (the screen's own fetch). */
+  function holdGet(fake: Awaited<ReturnType<typeof seedHub>>) {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    held.push(release);
+    const real = fake.fetch.getMockImplementation()!;
+    fake.fetch.mockImplementation(async (url: string, init: { method: string; body?: string }) => {
+      if (init.method === 'GET' && url.endsWith('/api/v1/alerts/9')) {
+        await gate;
+        return fakeResponse(200, FIRING);
+      }
+      return real(url, init);
+    });
+    return () => act(async () => release());
+  }
+
+  it('waits for its own GET when a cache restore lands after mount', async () => {
+    const fake = await seedHub({ 'GET /api/v1/alerts/9': { body: FIRING } }, { role: 'operator' });
+    const release = holdGet(fake);
+    const client = testQueryClient();
+    await renderWithProviders(<AlertDetailScreen />, { queryClient: client });
+    // PersistQueryClientProvider restoring the disk copy after the screen mounted.
+    const stored = new QueryClient();
+    stored.setQueryData(hubQueryKey(fake.hub.id, ...keys.alert(9)), FIRING, { updatedAt: Date.now() - 60_000 });
+    await act(async () => hydrate(client, dehydrate(stored)));
+    expect(await screen.findByText('Disk almost full')).toBeOnTheScreen();
+    expect(screen.queryByText('Acknowledge this alert on Home?')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Acknowledge' })).toBeNull();
+    await release();
+    expect(await screen.findByText('Acknowledge this alert on Home?')).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: 'Acknowledge' })).toBeOnTheScreen();
+  });
+
+  it('waits for its own GET when a live update patches a cached copy first', async () => {
+    const fake = await seedHub({ 'GET /api/v1/alerts/9': { body: FIRING } }, { role: 'operator' });
+    const release = holdGet(fake);
+    const client = testQueryClient();
+    const key = hubQueryKey(fake.hub.id, ...keys.alert(9));
+    // A copy restored from disk for this hub user (data/persist.ts stamps its owner).
+    client.setQueryData(key, FIRING, { updatedAt: Date.now() - 60_000 });
+    stampOwner(hashKey(key), fake.hub.id, cacheOwner(fake.hub));
+    await renderWithProviders(<AlertDetailScreen />, { queryClient: client });
+    expect(await screen.findByText('Disk almost full')).toBeOnTheScreen();
+    let merged = false;
+    await act(async () => {
+      merged = mergeLive<Alert>(client, fake.hub.id, keys.alert(9), (old) => ({ ...old, value: 98 }));
+    });
+    expect(merged).toBe(true);
+    expect(await screen.findByText('98')).toBeOnTheScreen();
+    expect(screen.queryByText('Acknowledge this alert on Home?')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Acknowledge' })).toBeNull();
+    await release();
+    expect(await screen.findByText('Acknowledge this alert on Home?')).toBeOnTheScreen();
+  });
+
+  it('stays with the hub it was opened for', async () => {
+    await open('operator');
+    await fireEvent.press(await screen.findByRole('button', { name: 'Acknowledge' }));
+    expect(await screen.findByText('ops')).toBeOnTheScreen();
+    // A later notification switches to another hub while this screen stays in the stack.
+    await act(async () => {
+      await useHubs.getState().addHub({ ...newHub('https://other.example.com', 'b'), name: 'Other' });
+    });
+    await waitFor(() => expect(screen.queryByText('ops')).toBeNull());
+    expect(await screen.findByText('Disk almost full')).toBeOnTheScreen();
+    expect(screen.queryByText('Acknowledge this alert on Other?')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Acknowledge' })).toBeNull();
   });
 

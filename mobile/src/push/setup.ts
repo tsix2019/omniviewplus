@@ -2,6 +2,7 @@ import { setNotificationCategoryAsync, setNotificationHandler } from 'expo-notif
 
 import { hubForInstance } from '@/navigation/links';
 import { useHubs } from '@/stores/hubs';
+import { whenHydrated } from '@/stores/whenHydrated';
 
 import { ACTION_ACK, CATEGORY_ALERT_FIRED, type Translate } from './constants';
 import { extractPushData, type PushData } from './payload';
@@ -42,7 +43,12 @@ export function installNotificationHandler(): void {
   setNotificationHandler({
     handleNotification: async (notification) => {
       const data = extractPushData(notification);
-      const known = data.hub === null || hubForInstance(useHubs.getState(), data.hub) !== null;
+      if (data.hub === null) return notificationBehavior(data);
+      // A push can arrive in the first moments of a cold start: judge the hub
+      // only once the stored hub list is read (resolves at once afterwards,
+      // and also when the stored list could not be read).
+      await whenHydrated(useHubs);
+      const known = hubForInstance(useHubs.getState(), data.hub) !== null;
       return notificationBehavior(data, known);
     },
   });
