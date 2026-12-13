@@ -40,7 +40,13 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       // channel also blocks the permission so no library can merge it in.
       permissions: channel === 'direct' ? [INSTALL_PERMISSION] : [],
       blockedPermissions: channel === 'store' ? [INSTALL_PERMISSION] : [],
+      // The query cache (phase 4 plan 3) is plain AsyncStorage on disk. Keep it,
+      // and the hub list, out of Android auto backup (p4-03 preflight C3).
+      allowBackup: false,
     },
+    // Translated Info.plist strings (iOS only). InfoPlist.strings does not
+    // expand $(PRODUCT_NAME), so these files spell out the app name.
+    locales: { en: './locales/en.json', 'zh-Hans': './locales/zh-Hans.json' },
     plugins: [
       'expo-router',
       'expo-secure-store',
@@ -53,6 +59,8 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       ],
       ['expo-localization', { supportedLocales: { ios: ['en', 'zh-Hans'], android: ['en', 'zh-CN'] } }],
       ['expo-build-properties', { android: { usesCleartextTraffic: true } }],
+      // Overrides the default Face ID text that expo-secure-store adds.
+      ['expo-local-authentication', { faceIDPermission: 'Allow $(PRODUCT_NAME) to use Face ID to unlock the app.' }],
     ],
     extra: { channel },
   };

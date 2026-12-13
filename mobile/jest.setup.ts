@@ -74,3 +74,53 @@ jest.mock('expo-camera', () => {
 jest.mock('expo/fetch', () => ({
   fetch: jest.fn(),
 }));
+
+// ---- Phase 4 plan 3: data screens ----
+
+require('react-native-gesture-handler/jestSetup');
+
+jest.mock('react-native-gesture-handler/ReanimatedSwipeable', () => {
+  const React = require('react');
+  const { View } = require('react-native');
+  // Renders the row and its right-hand actions side by side so tests can press them.
+  // The props type is inline: babel-plugin-jest-hoist rejects a type alias declared in the factory.
+  function Swipeable(props: {
+    children?: unknown;
+    testID?: string;
+    renderRightActions?: (progress: unknown, translation: unknown, methods: unknown) => unknown;
+  }) {
+    const methods = { close: () => {}, reset: () => {}, openLeft: () => {}, openRight: () => {} };
+    return React.createElement(
+      View,
+      { testID: props.testID },
+      props.children,
+      props.renderRightActions ? props.renderRightActions({ value: 1 }, { value: -80 }, methods) : null,
+    );
+  }
+  return { __esModule: true, default: Swipeable };
+});
+
+jest.mock('victory-native', () => {
+  const React = require('react');
+  const { View } = require('react-native');
+  return {
+    CartesianChart: (props: { data: unknown[]; yKeys: string[] }) =>
+      React.createElement(View, { testID: 'cartesian-chart', data: props.data, yKeys: props.yKeys }),
+    Line: () => null,
+  };
+});
+
+jest.mock('react-native-skia', () => ({
+  matchFont: jest.fn(() => ({ size: 11 })),
+}));
+
+jest.mock('expo-network', () => ({
+  addNetworkStateListener: jest.fn(() => ({ remove: jest.fn() })),
+  getNetworkStateAsync: jest.fn(async () => ({ isConnected: true, isInternetReachable: true })),
+}));
+
+jest.mock('expo-local-authentication', () => ({
+  hasHardwareAsync: jest.fn(async () => true),
+  isEnrolledAsync: jest.fn(async () => true),
+  authenticateAsync: jest.fn(async () => ({ success: true })),
+}));

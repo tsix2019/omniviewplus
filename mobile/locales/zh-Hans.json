@@ -1,0 +1,5 @@
+{
+  "ios": {
+    "NSFaceIDUsageDescription": "允许 OmniViewPlus 使用面容 ID 解锁 App。"
+  }
+}

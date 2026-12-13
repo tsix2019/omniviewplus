@@ -1,0 +1,5 @@
+{
+  "ios": {
+    "NSFaceIDUsageDescription": "Allow OmniViewPlus to use Face ID to unlock the app."
+  }
+}
