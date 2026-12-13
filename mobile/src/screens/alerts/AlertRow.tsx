@@ -35,12 +35,16 @@ export function AlertRow({ alert, canAck, acking, onAck, onOpen }: AlertRowProps
   const device = alert.device_name || t('alerts.hubProbe');
   const detail = alertDetail(alert, t, i18n.language);
   const ackable = canAck && isAckable(alert);
+  const acked = alert.acked_by !== '' ? t('alerts.ackedBy', { user: alert.acked_by }) : '';
+  // The label replaces the children's text for screen readers, so it carries
+  // everything the row shows, the acknowledgement included.
   const label = [
     t('alerts.rowA11y', { severity: t(SEVERITY_KEYS[alert.severity]), title: alert.title, device, when }),
     detail,
+    acked,
   ]
     .filter((part) => part !== '')
-    .join(', ');
+    .join(t('overview.a11ySeparator'));
 
   const row = (
     <Pressable
@@ -74,9 +78,9 @@ export function AlertRow({ alert, canAck, acking, onAck, onOpen }: AlertRowProps
         <AppText variant="footnote" tone="secondary">
           {device}
         </AppText>
-        {alert.acked_by !== '' ? (
+        {acked !== '' ? (
           <AppText variant="footnote" tone="success">
-            {t('alerts.ackedBy', { user: alert.acked_by })}
+            {acked}
           </AppText>
         ) : null}
       </View>

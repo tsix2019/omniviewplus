@@ -215,7 +215,7 @@ describe('useAckAlert', () => {
     expect(fake.requests.some((r) => r.path === '/api/v1/me')).toBe(true);
   });
 
-  it('reads 404 as already resolved: rolls back and refetches the alert lists', async () => {
+  it('reads 404 as an alert that no longer exists: rolls back and refetches the alert lists', async () => {
     const { fake, client, view } = await setup({ status: 404, body: { error: { code: 'not_found', message: 'x' } } });
     // Something to refetch: an observed firing list.
     await renderHook(() => useFiringAlerts(), { wrapper: wrapper(client) });
@@ -228,6 +228,28 @@ describe('useAckAlert', () => {
     await waitFor(() =>
       expect(fake.requests.filter((r) => r.path === '/api/v1/alerts').length).toBeGreaterThan(before),
     );
+  });
+
+  it('never puts an alert back to firing when the answer arrives after a live resolve', async () => {
+    const answer = alert(9, { acked_by: 'admin', acked_at: 123 });
+    const { fake, client, view } = await setup({ body: answer });
+    let release: () => void = () => {};
+    fake.fetch.mockImplementationOnce(
+      () => new Promise((resolve) => (release = () => resolve(fakeResponse(200, answer)))),
+    );
+    const live = await renderHook(() => useAlertsLive(9), { wrapper: wrapper(client) });
+    await act(async () => {
+      view.result.current.mutate(9);
+    });
+    // The hub resolves the alert; the stream tells the app before the POST answer arrives.
+    await act(async () => lastOnEvent()({ event: 'alert.resolved', data: alert(9, { resolved_at: 500 }) }));
+    expect(detail(client, fake.hub).resolved_at).toBe(500);
+    await act(async () => release());
+    await waitFor(() => expect(view.result.current.isSuccess).toBe(true));
+    expect(detail(client, fake.hub)).toMatchObject({ resolved_at: 500, acked_by: 'admin', acked_at: 123 });
+    // The firing list dropped it on the resolve and does not get it back.
+    expect(firing(client, fake.hub).items.map((a) => a.id)).toEqual([10]);
+    await live.unmount();
   });
 
   it('keeps a resolve that arrived while the acknowledgement was failing', async () => {
@@ -301,18 +323,30 @@ describe('useAlertsLive', () => {
     expect(client.getQueryState(key)!.dataUpdatedAt).toBe(1000);
   });
 
-  it('updates an open alert and marks the history stale when one resolves', async () => {
-    const fake = await seedHub({});
+  it('updates an open alert and merges a resolve into the loaded history without a request', async () => {
+    const page: AlertList = { items: [alert(12, { resolved_at: 3 }), alert(8, { resolved_at: 3 })], next_cursor: '8' };
+    const fake = await seedHub({ 'GET /api/v1/alerts': { body: page } });
     const client = testQueryClient();
     const detailKey = seed(client, fake.hub, keys.alert(9), alert(9));
+    seed(client, fake.hub, keys.alertsFiring(), list(alert(9, { escalated_at: 40 })));
     const historyKey = seed<InfiniteData<AlertList>>(client, fake.hub, keys.alertsHistory(), {
-      pages: [list()],
+      pages: [page],
       pageParams: [null],
     });
+    // The history is on screen: an invalidation would refetch every loaded page.
+    const history = await renderHook(() => useAlertHistory(true), { wrapper: wrapper(client) });
+    await waitFor(() => expect(history.result.current.isFetching).toBe(false));
     await renderHook(() => useAlertsLive(9), { wrapper: wrapper(client) });
+    const before = fake.requests.length;
     await act(async () => lastOnEvent()({ event: 'alert.resolved', data: alert(9, { resolved_at: 5 }) }));
     expect(client.getQueryData<Alert>(detailKey)!.resolved_at).toBe(5);
-    expect(client.getQueryState(historyKey)!.isInvalidated).toBe(true);
+    const pages = client.getQueryData<InfiniteData<AlertList>>(historyKey)!.pages;
+    expect(pages[0].items.map((a) => a.id)).toEqual([12, 9, 8]);
+    // The stream copy lacks escalated_at; the firing list's is kept.
+    expect(pages[0].items[1]).toMatchObject({ resolved_at: 5, escalated_at: 40 });
+    expect(client.getQueryState(historyKey)!.isInvalidated).toBe(false);
+    expect(fake.requests.length).toBe(before);
+    await history.unmount();
   });
 
   it('ignores malformed events, other events and data of another user', async () => {

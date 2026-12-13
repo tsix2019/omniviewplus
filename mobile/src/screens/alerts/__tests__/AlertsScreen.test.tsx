@@ -1,8 +1,10 @@
 import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
+import { AccessibilityInfo } from 'react-native';
 
 import type { Alert, Role } from '@/api/types';
 import { useHubs } from '@/stores/hubs';
 import { renderWithProviders } from '@/test/render';
+import { fakeResponse } from '@/test/fixtures';
 import { queryParams, resetTestState, seedHub, testQueryClient, type FakeRequest } from '@/test/fakeHub';
 
 import AlertsScreen from '../AlertsScreen';
@@ -68,10 +70,21 @@ function streamHandler(): (e: unknown) => void {
   return useHubStream.mock.calls[useHubStream.mock.calls.length - 1][1] as (e: unknown) => void;
 }
 
+let announce: jest.SpyInstance;
+
 beforeEach(async () => {
   await resetTestState();
   useHubStream.mockClear();
+  announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation(() => {});
 });
+
+afterEach(() => {
+  announce.mockRestore();
+});
+
+function rowLabel(id: number): string {
+  return String(screen.getByTestId(`alert-row-${id}`).props.accessibilityLabel);
+}
 
 describe('AlertsScreen', () => {
   it('lists firing alerts with their severity and localized text, and opens one', async () => {
@@ -96,6 +109,40 @@ describe('AlertsScreen', () => {
     expect(await screen.findByText('Acknowledged by admin')).toBeOnTheScreen();
     expect(screen.queryByRole('button', { name: 'Acknowledge' })).toBeNull();
     expect(fake.requests.some((r) => r.method === 'POST' && r.path === '/api/v1/alerts/9/ack')).toBe(true);
+  });
+
+  it('reads the acknowledgement as part of the row and announces it once the hub confirms', async () => {
+    await open('operator');
+    expect(rowLabel(9)).not.toContain('Acknowledged');
+    await fireEvent(screen.getByTestId('alert-row-9'), 'accessibilityAction', { nativeEvent: { actionName: 'ack' } });
+    await waitFor(() => expect(rowLabel(9)).toContain('Acknowledged by admin'));
+    await waitFor(() => expect(announce).toHaveBeenCalledWith('Acknowledged by admin'));
+  });
+
+  it('joins the spoken row with the language pack separator', async () => {
+    await open('operator', 'zh-CN');
+    expect(rowLabel(9)).toContain('，disk.usage{/} 当前为 97（阈值 > 90）');
+  });
+
+  it('keeps the failure of an earlier acknowledgement when a later one succeeds', async () => {
+    const fake = await seedHub({
+      'GET /api/v1/alerts': { body: { items: [alert(9), alert(10)], next_cursor: null } },
+      'POST /api/v1/alerts/10/ack': { body: alert(10, { acked_by: 'admin', acked_at: NOW }) },
+    });
+    await renderWithProviders(<AlertsScreen />, { queryClient: testQueryClient() });
+    await screen.findByText('Alert 9');
+    let release: () => void = () => {};
+    const failed = { error: { code: 'internal', message: 'x' } };
+    fake.fetch.mockImplementationOnce(
+      () => new Promise((resolve) => (release = () => resolve(fakeResponse(500, failed)))),
+    );
+    const [first, second] = screen.getAllByRole('button', { name: 'Acknowledge' });
+    await fireEvent.press(first);
+    await fireEvent.press(second);
+    await waitFor(() => expect(rowLabel(10)).toContain('Acknowledged by admin'));
+    await act(async () => release());
+    expect(await screen.findByText('Could not acknowledge the alert')).toBeOnTheScreen();
+    expect(rowLabel(9)).not.toContain('Acknowledged');
   });
 
   it('offers acknowledging as an accessibility action', async () => {
@@ -124,14 +171,24 @@ describe('AlertsScreen', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Acknowledge' })).toBeNull());
   });
 
-  it('says an alert was already resolved or acknowledged on 404 and refetches the list', async () => {
+  it('says the alert no longer exists on 404 and refetches the list', async () => {
     const fake = await open('operator');
     fake.setRoute('POST /api/v1/alerts/9/ack', { status: 404, body: { error: { code: 'not_found', message: 'x' } } });
     fake.setRoute('GET /api/v1/alerts', { body: { items: [], next_cursor: null } });
     await fireEvent.press(screen.getByRole('button', { name: 'Acknowledge' }));
-    expect(await screen.findByText('This alert was already resolved or acknowledged.')).toBeOnTheScreen();
+    expect(await screen.findByText('This alert no longer exists on the server.')).toBeOnTheScreen();
+    expect(announce).toHaveBeenCalledWith('This alert no longer exists on the server.');
     expect(screen.queryByText('Could not acknowledge the alert')).toBeNull();
     expect(await screen.findByText('Nothing is firing')).toBeOnTheScreen();
+  });
+
+  it('reports a 409 as an ordinary failure (the hub never sends one)', async () => {
+    const fake = await open('operator');
+    fake.setRoute('POST /api/v1/alerts/9/ack', { status: 409, body: { error: { code: 'conflict', message: 'x' } } });
+    await fireEvent.press(screen.getByRole('button', { name: 'Acknowledge' }));
+    expect(await screen.findByText('Could not acknowledge the alert')).toBeOnTheScreen();
+    expect(announce).toHaveBeenCalledWith('Could not acknowledge the alert');
+    expect(screen.getByRole('button', { name: 'Acknowledge' })).toBeOnTheScreen();
   });
 
   it('notes that more alerts are firing than one page holds', async () => {

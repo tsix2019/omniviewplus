@@ -161,7 +161,7 @@
     "moreFiring": "More alerts are firing than are listed here. Open the web panel to see all of them.",
     "ack": "Acknowledge",
     "ackFailed": "Could not acknowledge the alert",
-    "ackGone": "This alert was already resolved or acknowledged.",
+    "ackGone": "This alert no longer exists on the server.",
     "ackedBy": "Acknowledged by {{user}}",
     "ackedByTitle": "Acknowledged by",
     "ackNeedsOperator": "Only operators and administrators can acknowledge alerts.",

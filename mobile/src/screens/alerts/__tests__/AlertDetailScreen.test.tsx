@@ -1,4 +1,5 @@
-import { act, fireEvent, screen } from '@testing-library/react-native';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
+import { AccessibilityInfo } from 'react-native';
 
 import type { Alert, Role } from '@/api/types';
 import { renderWithProviders } from '@/test/render';
@@ -8,14 +9,14 @@ import AlertDetailScreen from '../AlertDetailScreen';
 
 jest.mock('expo-router', () => ({
   Stack: { Screen: () => null },
-  router: { push: jest.fn(), back: jest.fn() },
+  router: { push: jest.fn(), back: jest.fn(), replace: jest.fn(), canGoBack: jest.fn(() => true) },
   useLocalSearchParams: jest.fn(() => ({ id: '9' })),
   useIsFocused: () => true,
 }));
 jest.mock('@/api/useHubStream', () => ({ useHubStream: jest.fn(() => 'open') }));
 
 const { router, useLocalSearchParams } = jest.requireMock('expo-router') as {
-  router: Record<'push', jest.Mock>;
+  router: Record<'push' | 'back' | 'replace' | 'canGoBack', jest.Mock>;
   useLocalSearchParams: jest.Mock;
 };
 const { useHubStream } = jest.requireMock('@/api/useHubStream') as { useHubStream: jest.Mock };
@@ -53,8 +54,16 @@ async function open(role: Role, language: 'en' | 'zh-CN' = 'en') {
   return fake;
 }
 
+let announce: jest.SpyInstance;
+
+afterEach(() => {
+  announce.mockRestore();
+});
+
 beforeEach(async () => {
   await resetTestState();
+  announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation(() => {});
+  router.canGoBack.mockReturnValue(true);
   useHubStream.mockClear();
   useLocalSearchParams.mockReturnValue({ id: '9' });
 });
@@ -92,6 +101,24 @@ describe('AlertDetailScreen', () => {
     await fireEvent.press(await screen.findByRole('button', { name: 'Acknowledge' }));
     expect(await screen.findByText('ops')).toBeOnTheScreen();
     expect(screen.queryByRole('button', { name: 'Acknowledge' })).toBeNull();
+    await waitFor(() => expect(announce).toHaveBeenCalledWith('Acknowledged by ops'));
+  });
+
+  it('leaves the screen when acknowledging finds the alert gone (404)', async () => {
+    const fake = await open('operator');
+    fake.setRoute('POST /api/v1/alerts/9/ack', { status: 404, body: { error: { code: 'not_found', message: 'x' } } });
+    await fireEvent.press(await screen.findByRole('button', { name: 'Acknowledge' }));
+    await waitFor(() => expect(router.back).toHaveBeenCalled());
+    expect(announce).toHaveBeenCalledWith('This alert no longer exists on the server.');
+  });
+
+  it('goes to the alert list instead when there is nothing to go back to', async () => {
+    router.canGoBack.mockReturnValue(false);
+    const fake = await open('operator');
+    fake.setRoute('POST /api/v1/alerts/9/ack', { status: 404, body: { error: { code: 'not_found', message: 'x' } } });
+    await fireEvent.press(await screen.findByRole('button', { name: 'Acknowledge' }));
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith('/alerts'));
+    expect(router.back).not.toHaveBeenCalled();
   });
 
   it('follows the alert live: a resolve from the stream shows at once', async () => {

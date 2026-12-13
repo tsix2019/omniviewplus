@@ -3,16 +3,16 @@ import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { View } from 'react-native';
 
-import { apiErrorKey } from '@/api/errorKey';
 import { isApiError } from '@/api/errors';
 import { FreshnessBanner } from '@/components/FreshnessBanner';
 import { alertDetail } from '@/data/alertText';
-import { useAckAlert, useAlert, useAlertsLive } from '@/data/alerts';
-import { alertDurationSeconds, canAck, isAckable, isAckGone } from '@/data/alertsModel';
+import { useAlert, useAlertsLive } from '@/data/alerts';
+import { alertDurationSeconds, canAck, isAckable } from '@/data/alertsModel';
 import { formatDateTime } from '@/format/time';
 import { formatNumber } from '@/format/units';
 import { useDurationText, useNow } from '@/format/useNow';
 import { deviceHref, parseIdParam } from '@/navigation/links';
+import { routes } from '@/navigation/routes';
 import { useStackScreenOptions } from '@/navigation/stackColors';
 import { useActiveHub } from '@/stores/hubs';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -29,6 +29,14 @@ import {
   SkeletonList,
 } from '@/ui';
 
+import { useAckFeedback } from './useAckFeedback';
+
+/** The alert is gone from the hub: back to where the user came from, or to the alert list. */
+function leave(): void {
+  if (router.canGoBack()) router.back();
+  else router.replace(routes.alerts);
+}
+
 /**
  * One alert, read from GET /api/v1/alerts/{id} (P4-f), with a cached copy
  * from the alert lists shown while it loads. Push notifications open it too
@@ -41,7 +49,7 @@ export default function AlertDetailScreen() {
   const id = parseIdParam(useLocalSearchParams().id);
   const hub = useActiveHub();
   const query = useAlert(id);
-  const ack = useAckAlert();
+  const ack = useAckFeedback({ onGone: leave });
   const now = useNow();
   useAlertsLive(id);
   const [pulling, setPulling] = useState(false);
@@ -93,19 +101,20 @@ export default function AlertDetailScreen() {
           ) : null}
         </Card>
         {isAckable(alert) && allowAck ? (
-          <Button label={t('alerts.ack')} loading={ack.isPending} onPress={() => ack.mutate(alert.id)} />
+          <Button
+            label={t('alerts.ack')}
+            loading={ack.pendingId === alert.id}
+            onPress={() => ack.acknowledge(alert.id)}
+          />
         ) : null}
         {isAckable(alert) && !allowAck ? (
           <AppText variant="footnote" tone="secondary">
             {t('alerts.ackNeedsOperator')}
           </AppText>
         ) : null}
-        {ack.isError ? (
-          isAckGone(ack.error) ? (
-            <Banner tone="info" title={t('alerts.ackGone')} />
-          ) : (
-            <Banner tone="danger" title={t('alerts.ackFailed')} message={t(apiErrorKey(ack.error))} />
-          )
+        {/* A 404 leaves the screen (useAckFeedback announces it); other failures stay here. */}
+        {ack.failure && !ack.failure.gone ? (
+          <Banner tone="danger" title={ack.failure.title} message={ack.failure.message} announce={false} />
         ) : null}
       </>
     );
@@ -113,6 +122,7 @@ export default function AlertDetailScreen() {
 
   const refresh = () => {
     setPulling(true);
+    ack.clear();
     void query.refetch().finally(() => setPulling(false));
   };
 

@@ -17,7 +17,9 @@ import { useActiveHub, useHubs } from '@/stores/hubs';
 import {
   ackedCopy,
   findAlert,
-  isAckGone,
+  isAlertGone,
+  mergeResolvedIntoHistory,
+  patchAckAnswer,
   patchListedAlert,
   revertAck,
   unackedCopy,
@@ -120,7 +122,9 @@ function updateAlertCaches(
 /**
  * Puts the hub's copy of an alert (for example the answer to an
  * acknowledgement) into every cached place of the active hub that lists it.
- * A firing list drops it once it is resolved.
+ * A firing list drops it once it is resolved, and a copy the stream already
+ * showed resolved stays resolved (patchAckAnswer): the answer can arrive after
+ * the resolve event.
  */
 export function patchAlertCaches(client: QueryClient, hubId: string, alert: Alert): void {
   updateAlertCaches(
@@ -128,7 +132,7 @@ export function patchAlertCaches(client: QueryClient, hubId: string, alert: Aler
     hubId,
     alert.id,
     (list, firing) => withPatchedAlert(list, alert, { firing }),
-    (old) => patchListedAlert(old, alert),
+    (old) => patchAckAnswer(old, alert),
   );
   if (alert.device_id > 0) {
     mergeLive<AlertList>(client, hubId, keys.deviceAlerts(alert.device_id), (old) =>
@@ -152,8 +156,10 @@ interface AckContext {
  * refuses, only that optimistic acknowledgement is undone:
  * - 403 forbidden: the stored role was out of date; apiForHub refreshes it
  *   (refreshHubUser), which hides acknowledging for a viewer;
- * - 404 or 409 (isAckGone): the alert was resolved and removed, or
- *   acknowledged in the meantime; the alert lists are refetched.
+ * - 404 not_found (isAlertGone): the alert no longer exists (its device was
+ *   deleted, or retention pruned it); the alert lists and the alert are
+ *   refetched. Acknowledging a resolved or already acknowledged alert is not
+ *   an error: the hub answers 200. It never answers 409.
  */
 export function useAckAlert() {
   const client = useQueryClient();
@@ -200,7 +206,7 @@ export function useAckAlert() {
         (list) => revertAck(list, id, by, at),
         (a) => unackedCopy(a, by, at),
       );
-      if (isAckGone(err)) {
+      if (isAlertGone(err)) {
         invalidateLive(client, hubId, ['alerts']);
         invalidateLive(client, hubId, keys.alert(id));
       }
@@ -214,9 +220,16 @@ export function useAckAlert() {
 /**
  * Keeps the alert screens live while one of them is focused: alert.fired and
  * alert.resolved update the firing list (a fired alert appears without a
- * refresh) and the open alert; a resolve marks the history stale. The hub
- * sends no event for an acknowledgement, so getting the focus back refetches
- * (useLiveTopics): the alert lists, or only alert `alertId` on its own screen.
+ * refresh) and the open alert, and a resolve is merged into the loaded history
+ * pages where the hub would list it (mergeResolvedIntoHistory), without a
+ * request: invalidating the history would refetch every loaded page on every
+ * resolve. The hub sends no event for an acknowledgement, so getting the focus
+ * back refetches (useLiveTopics): the alert lists, or only alert `alertId` on
+ * its own screen.
+ *
+ * Fired alerts are added to the firing list without a cap, and its next_cursor
+ * (the "more are firing" note) stays as fetched until the next refetch. Both
+ * are deliberate: slicing to FIRING_LIMIT would hide alerts that are firing.
  */
 export function useAlertsLive(alertId: number | null = null): StreamState {
   const client = useQueryClient();
@@ -227,12 +240,18 @@ export function useAlertsLive(alertId: number | null = null): StreamState {
       if (event.event !== 'alert.fired' && event.event !== 'alert.resolved') return;
       const alert = parseAlert(event.data);
       if (!alert) return;
-      mergeLive<AlertList>(client, hubId, keys.alertsFiring(), (old) => {
-        const known = old.items.find((a) => a.id === alert.id);
-        return applyFiringEvent(old, event.event, known ? patchListedAlert(known, alert) : alert);
-      });
-      mergeLive<Alert>(client, hubId, keys.alert(alert.id), (old) => patchListedAlert(old, alert));
-      if (event.event === 'alert.resolved') invalidateLive(client, hubId, keys.alertsHistory());
+      // The stream's copy can lack escalated_at; the firing list's copy has it.
+      const firing = hubId ? client.getQueryData<AlertList>(hubQueryKey(hubId, ...keys.alertsFiring())) : undefined;
+      const listed = firing?.items.find((a) => a.id === alert.id);
+      const next = listed ? patchListedAlert(listed, alert) : alert;
+      mergeLive<AlertList>(client, hubId, keys.alertsFiring(), (old) => applyFiringEvent(old, event.event, next));
+      mergeLive<Alert>(client, hubId, keys.alert(alert.id), (old) => patchListedAlert(old, next));
+      if (event.event === 'alert.resolved') {
+        mergeLive<History>(client, hubId, keys.alertsHistory(), (old) => {
+          const pages = mergeResolvedIntoHistory(old.pages, next);
+          return pages === old.pages ? old : { ...old, pages: [...pages] };
+        });
+      }
     },
     [client, hubId],
   );

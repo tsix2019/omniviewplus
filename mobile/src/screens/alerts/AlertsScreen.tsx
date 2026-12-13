@@ -2,15 +2,15 @@ import { router } from 'expo-router';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { apiErrorKey } from '@/api/errorKey';
 import { FreshnessBanner } from '@/components/FreshnessBanner';
-import { useAckAlert, useAlertHistory, useAlertsLive, useFiringAlerts } from '@/data/alerts';
-import { canAck, historyItems, isAckGone } from '@/data/alertsModel';
+import { useAlertHistory, useAlertsLive, useFiringAlerts } from '@/data/alerts';
+import { canAck, historyItems } from '@/data/alertsModel';
 import { alertHref } from '@/navigation/links';
 import { useActiveHub } from '@/stores/hubs';
 import { Banner, Button, Card, EmptyState, ErrorState, Screen, SegmentedControl, SkeletonList } from '@/ui';
 
 import { AlertRow } from './AlertRow';
+import { useAckFeedback } from './useAckFeedback';
 
 type Segment = 'firing' | 'history';
 
@@ -26,7 +26,7 @@ export default function AlertsScreen() {
   const [segment, setSegment] = useState<Segment>('firing');
   const firing = useFiringAlerts();
   const history = useAlertHistory(segment === 'history');
-  const ack = useAckAlert();
+  const ack = useAckFeedback();
   useAlertsLive();
   // Only a pull shows the refresh spinner, not the refetches live events and focus cause.
   const [pulling, setPulling] = useState(false);
@@ -36,10 +36,10 @@ export default function AlertsScreen() {
   const allowAck = canAck(hub.user.role);
   const rowProps = {
     canAck: allowAck,
-    onAck: (id: number) => ack.mutate(id),
+    onAck: ack.acknowledge,
     onOpen: (id: number) => router.push(alertHref(id)),
   };
-  const acking = (id: number) => ack.isPending && ack.variables === id;
+  const acking = (id: number) => ack.pendingId === id;
 
   let body: ReactNode;
   if (segment === 'firing') {
@@ -94,17 +94,19 @@ export default function AlertsScreen() {
   const active = segment === 'firing' ? firing : history;
   const refresh = () => {
     setPulling(true);
+    ack.clear();
     void active.refetch().finally(() => setPulling(false));
   };
 
-  let ackBanner: ReactNode = null;
-  if (ack.isError) {
-    ackBanner = isAckGone(ack.error) ? (
-      <Banner tone="info" title={t('alerts.ackGone')} />
-    ) : (
-      <Banner tone="danger" title={t('alerts.ackFailed')} message={t(apiErrorKey(ack.error))} />
-    );
-  }
+  // useAckFeedback announces the result itself, on both platforms.
+  const ackBanner = ack.failure ? (
+    <Banner
+      tone={ack.failure.gone ? 'info' : 'danger'}
+      title={ack.failure.title}
+      message={ack.failure.message}
+      announce={false}
+    />
+  ) : null;
 
   return (
     <Screen testID="alerts-screen" bottomInset={false} refreshing={pulling} onRefresh={refresh}>

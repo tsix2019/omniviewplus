@@ -44,12 +44,15 @@ export function historyItems(pages: readonly AlertList[] | undefined): Alert[] {
 }
 
 /**
- * The hub answers an acknowledgement of an alert that no longer exists with
- * 404; 409 is read the same way. Either way there is nothing left to do here:
- * the alert was resolved and removed, or acknowledged in the meantime.
+ * True for the hub's answer to an acknowledgement of an alert whose row is
+ * gone: 404 not_found, after its device was deleted (the alerts go with it) or
+ * the alert was pruned by retention. Resolving never removes the row, and the
+ * hub acknowledges a resolved or already acknowledged alert with 200
+ * (hub/store/alerts.go AckAlert). The hub never answers 409 here, so a 409 is
+ * an ordinary failure.
  */
-export function isAckGone(err: unknown): boolean {
-  return isApiError(err) && (err.status === 404 || err.status === 409);
+export function isAlertGone(err: unknown): boolean {
+  return isApiError(err) && err.status === 404;
 }
 
 function mapListed(list: AlertList, id: number, update: (alert: Alert) => Alert): AlertList {
@@ -99,8 +102,19 @@ export function patchListedAlert(known: Alert, next: Alert): Alert {
 }
 
 /**
- * Puts the hub's copy of an alert (an acknowledgement's answer) into a cached
- * list where it is already listed. A list of firing alerts drops it once it
+ * The hub's answer to an acknowledgement in place of the cached copy. The hub
+ * reads the alert back after writing the acknowledgement, so a resolve that
+ * the stream delivered before the answer arrived is newer than the answer: a
+ * resolved alert never goes back to firing here.
+ */
+export function patchAckAnswer(known: Alert, answer: Alert): Alert {
+  const next = patchListedAlert(known, answer);
+  return known.resolved_at !== null && next.resolved_at === null ? { ...next, resolved_at: known.resolved_at } : next;
+}
+
+/**
+ * Puts the hub's copy of an alert (an acknowledgement's answer, through
+ * patchAckAnswer) into a cached list where it is already listed. A list of firing alerts drops it once it
  * is resolved, and is never extended here: new alerts come from the stream.
  */
 export function withPatchedAlert(list: AlertList, alert: Alert, { firing }: { firing: boolean }): AlertList {
@@ -110,5 +124,42 @@ export function withPatchedAlert(list: AlertList, alert: Alert, { firing }: { fi
       : list;
   }
   const known = list.items.find((a) => a.id === alert.id);
-  return known ? replaceAlert(list, patchListedAlert(known, alert)) : list;
+  return known ? replaceAlert(list, patchAckAnswer(known, alert)) : list;
+}
+
+/**
+ * Merges an alert that just resolved into loaded history pages without asking
+ * the hub. The hub lists alerts by id, newest first, which is the order they
+ * fired, not the order they resolved; each page's next_cursor is the id of its
+ * last alert. So the alert goes where the hub would list it: into the first
+ * page whose last alert has a smaller id. An alert below every loaded page is
+ * left to the next page, or appended when there is none. A listed alert is
+ * replaced. A firing alert changes nothing. Same array when nothing changes.
+ */
+export function mergeResolvedIntoHistory(pages: readonly AlertList[], alert: Alert): readonly AlertList[] {
+  if (alert.resolved_at === null) return pages;
+  for (let i = 0; i < pages.length; i += 1) {
+    const page = pages[i];
+    const known = page.items.find((a) => a.id === alert.id);
+    if (known) return replacePage(pages, i, replaceAlert(page, patchListedAlert(known, alert)));
+  }
+  for (let i = 0; i < pages.length; i += 1) {
+    const page = pages[i];
+    const lastId = page.items.length > 0 ? page.items[page.items.length - 1].id : null;
+    const isLast = i === pages.length - 1;
+    if ((lastId !== null && alert.id > lastId) || (isLast && !page.next_cursor)) {
+      const at = page.items.findIndex((a) => a.id < alert.id);
+      const items = page.items.slice();
+      items.splice(at < 0 ? items.length : at, 0, alert);
+      return replacePage(pages, i, { ...page, items });
+    }
+  }
+  return pages;
+}
+
+function replacePage(pages: readonly AlertList[], index: number, page: AlertList): readonly AlertList[] {
+  if (page === pages[index]) return pages;
+  const next = pages.slice();
+  next[index] = page;
+  return next;
 }

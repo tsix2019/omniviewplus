@@ -161,7 +161,7 @@
     "moreFiring": "进行中的告警多于此处列出的数量。请在网页面板查看全部。",
     "ack": "确认",
     "ackFailed": "无法确认该告警",
-    "ackGone": "这条告警已经恢复，或已被确认。",
+    "ackGone": "服务端上已经没有这条告警。",
     "ackedBy": "已由 {{user}} 确认",
     "ackedByTitle": "确认人",
     "ackNeedsOperator": "只有运维和管理员可以确认告警。",
