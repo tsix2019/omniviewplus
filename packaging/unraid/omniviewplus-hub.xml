@@ -1,0 +1,32 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>omniviewplus-hub</Name>
+  <Repository>ghcr.io/tsix2019/omniviewplus-hub:latest</Repository>
+  <Registry>https://github.com/tsix2019/omniviewplus/pkgs/container/omniviewplus-hub</Registry>
+  <Network>bridge</Network>
+  <MyIP/>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/tsix2019/omniviewplus/issues</Support>
+  <Project>https://github.com/tsix2019/omniviewplus</Project>
+  <Overview>OmniViewPlus is a lightweight self-hosted server monitor. This container is the hub: the web panel, the history database (SQLite), alert rules and notifications. Install the OmniViewPlus agent on Unraid and on your other machines to send it their metrics.&#xD;
+&#xD;
+After the first start, open the web UI and create the administrator account. The container runs as nobody:users (99:100), not as root.</Overview>
+  <Category>Tools:System</Category>
+  <WebUI>http://[IP]:[PORT:4399]/</WebUI>
+  <TemplateURL>https://raw.githubusercontent.com/tsix2019/omniviewplus/main/packaging/unraid/omniviewplus-hub.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/tsix2019/omniviewplus/main/packaging/icons/omniviewplus-256.png</Icon>
+  <ExtraParams>--user 99:100</ExtraParams>
+  <PostArgs/>
+  <CPUset/>
+  <DonateText/>
+  <DonateLink/>
+  <Requires/>
+  <License>Apache-2.0</License>
+  <Config Name="Web UI port" Target="4399" Default="4399" Mode="tcp" Description="Host port of the web panel, the API and the agent connections. The container listens on 4399." Type="Port" Display="always" Required="true" Mask="false">4399</Config>
+  <Config Name="Data" Target="/data" Default="/mnt/user/appdata/omniviewplus-hub" Mode="rw" Description="Database, master key and backups. The container runs as nobody:users (99:100, see Extra Parameters), the owner Unraid gives a new appdata folder. Back up this folder." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/omniviewplus-hub</Config>
+  <Config Name="Public URL" Target="OVP_PUBLIC_URL" Default="" Mode="" Description="Address users and agents reach the hub at, for example https://mon.example.com. Used in install commands and notification links. Set it when the hub is behind a reverse proxy." Type="Variable" Display="always" Required="false" Mask="false"/>
+  <Config Name="Trusted proxies" Target="OVP_TRUSTED_PROXIES" Default="" Mode="" Description="Comma-separated CIDRs of reverse proxies whose X-Forwarded-* headers are trusted. Empty: none." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="Update check" Target="OVP_UPDATE_CHECK" Default="true" Mode="" Description="Set to false to never contact GitHub for update checks." Type="Variable" Display="advanced" Required="false" Mask="false">true</Config>
+  <Config Name="Install type" Target="OVP_INSTALL_TYPE" Default="docker" Mode="" Description="Tells the hub it runs in Docker, so it reports new versions instead of replacing itself. Do not change." Type="Variable" Display="always-hide" Required="true" Mask="false">docker</Config>
+</Container>

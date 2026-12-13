@@ -1,0 +1,39 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>omniviewplus-agent</Name>
+  <Repository>ghcr.io/tsix2019/omniviewplus-agent:latest</Repository>
+  <Registry>https://github.com/tsix2019/omniviewplus/pkgs/container/omniviewplus-agent</Registry>
+  <Network>host</Network>
+  <MyIP/>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/tsix2019/omniviewplus/issues</Support>
+  <Project>https://github.com/tsix2019/omniviewplus</Project>
+  <Overview>OmniViewPlus agent: sends the metrics of this Unraid server (CPU, memory, disks, disk I/O, network, sensors) to an OmniViewPlus hub. In the container, SMART data, ZFS and btrfs pools and services are reported as not supported (the image has no smartctl, zpool or btrfs), and containers only with the optional Docker socket (see Additional Requirements).&#xD;
+&#xD;
+In the panel of your hub, Settings, Devices, Add device gives a device token for this server; New enrollment token gives an enrollment token for several machines. Enter one of them with the hub address below.</Overview>
+  <Category>Tools:System</Category>
+  <WebUI/>
+  <TemplateURL>https://raw.githubusercontent.com/tsix2019/omniviewplus/main/packaging/unraid/omniviewplus-agent.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/tsix2019/omniviewplus/main/packaging/icons/omniviewplus-256.png</Icon>
+  <ExtraParams>--pid=host --user 99:100</ExtraParams>
+  <PostArgs/>
+  <CPUset/>
+  <DonateText/>
+  <DonateLink/>
+  <Requires>The agent is not privileged and runs as nobody:users (99:100). It uses the host network and PID namespace and reads /proc, /sys and the root file system read-only; it does not change the host.&lt;br&gt;&lt;br&gt;Container metrics and logs (optional): add a Path with container path /var/run/docker.sock, host path /var/run/docker.sock, access mode Read Only, and add --group-add followed by the socket's group ID (the output of: stat -c %g /var/run/docker.sock) to Extra Parameters. WARNING: whoever can use the Docker socket controls the host, so this makes the agent container root-equivalent on the host. Read Only does not limit the Docker API.</Requires>
+  <License>Apache-2.0</License>
+  <Config Name="Hub address" Target="OVP_HUB" Default="" Mode="" Description="Address of your hub, for example https://mon.example.com or http://192.168.1.10:4399." Type="Variable" Display="always" Required="true" Mask="false"/>
+  <Config Name="Device token" Target="OVP_TOKEN" Default="" Mode="" Description="From Settings, Devices, Add device in the panel. Either this or an enrollment token." Type="Variable" Display="always" Required="false" Mask="true"/>
+  <Config Name="Enrollment token" Target="OVP_ENROLL_TOKEN" Default="" Mode="" Description="From Settings, Devices, New enrollment token in the panel. Used once to obtain a device token." Type="Variable" Display="always" Required="false" Mask="true"/>
+  <Config Name="Display name" Target="OVP_NAME" Default="" Mode="" Description="Name shown in the panel. Empty: the host name." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="State" Target="/var/lib/ovp-agent" Default="/mnt/user/appdata/omniviewplus-agent" Mode="rw" Description="Keeps the device token, so a recreated container stays the same device. Owned by nobody:users like other appdata folders." Type="Path" Display="advanced" Required="true" Mask="false">/mnt/user/appdata/omniviewplus-agent</Config>
+  <Config Name="Host /proc" Target="/host/proc" Default="/proc" Mode="ro" Description="Host processes, CPU, memory and network counters." Type="Path" Display="always-hide" Required="true" Mask="false">/proc</Config>
+  <Config Name="Host /sys" Target="/host/sys" Default="/sys" Mode="ro" Description="Host devices, sensors and disk counters." Type="Path" Display="always-hide" Required="true" Mask="false">/sys</Config>
+  <Config Name="Host root" Target="/host/root" Default="/" Mode="ro" Description="Disk usage of the host's file systems, including the array and pools. Disks mounted after the container started (for example by Unassigned Devices) show up after a restart of the container." Type="Path" Display="always-hide" Required="true" Mask="false">/</Config>
+  <Config Name="HOST_PROC" Target="HOST_PROC" Default="/host/proc" Mode="" Description="Where the host's /proc is mounted. Do not change." Type="Variable" Display="always-hide" Required="true" Mask="false">/host/proc</Config>
+  <Config Name="HOST_SYS" Target="HOST_SYS" Default="/host/sys" Mode="" Description="Where the host's /sys is mounted. Do not change." Type="Variable" Display="always-hide" Required="true" Mask="false">/host/sys</Config>
+  <Config Name="HOST_ETC" Target="HOST_ETC" Default="/host/root/etc" Mode="" Description="Where the host's /etc is visible. Do not change." Type="Variable" Display="always-hide" Required="true" Mask="false">/host/root/etc</Config>
+  <Config Name="HOST_ROOT" Target="HOST_ROOT" Default="/host/root" Mode="" Description="Where the host's root file system is mounted, so disk usage describes the host and not the container. Do not change." Type="Variable" Display="always-hide" Required="true" Mask="false">/host/root</Config>
+  <Config Name="Install type" Target="OVP_INSTALL_TYPE" Default="docker" Mode="" Description="Tells the agent it runs in Docker, so it reports new versions instead of replacing itself. Do not change." Type="Variable" Display="always-hide" Required="true" Mask="false">docker</Config>
+</Container>
