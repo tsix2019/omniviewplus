@@ -39,6 +39,15 @@ describe('mergeLive', () => {
     expect(client.getQueryData(key)).toEqual(CHANGED);
   });
 
+  // Review M1: the age the freshness banner shows is the last full fetch.
+  it('keeps the time of the last fetch', async () => {
+    const { hub } = await seedHub();
+    const client = testQueryClient();
+    const key = seed(client, hub, OVERVIEW);
+    mergeLive<Overview>(client, hub.id, keys.overview(), () => CHANGED);
+    expect(client.getQueryState(key)?.dataUpdatedAt).toBe(1000);
+  });
+
   it('leaves a query alone when the update returns the same data', async () => {
     const { hub } = await seedHub();
     const client = testQueryClient();
@@ -98,12 +107,17 @@ describe('mergeLive', () => {
     const { hub } = await seedHub();
     const client = testQueryClient();
     const key = seed(client, hub, OVERVIEW);
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
     expect(
       mergeLive<Overview>(client, hub.id, keys.overview(), () => {
-        throw new Error('malformed cache');
+        throw new TypeError('malformed cache payload-text');
       }),
     ).toBe(false);
     expect(client.getQueryData(key)).toBe(OVERVIEW);
+    // Development builds name the error type, never its message.
+    expect(warn).toHaveBeenCalledWith('live: merge failed', 'TypeError');
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('payload-text');
+    warn.mockRestore();
   });
 
   it('does nothing without a hub', () => {

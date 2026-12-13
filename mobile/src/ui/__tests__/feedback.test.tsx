@@ -63,6 +63,13 @@ describe('Banner level', () => {
     expect(screen.getByLabelText('Error')).toBeOnTheScreen();
   });
 
+  it('is a live region unless told not to announce itself', async () => {
+    const view = await renderWithProviders(<Banner tone="warning" title="x" testID="b" />);
+    expect(screen.getByTestId('b').props.accessibilityLiveRegion).toBe('polite');
+    await view.rerender(<Banner tone="danger" title="x" testID="b" announce={false} />);
+    expect(screen.getByTestId('b').props.accessibilityLiveRegion).toBe('none');
+  });
+
   it('speaks its level in Chinese', async () => {
     await renderWithProviders(<Banner tone="warning" title="x" />, { language: 'zh-CN' });
     expect(screen.getByLabelText('警告')).toBeOnTheScreen();

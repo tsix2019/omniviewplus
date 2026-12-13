@@ -1,6 +1,6 @@
 import { onlineManager } from '@tanstack/react-query';
 import { act, screen } from '@testing-library/react-native';
-import { Text } from 'react-native';
+import { AccessibilityInfo, Text } from 'react-native';
 
 import { renderWithProviders } from '@/test/render';
 
@@ -57,6 +57,53 @@ describe('FreshnessBanner', () => {
     expect(screen.queryByTestId('freshness-banner')).toBeNull();
     await act(async () => onlineManager.setOnline(false));
     expect(screen.getByText('You are offline')).toBeOnTheScreen();
+  });
+});
+
+// Review M2: the age in the message ticks every minute; a live region would
+// make TalkBack read the whole banner again each time. Only a change of state
+// is announced.
+describe('FreshnessBanner announcements', () => {
+  let announce: jest.SpyInstance;
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    announce.mockRestore();
+    jest.useRealTimers();
+  });
+
+  it('is not a live region, and announces a change of state once', async () => {
+    const updatedAt = Date.now() - 3 * 60_000;
+    await renderWithProviders(<FreshnessBanner updatedAt={updatedAt} isFetching={false} isError={false} />);
+    expect(announce).not.toHaveBeenCalled();
+
+    await act(async () => onlineManager.setOnline(false));
+    const banner = screen.getByTestId('freshness-banner');
+    expect(banner.props.accessibilityLiveRegion).toBe('none');
+    expect(announce).toHaveBeenCalledTimes(1);
+    expect(announce).toHaveBeenCalledWith('You are offline');
+
+    await act(async () => {
+      jest.advanceTimersByTime(2 * 60_000);
+    });
+    expect(screen.getByText('Showing data from 5 min ago.')).toBeOnTheScreen();
+    expect(announce).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not announce the state it mounts with, and announces the next one', async () => {
+    const updatedAt = Date.now() - 3 * 60_000;
+    const view = await renderWithProviders(<FreshnessBanner updatedAt={updatedAt} isFetching={false} isError />);
+    expect(screen.getByText('Could not refresh')).toBeOnTheScreen();
+    expect(announce).not.toHaveBeenCalled();
+
+    await view.rerender(<FreshnessBanner updatedAt={updatedAt} isFetching={false} isError={false} />);
+    expect(announce).not.toHaveBeenCalled();
+    await view.rerender(<FreshnessBanner updatedAt={updatedAt} isFetching={false} isError />);
+    expect(announce).toHaveBeenCalledWith('Could not refresh');
   });
 });
 

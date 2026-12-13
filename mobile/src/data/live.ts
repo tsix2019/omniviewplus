@@ -65,6 +65,11 @@ function oneOf<T extends string>(values: readonly T[], value: unknown): value is
   return typeof value === 'string' && (values as readonly string[]).includes(value);
 }
 
+/** The error's type name only, never its message (it may quote a payload). */
+export function errorName(err: unknown): string {
+  return err instanceof Error ? err.name : typeof err;
+}
+
 // ---- parsers -----------------------------------------------------------------
 
 /** `device.status` on topic `overview`. */
@@ -147,12 +152,16 @@ function parseFacts(value: unknown): AlertFacts | null | undefined {
   return facts;
 }
 
-/** `alert.fired` and `alert.resolved` on topic `alerts`: a whole Alert, checked field by field. */
+/**
+ * `alert.fired` and `alert.resolved` on topic `alerts`: a whole Alert, checked
+ * field by field. Malformed or missing facts become null (the app then shows
+ * the hub's detail text) rather than dropping the event: facts only phrase the
+ * text, and a dropped resolve would leave the alert firing on screen (review M4).
+ */
 export function parseAlert(data: unknown): Alert | null {
   if (!isObj(data)) return null;
-  const facts = parseFacts(has(data, 'facts') ? data.facts : undefined);
+  const facts = parseFacts(has(data, 'facts') ? data.facts : undefined) ?? null;
   if (
-    facts === undefined ||
     !isId(data.id) ||
     !(data.rule_id === null || isId(data.rule_id)) ||
     !isWhole(data.device_id) ||

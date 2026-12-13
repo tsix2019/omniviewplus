@@ -180,13 +180,21 @@ describe('parseAlert', () => {
     });
   });
 
+  // Review M4: facts are only used to phrase the text; without them the app
+  // shows the hub's detail. A bad facts value must not drop a resolve.
+  it.each([
+    ['a missing facts field', { ...alert(4), facts: undefined }],
+    ['facts of the wrong type', { ...alert(4), facts: 'cpu' }],
+    ['a fact of the wrong type', { ...alert(4), facts: { metric: 'cpu.usage', threshold: '90' } }],
+    ['an unknown comparison', { ...alert(4), facts: { op: '>=' } }],
+    ['facts that are an array', { ...alert(4), facts: [1] }],
+  ])('keeps the alert with facts null for %s', (_name, data) => {
+    expect(parseAlert(data)).toEqual(alert(4));
+  });
+
   it.each([
     ['an unknown severity', { ...alert(4), severity: 'loud' }],
     ['an unknown kind', { ...alert(4), kind: 'weather' }],
-    ['a missing facts field', { ...alert(4), facts: undefined }],
-    ['facts of the wrong type', { ...alert(4), facts: 'cpu' }],
-    ['a fact of the wrong type', { ...alert(4), facts: { threshold: '90' } }],
-    ['an unknown comparison', { ...alert(4), facts: { op: '>=' } }],
     ['a missing device_name', { ...alert(4), device_name: undefined }],
     ['a string fired_at', { ...alert(4), fired_at: '1004' }],
     ['a non-integer escalated_at', { ...alert(4), escalated_at: 'soon' }],

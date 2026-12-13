@@ -60,7 +60,9 @@ describe('useLiveTopics', () => {
     expect(onResync).toHaveBeenCalledTimes(1);
   });
 
-  it('resyncs when the screen gets the focus back', async () => {
+  // Review I1 (preflight A9(2)): the hub sends no event for an acknowledgement,
+  // so a refocused screen refetches at once, whether or not the stream opens.
+  it('resyncs as soon as the screen gets the focus back, and not again when the stream opens', async () => {
     const onResync = jest.fn();
     const view = await renderHook(() => useLiveTopics(['alerts'], jest.fn(), onResync));
     await step(view, 'connecting', 'open');
@@ -68,18 +70,62 @@ describe('useLiveTopics', () => {
 
     useIsFocused.mockReturnValue(false);
     await step(view, 'closed');
+    expect(onResync).not.toHaveBeenCalled();
     useIsFocused.mockReturnValue(true);
+    await step(view, 'closed');
+    expect(onResync).toHaveBeenCalledTimes(1);
     await step(view, 'connecting', 'open');
     expect(onResync).toHaveBeenCalledTimes(1);
   });
 
-  it('resyncs on the first connection of a screen that was mounted without the focus', async () => {
+  it('resyncs on refocus while the stream is held back by a 429 backoff, and again once it opens', async () => {
+    const onResync = jest.fn();
+    const view = await renderHook(() => useLiveTopics(['alerts'], jest.fn(), onResync));
+    await step(view, 'connecting', 'open');
+    useIsFocused.mockReturnValue(false);
+    await step(view, 'closed');
+    useIsFocused.mockReturnValue(true);
+    // too_many_streams: the stream never opens while the screen is looked at.
+    await step(view, 'connecting', 'reconnecting', 'reconnecting');
+    expect(onResync).toHaveBeenCalledTimes(1);
+    // Events during the backoff were missed: the late open resyncs too.
+    await step(view, 'open');
+    expect(onResync).toHaveBeenCalledTimes(2);
+  });
+
+  it('resyncs on refocus after the stream stopped for good (403/404)', async () => {
+    const onResync = jest.fn();
+    const view = await renderHook(() => useLiveTopics(['alerts'], jest.fn(), onResync));
+    await step(view, 'connecting', 'closed');
+    useIsFocused.mockReturnValue(false);
+    await step(view, 'closed');
+    useIsFocused.mockReturnValue(true);
+    await step(view, 'connecting', 'closed');
+    expect(onResync).toHaveBeenCalledTimes(1);
+    useIsFocused.mockReturnValue(false);
+    await step(view, 'closed');
+    useIsFocused.mockReturnValue(true);
+    await step(view, 'closed');
+    expect(onResync).toHaveBeenCalledTimes(2);
+  });
+
+  it('resyncs when a screen mounted without the focus gets it, and not again when the stream opens', async () => {
     const onResync = jest.fn();
     useIsFocused.mockReturnValue(false);
     const view = await renderHook(() => useLiveTopics(['alerts'], jest.fn(), onResync));
+    expect(onResync).not.toHaveBeenCalled();
     useIsFocused.mockReturnValue(true);
+    await step(view, 'closed');
+    expect(onResync).toHaveBeenCalledTimes(1);
     await step(view, 'connecting', 'open');
     expect(onResync).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not resync on the first focus of a screen mounted with it', async () => {
+    const onResync = jest.fn();
+    const view = await renderHook(() => useLiveTopics(['alerts'], jest.fn(), onResync));
+    await step(view, 'closed', 'closed');
+    expect(onResync).not.toHaveBeenCalled();
   });
 
   it('resyncs when a stream that ended opens again later', async () => {
@@ -130,6 +176,7 @@ describe('useLiveTopics', () => {
     expect(() => latest({ event: 'device.status', data: { secret: 'payload-text' } })).not.toThrow();
     expect(seen).toHaveLength(1);
 
+    expect(warn).toHaveBeenCalledWith('live: event handler failed', 'Error');
     for (const spy of [error, warn, log]) {
       expect(JSON.stringify(spy.mock.calls)).not.toContain('payload-text');
     }

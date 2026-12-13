@@ -15,6 +15,12 @@ export interface BannerProps {
   message?: string;
   actionLabel?: string;
   onAction?: () => void;
+  /**
+   * Default true: a warning or danger banner is an Android live region, read
+   * out whenever its text changes. Pass false for a banner whose text changes
+   * on its own (a ticking age) and announce its changes yourself.
+   */
+  announce?: boolean;
   testID?: string;
 }
 
@@ -41,14 +47,14 @@ const GLYPH_TONES: Record<BannerTone, TextTone> = {
   danger: 'danger',
 };
 
-export function Banner({ tone, title, message, actionLabel, onAction, testID }: BannerProps) {
+export function Banner({ tone, title, message, actionLabel, onAction, announce = true, testID }: BannerProps) {
   const { t } = useTranslation();
   const { colors, radius, spacing } = useTheme();
   const urgent = tone === 'warning' || tone === 'danger';
   return (
     <View
       testID={testID}
-      accessibilityLiveRegion={tone === 'danger' ? 'assertive' : urgent ? 'polite' : 'none'}
+      accessibilityLiveRegion={!announce ? 'none' : tone === 'danger' ? 'assertive' : urgent ? 'polite' : 'none'}
       style={{
         flexDirection: 'row',
         gap: spacing.md,
