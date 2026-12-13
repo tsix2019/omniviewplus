@@ -5,6 +5,14 @@
 #
 # Usage: release-publish.sh COMMAND [ARGS]
 #
+#   mobile-lines ENABLED ANDROID IOS OUT
+#       Writes MOBILE_LINES (below) to OUT from the mobile job's outputs:
+#       ENABLED ("true" when mobile/release-cert.sha256 is set) and the
+#       "<sha256>  <name>" lines ANDROID and IOS. "true" requires both lines,
+#       each one line, ANDROID the APK and IOS the IPA of this tag, so an
+#       empty output fails even where "sums" would go on with the OpenWrt
+#       lines alone (decision P4-a: with the pin set, the app is required).
+#       "false" requires both to be empty and writes an empty OUT.
 #   state LINES [MOBILE_LINES]
 #       Prints "published=false" if the release of the tag is a draft, and
 #       "published=true" if it is already published for this tag and this
@@ -291,6 +299,38 @@ check_mobile_artifact() {
   check_files mobile "$1" "$2"
 }
 
+# cmd_mobile_lines ENABLED ANDROID IOS OUT
+cmd_mobile_lines() {
+  ml_out=$4
+  case "$1" in
+    true)
+      if [ -z "$2" ] || [ -z "$3" ]; then
+        fail "the app is required (mobile/release-cert.sha256 is set), but the mobile job's android or ios output is empty"
+      fi
+      for ml_line in "$2" "$3"; do
+        [ "$(printf '%s\n' "$ml_line" | wc -l | tr -d ' ')" -eq 1 ] ||
+          fail "each of the mobile job's android and ios outputs must be one line"
+      done
+      case "$2" in
+        *"  OmniViewPlus_${version}_android.apk") ;;
+        *) fail "the android output is not the APK line of $tag: $2" ;;
+      esac
+      case "$3" in
+        *"  OmniViewPlus_${version}_ios_unsigned.ipa") ;;
+        *) fail "the ios output is not the IPA line of $tag: $3" ;;
+      esac
+      printf '%s\n%s\n' "$2" "$3" >"$work/mobile-lines"
+      check_mobile_lines "$work/mobile-lines"
+      cp "$work/mobile-lines" "$ml_out"
+      ;;
+    false)
+      [ -z "$2$3" ] || fail "the app is skipped (mobile/release-cert.sha256 is all zeros), but the mobile job has android or ios outputs"
+      : >"$ml_out"
+      ;;
+    *) fail "the mobile job's enabled output is neither true nor false: $1" ;;
+  esac
+}
+
 cmd_sums() {
   openwrt=$1 lines=$2 mobile=$3 mlines=$4 out=$5
   check_lines "$lines"
@@ -387,12 +427,13 @@ cmd_publish() {
   esac
 }
 
-[ $# -ge 1 ] || fail "usage: release-publish.sh state|sums|upload|verify|latest|publish ..."
+[ $# -ge 1 ] || fail "usage: release-publish.sh mobile-lines|state|sums|upload|verify|latest|publish ..."
 cmd=$1
 shift
 case "$cmd $#" in
   "state 1") cmd_state "$1" "$work/no-mobile" ;;
   "state 2") cmd_state "$1" "$2" ;;
+  "mobile-lines 4") cmd_mobile_lines "$1" "$2" "$3" "$4" ;;
   "sums 3") cmd_sums "$1" "$2" "" "$work/no-mobile" "$3" ;;
   "sums 5") cmd_sums "$1" "$2" "$3" "$4" "$5" ;;
   "upload 2") cmd_upload "$1" "" "$2" ;;
@@ -401,5 +442,5 @@ case "$cmd $#" in
   "verify 2") cmd_verify "$1" "$2" ;;
   "latest 0") cmd_latest ;;
   "publish 1") cmd_publish "$1" ;;
-  *) fail "usage: release-publish.sh state LINES [MOBILE_LINES] | sums OPENWRT LINES [MOBILE MOBILE_LINES] OUT | upload OPENWRT [MOBILE] OUT | verify LINES [MOBILE_LINES] | latest | publish LATEST" ;;
+  *) fail "usage: release-publish.sh mobile-lines ENABLED ANDROID IOS OUT | state LINES [MOBILE_LINES] | sums OPENWRT LINES [MOBILE MOBILE_LINES] OUT | upload OPENWRT [MOBILE] OUT | verify LINES [MOBILE_LINES] | latest | publish LATEST" ;;
 esac

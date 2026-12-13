@@ -416,4 +416,28 @@ if ln -s "$work/mobile/OmniViewPlus_0.9.3_ios_unsigned.ipa" "$work/mlinked/OmniV
   expect_fail "upload of a mobile file that is a link" "not in the mobile artifacts" v0.9.3 upload "$work/openwrt" "$work/mlinked" "$work/m11"
 fi
 
+# 12. mobile-lines: the "This run's mobile files" step of the publish job.
+#     With the app enabled (the pin set), both outputs are required: an empty
+#     one fails here, even when OpenWrt lines would let "sums" go on.
+apk_line=$(head -n 1 "$work/mlines")
+ipa_line=$(tail -n 1 "$work/mlines")
+run v0.9.3 mobile-lines true "$apk_line" "$ipa_line" "$work/ml" 2>"$work/out" || fail "mobile-lines with both lines: $(cat "$work/out")"
+cmp -s "$work/ml" "$work/mlines" || fail "mobile-lines did not write the APK and the IPA lines: $(cat "$work/ml")"
+run v0.9.3 mobile-lines false "" "" "$work/ml" 2>"$work/out" || fail "mobile-lines of a skipped app: $(cat "$work/out")"
+[ -f "$work/ml" ] && [ ! -s "$work/ml" ] || fail "mobile-lines of a skipped app did not write an empty file"
+echo "ok   mobile-lines: both lines with the app, nothing without it"
+ml() {
+  expect_fail "$1" "$2" v0.9.3 mobile-lines "$3" "$4" "$5" "$work/ml"
+}
+ml "an enabled app without the APK line" "the app is required" true "" "$ipa_line"
+ml "an enabled app without the IPA line" "the app is required" true "$apk_line" ""
+ml "an enabled app without any mobile line" "the app is required" true "" ""
+ml "an enabled app with the lines swapped" "the APK line" true "$ipa_line" "$apk_line"
+ml "an enabled app with two APK lines" "the IPA line" true "$apk_line" "$apk_line"
+ml "an output of two lines" "one line" true "$(printf '%s\n%s' "$apk_line" "$ipa_line")" "$ipa_line"
+ml "an enabled app with another version's lines" "the APK line" true "$(printf '%s' "$apk_line" | sed 's/0\.9\.3/0.9.2/')" "$ipa_line"
+ml "a skipped app with mobile lines" "the app is skipped" false "$apk_line" "$ipa_line"
+ml "an enabled output that is neither true nor false" "neither true nor false" "" "$apk_line" "$ipa_line"
+echo "ok   mobile-lines refuses missing, swapped or extra mobile lines"
+
 echo "test-release-publish: PASS"

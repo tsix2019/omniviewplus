@@ -836,22 +836,17 @@ jobs:
 
       # The mobile job's outputs: the APK and IPA lines SHA256SUMS must hold
       # (nothing while mobile/release-cert.sha256 is all zeros).
-      # release-publish.sh checks that they are exactly the two files of
-      # this tag.
+      # release-publish.sh mobile-lines checks that they are exactly the APK
+      # and the IPA of this tag. The pin is set (P4-a): never go on without
+      # both, whatever else this release adds (the guard the OpenWrt files
+      # have above).
       - name: This run's mobile files
         env:
           ANDROID: ${{ needs.mobile.outputs.android }}
           IOS: ${{ needs.mobile.outputs.ios }}
         run: |
           set -eu
-          case "$MOBILE" in
-            true) printf '%s\n%s\n' "$ANDROID" "$IOS" | sed '/^$/d' >"$RUNNER_TEMP/mobile-files" ;;
-            false) : >"$RUNNER_TEMP/mobile-files" ;;
-            *)
-              echo "::error::the mobile job's enabled output is neither true nor false: $MOBILE"
-              exit 1
-              ;;
-          esac
+          sh scripts/release-publish.sh mobile-lines "$MOBILE" "$ANDROID" "$IOS" "$RUNNER_TEMP/mobile-files"
           cat "$RUNNER_TEMP/mobile-files"
 
       - name: Check whether the release is already published
