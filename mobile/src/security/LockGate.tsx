@@ -2,6 +2,7 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next';
 import { AccessibilityInfo, AppState, BackHandler, Keyboard, Platform, ScrollView, StyleSheet, View } from 'react-native';
 
+import { setLockMirror, useLockMirror } from '@/stores/lockMirror';
 import { usePrefs } from '@/stores/prefs';
 import { useTheme } from '@/theme/ThemeProvider';
 import { AppText, Button } from '@/ui';
@@ -9,7 +10,8 @@ import { AppText, Button } from '@/ui';
 import { readClock, shouldLockOnResume } from './appLock';
 import { type AuthOutcome, outcomeMessageKey, verifyOwner } from './biometrics';
 import { useLock } from './lockStore';
-import { useGateView } from './lockState';
+import { lockEnabledNow, useGateView } from './lockState';
+import { useCaptureProtection } from './screenCapture';
 
 /**
  * Records when the app leaves the foreground and decides on its return:
@@ -23,7 +25,7 @@ function useAppLockLifecycle(): void {
     const subscription = AppState.addEventListener('change', (next) => {
       const lock = useLock.getState();
       if (next === 'active') {
-        lock.markForeground(shouldLockOnResume(usePrefs.getState().biometricLock, lock.backgroundAt, readClock()));
+        lock.markForeground(shouldLockOnResume(lockEnabledNow(), lock.backgroundAt, readClock()));
       } else if (next === 'inactive' || next === 'background') {
         lock.markBackground(readClock());
       }
@@ -52,9 +54,29 @@ export function LockGuard({ children }: { children: ReactNode }) {
   );
 }
 
+/**
+ * A lock turned on before the secure-storage mirror existed (or whose mirror
+ * write was lost) gets its mirror written, so a later damaged preference
+ * cannot turn it off (P4-q). Never clears the mirror: only the settings
+ * switch does, after a successful check.
+ */
+function useMirrorRepair(): void {
+  const loaded = useLockMirror((state) => state.loaded);
+  const checked = useRef(false);
+  // Once, at start-up: later changes go through the settings switch, which
+  // writes the mirror before the preference.
+  useEffect(() => {
+    if (!loaded || checked.current) return;
+    checked.current = true;
+    if (usePrefs.getState().biometricLock && !useLockMirror.getState().enabled) void setLockMirror(true);
+  }, [loaded]);
+}
+
 /** Drawn over the whole app by the root layout, after the screens. */
 export function LockGate() {
   useAppLockLifecycle();
+  useMirrorRepair();
+  useCaptureProtection();
   const { t } = useTranslation();
   const { colors, spacing } = useTheme();
   const view = useGateView();

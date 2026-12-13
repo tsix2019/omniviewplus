@@ -1,7 +1,9 @@
 import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
 import * as LocalAuthentication from 'expo-local-authentication';
+import * as SecureStore from 'expo-secure-store';
 import { AppState, type AppStateStatus, Platform } from 'react-native';
 
+import { LOCK_MIRROR_KEY, useLockMirror } from '@/stores/lockMirror';
 import { usePrefs } from '@/stores/prefs';
 import { resetStores } from '@/test/fixtures';
 import { renderWithProviders } from '@/test/render';
@@ -175,5 +177,64 @@ describe('BiometricRow after a return to the app (review M7)', () => {
     LA.isEnrolledAsync.mockResolvedValue(true);
     await act(async () => listener?.('active'));
     expect(await screen.findByText(SUBTITLE)).toBeOnTheScreen();
+  });
+});
+
+describe('BiometricRow and the secure-storage mirror (P4-q)', () => {
+  const store = SecureStore as unknown as Record<'setItemAsync' | 'deleteItemAsync', jest.Mock>;
+
+  it('turning the lock on writes both the preference and the mirror', async () => {
+    await renderWithProviders(<BiometricRow />);
+    await fireEvent(screen.getByRole('switch', SWITCH), 'valueChange', true);
+    await waitFor(() => expect(usePrefs.getState().biometricLock).toBe(true));
+    expect(await SecureStore.getItemAsync(LOCK_MIRROR_KEY)).toBe('1');
+    expect(useLockMirror.getState().enabled).toBe(true);
+  });
+
+  it('turning the lock off clears both, only after a successful check', async () => {
+    usePrefs.getState().setBiometricLock(true);
+    await SecureStore.setItemAsync(LOCK_MIRROR_KEY, '1');
+    useLockMirror.setState({ loaded: true, enabled: true });
+
+    LA.authenticateAsync.mockResolvedValueOnce({ success: false, error: 'user_cancel' });
+    await renderWithProviders(<BiometricRow />);
+    await fireEvent(screen.getByRole('switch', SWITCH), 'valueChange', false);
+    await screen.findByText('Authentication failed. Try again.');
+    expect(await SecureStore.getItemAsync(LOCK_MIRROR_KEY)).toBe('1');
+    expect(usePrefs.getState().biometricLock).toBe(true);
+
+    await fireEvent(screen.getByRole('switch', SWITCH), 'valueChange', false);
+    await waitFor(() => expect(usePrefs.getState().biometricLock).toBe(false));
+    expect(await SecureStore.getItemAsync(LOCK_MIRROR_KEY)).toBeNull();
+    expect(useLockMirror.getState().enabled).toBe(false);
+  });
+
+  it('shows the lock as on when only the mirror says so, and can turn it off', async () => {
+    useLockMirror.setState({ loaded: true, enabled: true });
+    await renderWithProviders(<BiometricRow />);
+    expect(screen.getByRole('switch', SWITCH)).toHaveProp('value', true);
+    await fireEvent(screen.getByRole('switch', SWITCH), 'valueChange', false);
+    await waitFor(() => expect(useLockMirror.getState().enabled).toBe(false));
+    expect(screen.getByRole('switch', SWITCH)).toHaveProp('value', false);
+  });
+
+  it('keeps the lock on when the mirror cannot be cleared', async () => {
+    usePrefs.getState().setBiometricLock(true);
+    useLockMirror.setState({ loaded: true, enabled: true });
+    store.deleteItemAsync.mockRejectedValueOnce(new Error('keystore'));
+    await renderWithProviders(<BiometricRow />);
+    await fireEvent(screen.getByRole('switch', SWITCH), 'valueChange', false);
+    expect(await screen.findByText('Could not save the setting. Try again.')).toBeOnTheScreen();
+    expect(usePrefs.getState().biometricLock).toBe(true);
+    expect(useLockMirror.getState().enabled).toBe(true);
+  });
+
+  it('does not turn the lock on when the mirror cannot be written', async () => {
+    store.setItemAsync.mockRejectedValueOnce(new Error('keystore'));
+    await renderWithProviders(<BiometricRow />);
+    await fireEvent(screen.getByRole('switch', SWITCH), 'valueChange', true);
+    expect(await screen.findByText('Could not save the setting. Try again.')).toBeOnTheScreen();
+    expect(usePrefs.getState().biometricLock).toBe(false);
+    expect(useLockMirror.getState().enabled).toBe(false);
   });
 });

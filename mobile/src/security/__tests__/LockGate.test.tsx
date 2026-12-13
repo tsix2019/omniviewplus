@@ -1,7 +1,10 @@
 import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as LocalAuthentication from 'expo-local-authentication';
+import * as SecureStore from 'expo-secure-store';
 import { AccessibilityInfo, AppState, type AppStateStatus, BackHandler, Platform, Text } from 'react-native';
 
+import { LOCK_MIRROR_KEY, loadLockMirror, useLockMirror } from '@/stores/lockMirror';
 import { usePrefs } from '@/stores/prefs';
 import { resetStores } from '@/test/fixtures';
 import { renderWithProviders } from '@/test/render';
@@ -343,5 +346,45 @@ describe('LockGate hardening (review M4, M5)', () => {
     await renderApp();
     await screen.findByText('Authentication failed. Try again.');
     expect(announce).not.toHaveBeenCalled();
+  });
+});
+
+describe('LockGate with the secure-storage mirror (P4-q)', () => {
+  const getItem = SecureStore.getItemAsync as jest.Mock;
+
+  it('stays locked when the stored preferences are damaged but the mirror says the lock is on', async () => {
+    await SecureStore.setItemAsync(LOCK_MIRROR_KEY, '1');
+    await loadLockMirror();
+    await AsyncStorage.setItem('ovp.prefs.v1', '{not json');
+    await usePrefs.persist.rehydrate();
+    expect(usePrefs.getState().biometricLock).toBe(false);
+
+    const settle = holdPrompt();
+    await renderApp();
+    await waitFor(() => expect(authenticateAsync).toHaveBeenCalledTimes(1));
+    expect(screen.getByTestId('lock-gate')).toBeOnTheScreen();
+    expect(screen.queryByText('Server data')).toBeNull();
+    await settle({ success: true });
+    await waitFor(() => expect(screen.queryByTestId('lock-gate')).toBeNull());
+  });
+
+  it('stays locked when the mirror cannot be read and the preferences say the lock is on', async () => {
+    getItem.mockRejectedValueOnce(new Error('keystore'));
+    await loadLockMirror();
+    expect(useLockMirror.getState()).toMatchObject({ loaded: true, readFailed: true });
+    usePrefs.getState().setBiometricLock(true);
+    const settle = holdPrompt();
+    await renderApp();
+    await waitFor(() => expect(authenticateAsync).toHaveBeenCalledTimes(1));
+    expect(screen.getByTestId('lock-gate')).toBeOnTheScreen();
+    await settle({ success: false, error: 'user_cancel' });
+    expect(screen.getByTestId('lock-gate')).toBeOnTheScreen();
+  });
+
+  it('writes the mirror for a lock that was turned on before the mirror existed', async () => {
+    usePrefs.getState().setBiometricLock(true);
+    await renderApp();
+    await waitFor(async () => expect(await SecureStore.getItemAsync(LOCK_MIRROR_KEY)).toBe('1'));
+    expect(useLockMirror.getState().enabled).toBe(true);
   });
 });

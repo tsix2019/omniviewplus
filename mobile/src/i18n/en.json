@@ -467,7 +467,8 @@
     "lockedOut": "Too many failed attempts. Unlock with the device passcode or try again later.",
     "unavailable": "This device has no Face ID, fingerprint or passcode the app can use. Set one up in the system settings, then tap Unlock.",
     "passcodeOnly": "No Face ID, Touch ID or fingerprint is set up now, so the device passcode unlocks the app.",
-    "biometryOff": "Face ID or Touch ID is not available to OmniViewPlus. If you turned it off for the app, turn it back on in Settings → OmniViewPlus."
+    "biometryOff": "Face ID or Touch ID is not available to OmniViewPlus. If you turned it off for the app, turn it back on in Settings → OmniViewPlus.",
+    "saveFailed": "Could not save the setting. Try again."
   },
   "statusPages": {
     "title": "Status pages",

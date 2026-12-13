@@ -50,6 +50,17 @@ describe('channel in the app config', () => {
     expect(config.android?.blockedPermissions).toContain(INSTALL);
   });
 
+  // expo-screen-capture (P4-p) declares media-read permissions for its
+  // screenshot listener, which the app does not use.
+  it('both channels block the media permissions the screen-capture module brings', () => {
+    for (const value of ['direct', 'store']) {
+      const blocked = load(value).android?.blockedPermissions ?? [];
+      expect(blocked).toEqual(
+        expect.arrayContaining(['android.permission.READ_EXTERNAL_STORAGE', 'android.permission.READ_MEDIA_IMAGES']),
+      );
+    }
+  });
+
   it('both channels share the application id', () => {
     expect(load('store').android?.package).toBe(load('direct').android?.package);
     expect(load('store').ios?.bundleIdentifier).toBe(load('direct').ios?.bundleIdentifier);

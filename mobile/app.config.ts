@@ -2,6 +2,10 @@ import type { ConfigContext, ExpoConfig } from 'expo/config';
 
 const APP_ID = 'com.tsix2019.omniviewplus';
 const INSTALL_PERMISSION = 'android.permission.REQUEST_INSTALL_PACKAGES';
+// expo-screen-capture (P4-p) declares these for its screenshot listener, which
+// the app does not use; it only sets FLAG_SECURE. DETECT_SCREEN_CAPTURE stays:
+// the module registers its Android 14 callback with it.
+const UNUSED_MEDIA_PERMISSIONS = ['android.permission.READ_EXTERNAL_STORAGE', 'android.permission.READ_MEDIA_IMAGES'];
 
 type Channel = 'direct' | 'store';
 
@@ -39,7 +43,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       // Only the direct channel can install a downloaded APK. The store
       // channel also blocks the permission so no library can merge it in.
       permissions: channel === 'direct' ? [INSTALL_PERMISSION] : [],
-      blockedPermissions: channel === 'store' ? [INSTALL_PERMISSION] : [],
+      blockedPermissions: [...(channel === 'store' ? [INSTALL_PERMISSION] : []), ...UNUSED_MEDIA_PERMISSIONS],
       // The query cache (phase 4 plan 3) is plain AsyncStorage on disk. Keep it,
       // and the hub list, out of Android auto backup (p4-03 preflight C3).
       // Android 12+ device transfer ignores this; plugins/withAndroidDataRules.js covers it.

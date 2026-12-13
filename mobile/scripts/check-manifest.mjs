@@ -1,7 +1,8 @@
 // Prebuilds the Android project once per channel and checks that
 // REQUEST_INSTALL_PACKAGES is declared for "direct" and absent for "store",
 // and that the app's backup and device-transfer rules are in place
-// (plugins/withAndroidDataRules.js, p4-03 Task 3).
+// (plugins/withAndroidDataRules.js, p4-03 Task 3), and that the media-read
+// permissions expo-screen-capture brings are blocked (P4-p).
 // The direct channel runs last so the generated android/ directory is left
 // in the default state.
 import { execSync } from 'node:child_process';
@@ -95,6 +96,21 @@ if (direct.declared.includes(PERMISSION)) {
 } else {
   console.error(`FAIL direct: the manifest does not declare ${PERMISSION}`);
   failed = true;
+}
+
+// expo-screen-capture (P4-p) brings media-read permissions the app never uses;
+// app.config.ts blocks them in both channels.
+const MEDIA = ['android.permission.READ_EXTERNAL_STORAGE', 'android.permission.READ_MEDIA_IMAGES'];
+for (const [channel, result] of [['store', store], ['direct', direct]]) {
+  // The library's permissions merge in at Gradle time, so the app manifest
+  // must carry tools:node="remove" markers for them, not merely omit them.
+  const leaked = MEDIA.filter((name) => result.declared.includes(name) || !result.removed.includes(name));
+  if (leaked.length === 0) {
+    console.log(`ok ${channel}: media-read permissions are marked for removal`);
+  } else {
+    for (const name of leaked) console.error(`FAIL ${channel}: ${name} is declared or not marked for removal`);
+    failed = true;
+  }
 }
 
 for (const [channel, result] of [['store', store], ['direct', direct]]) {

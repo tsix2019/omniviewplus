@@ -1,15 +1,32 @@
 import { AccessibilityInfo } from 'react-native';
 
 import { useStoresHydrated } from '@/stores/hydration';
+import { useLockMirror } from '@/stores/lockMirror';
 import { usePrefs } from '@/stores/prefs';
 
 import { type GateView, gateView, lockObscures } from './appLock';
 import { useLock } from './lockStore';
 
+/**
+ * Whether the app lock is on: the preference or its secure-storage mirror
+ * says so (P4-q). A damaged preference reads as off, so it never turns the
+ * lock off on its own.
+ */
+export function useLockEnabled(): boolean {
+  const pref = usePrefs((state) => state.biometricLock);
+  const mirror = useLockMirror((state) => state.enabled);
+  return pref || mirror;
+}
+
+/** The same as useLockEnabled, read once outside React. */
+export function lockEnabledNow(): boolean {
+  return usePrefs.getState().biometricLock || useLockMirror.getState().enabled;
+}
+
 /** What the gate draws right now. */
 export function useGateView(): GateView {
   const hydrated = useStoresHydrated();
-  const enabled = usePrefs((state) => state.biometricLock);
+  const enabled = useLockEnabled();
   const phase = useLock((state) => state.phase);
   const away = useLock((state) => state.away);
   return gateView({ hydrated, enabled, phase, away });
@@ -21,7 +38,7 @@ export function useGateView(): GateView {
  * permissions or speak (review M3).
  */
 export function useAppObscured(): boolean {
-  const enabled = usePrefs((state) => state.biometricLock);
+  const enabled = useLockEnabled();
   const phase = useLock((state) => state.phase);
   const away = useLock((state) => state.away);
   return lockObscures({ enabled, phase, away });
@@ -30,7 +47,7 @@ export function useAppObscured(): boolean {
 /** The same as useAppObscured, read once outside React (callbacks, promise handlers). */
 export function isAppObscured(): boolean {
   const { phase, away } = useLock.getState();
-  return lockObscures({ enabled: usePrefs.getState().biometricLock, phase, away });
+  return lockObscures({ enabled: lockEnabledNow(), phase, away });
 }
 
 /**

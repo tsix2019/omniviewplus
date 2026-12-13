@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AppState, Platform, Switch } from 'react-native';
 
+import { setLockMirror } from '@/stores/lockMirror';
 import { usePrefs } from '@/stores/prefs';
 import { useTheme } from '@/theme/ThemeProvider';
 import { ListRow } from '@/ui';
@@ -9,6 +10,7 @@ import { ListRow } from '@/ui';
 import { LOCK_AFTER_MINUTES } from './appLock';
 import { type BiometricAvailability, biometricAvailability, outcomeMessageKey, verifyOwner } from './biometrics';
 import { useLock } from './lockStore';
+import { useLockEnabled } from './lockState';
 
 /**
  * iOS reports no hardware when the user denied the app Face ID, and every
@@ -28,7 +30,8 @@ function noHardwareKey(): string {
 export function BiometricRow() {
   const { t } = useTranslation();
   const { colors } = useTheme();
-  const enabled = usePrefs((state) => state.biometricLock);
+  // The preference or its secure-storage mirror (P4-q).
+  const enabled = useLockEnabled();
   const [problem, setProblem] = useState<string | null>(null);
   const [availability, setAvailability] = useState<BiometricAvailability | null>(null);
   const [pending, setPending] = useState(false);
@@ -76,8 +79,15 @@ export function BiometricRow() {
         setProblem(outcomeMessageKey(outcome));
         return;
       }
-      // Turning the lock on counts as unlocking this run: the owner just proved it.
+      // Turning the lock on counts as unlocking this run: the owner just proved
+      // it. Done first, so the gate does not flash when the lock turns on.
       if (next) useLock.getState().unlock();
+      // The secure-storage mirror before the preference (P4-q): if it cannot be
+      // written, the setting does not change, so the records never disagree towards "off".
+      if (!(await setLockMirror(next))) {
+        setProblem('lock.saveFailed');
+        return;
+      }
       usePrefs.getState().setBiometricLock(next);
     } finally {
       busy.current = false;

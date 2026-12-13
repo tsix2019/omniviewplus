@@ -4,6 +4,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import type { HttpResponse } from '@/api/client';
 import { __resetHubsForTests, type HubRecord, type NewHub } from '@/stores/hubs';
+import { __resetLockMirrorForTests } from '@/stores/lockMirror';
 import { __resetPrefsForTests } from '@/stores/prefs';
 
 /** A hub instance id in the hub's format (32 hex characters). */
@@ -62,4 +63,5 @@ export async function resetStores(): Promise<void> {
   __resetPrefsForTests();
   await AsyncStorage.clear();
   (jest.requireMock('expo-secure-store') as { __reset(): void }).__reset();
+  __resetLockMirrorForTests();
 }
