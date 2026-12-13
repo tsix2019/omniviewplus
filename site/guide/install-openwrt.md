@@ -101,11 +101,11 @@ With `--feed-url` the script never falls back: it stops instead. A feed key that
 | `--uninstall`, `--purge` | See [Uninstall](#uninstall) |
 | `--dry-run` | Print what would be done, including the feed and its key check |
 
-The hub address must not contain `@`, and tokens consist of letters, digits, `_` and `-`. A router that has enrolled keeps its device token, so the command works without a token there, but only with the hub the router enrolled with. The other options are described under [Install with the script](/guide/install-script#script-options).
+The hub address must not contain `@`, and tokens consist of letters, digits, `_` and `-`. On a router that already has a device token the command works without a token, but only with the hub the router enrolled with. The script looks in three places: a non-empty `/etc/omniviewplus/state.json`, the option `token` in `/etc/config/omniviewplus`, and, from a script install, a `token:` line in `/etc/ovp-agent/config.yaml` or a non-empty `/etc/ovp-agent/state.json`. An enrollment token stored on its own does not count, because the agent has not enrolled with it yet. A plain-binary install (`--no-feed`) always needs a token. The other options are described under [Install with the script](/guide/install-script#script-options).
 
 ### Moving from a script install {#from-script-install}
 
-An agent installed on OpenWrt with the install script before v0.5.0, with `--no-feed` or with `ovp-agent install` runs as the service `/etc/init.d/ovp-agent` and keeps its device token in `/etc/ovp-agent`. To move it to the package, run the install command with the same hub address as before. No token is needed, because the router keeps its device token:
+An agent installed on OpenWrt with the install script before v0.5.0, with `--no-feed` or with `ovp-agent install` runs as the service `/etc/init.d/ovp-agent` and keeps its device token in `/etc/ovp-agent`: in `state.json` after enrolling with an enrollment token, or as the `token:` line of `config.yaml` when it was installed with a device token. To move it to the package, run the install command with the same hub address as before. No token is needed in either case, because the router keeps its device token:
 
 ```sh
 uclient-fetch -qO- https://<hub>/install.sh | sh -s -- --hub https://<hub>
@@ -115,6 +115,7 @@ Once the package manager has confirmed that it can install the package, the scri
 
 - stops and disables the old service, and moves its init script and binary aside without running them;
 - copies `state.json` and `machine-id` from `/etc/ovp-agent` to `/etc/omniviewplus`, so the router stays the same device with its history;
+- if the device token is only in the `token:` line of `config.yaml`, writes it to the option `token` in `/etc/config/omniviewplus` with `uci batch`, so it never appears on a command line or in the environment. A token you pass to the command, or one already stored in UCI, takes precedence;
 - renames `/etc/ovp-agent/config.yaml` to `config.yaml.replaced-by-package` (mode `0600`), because the package reads its settings from `/etc/config/omniviewplus` only;
 - installs the packages. If that fails, it puts the old install back as it was.
 
@@ -261,7 +262,7 @@ Open **Services → OmniViewPlus** in LuCI, enter the hub address and a device t
 
 - The service always sets `OVP_INSTALL_TYPE=package`, `OVP_STATE_DIR=/etc/omniviewplus` and `OVP_STATUS_FILE=/var/run/ovp-agent/status.json`. The tokens do not go into the service's environment, which `ubus call service list` would show: the init script writes them to `/var/run/ovp-agent/credentials.yaml` (mode `0600`, in RAM) and starts `ovp-agent run --config` with that file.
 - The token fields never show a stored token. Their placeholder says whether one is stored; a value you type replaces it, an empty field keeps it, and the check box below the field removes it.
-- Once the router has enrolled (the status box says so under **Enrollment**), the agent uses the device token it saved in `/etc/omniviewplus`, and **Enable** can be on with both token fields empty.
+- Once the router has enrolled (the status box says so under **Enrollment**), the agent uses the device token it saved in `/etc/omniviewplus`, and **Enable** can be on with both token fields empty. A router whose device token is stored in the **Device token** field instead, with no state file, shows **Enrolled: device token stored in the settings below**; clearing that field then stops Enable.
 - The hub address must start with `http://` or `https://` and must not contain `@`: the agent signs in with its token, not with a user name or password.
 - WAN probe targets are IP addresses only, at most four. Which interfaces count as WANs, and what to do on a router used as an access point, is described under [Router WANs](/reference/agent-config#router-wan).
 
@@ -291,7 +292,7 @@ esac
 unset TOKEN
 ```
 
-For a device token, write `token` in place of `enroll_token`.
+For a device token, write `token` in place of `enroll_token`. The block leaves a stored token of the other kind in place, and the agent prefers a device token. To switch from a device token to an enrollment token, also add the line `delete omniviewplus.main.token` before `commit`; to switch to a device token, add `delete omniviewplus.main.enroll_token`. The install script does the same.
 
 To check the agent from a shell (the `ubus` object comes with the LuCI page):
 
@@ -316,7 +317,7 @@ apk update && apk upgrade omniviewplus-agent luci-app-omniviewplus luci-i18n-omn
 
 A plain binary installed with `--no-feed`, or as the install script's fallback, upgrades like an agent on any other Linux system (see [Update checks](/guide/update-checks)).
 
-**System upgrades.** A plain OpenWrt system upgrade replaces the firmware and removes the packages you installed. When it keeps the settings, it keeps `/etc/config/omniviewplus` (a conffile of the package), the device identity and token in `/etc/omniviewplus` (listed in `/lib/upgrade/keep.d/omniviewplus-agent`) and the feed with its key. Afterwards, run the install command again; it needs no token, because the router keeps its device token, and the router comes back as the same device, with no duplicate in the panel:
+**System upgrades.** A plain OpenWrt system upgrade replaces the firmware and removes the packages you installed. When it keeps the settings, it keeps `/etc/config/omniviewplus` (a conffile of the package), the device identity and token in `/etc/omniviewplus` (listed in `/lib/upgrade/keep.d/omniviewplus-agent`) and the feed with its key. Afterwards, run the install command again; it needs no token, because the router keeps its device token (in `/etc/omniviewplus` or in the option `token`), and the router comes back as the same device, with no duplicate in the panel:
 
 ```sh
 uclient-fetch -qO- https://<hub>/install.sh | sh -s -- --hub https://<hub>

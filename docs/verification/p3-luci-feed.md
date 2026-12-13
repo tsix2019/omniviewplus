@@ -189,7 +189,8 @@ rootfs-test 在 GitHub 的 runner 上要让容器里的路由器连到 runner �
 | 6.2 | 已装包再 `--no-feed` | 在已经装了包的设备上运行 6.1 的命令 | 报 `the omniviewplus-agent package is installed, so the plain binary is not installed over it` 并停止，设备上没有改变 | | |
 | 6.3 | `--no-service` | 干净的设备：加 `--no-service` | 只放二进制，没有服务、没有包、没有软件源 | | |
 | 6.4 | `--uninstall`（纯二进制） | 接 6.1：`… \| sh -s -- --uninstall` | 服务和二进制删除；`/etc/config/omniviewplus`（若有）、`/etc/ovp-agent` 保留（日志 `were kept, so that a new install is the same device`）；面板上设备离线但还在 | | |
-| 6.5 | 重新安装保留设备 | 6.4 之后用同样的命令重装（不带令牌，`--hub` 同前） | 设备 ID 与面板中原来的相同，没有新设备 | | |
+| 6.5 | 重新安装保留设备 | 6.4 之后先用同样的命令但不带令牌（`--hub` 同前、`--no-feed`），再带上原来的 `--token <令牌>` 重装 | 不带令牌时按设计拒绝：报 `one of --token or --enroll-token is required` 并停止，设备上没有改变（纯二进制安装始终需要令牌；不带令牌的重装只在软件源安装时可用，见 6.5a）。带令牌重装后设备 ID 与面板中原来的相同，没有新设备 | | |
+| 6.5a | 经软件源重装也不需要令牌 | 6.4 之后不带 `--no-feed`、不带令牌运行安装命令（`--hub` 同前） | 日志含 `no token given: the agent keeps the device token this router already has`；包装好，设备令牌取自保留下来的 `/etc/ovp-agent`（`config.yaml` 的 `token:` 行写入 UCI `token`，或复制的 `state.json`），日志不显示令牌；设备 ID 不变、没有新设备 | | |
 | 6.6 | `--uninstall`（包） | 在 3.1 装好的设备上：`… \| sh -s -- --uninstall` | 三个包、软件源配置、公钥、`sysupgrade.conf` 中加入的行、`/var/run/ovp-agent/*` 消失（`opkg list-installed \| grep omniviewplus`、`ls /etc/opkg/keys`、`cat /etc/opkg/customfeeds.conf`；B 看 `ls /etc/apk/keys /etc/apk/repositories.d`）；`/etc/config/omniviewplus` 与 `/etc/omniviewplus` 保留；LuCI 菜单里没有 OmniViewPlus（刷新页面，必要时 `rm -rf /tmp/luci-*`） | | |
 | 6.7 | 保留后重装是同一设备 | 6.6 之后再运行安装命令，不带令牌 | 设备以原 ID 上线 | | |
 | 6.8 | `--uninstall --purge` | 之后运行 `… \| sh -s -- --uninstall --purge` | 日志 `--purge: removed /etc/config/omniviewplus, /etc/omniviewplus and /etc/ovp-agent with the device token`；这三处都不存在；`find / -xdev \( -name '*omniviewplus*' -o -name '*ovp-agent*' \) 2>/dev/null` 没有输出（除 `/tmp/i.sh` 之类自己放的文件） | | |
@@ -206,14 +207,16 @@ rootfs-test 在 GitHub 的 runner 上要让容器里的路由器连到 runner �
 
 ### 7.0 准备旧安装
 
-在设备 A（B 也做更好）上先 `uclient-fetch -qO- <服务端>/install.sh | sh -s -- --hub <服务端> --token <令牌> --no-feed`（第 6.1 行），确认设备在线、`ls /etc/init.d/ovp-agent /etc/ovp-agent` 存在。每次做下面一行前，用同样的命令恢复这个状态（没有设备令牌丢失的话，不需要重新给令牌）。
+在设备 A（B 也做更好）上先 `uclient-fetch -qO- <服务端>/install.sh | sh -s -- --hub <服务端> --token <令牌> --no-feed`（第 6.1 行），确认设备在线、`ls /etc/init.d/ovp-agent /etc/ovp-agent` 存在。分两种旧安装各做一遍 7.1：用**注册令牌**（`--enroll-token`）装的，登记后令牌在 `/etc/ovp-agent/state.json`；用**设备令牌**（`--token`）装的，令牌只在 `/etc/ovp-agent/config.yaml` 的 `token:` 行，没有 `state.json`（7.1a）。每次做下面一行前，用同样的命令恢复这个状态（没有设备令牌丢失的话，不需要重新给令牌）。
 
 | # | 项 | 操作 | 期望 | A 结果 | B 结果 |
 |---|---|---|---|---|---|
 | 7.1 | 接管（安装页「Moving from a script install」） | `uclient-fetch -qO- <服务端>/install.sh \| sh -s -- --hub <服务端>`（不带令牌） | 日志先添加软件源并确认包可安装，然后停止并禁用旧服务；`/etc/init.d/ovp-agent` 不再存在；`/etc/omniviewplus/state.json` 与 `machine-id` 是从 `/etc/ovp-agent` 复制来的；`/etc/ovp-agent/config.yaml.replaced-by-package` 存在、权限 `-rw-------`；包已装、服务运行；面板中设备 ID 不变、没有新设备 | | |
+| 7.1a | 接管用设备令牌装的旧安装（FB 修复 I-1） | 旧安装用 `--token <设备令牌> --no-feed` 装好、确认 `/etc/ovp-agent/state.json` 不存在；然后同 7.1，不带令牌 | 不报 `one of --token or --enroll-token is required`；日志说明令牌取自 `/etc/ovp-agent/config.yaml`（不显示令牌本身）；`uci -q get omniviewplus.main.token` 有值（不要把值贴进本文件，只记「有」）、`enroll_token` 为空；整份日志与 `logread` 中搜索令牌前几个字符没有结果；包的服务运行，设备 ID 不变、没有新设备；LuCI 状态区**登记状态**显示 `Enrolled: device token stored in the settings below`（中文界面「已登记：设备令牌保存在下方的设置中」） | | |
+| 7.1b | 给出的令牌优先 | 同 7.1a 的旧安装，但运行时带 `--token <另一个设备令牌>` | UCI 中保存的是命令给出的令牌，不是 `config.yaml` 中的旧令牌 | | |
 | 7.2 | 旧服务在接管之后没有残留 | `pidof ovp-agent \| wc -w; ls /usr/bin/ovp-agent /etc/init.d/ovp-agent` | 只有一个 `ovp-agent` 进程，`/usr/bin/ovp-agent` 是包里的，`/etc/init.d/ovp-agent` 不存在；`/etc/rc.d/` 里没有指向旧脚本的链接 | | |
 | 7.3 | 旧令牌的残留 | `ls -l /etc/ovp-agent/` | `config.yaml.replaced-by-package` 仍在，只有 root 可读；其余旧文件按安装页描述处理 | | |
-| 7.4 | 安装页的清理命令 | 运行安装页给出的 `if [ ! -e /etc/init.d/ovp-agent ] && /etc/init.d/omniviewplus running; then rm -r /etc/ovp-agent; …` | 包的服务在运行时删除 `/etc/ovp-agent`；服务没运行时打印 `the package's service is not running: keep /etc/ovp-agent` 并不删除（用 `/etc/init.d/omniviewplus stop` 试一次） | | |
+| 7.4 | 安装页的清理命令 | 运行安装页给出的 `if [ ! -e /etc/init.d/ovp-agent ] && /etc/init.d/omniviewplus running; then rm -r /etc/ovp-agent; …` | 包的服务在运行时删除 `/etc/ovp-agent`；服务没运行时打印 `the old script install is still there or the package's service is not running: keep /etc/ovp-agent` 并不删除（用 `/etc/init.d/omniviewplus stop` 试一次） | | |
 | 7.5 | 回滚：包安装失败时恢复旧安装（P3 复审 I-1） | 先恢复旧安装（7.0）。在一台电脑上搭一个 https 软件源镜像，其中把设备架构的 `omniviewplus-agent` 包文件改一个字节（索引与签名不动），然后 `… \| sh -s -- --hub <服务端> --feed-url <镜像>`。做不了镜像就写「未验证」 | 干跑（`opkg install --noaction` 或 `apk add -s`）通过，之后真正安装失败：日志说明失败，旧服务重新启用并运行，`/etc/init.d/ovp-agent`、`/usr/bin/ovp-agent`、`/etc/ovp-agent/config.yaml` 都回到原位，面板里设备保持在线，设备 ID 不变；`/etc/omniviewplus/` 里复制来的状态可以保留。若日志说 `could not be put back completely`，把完整输出贴到结果里：这是需要修的问题 | | |
 | 7.6 | 包不可安装时不动旧安装 | 恢复旧安装；让软件源在干跑时失败（例如把设备 DNS 指向不存在的地址，或把 `--feed-url` 指向一个没有该架构的镜像） | 安装停止（`--feed-url` 时）或回退到纯二进制（不带 `--feed-url` 时）；旧服务**没有**被停止或移动；设备一直在线 | | |
 | 7.7 | 闪存不足时先卸载再装 | 恢复旧安装；按 3.11 把剩余空间压到约 2 MB；运行安装命令 | 日志说明闪存不足、旧安装原封不动；`rm /overlay/fill` 后，先 `--uninstall`（保留 `/etc/ovp-agent`）再运行安装命令（不带令牌）：设备 ID 不变 | | |
@@ -231,6 +234,7 @@ rootfs-test 在 GitHub 的 runner 上要让容器里的路由器连到 runner �
 | 8.4 | 升级后的包 | `ls /etc/init.d/omniviewplus` | 原版 OpenWrt 上包被清掉（文件不存在）；iStoreOS 上记下实际情况（第 9 节） | | |
 | 8.5 | 经软件源重装 | `opkg update && opkg install luci-app-omniviewplus luci-i18n-omniviewplus-zh-cn omniviewplus-agent`（B：`apk update && apk add …`），然后 `/etc/init.d/omniviewplus enable && /etc/init.d/omniviewplus restart`（安装页「Upgrade」的手动写法） | 没有签名错误；`/etc/config/omniviewplus` 保留原值（没有 `-opkg` 或 `.apk-new` 文件覆盖它）；设备以原 ID 上线 | | |
 | 8.6 | 经 `install.sh` 重装 | 另一次升级后：`uclient-fetch -qO- <服务端>/install.sh \| sh -s -- --hub <服务端>`（不带令牌） | 日志含 `added the feed` 或说明软件源已在；包装好；设备 ID 不变；`sysupgrade.conf` 里没有重复的行（`sort /etc/sysupgrade.conf \| uniq -d` 为空） | | |
+| 8.6a | 设备令牌路由器升级后经 `install.sh` 重装 | 在一台用设备令牌装包的路由器上（`--token <设备令牌>`，从未用注册令牌登记，`/etc/omniviewplus/state.json` 不存在）保留配置升级，然后同 8.6，不带令牌 | 不报 `one of --token or --enroll-token is required`；日志含 `no token given: the agent keeps the device token this router already has`；`uci -q get omniviewplus.main.token` 仍有值；设备 ID 不变、没有新设备；LuCI **登记状态**显示 `Enrolled: device token stored in the settings below` | | |
 | 8.7 | 重复运行安装命令 | 在装好的设备上，同样的命令再运行一次 | 幂等：没有重复的软件源行、公钥文件、`sysupgrade.conf` 行；包版本不变 | | |
 | 8.8 | 软件包升级（发布新版本之后做） | `opkg update && opkg upgrade omniviewplus-agent luci-app-omniviewplus luci-i18n-omniviewplus-zh-cn`；B：`apk update && apk upgrade omniviewplus-agent luci-app-omniviewplus luci-i18n-omniviewplus-zh-cn` | 版本更新，设备 ID 不变，服务重启后在线。**`apk upgrade <包名>` 的写法未验证**：不行时记下报错，并把安装页改成 `apk upgrade`（不带包名） | | |
 | 8.9 | 24.10 到 25.12 的升级（有条件才做） | 用保留配置的方式从 24.10 升到 25.12，再运行安装命令 | 软件源改成 apk 的 `25.12`，旧的 opkg 软件源配置文件不再有用；设备 ID 是否保留按安装页描述记录 | | |

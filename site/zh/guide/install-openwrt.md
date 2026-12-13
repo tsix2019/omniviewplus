@@ -101,11 +101,11 @@ uclient-fetch -qO- https://<hub>/install.sh | sh -s -- --hub https://<hub> --tok
 | `--uninstall`、`--purge` | 见[卸载](#卸载) |
 | `--dry-run` | 打印将要执行的操作，包括软件源及其公钥的检查 |
 
-服务端地址中不能有 `@`，令牌只能由字母、数字、`_` 和 `-` 组成。已登记的路由器保存着自己的设备令牌，所以在这类路由器上不带令牌也能运行这条命令，但只适用于它登记时所用的服务端。其他参数见[脚本安装](/zh/guide/install-script#脚本参数)。
+服务端地址中不能有 `@`，令牌只能由字母、数字、`_` 和 `-` 组成。在已有设备令牌的路由器上，不带令牌也能运行这条命令，但只适用于它登记时所用的服务端。脚本检查三个位置：非空的 `/etc/omniviewplus/state.json`、`/etc/config/omniviewplus` 中的 `token` 选项，以及脚本安装留下的 `/etc/ovp-agent/config.yaml` 中的 `token:` 行或非空的 `/etc/ovp-agent/state.json`。只保存了注册令牌不算，因为采集端还没有用它登记。纯二进制安装（`--no-feed`）始终需要令牌。其他参数见[脚本安装](/zh/guide/install-script#脚本参数)。
 
 ### 从脚本安装迁移 {#from-script-install}
 
-在 OpenWrt 上用 v0.5.0 之前的安装脚本、用 `--no-feed` 或用 `ovp-agent install` 安装的采集端，以服务 `/etc/init.d/ovp-agent` 运行，设备令牌保存在 `/etc/ovp-agent`。要把它迁移到软件包，用与之前相同的服务端地址运行安装命令。不需要令牌，因为路由器保存着自己的设备令牌：
+在 OpenWrt 上用 v0.5.0 之前的安装脚本、用 `--no-feed` 或用 `ovp-agent install` 安装的采集端，以服务 `/etc/init.d/ovp-agent` 运行，设备令牌保存在 `/etc/ovp-agent`：用注册令牌登记后在 `state.json` 中，用设备令牌安装时是 `config.yaml` 中的 `token:` 行。要把它迁移到软件包，用与之前相同的服务端地址运行安装命令。两种情况都不需要令牌，因为路由器保存着自己的设备令牌：
 
 ```sh
 uclient-fetch -qO- https://<hub>/install.sh | sh -s -- --hub https://<hub>
@@ -115,6 +115,7 @@ uclient-fetch -qO- https://<hub>/install.sh | sh -s -- --hub https://<hub>
 
 - 停止并停用旧服务，把它的 init 脚本和二进制移到一旁，不运行它们；
 - 把 `state.json` 和 `machine-id` 从 `/etc/ovp-agent` 复制到 `/etc/omniviewplus`，这样路由器仍是原来的设备，历史数据也保留；
+- 如果设备令牌只在 `config.yaml` 的 `token:` 行中，用 `uci batch` 把它写入 `/etc/config/omniviewplus` 的 `token` 选项，令牌不会出现在命令行或环境变量中。命令中给出的令牌或 UCI 中已有的令牌优先；
 - 把 `/etc/ovp-agent/config.yaml` 改名为 `config.yaml.replaced-by-package`（权限 `0600`），因为软件包只从 `/etc/config/omniviewplus` 读取设置；
 - 安装软件包。安装失败时，把旧的安装原样恢复。
 
@@ -254,7 +255,7 @@ OmniViewPlus 目前还不在 iStore 应用商店中。在 iStoreOS 上，请使�
 
 - 服务总会设置 `OVP_INSTALL_TYPE=package`、`OVP_STATE_DIR=/etc/omniviewplus` 和 `OVP_STATUS_FILE=/var/run/ovp-agent/status.json`。令牌不放进服务的环境变量，因为 `ubus call service list` 会显示环境变量：init 脚本把令牌写入 `/var/run/ovp-agent/credentials.yaml`（权限 `0600`，位于内存中），再用 `ovp-agent run --config` 加上这个文件启动采集端。
 - 令牌字段从不显示已保存的令牌。占位文字说明是否已保存令牌；输入新值会替换它，留空则保留它，字段下方的复选框用来删除它。
-- 路由器登记之后（状态区的**登记状态**一行会显示），采集端使用它保存在 `/etc/omniviewplus` 中的设备令牌，这时两个令牌字段都为空也可以勾选**启用**。
+- 路由器登记之后（状态区的**登记状态**一行会显示），采集端使用它保存在 `/etc/omniviewplus` 中的设备令牌，这时两个令牌字段都为空也可以勾选**启用**。如果设备令牌保存在**设备令牌**字段中、没有状态文件，这一行显示**已登记：设备令牌保存在下方的设置中**；这时清除该字段后就不能勾选启用。
 - 服务端地址必须以 `http://` 或 `https://` 开头，不能含有 `@`：采集端用令牌登录，不用用户名和密码。
 - WAN 探测目标只能是 IP 地址，最多 4 个。哪些接口算作 WAN，以及作为接入点使用的路由器该怎么处理，见[路由器的 WAN](/zh/reference/agent-config#router-wan)。
 
@@ -284,7 +285,7 @@ esac
 unset TOKEN
 ```
 
-设备令牌请把 `enroll_token` 换成 `token`。
+设备令牌请把 `enroll_token` 换成 `token`。这段命令不会删除已保存的另一种令牌，而采集端优先使用设备令牌。要从设备令牌改为注册令牌，在 `commit` 之前加一行 `delete omniviewplus.main.token`；改为设备令牌时加 `delete omniviewplus.main.enroll_token`。安装脚本也是这样做的。
 
 在命令行检查采集端（`ubus` 对象随 LuCI 页面一起安装）：
 
@@ -309,7 +310,7 @@ apk update && apk upgrade omniviewplus-agent luci-app-omniviewplus luci-i18n-omn
 
 用 `--no-feed` 安装、或由安装脚本改为安装的采集端二进制，像其他 Linux 系统上的采集端一样升级（见[更新检查](/zh/guide/update-checks)）。
 
-**系统升级。** 普通的 OpenWrt 系统升级会替换固件，删除你安装的软件包。保留配置时，它会保留 `/etc/config/omniviewplus`（软件包的 conffile）、`/etc/omniviewplus` 中的设备身份和令牌（列在 `/lib/upgrade/keep.d/omniviewplus-agent` 中）以及软件源和公钥。升级后再运行一次安装命令；不需要令牌，因为路由器保存着自己的设备令牌，它会以原来的设备身份重新上线，面板中不会多出重复的设备：
+**系统升级。** 普通的 OpenWrt 系统升级会替换固件，删除你安装的软件包。保留配置时，它会保留 `/etc/config/omniviewplus`（软件包的 conffile）、`/etc/omniviewplus` 中的设备身份和令牌（列在 `/lib/upgrade/keep.d/omniviewplus-agent` 中）以及软件源和公钥。升级后再运行一次安装命令；不需要令牌，因为路由器保存着自己的设备令牌（在 `/etc/omniviewplus` 中或 `token` 选项中），它会以原来的设备身份重新上线，面板中不会多出重复的设备：
 
 ```sh
 uclient-fetch -qO- https://<hub>/install.sh | sh -s -- --hub https://<hub>
