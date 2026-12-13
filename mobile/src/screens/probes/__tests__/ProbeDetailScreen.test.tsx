@@ -1,0 +1,209 @@
+import { act, fireEvent, screen } from '@testing-library/react-native';
+
+import type { Probe, ProbeHistory } from '@/api/types';
+import { deviceTopics } from '@/data/device';
+import { renderWithProviders } from '@/test/render';
+import { resetTestState, seedHub, testQueryClient } from '@/test/fakeHub';
+
+import ProbeDetailScreen from '../ProbeDetailScreen';
+
+jest.mock('expo-router', () => ({
+  Stack: { Screen: jest.fn(() => null) },
+  router: { push: jest.fn() },
+  useLocalSearchParams: jest.fn(() => ({ id: '3', device: '4' })),
+  useIsFocused: jest.fn(() => true),
+}));
+jest.mock('@/api/useHubStream', () => ({ useHubStream: jest.fn(() => 'open') }));
+
+jest.setTimeout(20_000);
+
+const { Stack, router, useLocalSearchParams, useIsFocused } = jest.requireMock('expo-router') as {
+  Stack: { Screen: jest.Mock };
+  router: Record<'push', jest.Mock>;
+  useLocalSearchParams: jest.Mock;
+  useIsFocused: jest.Mock;
+};
+const { useHubStream } = jest.requireMock('@/api/useHubStream') as { useHubStream: jest.Mock };
+
+function lastOnEvent(): (event: unknown) => void {
+  return useHubStream.mock.calls[useHubStream.mock.calls.length - 1][1] as (event: unknown) => void;
+}
+
+const CHECKED = Date.now() - 60_000;
+
+function probe(patch: Partial<Probe> = {}): Probe {
+  return {
+    id: 3,
+    device_id: 4,
+    runner: 'agent',
+    name: 'web',
+    kind: 'tls',
+    target: 'nas.lan:443',
+    interval_sec: 60,
+    timeout_sec: 10,
+    expect: '',
+    expect_status: 0,
+    severity: 'warning',
+    enabled: true,
+    params: {},
+    last_ok: false,
+    last_checked_at: CHECKED,
+    last_value: 12.5,
+    agent_supported: true,
+    created_at: 1,
+    ...patch,
+  };
+}
+
+const HISTORY: ProbeHistory = {
+  probe_id: 3,
+  from: 0,
+  to: 1,
+  resolution: '1h',
+  points: [
+    { ts: 1, ok_count: 59, total: 60, latency_ms: 20, detail: '' },
+    { ts: 2, ok_count: 60, total: 60, latency_ms: 30, detail: '' },
+  ],
+};
+
+const list = (...items: Probe[]) => ({ body: { items, next_cursor: null } });
+
+beforeEach(async () => {
+  await resetTestState();
+  jest.clearAllMocks();
+  useHubStream.mockImplementation(() => 'open');
+  useIsFocused.mockReturnValue(true);
+  useLocalSearchParams.mockReturnValue({ id: '3', device: '4' });
+});
+
+describe('ProbeDetailScreen', () => {
+  it("shows the state, the last value, the availability and the latency chart of a device's probe", async () => {
+    const fake = await seedHub({
+      'GET /api/v1/devices/4/probes': list(probe()),
+      'GET /api/v1/probes/3/history': { body: HISTORY },
+    });
+    await renderWithProviders(<ProbeDetailScreen />, { queryClient: testQueryClient() });
+    expect(await screen.findByText('✕ Failing')).toBeOnTheScreen();
+    expect(screen.getByText('12 days left')).toBeOnTheScreen();
+    expect(screen.getByText('Last checked 1 min ago')).toBeOnTheScreen();
+    expect(await screen.findByLabelText('Availability (24 h), 99.17%')).toBeOnTheScreen();
+    expect(screen.getByRole('header', { name: 'Latency (24 h)' })).toBeOnTheScreen();
+    expect(screen.getByLabelText('Type, TLS certificate')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Target, nas.lan:443')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Interval, Every 60 s')).toBeOnTheScreen();
+    const header = Stack.Screen.mock.calls[Stack.Screen.mock.calls.length - 1][0] as { options: object };
+    expect(header.options).toMatchObject({ headerShown: true, title: 'web' });
+
+    // Live results of the device's probes come on the device topic.
+    expect(useHubStream).toHaveBeenLastCalledWith(deviceTopics(4), expect.any(Function));
+    expect(fake.requests.some((r) => r.path === '/api/v1/probes')).toBe(false);
+
+    await fireEvent.press(screen.getByLabelText('Runs on, Device'));
+    expect(router.push).toHaveBeenLastCalledWith('/device/4');
+  });
+
+  it('shows a live result at once', async () => {
+    await seedHub({
+      'GET /api/v1/devices/4/probes': list(probe()),
+      'GET /api/v1/probes/3/history': { body: HISTORY },
+    });
+    await renderWithProviders(<ProbeDetailScreen />, { queryClient: testQueryClient() });
+    expect(await screen.findByText('✕ Failing')).toBeOnTheScreen();
+    await act(async () =>
+      lastOnEvent()({ event: 'probe', data: { id: 3, ok: true, latency_ms: 5, checked_at: Date.now() } }),
+    );
+    expect(await screen.findByText('✓ OK')).toBeOnTheScreen();
+    expect(screen.getByText('Last checked just now')).toBeOnTheScreen();
+    // Another probe's result changes nothing.
+    await act(async () =>
+      lastOnEvent()({ event: 'probe', data: { id: 5, ok: false, latency_ms: 5, checked_at: Date.now() + 1 } }),
+    );
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    expect(screen.getByText('✓ OK')).toBeOnTheScreen();
+  });
+
+  it('finds a hub probe in the list of every probe, and refreshes it every minute (A9)', async () => {
+    jest.useFakeTimers();
+    try {
+      useLocalSearchParams.mockReturnValue({ id: '3' });
+      const fake = await seedHub({
+        'GET /api/v1/probes': list(probe({ device_id: null, runner: 'hub', kind: 'http', target: 'https://shop', last_value: null })),
+        'GET /api/v1/probes/3/history': { body: HISTORY },
+      });
+      await renderWithProviders(<ProbeDetailScreen />, { queryClient: testQueryClient() });
+      expect(await screen.findByText('✕ Failing')).toBeOnTheScreen();
+      expect(screen.getByLabelText('Runs on, Server')).toBeOnTheScreen();
+      await fireEvent.press(screen.getByLabelText('Runs on, Server'));
+      expect(router.push).not.toHaveBeenCalled();
+      // Hub probes send no live events: no stream, a poll instead.
+      expect(useHubStream).toHaveBeenLastCalledWith([], expect.any(Function));
+      const count = () => fake.requests.filter((r) => r.path === '/api/v1/probes').length;
+      expect(count()).toBe(1);
+      await act(async () => {
+        jest.advanceTimersByTime(60_000);
+      });
+      expect(count()).toBe(2);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('draws no latency for a heartbeat, and says when an agent cannot run the probe', async () => {
+    await seedHub({
+      'GET /api/v1/devices/4/probes': list(
+        probe({ kind: 'push', target: '', last_ok: null, last_checked_at: 0, last_value: null, agent_supported: false }),
+      ),
+      'GET /api/v1/probes/3/history': { body: { ...HISTORY, points: [] } },
+    });
+    await renderWithProviders(<ProbeDetailScreen />, { queryClient: testQueryClient() });
+    expect(await screen.findByText('– No result yet')).toBeOnTheScreen();
+    expect(screen.getByText('Last checked never')).toBeOnTheScreen();
+    expect(screen.getByText('Agent needs an update')).toBeOnTheScreen();
+    expect(await screen.findByLabelText('Availability (24 h), —')).toBeOnTheScreen();
+    expect(screen.queryByText('Latency (24 h)')).toBeNull();
+    expect(screen.queryByLabelText(/^Target/)).toBeNull();
+    expect(screen.getByLabelText('Type, Heartbeat (push)')).toBeOnTheScreen();
+  });
+
+  it('says when the probe is gone', async () => {
+    await seedHub({
+      'GET /api/v1/devices/4/probes': list(),
+      'GET /api/v1/probes/3/history': { body: HISTORY },
+    });
+    await renderWithProviders(<ProbeDetailScreen />, { queryClient: testQueryClient() });
+    expect(await screen.findByText('This probe no longer exists.')).toBeOnTheScreen();
+  });
+
+  it('says the probe is gone for a malformed id, without asking the hub', async () => {
+    useLocalSearchParams.mockReturnValue({ id: 'abc' });
+    const fake = await seedHub();
+    await renderWithProviders(<ProbeDetailScreen />, { queryClient: testQueryClient() });
+    expect(screen.getByText('This probe no longer exists.')).toBeOnTheScreen();
+    expect(fake.requests).toHaveLength(0);
+  });
+
+  it('offers a retry when the probe cannot be read', async () => {
+    const fake = await seedHub({
+      'GET /api/v1/devices/4/probes': { status: 503, body: { error: { code: 'internal', message: 'x' } } },
+      'GET /api/v1/probes/3/history': { body: HISTORY },
+    });
+    await renderWithProviders(<ProbeDetailScreen />, { queryClient: testQueryClient() });
+    expect(await screen.findByText('Try again')).toBeOnTheScreen();
+    fake.setRoute('GET /api/v1/devices/4/probes', list(probe()));
+    await fireEvent.press(screen.getByText('Try again'));
+    expect(await screen.findByText('✕ Failing')).toBeOnTheScreen();
+  });
+
+  it('shows Chinese text', async () => {
+    await seedHub({
+      'GET /api/v1/devices/4/probes': list(probe({ kind: 'icmp', target: 'nas.lan', last_value: 25 })),
+      'GET /api/v1/probes/3/history': { body: HISTORY },
+    });
+    await renderWithProviders(<ProbeDetailScreen />, { queryClient: testQueryClient(), language: 'zh-CN' });
+    expect(await screen.findByText('✕ 失败')).toBeOnTheScreen();
+    expect(screen.getByText('丢包 25%')).toBeOnTheScreen();
+    expect(screen.getByLabelText('类型, Ping（ICMP）')).toBeOnTheScreen();
+  });
+});
