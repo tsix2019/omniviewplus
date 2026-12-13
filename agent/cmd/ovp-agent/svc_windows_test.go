@@ -251,9 +251,9 @@ func TestPlaceServiceBinaryRecordsThePackageManager(t *testing.T) {
 		*acls, *owners = nil, nil
 		putBinary(t, bin+".bak")
 		// A leftover of an upgrade the service made while it could
-		// modify the directory.
+		// modify the directory: install removes it.
 		leftover := putBinary(t, filepath.Join(filepath.Dir(bin), ".ovp-agent-upgrade-1.exe"))
-		entries := []string{leftover, bin}
+		entries := []string{bin}
 		if record() != "none" {
 			entries = append(entries, bin+installtype.MarkerSuffix)
 		}
@@ -269,8 +269,10 @@ func TestPlaceServiceBinaryRecordsThePackageManager(t *testing.T) {
 		if len(*acls) == 0 || (*acls)[0][2] != "*"+serviceSID+":(OI)(CI)"+c.perm {
 			t.Errorf("%s: icacls calls = %q, want the service granted %s", c.name, *acls, c.perm)
 		}
-		if _, err := os.Stat(bin + ".bak"); !errors.Is(err, os.ErrNotExist) {
-			t.Errorf("%s: an upgrade backup was left: %v", c.name, err)
+		for _, p := range []string{bin + ".bak", leftover} {
+			if _, err := os.Lstat(p); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("%s: %s was left: %v", c.name, filepath.Base(p), err)
+			}
 		}
 		// In a managed install Administrators own every entry, so that the
 		// service keeps no owner's right to change a DACL there.
@@ -290,11 +292,63 @@ func TestPlaceServiceBinaryRecordsThePackageManager(t *testing.T) {
 	}
 }
 
+// Only regular files named like the self-upgrade's temporary files go;
+// a directory or junction under that name stays, its contents untouched,
+// and so does every other file. In a managed install Administrators take
+// the entries over before icacls runs, so that icacls recomputes the
+// inherited entries (CREATOR OWNER) for the new owner.
+func TestPlaceServiceBinaryRemovesUpgradeLeftovers(t *testing.T) {
+	var events []string
+	origACL, origOwner := setACL, takeDirOwner
+	setACL = func(path string, args ...string) error {
+		events = append(events, "icacls")
+		return nil
+	}
+	takeDirOwner = func(path string, owner *windows.SID) error {
+		events = append(events, "owner "+filepath.Base(path))
+		return nil
+	}
+	t.Cleanup(func() { setACL, takeDirOwner = origACL, origOwner })
+
+	base := t.TempDir()
+	bin := filepath.Join(base, "Program Files", "OmniViewPlus", "agent", "ovp-agent.exe")
+	dir := filepath.Dir(bin)
+	scoop := putBinary(t, filepath.Join(base, "Users", "me", "scoop", "apps", "ovp-agent", "1.2.3", "ovp-agent.exe"))
+	leftover := putBinary(t, filepath.Join(dir, ".ovp-agent-upgrade-123.exe"))
+	keep := putBinary(t, filepath.Join(dir, "notes.ovp-agent-upgrade-1.txt"))
+	nested := putBinary(t, filepath.Join(dir, ".ovp-agent-upgrade-dir", "inner.exe"))
+	outside := putBinary(t, filepath.Join(base, "outside", "keep.exe"))
+	junction := filepath.Join(dir, ".ovp-agent-upgrade-junction")
+	hasJunction := exec.Command("cmd", "/c", "mklink", "/J", junction, filepath.Dir(outside)).Run() == nil
+
+	if err := placeServiceBinary(scoop, bin); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(leftover); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the upgrade leftover is still there: %v", err)
+	}
+	for _, p := range []string{keep, nested, outside} {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("%s was removed: %v", p, err)
+		}
+	}
+	if hasJunction {
+		if fi, err := os.Lstat(junction); err != nil || fi.Mode().IsRegular() {
+			t.Errorf("the junction was removed or replaced: %v", err)
+		}
+	}
+	firstACL := slices.Index(events, "icacls")
+	if firstACL < 1 || !slices.Contains(events[:firstACL], "owner ovp-agent.exe") {
+		t.Errorf("events %q: the owner change must come before icacls", events)
+	}
+}
+
 // A failed icacls stops install before the record is written.
 func TestPlaceServiceBinaryStopsWhenTheACLFails(t *testing.T) {
 	orig := setACL
 	setACL = func(string, ...string) error { return errors.New("icacls failed") }
 	t.Cleanup(func() { setACL = orig })
+	recordOwners(t)
 	base := t.TempDir()
 	bin := filepath.Join(base, "Program Files", "OmniViewPlus", "agent", "ovp-agent.exe")
 	scoop := putBinary(t, filepath.Join(base, "Users", "me", "scoop", "apps", "ovp-agent", "1.2.3", "ovp-agent.exe"))

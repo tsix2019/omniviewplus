@@ -566,17 +566,20 @@ func placeServiceBinary(exe, bin string) error {
 	// awaits confirmation (upgrade.RollBackFailedStart).
 	os.Remove(bin + ".bak")
 	os.Remove(bin + ".failed")
-	for _, args := range programDirACL(filepath.Dir(bin), manager != "") {
-		if err := setACL(args[0], args[1:]...); err != nil {
+	dir := filepath.Dir(bin)
+	removeUpgradeLeftovers(dir)
+	// What the service created there while it could modify the directory
+	// (an earlier upgrade's binary) is its own, and inherits CREATOR OWNER's
+	// full control for its owner. Administrators take the ownership over
+	// first, so that the icacls below recomputes the inherited entries for
+	// them. The service is stopped: nothing adds entries meanwhile.
+	if manager != "" {
+		if err := giveToAdministrators(dir, true); err != nil {
 			return err
 		}
 	}
-	// What the service created there while it could modify the directory
-	// (an earlier upgrade's binary or temporary files) would stay its own,
-	// with the owner's right to change the DACL: Administrators take over
-	// the ownership; the DACLs icacls has just set stay.
-	if manager != "" {
-		if err := giveToAdministrators(filepath.Dir(bin), true); err != nil {
+	for _, args := range programDirACL(dir, manager != "") {
+		if err := setACL(args[0], args[1:]...); err != nil {
 			return err
 		}
 	}
@@ -584,6 +587,24 @@ func placeServiceBinary(exe, bin string) error {
 		return fmt.Errorf("record the package manager next to %s: %w", bin, err)
 	}
 	return nil
+}
+
+// removeUpgradeLeftovers deletes the temporary files an interrupted
+// self-upgrade left in dir (upgrade.go: .ovp-agent-upgrade-*). Only regular
+// files directly in dir go, by Lstat: a link, junction or directory under
+// that name stays, and nothing is descended into. Failures are ignored, as
+// for the backup files.
+func removeUpgradeLeftovers(dir string) {
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if !strings.HasPrefix(e.Name(), ".ovp-agent-upgrade-") {
+			continue
+		}
+		p := filepath.Join(dir, e.Name())
+		if fi, err := os.Lstat(p); err == nil && fi.Mode().IsRegular() {
+			os.Remove(p)
+		}
+	}
 }
 
 // validateInstall runs every check that only reads, so that a refused

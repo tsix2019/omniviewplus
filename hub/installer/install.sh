@@ -1816,7 +1816,9 @@ if [ "$DRY_RUN" -eq 1 ]; then
   log "[dry-run] download $HUB/dl/SHA256SUMS and the newest ovp-agent for ${OS}_${ARCH}"
   log "[dry-run] if the hub cannot provide it: $(github_base)/"
   log "[dry-run] verify SHA-256"
-  if [ "$NO_SERVICE" -eq 1 ]; then
+  if [ "$NO_SERVICE" -eq 1 ] && brew_cmd=$(brew_owner "$BIN"); then
+    log "[dry-run] stop before copying: $BIN is Homebrew's link to its ovp-agent; remove it from Homebrew first ($brew_cmd)"
+  elif [ "$NO_SERVICE" -eq 1 ]; then
     log "[dry-run] copy the binary to $BIN, skip service registration (--no-service)"
   else
     log "[dry-run] run the downloaded binary: ovp-agent install --hub $HUB (token not shown), service manager: $INIT"

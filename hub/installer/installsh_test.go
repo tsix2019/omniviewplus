@@ -1140,8 +1140,20 @@ func TestInstallShNoServiceKeepsTheHomebrewLink(t *testing.T) {
 		}
 	}
 
-	// Any other symlink is replaced as before.
+	// The dry run says so instead of promising the copy.
 	dir := filepath.Join(t.TempDir(), "bin")
+	brewLink(t, filepath.Join(dir, "ovp-agent"), "../Caskroom/ovp-agent/1.2.3/ovp-agent")
+	r := runInstallShWith(t, dir, []string{path}, hub.URL, "--no-service", "--dry-run")
+	if r.code != 0 || !strings.Contains(r.out, "Homebrew's link") || !strings.Contains(r.out, "brew uninstall --cask ovp-agent") ||
+		strings.Contains(r.out, "copy the binary to") {
+		t.Errorf("--dry-run: exit %d, want the refusal and no copy\n%s", r.code, r.out)
+	}
+	if !isSymlink(filepath.Join(dir, "ovp-agent")) {
+		t.Error("--dry-run changed Homebrew's link")
+	}
+
+	// Any other symlink is replaced as before.
+	dir = filepath.Join(t.TempDir(), "bin")
 	brewLink(t, filepath.Join(dir, "ovp-agent"), "/opt/ovp-agent/ovp-agent")
 	if r := runInstallShWith(t, dir, []string{path}, hub.URL, "--no-service"); r.code != 0 || isSymlink(filepath.Join(dir, "ovp-agent")) {
 		t.Errorf("another symlink: exit %d, want it replaced by the binary\n%s", r.code, r.out)
