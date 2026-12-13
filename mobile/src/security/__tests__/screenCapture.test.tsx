@@ -1,6 +1,6 @@
 import { act, renderHook, waitFor } from '@testing-library/react-native';
 import * as ScreenCapture from 'expo-screen-capture';
-import { Platform } from 'react-native';
+import { AppState, type AppStateStatus, Platform } from 'react-native';
 
 import { useLockMirror } from '@/stores/lockMirror';
 import { usePrefs } from '@/stores/prefs';
@@ -72,5 +72,43 @@ describe('screen capture protection (P4-p)', () => {
     const { result } = await renderHook(() => useCaptureProtection());
     await waitFor(() => expect(SC.preventScreenCaptureAsync).toHaveBeenCalled());
     expect(result.current).toBeUndefined();
+  });
+});
+
+describe('re-applying FLAG_SECURE (re-review M-a)', () => {
+  let listener: ((next: AppStateStatus) => void) | null;
+
+  beforeEach(() => {
+    listener = null;
+    jest.spyOn(AppState, 'addEventListener').mockImplementation((_type, handler) => {
+      listener = handler as (next: AppStateStatus) => void;
+      return { remove: jest.fn() } as never;
+    });
+  });
+
+  it('sets the flag again on every return on Android, where a recreated activity loses it', async () => {
+    jest.replaceProperty(Platform, 'OS', 'android');
+    usePrefs.getState().setBiometricLock(true);
+    await renderHook(() => useCaptureProtection());
+    await waitFor(() => expect(SC.preventScreenCaptureAsync).toHaveBeenCalledTimes(1));
+    SC.allowScreenCaptureAsync.mockClear();
+
+    await act(async () => listener?.('active'));
+    await waitFor(() => expect(SC.preventScreenCaptureAsync).toHaveBeenCalledTimes(2));
+    // allow first: the module skips prevent for a key it already holds.
+    expect(SC.allowScreenCaptureAsync).toHaveBeenCalledWith(CAPTURE_KEY);
+    const allowOrder = SC.allowScreenCaptureAsync.mock.invocationCallOrder[0];
+    expect(allowOrder).toBeLessThan(SC.preventScreenCaptureAsync.mock.invocationCallOrder[1]);
+  });
+
+  it('does nothing on return while the lock is off, or on iOS', async () => {
+    await renderHook(() => useCaptureProtection());
+    await act(async () => listener?.('active'));
+    expect(SC.preventScreenCaptureAsync).not.toHaveBeenCalled();
+
+    usePrefs.getState().setBiometricLock(true);
+    await waitFor(() => expect(SC.preventScreenCaptureAsync).toHaveBeenCalledTimes(1));
+    await act(async () => listener?.('active'));
+    expect(SC.preventScreenCaptureAsync).toHaveBeenCalledTimes(1);
   });
 });

@@ -26,16 +26,45 @@ export const useLockMirror = create<LockMirrorState>()(() => ({ loaded: false, e
 
 let loading: Promise<void> | null = null;
 
-/** Reads the mirror. Never rejects: a failed read counts as loaded and off. */
+/**
+ * How long the root layout waits for secure storage before the preference
+ * alone decides (Task 14 re-review I-B). Keystore and keychain reads can stall;
+ * the app must not stay blank.
+ */
+export const MIRROR_READ_TIMEOUT_MS = 2_500;
+
+/**
+ * Reads the mirror. Never rejects. After MIRROR_READ_TIMEOUT_MS, or on a
+ * failed read, it counts as loaded with readFailed set, and the preference
+ * decides. A read can only turn the lock on, never off: a late "on" still
+ * locks the app (fail closed); only the settings switch clears the mirror.
+ */
 export function loadLockMirror(): Promise<void> {
-  const run = (async () => {
-    try {
-      const value = await SecureStore.getItemAsync(LOCK_MIRROR_KEY, OPTIONS);
-      useLockMirror.setState({ loaded: true, enabled: value === '1', readFailed: false });
-    } catch {
-      useLockMirror.setState({ loaded: true, enabled: false, readFailed: true });
-    }
-  })();
+  const run = new Promise<void>((resolve) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (!settled) useLockMirror.setState({ loaded: true, readFailed: true });
+      resolve();
+    }, MIRROR_READ_TIMEOUT_MS);
+    SecureStore.getItemAsync(LOCK_MIRROR_KEY, OPTIONS).then(
+      (value) => {
+        settled = true;
+        clearTimeout(timer);
+        useLockMirror.setState((state) => ({
+          loaded: true,
+          enabled: state.enabled || value === '1',
+          readFailed: false,
+        }));
+        resolve();
+      },
+      () => {
+        settled = true;
+        clearTimeout(timer);
+        useLockMirror.setState({ loaded: true, readFailed: true });
+        resolve();
+      },
+    );
+  });
   loading = run;
   return run;
 }

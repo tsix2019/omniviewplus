@@ -4,6 +4,7 @@ import { AccessibilityInfo, Alert, type AlertButton } from 'react-native';
 import * as session from '@/api/session';
 import { __resetLockForTests, useLock } from '@/security/lockStore';
 import { useHubs } from '@/stores/hubs';
+import { useLockMirror } from '@/stores/lockMirror';
 import { usePrefs } from '@/stores/prefs';
 import { resetTestState, seedHub } from '@/test/fakeHub';
 import { renderWithProviders } from '@/test/render';
@@ -116,6 +117,44 @@ describe('HubsScreen', () => {
     expect(fake.requests).toEqual([]);
     expect(names()).toEqual(['Alpha', 'Beta']);
     expect(screen.queryByText('Removing…')).toBeNull();
+  });
+
+  // Task 14 re-review I-A: the lock is on if either record says so (P4-q).
+  it('ignores a confirmation pressed while locked with damaged preferences and the secure-storage mirror on', async () => {
+    const fake = await twoHubs();
+    const dialogs = answerDialogs(null);
+    await renderWithProviders(<HubsScreen />);
+    await fireEvent.press(screen.getByLabelText('Remove Beta'));
+    const [, , buttons] = dialogs.mock.calls[0] as AlertCall;
+
+    const forget = jest.spyOn(session, 'forgetHub');
+    // Damaged preferences read as the default: off. The mirror still says on.
+    expect(usePrefs.getState().biometricLock).toBe(false);
+    useLockMirror.setState({ loaded: true, enabled: true });
+    useLock.getState().lock();
+    await act(async () => {
+      buttons?.find((b) => b.style === 'destructive')?.onPress?.();
+    });
+    expect(forget).not.toHaveBeenCalled();
+    expect(fake.requests).toEqual([]);
+    expect(names()).toEqual(['Alpha', 'Beta']);
+  });
+
+  it('ignores a confirmation pressed while the privacy cover is up', async () => {
+    const fake = await twoHubs();
+    const dialogs = answerDialogs(null);
+    await renderWithProviders(<HubsScreen />);
+    await fireEvent.press(screen.getByLabelText('Remove Beta'));
+    const [, , buttons] = dialogs.mock.calls[0] as AlertCall;
+
+    usePrefs.getState().setBiometricLock(true);
+    useLock.getState().unlock();
+    useLock.getState().markBackground({ wall: 1, elapsed: 1 });
+    await act(async () => {
+      buttons?.find((b) => b.style === 'destructive')?.onPress?.();
+    });
+    expect(fake.requests).toEqual([]);
+    expect(names()).toEqual(['Alpha', 'Beta']);
   });
 
   it('tells the user to revoke the phone in the web panel when the hub could not be told', async () => {

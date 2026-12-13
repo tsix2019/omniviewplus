@@ -2,7 +2,7 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next';
 import { AccessibilityInfo, AppState, BackHandler, Keyboard, Platform, ScrollView, StyleSheet, View } from 'react-native';
 
-import { setLockMirror, useLockMirror } from '@/stores/lockMirror';
+import { loadLockMirror, setLockMirror, useLockMirror } from '@/stores/lockMirror';
 import { usePrefs } from '@/stores/prefs';
 import { useTheme } from '@/theme/ThemeProvider';
 import { AppText, Button } from '@/ui';
@@ -26,6 +26,9 @@ function useAppLockLifecycle(): void {
       const lock = useLock.getState();
       if (next === 'active') {
         lock.markForeground(shouldLockOnResume(lockEnabledNow(), lock.backgroundAt, readClock()));
+        // A mirror that could not be read (for example before the first unlock
+        // after a reboot) is read again; an "on" answer locks at once (re-review M-c).
+        if (useLockMirror.getState().readFailed) void loadLockMirror();
       } else if (next === 'inactive' || next === 'background') {
         lock.markBackground(readClock());
       }

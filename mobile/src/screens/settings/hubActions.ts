@@ -1,7 +1,6 @@
 import { forgetHub, type RevokeResult } from '@/api/session';
-import { useLock } from '@/security/lockStore';
+import { isAppObscured } from '@/security/lockState';
 import type { HubRecord } from '@/stores/hubs';
-import { usePrefs } from '@/stores/prefs';
 
 /**
  * Removes a hub from this phone through forgetHub (p4-02 C2): the phone first
@@ -15,10 +14,12 @@ export function removeHubEverywhere(hub: Pick<HubRecord, 'id'>): Promise<RevokeR
 }
 
 /**
- * True while the app lock is on and this run is not unlocked. A system dialog
+ * True while the lock screen or the privacy cover is up. A system dialog
  * stays above the lock overlay, so a confirmation left open when the app
- * locked must not act (P4-h).
+ * locked must not act (P4-h). "Lock on" means the preference or its
+ * secure-storage mirror (P4-q), so damaged preferences do not let it through
+ * (Task 14 re-review I-A).
  */
 export function appLocked(): boolean {
-  return usePrefs.getState().biometricLock && useLock.getState().phase !== 'unlocked';
+  return isAppObscured();
 }

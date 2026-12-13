@@ -381,6 +381,37 @@ describe('LockGate with the secure-storage mirror (P4-q)', () => {
     expect(screen.getByTestId('lock-gate')).toBeOnTheScreen();
   });
 
+  it('locks at once when a late mirror answer says the lock is on (re-review I-B)', async () => {
+    // The read timed out: the preference (off) decided and the app is in use.
+    useLockMirror.setState({ loaded: true, enabled: false, readFailed: true });
+    const settle = holdPrompt();
+    await renderApp();
+    await waitFor(() => expect(appStateListener).not.toBeNull());
+    expect(screen.queryByTestId('lock-gate')).toBeNull();
+
+    await act(async () => useLockMirror.setState({ enabled: true, readFailed: false }));
+    expect(screen.getByTestId('lock-gate')).toBeOnTheScreen();
+    expect(screen.queryByText('Server data')).toBeNull();
+    await waitFor(() => expect(authenticateAsync).toHaveBeenCalledTimes(1));
+    await settle({ success: true });
+    await waitFor(() => expect(screen.queryByTestId('lock-gate')).toBeNull());
+  });
+
+  it('reads a failed mirror again on return to the app (re-review M-c)', async () => {
+    getItem.mockRejectedValueOnce(new Error('before first unlock'));
+    await loadLockMirror();
+    await renderApp();
+    await waitFor(() => expect(appStateListener).not.toBeNull());
+    expect(screen.queryByTestId('lock-gate')).toBeNull();
+
+    await SecureStore.setItemAsync(LOCK_MIRROR_KEY, '1');
+    authenticateAsync.mockResolvedValue({ success: false, error: 'user_cancel' });
+    await moveTo('background');
+    await moveTo('active');
+    await waitFor(() => expect(useLockMirror.getState()).toMatchObject({ enabled: true, readFailed: false }));
+    expect(screen.getByTestId('lock-gate')).toBeOnTheScreen();
+  });
+
   it('writes the mirror for a lock that was turned on before the mirror existed', async () => {
     usePrefs.getState().setBiometricLock(true);
     await renderApp();

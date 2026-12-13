@@ -32,7 +32,8 @@ export const CLOCK_STEP_TOLERANCE_MS = 10_000;
  * Whether returning to the foreground must lock the app (C6). It locks when:
  * - either clock shows 5 minutes or more away (a sleeping device, whose
  *   elapsed clock stands still, still locks by the wall clock);
- * - either clock ran backwards;
+ * - the elapsed clock ran backwards, or the wall clock by more than the
+ *   tolerance (a small time-sync step on a short absence only adds nothing);
  * - the wall clock gained less time than the elapsed clock, by more than the
  *   tolerance: the wall clock was turned back (review I1).
  *
@@ -47,8 +48,8 @@ export function shouldLockOnResume(enabled: boolean, left: ClockReading | null, 
   if (!enabled || left === null) return false;
   const wall = now.wall - left.wall;
   const elapsed = now.elapsed - left.elapsed;
-  if (wall < 0 || elapsed < 0) return true;
-  if (wall - elapsed < -CLOCK_STEP_TOLERANCE_MS) return true;
+  if (elapsed < 0) return true;
+  if (wall < -CLOCK_STEP_TOLERANCE_MS || wall - elapsed < -CLOCK_STEP_TOLERANCE_MS) return true;
   return wall >= LOCK_AFTER_MS || elapsed >= LOCK_AFTER_MS;
 }
 

@@ -64,6 +64,15 @@ describe('shouldLockOnResume', () => {
     ).toBe(true);
   });
 
+  it('tolerates a small step back on a short absence too (re-review M-b)', () => {
+    // Two seconds away (a notification shade), the wall clock synced back 5 s.
+    const left = at(10_000_000, 500);
+    expect(shouldLockOnResume(true, left, { wall: 10_000_000 - 5_000, elapsed: 2_500 })).toBe(false);
+    expect(shouldLockOnResume(true, left, { wall: 10_000_000 - CLOCK_STEP_TOLERANCE_MS - 1, elapsed: 2_500 })).toBe(
+      true,
+    );
+  });
+
   it('does not lock on a short absence when both clocks agree', () => {
     expect(shouldLockOnResume(true, at(1_000, 500), { wall: 61_000, elapsed: 60_500 })).toBe(false);
   });
