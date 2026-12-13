@@ -2,6 +2,9 @@ package nas
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -35,8 +38,9 @@ func readRepoFile(t *testing.T, rel string) []byte {
 
 // composeFile is the part of a Compose file the tests look at. Every Compose
 // file in packaging/ uses the map form of "environment" and the short string
-// form of "ports", "volumes", "env_file", "group_add", "cap_add" and
-// "devices", so that these fields decode as below.
+// form of "ports", "volumes" and "env_file", so that these fields decode as
+// below. checkCompose rejects every key that is not listed in
+// allowedTopKeys or allowedServiceKeys.
 type composeFile struct {
 	Name     string                    `yaml:"name"`
 	Services map[string]composeService `yaml:"services"`
@@ -56,24 +60,54 @@ type composeService struct {
 	Environment   map[string]string `yaml:"environment"`
 	EnvFile       []string          `yaml:"env_file"`
 	Volumes       []string          `yaml:"volumes"`
-	// Fields beyond the plan's list: the container model (decision P3-g)
-	// forbids extra privileges, so the tests must be able to see them.
+	// Not allowed in a file (see allowedServiceKeys). They are decoded so
+	// that the struct-level checks name them if the allowlist ever grows.
 	GroupAdd    []string `yaml:"group_add"`
 	CapAdd      []string `yaml:"cap_add"`
 	Devices     []string `yaml:"devices"`
 	SecurityOpt []string `yaml:"security_opt"`
 }
 
+// allowedTopKeys and allowedServiceKeys are the only Compose keys a file in
+// packaging/ may use, plus extension keys ("x-..."), which Compose ignores.
+// Everything else fails: privileges (privileged, cap_add, devices, ipc,
+// userns_mode, cgroup, sysctls, security_opt, group_add ...), other ways to
+// pull in configuration (include, extends, volumes_from, "<<" merge keys) and
+// command, entrypoint and labels, which could carry a token. A task that
+// needs another key adds it here on purpose, with a check for it.
+var (
+	allowedTopKeys     = []string{"name", "services", "volumes"}
+	allowedServiceKeys = []string{
+		"image", "container_name", "restart", "user", "network_mode", "pid",
+		"ports", "environment", "env_file", "volumes",
+	}
+)
+
+// loadCompose reads and decodes a Compose file and runs checkCompose on it,
+// so every service of every Compose file in packaging/ is checked even if
+// the caller only looks at one of them.
 func loadCompose(t *testing.T, rel string) composeFile {
 	t.Helper()
-	var c composeFile
-	if err := yaml.Unmarshal(readRepoFile(t, rel), &c); err != nil {
+	c, doc, err := decodeCompose(readRepoFile(t, rel))
+	if err != nil {
 		t.Fatalf("%s: %v", rel, err)
 	}
-	if len(c.Services) == 0 {
-		t.Fatalf("%s: no services", rel)
-	}
+	checkCompose(t, rel, c, doc)
 	return c
+}
+
+// decodeCompose decodes a Compose file into composeFile and into a node tree
+// for the key and secret checks.
+func decodeCompose(data []byte) (composeFile, *yaml.Node, error) {
+	var c composeFile
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return c, nil, err
+	}
+	if err := doc.Decode(&c); err != nil {
+		return c, nil, err
+	}
+	return c, &doc, nil
 }
 
 func service(t *testing.T, file string, c composeFile, name string) composeService {
@@ -105,7 +139,8 @@ const (
 // (decision P3-g): HOST_ROOT makes disk usage describe the host's file
 // systems, and rslave lets file systems the host mounts later (a NAS volume
 // that is unlocked after boot, a USB disk) show up in the container.
-// TestAgentModelMatchesDeployCompose ties both to deploy/docker-compose.yml.
+// TestAgentModelMatchesDeployCompose compares both with deploy/docker-compose.yml
+// in both directions.
 var (
 	agentHostEnv = map[string]string{
 		"HOST_PROC": "/host/proc",
@@ -120,10 +155,26 @@ var (
 	}
 )
 
-// secretEnv are the agent variables that carry a token. A Compose file in
-// packaging/ never contains a token: the value is empty, filled in by the
-// platform's UI, or a ${VARIABLE} reference resolved from an .env file.
-var secretEnv = []string{"OVP_TOKEN", "OVP_ENROLL_TOKEN"}
+// Secrets. A Compose file in packaging/ never contains one: the value of a
+// secret variable is empty, filled in by the platform's UI, or a ${VARIABLE}
+// reference without a default, resolved from an .env file. No string in the
+// file looks like an OmniViewPlus token.
+var (
+	// secretEnv are the agent and hub variables that carry a secret.
+	secretEnv = []string{
+		"OVP_TOKEN", "OVP_ENROLL_TOKEN",
+		"OVP_MASTER_KEY", "OVP_BACKUP_S3_ACCESS_KEY", "OVP_BACKUP_S3_SECRET_KEY",
+	}
+	// secretName catches secret variables not listed in secretEnv.
+	secretName = regexp.MustCompile(`TOKEN|SECRET|PASSWORD|PASSWD|PRIVATE`)
+	// notSecret are variables that match secretName but name a file.
+	notSecret = []string{"OVP_TOKEN_FILE"}
+	// tokenPrefix finds a device or enrollment token anywhere in the file.
+	tokenPrefix = regexp.MustCompile(`ovp_(dev|enr)_`)
+	// keyLike is a run of characters that looks like a key or token; it
+	// must not appear in the message of a ${NAME:?message} reference.
+	keyLike = regexp.MustCompile(`[A-Za-z0-9+/=_-]{20,}`)
+)
 
 // envRef matches a whole-value Compose variable reference: ${NAME},
 // ${NAME:-default}, ${NAME-default}, ${NAME:?message} or ${NAME?message}.
@@ -131,36 +182,166 @@ var envRef = regexp.MustCompile(`^\$\{[A-Za-z_][A-Za-z0-9_]*(:?[-?][^}]*)?\}$`)
 
 func isEnvRef(v string) bool { return envRef.MatchString(v) }
 
-// secretRef is envRef without a default value, so that a token can't hide in
-// ${OVP_TOKEN:-...}. ${NAME}, ${NAME:-}, ${NAME-} and ${NAME:?message} match.
-var secretRef = regexp.MustCompile(`^\$\{[A-Za-z_][A-Za-z0-9_]*(:?-|:?\?[^}]*)?\}$`)
+// secretRef is envRef without a default value, so that a secret can't hide
+// in ${OVP_TOKEN:-...}: ${NAME}, ${NAME:-}, ${NAME-} and ${NAME:?message}.
+var secretRef = regexp.MustCompile(`^\$\{[A-Za-z_][A-Za-z0-9_]*(:?-|:?\?([^}]*))?\}$`)
+
+// isSecretValueOK reports whether v may be the value of a secret variable.
+func isSecretValueOK(v string) bool {
+	if v == "" {
+		return true
+	}
+	m := secretRef.FindStringSubmatch(v)
+	return m != nil && !keyLike.MatchString(m[2])
+}
+
+func isSecretVar(k string) bool {
+	return slices.Contains(secretEnv, k) || (secretName.MatchString(k) && !slices.Contains(notSecret, k))
+}
+
+// namedVolume matches the source of a named volume (not a host path).
+var namedVolume = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
+
+// checkCompose checks a whole Compose file:
+//   - only allowed top-level and service keys (allowedTopKeys,
+//     allowedServiceKeys, "x-..." extensions);
+//   - top-level named volumes without options (driver_opts can bind any
+//     host path);
+//   - every service runs the hub or the agent image and passes checkHub or
+//     checkAgent, and every named volume a service uses is declared;
+//   - no string anywhere looks like a token, and every secret variable of
+//     every service is empty or a ${...} reference without a default.
+//
+// Check helpers report with Errorf only, so that a test can record them.
+func checkCompose(t testing.TB, file string, c composeFile, doc *yaml.Node) {
+	t.Helper()
+	top := mappingNode(doc)
+	if top == nil {
+		t.Errorf("%s: not a YAML mapping", file)
+		return
+	}
+	checkKeys(t, file, "top level", top, allowedTopKeys)
+	if services := mapValue(top, "services"); services != nil && services.Kind == yaml.MappingNode {
+		for i := 0; i+1 < len(services.Content); i += 2 {
+			name := services.Content[i].Value
+			if svc := services.Content[i+1]; svc.Kind == yaml.MappingNode {
+				checkKeys(t, file, "service "+name, svc, allowedServiceKeys)
+			} else {
+				t.Errorf("%s: service %s is not a mapping", file, name)
+			}
+		}
+	}
+	walkScalars(doc, func(v string) {
+		if tokenPrefix.MatchString(v) {
+			t.Errorf("%s: a value contains something that looks like a token (ovp_dev_/ovp_enr_)", file)
+		}
+	})
+	for name, v := range c.Volumes {
+		if m, ok := v.(map[string]any); v != nil && (!ok || len(m) > 0) {
+			t.Errorf("%s: volume %s has options; declare named volumes without options", file, name)
+		}
+	}
+	if len(c.Services) == 0 {
+		t.Errorf("%s: no services", file)
+	}
+	for _, name := range slices.Sorted(maps.Keys(c.Services)) {
+		s := c.Services[name]
+		where := file + ": service " + name
+		switch {
+		case strings.HasPrefix(s.Image, hubImage):
+			checkHub(t, where, s)
+		case strings.HasPrefix(s.Image, agentImage):
+			checkAgent(t, where, s)
+		default:
+			t.Errorf("%s: image %q is neither %q nor %q", where, s.Image, hubImage, agentImage)
+		}
+		for _, v := range s.Volumes {
+			if src, _, _ := strings.Cut(v, ":"); namedVolume.MatchString(src) {
+				if _, ok := c.Volumes[src]; !ok {
+					t.Errorf("%s: named volume %s is not declared", where, src)
+				}
+			}
+		}
+	}
+}
+
+func mappingNode(doc *yaml.Node) *yaml.Node {
+	n := doc
+	if n != nil && n.Kind == yaml.DocumentNode && len(n.Content) == 1 {
+		n = n.Content[0]
+	}
+	if n == nil || n.Kind != yaml.MappingNode {
+		return nil
+	}
+	return n
+}
+
+func mapValue(m *yaml.Node, key string) *yaml.Node {
+	for i := 0; i+1 < len(m.Content); i += 2 {
+		if m.Content[i].Value == key {
+			return m.Content[i+1]
+		}
+	}
+	return nil
+}
+
+func checkKeys(t testing.TB, file, where string, m *yaml.Node, allowed []string) {
+	t.Helper()
+	for i := 0; i+1 < len(m.Content); i += 2 {
+		k := m.Content[i].Value
+		if !slices.Contains(allowed, k) && !strings.HasPrefix(k, "x-") {
+			t.Errorf("%s: %s: key %q is not allowed in packaging/ Compose files", file, where, k)
+		}
+	}
+}
+
+// walkScalars calls fn with every scalar of the tree, keys included, and
+// follows aliases.
+func walkScalars(n *yaml.Node, fn func(string)) {
+	seen := map[*yaml.Node]bool{}
+	var walk func(*yaml.Node)
+	walk = func(n *yaml.Node) {
+		if n == nil || seen[n] {
+			return
+		}
+		seen[n] = true
+		if n.Kind == yaml.ScalarNode {
+			fn(n.Value)
+		}
+		walk(n.Alias)
+		for _, c := range n.Content {
+			walk(c)
+		}
+	}
+	walk(n)
+}
 
 // checkUnprivileged checks what the hub and the agent services share: no
-// privileged mode, no root user, no added capabilities, devices or security
-// options, and no Docker socket. The check helpers take testing.TB, so that
-// TestCheckHelpersRejectBadServices can record what they report; callers pass
-// their *testing.T as usual.
+// privileged mode, no root user, no added capabilities, devices, groups or
+// security options (the key allowlist already rejects these; the checks keep
+// the reason visible), and no secret written into the environment.
 func checkUnprivileged(t testing.TB, file string, s composeService) {
 	t.Helper()
+	for _, k := range slices.Sorted(maps.Keys(s.Environment)) {
+		if isSecretVar(k) && !isSecretValueOK(s.Environment[k]) {
+			t.Errorf("%s: %s holds a value; leave it empty or use a ${...} reference without a default", file, k)
+		}
+	}
 	if s.Privileged {
 		t.Errorf("%s: privileged: true; the containers run unprivileged (decision P3-g)", file)
 	}
 	if s.User != "" && s.User != imageUser {
 		t.Errorf("%s: user = %q, want unset or %q (the image's user)", file, s.User, imageUser)
 	}
-	if len(s.CapAdd) > 0 || len(s.Devices) > 0 || len(s.SecurityOpt) > 0 {
-		t.Errorf("%s: cap_add %v, devices %v, security_opt %v: want none", file, s.CapAdd, s.Devices, s.SecurityOpt)
-	}
-	if slices.ContainsFunc(s.Volumes, func(v string) bool { return strings.Contains(v, "docker.sock") }) {
-		t.Errorf("%s: the Docker socket is mounted by default; it must be an opt-in (decisions D4, P3-g)", file)
-	}
-	if len(s.GroupAdd) > 0 {
-		t.Errorf("%s: group_add %v is only needed with the opt-in Docker socket; leave it commented out", file, s.GroupAdd)
+	if len(s.CapAdd) > 0 || len(s.Devices) > 0 || len(s.SecurityOpt) > 0 || len(s.GroupAdd) > 0 {
+		t.Errorf("%s: cap_add %v, devices %v, security_opt %v, group_add %v: want none",
+			file, s.CapAdd, s.Devices, s.SecurityOpt, s.GroupAdd)
 	}
 }
 
 // checkHub checks a hub service: the published image, the install type, the
-// web port 4399 inside the container, persistent /data and no privileges.
+// web port 4399 inside the container, exactly one volume (a named volume on
+// /data) and no privileges.
 func checkHub(t testing.TB, file string, s composeService) {
 	t.Helper()
 	if !strings.HasPrefix(s.Image, hubImage) {
@@ -172,20 +353,29 @@ func checkHub(t testing.TB, file string, s composeService) {
 	if s.Restart != "unless-stopped" {
 		t.Errorf("%s: restart = %q, want unless-stopped", file, s.Restart)
 	}
-	if !slices.ContainsFunc(s.Ports, func(p string) bool { return strings.HasSuffix(p, ":4399") }) {
-		t.Errorf("%s: no port mapping to container port 4399 in %v", file, s.Ports)
+	if len(s.Ports) != 1 || !strings.HasSuffix(s.Ports[0], ":4399") {
+		t.Errorf("%s: ports %v, want one mapping to container port 4399", file, s.Ports)
 	}
-	if !slices.ContainsFunc(s.Volumes, func(v string) bool { return strings.HasSuffix(v, ":/data") }) {
-		t.Errorf("%s: /data is not a volume in %v", file, s.Volumes)
+	if s.NetworkMode != "" || s.PID != "" {
+		t.Errorf("%s: network_mode=%q pid=%q, want both unset", file, s.NetworkMode, s.PID)
+	}
+	if len(s.Volumes) != 1 || !isNamedVolumeOn(s.Volumes[0], "/data") {
+		t.Errorf("%s: volumes %v, want exactly one named volume on /data", file, s.Volumes)
 	}
 	checkUnprivileged(t, file, s)
 }
 
+func isNamedVolumeOn(v, target string) bool {
+	src, dst, ok := strings.Cut(v, ":")
+	return ok && dst == target && namedVolume.MatchString(src)
+}
+
 // checkAgent checks an agent service against the container model of
 // deploy/docker-compose.yml (decision P3-g): host network and PID namespace,
-// the image's user 10001, not privileged, the read-only host mounts with
-// HOST_ROOT and rslave, no Docker socket by default, no token in the file and
-// a persistent state directory.
+// the image's user 10001, not privileged, exactly the read-only host mounts
+// of agentMounts plus one named volume on the state directory (the Docker
+// socket stays an opt-in, commented out), HOST_* pointing at the mounts, no
+// published ports and no token in the file.
 func checkAgent(t testing.TB, file string, s composeService) {
 	t.Helper()
 	if !strings.HasPrefix(s.Image, agentImage) {
@@ -205,45 +395,110 @@ func checkAgent(t testing.TB, file string, s composeService) {
 	if s.Restart != "unless-stopped" {
 		t.Errorf("%s: restart = %q, want unless-stopped", file, s.Restart)
 	}
+	if len(s.Ports) > 0 {
+		t.Errorf("%s: ports %v; the agent uses the host network and publishes nothing", file, s.Ports)
+	}
+	state := 0
+	for _, v := range s.Volumes {
+		switch {
+		case slices.Contains(agentMounts, v):
+		case isNamedVolumeOn(v, "/var/lib/ovp-agent"):
+			state++
+		case strings.Contains(v, ".sock"):
+			t.Errorf("%s: volume %q mounts a runtime socket; the Docker socket is an opt-in left commented out (decisions D4, P3-g)", file, v)
+		default:
+			t.Errorf("%s: volume %q is not allowed; the agent gets exactly %v and a named state volume", file, v, agentMounts)
+		}
+	}
 	for _, m := range agentMounts {
 		if !slices.Contains(s.Volumes, m) {
 			t.Errorf("%s: missing volume %q", file, m)
 		}
 	}
-	if !slices.ContainsFunc(s.Volumes, func(v string) bool { return strings.HasSuffix(v, ":/var/lib/ovp-agent") }) {
-		t.Errorf("%s: the state directory /var/lib/ovp-agent is not a volume", file)
-	}
-	for _, k := range secretEnv {
-		if v, ok := s.Environment[k]; ok && v != "" && !secretRef.MatchString(v) {
-			t.Errorf("%s: %s holds a value; leave it empty or use a ${...} reference without a default", file, k)
-		}
+	if state != 1 {
+		t.Errorf("%s: %d named volumes on /var/lib/ovp-agent, want 1 (it keeps the device token)", file, state)
 	}
 	checkUnprivileged(t, file, s)
 }
 
-// checkSocketOptIn checks that a Compose file offers the Docker socket the
-// way deploy/docker-compose.yml does (decision D4): as commented-out lines
-// for the mount and group_add, with the warning that the socket makes the
-// agent container root-equivalent on the host.
+// Patterns of the commented-out Docker socket opt-in (decision D4).
+var (
+	optInSocket   = regexp.MustCompile(`^(\s*)#\s?(\s*-\s*` + regexp.QuoteMeta(dockerSocketMount) + `\s*)$`)
+	optInGroupAdd = regexp.MustCompile(`^(\s*)#\s?(\s*group_add:\s*)$`)
+	optInGID      = regexp.MustCompile(`^(\s*)#\s?(\s*-\s*"\$\{DOCKER_GID[^}]*\}"\s*)$`)
+	optInWarning  = "root-equivalent on the host"
+	serviceAgent  = regexp.MustCompile(`^\s+agent:\s*$`)
+	topLevelLine  = regexp.MustCompile(`^\S`)
+)
+
+// checkSocketOptIn checks that the agent service in a Compose file offers
+// the Docker socket the way deploy/docker-compose.yml does (decision D4): a
+// commented-out mount and group_add, with the warning that the socket makes
+// the agent container root-equivalent on the host. Uncommenting exactly those
+// lines must give a valid file in which the agent service has the socket
+// mount and group_add, and the warning must sit inside that service's block.
 func checkSocketOptIn(t *testing.T, rel string) {
 	t.Helper()
-	text := string(readRepoFile(t, rel))
-	for _, re := range []*regexp.Regexp{
-		regexp.MustCompile(`(?m)^\s*#\s*-\s*` + regexp.QuoteMeta(dockerSocketMount) + `\s*$`),
-		regexp.MustCompile(`(?m)^\s*#\s*group_add:\s*$`),
-		regexp.MustCompile(`(?m)^\s*#\s*-\s*"\$\{DOCKER_GID[^}]*\}"\s*$`),
-		regexp.MustCompile(`root-equivalent on the host`),
-	} {
-		if !re.MatchString(text) {
-			t.Errorf("%s: no match for %s", rel, re)
+	checkSocketOptInText(t, rel, string(readRepoFile(t, rel)))
+}
+
+func checkSocketOptInText(t testing.TB, rel, text string) {
+	t.Helper()
+	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
+	agentStart, agentEnd := -1, len(lines)
+	for i, l := range lines {
+		if agentStart < 0 && serviceAgent.MatchString(l) {
+			agentStart = i
+		} else if agentStart >= 0 && i > agentStart && topLevelLine.MatchString(l) {
+			agentEnd = i
+			break
 		}
+	}
+	if agentStart < 0 {
+		t.Errorf("%s: no agent service", rel)
+		return
+	}
+	found := map[string]int{}
+	uncommented := slices.Clone(lines)
+	for i, l := range lines {
+		for name, re := range map[string]*regexp.Regexp{"socket": optInSocket, "group_add": optInGroupAdd, "DOCKER_GID": optInGID} {
+			if m := re.FindStringSubmatch(l); m != nil {
+				found[name]++
+				uncommented[i] = m[1] + m[2]
+				if i <= agentStart || i >= agentEnd {
+					t.Errorf("%s:%d: the commented-out %s line is outside the agent service", rel, i+1, name)
+				}
+			}
+		}
+		if strings.Contains(l, optInWarning) && (i <= agentStart || i >= agentEnd || !strings.HasPrefix(strings.TrimSpace(l), "#")) {
+			t.Errorf("%s:%d: the D4 warning is not a comment in the agent service", rel, i+1)
+		}
+	}
+	for _, name := range []string{"socket", "group_add", "DOCKER_GID"} {
+		if found[name] != 1 {
+			t.Errorf("%s: %d commented-out %s lines, want 1", rel, found[name], name)
+		}
+	}
+	if !strings.Contains(strings.Join(lines[agentStart:agentEnd], "\n"), optInWarning) {
+		t.Errorf("%s: the agent service has no warning containing %q", rel, optInWarning)
+	}
+	var c composeFile
+	if err := yaml.Unmarshal([]byte(strings.Join(uncommented, "\n")), &c); err != nil {
+		t.Errorf("%s: the file with the socket opt-in uncommented is not valid: %v", rel, err)
+		return
+	}
+	a := c.Services["agent"]
+	if !slices.Contains(a.Volumes, dockerSocketMount) || len(a.GroupAdd) != 1 || !strings.HasPrefix(a.GroupAdd[0], "${DOCKER_GID") {
+		t.Errorf("%s: with the opt-in uncommented the agent has volumes %v and group_add %v", rel, a.Volumes, a.GroupAdd)
 	}
 }
 
 // needShell skips a test that runs packaging shell scripts where they cannot
 // run as on the target. The scripts target Linux NAS systems (DSM, QTS, fnOS)
 // with GNU or BusyBox userlands; macOS has BSD tar and sed and no md5sum, and
-// Windows has no POSIX shell. CI runs these tests on ubuntu.
+// Windows has no POSIX shell. CI runs these tests on ubuntu, and there (CI
+// set, as GitHub Actions does) a missing tool fails the test instead of
+// skipping it, so that a runner change can't turn coverage into skips.
 func needShell(t *testing.T, tools ...string) {
 	t.Helper()
 	if runtime.GOOS != "linux" {
@@ -251,6 +506,9 @@ func needShell(t *testing.T, tools ...string) {
 	}
 	for _, tool := range append([]string{"sh"}, tools...) {
 		if _, err := exec.LookPath(tool); err != nil {
+			if os.Getenv("CI") != "" {
+				t.Fatalf("%s not found on this Linux CI runner; install it in the workflow", tool)
+			}
 			t.Skipf("%s not found", tool)
 		}
 	}
@@ -258,20 +516,33 @@ func needShell(t *testing.T, tools ...string) {
 
 // scriptTimeout bounds one runScript call, so that a script that never
 // returns fails the test instead of hanging CI.
-const scriptTimeout = 2 * time.Minute
+var scriptTimeout = 2 * time.Minute
 
 // runScript runs a script from the repository with extra environment
-// variables and returns its combined output. A background process the script
-// leaves running with the output pipes open does not block it for longer than
-// WaitDelay.
+// variables and returns its combined output. See runFile.
 func runScript(t *testing.T, env []string, rel string, args ...string) (string, error) {
+	t.Helper()
+	return runFile(t, env, repoPath(rel), args...)
+}
+
+// runFile runs a script with sh. The script runs in its own process group:
+// on timeout the whole group is killed, including what the script started in
+// the background, and the error says that it timed out. A script that exits
+// but leaves a background process holding its output open returns
+// exec.ErrWaitDelay after 5 s: scripts that start the agent must redirect its
+// output (start scripts do that anyway, to a log file).
+func runFile(t *testing.T, env []string, path string, args ...string) (string, error) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), scriptTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "sh", append([]string{repoPath(rel)}, args...)...)
+	cmd := exec.CommandContext(ctx, "sh", append([]string{path}, args...)...)
 	cmd.Env = append(os.Environ(), env...)
 	cmd.WaitDelay = 5 * time.Second
+	ownProcessGroup(cmd)
 	out, err := cmd.CombinedOutput()
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		err = fmt.Errorf("%s timed out after %v: %w", path, scriptTimeout, err)
+	}
 	return string(out), err
 }
 
