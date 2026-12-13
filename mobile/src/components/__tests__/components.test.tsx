@@ -4,9 +4,18 @@ import { AccessibilityInfo, Text } from 'react-native';
 
 import { renderWithProviders } from '@/test/render';
 
-import { FreshnessBanner } from '../FreshnessBanner';
+import { __resetAnnouncementsForTests, FreshnessBanner } from '../FreshnessBanner';
 import { LiveIndicator } from '../LiveIndicator';
 import { Section } from '../Section';
+
+jest.mock('expo-router', () => ({ useIsFocused: jest.fn(() => true) }));
+
+const { useIsFocused } = jest.requireMock('expo-router') as { useIsFocused: jest.Mock };
+
+beforeEach(() => {
+  useIsFocused.mockReturnValue(true);
+  __resetAnnouncementsForTests();
+});
 
 afterEach(() => {
   onlineManager.setOnline(true);
@@ -104,6 +113,58 @@ describe('FreshnessBanner announcements', () => {
     expect(announce).not.toHaveBeenCalled();
     await view.rerender(<FreshnessBanner updatedAt={updatedAt} isFetching={false} isError />);
     expect(announce).toHaveBeenCalledWith('Could not refresh');
+  });
+
+  // Re-review I2: announceForAccessibility is global, and native tabs and
+  // stacks keep screens mounted.
+  it('announces one state change once, however many banners are mounted', async () => {
+    const updatedAt = Date.now() - 3 * 60_000;
+    await renderWithProviders(
+      <>
+        <FreshnessBanner testID="a" updatedAt={updatedAt} isFetching={false} isError={false} />
+        <FreshnessBanner testID="b" updatedAt={updatedAt} isFetching={false} isError={false} />
+      </>,
+    );
+    await act(async () => onlineManager.setOnline(false));
+    expect(screen.getByTestId('a')).toBeOnTheScreen();
+    expect(screen.getByTestId('b')).toBeOnTheScreen();
+    expect(announce).toHaveBeenCalledTimes(1);
+    expect(announce).toHaveBeenCalledWith('You are offline');
+  });
+
+  it('announces only from the focused screen', async () => {
+    useIsFocused.mockReturnValue(false);
+    const updatedAt = Date.now() - 3 * 60_000;
+    await renderWithProviders(<FreshnessBanner updatedAt={updatedAt} isFetching={false} isError={false} />);
+    await act(async () => onlineManager.setOnline(false));
+    expect(screen.getByText('You are offline')).toBeOnTheScreen();
+    expect(announce).not.toHaveBeenCalled();
+
+    // Getting the focus later does not replay the change it saw unfocused.
+    useIsFocused.mockReturnValue(true);
+    await act(async () => onlineManager.setOnline(true));
+    await act(async () => onlineManager.setOnline(false));
+    expect(announce).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not announce a refresh', async () => {
+    const updatedAt = Date.now() - 3 * 60_000;
+    const view = await renderWithProviders(<FreshnessBanner updatedAt={updatedAt} isFetching={false} isError={false} />);
+    await view.rerender(<FreshnessBanner updatedAt={updatedAt} isFetching isError={false} />);
+    expect(screen.getByText('Refreshing')).toBeOnTheScreen();
+    expect(announce).not.toHaveBeenCalled();
+  });
+
+  it('announces the same state again after it ended and came back later', async () => {
+    const updatedAt = Date.now() - 3 * 60_000;
+    await renderWithProviders(<FreshnessBanner updatedAt={updatedAt} isFetching={false} isError={false} />);
+    await act(async () => onlineManager.setOnline(false));
+    await act(async () => onlineManager.setOnline(true));
+    await act(async () => {
+      jest.advanceTimersByTime(60_000);
+    });
+    await act(async () => onlineManager.setOnline(false));
+    expect(announce).toHaveBeenCalledTimes(2);
   });
 });
 

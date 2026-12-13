@@ -28,8 +28,9 @@ const NO_TOPICS: readonly string[] = [];
  * opens straight away: the screen's queries were just fetched.
  *
  * `onEvent` runs for every event; it should parse with ./live.ts and merge
- * with ./liveCache.ts. An exception in it is swallowed (never logged, it may
- * quote the payload) so it cannot drop the stream.
+ * with ./liveCache.ts. An exception in it is swallowed so it cannot drop the
+ * stream; development builds warn with the error's type name only, never its
+ * message or the payload (review M5).
  */
 export function useLiveTopics(
   topics: readonly string[],
