@@ -210,21 +210,15 @@ func (s *Store) ListPushTargets(ctx context.Context, userIDs []int64) ([]PushTar
 }
 
 // MobileAlertSummary returns the number of firing alerts and the one a widget
-// should show: the highest severity, then the most recently fired.
+// should show: the highest severity, then the most recently fired. One query
+// reads both, so the count and the alert always agree.
 func (s *Store) MobileAlertSummary(ctx context.Context) (firing int, top *SummaryAlert, err error) {
-	if err := s.Reader().QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM alerts WHERE resolved_at IS NULL`).Scan(&firing); err != nil {
-		return 0, nil, err
-	}
-	if firing == 0 {
-		return 0, nil, nil
-	}
 	var a SummaryAlert
-	err = s.Reader().QueryRowContext(ctx, `SELECT id, severity, title, fired_at FROM alerts
+	err = s.Reader().QueryRowContext(ctx, `SELECT COUNT(*) OVER (), id, severity, title, fired_at FROM alerts
 		WHERE resolved_at IS NULL
 		ORDER BY CASE severity WHEN 'critical' THEN 3 WHEN 'warning' THEN 2 ELSE 1 END DESC, fired_at DESC, id DESC
-		LIMIT 1`).Scan(&a.ID, &a.Severity, &a.Title, &a.FiredAt)
-	if errors.Is(err, sql.ErrNoRows) { // resolved between the two queries
+		LIMIT 1`).Scan(&firing, &a.ID, &a.Severity, &a.Title, &a.FiredAt)
+	if errors.Is(err, sql.ErrNoRows) { // nothing fires
 		return 0, nil, nil
 	}
 	if err != nil {

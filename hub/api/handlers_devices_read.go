@@ -61,15 +61,42 @@ type deviceJSON struct {
 	Capabilities []string `json:"capabilities"` // v0.2; never null
 }
 
+// DeviceStatus is the overview's status of a device: "online" while its
+// agent is connected, "never" before its first connection, "offline"
+// otherwise. The phone summary counts devices by it too.
+func DeviceStatus(d *store.Device, connected bool) string {
+	switch {
+	case connected:
+		return "online"
+	case d.LastSeen == 0:
+		return "never"
+	}
+	return "offline"
+}
+
+// DeviceLoad returns the latest cpu.usage, mem.usage and highest disk.usage
+// of any mount point of the device, as the overview shows them; each is nil
+// when the hub has no value. Show them for online devices only: the stale
+// numbers of an offline device would mislead.
+func DeviceLoad(st *store.Store, deviceID int64) (cpu, mem, diskMax *float64) {
+	if l, ok := st.LatestValue(deviceID, metrics.CPUUsage, ""); ok {
+		cpu = &l.Value
+	}
+	if l, ok := st.LatestValue(deviceID, metrics.MemUsage, ""); ok {
+		mem = &l.Value
+	}
+	for _, l := range st.LatestLabels(deviceID, metrics.DiskUsage) {
+		if v := l.Value; diskMax == nil || v > *diskMax {
+			diskMax = &v
+		}
+	}
+	return cpu, mem, diskMax
+}
+
 // deviceStatus derives online and status ("online" | "offline" | "never").
 func (s *Server) deviceStatus(d *store.Device) (bool, string) {
-	switch {
-	case s.ing.Online(d.ID):
-		return true, "online"
-	case d.LastSeen == 0:
-		return false, "never"
-	}
-	return false, "offline"
+	status := DeviceStatus(d, s.ing.Online(d.ID))
+	return status == "online", status
 }
 
 func (s *Server) toDeviceJSON(d *store.Device) deviceJSON {
@@ -174,16 +201,10 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) error {
 			ProbesTotal: probesTotal[d.ID], ProbesFailing: probesFailing[d.ID], AlertsFiring: alerts[d.ID],
 		}
 		if online { // stale numbers of an offline device would mislead
-			row.CPU = s.latestOf(d.ID, metrics.CPUUsage, "")
-			row.Mem = s.latestOf(d.ID, metrics.MemUsage, "")
+			row.CPU, row.Mem, row.DiskMax = DeviceLoad(s.d.Store, d.ID)
 			row.RxBps = s.latestOf(d.ID, metrics.NetRxBPS, "")
 			row.TxBps = s.latestOf(d.ID, metrics.NetTxBPS, "")
 			row.Uptime = s.latestOf(d.ID, metrics.Uptime, "")
-			for _, l := range s.d.Store.LatestLabels(d.ID, metrics.DiskUsage) {
-				if v := l.Value; row.DiskMax == nil || v > *row.DiskMax {
-					row.DiskMax = &v
-				}
-			}
 		}
 		out.Devices = append(out.Devices, row)
 
