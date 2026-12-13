@@ -181,3 +181,18 @@ jest.mock('expo-local-authentication', () => ({
   isEnrolledAsync: jest.fn(async () => true),
   authenticateAsync: jest.fn(async () => ({ success: true })),
 }));
+
+// Task 16: one timeout for every test. With an empty transform cache the
+// first test of a screen file pays for compiling React Native's lazily
+// required modules and the screen (Babel), with every worker compiling at
+// once; that took 6-8 s against Jest's default of 5 s (16 workers, Windows).
+// Warm, those tests take about 0.5 s, so 30 s only matters on a cold cache
+// or a slow machine, and a test that really hangs still fails.
+jest.setTimeout(30_000);
+
+// Task 16: answers a test left out on purpose (src/test/hang.ts) fail once the
+// file is done, so their requests clear the client's 15 s timeout and the
+// worker can exit instead of being force exited.
+afterAll(() => {
+  require('@/test/hang').settleHangingResponses();
+});

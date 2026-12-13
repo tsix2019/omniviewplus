@@ -5,6 +5,7 @@ import type { DeviceSummary, Overview } from '@/api/types';
 import { useHubs } from '@/stores/hubs';
 import { renderWithProviders } from '@/test/render';
 import { resetTestState, seedHub, testQueryClient, type FakeHub } from '@/test/fakeHub';
+import { hangingResponse } from '@/test/hang';
 
 import OverviewScreen from '../OverviewScreen';
 
@@ -19,9 +20,6 @@ jest.mock('@/format/useNow', () => {
   const actual = jest.requireActual('@/format/useNow');
   return { ...actual, useAgo: jest.fn(actual.useAgo) };
 });
-
-// The first test of a cold run also pays for compiling the screen (review M10).
-jest.setTimeout(20_000);
 
 const { router, useIsFocused } = jest.requireMock('expo-router') as {
   router: Record<'push' | 'navigate', jest.Mock>;
@@ -397,7 +395,7 @@ describe('OverviewScreen', () => {
     await renderWithProviders(<OverviewScreen />, { queryClient: testQueryClient() });
     const retry = await screen.findByRole('button', { name: 'Try again' });
     // The retried request hangs, so a spinner it started would still show.
-    fake.fetch.mockImplementationOnce(() => new Promise(() => {}));
+    fake.fetch.mockImplementationOnce(() => hangingResponse());
     await fireEvent.press(retry);
     expect(fake.fetch).toHaveBeenCalledTimes(2);
     expect(screen.getByTestId('overview-screen').props.refreshControl.props.refreshing).toBe(false);

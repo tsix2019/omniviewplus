@@ -14,8 +14,6 @@ jest.mock('expo-router', () => ({
 }));
 jest.mock('@/api/useHubStream', () => ({ useHubStream: jest.fn(() => 'open') }));
 
-jest.setTimeout(20_000);
-
 const { router, useIsFocused } = jest.requireMock('expo-router') as {
   router: Record<'push', jest.Mock>;
   useIsFocused: jest.Mock;

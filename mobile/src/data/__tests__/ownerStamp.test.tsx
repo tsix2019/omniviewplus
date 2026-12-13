@@ -8,6 +8,7 @@ import { hubQueryKey, queryClient } from '@/api/query';
 import { useHubs } from '@/stores/hubs';
 import { fakeResponse, newHub } from '@/test/fixtures';
 import { resetTestState, seedHub, testQueryClient, type FakeHub } from '@/test/fakeHub';
+import { hangingResponse } from '@/test/hang';
 
 import { fetchOverview } from '../fetchers';
 import { keys } from '../keys';
@@ -111,7 +112,7 @@ describe('the owner of cached data', () => {
     const query = client.getQueryCache().find({ queryKey: hubQueryKey(fake.hub.id, 'overview') });
     expect(query?.meta).toEqual({ owner: cacheOwner(fake.hub) });
 
-    fake.fetch.mockImplementation(() => new Promise(() => {}));
+    fake.fetch.mockImplementation(() => hangingResponse());
     await act(async () => {
       useHubs.getState().updateHub(fake.hub.id, { instanceId: NEW_INSTANCE });
     });
@@ -151,7 +152,7 @@ describe('the owner of cached data', () => {
 
     // Cold start offline: a new process (no meta objects yet), restore, render, nothing answers.
     __resetCacheMetasForTests();
-    fake.fetch.mockImplementation(() => new Promise(() => {}));
+    fake.fetch.mockImplementation(() => hangingResponse());
     const second = testQueryClient();
     await persistQueryClientRestore({ queryClient: second, persister: persister(), buster: persistOptions.buster });
     const after = await renderHook(() => useHubQuery(keys.overview(), fetchOverview), { wrapper: wrapperFor(second) });
