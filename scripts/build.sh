@@ -9,7 +9,9 @@
 #   OVP_PUSH_RELAY_URL      base URL of the push relay built into ovp-hub
 #                           (proto/meta.PushRelayURL; default empty: none).
 #                           ovp-agent never gets it, so its bytes do not
-#                           depend on this variable.
+#                           depend on this variable. Checked first by
+#                           scripts/check-relay-url.sh: empty or a plain
+#                           http(s) URL, since it goes into -ldflags.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -18,6 +20,7 @@ COMMIT="${COMMIT:-$(git rev-parse --short HEAD 2>/dev/null || echo none)}"
 DATE="${DATE:-$(date -u +%Y-%m-%d)}"
 TAGS="${OVP_BUILD_TAGS:-}"
 PUSH_RELAY_URL="${OVP_PUSH_RELAY_URL:-}"
+sh scripts/check-relay-url.sh "$PUSH_RELAY_URL"
 META=github.com/tsix2019/omniviewplus/proto/meta
 LDFLAGS="-s -w -X $META.Version=$VERSION -X $META.Commit=$COMMIT -X $META.Date=$DATE"
 EXE="$(go env GOEXE)"

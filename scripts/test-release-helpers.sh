@@ -1,8 +1,8 @@
 #!/bin/sh
 # Tests the release workflow helpers: release-version.sh, tree-digest.sh,
 # check-action-pins.sh, check-openwrt-assets.sh (with a fake docker; the
-# apk comparison itself needs the real SDK image, see the script) and
-# mobile-release.sh.
+# apk comparison itself needs the real SDK image, see the script),
+# check-relay-url.sh with build.sh (with a fake go), and mobile-release.sh.
 # Run: sh scripts/test-release-helpers.sh
 set -eu
 
@@ -201,6 +201,52 @@ ln -s x "$work/out1/assets/link" 2>/dev/null || true
 if [ -L "$work/out1/assets/link" ]; then
   assets_refused "a symlink" "links or special files"
 fi
+
+# --- check-relay-url.sh and build.sh (OVP_PUSH_RELAY_URL) -------------------
+# The hub's built-in push relay goes into an -ldflags string, so it must be
+# empty or a plain http(s) URL: whitespace would split it into more linker
+# flags.
+for u in '' https://relay.example.com https://relay.example.com/ http://127.0.0.1:8080/push \
+  https://Relay-1.example.com:443/v1/push https://[::1]:8443/x 'https://relay.example.com/a_b~c.d%2F+e'; do
+  sh "$here/check-relay-url.sh" "$u" 2>"$work/out" || fail "check-relay-url.sh refused '$u': $(cat "$work/out")"
+done
+echo "ok   check-relay-url.sh accepts empty and http(s) URLs"
+tab=$(printf '\t')
+cr=$(printf '\r')
+for u in ftp://relay.example.com https:// https:///push relay.example.com HTTPS://relay.example.com \
+  https://user@relay.example.com https://user:pw@relay.example.com/ https://relay.example.com/a@b \
+  'https://relay.example.com/?q=1' 'https://relay.example.com/x?' 'https://relay.example.com/#f' \
+  'https://relay.example.com/a b' ' https://relay.example.com' 'https://relay.example.com ' \
+  "https://relay.example.com/${tab}x" "https://relay.example.com${cr}" "$(printf 'https://a.example.com\nhttps://b.example.com')" \
+  'https://relay.example.com/x -X main.y=z' "https://relay.example.com/'x'" 'https://relay.example.com/$(id)' \
+  'https://relay.example.com/"x"' 'https://relay.example.com:/x' 'https://relay.example.com:123456/' \
+  'https://-relay.example.com/' 'https://relay.example.com\x'; do
+  if sh "$here/check-relay-url.sh" "$u" >"$work/out" 2>&1; then fail "check-relay-url.sh accepted '$u'"; fi
+  grep -q 'OVP_PUSH_RELAY_URL must be empty or' "$work/out" || fail "check-relay-url.sh refused '$u' for another reason: $(cat "$work/out")"
+done
+if sh "$here/check-relay-url.sh" >/dev/null 2>&1; then fail "check-relay-url.sh accepted no argument"; fi
+echo "ok   check-relay-url.sh refuses user info, query, fragment, whitespace and other schemes"
+# build.sh checks it before running go (a fake go logs its arguments).
+mkdir -p "$work/gobin"
+cat >"$work/gobin/go" <<'GO'
+#!/bin/sh
+printf '%s\n' "$*" >>"$GO_LOG"
+GO
+chmod 755 "$work/gobin/go"
+GO_LOG="$work/go.log"
+export GO_LOG
+if PATH="$work/gobin:$PATH" OVP_PUSH_RELAY_URL='https://relay.example.com/x -X main.y=z' \
+  sh "$here/build.sh" >"$work/out" 2>&1; then
+  fail "build.sh accepted a relay URL with spaces"
+fi
+grep -q 'OVP_PUSH_RELAY_URL must be empty or' "$work/out" || fail "build.sh refused the relay URL for another reason: $(cat "$work/out")"
+[ ! -e "$GO_LOG" ] || fail "build.sh ran go before checking the relay URL: $(cat "$GO_LOG")"
+PATH="$work/gobin:$PATH" OVP_PUSH_RELAY_URL=https://relay.example.com/push sh "$here/build.sh" >"$work/out" 2>&1 ||
+  fail "build.sh refused a valid relay URL: $(cat "$work/out")"
+grep -q -- '-X github.com/tsix2019/omniviewplus/proto/meta.PushRelayURL=https://relay.example.com/push -o bin/ovp-hub' "$GO_LOG" ||
+  fail "build.sh did not pass the relay URL to the hub: $(cat "$GO_LOG")"
+if grep 'ovp-agent' "$GO_LOG" | grep -q PushRelayURL; then fail "build.sh passed the relay URL to the agent"; fi
+echo "ok   build.sh checks OVP_PUSH_RELAY_URL before building, and gives it to the hub only"
 
 # --- mobile-release.sh (decision P4-a, P4-b, P4-r) --------------------------
 m() {
