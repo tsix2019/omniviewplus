@@ -8,6 +8,15 @@
 ######################################################################
 
 pkg_install(){
+    # Decision P3-x: QTS runs ovp-agent and the service script as root, and
+    # QDK extracts the package keeping the owners recorded in the archive.
+    # So first give the whole install directory to root and remove group
+    # and other write permission: nobody but root may replace what root
+    # runs. find does not follow symbolic links, chown -h changes a link
+    # itself and never its target, and links get no chmod.
+    find "$SYS_QPKG_DIR" -exec "$CMD_CHOWN" -h 0:0 {} + || return 1
+    find "$SYS_QPKG_DIR" ! -type l -exec "$CMD_CHMOD" go-w {} + || return 1
+
     if [ ! -f "$SYS_QPKG_DIR/config.yaml" ]; then
         $CMD_CP "$SYS_QPKG_DIR/config.yaml.example" "$SYS_QPKG_DIR/config.yaml"
         $CMD_CHMOD 600 "$SYS_QPKG_DIR/config.yaml"

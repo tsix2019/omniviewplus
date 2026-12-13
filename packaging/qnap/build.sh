@@ -12,6 +12,16 @@
 # OUT_DIR/omniviewplus-agent_VERSION_qnap_arm_64.qpkg and prints both paths.
 # Exits with 2 on bad arguments, before running Docker.
 #
+# qbuild runs as root inside the container (decision P3-x): first every file
+# of the package tree is given to root (0:0) and the time SOURCE_DATE_EPOCH
+# (default 0), and TAR_OPTIONS makes GNU tar in the container record owner
+# 0:0, that time and name order for whatever qbuild packs, so the archive
+# says root owns every installed file and holds no build machine user or
+# time. Then the tree is given back to the caller. Not covered: QDK's own
+# QPKG header (it may record the build date) and how qbuild copies and
+# compresses, so two builds may still differ in bytes (unverified until the
+# first QDK run, decision P3-j).
+#
 # Not run with the real QDK yet (decision P3-j): the qbuild flags and the
 # output file name come from QDK's documentation and are checked by the
 # first CI run.
@@ -32,6 +42,13 @@ case "$VERSION" in
   *[!0-9.]* | .* | *. | *..* | *.*.*.*) VERSION_OK=no ;;
   *.*.*) VERSION_OK=yes ;;
   *) VERSION_OK=no ;;
+esac
+EPOCH=${SOURCE_DATE_EPOCH:-0}
+case "$EPOCH" in
+  '' | *[!0-9]*)
+    echo "build.sh: SOURCE_DATE_EPOCH must be a number of seconds" >&2
+    exit 2
+    ;;
 esac
 if [ "$VERSION_OK" != yes ] || [ ${#VERSION} -gt 10 ]; then
   echo "build.sh: version must be x.y.z with at most 10 characters (QPKG_VER, no pre-releases), got '$VERSION'" >&2
@@ -65,9 +82,20 @@ find "$PKG" -type d -exec chmod 0755 {} +
 find "$PKG" -type f -exec chmod 0644 {} +
 chmod 0755 "$PKG/x86_64/ovp-agent" "$PKG/arm_64/ovp-agent" "$PKG/shared/OmniViewPlusAgent.sh"
 
-docker run --rm --network none --user "$(id -u):$(id -g)" --env HOME=/tmp \
-  --volume "$PKG:/build" --workdir /build \
-  "$IMAGE" --build-version "$VERSION" --build-dir /build/out
+# In the container: $1 epoch, $2 version, $3 the caller's uid:gid, $4 the
+# package tree. The trap gives the tree back even when qbuild fails, so that
+# the caller can delete it.
+# shellcheck disable=SC2016 # expanded by the shell in the container
+docker run --rm --network none --volume "$PKG:/build" --workdir /build \
+  --entrypoint /bin/sh "$IMAGE" -c '
+    set -eu
+    trap "chown -R -h \"\$3\" \"\$4\"" EXIT
+    chown -R -h 0:0 "$4"
+    find "$4" -exec touch -h -d "@$1" {} +
+    TAR_OPTIONS="--owner=0 --group=0 --numeric-owner --mtime=@$1 --sort=name"
+    export TAR_OPTIONS
+    qbuild --build-version "$2" --build-dir "$4/out"
+  ' sh "$EPOCH" "$VERSION" "$(id -u):$(id -g)" /build
 
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)

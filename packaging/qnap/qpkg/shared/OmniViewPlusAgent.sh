@@ -5,11 +5,20 @@
 # file. The agent is started with OVP_INSTALL_TYPE=package, so it reports new
 # versions instead of replacing itself. QTS does not restart the agent if it
 # exits.
+#
+# The start, stop and pid logic is the same as in the Synology package's
+# scripts/start-stop-status. It is kept as two copies on purpose: each
+# package installs only its own files, so neither can source the other's
+# script (preflight C6). Change both together.
 CONF=/etc/config/qpkg.conf
 QPKG_NAME=OmniViewPlusAgent
-# The two OVP_TEST_* variables exist only for packaging/nas/qnap_test.go.
-GETCFG="${OVP_TEST_GETCFG:-/sbin/getcfg}"
-WEB_LINK_DIR="${OVP_TEST_WEB_LINK_DIR:-/home/httpd/cgi-bin/qpkg}"
+# Fixed values. The installed script has no test hooks, because it runs as
+# root; packaging/nas/qnap_test.go runs a copy in which it replaces exactly
+# these three lines.
+GETCFG=/sbin/getcfg
+WEB_LINK_DIR=/home/httpd/cgi-bin/qpkg
+ROOT_UID=0
+
 QPKG_ROOT=$("$GETCFG" "$QPKG_NAME" Install_Path -f "$CONF")
 BIN="$QPKG_ROOT/ovp-agent"
 CONFIG="$QPKG_ROOT/config.yaml"
@@ -26,22 +35,84 @@ case "$QPKG_ROOT" in
     ;;
 esac
 
+# canon PATH prints PATH with its directory resolved (symbolic links, "..").
+canon() {
+  d=$(cd -P -- "$(dirname -- "$1")" 2>/dev/null && pwd -P) || return 1
+  printf '%s/%s\n' "$d" "$(basename -- "$1")"
+}
+
 # agent_pid prints the agent's process ID and succeeds when the pid file
-# names a live process running this package's binary. A stale or edited pid
-# file is never acted on: "kill -TERM -1" as root would end every process,
-# and a reused ID may belong to another program. An exited agent that has
-# not been reaped has an empty command line.
+# names a live process running this package's binary: its command line
+# holds ".../ovp-agent run", and that path is this package's binary however
+# it is spelt. A stale or edited pid file is never acted on: "kill -TERM -1"
+# as root would end every process, and a reused ID may belong to another
+# program. An exited agent that has not been reaped has an empty command
+# line.
 agent_pid() {
   [ -f "$PID_FILE" ] || return 1
   pid=$(cat "$PID_FILE" 2>/dev/null) || return 1
   case "$pid" in
     '' | *[!0-9]*) return 1 ;;
   esac
-  cmdline=$(tr '\000' ' ' 2>/dev/null <"/proc/$pid/cmdline") || return 1
-  case "$cmdline" in
-    *"$BIN run "*) printf '%s\n' "$pid" ;;
-    *) return 1 ;;
+  prev='' exe=''
+  while IFS= read -r arg; do
+    case "$prev" in
+      */ovp-agent) if [ "$arg" = run ]; then exe=$prev && break; fi ;;
+    esac
+    prev=$arg
+  done <<EOF
+$(tr '\000' '\n' 2>/dev/null <"/proc/$pid/cmdline")
+EOF
+  [ -n "$exe" ] && [ "$(canon "$exe")" = "$(canon "$BIN")" ] || return 1
+  printf '%s\n' "$pid"
+}
+
+# root_owned succeeds when the install directory and the binary are no
+# symbolic links, and nothing in the install directory belongs to anyone but
+# root or is writable by group or others (decision P3-x; pkg_install sets
+# this up). Otherwise whoever owns such a file could replace what root runs
+# here. find does not follow symbolic links. It prints the first offending
+# path.
+root_owned() {
+  if [ ! -d "$QPKG_ROOT" ] || [ -L "$QPKG_ROOT" ] || [ ! -f "$BIN" ] || [ -L "$BIN" ]; then
+    printf '%s\n' "$BIN"
+    return 1
+  fi
+  bad=$(find "$QPKG_ROOT" \( ! -user "$ROOT_UID" -o \( ! -type l \( -perm -0020 -o -perm -0002 \) \) \) -print 2>/dev/null) || {
+    printf '%s\n' "$QPKG_ROOT"
+    return 1
+  }
+  if [ -n "$bad" ]; then
+    printf '%s\n' "$bad" | head -n 1
+    return 1
+  fi
+}
+
+# hub_value prints the value of the top-level hub key of config.yaml, without
+# quotes or a trailing comment. It is a rough reading for the messages below;
+# the agent parses the file itself and refuses a user name or password in the
+# address on its own (Config.Validate), so a form this misses only gets the
+# agent's message in ovp-agent.log instead.
+hub_value() {
+  v=$(sed -n 's/^hub:[[:space:]]*//p' "$CONFIG" | head -n 1)
+  case "$v" in
+    \"*)
+      v=${v#\"}
+      v=${v%%\"*}
+      ;;
+    \'*)
+      v=${v#\'}
+      v=${v%%\'*}
+      ;;
+    *) v=${v%%[[:space:]]#*} ;;
   esac
+  while :; do
+    case "$v" in
+      *[[:space:]]) v=${v%?} ;;
+      *) break ;;
+    esac
+  done
+  printf '%s\n' "$v"
 }
 
 # link_help_page publishes web/ (the page App Center's "Open" shows) through
@@ -64,6 +135,11 @@ start() {
     echo "$QPKG_NAME is disabled."
     return 1
   fi
+  # Checked before anything is written into the directory or linked from it.
+  if ! bad=$(root_owned); then
+    echo "$QPKG_NAME: not starting: $bad is not owned by root, is writable by others or is a symbolic link; reinstall the app (decision P3-x)." >&2
+    return 1
+  fi
   umask 027
   link_help_page
   if agent_pid >/dev/null; then
@@ -73,20 +149,22 @@ start() {
     say "$CONFIG is missing; reinstall the app."
     return 1
   fi
-  # The placeholder line of config.yaml.example: the app is installed but
-  # not set up yet. Succeed, so that App Center offers "Open" for the help
-  # page. This compares the line literally; the agent parses the file.
-  if grep -q '^hub: ""' "$CONFIG"; then
+  hub=$(hub_value)
+  # Not set up yet (config.yaml.example has hub: ""). Succeed, so that App
+  # Center offers "Open" for the help page.
+  if [ -z "$hub" ]; then
     say "set hub and a token in $CONFIG, then restart the app."
     return 0
   fi
   # A user name or password in the address would end up in logs and the
   # process environment; the agent signs in with its token (decision P3-r).
   # The value is not repeated.
-  if grep -Eq '^[[:space:]]*hub:.*@' "$CONFIG"; then
-    say "hub in $CONFIG must not contain a user name or password; the agent signs in with its token."
-    return 1
-  fi
+  case "$hub" in
+    *@*)
+      say "hub in $CONFIG must not contain a user name or password; the agent signs in with its token."
+      return 1
+      ;;
+  esac
   [ -d "$QPKG_ROOT/state" ] || mkdir -m 700 "$QPKG_ROOT/state"
   if [ -f "$LOG_FILE" ] && [ "$(du -k "$LOG_FILE" | cut -f1)" -gt "$LOG_MAX_KB" ]; then
     mv -f "$LOG_FILE" "$LOG_FILE.1"
