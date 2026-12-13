@@ -263,7 +263,8 @@ func (e *Engine) renotify(ctx context.Context, nowMS int64, s *state, in input) 
 // notification; the firing time goes into the body. (Signed channels sign
 // with the time of each delivery attempt, not with At.)
 func (e *Engine) message(event string, a *store.Alert, nowMS int64) notify.Message {
-	m := notify.Message{Event: event, Severity: a.Severity, Title: a.Title, Body: a.Detail, Device: a.DeviceName, At: time.UnixMilli(nowMS)}
+	m := notify.Message{Event: event, Severity: a.Severity, Title: a.Title, Body: a.Detail, Device: a.DeviceName, At: time.UnixMilli(nowMS),
+		AlertID: a.ID}
 	switch event {
 	case notify.EventResolved:
 		lasted := (time.Duration(nowMS-a.FiredAt) * time.Millisecond).Round(time.Second)

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sort"
 	"sync"
 	"time"
 
@@ -41,6 +42,12 @@ type Dispatcher struct {
 	mu      sync.Mutex
 	workers map[int64]*worker
 	closed  bool // set by Close; no worker is started afterwards
+
+	// own holds the channel types added with Use: types that need state,
+	// such as the app channel, which holds the store. They live in this
+	// dispatcher only, never in the global registry.
+	ownMu sync.RWMutex
+	own   map[string]Channel
 }
 
 // delivery tracks one message across its target channels so that the fallback
@@ -63,6 +70,52 @@ func NewDispatcher(st *store.Store, box *secret.Box, clk clock.Clock) *Dispatche
 		ctx:         ctx, cancel: cancel,
 		workers: map[int64]*worker{},
 	}
+}
+
+// Use adds a channel type to this dispatcher only. Types that need state
+// (the app channel holds the store) use it instead of Register, so each
+// dispatcher, and so each test, has its own. Call it before the dispatcher
+// is used. It panics when the type is already in this dispatcher or in the
+// global registry, like Register.
+func (d *Dispatcher) Use(c Channel) {
+	typ := c.Type()
+	if _, dup := Get(typ); dup {
+		panic("notify: Use called for the registered channel type " + typ)
+	}
+	d.ownMu.Lock()
+	defer d.ownMu.Unlock()
+	if _, dup := d.own[typ]; dup {
+		panic("notify: Use called twice for channel type " + typ)
+	}
+	if d.own == nil {
+		d.own = map[string]Channel{}
+	}
+	d.own[typ] = c
+}
+
+// Channel returns the implementation of a channel type: one added with Use,
+// or else one from the global registry.
+func (d *Dispatcher) Channel(typ string) (Channel, bool) {
+	d.ownMu.RLock()
+	c, ok := d.own[typ]
+	d.ownMu.RUnlock()
+	if ok {
+		return c, true
+	}
+	return Get(typ)
+}
+
+// Types lists every channel type this dispatcher can send to, in ascending
+// order: the global registry and the types added with Use.
+func (d *Dispatcher) Types() []string {
+	out := Types()
+	d.ownMu.RLock()
+	for t := range d.own {
+		out = append(out, t)
+	}
+	d.ownMu.RUnlock()
+	sort.Strings(out)
+	return out
 }
 
 // Close stops every worker, including ones waiting to retry or blocked in a
@@ -222,7 +275,7 @@ func (d *Dispatcher) sendOnce(ctx context.Context, channelID int64, msg Message,
 	if !c.Enabled && !allowDisabled {
 		return fmt.Errorf("%w: channel is disabled", errPermanent)
 	}
-	impl, ok := Get(c.Type)
+	impl, ok := d.Channel(c.Type)
 	if !ok {
 		return fmt.Errorf("%w: unknown channel type %q", errPermanent, c.Type)
 	}

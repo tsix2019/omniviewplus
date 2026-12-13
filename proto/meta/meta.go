@@ -28,3 +28,11 @@ func VersionText(binary string) string {
 	return fmt.Sprintf("%s %s (commit %s, built %s)\n%s · %s · %s\nContact: %s\n",
 		binary, Version, Commit, Date, Name, License, RepoURL, ContactEmail)
 }
+
+// PushRelayURL is the base URL of the push relay that notification channels
+// of type "app" use when they do not name one. Release builds can set it with
+//
+//	-ldflags "-X github.com/tsix2019/omniviewplus/proto/meta.PushRelayURL=https://relay.example.com"
+//
+// It is empty by default: no relay is built in until the maintainer runs one.
+var PushRelayURL = ""

@@ -88,7 +88,7 @@ func TestFiredAlertAndMessageContent(t *testing.T) {
 	got.At = time.Time{}
 	want := notify.Message{Event: notify.EventFired, Severity: "warning", Title: "Disk almost full: web-1 (/data)",
 		Body: "disk.usage{/data} = 95.46 (threshold > 90)", Device: "web-1",
-		URL: fmt.Sprintf("https://mon.example.com/devices/%d", dev)}
+		URL: fmt.Sprintf("https://mon.example.com/devices/%d", dev), AlertID: a.ID}
 	if got != want || !reflect.DeepEqual(sent[0].IDs, []int64{3, 5}) {
 		t.Fatalf("message:\n got %+v (ids %v)\nwant %+v", got, sent[0].IDs, want)
 	}

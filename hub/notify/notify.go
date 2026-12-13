@@ -30,6 +30,7 @@ type Message struct {
 	Device   string
 	URL      string // link into the panel; empty when public_url is empty
 	At       time.Time
+	AlertID  int64 // the alert this message is about; 0 for test, security and digest messages
 
 	// attemptAt is the time of the current delivery attempt, set by the
 	// dispatcher for each attempt. Channels that sign requests with a
@@ -49,7 +50,9 @@ func (m Message) signTime() time.Time {
 }
 
 // Channel is one notification channel type. Implementations are stateless;
-// the per-channel settings arrive as the decrypted JSON config.
+// the per-channel settings arrive as the decrypted JSON config. A type that
+// needs state (the app channel holds the store) is not registered globally
+// but added to one dispatcher with Dispatcher.Use.
 type Channel interface {
 	Type() string
 	Validate(config json.RawMessage) error

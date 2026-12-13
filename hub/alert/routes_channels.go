@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/tsix2019/omniviewplus/hub/api"
+	"github.com/tsix2019/omniviewplus/hub/auth"
 	"github.com/tsix2019/omniviewplus/hub/notify"
 	"github.com/tsix2019/omniviewplus/hub/store"
 )
@@ -106,12 +107,14 @@ func containsMask(v any) bool {
 }
 
 // buildChannel validates the input and returns the channel to store, with the
-// config sealed. old is the channel being replaced, nil when creating.
+// config sealed. old is the channel being replaced, nil when creating. admin
+// says whether the caller is an administrator: only an administrator may set
+// or change the relay of an app channel (see checkAppRelay).
 //
 // The stored config is exactly what MergeMasked produced and the type's
 // Validate accepted: masked values resolved against the stored config, then
 // checked strictly (canonical keys only), never the raw submission.
-func (e *Engine) buildChannel(in *channelInput, old *store.Channel) (store.Channel, error) {
+func (e *Engine) buildChannel(in *channelInput, old *store.Channel, admin bool) (store.Channel, error) {
 	c := store.Channel{Name: cleanName(in.Name), Type: in.Type, Enabled: true, MinSeverity: in.MinSeverity}
 	if in.Enabled != nil {
 		c.Enabled = *in.Enabled
@@ -139,9 +142,9 @@ func (e *Engine) buildChannel(in *channelInput, old *store.Channel) (store.Chann
 		// resolved and MergeMasked asks for the real ones.
 		oldCfg, _ = e.disp.OpenConfig(old.ConfigEnc)
 	}
-	impl, ok := notify.Get(c.Type)
+	impl, ok := e.disp.Channel(c.Type)
 	if !ok {
-		return c, badRequest("type must be one of %s", strings.Join(notify.Types(), ", "))
+		return c, badRequest("type must be one of %s", strings.Join(e.disp.Types(), ", "))
 	}
 	if len(in.Config) == 0 {
 		return c, badRequest("config is required")
@@ -157,13 +160,44 @@ func (e *Engine) buildChannel(in *channelInput, old *store.Channel) (store.Chann
 	if err != nil {
 		return c, badRequest("config: %v", err)
 	}
-	if err := impl.Validate(cfg); err != nil {
+	if c.Type == notify.AppType && !admin {
+		if err := checkAppRelay(cfg, old, oldCfg); err != nil {
+			return c, err
+		}
+	}
+	if err := impl.Validate(cfg); errors.Is(err, notify.ErrNoPushRelay) {
+		// The panel recognises this one by its text, so it keeps no prefix.
+		return c, badRequest("%v", err)
+	} else if err != nil {
 		return c, badRequest("config: %v", err)
 	}
 	if c.ConfigEnc, err = e.disp.SealConfig(cfg); err != nil {
 		return c, err
 	}
 	return c, nil
+}
+
+// checkAppRelay refuses an app channel config from a non-administrator whose
+// relay differs from the one stored on the channel ("" for a new channel).
+// An operator could otherwise point the channel at a server of their own and
+// collect the push tokens of every user's phones (P4-d). Sending the stored
+// relay back unchanged, as the panel does when an operator edits other
+// fields, is allowed.
+func checkAppRelay(cfg json.RawMessage, old *store.Channel, oldCfg json.RawMessage) error {
+	stored := ""
+	if old != nil && old.Type == notify.AppType {
+		stored = notify.AppRelay(oldCfg)
+	}
+	if notify.AppRelay(cfg) != stored {
+		return api.Error(http.StatusForbidden, "forbidden", "only an administrator can set or change the relay of an app channel")
+	}
+	return nil
+}
+
+// isAdmin reports whether the request was made by an administrator.
+func isAdmin(r *http.Request) bool {
+	p, ok := auth.FromContext(r.Context())
+	return ok && p != nil && p.Role.AtLeast(auth.RoleAdmin)
 }
 
 func nameTaken() error {
@@ -206,7 +240,7 @@ func (e *Engine) createChannel(s *api.Server) api.HandlerFunc {
 		if err := api.DecodeJSON(r, &in); err != nil {
 			return err
 		}
-		c, err := e.buildChannel(&in, nil)
+		c, err := e.buildChannel(&in, nil, isAdmin(r))
 		if err != nil {
 			return err
 		}
@@ -240,7 +274,7 @@ func (e *Engine) updateChannel(s *api.Server) api.HandlerFunc {
 		} else if err != nil {
 			return err
 		}
-		c, err := e.buildChannel(&in, old)
+		c, err := e.buildChannel(&in, old, isAdmin(r))
 		if err != nil {
 			return err
 		}

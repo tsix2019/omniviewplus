@@ -182,6 +182,6 @@ func (x *escalator) message(c store.EscalationCandidate, now time.Time) notify.M
 	}
 	return notify.Message{
 		Event: notify.EventEscalated, Severity: c.Severity, Title: c.Title,
-		Body: body, Device: device, URL: link, At: now,
+		Body: body, Device: device, URL: link, At: now, AlertID: c.AlertID,
 	}
 }

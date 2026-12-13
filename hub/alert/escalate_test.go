@@ -114,6 +114,7 @@ func TestEscalatesOnceAfterDelay(t *testing.T) {
 		Event: notify.EventEscalated, Severity: "critical", Title: "CPU high",
 		Body:   "cpu.usage = 97 (> 90)\nFiring for 10m0s and not acknowledged.",
 		Device: "web-1", URL: "https://mon.example.com/alerts", At: firedAt.Add(600 * time.Second),
+		AlertID: a,
 	}
 	if !reflect.DeepEqual(got.channels, []int64{7, 8}) || got.msg != want {
 		t.Fatalf("sent %+v to %v\nwant %+v to [7 8]", got.msg, got.channels, want)
