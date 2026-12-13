@@ -36,7 +36,7 @@ With a paid Apple developer account you can build the app yourself with push (`O
 
 ## Building from source
 
-You need Node 22.13 or newer and pnpm 10, and for Android a JDK and the Android SDK; for iOS a Mac with Xcode. No Expo account is needed: the app is built with `expo prebuild` and Gradle or Xcode, never with Expo's cloud services. None of these builds has been run yet (**not verified**).
+You need Node 22.13+, 24.3+ or 26+ and pnpm 10, and for Android a JDK and the Android SDK; for iOS a Mac with Xcode. No Expo account is needed: the app is built with `expo prebuild` and Gradle or Xcode, never with Expo's cloud services. None of these builds has been run yet (**not verified**).
 
 A development build on an Android phone or emulator:
 
@@ -86,13 +86,13 @@ The phone appears under **Account → Phones** with its model name, for example 
 
 The app has no switch to ignore certificate errors. On an iPhone you can use a hub with a certificate from your own CA after installing the CA profile and turning on full trust for it in **Settings → General → About → Certificate Trust Settings**. On Android the app trusts the CA certificates you install yourself as well as the system's: install your CA under **Settings → Security → Encryption & credentials → Install a certificate → CA certificate** (the menu names differ between phones). This also means that any CA installed on the phone, including one that a company's device management installed, can read the app's traffic, tokens included: install only CAs you control. Plain `http://` is handled as before. Neither case is verified on a device.
 
-You can add several servers and switch between them. Removing a server in the app signs the phone out at the hub and deletes its tokens and cached data on the phone. Revoking the phone in the web panel under **Account → Phones** signs the app out of that server at its next request, and the widgets ask you to sign in again.
+You can add several servers and switch between them. Removing a server in the app deletes its tokens and cached data on the phone and tries to sign the phone out at the hub; if the hub cannot be reached, the app tells you to revoke the phone in the web panel. Revoking the phone in the web panel under **Account → Phones** signs the app out of that server at its next request, and the widgets ask you to sign in again.
 
 ## Push notifications
 
 **In v0.6.0 native push does not work out of the box.** Push needs three things that the project does not provide yet: a push relay (the project runs no public relay and release hubs have no built-in relay address), a Firebase project for Android (release APKs are built without one) and the push entitlement for iPhone (the published IPA has none, see [iPhone](#iphone)). Until then, send alerts to your phone with an [ntfy, Bark or Telegram channel](./alerts). Those channels deliver through their own apps and need no relay.
 
-The app hides its push switch when no added server has a relay, or explains under **Settings → Notifications** why the build cannot receive push. Push has only been tested against simulated APNs and FCM services; real delivery is **not verified**.
+The app hides its push switch when no added server has a relay (unless push is already on, so that you can still turn it off), or explains under **Settings → Notifications** why the build cannot receive push. That page also lists, for each server, whether it has a relay. Push has only been tested against simulated APNs and FCM services; real delivery is **not verified**.
 
 How it works where all parts are in place:
 
@@ -107,11 +107,11 @@ Push is off until you turn it on. What leaves your hub is listed in the [privacy
 What a notification and the other displays outside the app show is decided by **Notification content**, not by the [app lock](#app-lock):
 
 - **Full:** the alert title and a short summary. They pass through the relay and Apple or Google. Banners and the system lock screen show them even while the app lock is on.
-- **Generic:** the notification only says "You have a new alert"; the relay, Apple and Google never see the alert's text. The alerts widget then shows neither the alert title nor the server name, and the Live Activity or ongoing notification shows neither either.
+- **Generic:** the notification only says "You have a new alert"; the relay, Apple and Google never see the alert's text. The alerts widget then shows neither the alert title nor the server name, and the Live Activity or ongoing notification shows neither either. The hub then sends no severity, so every alert arrives as an ordinary notification: critical alerts are not time-sensitive on iPhone and do not use the "Critical alerts" channel on Android.
 
 Generic hides alert content only. The status and devices widgets still show the server name and the names of the devices you chose for them.
 
-The app shows push text as plain text and never opens a link from a push. Tapping a notification switches to the server it came from and opens the alert, after you unlock the app if the app lock is on. Critical alerts are delivered as time-sensitive notifications on iPhone (builds with `OVP_IOS_PUSH=1`) and on the "Critical alerts" channel on Android.
+The app shows push text as plain text and never opens a link from a push. Tapping a notification switches to the server it came from and opens the alert, after you unlock the app if the app lock is on. With **Full** content, critical alerts are delivered as time-sensitive notifications on iPhone (builds with `OVP_IOS_PUSH=1`) and on the "Critical alerts" channel on Android; with **Generic** they arrive like any other alert.
 
 ### Acknowledging from a notification
 

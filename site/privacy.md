@@ -8,7 +8,7 @@ The same text is in the repository as [PRIVACY.md](https://github.com/tsix2019/o
 
 - No analytics, no telemetry, no crash reporting, no advertising and no tracking, in the app, the hub or the agents.
 - The app talks to your own hubs. It talks to GitHub only for update checks (Android and iPhone builds of the `direct` channel), to Apple or Google only to get a push token when you turn push on, and to nobody else unless you open a link or a mail draft yourself.
-- The push relay is used only when a hub has a push channel. It forwards notifications and stores nothing. With the Generic setting it never sees what an alert is about.
+- The push relay is used only when a hub has a push channel. It forwards notifications and stores nothing. With the Generic setting it never sees the alert's text, only which kind of event happened and the alert number.
 
 ## The mobile app
 
@@ -25,7 +25,7 @@ Everything stays on the phone:
 - **In the widgets' storage** (an App Group shared with the widget extension on iPhone, the file `expo.modules.widgets.xml` on Android): what the widgets show, that is the hub name, the device counts, the names and CPU, memory and disk use of the devices you chose, the most severe firing alert with its title and severity, and the time of the last update. The Live Activity on iPhone and the ongoing notification on Android show the alert title and hub name. With the Generic notification content setting, the alert title and the hub name are left out of the alerts widget, the Live Activity and the ongoing notification; the status and devices widgets still show the hub name and the names of the devices you chose. Widget data is wiped when the hub is removed or signed out, when the user changes, and after a reinstall.
 - **Temporarily:** a downloaded update APK in the app's cache, deleted when it fails the checks and otherwise at the next start of the app.
 
-The app does not store your password (it is sent once to your hub to sign in), the pairing code or the QR code's key, and the push token (it asks the system for it each time).
+The app does not store your password (it is sent once to your hub to sign in), the pairing code or the QR code's key, and the push token (it asks the system for it each time; in a build with Firebase, the Firebase library keeps its own copy of the FCM token in the app's storage, not verified).
 
 ### Backups
 
@@ -34,7 +34,7 @@ The app does not store your password (it is sent once to your hub to sign in), t
 
 ### What the app sends, and to whom
 
-- **Your hubs.** Pairing or signing in sends the pairing code (with the QR code's key) or your user name, password and two-step code, plus the phone's model name (for example "iPhone 17"; if the system reports no model, the phone's name), the platform and the app version. Afterwards the app uses the phone token for its requests and the widget token for the widgets' summary. When you turn push on, it sends each hub the phone's push token, the provider (APNs or FCM), the APNs environment, your minimum severity and your notification content setting. Removing a hub in the app tells that hub to sign the phone out. Your hub stores the push token in plain text, because it has to hand it to the relay.
+- **Your hubs.** Pairing or signing in sends the pairing code (with the QR code's key) or your user name, password and two-step code, plus the phone's model name (for example "iPhone 17"; if the system reports no model, the phone's name), the platform and the app version. Afterwards the app uses the phone token for its requests and the widget token for the widgets' summary. When you turn push on, it sends each hub the phone's push token, the provider (APNs or FCM), the APNs environment, your minimum severity and your notification content setting. Removing a hub in the app asks that hub to sign the phone out. Your hub stores the push token in plain text, because it has to hand it to the relay.
 - **Apple or Google.** Only when you turn push on, the system gets a push token from Apple Push Notification service or Firebase Cloud Messaging. Android builds made without Firebase, which includes the released ones so far, cannot do this. In an Android build made with Firebase, the app turns off the Firebase library's automatic registration at start, so it registers with Firebase only when you turn push on (not verified on a device).
 - **GitHub.** The update check, see [Update checks](#update-checks). Builds of the `store` channel never contact GitHub.
 - **The push relay.** The app never talks to the relay. Your hub does, see [Push notifications through the relay](#push-notifications-through-the-relay).
@@ -51,7 +51,7 @@ The optional app lock covers the app's screens until you pass Face ID, Touch ID,
 
 ### Removing your data
 
-Removing a hub in the app deletes its tokens, its cached data and its widget data on the phone, and signs the phone out at the hub. Revoking the phone in the web panel under **Account → Phones** invalidates both of its tokens and deletes its push token on the hub. Uninstalling the app deletes its data, except Keychain entries on iPhone, which may remain until the phone is reset.
+Removing a hub in the app deletes its tokens, its cached data and its widget data on the phone, and tries to sign the phone out at the hub; if the hub cannot be reached, the app tells you to revoke the phone in the web panel. Revoking the phone in the web panel under **Account → Phones** invalidates both of its tokens and deletes its push token on the hub. Uninstalling the app deletes its data, except Keychain entries on iPhone, which may remain until the phone is reset.
 
 ## Update checks
 
@@ -63,20 +63,20 @@ The hub and the app check `https://api.github.com/repos/tsix2019/omniviewplus/re
 
 ## Push notifications through the relay
 
-Push is off until you turn it on in the app, and it needs a hub with an `app` notification channel. The project runs no public relay, and release hubs have no built-in relay address. When an alert should reach a phone, your hub sends the relay, per message:
+Push is off until you turn it on in the app, and it needs a hub with an `app` notification channel. The project runs no public relay, and v0.6.0 hubs have no built-in relay address. When an alert should reach a phone, your hub sends the relay, per message:
 
 | Field | Content |
 |---|---|
 | `provider`, `token`, `env` | APNs or FCM, the phone's native push token, the APNs environment |
 | `title` | Full: the alert title, at most 120 characters. Generic: `OmniViewPlus` |
-| `body` | Full: the alert text, at most 180 characters. Generic: a fixed "You have a new alert", in the user's language |
+| `body` | Full: the alert text (or the device name when the alert has none), at most 180 characters. Generic: a fixed "You have a new alert", in the user's language |
 | `severity` | `info`, `warning` or `critical`; not sent with Generic |
 | `data` | your hub's random instance id, the event (`fired`, `resolved`, `repeat`, `escalated`, `test` or `security`) and, for alerts, the alert id |
 | `collapse_key` | `alert-<id>`, for alerts |
 
-The notification content setting (Full or Generic) is chosen in the app and stored per phone on each hub; the hub applies it before anything leaves. Generic keeps the alert's text away from the relay, Apple and Google, but they still see that an event of some kind happened on a hub, and when.
+The notification content setting (Full or Generic) is chosen in the app and stored per phone on each hub; the hub applies it before anything leaves. Generic keeps the alert's text away from the relay, Apple and Google, but they still see which kind of event happened (for example a fired alert or a security event), on which hub (by its random instance id), the alert number, and when. Generic also sends no severity, so critical alerts are not delivered as time-sensitive notifications on iPhone or on the critical channel on Android.
 
-The relay forwards each message to Apple Push Notification service or Firebase Cloud Messaging and keeps nothing: no database, no files. Its logs contain only the time, the provider, the result, the provider's HTTP status and error code, and the first 8 characters of a hash of the push token, never titles, bodies, data or the push token itself. Apple and Google process the notification to deliver it under their own privacy policies.
+The relay forwards each message to Apple Push Notification service or Firebase Cloud Messaging and keeps nothing: no database, no files. Its log line for each message contains only the time, the provider, the result, the provider's HTTP status and error code, and the first 8 characters of a hash of the push token, never titles, bodies, data or the push token itself. Other lines record the start and count rate-limited messages, without addresses or tokens. The one exception is a bug: if a request handler crashes, Go's HTTP server logs the sending hub's address and the crash value. Apple and Google process the notification to deliver it under their own privacy policies.
 
 The relay does not authenticate who sends to it. Anyone who holds a phone's push token, which means the administrators of the hubs the phone is paired with and the operator of the relay a hub uses, can send that phone notifications with any text. The app shows such text as plain text and opens no link in it.
 

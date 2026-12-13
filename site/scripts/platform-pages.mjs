@@ -208,3 +208,10 @@ export function overviewStatus(text, link, lang) {
   }
   return null
 }
+
+// withoutLinkTargets replaces every Markdown link [text](target) by its text,
+// with line endings normalised. check-docs.mjs uses it to require that the root
+// PRIVACY.md and the site's privacy page differ in link targets only.
+export function withoutLinkTargets(text) {
+  return text.replace(/\r\n/g, '\n').replace(/\[([^\]]*)\]\([^)\s]*\)/g, '$1')
+}

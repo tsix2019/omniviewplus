@@ -10,6 +10,7 @@ import {
   platformPageProblems,
   sidebarGroupLinks,
   unlistedInstallPages,
+  withoutLinkTargets,
 } from './platform-pages.mjs'
 
 // A page with the given level-2 sections, each followed by `body`, and
@@ -253,4 +254,21 @@ test('a Status cell that differs from the page status line is detectable', () =>
   assert.notEqual(overviewStatus(overview, '/guide/install-proxmox', 'en'), verified)
   assert.equal(pageStatus(page(PLATFORM_SECTIONS.zh, '**未验证。**'), 'zh'), '未验证')
   assert.equal(pageStatus(page(PLATFORM_SECTIONS.en, 'Works.'), 'en'), null)
+})
+
+test('withoutLinkTargets keeps link texts and drops targets only', () => {
+  const site = 'See [the alerts page](./guide/alerts) and [mail](mailto:a@example.com).\r\nEnd.'
+  const root = 'See [the alerts page](https://tsix2019.github.io/omniviewplus/guide/alerts) and [mail](mailto:b@example.com).\nEnd.'
+  assert.equal(withoutLinkTargets(site), 'See the alerts page and mail.\nEnd.')
+  assert.equal(withoutLinkTargets(site), withoutLinkTargets(root))
+  // A changed link text or any other changed word is still a difference.
+  assert.notEqual(withoutLinkTargets('[alerts](./a)'), withoutLinkTargets('[Alerts](./a)'))
+  assert.notEqual(withoutLinkTargets('No analytics.'), withoutLinkTargets('No analytics yet.'))
+})
+
+test('pageStatus finds the status under a Verification status heading that is not the last section', () => {
+  const text = ['# App', '', '## Verification status', '', '**Not verified.**', '', '## More', '', 'Text.'].join('\n')
+  assert.equal(pageStatus(text, 'en'), 'Not verified')
+  assert.equal(pageStatus(text.replace('**Not verified.**', 'Not verified.'), 'en'), null)
+  assert.equal(pageStatus(['# 应用', '', '## 验证状态', '', '**未验证。**'].join('\n'), 'zh'), '未验证')
 })

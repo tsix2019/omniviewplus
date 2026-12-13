@@ -16,6 +16,7 @@ import {
   platformPageProblems,
   sidebarGroupLinks,
   unlistedInstallPages,
+  withoutLinkTargets,
 } from './platform-pages.mjs'
 
 const siteDir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -256,8 +257,9 @@ const PRIVACY_TOKENS = [
 ]
 
 // Pages that are not platform pages but state their verification status in
-// the platform pages' fixed form, under the same last heading (p4-04
-// preflight B6), in both languages and with the same status.
+// the platform pages' fixed form (p4-04 preflight B6): the first line under a
+// "## Verification status" / "## 验证状态" heading, which here need not be the
+// last section, in both languages and with the same status.
 const STATUS_PAGES = ['guide/mobile-app.md']
 
 // Names that no longer exist. OVP_IOS_PERSONAL_TEAM was replaced by its
@@ -279,12 +281,6 @@ function listMarkdown(dir) {
     else if (name.endsWith('.md')) out.push(relative(siteDir, p).replaceAll('\\', '/'))
   }
   return out
-}
-
-// withoutLinkTargets replaces every Markdown link [text](target) by its text,
-// with line endings normalised.
-function withoutLinkTargets(text) {
-  return text.replace(/\r\n/g, '\n').replace(/\[([^\]]*)\]\([^)\s]*\)/g, '$1')
 }
 
 function read(page) {
@@ -331,9 +327,12 @@ requireCode('guide/mobile-app.md', MOBILE_APP_TOKENS)
 requireCode('privacy.md', PRIVACY_TOKENS)
 
 // 4. The only real email address on the site is the project contact address.
+// The root PRIVACY.md is held to the same rule: check 9 compares it with the
+// site page without its link targets, so a mailto: target is checked here.
 const meta = JSON.parse(readFileSync(resolve(siteDir, 'meta.json'), 'utf8'))
 const emailRe = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g
-for (const p of all) {
+for (const p of [...all, PRIVACY_COPY[0]]) {
+  if (read(p) === null) continue // a missing PRIVACY.md is reported by check 9
   for (const m of read(p).matchAll(emailRe)) {
     const addr = m[0]
     if (addr === meta.contactEmail || /@(.+\.)?example\.(com|org|net)$/.test(addr)) continue
