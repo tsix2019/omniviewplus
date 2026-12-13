@@ -1,4 +1,12 @@
-import { gateView, LOCK_AFTER_MINUTES, LOCK_AFTER_MS, readClock, shouldLockOnResume } from '../appLock';
+import {
+  CLOCK_STEP_TOLERANCE_MS,
+  gateView,
+  LOCK_AFTER_MINUTES,
+  LOCK_AFTER_MS,
+  lockObscures,
+  readClock,
+  shouldLockOnResume,
+} from '../appLock';
 
 const at = (wall: number, elapsed: number = wall) => ({ wall, elapsed });
 
@@ -30,6 +38,32 @@ describe('shouldLockOnResume', () => {
     expect(shouldLockOnResume(true, at(1_000, 500), { wall: 1_000 + LOCK_AFTER_MS, elapsed: 600 })).toBe(true);
   });
 
+  it('locks when, after a sleep, the clock was turned back by more than the sleep (review I1)', () => {
+    // Slept 60 minutes and was awake for 1: the elapsed clock shows 1 minute.
+    // The clock was then set to read 30 s after leaving, a rollback of 60.5
+    // minutes: the wall clock lost more time than the elapsed clock gained.
+    const left = at(10_000_000, 500);
+    expect(shouldLockOnResume(true, left, { wall: 10_000_000 + 30_000, elapsed: 500 + 60_000 })).toBe(true);
+  });
+
+  it('known gap (review I1): a rollback within the time asleep is not detected without a native boot clock', () => {
+    // Slept 60 minutes, awake 1; the clock set to read 2 minutes after leaving.
+    // performance.now() stood still during the sleep, so nothing in JS can
+    // tell this from a real 2-minute absence. Spec 7.3 and checklist 17.17.
+    const left = at(10_000_000, 500);
+    expect(shouldLockOnResume(true, left, { wall: 10_000_000 + 2 * 60_000, elapsed: 500 + 60_000 })).toBe(false);
+  });
+
+  it('ignores a small step back of the wall clock, such as a time sync', () => {
+    expect(CLOCK_STEP_TOLERANCE_MS).toBe(10_000);
+    const left = at(10_000_000, 500);
+    const away = 60_000;
+    expect(shouldLockOnResume(true, left, { wall: 10_000_000 + away - 5_000, elapsed: 500 + away })).toBe(false);
+    expect(
+      shouldLockOnResume(true, left, { wall: 10_000_000 + away - CLOCK_STEP_TOLERANCE_MS - 1, elapsed: 500 + away }),
+    ).toBe(true);
+  });
+
   it('does not lock on a short absence when both clocks agree', () => {
     expect(shouldLockOnResume(true, at(1_000, 500), { wall: 61_000, elapsed: 60_500 })).toBe(false);
   });
@@ -57,5 +91,15 @@ describe('gateView', () => {
     expect(gateView({ hydrated: true, enabled: true, phase: 'unlocked', away: true })).toBe('cover');
     expect(gateView({ hydrated: true, enabled: true, phase: 'locked', away: true })).toBe('lock');
     expect(gateView({ hydrated: true, enabled: false, phase: 'unlocked', away: true })).toBe('none');
+  });
+});
+
+describe('lockObscures', () => {
+  it('is true while the lock screen or the cover is up', () => {
+    expect(lockObscures({ enabled: false, phase: 'cold', away: true })).toBe(false);
+    expect(lockObscures({ enabled: true, phase: 'cold', away: false })).toBe(true);
+    expect(lockObscures({ enabled: true, phase: 'locked', away: false })).toBe(true);
+    expect(lockObscures({ enabled: true, phase: 'unlocked', away: true })).toBe(true);
+    expect(lockObscures({ enabled: true, phase: 'unlocked', away: false })).toBe(false);
   });
 });

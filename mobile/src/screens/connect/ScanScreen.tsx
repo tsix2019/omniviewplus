@@ -2,11 +2,12 @@ import { CameraView, useCameraPermissions } from 'expo-camera';
 import { router } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { AccessibilityInfo, AppState, Linking, Platform, StyleSheet, View } from 'react-native';
+import { AppState, Linking, Platform, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { parsePairingUri } from '@/connect/pairingUri';
 import { pairHref, routes } from '@/navigation/routes';
+import { announceUnlessLocked, useAppObscured } from '@/security/lockState';
 import { useTheme } from '@/theme/ThemeProvider';
 import { AppText, Button, EmptyState, Glass, Screen, SkeletonList } from '@/ui';
 
@@ -29,6 +30,9 @@ export default function ScanScreen() {
   // The first-use system prompt: asked once, and answered (or dismissed).
   const prompted = useRef(false);
   const [promptAnswered, setPromptAnswered] = useState(false);
+  // Behind the app lock the camera is released and no permission prompt is
+  // shown over the lock screen (Task 14 review M3).
+  const obscured = useAppObscured();
 
   const known = permission !== null;
   const granted = permission?.granted ?? false;
@@ -36,12 +40,12 @@ export default function ScanScreen() {
 
   // First use: show the system prompt straight away, once.
   useEffect(() => {
-    if (!undetermined || prompted.current) return;
+    if (obscured || !undetermined || prompted.current) return;
     prompted.current = true;
     requestPermission()
       .catch(() => {})
       .finally(() => setPromptAnswered(true));
-  }, [undetermined, requestPermission]);
+  }, [obscured, undetermined, requestPermission]);
 
   // The permission hook reads the status only on mount; read it again when the
   // user comes back to the app: from the system settings, or after a one-time
@@ -61,7 +65,7 @@ export default function ScanScreen() {
       setInvalid(true);
       // The hint's live region is Android only; iOS needs an announcement.
       if (!announcedInvalid.current && Platform.OS === 'ios') {
-        AccessibilityInfo.announceForAccessibility(t('connect.scanInvalid'));
+        announceUnlessLocked(t('connect.scanInvalid'));
       }
       announcedInvalid.current = true;
       return;
@@ -100,6 +104,8 @@ export default function ScanScreen() {
       </Screen>
     );
   }
+
+  if (obscured) return <View style={styles.fill} testID="camera-released" />;
 
   return (
     <View style={styles.fill}>

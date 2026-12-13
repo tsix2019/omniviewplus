@@ -1,11 +1,11 @@
 import { useIsFocused } from 'expo-router';
 import { useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import { AccessibilityInfo } from 'react-native';
 
 import { freshness } from '@/data/freshness';
 import { useOnline } from '@/data/network';
 import { useAgo, useNow } from '@/format/useNow';
+import { announceUnlessLocked } from '@/security/lockState';
 import { Banner } from '@/ui';
 
 export interface FreshnessBannerProps {
@@ -41,7 +41,8 @@ function announceOnce(kind: Kind, title: string): void {
     return;
   }
   lastAnnounced = { kind, at: now };
-  AccessibilityInfo.announceForAccessibility(title);
+  // Silent behind the app lock: the screen is hidden (Task 14 review M3).
+  announceUnlessLocked(title);
 }
 
 export function __resetAnnouncementsForTests(): void {

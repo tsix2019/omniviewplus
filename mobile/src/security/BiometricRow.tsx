@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Switch } from 'react-native';
+import { AppState, Platform, Switch } from 'react-native';
 
 import { usePrefs } from '@/stores/prefs';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -9,6 +9,15 @@ import { ListRow } from '@/ui';
 import { LOCK_AFTER_MINUTES } from './appLock';
 import { type BiometricAvailability, biometricAvailability, outcomeMessageKey, verifyOwner } from './biometrics';
 import { useLock } from './lockStore';
+
+/**
+ * iOS reports no hardware when the user denied the app Face ID, and every
+ * current iPhone has Face ID or Touch ID, so there the likelier cause is the
+ * permission (review M6).
+ */
+function noHardwareKey(): string {
+  return Platform.OS === 'ios' ? 'lock.biometryOff' : 'lock.noHardware';
+}
 
 /**
  * The settings switch for the app lock. Turning it on needs enrolled
@@ -25,15 +34,24 @@ export function BiometricRow() {
   const [pending, setPending] = useState(false);
   const busy = useRef(false);
 
-  // With the lock on, say so when the biometrics have since been removed.
+  // With the lock on, say so when the biometrics have since been removed. Check
+  // again on every return to the app: the user may have changed them in the
+  // system settings meanwhile (review M7).
   useEffect(() => {
     if (!enabled) return;
     let live = true;
-    void biometricAvailability().then((result) => {
-      if (live) setAvailability(result);
+    const check = () => {
+      void biometricAvailability().then((result) => {
+        if (live) setAvailability(result);
+      });
+    };
+    check();
+    const subscription = AppState.addEventListener('change', (next) => {
+      if (next === 'active') check();
     });
     return () => {
       live = false;
+      subscription.remove();
     };
   }, [enabled]);
 
@@ -46,7 +64,7 @@ export function BiometricRow() {
       if (next) {
         const available = await biometricAvailability();
         if (available !== 'available') {
-          setProblem(available === 'noHardware' ? 'lock.noHardware' : 'lock.notEnrolled');
+          setProblem(available === 'noHardware' ? noHardwareKey() : 'lock.notEnrolled');
           return;
         }
       }

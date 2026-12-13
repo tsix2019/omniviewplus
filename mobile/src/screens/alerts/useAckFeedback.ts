@@ -1,10 +1,10 @@
 import { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { AccessibilityInfo } from 'react-native';
 
 import { apiErrorKey } from '@/api/errorKey';
 import { useAckAlert } from '@/data/alerts';
 import { isAlertGone } from '@/data/alertsModel';
+import { announceUnlessLocked } from '@/security/lockState';
 
 export interface AckFailure {
   id: number;
@@ -42,7 +42,7 @@ export function useAckFeedback({ onGone }: AckFeedbackOptions = {}) {
       mutateAsync(id)
         .then(
           (alert) => {
-            AccessibilityInfo.announceForAccessibilityWithOptions(t('alerts.ackedBy', { user: alert.acked_by }), {
+            announceUnlessLocked(t('alerts.ackedBy', { user: alert.acked_by }), {
               queue: true,
             });
           },
@@ -53,7 +53,7 @@ export function useAckFeedback({ onGone }: AckFeedbackOptions = {}) {
               : { id, gone, title: t('alerts.ackFailed'), message: t(apiErrorKey(err)) };
             setFailure(next);
             if (gone) onGone?.(id);
-            AccessibilityInfo.announceForAccessibilityWithOptions(next.title, {
+            announceUnlessLocked(next.title, {
               queue: true,
               priority: gone ? 'high' : 'default',
             });

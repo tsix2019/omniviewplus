@@ -461,7 +461,8 @@
     "confirmDisable": "验证以关闭应用锁",
     "lockedOut": "失败次数过多。请用设备密码解锁，或稍后再试。",
     "unavailable": "此设备没有可用的面容、指纹或锁屏密码。请先在系统设置中设置，再点「解锁」。",
-    "passcodeOnly": "当前没有录入面容或指纹，将用设备密码解锁 App。"
+    "passcodeOnly": "当前没有录入面容或指纹，将用设备密码解锁 App。",
+    "biometryOff": "OmniViewPlus 无法使用面容 ID 或触控 ID。如果你关闭了本 App 的权限，请在「设置 → OmniViewPlus」中重新打开。"
   },
   "statusPages": {
     "title": "状态页",

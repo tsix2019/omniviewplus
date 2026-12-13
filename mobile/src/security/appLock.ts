@@ -23,17 +23,32 @@ export function readClock(): ClockReading {
 }
 
 /**
- * Whether returning to the foreground must lock the app. The time away counts
- * as long enough when either clock says so, and a clock that ran backwards
- * counts as long enough too (C6): turning the device clock back cannot extend
- * the grace period, and a sleeping device whose elapsed clock stood still
- * still locks by the wall clock.
+ * How far the wall clock may fall behind the elapsed clock during one absence
+ * before it counts as turned back. Covers small time-sync corrections.
+ */
+export const CLOCK_STEP_TOLERANCE_MS = 10_000;
+
+/**
+ * Whether returning to the foreground must lock the app (C6). It locks when:
+ * - either clock shows 5 minutes or more away (a sleeping device, whose
+ *   elapsed clock stands still, still locks by the wall clock);
+ * - either clock ran backwards;
+ * - the wall clock gained less time than the elapsed clock, by more than the
+ *   tolerance: the wall clock was turned back (review I1).
+ *
+ * Known gap (review I1, spec 7.3): performance.now() stops while the device
+ * sleeps (RN's steady_clock: CLOCK_MONOTONIC on Android, CLOCK_UPTIME_RAW on
+ * iOS). After a sleep, setting the wall clock back to within 5 minutes of
+ * leaving, and by no more than the time asleep, cannot be told apart from a
+ * short absence. Closing it needs a native boot clock (Android
+ * SystemClock.elapsedRealtime, iOS mach_continuous_time).
  */
 export function shouldLockOnResume(enabled: boolean, left: ClockReading | null, now: ClockReading): boolean {
   if (!enabled || left === null) return false;
   const wall = now.wall - left.wall;
   const elapsed = now.elapsed - left.elapsed;
   if (wall < 0 || elapsed < 0) return true;
+  if (wall - elapsed < -CLOCK_STEP_TOLERANCE_MS) return true;
   return wall >= LOCK_AFTER_MS || elapsed >= LOCK_AFTER_MS;
 }
 
@@ -51,4 +66,12 @@ export function gateView(input: { hydrated: boolean; enabled: boolean; phase: Lo
   if (!input.enabled) return 'none';
   if (input.phase !== 'unlocked') return 'lock';
   return input.away ? 'cover' : 'none';
+}
+
+/**
+ * Whether the gate is drawn over the loaded app (the lock screen or the
+ * cover): screens behind it must not use the camera or speak.
+ */
+export function lockObscures(input: { enabled: boolean; phase: LockPhase; away: boolean }): boolean {
+  return gateView({ hydrated: true, ...input }) !== 'none';
 }

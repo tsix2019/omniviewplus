@@ -1,15 +1,15 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { AppState, Keyboard, StyleSheet, View } from 'react-native';
+import { AccessibilityInfo, AppState, BackHandler, Keyboard, Platform, ScrollView, StyleSheet, View } from 'react-native';
 
-import { useStoresHydrated } from '@/stores/hydration';
 import { usePrefs } from '@/stores/prefs';
 import { useTheme } from '@/theme/ThemeProvider';
 import { AppText, Button } from '@/ui';
 
-import { type GateView, gateView, readClock, shouldLockOnResume } from './appLock';
+import { readClock, shouldLockOnResume } from './appLock';
 import { type AuthOutcome, outcomeMessageKey, verifyOwner } from './biometrics';
 import { useLock } from './lockStore';
+import { useGateView } from './lockState';
 
 /**
  * Records when the app leaves the foreground and decides on its return:
@@ -30,15 +30,6 @@ function useAppLockLifecycle(): void {
     });
     return () => subscription.remove();
   }, []);
-}
-
-/** What the gate draws right now. */
-function useGateView(): GateView {
-  const hydrated = useStoresHydrated();
-  const enabled = usePrefs((state) => state.biometricLock);
-  const phase = useLock((state) => state.phase);
-  const away = useLock((state) => state.away);
-  return gateView({ hydrated, enabled, phase, away });
 }
 
 /**
@@ -82,8 +73,13 @@ export function LockGate() {
     const outcome = await verifyOwner({ message: t('lock.prompt'), cancel: t('common.cancel') });
     busy.current = false;
     setPending(false);
-    if (outcome === 'success') useLock.getState().unlock();
-    else setProblem(outcome);
+    if (outcome === 'success') {
+      useLock.getState().unlock();
+      return;
+    }
+    setProblem(outcome);
+    // The message's live region is read on Android only; iOS needs an announcement.
+    if (Platform.OS === 'ios') AccessibilityInfo.announceForAccessibility(t(outcomeMessageKey(outcome)));
   }, [t]);
 
   // Ask once by itself each time the app locks (and on a cold start), and only
@@ -101,6 +97,14 @@ export function LockGate() {
     if (view !== 'none') Keyboard.dismiss();
   }, [view]);
 
+  // Android back must not change the navigation behind the gate (review M4).
+  const gated = view !== 'none';
+  useEffect(() => {
+    if (!gated) return;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => true);
+    return () => subscription.remove();
+  }, [gated]);
+
   if (view === 'none') return null;
   return (
     <View
@@ -109,7 +113,11 @@ export function LockGate() {
       style={[StyleSheet.absoluteFill, styles.gate, { backgroundColor: colors.background }]}
     >
       {view === 'lock' ? (
-        <View style={{ flex: 1, justifyContent: 'center', padding: spacing.xl, gap: spacing.lg }}>
+        // Scrolls so Unlock stays reachable at the largest text sizes (review M5).
+        <ScrollView
+          testID="lock-gate-scroll"
+          contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', padding: spacing.xl, gap: spacing.lg }}
+        >
           <AppText variant="title" align="center" accessibilityRole="header">
             {t('lock.title')}
           </AppText>
@@ -122,7 +130,7 @@ export function LockGate() {
             </AppText>
           ) : null}
           <Button label={t('lock.unlock')} loading={pending} onPress={() => void unlock()} />
-        </View>
+        </ScrollView>
       ) : null}
     </View>
   );

@@ -2,6 +2,8 @@ import { onlineManager } from '@tanstack/react-query';
 import { act, screen } from '@testing-library/react-native';
 import { AccessibilityInfo, Text } from 'react-native';
 
+import { __resetLockForTests } from '@/security/lockStore';
+import { __resetPrefsForTests, usePrefs } from '@/stores/prefs';
 import { renderWithProviders } from '@/test/render';
 
 import { __resetAnnouncementsForTests, FreshnessBanner } from '../FreshnessBanner';
@@ -153,6 +155,21 @@ describe('FreshnessBanner announcements', () => {
     await view.rerender(<FreshnessBanner updatedAt={updatedAt} isFetching isError={false} />);
     expect(screen.getByText('Refreshing')).toBeOnTheScreen();
     expect(announce).not.toHaveBeenCalled();
+  });
+
+  it('stays silent behind the app lock (Task 14 review M3)', async () => {
+    usePrefs.getState().setBiometricLock(true);
+    try {
+      await renderWithProviders(
+        <FreshnessBanner updatedAt={Date.now() - 3 * 60_000} isFetching={false} isError={false} />,
+      );
+      await act(async () => onlineManager.setOnline(false));
+      expect(screen.getByText('You are offline')).toBeOnTheScreen();
+      expect(announce).not.toHaveBeenCalled();
+    } finally {
+      __resetPrefsForTests();
+      __resetLockForTests();
+    }
   });
 
   it('announces the same state again after it ended and came back later', async () => {

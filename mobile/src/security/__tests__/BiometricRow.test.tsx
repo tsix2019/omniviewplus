@@ -1,5 +1,6 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
 import * as LocalAuthentication from 'expo-local-authentication';
+import { AppState, type AppStateStatus, Platform } from 'react-native';
 
 import { usePrefs } from '@/stores/prefs';
 import { resetStores } from '@/test/fixtures';
@@ -23,6 +24,10 @@ beforeEach(async () => {
   LA.hasHardwareAsync.mockReset().mockResolvedValue(true);
   LA.isEnrolledAsync.mockReset().mockResolvedValue(true);
   LA.authenticateAsync.mockReset().mockResolvedValue({ success: true });
+});
+
+afterEach(() => {
+  jest.restoreAllMocks();
 });
 
 describe('BiometricRow', () => {
@@ -71,15 +76,31 @@ describe('BiometricRow', () => {
   it('explains when there is no sensor and does not turn the lock on', async () => {
     LA.hasHardwareAsync.mockResolvedValue(false);
     await renderWithProviders(<BiometricRow />);
+    jest.replaceProperty(Platform, 'OS', 'android');
     await fireEvent(screen.getByRole('switch', SWITCH), 'valueChange', true);
     expect(await screen.findByText('This device has no biometric sensor.')).toBeOnTheScreen();
     expect(usePrefs.getState().biometricLock).toBe(false);
     expect(LA.authenticateAsync).not.toHaveBeenCalled();
   });
 
+  it('on iOS, says Face ID may be turned off for the app rather than missing (review M6)', async () => {
+    // iOS reports no hardware when the user denied the app Face ID.
+    LA.hasHardwareAsync.mockResolvedValue(false);
+    await renderWithProviders(<BiometricRow />);
+    await fireEvent(screen.getByRole('switch', SWITCH), 'valueChange', true);
+    expect(
+      await screen.findByText(
+        'Face ID or Touch ID is not available to OmniViewPlus. If you turned it off for the app, turn it back on in Settings → OmniViewPlus.',
+      ),
+    ).toBeOnTheScreen();
+    expect(usePrefs.getState().biometricLock).toBe(false);
+  });
+
   it('treats a failing availability check as unavailable', async () => {
     LA.hasHardwareAsync.mockRejectedValue(new Error('no module'));
     await renderWithProviders(<BiometricRow />);
+    // The Android switch has another host component; switch the platform after rendering.
+    jest.replaceProperty(Platform, 'OS', 'android');
     await fireEvent(screen.getByRole('switch', SWITCH), 'valueChange', true);
     expect(await screen.findByText('This device has no biometric sensor.')).toBeOnTheScreen();
     expect(usePrefs.getState().biometricLock).toBe(false);
@@ -126,5 +147,33 @@ describe('BiometricRow', () => {
     expect(LA.authenticateAsync).toHaveBeenCalledTimes(1);
     settle({ success: true });
     await waitFor(() => expect(usePrefs.getState().biometricLock).toBe(true));
+  });
+});
+
+describe('BiometricRow after a return to the app (review M7)', () => {
+  let listener: ((next: AppStateStatus) => void) | null;
+
+  beforeEach(() => {
+    listener = null;
+    jest.spyOn(AppState, 'addEventListener').mockImplementation((_type, handler) => {
+      listener = handler as (next: AppStateStatus) => void;
+      return { remove: jest.fn() } as never;
+    });
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('checks the biometrics again, so re-enrolling clears the passcode note', async () => {
+    usePrefs.getState().setBiometricLock(true);
+    LA.isEnrolledAsync.mockResolvedValue(false);
+    await renderWithProviders(<BiometricRow />);
+    await screen.findByText('No Face ID, Touch ID or fingerprint is set up now, so the device passcode unlocks the app.');
+    await waitFor(() => expect(listener).not.toBeNull());
+
+    LA.isEnrolledAsync.mockResolvedValue(true);
+    await act(async () => listener?.('active'));
+    expect(await screen.findByText(SUBTITLE)).toBeOnTheScreen();
   });
 });

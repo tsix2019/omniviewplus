@@ -1,6 +1,6 @@
 import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
 import * as LocalAuthentication from 'expo-local-authentication';
-import { AppState, type AppStateStatus, Text } from 'react-native';
+import { AccessibilityInfo, AppState, type AppStateStatus, BackHandler, Platform, Text } from 'react-native';
 
 import { usePrefs } from '@/stores/prefs';
 import { resetStores } from '@/test/fixtures';
@@ -275,5 +275,73 @@ describe('LockGate', () => {
     await moveTo('active');
     await waitFor(() => expect(authenticateAsync).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(screen.queryByTestId('lock-gate')).toBeNull());
+  });
+});
+
+describe('LockGate hardening (review M4, M5)', () => {
+  let backHandlers: Parameters<typeof BackHandler.addEventListener>[1][];
+
+  beforeEach(() => {
+    backHandlers = [];
+    jest.spyOn(BackHandler, 'addEventListener').mockImplementation((_event, handler) => {
+      backHandlers.push(handler);
+      return {
+        remove: () => {
+          backHandlers = backHandlers.filter((h) => h !== handler);
+        },
+      };
+    });
+  });
+
+  it('swallows the Android back button while the gate is up, and lets it through after unlock', async () => {
+    usePrefs.getState().setBiometricLock(true);
+    const settle = holdPrompt();
+    await renderApp();
+    await waitFor(() => expect(backHandlers).toHaveLength(1));
+    expect(backHandlers[0]({} as never)).toBe(true);
+
+    await settle({ success: true });
+    await waitFor(() => expect(screen.queryByTestId('lock-gate')).toBeNull());
+    expect(backHandlers).toHaveLength(0);
+  });
+
+  it('swallows the back button under the cover too', async () => {
+    usePrefs.getState().setBiometricLock(true);
+    useLock.getState().unlock();
+    await renderApp();
+    await waitFor(() => expect(appStateListener).not.toBeNull());
+    expect(backHandlers).toHaveLength(0);
+    await moveTo('inactive');
+    expect(backHandlers).toHaveLength(1);
+    expect(backHandlers[0]({} as never)).toBe(true);
+  });
+
+  it('keeps the lock screen scrollable so Unlock stays reachable at large text sizes', async () => {
+    usePrefs.getState().setBiometricLock(true);
+    authenticateAsync.mockResolvedValueOnce({ success: false, error: 'not_enrolled' });
+    await renderApp();
+    await screen.findByRole('button', { name: 'Unlock' });
+    expect(screen.getByTestId('lock-gate-scroll').type).toBe('RCTScrollView');
+  });
+
+  it('announces a failure on iOS, where the live region is not read', async () => {
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation(() => {});
+    usePrefs.getState().setBiometricLock(true);
+    authenticateAsync.mockResolvedValueOnce({ success: false, error: 'lockout' });
+    await renderApp();
+    await screen.findByText('Too many failed attempts. Unlock with the device passcode or try again later.');
+    expect(announce).toHaveBeenCalledWith(
+      'Too many failed attempts. Unlock with the device passcode or try again later.',
+    );
+  });
+
+  it('leaves the announcement to the live region on Android', async () => {
+    jest.replaceProperty(Platform, 'OS', 'android');
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation(() => {});
+    usePrefs.getState().setBiometricLock(true);
+    authenticateAsync.mockResolvedValueOnce({ success: false, error: 'user_cancel' });
+    await renderApp();
+    await screen.findByText('Authentication failed. Try again.');
+    expect(announce).not.toHaveBeenCalled();
   });
 });

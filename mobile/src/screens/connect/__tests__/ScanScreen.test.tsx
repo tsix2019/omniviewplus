@@ -1,7 +1,10 @@
-import { fireEvent, screen } from '@testing-library/react-native';
+import { act, fireEvent, screen } from '@testing-library/react-native';
 import { useCameraPermissions } from 'expo-camera';
 import { AccessibilityInfo, AppState, Linking } from 'react-native';
 
+import { __resetLockForTests, useLock } from '@/security/lockStore';
+import { usePrefs } from '@/stores/prefs';
+import { resetStores } from '@/test/fixtures';
 import { renderWithProviders } from '@/test/render';
 
 import ScanScreen from '../ScanScreen';
@@ -144,5 +147,50 @@ describe('ScanScreen', () => {
     permissions.mockImplementation(() => [null, jest.fn(async () => undefined), jest.fn(async () => undefined)]);
     await renderWithProviders(<ScanScreen />);
     expect(screen.getByLabelText('Loading…')).toBeBusy();
+  });
+});
+
+describe('ScanScreen behind the app lock (review M3)', () => {
+  beforeEach(async () => {
+    await resetStores();
+    __resetLockForTests();
+    usePrefs.getState().setBiometricLock(true);
+    jest.spyOn(AppState, 'addEventListener').mockImplementation(
+      () => ({ remove: jest.fn() }) as unknown as ReturnType<typeof AppState.addEventListener>,
+    );
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('keeps the camera off until the owner unlocks', async () => {
+    permission('granted', true);
+    await renderWithProviders(<ScanScreen />);
+    expect(screen.queryByTestId('camera-view')).toBeNull();
+
+    await act(async () => useLock.getState().unlock());
+    expect(screen.getByTestId('camera-view')).toBeOnTheScreen();
+  });
+
+  it('releases the camera the moment the app is covered', async () => {
+    useLock.getState().unlock();
+    permission('granted', true);
+    await renderWithProviders(<ScanScreen />);
+    expect(screen.getByTestId('camera-view')).toBeOnTheScreen();
+
+    await act(async () => useLock.getState().markBackground({ wall: 1, elapsed: 1 }));
+    expect(screen.queryByTestId('camera-view')).toBeNull();
+    await act(async () => useLock.getState().markForeground(false));
+    expect(screen.getByTestId('camera-view')).toBeOnTheScreen();
+  });
+
+  it('does not put the camera prompt over the lock screen', async () => {
+    const { request } = permission('undetermined', true);
+    await renderWithProviders(<ScanScreen />);
+    expect(request).not.toHaveBeenCalled();
+
+    await act(async () => useLock.getState().unlock());
+    expect(request).toHaveBeenCalledTimes(1);
   });
 });
