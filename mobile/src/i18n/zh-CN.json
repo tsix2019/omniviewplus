@@ -473,6 +473,7 @@
     "ackDone": "已确认告警。",
     "ackFailed": "确认告警失败：{{reason}}",
     "hubMissing": "这条通知来自一个未在本 App 中添加的服务端。",
+    "hubSignedOut": "你已退出发出这条通知的服务端。重新登录该服务端后才能打开。",
     "ongoingBody": "{{hub}} 上有严重告警"
   }
 }

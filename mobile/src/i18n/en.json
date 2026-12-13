@@ -473,6 +473,7 @@
     "ackDone": "Alert acknowledged.",
     "ackFailed": "Could not acknowledge the alert: {{reason}}",
     "hubMissing": "This notification is from a server that is not added in this app.",
+    "hubSignedOut": "You are signed out of the server this notification is from. Sign in to it again to open it.",
     "ongoingBody": "Critical alert on {{hub}}"
   }
 }

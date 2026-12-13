@@ -1,0 +1,48 @@
+import * as Notifications from 'expo-notifications';
+
+import { installNotificationHandler, notificationBehavior, setupNotificationCategories } from '../setup';
+
+describe('notification setup', () => {
+  it('shows pushes in the foreground and keeps info quiet', () => {
+    expect(notificationBehavior({ hub: null, alertId: null, event: 'fired', severity: 'critical' })).toEqual({
+      shouldShowBanner: true,
+      shouldShowList: true,
+      shouldPlaySound: true,
+      shouldSetBadge: false,
+    });
+    expect(notificationBehavior({ hub: null, alertId: null, event: 'fired', severity: 'info' }).shouldPlaySound).toBe(false);
+  });
+
+  it('installs the handler', () => {
+    installNotificationHandler();
+    expect(Notifications.setNotificationHandler).toHaveBeenCalledWith({ handleNotification: expect.any(Function) });
+  });
+
+  it('the installed handler reads the push it is given', async () => {
+    installNotificationHandler();
+    const { handleNotification } = jest.mocked(Notifications.setNotificationHandler).mock.calls[0][0]!;
+    const passive = {
+      request: { content: { data: null }, trigger: { type: 'push', payload: { aps: { 'interruption-level': 'passive' } } } },
+    };
+    await expect(handleNotification(passive as never)).resolves.toMatchObject({
+      shouldShowBanner: true,
+      shouldPlaySound: false,
+    });
+  });
+
+  it('registers the acknowledge action for fired alerts', async () => {
+    await setupNotificationCategories((key) => `t:${key}`, true);
+    expect(Notifications.setNotificationCategoryAsync).toHaveBeenCalledWith('OVP_ALERT_FIRED', [
+      {
+        identifier: 'ack',
+        buttonTitle: 't:push.ackAction',
+        options: { opensAppToForeground: true, isAuthenticationRequired: true, isDestructive: false },
+      },
+    ]);
+  });
+
+  it('registers the category without the button when no hub lets this user acknowledge', async () => {
+    await setupNotificationCategories((key) => `t:${key}`, false);
+    expect(Notifications.setNotificationCategoryAsync).toHaveBeenCalledWith('OVP_ALERT_FIRED', []);
+  });
+});
