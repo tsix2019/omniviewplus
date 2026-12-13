@@ -1555,5 +1555,50 @@
       "conflict": "这个地址或独立域名已被另一个状态页使用。",
       "limit": "最多只能有 50 个状态页。"
     }
+  },
+  "mobileDevices": {
+    "title": "手机设备",
+    "intro": "通过 OmniViewPlus App 与本服务端配对的手机。吊销后该手机立即退出登录，桌面小组件也不再更新。",
+    "add": "添加手机",
+    "empty": "还没有配对的手机。",
+    "columns": { "name": "名称", "platform": "平台", "appVersion": "App 版本", "lastSeen": "最近在线", "push": "推送", "actions": "操作" },
+    "platform": { "ios": "iOS", "android": "安卓" },
+    "never": "从未",
+    "pushOn": "已开启",
+    "pushOff": "未开启",
+    "revoke": "吊销",
+    "revokeTitle": "吊销手机",
+    "revokeNamed": "吊销 {name}",
+    "confirmRevoke": "吊销「{name}」？该手机上的 App 会立即退出登录。",
+    "revoked": "已吊销。",
+    "loadFailed": "无法加载手机列表：{message}",
+    "revokeFailed": "吊销失败：{message}",
+    "pair": {
+      "title": "添加手机",
+      "scan": "在 OmniViewPlus App 里选择「添加服务端」并扫描此二维码。",
+      "orCode": "也可以在 App 里输入服务端地址和配对码：",
+      "qrLabel": "配对二维码",
+      "address": "服务端地址",
+      "code": "配对码",
+      "expiresIn": "{time} 后过期。",
+      "waiting": "正在等待手机…",
+      "expired": "配对码已过期。",
+      "renew": "重新生成",
+      "close": "关闭",
+      "paired": "「{name}」已配对。",
+      "startFailed": "无法开始配对：{message}"
+    }
+  },
+  "appChannel": {
+    "typeName": "手机 App",
+    "recipients": "发送给",
+    "allUsers": "所有用户的手机",
+    "someUsers": "以下用户的手机",
+    "userIds": "用户 ID，用英文逗号分隔",
+    "userIdsInvalid": "请填写用逗号分隔的数字用户 ID。",
+    "relay": "推送中继地址",
+    "relayPlaceholder": "https://relay.example.com",
+    "relayHint": "只有管理员可以设置。留空则使用本服务端内置的中继。服务端没有内置中继时，保存会提示「尚未配置推送中继」（push relay is not configured）：请部署中继（见 deploy/RELAY.md），或改用 ntfy、Bark 等渠道。",
+    "phoneSettings": "每台手机在 App 的通知设置里自行选择最低级别，以及推送是否显示告警详情。"
   }
 }

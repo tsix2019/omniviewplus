@@ -1555,5 +1555,50 @@
       "conflict": "Another status page already uses this address or custom domain.",
       "limit": "There can be at most 50 status pages."
     }
+  },
+  "mobileDevices": {
+    "title": "Phones",
+    "intro": "Phones paired with this hub through the OmniViewPlus app. Revoking a phone signs it out at once and its widgets stop updating.",
+    "add": "Add phone",
+    "empty": "No phones yet.",
+    "columns": { "name": "Name", "platform": "Platform", "appVersion": "App version", "lastSeen": "Last seen", "push": "Push", "actions": "Actions" },
+    "platform": { "ios": "iOS", "android": "Android" },
+    "never": "Never",
+    "pushOn": "On",
+    "pushOff": "Off",
+    "revoke": "Revoke",
+    "revokeTitle": "Revoke phone",
+    "revokeNamed": "Revoke {name}",
+    "confirmRevoke": "Revoke \"{name}\"? The app on that phone is signed out at once.",
+    "revoked": "Phone revoked.",
+    "loadFailed": "Could not load your phones: {message}",
+    "revokeFailed": "Could not revoke the phone: {message}",
+    "pair": {
+      "title": "Add a phone",
+      "scan": "In the OmniViewPlus app, choose Add hub and scan this code.",
+      "orCode": "Or enter the hub address and the pairing code in the app:",
+      "qrLabel": "Pairing QR code",
+      "address": "Hub address",
+      "code": "Pairing code",
+      "expiresIn": "Expires in {time}.",
+      "waiting": "Waiting for the phone…",
+      "expired": "This code has expired.",
+      "renew": "New code",
+      "close": "Close",
+      "paired": "{name} is paired.",
+      "startFailed": "Could not start pairing: {message}"
+    }
+  },
+  "appChannel": {
+    "typeName": "Phone app",
+    "recipients": "Send to",
+    "allUsers": "The phones of every user",
+    "someUsers": "The phones of these users",
+    "userIds": "User IDs, separated by commas",
+    "userIdsInvalid": "Enter user IDs as numbers separated by commas.",
+    "relay": "Push relay address",
+    "relayPlaceholder": "https://relay.example.com",
+    "relayHint": "Only an administrator can set this. Leave empty to use the relay built into this hub. When the hub has none, saving fails with \"push relay is not configured\": run a relay (see deploy/RELAY.md) or use ntfy or Bark instead.",
+    "phoneSettings": "Each phone picks its own minimum severity and whether pushes show alert details, in the notification settings of the app."
   }
 }
