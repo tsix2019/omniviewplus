@@ -1,11 +1,13 @@
 // The agent's hardware and network documents (GET /api/v1/devices/{id}/inventory)
 // are free-form JSON in the API (phase 1 spec 6.1); the agent writes them in
 // agent/inventory. The hub stores them as sent, so read them defensively: any
-// field may be missing or of the wrong type, and text may hold control or bidi
-// characters.
+// field may be missing or of the wrong type, and text may hold control or
+// format (bidi, zero-width) characters.
 //
 // They hold MAC and public IP addresses, so the inventory query is never
 // written to the disk cache (preflight C3, src/data/persist.ts PERSISTED_PARTS).
+
+import { stripHidden } from '@/format/text';
 
 type Obj = Record<string, unknown>;
 
@@ -13,13 +15,10 @@ function obj(value: unknown): Obj | null {
   return typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Obj) : null;
 }
 
-// C0 and C1 controls, and the bidi marks, embeddings, overrides and isolates.
-const HIDDEN = /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
-
-/** Text to show: controls and bidi characters removed, trimmed; null when nothing is left. */
+/** Text to show: control and format (bidi, zero-width) characters removed, trimmed; null when nothing is left. */
 function str(value: unknown): string | null {
   if (typeof value !== 'string') return null;
-  const text = value.replace(HIDDEN, '').trim();
+  const text = stripHidden(value);
   return text === '' ? null : text;
 }
 

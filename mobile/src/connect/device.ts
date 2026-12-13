@@ -3,13 +3,14 @@ import * as Device from 'expo-device';
 import { Platform } from 'react-native';
 
 import type { MobileDeviceInfo, MobilePlatform } from '@/api/mobileAuth';
+import { stripHidden } from '@/format/text';
 
 const MAX_NAME_CHARS = 64;
 
 // The hub also drops control and format (bidi) characters from names and
 // refuses a name that is empty afterwards, so they must not count as text.
 function clean(name: string | null | undefined): string {
-  return (name ?? '').replace(/[\p{Cc}\p{Cf}]/gu, '').trim();
+  return stripHidden(name ?? '');
 }
 
 /**

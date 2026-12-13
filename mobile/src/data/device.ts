@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useMemo } from 'react';
 
 import type { StreamEvent, StreamState } from '@/api/stream';
-import type { DeviceDetail, ProbeList, SnapshotKind, StreamMetrics } from '@/api/types';
+import type { DeviceDetail, ProbeList, SnapshotKind, StreamDeviceStatus, StreamMetrics } from '@/api/types';
 import { RANGE_REFRESH_MS, rangeWindow, type RangeKey } from '@/charts/ranges';
 
 import type { ChartDef } from './deviceModel';
@@ -15,7 +15,15 @@ import {
   fetchSnapshot,
 } from './fetchers';
 import { keys } from './keys';
-import { applyMetrics, applyProbeResult, parseAlert, parseMetrics, parseProbe, parseSnapshotNotice } from './live';
+import {
+  applyMetrics,
+  applyProbeResult,
+  parseAlert,
+  parseDeviceStatus,
+  parseMetrics,
+  parseProbe,
+  parseSnapshotNotice,
+} from './live';
 import { invalidateLive, mergeLive } from './liveCache';
 import { useActiveHubId, useHubQuery } from './useHubQuery';
 import { useLiveTopics } from './useLiveTopics';
@@ -66,15 +74,43 @@ export function useDeviceMetrics(id: number | null, chart: ChartDef, range: Rang
   );
 }
 
+/**
+ * The device topic, plus overview for the device's connect and disconnect
+ * events (the hub publishes device.status only there), as the web device page
+ * does (web/src/stores/device.ts). Overview also brings every device's
+ * device.summary every 5 s; those are ignored.
+ */
 export function deviceTopics(id: number): string[] {
-  return [`device:${id}`, 'alerts'];
+  return [`device:${id}`, 'overview', 'alerts'];
+}
+
+/**
+ * The device connected or disconnected (device.status on overview). The
+ * status follows the hub's rule (hub/api/handlers_devices_read.go
+ * DeviceStatus): online while connected, never before the first connection,
+ * offline otherwise. The latest values stay, as the hub keeps them. last_seen
+ * never moves back. Same object for another device or when nothing changes.
+ */
+export function applyDetailStatus(detail: DeviceDetail, event: StreamDeviceStatus): DeviceDetail {
+  const { device } = detail;
+  if (event.id !== device.id) return detail;
+  const lastSeen = Math.max(device.last_seen, event.last_seen);
+  const status = event.online ? 'online' : lastSeen > 0 ? 'offline' : 'never';
+  if (device.online === event.online && device.status === status && device.last_seen === lastSeen) return detail;
+  return { ...detail, device: { ...device, online: event.online, status, last_seen: lastSeen } };
 }
 
 /**
  * A report of the device: its latest values, and the device is online (only a
- * connected agent reports). The device topic carries no status event, so
- * without this an offline device that comes back would stay offline on
- * screen. last_seen never moves back. Same object when nothing changes.
+ * connected agent reports, and the hub publishes a report before it marks the
+ * agent offline, on the same stream). This also covers a reconnect whose
+ * device.status was missed. last_seen never moves back. Same object when
+ * nothing changes.
+ *
+ * Known gap (review minor 3): a report published just before the agent
+ * disconnected can arrive after a refetch that already said offline; the
+ * device then shows online until the device.status event that follows it on
+ * the stream, or the next refetch.
  */
 export function applyDeviceMetrics(detail: DeviceDetail, event: StreamMetrics): DeviceDetail {
   const next = applyMetrics(detail, event);
@@ -85,8 +121,8 @@ export function applyDeviceMetrics(detail: DeviceDetail, event: StreamMetrics): 
 }
 
 /**
- * Live metrics, probe results, snapshot notices and alerts of one device while
- * its screen is focused. Events are merged into the active hub's cached
+ * Live metrics, connection status, probe results, snapshot notices and alerts
+ * of one device while its screen is focused. Events are merged into the active hub's cached
  * queries through ./liveCache.ts (owner-checked, never creating a query).
  */
 export function useDeviceLive(id: number | null): StreamState {
@@ -102,6 +138,13 @@ export function useDeviceLive(id: number | null): StreamState {
           const metrics = parseMetrics(event.data);
           if (metrics) {
             mergeLive<DeviceDetail>(client, hubId, keys.device(id), (old) => applyDeviceMetrics(old, metrics));
+          }
+          break;
+        }
+        case 'device.status': {
+          const status = parseDeviceStatus(event.data);
+          if (status && status.id === id) {
+            mergeLive<DeviceDetail>(client, hubId, keys.device(id), (old) => applyDetailStatus(old, status));
           }
           break;
         }
@@ -123,8 +166,8 @@ export function useDeviceLive(id: number | null): StreamState {
           const alert = parseAlert(event.data);
           if (alert === null || alert.device_id !== id) break;
           invalidateLive(client, hubId, keys.deviceAlerts(id));
-          // The hub has no status event on the device topic; its offline
-          // alert is the live sign that the device went away or came back.
+          // A backstop for a missed device.status: the offline alert means
+          // the device went away or came back.
           if (alert.kind === 'offline') invalidateLive(client, hubId, keys.device(id));
           break;
         }

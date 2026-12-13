@@ -7,7 +7,14 @@ import type { Alert, Device, DeviceDetail, Inventory, ProbeList } from '@/api/ty
 import { useHubs, type HubRecord } from '@/stores/hubs';
 import { queryParams, resetTestState, seedHub, testQueryClient } from '@/test/fakeHub';
 
-import { applyDeviceMetrics, deviceTopics, useDeviceLive, useDeviceMetrics, useInventory } from '../device';
+import {
+  applyDetailStatus,
+  applyDeviceMetrics,
+  deviceTopics,
+  useDeviceLive,
+  useDeviceMetrics,
+  useInventory,
+} from '../device';
 import { DEVICE_CHARTS } from '../deviceModel';
 import { keys } from '../keys';
 import { cacheOwner } from '../owner';
@@ -148,6 +155,38 @@ describe('useInventory', () => {
   });
 });
 
+describe('applyDetailStatus', () => {
+  it('follows the hub rule for the status: online, offline, or never connected', () => {
+    const online: DeviceDetail = { device: device({ last_seen: 5 }), latest: [] };
+    expect(applyDetailStatus(online, { id: 4, online: false, last_seen: 6 }).device).toMatchObject({
+      online: false,
+      status: 'offline',
+      last_seen: 6,
+    });
+    const never: DeviceDetail = { device: device({ online: false, status: 'never', last_seen: 0 }), latest: [] };
+    expect(applyDetailStatus(never, { id: 4, online: false, last_seen: 0 })).toBe(never);
+    expect(applyDetailStatus(never, { id: 4, online: true, last_seen: 3 }).device).toMatchObject({
+      online: true,
+      status: 'online',
+      last_seen: 3,
+    });
+  });
+
+  it('changes nothing for another device or a repeated event', () => {
+    const detail: DeviceDetail = { device: device({ last_seen: 5 }), latest: [] };
+    expect(applyDetailStatus(detail, { id: 5, online: false, last_seen: 6 })).toBe(detail);
+    expect(applyDetailStatus(detail, { id: 4, online: true, last_seen: 5 })).toBe(detail);
+  });
+
+  it('never moves last_seen back', () => {
+    const detail: DeviceDetail = { device: device({ last_seen: 9 }), latest: [] };
+    expect(applyDetailStatus(detail, { id: 4, online: false, last_seen: 6 }).device).toMatchObject({
+      status: 'offline',
+      last_seen: 9,
+    });
+  });
+});
+
 describe('applyDeviceMetrics', () => {
   it('upserts the latest values and marks a reporting device online', () => {
     const before: DeviceDetail = { device: device({ online: false, status: 'offline', last_seen: 1 }), latest: [] };
@@ -177,7 +216,8 @@ describe('useDeviceLive', () => {
 
     await renderHook(() => useDeviceLive(4), { wrapper: wrapper(client) });
     expect(useHubStream).toHaveBeenLastCalledWith(deviceTopics(4), expect.any(Function));
-    expect(deviceTopics(4)).toEqual(['device:4', 'alerts']);
+    // overview carries device.status (as on the web device page, web/src/stores/device.ts).
+    expect(deviceTopics(4)).toEqual(['device:4', 'overview', 'alerts']);
 
     await act(async () => {
       lastOnEvent()({ event: 'metrics', data: { ts: 5, samples: [{ metric: 'cpu.usage', label: '', value: 42 }] } });
@@ -218,6 +258,54 @@ describe('useDeviceLive', () => {
 
     await act(async () => lastOnEvent()({ event: 'alert.fired', data: alert({ kind: 'offline', key: 'offline' }) }));
     expect(client.getQueryState(detailKey)?.isInvalidated).toBe(true);
+  });
+
+  it('reloads the device when its offline alert resolves', async () => {
+    const fake = await seedHub();
+    const client = testQueryClient();
+    const offline = device({ online: false, status: 'offline' });
+    const detailKey = seed<DeviceDetail>(client, fake.hub, keys.device(4), { device: offline, latest: [] });
+    await renderHook(() => useDeviceLive(4), { wrapper: wrapper(client) });
+
+    const resolved = alert({ kind: 'offline', key: 'offline', resolved_at: 2 });
+    await act(async () => lastOnEvent()({ event: 'alert.resolved', data: resolved }));
+    expect(client.getQueryState(detailKey)?.isInvalidated).toBe(true);
+  });
+
+  it('shows at once when the device disconnects and when it comes back', async () => {
+    const fake = await seedHub();
+    const client = testQueryClient();
+    const latest = [{ metric: 'cpu.usage', label: '', ts: 5, value: 42 }];
+    const online: DeviceDetail = { device: device({ last_seen: 5 }), latest };
+    const detailKey = seed(client, fake.hub, keys.device(4), online);
+    await renderHook(() => useDeviceLive(4), { wrapper: wrapper(client) });
+
+    await act(async () => lastOnEvent()({ event: 'device.status', data: { id: 4, online: false, last_seen: 7 } }));
+    let detail = client.getQueryData<DeviceDetail>(detailKey);
+    expect(detail?.device).toMatchObject({ online: false, status: 'offline', last_seen: 7 });
+    // The latest values stay, as the hub keeps them for an offline device.
+    expect(detail?.latest).toBe(latest);
+    // A merge keeps the time of the last full fetch.
+    expect(client.getQueryState(detailKey)?.dataUpdatedAt).toBe(1000);
+
+    await act(async () => lastOnEvent()({ event: 'device.status', data: { id: 4, online: true, last_seen: 9 } }));
+    detail = client.getQueryData<DeviceDetail>(detailKey);
+    expect(detail?.device).toMatchObject({ online: true, status: 'online', last_seen: 9 });
+  });
+
+  it('ignores status events and summaries of other devices', async () => {
+    const fake = await seedHub();
+    const client = testQueryClient();
+    const detail: DeviceDetail = { device: device(), latest: [] };
+    const detailKey = seed(client, fake.hub, keys.device(4), detail);
+    await renderHook(() => useDeviceLive(4), { wrapper: wrapper(client) });
+
+    await act(async () => {
+      lastOnEvent()({ event: 'device.status', data: { id: 5, online: false, last_seen: 7 } });
+      lastOnEvent()({ event: 'device.status', data: { id: 4, online: 'no', last_seen: 7 } });
+      lastOnEvent()({ event: 'device.summary', data: { id: 4, cpu: 1, mem: 2, disk_max: 3, rx_bps: 4, tx_bps: 5 } });
+    });
+    expect(client.getQueryData(detailKey)).toBe(detail);
   });
 
   it('ignores malformed events and events for other devices', async () => {

@@ -68,6 +68,16 @@ describe('parseHardware', () => {
     expect(info).toMatchObject({ cores: null, threads: null, mhz: null, memoryTotal: null });
   });
 
+  it('removes every control and format character, as the rest of the app does (\\p{Cc}, \\p{Cf})', () => {
+    // Arabic letter mark, zero-width space and joiners, word joiner, invisible
+    // operators, byte order mark and a soft hyphen are all format characters.
+    const info = parseHardware({
+      cpu: { model: 'N\u061c1\u200b0\u200c0\u200d \u2060Intel\u2064\ufeff\u00ad' },
+      board: { vendor: '\u200b\ufeff' },
+    });
+    expect(info).toMatchObject({ cpuModel: 'N100 Intel', boardVendor: null });
+  });
+
   it('removes control and bidi characters from the text it shows', () => {
     const info = parseHardware({
       cpu: { model: ' Intel\u0007 N100\u202e ' },
