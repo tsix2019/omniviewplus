@@ -1,1 +1,1 @@
-export { default } from '@/screens/tabs/AttentionPlaceholder';
+export { default } from '@/screens/attention/AttentionScreen';

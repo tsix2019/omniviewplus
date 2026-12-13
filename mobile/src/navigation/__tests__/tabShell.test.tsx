@@ -10,7 +10,7 @@ import SettingsRoute from '../../../app/(tabs)/settings/index';
 import SettingsLayout from '../../../app/(tabs)/settings/_layout';
 import TabsLayout from '../../../app/(tabs)/_layout';
 import AlertsPlaceholder from '@/screens/tabs/AlertsPlaceholder';
-import AttentionPlaceholder from '@/screens/tabs/AttentionPlaceholder';
+import AttentionScreen from '@/screens/attention/AttentionScreen';
 import OverviewScreen from '@/screens/overview/OverviewScreen';
 import SettingsPlaceholder from '@/screens/tabs/SettingsPlaceholder';
 import { useHubs } from '@/stores/hubs';
@@ -162,7 +162,7 @@ describe('tab routes', () => {
   it('only re-export the screens from src/screens', () => {
     expect(OverviewRoute).toBe(OverviewScreen);
     expect(AlertsRoute).toBe(AlertsPlaceholder);
-    expect(AttentionRoute).toBe(AttentionPlaceholder);
+    expect(AttentionRoute).toBe(AttentionScreen);
     expect(SettingsRoute).toBe(SettingsPlaceholder);
   });
 });
