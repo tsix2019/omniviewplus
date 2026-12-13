@@ -265,7 +265,8 @@ GET /healthz
 ### 5.3 没有 Apple 开发者账号时
 
 - iOS 的 `direct` 包只能由用户自行签名侧载；免费签名不含推送权限，因此 **iOS 侧载版没有原生推送**，App 内明确提示并引导使用 Bark 或 ntfy。桌面小组件在免费签名下是否可用**未验证**，由实施计划安排实测并把结论写入文档。
-- 安卓推送需要一个 Firebase 项目（免费）的 `google-services.json` 与服务账号；未提供时安卓包不含 FCM，推送入口隐藏。
+- 安卓推送需要一个 Firebase 项目（免费）的 `google-services.json` 与服务账号；未提供时安卓包不含 FCM，推送入口隐藏。带 FCM 的构建也只在用户打开推送之后才注册（决定 P4-u，见 7.3「证书」之后的一条）。
+- v0.6.0 不准备任何推送条件（用户决定 3、决定 P4-c）：发布时中继地址为空，App 渠道默认不可用，App 在没有可用中继时隐藏推送入口。第 14 节的验收 1（被杀后 30 秒内收到推送）要等维护者有了 Firebase、Apple 账号和中继之后才能实测，在此之前标「未验证」。
 
 ## 6. App 结构
 
@@ -359,7 +360,12 @@ App 不提供设备、规则、渠道、用户的配置界面（在网页面板�
   - **已知缺口（评审 I1）**：`performance.now` 在设备休眠时停走（RN 用 `steady_clock`：安卓 `CLOCK_MONOTONIC`、iOS `CLOCK_UPTIME_RAW`，都不计休眠）。离开期间设备休眠过时，把系统时间拨回到离开后 5 分钟以内、且往回拨的量不超过休眠时长加 10 秒，App 无法与一次短暂离开区分，会不经验证直接打开。前提是对方已经拿着**已解锁**的手机（解锁系统本身需要凭据，或者机主交出了手机、安卓智能解锁等）；能得到的也只是相当于离开不到 5 分钟（锁定超时）的免验证。彻底修复需要原生的计入休眠的时钟（安卓 `SystemClock.elapsedRealtime`、iOS `mach_continuous_time`），列为后续工作。
   - 冷启动时锁定；`ovp://pair` 等链接打开的页面在遮罩下等待，解锁后才能看到和操作（配对确认页本来就要用户点「配对」才发送）。
   - 未验证（无模拟器、真机、Mac）：面容/指纹与设备密码的实际流程、防截屏与任务切换器遮挡在真机上的效果、安全存储副本在真机上的读写、休眠加部分回拨的实际表现（按上面的分析预期会放行）。逐项步骤在 `docs/verification/p4-app.md` 第 17 节。
-- 证书：只信任系统证书库；自签证书的服务端需要用户在系统层安装 CA（文档说明），App 不提供「忽略证书错误」开关。安卓 7 起，App 只有在网络安全配置里声明才信任用户安装的 CA，本 App 没有声明（p4-04 Task 15 核对 Expo 模板），所以安卓上这条路走不通，官网写为已知限制（未在设备上验证）。
+- 证书：不提供「忽略证书错误」开关。自签或内部 CA 签发证书的服务端，需要用户在系统层安装 CA（文档说明）。iOS 另需在「证书信任设置」里为它打开完全信任。
+  - 安卓 7 起，App 只有在网络安全配置里声明才信任用户安装的 CA。原规格写「只信任系统证书库」，这样自托管的服务端在安卓上用不了自己的 CA，所以改为信任用户安装的 CA（决定 P4-t，d2b6985）：`mobile/plugins/withAndroidNetworkSecurity.js` 生成 `res/xml/ovp_network_security_config.xml`，只有一个 `<base-config>`，信任锚是 `system` 和 `user`，没有按域名的规则、证书固定或 `debug-overrides`；是否允许明文 HTTP 仍只由原来的 `usesCleartextTraffic` 决定，没有放宽。`pnpm check:manifest` 核对生成的清单和这个文件。
+  - 风险（文档要写明）：这是整部手机的设置，不是按服务端的设置。手机上装的任何 CA，包括企业设备管理装的，都能解密 App 的全部 HTTPS 流量，令牌也在其中；服务端用公共 CA 签发的证书（例如 Let's Encrypt）也一样，因为信任列表对所有服务端都生效。用户只应安装自己掌控的 CA。
+  - 插件不覆盖项目里已有的 `networkSecurityConfig`：这是实现上的要求（遇到已有的配置应报错而不是悄悄替换），当前实现是否已守住见发布前核对（`docs/verification/v0.6.0-release-notes.md`）。
+  - 在设备上的效果（自签证书能连、明文 HTTP 行为不变）未验证，见 `docs/verification/p4-app.md` 第 29 节。
+- FCM 自动初始化（决定 P4-u）：安卓构建把 `firebase_messaging_auto_init_enabled` 设为 `false`（`mobile/plugins/withFcmAutoInitOff.js`）。只有用户在 App 里打开推送，才显式读取 FCM 令牌并向 Google 服务注册；没打开推送的用户，App 不会因为带了 Firebase 而连上 Google 服务。没有 `google-services.json` 的构建（v0.6.0 就是这样，决定 P4-c）根本不含 FCM。
 - 无障碍：所有可点击元素有无障碍标签；支持动态字体；颜色之外另有图标或文字区分级别。
 
 ## 8. 检查更新与联系作者
@@ -401,8 +407,8 @@ App 不提供设备、规则、渠道、用户的配置界面（在网页面板�
 - 工作流 `.github/workflows/mobile.yml`：
   - PR：类型检查、Lint、Jest；`expo prebuild` 两种渠道；安卓 `assembleDebug`。
   - 发布（`v*` 标签）：
-    - 安卓 `direct`：`assembleRelease`，用仓库机密中的密钥库签名，产物 `OmniViewPlus_<version>_android.apk`，其校验和并入 `SHA256SUMS` 后再签名。
-    - iOS `direct`：macOS 运行器上 `xcodebuild archive`（`CODE_SIGNING_ALLOWED=NO`），打包为未签名的 `OmniViewPlus_<version>_ios_unsigned.ipa`。
+    - 安卓 `direct`：先在没有机密的作业里构建**未签名**的 release APK（`OVP_ANDROID_UNSIGNED_RELEASE=1`），再由唯一持有密钥库的作业只用 `zipalign` 和 `apksigner` 签名；这个作业不运行 npm、Gradle 或 Expo 代码。签名后 APK 证书的 SHA-256 必须等于仓库里固定的值（`mobile/release-cert.sha256`，决定 P4-a），签名作业用的构建工具文件也按 SHA-256 固定（`mobile/android-build-tools.sha256`，决定 P4-v）。产物 `OmniViewPlus_<version>_android.apk`，其校验和在 `publish` 作业里并入 `SHA256SUMS` 后再签名。固定值全为零时（v0.6.0 在维护者建好密钥库之前就是这样）跳过手机构建并给出警告，服务端和采集端照常发布。
+    - iOS `direct`：macOS 运行器上归档，不带推送和时效通知权限（决定 P4-b、P4-r），用 ad hoc 签名带上权限声明并核对，打包为 `OmniViewPlus_<version>_ios_unsigned.ipa`，用户再用自己的 Apple ID 重新签名；与安卓受同一个固定值控制。带推送的 iOS 包只在显式设置 `OVP_IOS_PUSH=1` 时由有付费账号和中继的人自己构建。
     - 两端 `store` 渠道：只构建验证，不上传。
 - App 版本号与仓库发布版本一致；安卓 `versionCode` 由版本号计算（`主*10000 + 次*100 + 修订`）。
 - 文档（官网「手机 App」栏，中英文）：安卓安装 APK；iOS 自行签名侧载的方法与限制（无原生推送）；从源码构建；配对步骤；推送的工作方式与隐私；自行部署中继。
@@ -412,11 +418,15 @@ App 不提供设备、规则、渠道、用户的配置界面（在网页面板�
 
 | 事项 | 没有时的后果 |
 |---|---|
-| 安卓签名密钥库（存为仓库机密） | 无法发布可升级的 APK（必须有） |
-| Firebase 项目（`google-services.json` 与服务账号） | 安卓无原生推送 |
-| 一台运行中继的服务器或容器平台 | `app` 渠道不可用 |
-| Apple 开发者账号（推送密钥、签名） | iOS 只能侧载，无原生推送、无实时活动 |
+| 安卓签名密钥库（存为 GitHub Environment `release` 的机密，不是仓库机密），以及仓库里固定的 APK 证书 `mobile/release-cert.sha256`（决定 P4-a） | 发布不带 App（服务端和采集端照常发布）。要发布可升级的 APK，必须有 |
+| 第一次发布之后，把签名作业用的构建工具哈希填进 `mobile/android-build-tools.sha256`（决定 P4-v） | 签名作业每次只打印哈希并警告，不校验 |
+| 发布签名密钥（`OVP_RELEASE_SIGNING_KEY`，第 1 期） | App 的检查更新只显示发布页链接，不提供安装（失败即关闭） |
+| Firebase 项目（`google-services.json` 与服务账号）：**可选**（决定 P4-c、P4-u） | 安卓无原生推送，推送入口隐藏 |
+| 一台运行中继的服务器或容器平台：**可选**。项目不运行公共中继，部署方法见 `deploy/RELAY.md` | `app` 渠道不可用，改用 ntfy、Bark 等渠道 |
+| Apple 开发者账号（推送密钥、签名）：**可选**，只有显式设置 `OVP_IOS_PUSH=1` 的自建 iOS 包才用得上（决定 P4-r） | iOS 只能侧载，无原生推送、无实时活动 |
 | 将来上架：Apple 与 Google Play 开发者账号 | 不影响本期 |
+
+这些步骤只有维护者能做，逐项说明在 `docs/maintainers/mobile.md`，发布前清单在 `docs/verification/v0.6.0-release-notes.md`。
 
 ## 13. 测试要求
 
@@ -429,7 +439,7 @@ App 不提供设备、规则、渠道、用户的配置界面（在网页面板�
 
 ## 14. 验收标准
 
-1. 安卓：安装 APK → 扫码配对 → 30 秒内看到总览；触发一条告警后，App 被系统杀掉的情况下 30 秒内收到推送（需 Firebase 与中继）。
+1. 安卓：安装 APK → 扫码配对 → 30 秒内看到总览；触发一条告警后，App 被系统杀掉的情况下 30 秒内收到推送（需 Firebase 与中继）。**推送这一半未验证**：v0.6.0 不准备中继（决定 3），实测要等维护者具备 Firebase、Apple 账号和中继（`docs/verification/p4-relay.md`、`p4-app.md` 第 22 节）。
 2. 关闭 `app` 渠道后，通过 ntfy 或 Bark 仍能在手机上收到告警。
 3. iOS 26 设备上标签栏和卡片为系统液态玻璃；iOS 18 与安卓 12 设备上正常回退；开启「降低透明度」后为不透明表面。
 4. 在网页吊销手机后，App 下一次请求即退出该服务端，小组件显示需要重新登录。
