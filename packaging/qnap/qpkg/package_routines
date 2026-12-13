@@ -1,0 +1,24 @@
+# shellcheck shell=sh
+######################################################################
+# OmniViewPlus agent: package-specific routines for QDK's qinstall.sh,
+# which sources this file and defines SYS_QPKG_DIR and the CMD_* variables.
+# config.yaml is created on the first installation only and is not listed
+# in QPKG_CONFIG, so upgrades never replace or rename the user's settings.
+# It holds the token, so it is readable by root only.
+######################################################################
+
+pkg_install(){
+    if [ ! -f "$SYS_QPKG_DIR/config.yaml" ]; then
+        $CMD_CP "$SYS_QPKG_DIR/config.yaml.example" "$SYS_QPKG_DIR/config.yaml"
+        $CMD_CHMOD 600 "$SYS_QPKG_DIR/config.yaml"
+    fi
+    if [ ! -d "$SYS_QPKG_DIR/state" ]; then
+        $CMD_MKDIR -p "$SYS_QPKG_DIR/state"
+        $CMD_CHMOD 700 "$SYS_QPKG_DIR/state"
+    fi
+}
+
+# Inlined into the generated .uninstall.sh: remove the link to the help page.
+PKG_PRE_REMOVE="{
+    /bin/rm -f /home/httpd/cgi-bin/qpkg/OmniViewPlusAgent
+}"

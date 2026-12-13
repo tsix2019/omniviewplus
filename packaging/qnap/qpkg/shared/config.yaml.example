@@ -1,0 +1,17 @@
+# OmniViewPlus agent settings. After editing, stop and start the agent in
+# App Center. Reference: https://tsix2019.github.io/omniviewplus/reference/agent-config
+# Only the agent's own keys are allowed: a misspelt key stops the agent, and
+# ovp-agent.log in this directory says why. This file holds the token, so
+# keep it readable by root only (mode 600).
+#
+# Address of your hub, for example "https://mon.example.com", without a user
+# name or password. While it is empty the package starts nothing.
+hub: ""
+# One of the two tokens. In the panel, Settings > Devices > Add device gives
+# a device token for this NAS (token); New enrollment token gives an
+# enrollment token that several devices can use (enroll_token). The agent
+# exchanges an enrollment token for a device token once.
+enroll_token: ""
+token: ""
+# Name shown in the panel. Empty: the host name of the NAS.
+name: ""

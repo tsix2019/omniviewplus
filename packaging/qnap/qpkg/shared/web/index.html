@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OmniViewPlus Agent</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 46rem; margin: 2rem auto; padding: 0 1rem; line-height: 1.55; color: #1f2937; }
+  code, pre { font-family: ui-monospace, monospace; background: #f1f5f9; border-radius: 4px; }
+  code { padding: 0 .25rem; }
+  pre { padding: .75rem; overflow-x: auto; }
+  h2 { margin-top: 2rem; }
+</style>
+</head>
+<body>
+<h1>OmniViewPlus Agent</h1>
+<p>This app sends the metrics of this NAS to your OmniViewPlus hub. It has no settings page; its settings are in one file. The agent runs as root, like every QTS app service.</p>
+<h2>Set it up</h2>
+<ol>
+  <li>In the panel of your hub, open <b>Settings → Devices</b>. <b>Add device</b> gives a device token for this NAS; <b>New enrollment token</b> gives an enrollment token that several devices can use. One of the two is enough.</li>
+  <li>Log in to the NAS with SSH as an administrator and open the settings file:
+<pre>cd "$(/sbin/getcfg OmniViewPlusAgent Install_Path -f /etc/config/qpkg.conf)"
+vi config.yaml</pre></li>
+  <li>Fill in <code>hub</code> (for example <code>"https://mon.example.com"</code>, without a user name or password) and either <code>token</code> or <code>enroll_token</code>, then save. Do not add other keys: a misspelt key stops the agent.</li>
+  <li>In App Center, stop and start OmniViewPlus Agent. The NAS appears in the panel within a minute. If it does not, read <code>ovp-agent.log</code> in the same directory.</li>
+</ol>
+<p>Documentation: <a href="https://tsix2019.github.io/omniviewplus/guide/install-qnap" target="_blank" rel="noopener">tsix2019.github.io/omniviewplus/guide/install-qnap</a></p>
+
+<h1 lang="zh-CN">OmniViewPlus 采集端</h1>
+<div lang="zh-CN">
+<p>本应用把这台 NAS 的指标发送到你的 OmniViewPlus 服务端。它没有设置页面，设置都在一个文件里。与其他 QTS 应用的服务一样，采集端以 root 运行。</p>
+<h2>设置方法</h2>
+<ol>
+  <li>在服务端面板中打开<b>「设置 → 设备」</b>：<b>「添加设备」</b>给出这台 NAS 专用的设备令牌；<b>「新建注册令牌」</b>给出可供多台设备使用的注册令牌。两者有一个即可。</li>
+  <li>以管理员身份 SSH 登录 NAS，打开设置文件：
+<pre>cd "$(/sbin/getcfg OmniViewPlusAgent Install_Path -f /etc/config/qpkg.conf)"
+vi config.yaml</pre></li>
+  <li>填写 <code>hub</code>（例如 <code>"https://mon.example.com"</code>，不要带用户名或密码），再填 <code>token</code> 或 <code>enroll_token</code> 之一，保存。不要添加其他键：拼错的键会让采集端无法启动。</li>
+  <li>在 App Center 中停止并重新启动 OmniViewPlus Agent。一分钟内这台 NAS 会出现在面板上；没有出现时查看同一目录下的 <code>ovp-agent.log</code>。</li>
+</ol>
+<p>文档：<a href="https://tsix2019.github.io/omniviewplus/zh/guide/install-qnap" target="_blank" rel="noopener">tsix2019.github.io/omniviewplus/zh/guide/install-qnap</a></p>
+</div>
+</body>
+</html>

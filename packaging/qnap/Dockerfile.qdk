@@ -1,0 +1,33 @@
+# QNAP's QDK (https://github.com/qnap-dev/QDK) in a container, so that qbuild
+# runs the same way on every machine with Docker. QNAP publishes QDK as a
+# Debian package, not as an image; this installs the pinned release after
+# checking it against the SHA-256 digests GitHub reports for the release.
+# packaging/qnap/build.sh builds it as omniviewplus-qdk:2.5.4 and never
+# pushes it.
+#
+# Not run yet (decision P3-j): the release digests below and the package's
+# dependencies were taken from the plan and are checked by the first CI run.
+FROM ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
+
+ARG TARGETARCH
+ARG QDK_VERSION=2.5.4
+ARG QDK_SHA256_AMD64=b6c0b95b61c11e24b9b50d76a647a7d420fdd5d31d36176e411ab8d604ff55d3
+ARG QDK_SHA256_ARM64=a410242a18dfc622d8dc016716fa739d3c34b412ecfe8a01e165e33d1db51cfd
+
+RUN set -eu; \
+    arch="${TARGETARCH:-amd64}"; \
+    case "$arch" in \
+      amd64) sum="$QDK_SHA256_AMD64" ;; \
+      arm64) sum="$QDK_SHA256_ARM64" ;; \
+      *) echo "QDK $QDK_VERSION has no package for $arch" >&2; exit 1 ;; \
+    esac; \
+    deb="qdk_${QDK_VERSION}_${arch}.deb"; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends ca-certificates curl; \
+    curl -fsSL -o "/tmp/$deb" "https://github.com/qnap-dev/QDK/releases/download/v${QDK_VERSION}/$deb"; \
+    echo "$sum  /tmp/$deb" | sha256sum -c -; \
+    apt-get install -y --no-install-recommends "/tmp/$deb"; \
+    rm -rf "/tmp/$deb" /var/lib/apt/lists/*
+
+WORKDIR /build
+ENTRYPOINT ["qbuild"]
