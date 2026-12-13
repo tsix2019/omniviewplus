@@ -75,7 +75,7 @@ let announce: jest.SpyInstance;
 beforeEach(async () => {
   await resetTestState();
   useHubStream.mockClear();
-  announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation(() => {});
+  announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions').mockImplementation(() => {});
 });
 
 afterEach(() => {
@@ -114,9 +114,12 @@ describe('AlertsScreen', () => {
   it('reads the acknowledgement as part of the row and announces it once the hub confirms', async () => {
     await open('operator');
     expect(rowLabel(9)).not.toContain('Acknowledged');
-    await fireEvent(screen.getByTestId('alert-row-9'), 'accessibilityAction', { nativeEvent: { actionName: 'ack' } });
+    const before = screen.getByTestId('alert-row-9');
+    await fireEvent(before, 'accessibilityAction', { nativeEvent: { actionName: 'ack' } });
     await waitFor(() => expect(rowLabel(9)).toContain('Acknowledged by admin'));
-    await waitFor(() => expect(announce).toHaveBeenCalledWith('Acknowledged by admin'));
+    // The same row, not a new one: a screen reader's focus stays on it.
+    expect(screen.getByTestId('alert-row-9')).toBe(before);
+    await waitFor(() => expect(announce).toHaveBeenCalledWith('Acknowledged by admin', expect.objectContaining({ queue: true })));
   });
 
   it('joins the spoken row with the language pack separator', async () => {
@@ -142,7 +145,8 @@ describe('AlertsScreen', () => {
     await waitFor(() => expect(rowLabel(10)).toContain('Acknowledged by admin'));
     await act(async () => release());
     expect(await screen.findByText('Could not acknowledge the alert')).toBeOnTheScreen();
-    expect(rowLabel(9)).not.toContain('Acknowledged');
+    // The rollback and the banner reach the screen on separate ticks.
+    await waitFor(() => expect(rowLabel(9)).not.toContain('Acknowledged'));
   });
 
   it('offers acknowledging as an accessibility action', async () => {
@@ -165,7 +169,7 @@ describe('AlertsScreen', () => {
     await fireEvent.press(screen.getByRole('button', { name: 'Acknowledge' }));
     expect(await screen.findByText('Could not acknowledge the alert')).toBeOnTheScreen();
     expect(screen.getByText('Your account is not allowed to do this.')).toBeOnTheScreen();
-    expect(screen.queryByText('Acknowledged by admin')).toBeNull();
+    await waitFor(() => expect(screen.queryByText('Acknowledged by admin')).toBeNull());
     // The hub said viewer: acknowledging is hidden from now on.
     await waitFor(() => expect(useHubs.getState().hubs[0].user.role).toBe('viewer'));
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Acknowledge' })).toBeNull());
@@ -177,7 +181,7 @@ describe('AlertsScreen', () => {
     fake.setRoute('GET /api/v1/alerts', { body: { items: [], next_cursor: null } });
     await fireEvent.press(screen.getByRole('button', { name: 'Acknowledge' }));
     expect(await screen.findByText('This alert no longer exists on the server.')).toBeOnTheScreen();
-    expect(announce).toHaveBeenCalledWith('This alert no longer exists on the server.');
+    expect(announce).toHaveBeenCalledWith('This alert no longer exists on the server.', expect.objectContaining({ queue: true }));
     expect(screen.queryByText('Could not acknowledge the alert')).toBeNull();
     expect(await screen.findByText('Nothing is firing')).toBeOnTheScreen();
   });
@@ -187,8 +191,8 @@ describe('AlertsScreen', () => {
     fake.setRoute('POST /api/v1/alerts/9/ack', { status: 409, body: { error: { code: 'conflict', message: 'x' } } });
     await fireEvent.press(screen.getByRole('button', { name: 'Acknowledge' }));
     expect(await screen.findByText('Could not acknowledge the alert')).toBeOnTheScreen();
-    expect(announce).toHaveBeenCalledWith('Could not acknowledge the alert');
-    expect(screen.getByRole('button', { name: 'Acknowledge' })).toBeOnTheScreen();
+    expect(announce).toHaveBeenCalledWith('Could not acknowledge the alert', expect.objectContaining({ queue: true }));
+    expect(await screen.findByRole('button', { name: 'Acknowledge' })).toBeOnTheScreen();
   });
 
   it('notes that more alerts are firing than one page holds', async () => {

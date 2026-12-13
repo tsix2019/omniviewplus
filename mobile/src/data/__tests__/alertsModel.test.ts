@@ -126,6 +126,14 @@ describe('acknowledging in cached lists', () => {
     const escalated = alert(1, { escalated_at: 600 });
     expect(patchListedAlert(known, escalated)).toBe(escalated);
   });
+
+  it('keeps an acknowledgement a stale copy lacks (the hub never clears one)', () => {
+    const acked = alert(1, { acked_by: 'ops', acked_at: 300 });
+    const stale = alert(1, { resolved_at: 500 });
+    expect(patchListedAlert(acked, stale)).toEqual({ ...stale, acked_by: 'ops', acked_at: 300 });
+    const reacked = alert(1, { acked_by: 'ana', acked_at: 400 });
+    expect(patchListedAlert(acked, reacked)).toBe(reacked);
+  });
 });
 
 describe('an acknowledgement answer', () => {

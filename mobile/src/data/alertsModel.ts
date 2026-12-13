@@ -93,12 +93,21 @@ export function revertAck(list: AlertList, id: number, by: string, at: number): 
 /**
  * `next` in place of the cached copy of the same alert. The hub sends its
  * in-memory copy in stream events, which can lack escalated_at; the known
- * time is kept (as the web panel does).
+ * time is kept (as the web panel does). It can also lack an acknowledgement:
+ * the hub stores one before it updates that copy, so a resolve built in
+ * between, arriving after the acknowledgement's answer, carries none. The hub
+ * never clears an acknowledgement (another one only replaces it), so a known
+ * one is kept when `next` has none.
  */
 export function patchListedAlert(known: Alert, next: Alert): Alert {
-  return next.escalated_at === undefined && known.escalated_at !== undefined
-    ? { ...next, escalated_at: known.escalated_at }
-    : next;
+  let out = next;
+  if (next.escalated_at === undefined && known.escalated_at !== undefined) {
+    out = { ...out, escalated_at: known.escalated_at };
+  }
+  if (next.acked_by === '' && known.acked_by !== '') {
+    out = { ...out, acked_by: known.acked_by, acked_at: known.acked_at };
+  }
+  return out;
 }
 
 /**

@@ -87,12 +87,15 @@ export function AlertRow({ alert, canAck, acking, onAck, onOpen }: AlertRowProps
     </Pressable>
   );
 
-  if (!ackable) return row;
+  // Always the same element tree, swipeable or not: swapping a Swipeable-wrapped
+  // row for a bare one when it is acknowledged would remount the row and drop
+  // the screen reader's focus right after its ack action.
   return (
     <Swipeable
+      enabled={ackable}
       friction={2}
       rightThreshold={40}
-      renderRightActions={(_progress, _translation, methods) => (
+      renderRightActions={ackable ? (_progress, _translation, methods) => (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={t('alerts.ack')}
@@ -108,7 +111,7 @@ export function AlertRow({ alert, canAck, acking, onAck, onOpen }: AlertRowProps
             {t('alerts.ack')}
           </AppText>
         </Pressable>
-      )}
+      ) : undefined}
     >
       {row}
     </Swipeable>

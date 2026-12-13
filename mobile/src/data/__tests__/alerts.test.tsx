@@ -252,6 +252,20 @@ describe('useAckAlert', () => {
     await live.unmount();
   });
 
+  it('keeps the acknowledgement when a resolve built before it arrives after the answer', async () => {
+    const answer = alert(9, { acked_by: 'admin', acked_at: 123 });
+    const { fake, client, view } = await setup({ body: answer });
+    const live = await renderHook(() => useAlertsLive(9), { wrapper: wrapper(client) });
+    await act(async () => {
+      view.result.current.mutate(9);
+    });
+    await waitFor(() => expect(view.result.current.isSuccess).toBe(true));
+    // The hub's in-memory copy had no acknowledgement yet when it resolved.
+    await act(async () => lastOnEvent()({ event: 'alert.resolved', data: alert(9, { resolved_at: 500 }) }));
+    expect(detail(client, fake.hub)).toMatchObject({ resolved_at: 500, acked_by: 'admin', acked_at: 123 });
+    await live.unmount();
+  });
+
   it('keeps a resolve that arrived while the acknowledgement was failing', async () => {
     const { fake, client, view } = await setup({ status: 500, body: FAILED });
     let release: () => void = () => {};

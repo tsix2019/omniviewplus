@@ -25,7 +25,10 @@ export interface AckFeedbackOptions {
  * shown when a later one succeeds. The failure clears on the next
  * acknowledgement or `clear()` (a pull to refresh). Results are announced to
  * screen readers on both platforms: a Banner's live region is Android-only
- * and never covers an info banner.
+ * and never covers an info banner. Announcements queue behind what VoiceOver
+ * is saying (iOS); when the alert is gone, `onGone` (which may leave the
+ * screen) runs first and the announcement is high priority, so the screen
+ * change does not cut it off.
  */
 export function useAckFeedback({ onGone }: AckFeedbackOptions = {}) {
   const { t } = useTranslation();
@@ -36,20 +39,28 @@ export function useAckFeedback({ onGone }: AckFeedbackOptions = {}) {
   const acknowledge = useCallback(
     (id: number) => {
       setFailure(null);
-      mutateAsync(id).then(
-        (alert) => {
-          AccessibilityInfo.announceForAccessibility(t('alerts.ackedBy', { user: alert.acked_by }));
-        },
-        (err: unknown) => {
-          const gone = isAlertGone(err);
-          const next: AckFailure = gone
-            ? { id, gone, title: t('alerts.ackGone') }
-            : { id, gone, title: t('alerts.ackFailed'), message: t(apiErrorKey(err)) };
-          setFailure(next);
-          AccessibilityInfo.announceForAccessibility(next.title);
-          if (gone) onGone?.(id);
-        },
-      );
+      mutateAsync(id)
+        .then(
+          (alert) => {
+            AccessibilityInfo.announceForAccessibilityWithOptions(t('alerts.ackedBy', { user: alert.acked_by }), {
+              queue: true,
+            });
+          },
+          (err: unknown) => {
+            const gone = isAlertGone(err);
+            const next: AckFailure = gone
+              ? { id, gone, title: t('alerts.ackGone') }
+              : { id, gone, title: t('alerts.ackFailed'), message: t(apiErrorKey(err)) };
+            setFailure(next);
+            if (gone) onGone?.(id);
+            AccessibilityInfo.announceForAccessibilityWithOptions(next.title, {
+              queue: true,
+              priority: gone ? 'high' : 'default',
+            });
+          },
+        )
+        // Feedback must never turn into an unhandled rejection.
+        .catch(() => {});
     },
     [mutateAsync, onGone, t],
   );

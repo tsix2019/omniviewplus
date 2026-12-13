@@ -62,7 +62,7 @@ afterEach(() => {
 
 beforeEach(async () => {
   await resetTestState();
-  announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation(() => {});
+  announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions').mockImplementation(() => {});
   router.canGoBack.mockReturnValue(true);
   useHubStream.mockClear();
   useLocalSearchParams.mockReturnValue({ id: '9' });
@@ -101,15 +101,17 @@ describe('AlertDetailScreen', () => {
     await fireEvent.press(await screen.findByRole('button', { name: 'Acknowledge' }));
     expect(await screen.findByText('ops')).toBeOnTheScreen();
     expect(screen.queryByRole('button', { name: 'Acknowledge' })).toBeNull();
-    await waitFor(() => expect(announce).toHaveBeenCalledWith('Acknowledged by ops'));
+    await waitFor(() => expect(announce).toHaveBeenCalledWith('Acknowledged by ops', expect.objectContaining({ queue: true })));
   });
 
   it('leaves the screen when acknowledging finds the alert gone (404)', async () => {
     const fake = await open('operator');
     fake.setRoute('POST /api/v1/alerts/9/ack', { status: 404, body: { error: { code: 'not_found', message: 'x' } } });
     await fireEvent.press(await screen.findByRole('button', { name: 'Acknowledge' }));
-    await waitFor(() => expect(router.back).toHaveBeenCalled());
-    expect(announce).toHaveBeenCalledWith('This alert no longer exists on the server.');
+    await waitFor(() => expect(announce).toHaveBeenCalledWith('This alert no longer exists on the server.', expect.objectContaining({ queue: true, priority: 'high' })));
+    // Leaving first, then the announcement, so the screen change does not cut it off.
+    expect(router.back).toHaveBeenCalled();
+    expect(router.back.mock.invocationCallOrder[0]).toBeLessThan(announce.mock.invocationCallOrder[0]);
   });
 
   it('goes to the alert list instead when there is nothing to go back to', async () => {
