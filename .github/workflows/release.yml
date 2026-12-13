@@ -171,7 +171,7 @@ jobs:
       # pinned: the cask hook and the checks of the manifests depend on what
       # this version writes.
       - name: Build, sign and upload
-        uses: goreleaser/goreleaser-action@v7
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           distribution: goreleaser
           version: v2.20.6
@@ -239,6 +239,17 @@ jobs:
       # For the packages job, which pushes them after the publish job. The
       # paths' common parent is dist/, so the artifact holds
       # homebrew/Casks/ovp-agent.rb and scoop/ovp-agent.json.
+      #
+      # overwrite: true, here and in the next two uploads, so that "Re-run
+      # failed jobs" on this job does not fail on the artifact an earlier
+      # attempt left. That is safe because no consumer trusts an artifact by
+      # its name: package-manifests must match this attempt's manifests job
+      # output, byte for byte (packages job), and is checked again against the
+      # published, signature-verified SHA256SUMS; the WinGet files must match
+      # the hashes in this attempt's job summary (the documented
+      # sha256sum --check); openwrt-input is checked against its signed
+      # SHA256SUMS by openwrt-prepare. A stale or swapped artifact fails those
+      # checks instead of being used.
       - name: Keep the Homebrew cask and the Scoop manifest
         uses: actions/upload-artifact@v7
         with:
@@ -248,7 +259,7 @@ jobs:
             dist/scoop
           if-no-files-found: error
           retention-days: 7
-          overwrite: false
+          overwrite: true
 
       # For the manual pull request to microsoft/winget-pkgs
       # (docs/maintainers/package-managers.md). Kept for the default
@@ -259,7 +270,7 @@ jobs:
           name: winget-manifests
           path: dist/winget
           if-no-files-found: error
-          overwrite: false
+          overwrite: true
 
       # The OpenWrt agent package repackages these archives. The draft's
       # assets cannot be downloaded without a token, so the SDK gets them from
@@ -275,6 +286,7 @@ jobs:
             dist/ovp-agent_*_linux_*.tar.gz
           if-no-files-found: error
           retention-days: 7
+          overwrite: true
 
   # OpenWrt packages (phase 3 spec, sections 3.3 and 3.4; decision P3-e): the
   # SDK repackages the release's own agent archives, signs the package feeds
@@ -781,18 +793,22 @@ jobs:
   # the release job; this job pushes them to tsix2019/omniviewplus-packages
   # once the release is published, so their download URLs work and point at
   # a checked release. Pre-releases and versions with build metadata are
-  # never pushed (the rule of the publish step). It changes exactly
-  # Casks/ovp-agent.rb and ovp-agent.json; the repository also holds the
-  # unRAID templates (phase 3 plan 3), which it never touches.
+  # never pushed (the rule of the publish step), and neither is a version
+  # that is not newer than the one already there: no rollback by a re-run or
+  # a backport tag. It changes exactly Casks/ovp-agent.rb and
+  # ovp-agent.json; the repository also holds the unRAID templates (phase 3
+  # plan 3), which it never touches.
   #
-  # OVP_PKG_REPO_TOKEN appears only in the env of the last step, which runs
-  # nothing but git push; git reads it through a credential helper from that
-  # environment, so it is never on a command line, in a URL, in .git/config
-  # or printed. Every step before it runs without the token: the artifact
-  # must match the release job's hash output (artifacts are writable by every
-  # job of the run), and every download in the two manifests must be an agent
-  # archive of this tag whose hash is its line in the published SHA256SUMS,
-  # after that file's signature is verified (the archives are not
+  # OVP_PKG_REPO_TOKEN is a secret of the "release" environment, whose
+  # deployment rule admits only v* tags (docs/maintainers/package-managers.md).
+  # It appears only in the env of the last step, which runs nothing but git
+  # push; git reads it through a credential helper from that environment, so
+  # it is never on a command line, in a URL, in .git/config or printed. Every
+  # step before it runs without the token: the artifact must match the
+  # release job's hash output (artifacts are writable by every job of the
+  # run), and every download in the two manifests must be an agent archive
+  # of this tag whose hash is its line in the published SHA256SUMS, after
+  # that file's signature is verified (the archives are not
   # byte-reproducible, so manifests of another attempt are refused). Without
   # the secret nothing is pushed and the release still succeeds.
   packages:
@@ -802,6 +818,7 @@ jobs:
       !cancelled() && needs.publish.result == 'success' &&
       !contains(github.ref_name, '-') && !contains(github.ref_name, '+')
     runs-on: ubuntu-latest
+    environment: release
     permissions:
       contents: read
     env:
@@ -884,13 +901,34 @@ jobs:
       # Without any token: the repository is public. A clone that fails
       # (the repository does not exist yet) is fatal only if the secret is
       # set; the push step decides. Refuses links where the two files go, so
-      # that the copy cannot write to any other file of the repository, and
-      # commits only the two paths.
+      # that the copy cannot write to any other file of the repository.
+      # Pushes only a version newer than every version already there (as
+      # MAJOR.MINOR.PATCH numbers): an older one (a re-run of an old release's
+      # job, a backport tag) is skipped with a notice, and the same version is
+      # already done. Commits only the two paths.
       - name: Prepare the commit
         id: commit
         run: |
           set -eu
           version="${GITHUB_REF_NAME#v}"
+          # MAJOR.MINOR.PATCH, at most 9 digits each, no leading zeros.
+          semver() {
+            printf '%s\n' "$1" | grep -Eqx '(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})'
+          }
+          # newer A B: version A is greater than version B.
+          newer() {
+            for i in 1 2 3; do
+              a=$(printf '%s' "$1" | cut -d . -f "$i")
+              b=$(printf '%s' "$2" | cut -d . -f "$i")
+              if [ "$a" -gt "$b" ]; then return 0; fi
+              if [ "$a" -lt "$b" ]; then return 1; fi
+            done
+            return 1
+          }
+          if ! semver "$version"; then
+            echo "::error::$GITHUB_REF_NAME is not vMAJOR.MINOR.PATCH"
+            exit 1
+          fi
           if ! GIT_TERMINAL_PROMPT=0 git clone --quiet --depth 1 --no-tags "https://github.com/$SIDE_REPO.git" side; then
             echo "::warning::could not clone $SIDE_REPO"
             echo "cloned=false" >>"$GITHUB_OUTPUT"
@@ -908,6 +946,37 @@ jobs:
               exit 1
             fi
           done
+          have=""
+          if [ -f side/Casks/ovp-agent.rb ]; then
+            v=$(sed -n 's/^  version "\(.*\)"$/\1/p' side/Casks/ovp-agent.rb)
+            if [ "$(grep -c -E '^[[:space:]]*version[[:space:]]' side/Casks/ovp-agent.rb || true)" -ne 1 ] || ! semver "$v"; then
+              echo "::error::Casks/ovp-agent.rb in $SIDE_REPO has no single MAJOR.MINOR.PATCH version line; fix the repository by hand"
+              exit 1
+            fi
+            have="$have $v"
+          fi
+          if [ -f side/ovp-agent.json ]; then
+            if ! v=$(jq -r 'if type == "object" and (.version | type) == "string" then .version else error("no version") end' side/ovp-agent.json) ||
+              ! semver "$v"; then
+              echo "::error::ovp-agent.json in $SIDE_REPO has no MAJOR.MINOR.PATCH version; fix the repository by hand"
+              exit 1
+            fi
+            have="$have $v"
+          fi
+          same=0
+          for v in $have; do
+            if newer "$v" "$version"; then
+              echo "::notice::$SIDE_REPO already has ovp-agent $v, which is newer than $version: not pushed (no rollback)"
+              echo "push=false" >>"$GITHUB_OUTPUT"
+              exit 0
+            fi
+            if [ "$v" = "$version" ]; then same=$((same + 1)); fi
+          done
+          if [ "$same" -eq 2 ]; then
+            echo "$SIDE_REPO already has ovp-agent $version: nothing to push"
+            echo "push=false" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
           mkdir -p side/Casks
           cp manifests/homebrew/Casks/ovp-agent.rb side/Casks/ovp-agent.rb
           cp manifests/scoop/ovp-agent.json side/ovp-agent.json
@@ -929,18 +998,50 @@ jobs:
           echo "push=true" >>"$GITHUB_OUTPUT"
           echo "branch=$branch" >>"$GITHUB_OUTPUT"
 
-      # The only step with OVP_PKG_REPO_TOKEN. Git asks the credential helper
-      # (given in GIT_CONFIG_*, not on the command line or in .git/config),
-      # which prints the token to git alone and only for "get". Tracing is
-      # switched off so that git cannot log the request.
+      # The only step with OVP_PKG_REPO_TOKEN. Defence in depth against an
+      # environment that an earlier step of this job changed ($GITHUB_ENV,
+      # $GITHUB_PATH, ~/.gitconfig):
+      # - sh (dash) rather than bash, so BASH_ENV is never sourced; BASH_ENV,
+      #   ENV and the LD_* loader variables are also emptied for this step
+      #   (step env takes precedence over $GITHUB_ENV);
+      # - PATH is /usr/bin:/bin, git is /usr/bin/git, and every other
+      #   variable is removed before git runs (awk prints only the names);
+      # - git ignores global and system config (GIT_CONFIG_GLOBAL=/dev/null,
+      #   GIT_CONFIG_NOSYSTEM), runs no hooks (core.hooksPath=/dev/null),
+      #   allows only https, and the clone's .git/config may hold only what
+      #   git clone writes (no url.*.insteadOf, include or credential keys);
+      # - the push goes to the explicit https://github.com URL, and the
+      #   credential helper (in GIT_CONFIG_*, not on a command line or in a
+      #   file) is set for https://github.com only and answers only "get"
+      #   for protocol=https and host=github.com.
+      # Code that ran earlier in this job could still read this process's
+      # environment through /proc; the earlier steps run only first-party
+      # actions, gh and this repository's code.
       - name: Push to tsix2019/omniviewplus-packages
+        shell: sh
         env:
           OVP_PKG_REPO_TOKEN: ${{ secrets.OVP_PKG_REPO_TOKEN }}
           CLONED: ${{ steps.commit.outputs.cloned }}
           PUSH: ${{ steps.commit.outputs.push }}
           BRANCH: ${{ steps.commit.outputs.branch }}
+          BASH_ENV: ""
+          ENV: ""
+          LD_PRELOAD: ""
+          LD_LIBRARY_PATH: ""
+          LD_AUDIT: ""
         run: |
           set -eu
+          PATH=/usr/bin:/bin
+          export PATH
+          # Names only (awk never prints a value); not "while read", whose
+          # subshell would keep the variables.
+          names=$(awk 'BEGIN { for (k in ENVIRON) print k }')
+          for v in $names; do
+            case "$v" in
+              PATH | OVP_PKG_REPO_TOKEN | CLONED | PUSH | BRANCH | SIDE_REPO | RUNNER_TEMP) ;;
+              *) unset "$v" 2>/dev/null || true ;;
+            esac
+          done
           if [ -z "${OVP_PKG_REPO_TOKEN:-}" ]; then
             echo "::notice::OVP_PKG_REPO_TOKEN is not set: the manifests are not pushed (docs/maintainers/package-managers.md). They are in the package-manifests artifact of this run."
             exit 0
@@ -953,19 +1054,28 @@ jobs:
             echo "nothing to push"
             exit 0
           fi
-          unset GIT_TRACE GIT_TRACE_CURL GIT_TRACE_PACKET GIT_TRACE_SETUP GIT_CURL_VERBOSE GIT_ASKPASS SSH_ASKPASS
-          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1
-          export GIT_CONFIG_COUNT=2
+          if /usr/bin/git config --file side/.git/config --name-only --list |
+            grep -v -x -E 'core\.(repositoryformatversion|filemode|bare|logallrefupdates)|remote\.origin\.(url|fetch|tagopt)|branch\..+\.(remote|merge)|extensions\.(objectformat|refstorage)'; then
+            echo "::error::unexpected settings in the clone's .git/config (above); not pushing"
+            exit 1
+          fi
+          HOME="$RUNNER_TEMP/push-home"
+          mkdir -p "$HOME"
+          export HOME GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0
+          export GIT_CONFIG_COUNT=5
           export GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0=
-          export GIT_CONFIG_KEY_1=credential.helper
+          export GIT_CONFIG_KEY_1=core.hooksPath GIT_CONFIG_VALUE_1=/dev/null
+          export GIT_CONFIG_KEY_2=protocol.allow GIT_CONFIG_VALUE_2=never
+          export GIT_CONFIG_KEY_3=protocol.https.allow GIT_CONFIG_VALUE_3=always
+          export GIT_CONFIG_KEY_4=credential.https://github.com.helper
           # The helper is shell code for git to run, so its quotes and
           # variables are meant literally here (SC2016, SC2089, SC2090).
           # shellcheck disable=SC2016,SC2089
-          GIT_CONFIG_VALUE_1='!f() { test "$1" = get || exit 0; printf "username=x-access-token\npassword=%s\n" "$OVP_PKG_REPO_TOKEN"; }; f'
+          GIT_CONFIG_VALUE_4='!f() { test "$1" = get || exit 0; p= h=; while IFS= read -r l && [ -n "$l" ]; do case "$l" in protocol=https) p=1 ;; host=github.com) h=1 ;; esac; done; if [ -z "$p" ] || [ -z "$h" ]; then exit 0; fi; printf "username=x-access-token\npassword=%s\n" "$OVP_PKG_REPO_TOKEN"; }; f'
           # shellcheck disable=SC2090
-          export GIT_CONFIG_VALUE_1
-          if ! git -C side push origin "HEAD:refs/heads/$BRANCH"; then
-            echo "::error::the push to $SIDE_REPO failed. If its branch moved meanwhile, re-run this job; if the token expired, replace it (docs/maintainers/package-managers.md)."
+          export GIT_CONFIG_VALUE_4
+          if ! /usr/bin/git -C side push "https://github.com/$SIDE_REPO.git" "HEAD:refs/heads/$BRANCH"; then
+            echo "::error::the push to $SIDE_REPO failed. If its branch moved meanwhile, re-run this job: it clones again and never pushes a version older than the one there. If the token expired, replace it (docs/maintainers/package-managers.md)."
             exit 1
           fi
 
@@ -974,73 +1084,125 @@ jobs:
   # tag's version as both chart and app version, so it installs this
   # release's images. After the publish job, which also moved "latest", and
   # never for a pre-release or a version with build metadata (the rule of the
-  # publish step and of the packages job). Packaged and pushed in this one
-  # job, so no artifact is involved. Only the push step gets the token, and
-  # this is the only job with packages: write that runs no GoReleaser.
+  # publish step and of the packages job). A version that is already
+  # published is left as it is, and nothing older than the newest published
+  # chart is pushed. Packaged and pushed in this one job, so no artifact is
+  # involved. The job runs in the "release" environment (v* tags only).
+  #
+  # Its GITHUB_TOKEN has packages: write, which could also re-tag the hub and
+  # agent images, so the Helm binary that receives it is checked against a
+  # digest pinned here (HELM_SHA256: linux-amd64/helm of the v4.3.3 release,
+  # identical to the one in the alpine/helm:4.3.3 image), not only against
+  # get.helm.sh's own checksum, and setup-helm gets no token.
   chart:
     name: Publish the Helm chart
-    needs: [release, publish]
+    needs: publish
     if: >-
       !cancelled() && needs.publish.result == 'success' &&
       !contains(github.ref_name, '-') && !contains(github.ref_name, '+')
     runs-on: ubuntu-latest
+    environment: release
     permissions:
       contents: read
       packages: write
+    env:
+      HELM_SHA256: aa3a2a5e06dce2711845f61255956373a7360ab3ce4f961e164d15d4e5485d5a
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
-      # The Helm the chart tests use; the download is checked against its
-      # published checksum.
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: v4.3.3
           checksum-policy: required
+          token: ""
 
       - name: Package
         run: |
           set -eu
+          helm=$(command -v helm)
+          if [ "$(sha256sum <"$helm" | cut -d ' ' -f 1)" != "$HELM_SHA256" ]; then
+            echo "::error::$helm is not the pinned Helm v4.3.3 binary"
+            exit 1
+          fi
           version="${GITHUB_REF_NAME#v}"
-          if ! printf '%s\n' "$version" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+'; then
+          if ! printf '%s\n' "$version" | grep -Eqx '(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})'; then
             echo "::error::$GITHUB_REF_NAME is not vMAJOR.MINOR.PATCH; no chart is published"
             exit 1
           fi
-          helm lint --strict packaging/helm/omniviewplus
+          "$helm" lint --strict packaging/helm/omniviewplus
           mkdir "$RUNNER_TEMP/chart"
-          helm package packaging/helm/omniviewplus --version "$version" --app-version "$version" \
+          "$helm" package packaging/helm/omniviewplus --version "$version" --app-version "$version" \
             --destination "$RUNNER_TEMP/chart"
           tgz="$RUNNER_TEMP/chart/omniviewplus-$version.tgz"
           test "$(find "$RUNNER_TEMP/chart" -type f | wc -l)" -eq 1
-          helm show chart "$tgz" >"$RUNNER_TEMP/Chart.yaml"
+          "$helm" show chart "$tgz" >"$RUNNER_TEMP/Chart.yaml"
           cat "$RUNNER_TEMP/Chart.yaml"
           grep -qx 'name: omniviewplus' "$RUNNER_TEMP/Chart.yaml"
           grep -qx -F -e "version: $version" -e "version: \"$version\"" "$RUNNER_TEMP/Chart.yaml"
           grep -qx -F -e "appVersion: $version" -e "appVersion: \"$version\"" "$RUNNER_TEMP/Chart.yaml"
-          helm template ovp "$tgz" | grep -F "image: \"ghcr.io/tsix2019/omniviewplus-hub:$version\""
+          "$helm" template ovp "$tgz" | grep -F "image: \"ghcr.io/tsix2019/omniviewplus-hub:$version\""
           if tar -tzf "$tgz" | grep -q '^omniviewplus/ci/'; then
             echo "::error::the packaged chart contains ci/"
             exit 1
           fi
 
-      # helm reads the token from standard input; it is never an argument.
-      # Pushing a version again (a re-run) replaces it.
+      # The only step with the token; helm reads it from standard input, never
+      # from an argument. Before pushing: if this version is already in the
+      # registry (a re-run), it is left as it is (its appVersion is checked);
+      # if a newer version is there (a backport tag), nothing is pushed. The
+      # newest version is what helm resolves without --version; if that
+      # lookup fails (no chart yet, or the registry did not answer), the push
+      # goes ahead: an older chart version never changes what "helm install"
+      # picks by default, which is the newest.
       - name: Push to oci://ghcr.io/tsix2019/charts
         env:
           REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -eu
+          helm=$(command -v helm)
+          if [ "$(sha256sum <"$helm" | cut -d ' ' -f 1)" != "$HELM_SHA256" ]; then
+            echo "::error::$helm is not the pinned Helm v4.3.3 binary"
+            exit 1
+          fi
           version="${GITHUB_REF_NAME#v}"
-          printf '%s\n' "$REGISTRY_TOKEN" | helm registry login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          helm push "$RUNNER_TEMP/chart/omniviewplus-$version.tgz" oci://ghcr.io/tsix2019/charts
-          helm show chart oci://ghcr.io/tsix2019/charts/omniviewplus --version "$version" >"$RUNNER_TEMP/pushed.yaml"
-          helm registry logout ghcr.io
+          ref=oci://ghcr.io/tsix2019/charts/omniviewplus
+          # newer A B: version A (MAJOR.MINOR.PATCH) is greater than B.
+          newer() {
+            for i in 1 2 3; do
+              a=$(printf '%s' "$1" | cut -d . -f "$i")
+              b=$(printf '%s' "$2" | cut -d . -f "$i")
+              if [ "$a" -gt "$b" ]; then return 0; fi
+              if [ "$a" -lt "$b" ]; then return 1; fi
+            done
+            return 1
+          }
+          printf '%s\n' "$REGISTRY_TOKEN" | "$helm" registry login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          if "$helm" show chart "$ref" --version "$version" >"$RUNNER_TEMP/existing.yaml" 2>/dev/null; then
+            "$helm" registry logout ghcr.io
+            if ! grep -qx -F -e "appVersion: $version" -e "appVersion: \"$version\"" "$RUNNER_TEMP/existing.yaml"; then
+              echo "::error::chart $version is already published, with another appVersion; fix it by hand (docs/maintainers/helm-chart.md)"
+              exit 1
+            fi
+            echo "chart $version is already published: nothing to push"
+            exit 0
+          fi
+          newest=$("$helm" show chart "$ref" 2>/dev/null | sed -n 's/^version: "\{0,1\}\([0-9.]*\)"\{0,1\}$/\1/p' || true)
+          if printf '%s\n' "$newest" | grep -Eqx '(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})' &&
+            newer "$newest" "$version"; then
+            "$helm" registry logout ghcr.io
+            echo "::notice::chart $newest is already published, newer than $version: not pushed"
+            exit 0
+          fi
+          "$helm" push "$RUNNER_TEMP/chart/omniviewplus-$version.tgz" oci://ghcr.io/tsix2019/charts
+          "$helm" show chart "$ref" --version "$version" >"$RUNNER_TEMP/pushed.yaml"
+          "$helm" registry logout ghcr.io
           grep -qx -F -e "appVersion: $version" -e "appVersion: \"$version\"" "$RUNNER_TEMP/pushed.yaml"
 
       - name: Check that the chart can be pulled without signing in
         run: |
           version="${GITHUB_REF_NAME#v}"
           if ! helm show chart oci://ghcr.io/tsix2019/charts/omniviewplus --version "$version" >/dev/null 2>&1; then
-            echo "::warning::The chart was pushed but cannot be pulled anonymously. Make the package charts/omniviewplus public (docs/maintainers/helm-chart.md)."
+            echo "::warning::The chart cannot be pulled anonymously. Make the package charts/omniviewplus public (docs/maintainers/helm-chart.md)."
           fi

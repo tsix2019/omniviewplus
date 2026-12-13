@@ -293,13 +293,13 @@ jobs:
       - uses: docker/setup-qemu-action@v4
       - uses: docker/setup-buildx-action@v4
       - name: Validate .goreleaser.yaml
-        uses: goreleaser/goreleaser-action@v7
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           distribution: goreleaser
           version: v2.20.6
           args: check
       - name: Snapshot build (archives and images, nothing is published)
-        uses: goreleaser/goreleaser-action@v7
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           distribution: goreleaser
           version: v2.20.6
@@ -347,9 +347,10 @@ jobs:
             dist/homebrew/Casks/ovp-agent.rb dist/scoop/ovp-agent.json dist/winget
 
   # Phase 3 plan 4: the Proxmox VE scripts and the Helm chart. Pinned tools:
-  # Helm 4.3.3 (checksum-verified by setup-helm), shellcheck 0.12.0 (the
-  # Proxmox script is clean for it; the apt one is older), kubeconform
-  # 0.8.0. packaging/helm/test.sh needs network for kubeconform's schemas.
+  # Helm 4.3.3 (installed by setup-helm, then checked against HELM_SHA256,
+  # the same digest release.yml pins), shellcheck 0.12.0 (the Proxmox script
+  # is clean for it; the apt one is older), kubeconform 0.8.0.
+  # packaging/helm/test.sh needs network for kubeconform's schemas.
   packaging:
     name: Packaging (Proxmox VE scripts, Helm chart)
     runs-on: ubuntu-latest
@@ -358,6 +359,7 @@ jobs:
     env:
       SHELLCHECK_VERSION: v0.12.0
       SHELLCHECK_SHA256: 28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754
+      HELM_SHA256: aa3a2a5e06dce2711845f61255956373a7360ab3ce4f961e164d15d4e5485d5a
     steps:
       - uses: actions/checkout@v7
         with:
@@ -369,6 +371,7 @@ jobs:
         with:
           version: v4.3.3
           checksum-policy: required
+          token: ""
       - name: Install shellcheck, jq and kubeconform
         run: |
           set -eu
@@ -387,8 +390,11 @@ jobs:
         run: |
           set -eu
           shellcheck --version | grep -x "version: ${SHELLCHECK_VERSION#v}"
-          helm version
-          kubeconform -v
+          test "$(sha256sum <"$(command -v helm)" | cut -d ' ' -f 1)" = "$HELM_SHA256"
+          test "$(helm version --template '{{.Version}}')" = v4.3.3
+          # A go-installed kubeconform reports "development"; the module
+          # version is pinned by the go install line above.
+          command -v kubeconform
           jq --version
       - name: Proxmox VE scripts (syntax, shellcheck, community-scripts rules)
         run: bash packaging/proxmox/test.sh

@@ -207,8 +207,15 @@ edit "$cask" "s#_linux_arm64.tar.gz#_linux_amd64.tar.gz#"
 refused "cask with an archive twice" "want each of darwin and linux" "$F" $T $V
 
 fixture "$F" $T $V
-edit "$cask" "s#^  end\$#  end\n  sha256 \"$(hash x)\"\n  url \"https://example.com/x.tar.gz\"#"
+# A fifth sha256/url pair after the first "  end" (awk: portable, unlike
+# sed's \n in replacements).
+awk -v h="$(hash x)" '{ print } /^  end$/ && !done { print "  sha256 \"" h "\""; print "  url \"https://example.com/x.tar.gz\""; done = 1 }' "$cask" >"$cask.new"
+mv "$cask.new" "$cask"
 refused "cask with a fifth download" "want 4 sha256 lines" "$F" $T $V
+
+fixture "$F" $T $V
+edit "$cask" "s#\(_darwin_arm64.tar.gz\"\)\$#\1, verified: \"github.com/evil/\"#"
+refused "cask url with trailing arguments" "not an expected archive" "$F" $T $V
 
 fixture "$F" $T $V
 edit "$cask" "s/^  version \"$V\"/  version \"0.4.0\"/"
@@ -229,12 +236,16 @@ ln -s "$cask.real" "$cask"
 refused "cask is a symlink" "is not a regular file" "$F" $T $V
 
 fixture "$F" $T $V
-edit "$scoop" 's/"homepage"/"installer": {"script": "iex x"},\n    "homepage"/'
+edit "$scoop" 's/"homepage"/"installer": {"script": "iex x"}, "homepage"/'
 refused "scoop with an installer script" "unexpected structure" "$F" $T $V
 
 fixture "$F" $T $V
 edit "$scoop" 's/"bin": \[/"pre_install": ["iex x"], "bin": [/'
 refused "scoop with a per-architecture script" "unexpected structure" "$F" $T $V
+
+fixture "$F" $T $V
+edit "$scoop" 's/"architecture": {/"architecture": { "32bit": {"url": "x", "hash": "y"},/'
+refused "scoop with a third architecture" "unexpected structure" "$F" $T $V
 
 fixture "$F" $T $V
 edit "$scoop" "s/\"version\": \"$V\"/\"version\": \"0.4.0\"/"
@@ -256,6 +267,23 @@ refused "two WinGet installer manifests" "want one *.installer.yaml" "$F" $T $V
 fixture "$F" $T $V
 edit "$inst" "s#releases/download/$T/#releases/download/v0.4.0/#"
 refused "winget URL of another tag" "not an archive of this release" "$F" $T $V
+
+fixture "$F" $T $V
+awk '/InstallerUrl:/ { u = $0; next } /InstallerSha256:/ { print; print u; next } { print }' "$inst" >"$inst.new"
+mv "$inst.new" "$inst"
+refused "winget InstallerSha256 before its InstallerUrl" "an InstallerSha256 line without an InstallerUrl line" "$F" $T $V
+
+fixture "$F" $T $V
+mv "$inst" "$work/real.installer.yaml"
+ln -s "$work/real.installer.yaml" "$inst"
+refused "winget installer manifest is a symlink" "is not a regular file" "$F" $T $V
+
+fixture "$F" $T $V
+mv "$F/winget" "$work/winget-real"
+ln -s "$work/winget-real" "$F/winget"
+refused "winget directory is a symlink" "is not a directory" "$F" $T $V
+rm "$F/winget"
+rm -rf "$work/winget-real" "$work/real.installer.yaml"
 
 fixture "$F" $T $V
 refused "tag with a newline" "not a tag or version" "$F" "$(printf 'v0.5.0\nx')" $V
