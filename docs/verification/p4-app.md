@@ -205,19 +205,20 @@ iOS 各行需要 Mac。iOS 模拟器访问本机服务端用 `localhost`：服�
 
 ## 14. 告警（p4-03 Task 11）
 
-本机已经验证过的（Jest，不必重做）：进行中列表一次最多读 200 条，服务端还有更多时列表下方注明「More alerts are firing than are listed here…」，不会悄悄截断；历史分段只列已恢复的告警，每次 50 条，按「Load more」翻页，翻到最后按钮消失；告警页在前台时订阅 `alerts` 主题，`alert.fired` 直接把告警加到进行中列表顶部（含中文和表情的标题原样显示），`alert.resolved` 把它移走，都不发请求，格式不对的事件被忽略；告警行和详情页的说明文字按告警的 `facts` 用 App 的语言生成（指标、离线、探测三种，探测种类名走语言包，去掉控制和方向字符），`facts` 为 `null` 或种类不认识时才显示服务端的英文 `detail`；只有运维和管理员看得到「Acknowledge」（左滑按钮和读屏的「Acknowledge」操作），查看者在详情页看到「Only operators and administrators can acknowledge alerts.」；确认是乐观的：点下立即显示「Acknowledged by <用户名>」，服务端的回答再替换它；服务端拒绝时只撤回这次确认（期间收到的恢复保留），显示「Could not acknowledge the alert」和原因；403 `forbidden` 时 App 重新读 `/api/v1/me`，角色变成查看者后确认入口消失；404 或 409 显示「This alert was already resolved or acknowledged.」并重新读告警列表；详情页直接请求 `GET /api/v1/alerts/{id}`（P4-f），读取期间先显示列表里缓存的那一份，服务端没有这条告警时显示「This alert does not exist on the server.」。测试里实时流、网络和左滑组件都是替身，左滑手势本身没有在测试里做过。
+本机已经验证过的（Jest，不必重做）：进行中列表一次最多读 200 条，服务端还有更多时列表下方注明「More alerts are firing than are listed here…」，不会悄悄截断；历史分段只列已恢复的告警，与服务端一样按告警 ID（即触发的先后）从新到旧排列，不按恢复时间，所以一条触发很久、刚恢复的告警会排在较后面；每次 50 条，按「Load more」翻页，翻到最后按钮消失；告警页在前台时订阅 `alerts` 主题，`alert.fired` 直接把告警加到进行中列表顶部（含中文和表情的标题原样显示），`alert.resolved` 把它移走，并按 ID 放进已读到的历史页里应在的位置（低于已读范围时留给下一页），都不发请求，格式不对的事件被忽略；告警行和详情页的说明文字按告警的 `facts` 用 App 的语言生成（指标、离线、探测三种，探测种类名走语言包，去掉控制和方向字符），`facts` 为 `null` 或种类不认识时才显示服务端的英文 `detail`；只有运维和管理员看得到「Acknowledge」（左滑按钮和读屏的「Acknowledge」操作），查看者在详情页看到「Only operators and administrators can acknowledge alerts.」；确认是乐观的：点下立即显示「Acknowledged by <用户名>」，服务端的回答再替换它；服务端的回答晚于实时的恢复事件到达时，告警仍显示为已恢复；服务端拒绝时只撤回这次确认（期间收到的恢复保留），显示「Could not acknowledge the alert」和原因，先失败的确认不会被后一次成功的确认盖掉；每行的读屏标签包含「Acknowledged by <用户名>」，确认成功、失败或告警已不存在时都会朗读结果；403 `forbidden` 时 App 重新读 `/api/v1/me`，角色变成查看者后确认入口消失；服务端只在告警记录已不存在时（设备被删除，或超过保留期被清理）对确认返回 404：列表上显示「This alert no longer exists on the server.」并重新读告警列表，详情页上则返回上一页（没有上一页时回到告警列表）；确认已恢复或已确认过的告警，服务端照常返回 200；服务端不会返回 409，若出现按普通失败处理；详情页直接请求 `GET /api/v1/alerts/{id}`（P4-f），读取期间先显示列表里缓存的那一份，服务端没有这条告警时显示「This alert does not exist on the server.」。测试里实时流、网络和左滑组件都是替身，左滑手势本身没有在测试里做过。
 
 先做 6.1，让一条告警处于进行中。一条告警只能确认一次：14.1、14.2、14.4 各需要一条未确认的告警，做下一行之前在面板按 6.1 第 4 步再建一条规则（名称换一个，如「中文规则 2」）。
 
 | # | 检查 | 做法 | 期望 | 结果 |
 |---|---|---|---|---|
 | 14.1 | 左滑确认 | 以 `admin` 登录，打开 Alerts 标签；在进行中的告警上向左滑，点露出的「Acknowledge」（中文为「确认」） | 左滑时行跟手移动，右侧露出确认按钮；点下后按钮收回，行上立即出现「Acknowledged by admin」，确认按钮不再出现；网页面板的告警页同一条告警显示已由 admin 确认。滑到一半松手，行会弹回，不会确认 | 未验证 |
-| 14.2 | 读屏确认 | 打开 TalkBack（iOS 为 VoiceOver），在 Alerts 上聚焦这条告警，打开操作菜单（TalkBack：三指点按或上下滑选择「操作」；VoiceOver：转子选「操作」） | 整行读出级别、标题、说明文字、设备和时间；操作里有「Acknowledge」（中文「确认」），选它后效果与 14.1 相同；不用左滑也能确认 | 未验证 |
+| 14.2 | 读屏确认 | 打开 TalkBack（iOS 为 VoiceOver），在 Alerts 上聚焦这条告警，打开操作菜单（TalkBack：三指点按或上下滑选择「操作」；VoiceOver：转子选「操作」） | 整行读出级别、标题、说明文字、设备和时间；操作里有「Acknowledge」（中文「确认」），选它后效果与 14.1 相同，并朗读「Acknowledged by admin」；再聚焦这一行时，读出的内容末尾多了「Acknowledged by admin」。不用左滑也能确认 | 未验证 |
 | 14.3 | 查看者不能确认 | 在面板建一个查看者账户，用它登录网页面板并生成配对二维码，按 3 节为这台手机再配对一次（查看者不能用密码登录 App），打开 Alerts | 进行中的告警左滑没有按钮，读屏操作里没有「Acknowledge」；点开详情只显示「Only operators and administrators can acknowledge alerts.」 | 未验证 |
 | 14.4 | 角色被降级后确认 | 以运维账户登录 App 并停在 Alerts；在面板把这个账户改成查看者；回到 App，不切换页面，直接左滑确认一条进行中的告警 | 先短暂显示已确认，随后撤回为未确认，出现红色横幅「Could not acknowledge the alert」和「Your account is not allowed to do this.」；几秒内这条告警的确认按钮消失（App 重新读了角色） | 未验证 |
 | 14.5 | 告警详情 | 点一条进行中的告警；再切到「History」，点一条已恢复的告警；在中文系统下各看一遍 | 打开详情不用等待（先显示列表里的那一份），标题、级别、说明文字（中文系统下为中文，如「cpu.usage 当前为 …（阈值 > -1）」）、设备、状态、触发时间、持续时长、触发值都显示；点设备一行打开设备详情（需要 Task 10）；已恢复的告警多一行恢复时间；下拉能刷新 | 未验证 |
 | 14.6 | 用链接打开不在列表里的告警 | 先完全关掉 App（从最近任务里划掉）；取一条最早的告警 ID：`curl -s -b "$DEV/cookies" "http://localhost:4399/api/v1/alerts?state=all&limit=200"`，用输出里最后一条的 `id`；再运行 `adb shell am start -W -a android.intent.action.VIEW -d "ovp://alert/<ID>" com.tsix2019.omniviewplus`（iOS 不做） | 直接打开这条告警的详情，内容来自单条告警接口（P4-f，推送打开告警走同一个页面），不出现「This alert does not exist on the server.」 | 未验证 |
-| 14.7 | 已被删除的告警（最后做） | App 停在 Alerts，进行中列表里有这台设备的告警；在面板删除这台设备（它的告警随之删除）；回到 App，不下拉，直接左滑确认这条告警 | 出现蓝色横幅「This alert was already resolved or acknowledged.」，不是红色的失败横幅；列表随即重新读取，这条告警消失 | 未验证 |
+| 14.7 | 已被删除的告警（最后做） | 打开 TalkBack；在 Alerts 上点开这台设备的一条进行中、未确认的告警，停在详情页；在面板删除这台设备（它的告警随之删除）；回到 App，不下拉，直接点「Acknowledge」 | 读屏朗读「This alert no longer exists on the server.」（中文为「服务端上已经没有这条告警。」），不是「Could not acknowledge the alert」；页面自动返回告警列表，列表随即重新读取，这条告警消失 | 未验证 |
+| 14.8 | 大量进行中的告警（在 14.7 之前做） | 在一台低端安卓手机上，让进行中的告警超过 100 条：在面板按 6.1 第 4 步建一条范围为全局的规则，再多登记几台设备（或把规则复制几份），等告警全部触发；打开 Alerts，上下快速滚动一分钟，再停一分钟 | 滚动不卡顿、不白屏；停着时页面不闪（每行的「Firing · N min ago」每 30 秒刷新一次）；左滑仍然跟手。列表放在 `ScrollView` 里而不是虚拟列表（为了原生标签栏的收缩和点标签回顶），这一行检查的就是这个取舍在告警多时是否还能用 | 未验证 |
 
 ## 15. 探测（p4-03 Task 13）
 
