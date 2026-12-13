@@ -1,0 +1,47 @@
+{
+  "name": "OmniViewPlus",
+  "slug": "omniviewplus",
+  "categories": [
+    9
+  ],
+  "date_created": "2026-12-13",
+  "type": "ct",
+  "platforms": ["pve"],
+  "architectures": ["amd64", "arm64"],
+  "updateable": true,
+  "privileged": false,
+  "interface_port": 4399,
+  "documentation": "https://tsix2019.github.io/omniviewplus/",
+  "website": "https://tsix2019.github.io/omniviewplus/",
+  "repository": "https://github.com/tsix2019/omniviewplus",
+  "logo": "https://raw.githubusercontent.com/tsix2019/omniviewplus/main/site/public/logo.svg",
+  "description": "OmniViewPlus is a lightweight self-hosted server monitor. This container runs the hub: it receives metrics from small agents installed on your servers, routers and NAS devices, stores history in an embedded SQLite database, evaluates alert rules and sends notifications. The web panel and the agent downloads are served by the same single binary.",
+  "install_methods": [
+    {
+      "type": "default",
+      "script": "ct/omniviewplus.sh",
+      "config_path": "/opt/ovp-hub/.env",
+      "resources": {
+        "cpu": 1,
+        "ram": 512,
+        "hdd": 4,
+        "os": "Debian",
+        "version": "13"
+      }
+    }
+  ],
+  "default_credentials": {
+    "username": null,
+    "password": null
+  },
+  "notes": [
+    {
+      "text": "Open the web panel right after the install and create the administrator account. The setup wizard asks for a one-time setup code: run `cat /opt/ovp-hub/data/setup-code` inside the container.",
+      "type": "warning"
+    },
+    {
+      "text": "This container only runs the hub. To monitor the Proxmox host itself, install the agent on the host with the command the panel shows under Add device.",
+      "type": "info"
+    }
+  ]
+}
