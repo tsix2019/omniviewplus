@@ -10,6 +10,8 @@ export const screenRoutes = {
   notifications: '/settings/notifications',
   statusPages: '/settings/status-pages',
   about: '/settings/about',
+  /** Widget settings (plan 4 Task 11), opened from the notification settings. */
+  widgets: '/settings/widgets',
 } as const;
 
 export function deviceHref(id: number): string {

@@ -303,7 +303,7 @@ iOS 各行需要 Mac。iOS 模拟器访问本机服务端用 `localhost`：服�
 
 本机已经验证过的（Jest，不必重做）：设置页的分区（Server、Notifications、Appearance、Language、Security）与中英文；当前服务端一行写出服务端名、地址和角色，点它或「Manage servers」打开 `/settings/hubs`；「Status pages」一行只对运维和管理员显示（`useStatusPagesAvailable`，按当前服务端存储的角色）；外观与语言的分段按钮写入偏好并显示当前选择；生物识别开关就是第 17 节的开关；「About」还没有任何内容（计划 4 加）。服务端列表：当前服务端写「Current」，已退出的写「Signed out」且点它进入添加服务端流程；点另一个服务端切换并回到 Overview（`router.dismissTo('/overview')`）；移除经 `forgetHub`：先请求 `DELETE /api/v1/mobile/self`（最多 5 秒）再删本机记录，服务端没能确认（离线、超时、5xx，或读不到本机令牌即 `error` 为 `null`）时弹出「Revoke this phone in the web panel」；已登录的服务端读不到本机令牌（`no_session`，安全存储丢了令牌，服务端从未被询问）时弹出较温和的「Server removed」，提醒去网页面板「Account → Phones」看看这台手机是否还在（已退出的服务端移除时不弹）；正常移除后读屏念出「Removed <服务端名>」（锁定时不念）；移除进行中显示「Removing…」（读作「Removing <服务端名>…」），不会重复请求；当前服务端一行的读屏提示是「Opens the overview of this server」；确认框只写「Remove this server?」，不出现服务端名和地址（系统弹窗压在应用锁的遮罩之上），App 锁定时按下确认框的「Remove」不起作用。状态页：与网页面板一样，已发布的点开 `<服务端地址>/status/<slug>`，行里显示的也是这个路径，有自定义域名时只在后面写出「Custom domain …」；草稿不能点；浏览器打不开时页面顶部显示「The browser could not be opened.」；只有 403 `forbidden` 显示只有运维和管理员能看，其他 403（如 `password_change_required`）显示服务端给的原因；其他错误可以重试。测试里路由、系统弹窗、`Linking` 和服务端都是替身。
 
-> **发布前必须替换（规格澄清 17）**：Notifications 分区现在只是占位：一行「Alerts on this phone」，点开是一页说明，引导用户在网页面板配置 ntfy、Bark 或 Telegram 渠道。没有可用的推送中继（用户决定 3、P4-c），所以这里没有任何推送开关。计划 4 用真正的通知设置替换 `NotificationsRow.tsx` 和 `NotificationsScreen.tsx`；在那之前不能发布 App。
+> **占位已替换（规格澄清 17）**：p4-03 时 Notifications 分区只是占位页。p4-04 Task 11 把 `NotificationsRow.tsx` 和 `NotificationsScreen.tsx` 换成了真正的通知设置，并加了小组件设置页，见第 30 节；18.10 改为看第 30 节。
 
 先做第 2–3 节，让 App 连上 1.3 的服务端（下文称服务端 A，用 `admin` 配对）。18.4–18.8 还要第二个服务端 B：在另一个 Git Bash 终端里按 1.3 设好 `PATH`，用同一个 `DEV` 目录启动
 `go run -tags nowebui ./hub/cmd/ovp-hub serve --listen 0.0.0.0:4400 --data-dir "$DEV/data-b" --public-url http://10.0.2.2:4400`，
@@ -320,7 +320,7 @@ iOS 各行需要 Mac。iOS 模拟器访问本机服务端用 `localhost`：服�
 | 18.7 | 移除最后一个服务端 | 只剩 A 时移除 A（A 在线） | 移除后 App 直接回到添加服务端首页；A 的网页面板里这台手机已被吊销。做完重新配对 A | 未验证 |
 | 18.8 | 确认框与应用锁 | 按第 17 节打开锁，按本节开头再加一次 B。打开 B 的「Remove」确认框不要点；按 Home 键等 6 分钟后回到 App；先在锁屏上方的确认框里点「Remove」，再解锁 | 回来时系统确认框可能还在锁屏之上（安卓切到后台时也可能已被系统关掉，记下现象）；框里没有服务端名和地址。锁定时点「Remove」不起作用：解锁后 B 仍在列表里，服务端 B 上这台手机也还在 | 未验证 |
 | 18.9 | 状态页 | 1. 在服务端 A 的网页面板建三个状态页：一个发布、一个不发布（草稿）、一个发布并填上自定义域名（如 `status.example.org`，不必真的解析）；<br>2. App 里 Settings →「Status pages」；<br>3. 点已发布的那个，再回到 App 点草稿；<br>4. 在面板「Users」里建一个查看者（viewer）账户，在网页用它登录一次并改好密码；再在 App 里 Settings →「Manage servers」→「Add a server」→「Enter the address manually」，地址 `http://10.0.2.2:4399`，选「Use a password」用这个账户登录（同一地址的 `admin` 记录被替换；启用了单点登录并只允许管理员用密码登录时会被拒，规则和二维码配对的替代做法见 14.3）；看 Settings。做完再用 `admin` 登录回来 | 列表写出三个页面：标题、`/status/<slug>` 和「Published」/「Draft」；有自定义域名的那行写「/status/<slug> · Custom domain status.example.org」。点已发布的（包括有自定义域名的）都用系统浏览器打开 `http://10.0.2.2:4399/status/<slug>`，与面板状态页列表里的链接相同，内容与面板的公开页一致；点草稿没有反应。查看者登录后看不到「Status pages」一行。App 里不能编辑状态页 | 未验证 |
-| 18.10 | 通知占位 | 点 Notifications 下的「Alerts on this phone」 | 打开标题「Notifications」的页面，只有一段说明：告警经网页面板配置的通知渠道发送，运维或管理员可以在那里添加 ntfy、Bark 或 Telegram 渠道把告警发到这台手机（查看者不能管理渠道，所以不叫用户自己去加）。没有推送开关、没有请求通知权限的系统弹窗。发布前必须被计划 4 替换（见本节开头） | 未验证 |
+| 18.10 | 通知入口 | 点 Notifications 下的「Alerts on this phone」 | 打开标题「Notifications」的通知设置页；页面内容按第 30 节检查（p4-03 的占位页已由 p4-04 Task 11 替换） | 未验证 |
 | 18.11 | 读屏 | 打开 TalkBack（iOS VoiceOver），在 Settings 和服务端列表里左右滑动 | Appearance、Language 的每个选项读作单选按钮并读出是否选中；服务端行读出名称、地址和「Current」或「Signed out」，当前服务端的提示是「Opens the overview of this server」，其他的是「Switches to this server」；移除按钮读作「Remove <服务端名>」，确认后那一行读作「Removing <服务端名>…」，移除完成时念出「Removed <服务端名>」；生物识别开关读作开关 | 未验证 |
 
 ## 19. 需要关注（p4-03 Task 12）
@@ -596,3 +596,33 @@ iOS 各行需要 Mac。iOS 模拟器访问本机服务端用 `localhost`：服�
 | 29.3 | 合并后的清单 | 第 21 节构建出的 `app-release-unsigned.apk`：`"$ANDROID_HOME"/build-tools/<版本>/aapt2 dump xmltree --file AndroidManifest.xml app/build/outputs/apk/release/app-release-unsigned.apk`，查找 `networkSecurityConfig` 和 `firebase_messaging_auto_init_enabled` | `networkSecurityConfig` 指向本 App 的资源（没有被某个 Maven 依赖替换）；`firebase_messaging_auto_init_enabled` 的值为 `false`，只有一条 | 未验证 |
 | 29.4 | 开启推送之前没有 FCM 注册 | 带 `google-services.json` 的 debug 构建，全新安装（或清除数据）；打开 App、添加服务端、浏览各页，但**不**开启推送。然后：<br>1. `adb shell run-as com.tsix2019.omniviewplus ls shared_prefs files`；<br>2. 可选：让手机经电脑上的抓包代理上网（代理的 CA 按 29.1 装成用户 CA），看有没有访问 `firebaseinstallations.googleapis.com` 或 `fcmtoken.googleapis.com`（`android.clients.google.com`） | 没有 Firebase 的令牌和安装记录（例如 `shared_prefs/com.google.android.gms.appid.xml` 里没有令牌，`files` 里没有 `PersistedInstallation.*.json`）；抓包里没有上述地址的请求 | 未验证（无 Firebase） |
 | 29.5 | 开启推送时显式注册 | 29.4 之后，在通知设置页打开推送（第 22.4 行的条件，需要推送中继）；再重复 29.4 的第 1 步，看第 22.5 行的接口；冷启动 App 一次 | 开启后出现令牌和安装记录，服务端上这台手机 `push_enabled: true`、`push_provider: fcm`；冷启动后仍能收到推送（自动初始化关着，令牌由 App 每次启动时重新读取上报） | 未验证（无 Firebase、无中继） |
+
+## 30. 通知设置与小组件设置（p4-04 Task 11）
+
+本机已经验证过的（Jest，推送注册、能力判定、节流、路由和 `Linking` 都是替身，不必重做）：
+- 设置页「Notifications」分区的一行仍叫「Alerts on this phone」（中文「在这台手机上接收告警」）。推送关闭时副标题是「Through ntfy, Bark or Telegram, set up in the web panel」；推送开启时是「On · <最低级别> and above · <Full 或 Generic>」。点它打开 `/settings/notifications`（标题「Notifications」）。
+- 通知设置页打开时先判断这个构建能否收原生推送。没有 Firebase 的安卓构建显示「Push is not available in this build」，默认（没有 `OVP_IOS_PUSH`）的 iOS 构建显示「Push is not available in this iPhone build」。这两种情况下没有推送开关，不询问服务端，也不读取通知权限。
+- 能收推送的构建在页面打开时经 `requestPushAvailability`（第 28 节的节流，1 分钟内最多一次）问一次各服务端有没有中继，失败时不影响页面。
+- 推送开关只在「构建能收推送」并且「至少一个已登录的服务端报告有中继」时显示（决定 3、P4-c）。推送已经开着时，即使中继没了也保留开关，以便关掉。没有中继时显示「None of your servers has a push relay」，说明中继由管理员在网页面板以「app」渠道配置。已退出的服务端即使记录里有中继也不算。
+- 打开开关：权限被拒时显示「Notifications for OmniViewPlus are turned off in the system settings.」，并有「Open system settings」按钮；打开页面时系统已经不再询问（`canAskAgain` 为 false）也显示这条，回到 App 时重新读取。中继在这期间消失（`unavailable`）时显示上面的「没有中继」提示；取不到令牌或注册出错（`failed`）时显示「Could not get a push token from the system. Try again later.」；被之后的关闭操作取消（`cancelled`）时什么都不显示。
+- 推送开着时才显示「Minimum severity」（Info、Warning、Critical）、「Notification content」（Full、Generic，各带一段说明）和严重告警的开关：iOS 叫「Live Activity for critical alerts」，安卓叫「Ongoing notification for critical alerts」。这个开关只改偏好，由小组件监视器（`watchWidgets`）重画或结束常驻显示。
+- 「Servers」一节逐个列出服务端：「Registered for push」「Push relay available」「No push relay. …」（不论是否已注册，没有中继就这样写）「Last check failed: <原因>」「Signed out」「Not checked yet」。
+- 页面始终有「Get alerts through the server channels」一段，引导使用网页面板的 ntfy、Bark、Telegram 渠道；「Notifications in the app guide」按 App 语言打开官网的手机 App 页（中文为 `/zh/guide/mobile-app`）。
+- 页面最下面是「Home screen widgets」，打开 `/settings/widgets`（标题「Widgets」）。小组件页写明小组件跟随 App 中当前选中的服务端，列出该服务端总览里的设备，最多选 4 台（第 5 台被拒并提示「You can choose up to 4 devices.」）。每个服务端的选择分开保存。服务端上已删除、但仍被选中的设备显示为「Device <id> (no longer on the server)」，可以点掉。已退出的服务端不提供选择。「Refresh widgets now」越过自动刷新的 30 秒节流立即刷新，成功时显示「Widgets updated at HH:mm.」，失败时显示「Could not reach the server; the widgets keep their last data.」。
+- 页面上不显示任何推送令牌或小组件令牌。
+
+下面各行需要第 1.2 行的开发构建。30.4–30.6 还需要推送条件（Firebase 项目和推送中继，v0.6.0 都不准备，用户决定 3、P4-c）。不要把推送令牌贴进本文件。
+
+| # | 检查 | 做法 | 期望 | 结果 |
+|---|---|---|---|---|
+| 30.1 | 设置入口 | 点 Settings 标签，看 Notifications 分区；再把 App 语言切成中文 | 一行「Alerts on this phone」，副标题「Through ntfy, Bark or Telegram, set up in the web panel」，右边有箭头；中文为「在这台手机上接收告警」「通过在网页面板配置的 ntfy、Bark 或 Telegram」 | 未验证 |
+| 30.2 | 没有推送能力的构建 | 第 1.2 行的开发构建（没有 `google-services.json`），打开 30.1 那一行 | 页面顶部是「Push is not available in this build」；没有推送开关，没有系统通知权限弹窗；下面有「Get alerts through the server channels」、「Notifications in the app guide」和「Home screen widgets」；服务端的审计日志里没有新的 `mobile.push` | 未验证 |
+| 30.3 | 官网链接 | 点「Notifications in the app guide」，App 语言为中文时再点一次 | 系统浏览器打开官网的手机 App 页，中文时打开中文页 | 未验证 |
+| 30.4 | 没有中继 | 带 FCM 的构建，服务端没有启用的 App 渠道，打开通知设置页 | 没有推送开关，显示「None of your servers has a push relay」；Servers 里该服务端写「No push relay. …」；不弹权限框 | 未验证（无 Firebase） |
+| 30.5 | 有中继时开启 | 第 22.4 行的条件，打开通知设置页，打开「Push notifications」，允许权限；再改 Minimum severity 和 Notification content | 出现开关；开启后显示两组选项和严重告警开关，Servers 里写「Registered for push」；第 22.5 行的接口里偏好随之改变；设置页那一行的副标题变成「On · … and above · …」 | 未验证（无 Firebase、无中继） |
+| 30.6 | 拒绝权限 | 30.5 的条件，开启时拒绝权限（安卓 13+ 连续拒绝两次）；再点「Open system settings」，允许通知后回到 App | 开关保持关闭，显示「Notifications for OmniViewPlus are turned off in the system settings.」；按钮打开本 App 的系统设置；回到 App 后提示消失，可以再次开启 | 未验证（无 Firebase、无中继） |
+| 30.7 | 小组件设备选择 | 通知设置页最下面点「Home screen widgets」；依次点 5 台设备，再点掉一台；回到桌面看设备小组件 | 页面写明当前服务端名；前 4 台显示「Selected」和 ✓，第 5 台被拒并提示「You can choose up to 4 devices.」；点掉一台后提示消失；设备小组件在约一次刷新内显示所选设备（小尺寸显示第一台），不需要回到 App 再操作 | 未验证 |
+| 30.8 | 已删除的设备 | 30.7 之后在网页面板删除一台已选的设备，回到小组件页 | 那台设备显示为「Device <id> (no longer on the server)」，点它后从选择中去掉，可以再选别的设备 | 未验证 |
+| 30.9 | 立即刷新 | 小组件页点「Refresh widgets now」；再开飞行模式点一次 | 第一次显示「Widgets updated at HH:mm.」（本地时间），小组件的更新时间随之变化；飞行模式下显示「Could not reach the server; the widgets keep their last data.」，小组件保留原来的数据 | 未验证 |
+| 30.10 | 切换服务端 | 加好第 18 节的服务端 B，在服务端列表切到 B，再打开小组件页 | 页面写 B 的名称，列出 B 的设备，A 的选择不显示也不丢失；切回 A 后 A 的选择还在 | 未验证 |
+| 30.11 | 读屏 | 打开 TalkBack（iOS VoiceOver），在通知设置页和小组件页左右滑动 | 推送开关和严重告警开关读作开关并读出名称；Minimum severity、Notification content 的选项读作单选按钮；已选设备读出「Selected」 | 未验证 |

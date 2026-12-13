@@ -1,23 +1,35 @@
 import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 
+import { features } from '@/config/features';
 import { screenRoutes } from '@/navigation/links';
+import { usePrefs } from '@/stores/prefs';
 import { ListRow } from '@/ui';
 
 /**
- * Extension point for phase 4 plan 4: replace this file with the real
- * notification settings entry (switch state, minimum severity, privacy).
- *
- * Until then there is no push relay (user decision 3, P4-c), so the row offers
- * no push control: it points to the channels the hub already has. Spec
- * clarification 17: this placeholder must not ship before plan 4 replaces it.
+ * The settings entry for notifications (filled by phase 4 plan 4 Task 11).
+ * While push is on it sums up the minimum severity and the notification
+ * content. While it is off it names the hub's own channels (ntfy, Bark,
+ * Telegram): no push relay is set up by default (user decision 3, P4-c), so
+ * those are how most phones get alerts.
  */
 export function NotificationsRow() {
   const { t } = useTranslation();
+  const enabled = usePrefs((s) => s.pushEnabled);
+  const minSeverity = usePrefs((s) => s.pushMinSeverity);
+  const privacy = usePrefs((s) => s.pushPrivacy);
+  const subtitle =
+    features.push && enabled
+      ? t('notifications.summaryOn', {
+          severity: t(`severity.${minSeverity}`),
+          privacy: privacy === 'full' ? t('notifications.privacyFull') : t('notifications.privacyGeneric'),
+        })
+      : t('settings.notificationsHint');
   return (
     <ListRow
       title={t('settings.notifications')}
-      subtitle={t('settings.notificationsHint')}
+      subtitle={subtitle}
+      chevron
       onPress={() => router.push(screenRoutes.notifications)}
     />
   );
