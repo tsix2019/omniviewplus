@@ -5,6 +5,7 @@ import { AppState, type AppStateStatus } from 'react-native';
 
 import { queryClient } from '@/api/query';
 import i18n from '@/i18n';
+import { PUSH_REFRESH_WINDOW_MS } from '@/push/foregroundRefresh';
 import { __resetPushRefreshForTests, PUSH_ROTATION_RETRY_MIN_MS } from '@/push/refreshThrottle';
 import { refreshPushRegistration } from '@/push/register';
 import { handleNotificationResponse } from '@/push/response';
@@ -173,7 +174,8 @@ describe('AppServices', () => {
       await act(async () => new Promise((resolve) => setImmediate(resolve)));
       expect(refreshPushRegistration).toHaveBeenCalledTimes(3);
       expect(handleNotificationResponse).toHaveBeenCalledTimes(1);
-      expect(invalidate).toHaveBeenCalled();
+      // The push's refresh waits for its window; 'refreshes once per window'
+      // below checks that a failing invalidate is caught there too.
       expect(unhandled).not.toHaveBeenCalled();
       invalidate.mockRestore();
     } finally {
@@ -324,15 +326,61 @@ describe('AppServices', () => {
   });
 
   describe('pushes received in the foreground', () => {
-    it('invalidates the hub cache and refreshes the widgets', async () => {
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it('refreshes what the pushes concern once per window, never the whole hub (review I1)', async () => {
       const invalidate = jest.spyOn(queryClient, 'invalidateQueries');
       await renderWithProviders(<AppServices />);
       await flush();
+      jest.useFakeTimers();
       jest.mocked(refreshWidgets).mockClear();
-      lastListener(Notifications.addNotificationReceivedListener)(response('n3').notification as never);
-      expect(invalidate).toHaveBeenCalledWith({ queryKey: ['hub', 'h1'] });
+      const onReceived = lastListener(Notifications.addNotificationReceivedListener);
+      for (let i = 0; i < 10; i++) onReceived(response(`n${i}`).notification as never);
+      expect(invalidate).not.toHaveBeenCalled();
+      expect(refreshWidgets).not.toHaveBeenCalled();
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(PUSH_REFRESH_WINDOW_MS);
+      });
+      const keysAsked = invalidate.mock.calls.map((c) => c[0]?.queryKey);
+      expect(keysAsked).toEqual([
+        ['hub', 'h1', 'alerts', 'firing'],
+        ['hub', 'h1', 'alert', 9],
+        ['hub', 'h1', 'overview'],
+        ['hub', 'h1', 'attention'],
+      ]);
+      for (const call of invalidate.mock.calls) expect(call[1]).toEqual({ cancelRefetch: false });
       expect(refreshWidgets).toHaveBeenCalledTimes(1);
       invalidate.mockRestore();
+    });
+
+    it('catches a failing refresh and drops a pending one when it unmounts', async () => {
+      const unhandled = jest.fn();
+      process.on('unhandledRejection', unhandled);
+      const invalidate = jest.spyOn(queryClient, 'invalidateQueries').mockRejectedValue(new Error('cache'));
+      try {
+        const { unmount } = await renderWithProviders(<AppServices />);
+        await flush();
+        jest.useFakeTimers();
+        const onReceived = lastListener(Notifications.addNotificationReceivedListener);
+        onReceived(response('n1').notification as never);
+        await act(async () => {
+          await jest.advanceTimersByTimeAsync(PUSH_REFRESH_WINDOW_MS);
+        });
+        expect(invalidate).toHaveBeenCalled();
+        invalidate.mockClear();
+        onReceived(response('n2').notification as never);
+        await unmount();
+        await jest.advanceTimersByTimeAsync(PUSH_REFRESH_WINDOW_MS);
+        expect(invalidate).not.toHaveBeenCalled();
+        jest.useRealTimers();
+        await new Promise((resolve) => setImmediate(resolve));
+        expect(unhandled).not.toHaveBeenCalled();
+      } finally {
+        process.off('unhandledRejection', unhandled);
+        invalidate.mockRestore();
+      }
     });
 
     it('ignores the app own ongoing notification and pushes from hubs not in the app', async () => {
@@ -345,8 +393,12 @@ describe('AppServices', () => {
       const ongoing = {
         request: { content: { data: { hub: INSTANCE, alert_id: '9', event: 'ongoing' } }, trigger: null },
       };
+      jest.useFakeTimers();
       onReceived(ongoing as never);
       onReceived(response('n4', { hub: 'c'.repeat(32), alert_id: '1' }).notification as never);
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(PUSH_REFRESH_WINDOW_MS);
+      });
       expect(invalidate).not.toHaveBeenCalled();
       expect(refreshWidgets).not.toHaveBeenCalled();
       invalidate.mockRestore();

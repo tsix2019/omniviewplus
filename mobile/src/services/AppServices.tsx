@@ -4,11 +4,12 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AppState } from 'react-native';
 
-import { hubQueryKey, queryClient } from '@/api/query';
+import { queryClient } from '@/api/query';
 import { canAck } from '@/data/alertsModel';
 import { hubForInstance } from '@/navigation/links';
 import { setupNotificationChannels } from '@/push/channels';
 import type { Translate } from '@/push/constants';
+import { createPushRefresher } from '@/push/foregroundRefresh';
 import { extractPushData } from '@/push/payload';
 import { notePushToken, requestPushRegistration, retryPushRotation } from '@/push/refreshThrottle';
 import { handleNotificationResponse } from '@/push/response';
@@ -114,8 +115,15 @@ export function AppServices(): null {
     return () => subscription.remove();
   }, [hydrated]);
 
+  // A push in the foreground: the alert lists, that alert, the overview and
+  // the attention list are asked again, and the widgets redrawn, once per
+  // hub per window however many pushes arrive (final review I1; see
+  // createPushRefresher). The stream and the focus resync cover the rest.
   useEffect(() => {
     if (!hydrated) return;
+    const refresher = createPushRefresher(queryClient, () => {
+      refreshWidgets().catch(ignore);
+    });
     const subscription = Notifications.addNotificationReceivedListener((notification) => {
       const data = extractPushData(notification);
       // The app's own ongoing notification: the refresh would redraw it and
@@ -123,10 +131,12 @@ export function AppServices(): null {
       if (data.event === 'ongoing' || data.hub === null) return;
       const hub = hubForInstance(useHubs.getState(), data.hub);
       if (!hub) return;
-      queryClient.invalidateQueries({ queryKey: hubQueryKey(hub.id) }).catch(ignore);
-      refreshWidgets().catch(ignore);
+      refresher.note(hub.id, data.alertId);
     });
-    return () => subscription.remove();
+    return () => {
+      subscription.remove();
+      refresher.dispose();
+    };
   }, [hydrated]);
 
   // Taps: through the listener, and the one that launched the app through
