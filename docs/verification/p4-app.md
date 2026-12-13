@@ -260,3 +260,28 @@ iOS 各行需要 Mac。iOS 模拟器访问本机服务端用 `localhost`：服�
 | 16.11 | 下拉刷新 | 在详情页下拉 | 出现刷新圈，松手后几秒内消失；停在页面上时实时更新不会自己冒出刷新圈 | 未验证 |
 | 16.12 | 中文与大字体 | 切到中文系统，再按 9.3 把字体调到最大，从头看一遍详情页 | 所有文字都是中文（设备名、主机名、容器名等来自服务端的原样显示）；四格数字、列表行和按钮的文字完整显示并换行，不被裁掉 | 未验证 |
 | 16.13 | 不存在的设备 | 运行 `adb shell am start -W -a android.intent.action.VIEW -d "ovp://device/999999" com.tsix2019.omniviewplus`（iOS 不做）；再在面板删除 16.4 新建的设备，回到 App 打开它的详情（可先停在详情页再删，然后下拉） | 两种情况都显示「This device does not exist on the server.」（中文「设备不存在，可能已被删除。」），不报错、不一直转圈 | 未验证 |
+
+## 17. 生物识别解锁（p4-03 Task 14，决定 P4-h）
+
+本机已经验证过的（Jest，不必重做）：偏好 `biometricLock` 默认关闭，只从存储里的布尔值恢复；锁关闭时遮罩不出现，进入后台也不遮挡；开启后冷启动时遮罩与页面同一帧出现，自动弹出一次系统验证（`disableDeviceFallback: false`，允许设备密码），成功后才显示页面；遮罩下的页面对读屏隐藏、不接受触摸；失败、取消、验证抛出异常都显示「Authentication failed. Try again.」和「Unlock」，连续失败始终锁定、不自己再弹；验证进行中再点「Unlock」不会弹第二次；`lockout` 显示次数过多的说明；`not_enrolled`、`passcode_not_set`、`not_available` 时保持锁定并提示先在系统设置里设置，设置好后同一个按钮能解锁；App 一离开前台（`inactive` 或 `background`）就盖上纯背景（C5），5 分钟内回来直接揭开、不验证；离开满 5 分钟（从第一次离开前台算起）回来就锁定并弹一次验证；系统时钟倒退或只往回拨一部分（单调时钟显示已满 5 分钟）都会锁定（C6）；单调时钟在休眠中停走时仍按系统时钟锁定；iOS 系统验证框本身让 App 变为 `inactive` 时不会反复弹验证；在后台冷启动（例如由通知操作拉起）时等到前台才弹验证；开关打开前检查有没有传感器和已录入的生物识别（检查本身出错按「没有传感器」处理），打开和关闭都要验证一次，失败时不改变；关闭时允许设备密码（生物识别已删除也能关）；开启后生物识别被删除时，设置行写明改用设备密码；`ovp://pair` 链接到达时配对确认页在遮罩下，看不到、按不到、不发送，解锁后仍要点「Pair」才配对。测试里系统验证、`AppState` 和时钟都是替身。
+
+先做第 2–3 节，让 App 连上一个服务端。打开锁的开关在设置页（需要 p4-03 Task 15 的设置页；还没有时本节写「未验证：设置页未完成」）。安卓模拟器上先在系统设置里设好 PIN 并录入一个指纹：录入时按提示运行 `adb -e emu finger touch 1`；验证时 `adb -e emu finger touch 1` 是已录入的手指，`adb -e emu finger touch 2` 是未录入的手指。
+
+| # | 检查 | 做法 | 期望 | 结果 |
+|---|---|---|---|---|
+| 17.1 | 开启 | 在 Settings 打开「Unlock with biometrics」（中文「使用生物识别解锁」），用已录入的手指验证 | 弹出系统验证框，标题「Confirm to turn on the app lock」；验证后开关保持打开，当前页面不被锁住。副标题写「…after 5 minutes away.」 | 未验证 |
+| 17.2 | 没有生物识别时开启 | 关掉开关（验证一次），在系统设置里删掉全部指纹（保留 PIN），回到 App 再打开开关 | 不弹验证框，副标题改为「Set up Face ID, Touch ID or a fingerprint in the system settings first.」，开关保持关闭。没有指纹传感器的设备写「This device has no biometric sensor.」。做完重新录入指纹并把开关打开 | 未验证 |
+| 17.3 | 冷启动 | 从最近任务里划掉 App，再打开 | 第一帧就是锁屏（「OmniViewPlus is locked」），看不到一帧总览数据；随即弹出「Unlock OmniViewPlus」验证框；验证后显示总览 | 未验证 |
+| 17.4 | 失败与重试 | 冷启动后用未录入的手指验证几次，再点验证框的取消 | 锁屏写「Authentication failed. Try again.」和「Unlock」按钮，不自己再弹验证框；点「Unlock」才再弹。连续失败到系统锁定生物识别后，系统改为要求 PIN，或锁屏写「Too many failed attempts…」；始终看不到数据 | 未验证 |
+| 17.5 | 设备密码后备 | 冷启动，在验证框里选「Use PIN」（iOS「输入密码」）并输入 PIN | 解锁并显示总览 | 未验证 |
+| 17.6 | 开启后删除生物识别 | 保持锁开启，在系统设置里删掉全部指纹（保留 PIN），回到 App 看设置行；再冷启动 | 设置行写「No Face ID, Touch ID or fingerprint is set up now, so the device passcode unlocks the app.」；冷启动时系统直接要 PIN，输入后解锁。做完重新录入指纹 | 未验证 |
+| 17.7 | 设备没有任何锁屏凭据 | 保持锁开启，在系统设置里删掉 PIN（同时会删掉指纹，需要输入当前 PIN）；冷启动 App；再重新设好 PIN，点「Unlock」 | 删掉 PIN 后锁屏写「This device has no Face ID, fingerprint or passcode the app can use…」并保持锁定，不会放行；设好 PIN 后点「Unlock」用 PIN 解锁 | 未验证 |
+| 17.8 | 任务切换器截图（C5） | 解锁后停在总览，打开最近任务（安卓方块键，iOS 上滑停住）；再回到 App | 最近任务里 App 的缩略图是纯背景（或锁屏），看不到设备和数字；1 分钟内回来直接显示总览，不要求验证。遮罩是 JS 收到 `AppState` 变化后才画的，若缩略图仍有数据，记下现象（需要原生的 `FLAG_SECURE` 或 iOS 的隐私视图来补） | 未验证 |
+| 17.9 | 5 分钟规则 | 解锁后按 Home 键；4 分钟后回到 App；再按 Home 键，等 6 分钟后回来 | 4 分钟回来不要求验证；6 分钟回来先看到锁屏并弹一次验证框 | 未验证 |
+| 17.10 | 时钟回拨（C6） | 在系统设置里关掉「自动确定日期和时间」。解锁后按 Home 键，等 6 分钟，把系统时间往回拨 10 分钟，回到 App；解锁后再按 Home 键，立即把时间往回拨 1 小时，回到 App。做完重新打开自动时间 | 两次回来都锁定并要求验证 | 未验证 |
+| 17.11 | 休眠中离开 | 解锁后按 Home 键，按电源键让手机休眠 6 分钟（不改时间），再唤醒回到 App | 锁定并要求验证（休眠时单调时钟可能停走，这时由系统时钟判断） | 未验证 |
+| 17.12 | 锁定时到达的配对链接 | 按 1.5 取一条新链接；划掉 App，按 1.6 发送链接冷启动 App；验证后再看。另做一次：解锁后按 Home 键等 6 分钟，再发送一条新链接 | 两次都先看到锁屏，配对确认页在锁屏之下；验证前什么都不发送；验证后看到配对确认页，点「Pair」才配对 | 未验证 |
+| 17.13 | 读屏 | 打开 TalkBack（iOS VoiceOver），冷启动 App，在锁屏上左右滑动 | 只读到锁屏的标题、说明和「Unlock」按钮，读不到锁屏下面的页面 | 未验证 |
+| 17.14 | 键盘 | 解锁后在 Settings 进入添加服务端的手动输入页，点地址框调出键盘；按 Home 键等 6 分钟后回来 | 锁屏盖住整个屏幕，键盘已收起 | 未验证 |
+| 17.15 | 关闭 | 在 Settings 关掉开关，在验证框点取消；再关一次并验证 | 取消后开关仍打开，副标题写「Authentication failed. Try again.」；验证后关闭，此后冷启动不再锁定 | 未验证 |
+| 17.16 | iOS 面容 ID | 需要 Mac 与 iOS 模拟器（Features → Face ID → Enrolled / Matching Face / Non-matching Face）：重做 17.1、17.3、17.4、17.8；中文系统下首次使用时看系统的权限说明 | 首次使用弹出「允许 OmniViewPlus 使用面容 ID 解锁 App。」（英文「Allow OmniViewPlus to use Face ID to unlock the app.」）；面容 ID 框出现和消失时 App 短暂变为 `inactive`，不会反复弹验证框；其余与安卓相同 | 未验证（无 Mac） |
