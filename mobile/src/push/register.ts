@@ -154,10 +154,11 @@ export async function notificationPermission(
  * - `unsupported`: this build cannot receive native pushes (no FCM, no
  *   aps-environment, P4-r).
  * - `unavailable`: no signed-in hub has a push relay; nothing was asked.
- * - `failed`: a platform call failed, or the user turned push off again
- *   before this finished.
+ * - `failed`: a platform call failed or did not answer in time.
+ * - `cancelled`: the user turned push off again before this finished; their
+ *   later choice stands, so there is nothing to report (review M8).
  */
-export type EnableOutcome = 'enabled' | 'denied' | 'unsupported' | 'unavailable' | 'failed';
+export type EnableOutcome = 'enabled' | 'denied' | 'unsupported' | 'unavailable' | 'failed' | 'cancelled';
 
 export interface PushDeps {
   /** Resolves once the hubs, prefs and push-status stores are loaded (review M7). */
@@ -214,6 +215,31 @@ export function __pushQueueIdle(): Promise<void> {
   return queue;
 }
 
+/**
+ * How long a native read (capability, permission state, push token) may take.
+ * Inside the queue an unanswered read would otherwise hold back every later
+ * job, an unregistration included (review I3). The permission prompt itself
+ * is not bounded: it waits for the user, and never runs inside the queue.
+ */
+export const NATIVE_TIMEOUT_MS = 20_000;
+
+/** Rejects when `promise` has not settled within NATIVE_TIMEOUT_MS; the late answer is ignored. */
+function bounded<T>(promise: Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('push: native call timed out')), NATIVE_TIMEOUT_MS);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
 // Bumped by every enable and disable: an enable overtaken by a later choice
 // (the user turned push off while the prompt was up) does not turn it on.
 let choice = 0;
@@ -227,12 +253,12 @@ async function registrationJob(deps: PushDeps, hubIds?: readonly string[]): Prom
   }
   let token: NativePushToken;
   try {
-    const env = await deps.detect();
+    const env = await bounded(deps.detect());
     if (env.capability !== 'ok') return;
-    if (!(await deps.permission(false))) return;
-    token = await deps.token(env.apnsEnv);
+    if (!(await bounded(deps.permission(false)))) return;
+    token = await bounded(deps.token(env.apnsEnv));
   } catch {
-    // A token that cannot be read right now leaves the hubs as they are.
+    // A token that cannot be read right now (or in time) leaves the hubs as they are.
     return;
   }
   if (!usePrefs.getState().pushEnabled) return; // turned off meanwhile; that job unregisters
@@ -245,19 +271,20 @@ export async function enablePush(deps: PushDeps = defaultPushDeps): Promise<Enab
   let token: NativePushToken;
   try {
     await deps.ready();
-    const env = await deps.detect();
+    const env = await bounded(deps.detect());
     if (env.capability !== 'ok') return 'unsupported';
     if (!deps.offered()) return 'unavailable';
     // Android 13+: the channels must exist before the permission prompt.
-    await deps.channels();
-    // The prompt would show above the lock screen (P4-h).
+    await bounded(deps.channels());
+    // The prompt would show above the lock screen (P4-h). Neither the lock
+    // nor the user's answer is bounded.
     await deps.unobscured();
     if (!(await deps.permission(true))) return 'denied';
-    token = await deps.token(env.apnsEnv);
+    token = await bounded(deps.token(env.apnsEnv));
   } catch {
     return 'failed';
   }
-  if (choice !== mine) return 'failed';
+  if (choice !== mine) return 'cancelled';
   usePrefs.getState().setPushEnabled(true);
   await serialized(deps, async () => {
     if (usePrefs.getState().pushEnabled) await deps.sync(token);
@@ -282,9 +309,11 @@ export async function disablePush(deps: PushDeps = defaultPushDeps): Promise<voi
 /**
  * Launch, token rotation or a foreground: register again without prompting.
  * While push is off it only retries unregistrations that failed earlier, at
- * every call (the caller throttles, review M3). Never rejects on a token or
- * permission failure; a token that cannot be read right now leaves the hubs
- * as they are.
+ * every call, without backoff: the caller throttles (review M3). A token,
+ * permission or capability read that fails or takes longer than
+ * NATIVE_TIMEOUT_MS leaves the hubs as they are. It can still reject when
+ * loading the stores or a hub sync throws, so fire-and-forget callers must
+ * add a `.catch()` (review M9).
  */
 export function refreshPushRegistration(deps: PushDeps = defaultPushDeps): Promise<void> {
   return serialized(deps, () => registrationJob(deps));
@@ -294,13 +323,15 @@ export function refreshPushRegistration(deps: PushDeps = defaultPushDeps): Promi
  * Asks every hub again whether it has a push relay, for the notifications
  * screen. Nothing is sent on a build that cannot receive pushes (review M2).
  * While push is off that is an unregistration (the hub answers
- * push_available to any PUT); while it is on, a registration.
+ * push_available to any PUT); while it is on, a registration. Not
+ * deduplicated: every call PUTs (and the hub audits it), so the screen calls
+ * it once per visit (review M2). Can reject like refreshPushRegistration.
  */
 export function refreshPushAvailability(deps: PushDeps = defaultPushDeps): Promise<void> {
   return serialized(deps, async () => {
     let env: PushEnvironment;
     try {
-      env = await deps.detect();
+      env = await bounded(deps.detect());
     } catch {
       return;
     }
@@ -314,7 +345,7 @@ export function refreshPushAvailability(deps: PushDeps = defaultPushDeps): Promi
  * A hub session was just saved (a new hub, or a re-pair at the same address,
  * maybe as another user): the hub has no push token for it yet. Records the
  * session's push_available at once and, while push is on, registers with
- * that hub only (review M1).
+ * that hub only (review M1). Can reject like refreshPushRegistration.
  */
 export function notePushSession(
   hubId: string,
@@ -326,7 +357,10 @@ export function notePushSession(
   return serialized(deps, () => registrationJob(deps, [hubId]));
 }
 
-/** Saves the preferences at once; the queued registration sends whatever is current when it runs. */
+/**
+ * Saves the preferences at once; the queued registration sends whatever is
+ * current when it runs. Can reject like refreshPushRegistration.
+ */
 export function changePushPreferences(
   patch: { minSeverity?: Severity; privacy?: PushPrivacy },
   deps: PushDeps = defaultPushDeps,

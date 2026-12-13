@@ -11,6 +11,7 @@ import type { NativePushToken } from '../nativeToken';
 import {
   changePushPreferences,
   defaultPushDeps,
+  NATIVE_TIMEOUT_MS,
   disablePush,
   enablePush,
   notePushSession,
@@ -520,7 +521,8 @@ describe('one push job at a time (review I1)', () => {
     await new Promise((r) => setTimeout(r, 0));
     await disablePush(d);
     answer(true);
-    await expect(enabling).resolves.toBe('failed');
+    // Not an error to show: the user's later choice stands (review M8).
+    await expect(enabling).resolves.toBe('cancelled');
     expect(usePrefs.getState().pushEnabled).toBe(false);
     expect(d.sync).toHaveBeenCalledTimes(1);
     expect(d.sync).toHaveBeenCalledWith(null);
@@ -582,5 +584,63 @@ describe('notificationPermission and the lock (review M5)', () => {
     unlock();
     await expect(asking).resolves.toBe(true);
     expect(Notifications.requestPermissionsAsync).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('native reads that never answer (review I3)', () => {
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  const never = <T,>() => new Promise<T>(() => undefined);
+
+  it('a token read that hangs inside the queue does not hold back a disable', async () => {
+    jest.useFakeTimers();
+    usePrefs.setState({ pushEnabled: true });
+    const d = deps({ token: jest.fn(() => never<NativePushToken>()) });
+    const refreshing = refreshPushRegistration(d);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(d.token).toHaveBeenCalled();
+    const disabling = disablePush(d);
+    await jest.advanceTimersByTimeAsync(NATIVE_TIMEOUT_MS);
+    await refreshing; // the hung refresh gives up and leaves the hubs alone
+    await disabling;
+    expect(d.sync).toHaveBeenCalledTimes(1);
+    expect(d.sync).toHaveBeenCalledWith(null);
+  });
+
+  it('a capability or permission read that hangs fails only its own job', async () => {
+    jest.useFakeTimers();
+    usePrefs.setState({ pushEnabled: true });
+    const hungDetect = deps({ detect: jest.fn(() => never<{ capability: 'ok'; apnsEnv: 'sandbox' }>()) });
+    const first = refreshPushRegistration(hungDetect);
+    const hungPermission = deps({ permission: jest.fn(() => never<boolean>()) });
+    const second = refreshPushRegistration(hungPermission);
+    const ok = deps();
+    const third = refreshPushRegistration(ok);
+    await jest.advanceTimersByTimeAsync(2 * NATIVE_TIMEOUT_MS);
+    await Promise.all([first, second, third]);
+    expect(hungDetect.sync).not.toHaveBeenCalled();
+    expect(hungPermission.sync).not.toHaveBeenCalled();
+    expect(ok.sync).toHaveBeenCalledWith(TOKEN);
+  });
+
+  it('enablePush gives up on a token read that never answers', async () => {
+    jest.useFakeTimers();
+    const d = deps({ token: jest.fn(() => never<NativePushToken>()) });
+    const enabling = enablePush(d);
+    await jest.advanceTimersByTimeAsync(NATIVE_TIMEOUT_MS);
+    await expect(enabling).resolves.toBe('failed');
+    expect(usePrefs.getState().pushEnabled).toBe(false);
+  });
+
+  it('waits as long as the user needs for the permission prompt', async () => {
+    jest.useFakeTimers();
+    let answer: (granted: boolean) => void = () => undefined;
+    const d = deps({ permission: jest.fn(() => new Promise<boolean>((r) => (answer = r))) });
+    const enabling = enablePush(d);
+    await jest.advanceTimersByTimeAsync(3 * NATIVE_TIMEOUT_MS);
+    answer(true);
+    await expect(enabling).resolves.toBe('enabled');
   });
 });
