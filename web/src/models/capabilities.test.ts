@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { CAP, deepTabState, grantHintKey, hasCap, isPhase1Agent, type DeviceCaps, type LatestValue } from './capabilities'
+import { byInstallType, CAP, deepTabState, grantHintKey, hasCap, isPhase1Agent, type DeviceCaps, type LatestValue } from './capabilities'
 
 function device(part: Partial<DeviceCaps> = {}): DeviceCaps {
   return { capabilities: [], unsupported: [], agent_version: '0.2.0', ...part }
@@ -70,5 +70,13 @@ describe('grantHintKey', () => {
     expect(grantHintKey('containers', 'package')).toBe('deep.hint.containersUnavailablePackage')
     expect(grantHintKey('smart', 'docker')).toBe('deep.hint.smartUnavailableDocker')
     expect(grantHintKey('containers', 'docker')).toBe('deep.hint.containersUnavailableDocker')
+  })
+})
+
+describe('byInstallType', () => {
+  it('adds the install type to a hint key, except for a script or binary install', () => {
+    expect(byInstallType('probeHub.errors.notAvailable', 'binary')).toBe('probeHub.errors.notAvailable')
+    expect(byInstallType('probeHub.errors.notAvailable', 'package')).toBe('probeHub.errors.notAvailablePackage')
+    expect(byInstallType('probeHub.wizard.kindNotAvailable', 'docker')).toBe('probeHub.wizard.kindNotAvailableDocker')
   })
 })

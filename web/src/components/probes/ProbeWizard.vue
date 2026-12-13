@@ -14,6 +14,7 @@ import {
   type TargetKind,
 } from '@/models/probeWizard'
 import { apiFetch } from '@/api/client'
+import { byInstallType } from '@/models/capabilities'
 import { pushToast } from '@/components/toast'
 import AppDialog from '@/components/Dialog.vue'
 import type { Schemas } from '@/api/types'
@@ -35,6 +36,9 @@ const directory = useOverviewStore()
 const form = reactive<ProbeForm>(emptyForm())
 const step = ref<'kind' | 'settings' | 'token'>('kind')
 const caps = ref<string[]>([])
+// installType is the chosen device's install_type: the container hint names
+// --enable-docker only for a script install (pre-flight B3).
+const installType = ref('')
 const capsLoading = ref(false)
 const capsFailed = ref(false)
 const errors = ref<string[]>([])
@@ -61,6 +65,10 @@ const REASON_LABEL: Record<KindReason | 'unknown', string> = {
 const REASON_ERROR: Record<KindReason, string> = {
   needsUpgrade: 'probeHub.errors.needsUpgrade',
   notAvailable: 'probeHub.errors.notAvailable',
+}
+// The notAvailable texts depend on how the device's agent was installed.
+function reasonText(key: string): string {
+  return t(key === REASON_LABEL.notAvailable || key === REASON_ERROR.notAvailable ? byInstallType(key, installType.value) : key)
 }
 const DNS_TYPES = ['A', 'AAAA', 'CNAME', 'MX', 'TXT', 'NS'] as const
 const SEVERITIES = ['info', 'warning', 'critical'] as const
@@ -91,12 +99,15 @@ function syncRunner(): void {
   capsFor = id
   const mine = ++capsSeq
   caps.value = []
+  installType.value = ''
   capsFailed.value = false
   capsLoading.value = id !== null
   if (id === null) return
   apiFetch<Schemas['DeviceDetail']>('GET', `/api/v1/devices/${id}`).then(
     (d) => {
-      if (mine === capsSeq) caps.value = d.device.capabilities
+      if (mine !== capsSeq) return
+      caps.value = d.device.capabilities
+      installType.value = d.device.install_type
     },
     () => {
       if (mine !== capsSeq) return
@@ -214,7 +225,7 @@ async function save(): Promise<void> {
           <input v-model="form.kind" type="radio" name="probe-kind" :value="k.kind" :disabled="!k.supported" />
           <span>
             <strong>{{ t(`probeHub.kinds.${k.kind}`) }}</strong>
-            <em v-if="k.reason" class="muted"> ({{ t(REASON_LABEL[k.reason]) }})</em>
+            <em v-if="k.reason" class="muted"> ({{ reasonText(REASON_LABEL[k.reason]) }})</em>
             <br />
             <small class="muted">{{ t(`probeHub.kindHelp.${k.kind}`) }}</small>
           </span>
@@ -307,7 +318,7 @@ async function save(): Promise<void> {
     <PushTokenPanel v-else-if="created" :url="created.push_url ?? ''" :token="created.push_token ?? ''" />
 
     <ul v-if="errors.length > 0 || serverError !== ''" class="p2-error" role="alert">
-      <li v-for="key in errors" :key="key">{{ t(key) }}</li>
+      <li v-for="key in errors" :key="key">{{ reasonText(key) }}</li>
       <li v-if="serverError !== ''">{{ serverError }}</li>
     </ul>
 

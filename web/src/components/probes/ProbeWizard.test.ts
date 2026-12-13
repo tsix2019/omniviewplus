@@ -8,10 +8,10 @@ import { mountOptions } from '@/test/mount'
 import { PROBE_MASK, type Probe } from '@/models/probeWizard'
 import ProbeWizard from './ProbeWizard.vue'
 
-function serve(caps: string[] = [], caps6: string[] = []): void {
+function serve(caps: string[] = [], caps6: string[] = [], installType = 'binary'): void {
   vi.mocked(apiFetch).mockImplementation(async (method, path, body) => {
     if (path === '/api/v1/overview') return { summary: {}, groups: [], devices: [{ id: 5, name: 'nas', group: '' }, { id: 6, name: 'pi', group: '' }] }
-    if (path === '/api/v1/devices/5') return { device: { id: 5, capabilities: caps }, latest: [] }
+    if (path === '/api/v1/devices/5') return { device: { id: 5, capabilities: caps, install_type: installType }, latest: [] }
     if (path === '/api/v1/devices/6') return { device: { id: 6, capabilities: caps6 }, latest: [] }
     const sent = body as { kind?: string }
     if (method === 'POST' && sent.kind === 'push') {
@@ -118,6 +118,20 @@ describe('ProbeWizard', () => {
     expect(w.find('input[name="probe-kind"][value="icmp"]').attributes('disabled')).toBeDefined()
     expect(w.text()).toContain('ping_group_range')
     expect(w.text()).not.toContain('needs an agent upgrade')
+  })
+
+  it('names the install option for containers only on a script install (pre-flight B3)', async () => {
+    for (const [installType, text] of [['binary', '--enable-docker'], ['package', 'package'], ['docker', 'Docker socket']]) {
+      serve(['probe.dns', 'probe.tls'], [], installType)
+      const w = await open()
+      await w.find('input[name="probe-runner"][value="agent"]').setValue(true)
+      await w.find('[data-field="device"]').setValue('5')
+      await flushPromises()
+      expect(w.find('input[name="probe-kind"][value="container"]').attributes('disabled')).toBeDefined()
+      expect(w.text()).toContain(text)
+      if (installType !== 'binary') expect(w.text()).not.toContain('--enable')
+      w.unmount()
+    }
   })
 
   it('says support is unknown while the capabilities cannot be read, until a retry works', async () => {

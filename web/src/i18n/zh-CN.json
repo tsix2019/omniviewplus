@@ -1222,6 +1222,8 @@
       "kind": "类型",
       "kindNeedsUpgrade": "需要升级采集端",
       "kindNotAvailable": "这台设备上不可用：ICMP 需要 net.ipv4.ping_group_range，容器需要 --enable-docker",
+      "kindNotAvailablePackage": "这台设备上不可用：ICMP 需要 net.ipv4.ping_group_range；容器能否使用 Docker 由采集端的软件包决定",
+      "kindNotAvailableDocker": "这台设备上不可用：ICMP 需要 net.ipv4.ping_group_range；容器需要在采集端容器中挂载 Docker 套接字并加入其所属的组",
       "capsFailed": "无法读取这台设备支持的功能，暂时无法判断哪些类型可用。点击“重试”再读取一次。",
       "kindUnknown": "尚不确定是否支持"
     },
@@ -1313,7 +1315,9 @@
       "maskPartial": "请求头或请求体中仍含有隐藏值。请整体替换为真实值。",
       "maskReenter": "新步骤、新请求头，或方法、地址已改变时，隐藏的请求头值或请求体无法保留。请输入真实值。",
       "needsUpgrade": "需要升级这台设备上的采集端才能执行该类型。",
-      "notAvailable": "这台设备上不能执行该类型。ICMP 需要 net.ipv4.ping_group_range；容器需要用 --enable-docker 安装采集端。"
+      "notAvailable": "这台设备上不能执行该类型。ICMP 需要 net.ipv4.ping_group_range；容器需要用 --enable-docker 安装采集端。",
+      "notAvailablePackage": "这台设备上不能执行该类型。ICMP 需要 net.ipv4.ping_group_range。容器能否使用 Docker 由安装采集端的软件包决定，安装脚本的选项不适用。",
+      "notAvailableDocker": "这台设备上不能执行该类型。ICMP 需要 net.ipv4.ping_group_range。容器需要在采集端容器中挂载 Docker 套接字并加入其所属的组，这会让容器拥有相当于 root 的权限，详见 Docker 安装指南。"
     },
     "stale": "无法刷新列表，以下结果可能已过时。",
     "lastUpdated": "最后更新于 {time}。"

@@ -67,8 +67,14 @@ function snapshotState(device: DeviceCaps, latest: LatestValue[], caps: string[]
 // container decides the agent's rights itself, so its hint never names those
 // options (pre-flight B3). installType is the device's Hello.install_type.
 export function grantHintKey(kind: 'smart' | 'containers', installType: string): string {
-  const suffix = installType === 'package' ? 'Package' : installType === 'docker' ? 'Docker' : ''
-  return `deep.hint.${kind}Unavailable${suffix}`
+  return byInstallType(`deep.hint.${kind}Unavailable`, installType)
+}
+
+// byInstallType is the variant of a hint key that names the install script's
+// options (key itself), or that leaves them to the package (key + "Package")
+// or the container (key + "Docker").
+export function byInstallType(key: string, installType: string): string {
+  return key + (installType === 'package' ? 'Package' : installType === 'docker' ? 'Docker' : '')
 }
 
 export function deepTabState(tab: DeepTab, device: DeviceCaps, latest: LatestValue[]): TabState {

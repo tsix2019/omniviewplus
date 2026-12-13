@@ -1222,6 +1222,8 @@
       "kind": "Type",
       "kindNeedsUpgrade": "needs an agent upgrade",
       "kindNotAvailable": "not available on this device: ICMP needs net.ipv4.ping_group_range, containers need --enable-docker",
+      "kindNotAvailablePackage": "not available on this device: ICMP needs net.ipv4.ping_group_range; for containers, the agent's package decides whether it can use Docker",
+      "kindNotAvailableDocker": "not available on this device: ICMP needs net.ipv4.ping_group_range; containers need the Docker socket and its group in the agent's container",
       "capsFailed": "Could not read what this device supports, so the types it can run are unknown. Select Retry to read them again.",
       "kindUnknown": "support unknown"
     },
@@ -1313,7 +1315,9 @@
       "maskPartial": "A header value or body still contains the hidden value. Replace all of it with the real value.",
       "maskReenter": "A hidden header value or body cannot be kept for a new step, a new header or a changed method or URL. Enter the real value.",
       "needsUpgrade": "The agent on this device must be upgraded to run this type.",
-      "notAvailable": "This type is not available on this device. ICMP needs net.ipv4.ping_group_range; containers need the agent installed with --enable-docker."
+      "notAvailable": "This type is not available on this device. ICMP needs net.ipv4.ping_group_range; containers need the agent installed with --enable-docker.",
+      "notAvailablePackage": "This type is not available on this device. ICMP needs net.ipv4.ping_group_range. For containers, the package the agent was installed with decides whether it can use Docker; the install script's options do not apply.",
+      "notAvailableDocker": "This type is not available on this device. ICMP needs net.ipv4.ping_group_range. Containers need the Docker socket and its group in the agent's container, which make it root-equivalent; see the Docker install guide."
     },
     "stale": "Could not refresh the list. These results may be out of date.",
     "lastUpdated": "Last updated {time}."

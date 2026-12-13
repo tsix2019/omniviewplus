@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import { DETAIL_KEYS, KINDS as ATTENTION_KINDS, SEVERITIES as ATTENTION_SEVERITIES } from '@/models/attention'
 import { BOARD_METRICS } from '@/models/board'
-import { DEEP_TABS, grantHintKey } from '@/models/capabilities'
+import { byInstallType, DEEP_TABS, grantHintKey } from '@/models/capabilities'
 import { CHANNEL_FIELDS, CHANNEL_TYPES } from '@/models/channels'
 import { WIDGET_TYPES } from '@/models/dashboards'
 import { END_REASONS, FAIL_CODES } from '@/models/logStream'
@@ -49,6 +49,7 @@ describe('keys built at run time', () => {
       ...BOARD_METRICS.map((m) => `board.metric.${m.key}`),
       ...DEEP_TABS.map((k) => `deep.tabs.${k}`),
       ...(['smart', 'containers'] as const).flatMap((k) => ['binary', 'package', 'docker'].map((i) => grantHintKey(k, i))),
+      ...['probeHub.wizard.kindNotAvailable', 'probeHub.errors.notAvailable'].flatMap((k) => ['binary', 'package', 'docker'].map((i) => byInstallType(k, i))),
       ...Object.values(END_REASONS).map((k) => `containerLogs.reason.${k}`),
       ...FAIL_CODES.map((c) => `containerLogs.fail.${c}`),
       ...CYCLE_KINDS.map((k) => `traffic.form.kinds.${k}`),
