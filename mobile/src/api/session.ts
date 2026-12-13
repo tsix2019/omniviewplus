@@ -149,6 +149,14 @@ function notAsked(): RevokeResult {
 
 const REVOKE_TIMEOUT_MS = 5000;
 
+/**
+ * Ends the phone session of `token` on the hub at `baseUrl` (best effort, 5 s).
+ * For a session that was created but never stored, e.g. one the user declined.
+ */
+export function revokeSessionToken(baseUrl: string, token: string): Promise<RevokeResult> {
+  return revokeSession(baseUrl, token);
+}
+
 async function revokeSession(baseUrl: string, token: string | null): Promise<RevokeResult> {
   if (!token) return { outcome: 'no_session', error: null };
   // Pinned to this token: the store may hold a newer one by the time this runs.

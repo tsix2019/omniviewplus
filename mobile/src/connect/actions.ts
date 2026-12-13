@@ -1,17 +1,26 @@
 import type { ApiClient } from '@/api/client';
 import { mobileLogin, pairComplete, type MobileDeviceInfo, type MobileSession } from '@/api/mobileAuth';
-import { addHubSession, publicApi, type RevokeResult } from '@/api/session';
+import { addHubSession, publicApi, revokeSessionToken, type RevokeResult } from '@/api/session';
 import { notePushSession } from '@/push/register';
-import { useHubs, type HubRecord, type NewHub } from '@/stores/hubs';
+import { useHubs, type HubRecord, type HubUser, type NewHub } from '@/stores/hubs';
 import { whenStoreLoaded } from '@/stores/persistSafety';
 
 import { deviceInfo } from './device';
+import { PairingDeclinedError } from './errors';
 import type { PairingTarget } from './pairingUri';
 
 export interface ConnectResult {
   hub: HubRecord;
   /** What happened to the previous session of the same address; 'failed' must be shown to the user. */
   revoke: RevokeResult;
+}
+
+/** The two accounts of a pairing link that would replace a signed-in session. */
+export interface ReplaceQuestion {
+  /** The user name signed in at this address now. */
+  current: string;
+  /** The user name the pairing link signs in as. */
+  next: string;
 }
 
 export interface ConnectDeps {
@@ -26,6 +35,16 @@ export interface ConnectDeps {
    * Must not throw; the connect result does not wait for it.
    */
   sessionAdded?(hubId: string, pushAvailable: boolean): void;
+  /** The user of the signed-in record stored for this address, or null. */
+  signedInUser?(baseUrl: string): HubUser | null;
+  /**
+   * A scanned code or pairing link would replace that user's session with
+   * another user's: resolve true to replace it (review Minor 1). Without
+   * this, the new session is discarded.
+   */
+  confirmReplace?(question: ReplaceQuestion): Promise<boolean>;
+  /** Ends a new session the user declined to keep, on the hub; best effort. */
+  discard?(baseUrl: string, token: string): Promise<void>;
 }
 
 /**
@@ -47,7 +66,36 @@ export const defaultConnectDeps: ConnectDeps = {
     // Never rejects in practice; a failure only means the next refresh registers.
     notePushSession(hubId, pushAvailable).catch(() => undefined);
   },
+  signedInUser: (baseUrl) => useHubs.getState().hubs.find((h) => h.baseUrl === baseUrl && !h.signedOut)?.user ?? null,
+  discard: async (baseUrl, token) => {
+    await revokeSessionToken(baseUrl, token);
+  },
 };
+
+/**
+ * Someone else's pairing link (a viewer sending an admin their own link, say)
+ * must not silently swap the signed-in account: acknowledgements and pushes
+ * would then run as that user. The new user is known only once the hub has
+ * answered, so the question comes after pairing; a "no" revokes the new
+ * session and keeps the stored one. The same user pairing again is not asked.
+ */
+async function confirmReplacement(baseUrl: string, session: MobileSession, deps: ConnectDeps): Promise<void> {
+  const current = deps.signedInUser?.(baseUrl) ?? null;
+  if (!current || (current.id === session.user.id && current.username === session.user.username)) return;
+  let replace = false;
+  try {
+    replace = (await deps.confirmReplace?.({ current: current.username, next: session.user.username })) === true;
+  } catch {
+    replace = false;
+  }
+  if (replace) return;
+  try {
+    await deps.discard?.(baseUrl, session.token);
+  } catch {
+    // Offline: the new session stays listed in the web panel until revoked there.
+  }
+  throw new PairingDeclinedError();
+}
 
 async function storeSession(baseUrl: string, session: MobileSession, deps: ConnectDeps): Promise<ConnectResult> {
   const result = await deps.addHub(sessionToNewHub(baseUrl, session));
@@ -99,6 +147,7 @@ export async function connectWithScan(
     code: target.code,
     key: target.key,
   });
+  await confirmReplacement(target.baseUrl, session, deps);
   return storeSession(target.baseUrl, session, deps);
 }
 

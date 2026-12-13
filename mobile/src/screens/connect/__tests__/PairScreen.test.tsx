@@ -2,6 +2,8 @@ import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
 import { useEffect, useState } from 'react';
 
 import { ApiError } from '@/api/errors';
+import type { ConnectDeps } from '@/connect/actions';
+import { PairingDeclinedError } from '@/connect/errors';
 import { renderWithProviders } from '@/test/render';
 
 import PairScreen from '../PairScreen';
@@ -63,12 +65,15 @@ describe('PairScreen', () => {
 
     await fireEvent.press(screen.getByRole('button', { name: 'Pair' }));
     await waitFor(() => expect(expoRouter.router.dismissTo).toHaveBeenCalledWith('/overview'));
-    expect(actions.connectWithScan).toHaveBeenCalledWith({
-      baseUrl: 'https://hub.example.com',
-      code: '12345678',
-      key: KEY,
-      insecure: false,
-    });
+    expect(actions.connectWithScan).toHaveBeenCalledWith(
+      {
+        baseUrl: 'https://hub.example.com',
+        code: '12345678',
+        key: KEY,
+        insecure: false,
+      },
+      expect.objectContaining({ confirmReplace: expect.any(Function) }),
+    );
     expect(actions.connectWithCode).not.toHaveBeenCalled();
   });
 
@@ -167,6 +172,49 @@ describe('PairScreen', () => {
     expect(expoRouter.router.dismissTo).not.toHaveBeenCalled();
     await fireEvent.press(screen.getByRole('button', { name: 'Continue' }));
     expect(expoRouter.router.dismissTo).toHaveBeenCalledWith('/overview');
+  });
+
+  describe('a link that would sign this phone in as another user (review Minor 1)', () => {
+    /** connectWithScan as the real one behaves: it asks, then stores or declines. */
+    function asksToReplace() {
+      actions.connectWithScan.mockImplementationOnce(async (_target: unknown, deps: ConnectDeps) => {
+        const yes = await deps.confirmReplace!({ current: 'admin', next: 'viewer' });
+        if (!yes) throw new PairingDeclinedError();
+        return DONE;
+      });
+    }
+
+    it('asks before replacing the signed-in user, and replaces on confirm', async () => {
+      expoRouter.useLocalSearchParams.mockReturnValue(link('https://hub.example.com'));
+      asksToReplace();
+      await renderWithProviders(<PairScreen />);
+      await fireEvent.press(screen.getByRole('button', { name: 'Pair' }));
+      expect(await screen.findByText('Replace the account on this server?')).toBeOnTheScreen();
+      expect(screen.getByText(/signed in to this server as admin/)).toBeOnTheScreen();
+      expect(expoRouter.router.dismissTo).not.toHaveBeenCalled();
+      await fireEvent.press(screen.getByRole('button', { name: 'Sign in as viewer' }));
+      await waitFor(() => expect(expoRouter.router.dismissTo).toHaveBeenCalledWith('/overview'));
+    });
+
+    it('keeps the signed-in user when told to', async () => {
+      expoRouter.useLocalSearchParams.mockReturnValue(link('https://hub.example.com'));
+      asksToReplace();
+      await renderWithProviders(<PairScreen />);
+      await fireEvent.press(screen.getByRole('button', { name: 'Pair' }));
+      await fireEvent.press(await screen.findByRole('button', { name: 'Stay signed in as admin' }));
+      expect(await screen.findByText(/Pairing cancelled/)).toBeOnTheScreen();
+      expect(screen.queryByText('Replace the account on this server?')).toBeNull();
+      expect(expoRouter.router.dismissTo).not.toHaveBeenCalled();
+    });
+
+    it('asks in Chinese', async () => {
+      expoRouter.useLocalSearchParams.mockReturnValue(link('https://hub.example.com'));
+      asksToReplace();
+      await renderWithProviders(<PairScreen />, { language: 'zh-CN' });
+      await fireEvent.press(screen.getByRole('button', { name: '配对' }));
+      expect(await screen.findByRole('button', { name: '以 viewer 登录' })).toBeOnTheScreen();
+      expect(screen.getByRole('button', { name: '保持以 admin 登录' })).toBeOnTheScreen();
+    });
   });
 
   it('is translated, including the revoke notice', async () => {

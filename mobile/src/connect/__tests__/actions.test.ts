@@ -12,6 +12,7 @@ import {
   defaultConnectDeps,
   type ConnectDeps,
 } from '../actions';
+import { PairingDeclinedError } from '../errors';
 import { parsePairingUri } from '../pairingUri';
 
 const TOKEN = 'ovp_mob_' + 'a'.repeat(43);
@@ -152,6 +153,89 @@ describe('connectWithCode', () => {
     await expect(connectWithScan(target, deps)).rejects.toBeInstanceOf(ApiError);
     expect(calls).toHaveLength(1);
     expect(useHubs.getState().hubs).toEqual([]);
+  });
+
+  describe('a link for an address that is already signed in (review Minor 1)', () => {
+    const TARGET = { baseUrl: 'https://hub.example.com', code: '12345678', key: KEY, insecure: false };
+    const signedIn = (id: number, username: string) => () => ({ id, username, role: 'admin' as const });
+
+    it('asks before replacing the session with another user, and replaces it on yes', async () => {
+      const { deps } = fakeHub(200, { ...SESSION, user: { id: 2, username: 'viewer', role: 'viewer' } });
+      const confirmReplace = jest.fn(async () => true);
+      const discard = jest.fn(async () => undefined);
+      const addHub = jest.fn(async () => ({ hub: { id: 'h1' } as never, revoke: { outcome: 'revoked' as const, error: null } }));
+      await connectWithScan(TARGET, { ...deps, signedInUser: signedIn(1, 'admin'), confirmReplace, discard, addHub });
+      expect(confirmReplace).toHaveBeenCalledWith({ current: 'admin', next: 'viewer' });
+      expect(addHub).toHaveBeenCalledTimes(1);
+      expect(discard).not.toHaveBeenCalled();
+    });
+
+    it('keeps the signed-in session and revokes the new one on no', async () => {
+      const { deps } = fakeHub(200, { ...SESSION, user: { id: 2, username: 'viewer', role: 'viewer' } });
+      const discard = jest.fn(async () => undefined);
+      const addHub = jest.fn();
+      const sessionAdded = jest.fn();
+      await expect(
+        connectWithScan(TARGET, {
+          ...deps,
+          signedInUser: signedIn(1, 'admin'),
+          confirmReplace: async () => false,
+          discard,
+          addHub,
+          sessionAdded,
+        }),
+      ).rejects.toBeInstanceOf(PairingDeclinedError);
+      expect(discard).toHaveBeenCalledWith('https://hub.example.com', TOKEN);
+      expect(addHub).not.toHaveBeenCalled();
+      expect(sessionAdded).not.toHaveBeenCalled();
+    });
+
+    it('declines when nothing can ask the user', async () => {
+      const { deps } = fakeHub(200, { ...SESSION, user: { id: 2, username: 'viewer', role: 'viewer' } });
+      const discard = jest.fn(async () => undefined);
+      await expect(
+        connectWithScan(TARGET, { ...deps, signedInUser: signedIn(1, 'admin'), confirmReplace: undefined, discard }),
+      ).rejects.toBeInstanceOf(PairingDeclinedError);
+      expect(discard).toHaveBeenCalledTimes(1);
+      expect(useHubs.getState().hubs).toEqual([]);
+    });
+
+    it('still reports the decline when revoking the new session fails', async () => {
+      const { deps } = fakeHub(200, { ...SESSION, user: { id: 2, username: 'viewer', role: 'viewer' } });
+      await expect(
+        connectWithScan(TARGET, {
+          ...deps,
+          signedInUser: signedIn(1, 'admin'),
+          confirmReplace: async () => false,
+          discard: async () => {
+            throw new Error('offline');
+          },
+        }),
+      ).rejects.toBeInstanceOf(PairingDeclinedError);
+    });
+
+    it('re-pairs as the same user without asking', async () => {
+      const { deps } = fakeHub(200, SESSION);
+      const confirmReplace = jest.fn(async () => false);
+      await connectWithScan(TARGET, { ...deps, signedInUser: signedIn(1, 'admin'), confirmReplace });
+      expect(confirmReplace).not.toHaveBeenCalled();
+      expect(useHubs.getState().hubs).toHaveLength(1);
+    });
+
+    it('reads the signed-in user of that address from the hub list by default', async () => {
+      await useHubs.getState().addHub({
+        baseUrl: 'https://hub.example.com',
+        name: 'Home',
+        instanceId: null,
+        version: null,
+        user: { id: 1, username: 'admin', role: 'admin' },
+        tokens: { token: 'ovp_mob_' + 'c'.repeat(43), widgetToken: WIDGET },
+      });
+      expect(defaultConnectDeps.signedInUser?.('https://hub.example.com')).toMatchObject({ username: 'admin' });
+      expect(defaultConnectDeps.signedInUser?.('https://other.example.com')).toBeNull();
+      await useHubs.getState().signOutHub(useHubs.getState().hubs[0]!.id);
+      expect(defaultConnectDeps.signedInUser?.('https://hub.example.com')).toBeNull();
+    });
   });
 
   it('waits for the hub list before contacting the hub', async () => {

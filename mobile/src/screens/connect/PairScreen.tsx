@@ -1,15 +1,15 @@
 import { router, useLocalSearchParams, useNavigation } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import type { ConnectResult } from '@/connect/actions';
-import { connectWithScan } from '@/connect/actions';
+import type { ConnectResult, ReplaceQuestion } from '@/connect/actions';
+import { connectWithScan, defaultConnectDeps } from '@/connect/actions';
 import { InsecureConfirm } from '@/connect/InsecureConfirm';
 import { pairingFromParams, type PairingTarget } from '@/connect/pairingUri';
 import { RevokeFailedNotice } from '@/connect/RevokeFailedNotice';
 import { useConnectAttempt } from '@/connect/useConnectAttempt';
 import { routes } from '@/navigation/routes';
-import { Banner, Button, Card, EmptyState, ListRow, Screen } from '@/ui';
+import { AppText, Banner, Button, Card, EmptyState, ListRow, Screen } from '@/ui';
 
 function first(value: string | string[] | undefined): string {
   return (Array.isArray(value) ? value[0] : value) ?? '';
@@ -27,6 +27,41 @@ function PairConfirm({ target, onConnected }: PairConfirmProps) {
   const [acknowledged, setAcknowledged] = useState(false);
   const error = attempt.errorFor('pair');
   const spokenCode = `${t('connect.codeLabel')}, ${target.code.split('').join(' ')}`;
+  // The question when the link would sign this phone in as another user than
+  // the one signed in at this address (review Minor 1); answer() settles it.
+  const [question, setQuestion] = useState<ReplaceQuestion | null>(null);
+  const answer = useRef<((replace: boolean) => void) | null>(null);
+  const settle = (replace: boolean) => {
+    const resolve = answer.current;
+    answer.current = null;
+    setQuestion(null);
+    resolve?.(replace);
+  };
+  // Leaving the screen unanswered keeps the signed-in session.
+  useEffect(
+    () => () => {
+      answer.current?.(false);
+      answer.current = null;
+    },
+    [],
+  );
+  const confirmReplace = (q: ReplaceQuestion) =>
+    new Promise<boolean>((resolve) => {
+      answer.current = resolve;
+      setQuestion(q);
+    });
+
+  if (question) {
+    const names = { current: question.current, next: question.next };
+    return (
+      <Screen>
+        <Banner tone="warning" title={t('connect.replaceTitle')} />
+        <AppText variant="body">{t('connect.replaceMessage', names)}</AppText>
+        <Button label={t('connect.replaceConfirm', names)} variant="destructive" onPress={() => settle(true)} />
+        <Button label={t('connect.replaceKeep', names)} variant="secondary" onPress={() => settle(false)} />
+      </Screen>
+    );
+  }
 
   return (
     <Screen>
@@ -38,7 +73,7 @@ function PairConfirm({ target, onConnected }: PairConfirmProps) {
       {error ? <Banner tone="danger" title={t('common.errorTitle')} message={t(error.key, error.params)} /> : null}
       <Button
         label={t('connect.submitPair')}
-        onPress={() => void attempt.run('pair', () => connectWithScan(target))}
+        onPress={() => void attempt.run('pair', () => connectWithScan(target, { ...defaultConnectDeps, confirmReplace }))}
         loading={attempt.busy}
         disabled={(target.insecure && !acknowledged) || attempt.isWaiting('pair')}
       />
