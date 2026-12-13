@@ -31,6 +31,8 @@ export default function ManualScreen() {
 
   const checked = normalizeHubUrl(address);
   const insecure = checked.ok && checked.insecure;
+  const attemptMode = mode === 'code' ? 'pair' : 'login';
+  const error = attempt.errorFor(attemptMode);
 
   async function submit() {
     const errors: Partial<Record<Field, string>> = {};
@@ -43,7 +45,7 @@ export default function ManualScreen() {
       if (showTotp && totp.trim() === '') errors.totp = t('connect.required');
     }
     setFieldErrors(errors);
-    attempt.clearError();
+    attempt.clearError(attemptMode);
     if (!checked.ok || Object.keys(errors).length > 0) return;
 
     const url = checked.url;
@@ -84,9 +86,10 @@ export default function ManualScreen() {
         accessibilityLabel={t('connect.modeLabel')}
         value={mode}
         onChange={(next) => {
+          // Each mode keeps its own server error: a sign-in lockout stays
+          // explained when the user comes back to the password form.
           setMode(next);
           setFieldErrors({});
-          attempt.clearError();
         }}
         options={[
           { value: 'code', label: t('connect.modeCode') },
@@ -139,14 +142,12 @@ export default function ManualScreen() {
           ) : null}
         </>
       )}
-      {attempt.error ? (
-        <Banner tone="danger" title={t('common.errorTitle')} message={t(attempt.error.key, attempt.error.params)} />
-      ) : null}
+      {error ? <Banner tone="danger" title={t('common.errorTitle')} message={t(error.key, error.params)} /> : null}
       <Button
         label={mode === 'code' ? t('connect.submitPair') : t('connect.submitLogin')}
         onPress={() => void submit()}
         loading={attempt.busy}
-        disabled={(insecure && !acknowledged) || attempt.waiting}
+        disabled={(insecure && !acknowledged) || attempt.isWaiting(attemptMode)}
       />
     </Screen>
   );

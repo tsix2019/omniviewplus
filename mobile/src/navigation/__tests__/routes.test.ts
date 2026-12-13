@@ -25,12 +25,13 @@ describe('fallbackHub', () => {
 });
 
 describe('pairHref', () => {
-  it('passes the scanned target as u, c and k, as an ovp://pair link does', () => {
-    expect(
-      pairHref({ baseUrl: 'https://hub.example.com', code: '12345678', key: KEY, insecure: false }),
-    ).toEqual({
+  it('passes the scanned target as u, c and k, as an ovp://pair link does, plus a new arrival id', () => {
+    const target = { baseUrl: 'https://hub.example.com', code: '12345678', key: KEY, insecure: false };
+    const first = pairHref(target);
+    expect(first).toEqual({
       pathname: '/connect/pair',
-      params: { u: 'https://hub.example.com', c: '12345678', k: KEY },
+      params: { u: 'https://hub.example.com', c: '12345678', k: KEY, n: expect.stringMatching(/^\d+$/) },
     });
+    expect(pairHref(target).params.n).not.toBe(first.params.n);
   });
 });

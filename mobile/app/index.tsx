@@ -12,6 +12,8 @@ export default function Index() {
   const target = useHubs(startRoute);
   const { colors } = useTheme();
 
+  // The root layout already waits for the stores; kept so this screen stays
+  // correct on its own (and in tests).
   if (!hydrated) return <View style={{ flex: 1, backgroundColor: colors.background }} />;
   return <Redirect href={target} />;
 }

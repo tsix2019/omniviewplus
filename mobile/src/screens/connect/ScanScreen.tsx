@@ -2,7 +2,8 @@ import { CameraView, useCameraPermissions } from 'expo-camera';
 import { router } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { AppState, Linking, StyleSheet, View } from 'react-native';
+import { AccessibilityInfo, AppState, Linking, Platform, StyleSheet, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { parsePairingUri } from '@/connect/pairingUri';
 import { pairHref, routes } from '@/navigation/routes';
@@ -17,13 +18,17 @@ import { AppText, Button, EmptyState, Glass, Screen, SkeletonList } from '@/ui';
 export default function ScanScreen() {
   const { t } = useTranslation();
   const { spacing } = useTheme();
+  const insets = useSafeAreaInsets();
   const [permission, requestPermission, getPermission] = useCameraPermissions();
   const [invalid, setInvalid] = useState(false);
   const [done, setDone] = useState(false);
   // The scanner fires many times per second; the ref stops a second navigation
   // before the state update has removed the handler.
   const handled = useRef(false);
-  const asked = useRef(false);
+  const announcedInvalid = useRef(false);
+  // The first-use system prompt: asked once, and answered (or dismissed).
+  const prompted = useRef(false);
+  const [promptAnswered, setPromptAnswered] = useState(false);
 
   const known = permission !== null;
   const granted = permission?.granted ?? false;
@@ -31,36 +36,47 @@ export default function ScanScreen() {
 
   // First use: show the system prompt straight away, once.
   useEffect(() => {
-    if (!undetermined || asked.current) return;
-    asked.current = true;
-    requestPermission().catch(() => {});
+    if (!undetermined || prompted.current) return;
+    prompted.current = true;
+    requestPermission()
+      .catch(() => {})
+      .finally(() => setPromptAnswered(true));
   }, [undetermined, requestPermission]);
 
   // The permission hook reads the status only on mount; read it again when the
-  // user comes back from the system settings.
+  // user comes back to the app: from the system settings, or after a one-time
+  // grant ran out or the camera was turned off for the app meanwhile.
   useEffect(() => {
-    if (!known || granted) return;
+    if (!known) return;
     const subscription = AppState.addEventListener('change', (state) => {
       if (state === 'active') getPermission().catch(() => {});
     });
     return () => subscription.remove();
-  }, [known, granted, getPermission]);
+  }, [known, getPermission]);
 
   const onScanned = useCallback(({ data }: { data: string }) => {
     if (handled.current) return;
     const target = parsePairingUri(data);
     if (!target) {
       setInvalid(true);
+      // The hint's live region is Android only; iOS needs an announcement.
+      if (!announcedInvalid.current && Platform.OS === 'ios') {
+        AccessibilityInfo.announceForAccessibility(t('connect.scanInvalid'));
+      }
+      announcedInvalid.current = true;
       return;
     }
     handled.current = true;
     setDone(true);
     router.replace(pairHref(target));
-  }, []);
+  }, [t]);
 
   const manual = () => router.replace(routes.connectManual);
 
-  if (!permission) {
+  // Unknown yet, or the first system prompt is (about to be) up: nothing to
+  // explain behind it. A prompt dismissed without an answer falls through to
+  // the explanation with "Allow camera access".
+  if (!permission || (undetermined && !promptAnswered)) {
     return (
       <Screen>
         <SkeletonList rows={1} />
@@ -93,7 +109,7 @@ export default function ScanScreen() {
         barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
         onBarcodeScanned={done ? undefined : onScanned}
       />
-      <View style={[styles.overlay, { left: spacing.lg, right: spacing.lg, bottom: spacing.xxl, gap: spacing.md }]}>
+      <View style={[styles.overlay, { left: spacing.lg, right: spacing.lg, bottom: insets.bottom + spacing.lg, gap: spacing.md }]}>
         <Glass style={{ padding: spacing.lg }}>
           <AppText variant="callout" tone={invalid ? 'warning' : 'primary'} accessibilityLiveRegion="polite">
             {invalid ? t('connect.scanInvalid') : t('connect.scanHint')}

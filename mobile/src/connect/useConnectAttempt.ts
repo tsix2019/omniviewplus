@@ -15,11 +15,24 @@ export interface ConnectError {
   params: { seconds: number; minutes: number };
 }
 
+export interface ConnectAttemptOptions {
+  /**
+   * Replaces the default after a successful attempt (leave for the tabs, or
+   * set revokeFailed when the previous session could not be revoked).
+   */
+  onConnected?: (result: ConnectResult) => void;
+}
+
 export interface ConnectAttempt {
   busy: boolean;
-  error: ConnectError | null;
-  /** A 429 asked to wait (Retry-After) and the time has not passed: keep submitting disabled (preflight B7). */
-  waiting: boolean;
+  /** The last error of an attempt in this mode (pairing and password sign-in keep their own). */
+  errorFor(mode: ConnectMode): ConnectError | null;
+  /**
+   * A 429 in this mode asked to wait (Retry-After) and the time has not
+   * passed: keep submitting disabled (preflight B7). The other mode is not
+   * affected: a sign-in lockout does not block pairing.
+   */
+  isWaiting(mode: ConnectMode): boolean;
   /**
    * Paired, but the previous session of the same address could not be revoked
    * on the hub (outcome 'failed', with or without an error). The screen must
@@ -30,64 +43,88 @@ export interface ConnectAttempt {
   run(mode: ConnectMode, action: () => Promise<ConnectResult>): Promise<unknown>;
   /** Leaves the add-hub flow for the tabs. */
   finish(): void;
-  clearError(): void;
+  /** Clears the mode's error, unless it explains a wait that is still running. */
+  clearError(mode: ConnectMode): void;
 }
 
 // setTimeout overflows above 2^31 - 1 ms; the hub's lockout is 15 minutes.
 const MAX_WAIT_SECONDS = 24 * 60 * 60;
 
+type PerMode<T> = Partial<Record<ConnectMode, T>>;
+
 /** Busy, error, Retry-After and re-pair state shared by the manual and pairing screens. */
-export function useConnectAttempt(): ConnectAttempt {
+export function useConnectAttempt(options: ConnectAttemptOptions = {}): ConnectAttempt {
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<ConnectError | null>(null);
-  const [waiting, setWaiting] = useState(false);
+  const [errors, setErrors] = useState<PerMode<ConnectError>>({});
+  const [waiting, setWaiting] = useState<PerMode<boolean>>({});
   const [revokeFailed, setRevokeFailed] = useState(false);
   // Refs as well as state: a second press can arrive before the re-render.
   const running = useRef(false);
-  const blocked = useRef(false);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const blocked = useRef<PerMode<boolean>>({});
+  const timers = useRef<PerMode<ReturnType<typeof setTimeout>>>({});
+  const onConnected = useRef(options.onConnected);
+  onConnected.current = options.onConnected;
 
   useEffect(
     () => () => {
-      if (timer.current) clearTimeout(timer.current);
+      for (const timer of Object.values(timers.current)) clearTimeout(timer);
     },
     [],
   );
 
   const finish = useCallback(() => router.dismissTo(routes.overview), []);
-  const clearError = useCallback(() => setError(null), []);
+
+  const clearError = useCallback((mode: ConnectMode) => {
+    if (blocked.current[mode]) return;
+    setErrors((current) => (current[mode] ? { ...current, [mode]: undefined } : current));
+  }, []);
+
+  const wait = useCallback((mode: ConnectMode, seconds: number) => {
+    blocked.current[mode] = true;
+    setWaiting((current) => ({ ...current, [mode]: true }));
+    clearTimeout(timers.current[mode]);
+    timers.current[mode] = setTimeout(
+      () => {
+        blocked.current[mode] = false;
+        delete timers.current[mode];
+        setWaiting((current) => ({ ...current, [mode]: false }));
+      },
+      Math.min(seconds, MAX_WAIT_SECONDS) * 1000,
+    );
+  }, []);
 
   const run = useCallback(
     async (mode: ConnectMode, action: () => Promise<ConnectResult>): Promise<unknown> => {
-      if (running.current || blocked.current) return null;
+      if (running.current || blocked.current[mode]) return null;
       running.current = true;
       setBusy(true);
-      setError(null);
+      setErrors((current) => ({ ...current, [mode]: undefined }));
       try {
         const result = await action();
-        if (result.revoke.outcome === 'failed') setRevokeFailed(true);
+        if (onConnected.current) onConnected.current(result);
+        else if (result.revoke.outcome === 'failed') setRevokeFailed(true);
         else finish();
         return null;
       } catch (err) {
-        setError({ key: connectErrorKey(err, mode), params: apiErrorParams(err) });
-        const wait = isApiError(err) && err.status === 429 ? (err.retryAfter ?? 0) : 0;
-        if (wait > 0) {
-          blocked.current = true;
-          setWaiting(true);
-          if (timer.current) clearTimeout(timer.current);
-          timer.current = setTimeout(() => {
-            blocked.current = false;
-            setWaiting(false);
-          }, Math.min(wait, MAX_WAIT_SECONDS) * 1000);
-        }
+        setErrors((current) => ({ ...current, [mode]: { key: connectErrorKey(err, mode), params: apiErrorParams(err) } }));
+        const seconds = isApiError(err) && err.status === 429 ? (err.retryAfter ?? 0) : 0;
+        if (seconds > 0) wait(mode, seconds);
         return err;
       } finally {
         running.current = false;
         setBusy(false);
       }
     },
-    [finish],
+    [finish, wait],
   );
 
-  return { busy, error, waiting, revokeFailed, run, finish, clearError };
+  return {
+    busy,
+    errorFor: (mode) => errors[mode] ?? null,
+    isWaiting: (mode) => waiting[mode] === true,
+    revokeFailed,
+    run,
+    finish,
+    clearError,
+  };
 }

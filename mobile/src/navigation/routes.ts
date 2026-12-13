@@ -35,14 +35,31 @@ export function fallbackHub(state: HubList): HubRecord | null {
   return state.hubs.find((h) => !h.signedOut) ?? null;
 }
 
+let arrivals = 0;
+
+/**
+ * A new id for each pairing request that reaches the confirmation screen (n).
+ * The screen starts over for a new id, so a confirmation the user gave for
+ * one request (plain http) never carries over to the next.
+ */
+export function nextArrival(): string {
+  arrivals += 1;
+  return String(arrivals);
+}
+
 /**
  * The pairing confirmation for a scanned QR code, with the same parameters as
- * an ovp://pair link: u (address), c (code) and k (key, P4-e). The key only
- * travels in memory to the confirmation screen; it is never shown or stored.
+ * an ovp://pair link: u (address), c (code) and k (key, P4-e), plus a new
+ * arrival id n. The key lives in the in-memory navigation state until the
+ * confirmation route drops it (after pairing) or is removed; never add
+ * navigation-state persistence or logging of route params. It is never shown.
  */
 export function pairHref(target: PairingTarget): {
   pathname: typeof routes.connectPair;
-  params: { u: string; c: string; k: string };
+  params: { u: string; c: string; k: string; n: string };
 } {
-  return { pathname: routes.connectPair, params: { u: target.baseUrl, c: target.code, k: target.key } };
+  return {
+    pathname: routes.connectPair,
+    params: { u: target.baseUrl, c: target.code, k: target.key, n: nextArrival() },
+  };
 }

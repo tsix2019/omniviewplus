@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
 
 import { ApiError } from '@/api/errors';
 import { renderWithProviders } from '@/test/render';
@@ -159,9 +159,18 @@ describe('ManualScreen', () => {
     await fireEvent.press(screen.getByRole('button', { name: 'Sign in' }));
     expect(await screen.findByText('Too many failed sign-in attempts. Try again in 10 minutes.')).toBeOnTheScreen();
     expect(screen.getByRole('button', { name: 'Sign in' })).toBeDisabled();
+
+    // A sign-in lockout does not block pairing, and its message comes back with the password form.
+    await fireEvent.press(screen.getByRole('radio', { name: 'Use a pairing code' }));
+    expect(screen.queryByText(/Too many failed sign-in attempts/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Pair' })).toBeEnabled();
+    await fireEvent.press(screen.getByRole('radio', { name: 'Use a password' }));
+    expect(screen.getByText('Too many failed sign-in attempts. Try again in 10 minutes.')).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: 'Sign in' })).toBeDisabled();
   });
 
   it('allows submitting again once Retry-After has passed', async () => {
+    jest.useFakeTimers();
     actions.connectWithCode
       .mockRejectedValueOnce(new ApiError({ kind: 'http', status: 429, code: 'rate_limited', retryAfter: 1 }))
       .mockResolvedValueOnce(DONE);
@@ -171,9 +180,17 @@ describe('ManualScreen', () => {
     await fireEvent.press(screen.getByRole('button', { name: 'Pair' }));
     expect(await screen.findByText('Too many attempts. Wait a moment and try again.')).toBeOnTheScreen();
     expect(screen.getByRole('button', { name: 'Pair' })).toBeDisabled();
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Pair' })).toBeEnabled(), { timeout: 3000 });
+    await act(async () => {
+      jest.advanceTimersByTime(999);
+    });
+    expect(screen.getByRole('button', { name: 'Pair' })).toBeDisabled();
+    await act(async () => {
+      jest.advanceTimersByTime(1);
+    });
+    expect(screen.getByRole('button', { name: 'Pair' })).toBeEnabled();
     await fireEvent.press(screen.getByRole('button', { name: 'Pair' }));
     await waitFor(() => expect(router.dismissTo).toHaveBeenCalledWith('/overview'));
+    jest.useRealTimers();
   });
 
   it('tells the user to revoke the old pairing when the hub could not be told', async () => {

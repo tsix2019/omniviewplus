@@ -1,6 +1,6 @@
 import { fireEvent, screen } from '@testing-library/react-native';
 import { useCameraPermissions } from 'expo-camera';
-import { AppState, Linking } from 'react-native';
+import { AccessibilityInfo, AppState, Linking } from 'react-native';
 
 import { renderWithProviders } from '@/test/render';
 
@@ -59,7 +59,7 @@ describe('ScanScreen', () => {
     expect(router.replace).toHaveBeenCalledTimes(1);
     expect(router.replace).toHaveBeenCalledWith({
       pathname: '/connect/pair',
-      params: { u: 'https://hub.example.com', c: '12345678', k: KEY },
+      params: { u: 'https://hub.example.com', c: '12345678', k: KEY, n: expect.stringMatching(/^\d+$/) },
     });
     expect(JSON.stringify(screen.toJSON())).not.toContain(KEY);
     for (const spy of consoleSpies) {
@@ -68,10 +68,33 @@ describe('ScanScreen', () => {
     }
   });
 
-  it('asks for the camera on first use', async () => {
+  it('asks for the camera on first use, without the denial text behind the system prompt', async () => {
+    // The prompt is still up: the request has not answered.
+    const { request } = permission('undetermined', true, jest.fn(() => new Promise<undefined>(() => {})));
+    await renderWithProviders(<ScanScreen />);
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('Camera access is needed')).toBeNull();
+    expect(screen.getByLabelText('Loading…')).toBeBusy();
+  });
+
+  it('offers to ask again when the first prompt was dismissed without an answer', async () => {
     const { request } = permission('undetermined', true);
     await renderWithProviders(<ScanScreen />);
     expect(request).toHaveBeenCalledTimes(1);
+    expect(await screen.findByRole('button', { name: 'Allow camera access' })).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole('button', { name: 'Allow camera access' }));
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it('announces an unknown code once on iOS (live regions are Android only)', async () => {
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation(() => {});
+    permission('granted', true);
+    await renderWithProviders(<ScanScreen />);
+    await fireEvent(screen.getByTestId('camera-view'), 'barcodeScanned', { data: 'hello', type: 'qr' });
+    await fireEvent(screen.getByTestId('camera-view'), 'barcodeScanned', { data: 'hello', type: 'qr' });
+    expect(announce).toHaveBeenCalledTimes(1);
+    expect(announce).toHaveBeenCalledWith('This is not an OmniViewPlus pairing code.');
+    announce.mockRestore();
   });
 
   it('offers to ask again and manual entry after a denial', async () => {
@@ -98,14 +121,14 @@ describe('ScanScreen', () => {
     openSettings.mockRestore();
   });
 
-  it('reads the permission again when the user comes back from the settings', async () => {
+  it.each(['denied', 'granted'] as const)('reads the permission again on return to the app (%s)', async (status) => {
     const listeners: ((state: string) => void)[] = [];
     const remove = jest.fn();
     const addListener = jest.spyOn(AppState, 'addEventListener').mockImplementation((_type, listener) => {
       listeners.push(listener as (state: string) => void);
       return { remove } as unknown as ReturnType<typeof AppState.addEventListener>;
     });
-    const { get } = permission('denied', false);
+    const { get } = permission(status, false);
     const view = await renderWithProviders(<ScanScreen />);
     expect(listeners).toHaveLength(1);
     listeners[0]('background');

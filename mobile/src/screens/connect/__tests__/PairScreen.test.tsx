@@ -1,14 +1,20 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
+import { useEffect, useState } from 'react';
 
 import { ApiError } from '@/api/errors';
 import { renderWithProviders } from '@/test/render';
 
 import PairScreen from '../PairScreen';
 
-jest.mock('expo-router', () => ({
-  router: { push: jest.fn(), replace: jest.fn(), dismissTo: jest.fn(), back: jest.fn() },
-  useLocalSearchParams: jest.fn(() => ({})),
-}));
+jest.mock('expo-router', () => {
+  const setParams = jest.fn();
+  return {
+    router: { push: jest.fn(), replace: jest.fn(), dismissTo: jest.fn(), back: jest.fn() },
+    useLocalSearchParams: jest.fn(() => ({})),
+    useNavigation: jest.fn(() => ({ setParams })),
+    __setParams: setParams,
+  };
+});
 jest.mock('@/connect/actions', () => ({
   connectWithCode: jest.fn(),
   connectWithScan: jest.fn(),
@@ -18,19 +24,41 @@ jest.mock('@/connect/actions', () => ({
 const expoRouter = jest.requireMock('expo-router') as {
   router: Record<'replace' | 'dismissTo', jest.Mock>;
   useLocalSearchParams: jest.Mock;
+  __setParams: jest.Mock;
 };
 const actions = jest.requireMock('@/connect/actions') as { connectWithCode: jest.Mock; connectWithScan: jest.Mock };
 
 const KEY = 'AbCdEfGhIjKlMnOpQrSt_-';
+const KEY2 = 'ZyXwVuTsRqPoNmLkJiHg-_';
 const DONE = { hub: { id: 'h1' }, revoke: { outcome: 'revoked', error: null } };
+
+function link(u: string, extra: Record<string, string> = {}) {
+  return { u, c: '12345678', k: KEY, n: '1', ...extra };
+}
+
+// Re-renders PairScreen in place (same instance), as when new params reach a mounted route.
+const harness = { rerender: () => {} };
+function Harness() {
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    harness.rerender = () => setTick((n) => n + 1);
+  }, []);
+  return <PairScreen />;
+}
+
+async function arrive(params: Record<string, string>) {
+  expoRouter.useLocalSearchParams.mockReturnValue(params);
+  await act(async () => harness.rerender());
+}
 
 describe('PairScreen', () => {
   it('shows the hub and pairs with the scanned key after the user confirms', async () => {
-    expoRouter.useLocalSearchParams.mockReturnValue({ u: 'https://hub.example.com', c: '12345678', k: KEY });
+    expoRouter.useLocalSearchParams.mockReturnValue(link('https://hub.example.com'));
     actions.connectWithScan.mockResolvedValueOnce(DONE);
     await renderWithProviders(<PairScreen />);
     expect(screen.getByText('https://hub.example.com')).toBeOnTheScreen();
     expect(screen.getByText('12345678')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Pairing code, 1 2 3 4 5 6 7 8')).toBeOnTheScreen();
     expect(actions.connectWithScan).not.toHaveBeenCalled();
 
     await fireEvent.press(screen.getByRole('button', { name: 'Pair' }));
@@ -44,22 +72,73 @@ describe('PairScreen', () => {
     expect(actions.connectWithCode).not.toHaveBeenCalled();
   });
 
+  it('drops the spent code and key from its route after pairing', async () => {
+    expoRouter.useLocalSearchParams.mockReturnValue(link('https://hub.example.com'));
+    actions.connectWithScan.mockResolvedValueOnce(DONE);
+    await renderWithProviders(<PairScreen />);
+    await fireEvent.press(screen.getByRole('button', { name: 'Pair' }));
+    await waitFor(() => expect(expoRouter.router.dismissTo).toHaveBeenCalled());
+    expect(expoRouter.__setParams).toHaveBeenCalledWith({ u: undefined, c: undefined, k: undefined, n: undefined });
+    expect(screen.queryByRole('button', { name: 'Pair' })).toBeNull();
+    expect(screen.queryByText('Invalid pairing link')).toBeNull();
+  });
+
   it('never shows the key', async () => {
-    expoRouter.useLocalSearchParams.mockReturnValue({ u: 'https://hub.example.com', c: '12345678', k: KEY });
+    expoRouter.useLocalSearchParams.mockReturnValue(link('https://hub.example.com'));
     await renderWithProviders(<PairScreen />);
     expect(JSON.stringify(screen.toJSON())).not.toContain(KEY);
   });
 
   it('needs confirmation for http', async () => {
-    expoRouter.useLocalSearchParams.mockReturnValue({ u: 'http://10.0.2.2:4399', c: '12345678', k: KEY });
+    expoRouter.useLocalSearchParams.mockReturnValue(link('http://10.0.2.2:4399'));
     await renderWithProviders(<PairScreen />);
     expect(screen.getByRole('button', { name: 'Pair' })).toBeDisabled();
     await fireEvent.press(screen.getByRole('checkbox'));
     expect(screen.getByRole('button', { name: 'Pair' })).toBeEnabled();
   });
 
+  it('asks again for http when another link arrives on the open screen', async () => {
+    expoRouter.useLocalSearchParams.mockReturnValue(link('http://192.168.1.10:4399'));
+    await renderWithProviders(<Harness />);
+    await fireEvent.press(screen.getByRole('checkbox'));
+    expect(screen.getByRole('button', { name: 'Pair' })).toBeEnabled();
+
+    await arrive(link('http://10.0.0.66:4399', { k: KEY2, n: '2' }));
+    expect(screen.getByText('http://10.0.0.66:4399')).toBeOnTheScreen();
+    expect(screen.getByRole('checkbox')).not.toBeChecked();
+    expect(screen.getByRole('button', { name: 'Pair' })).toBeDisabled();
+  });
+
+  it('asks again even when the same link arrives a second time', async () => {
+    expoRouter.useLocalSearchParams.mockReturnValue(link('http://192.168.1.10:4399'));
+    await renderWithProviders(<Harness />);
+    await fireEvent.press(screen.getByRole('checkbox'));
+    await arrive(link('http://192.168.1.10:4399', { n: '2' }));
+    expect(screen.getByRole('checkbox')).not.toBeChecked();
+    expect(screen.getByRole('button', { name: 'Pair' })).toBeDisabled();
+  });
+
+  it('forgets the previous error and revoke notice when another link arrives', async () => {
+    expoRouter.useLocalSearchParams.mockReturnValue(link('https://a.example.com'));
+    actions.connectWithScan.mockRejectedValueOnce(new ApiError({ kind: 'http', status: 401, code: 'invalid_pair_code' }));
+    await renderWithProviders(<Harness />);
+    await fireEvent.press(screen.getByRole('button', { name: 'Pair' }));
+    expect(await screen.findByText(/The pairing code is wrong/)).toBeOnTheScreen();
+
+    await arrive(link('https://b.example.com', { k: KEY2, n: '2' }));
+    expect(screen.queryByText(/The pairing code is wrong/)).toBeNull();
+
+    actions.connectWithScan.mockResolvedValueOnce({ hub: { id: 'h1' }, revoke: { outcome: 'failed', error: null } });
+    await fireEvent.press(screen.getByRole('button', { name: 'Pair' }));
+    expect(await screen.findByText('The previous pairing is still active')).toBeOnTheScreen();
+
+    await arrive(link('https://c.example.com', { n: '3' }));
+    expect(screen.queryByText('The previous pairing is still active')).toBeNull();
+    expect(screen.getByText('https://c.example.com')).toBeOnTheScreen();
+  });
+
   it('explains a failed pairing', async () => {
-    expoRouter.useLocalSearchParams.mockReturnValue({ u: 'https://hub.example.com', c: '12345678', k: KEY });
+    expoRouter.useLocalSearchParams.mockReturnValue(link('https://hub.example.com'));
     actions.connectWithScan.mockRejectedValueOnce(
       new ApiError({ kind: 'http', status: 401, code: 'invalid_pair_code' }),
     );
@@ -69,24 +148,29 @@ describe('PairScreen', () => {
       await screen.findByText('The pairing code is wrong or has expired. Create a new one in the web panel.'),
     ).toBeOnTheScreen();
     expect(expoRouter.router.dismissTo).not.toHaveBeenCalled();
+    expect(expoRouter.__setParams).not.toHaveBeenCalled();
   });
 
   it('tells the user to revoke the old pairing when the hub could not be told', async () => {
-    expoRouter.useLocalSearchParams.mockReturnValue({ u: 'https://hub.example.com', c: '12345678', k: KEY });
+    expoRouter.useLocalSearchParams.mockReturnValue(link('https://hub.example.com'));
     actions.connectWithScan.mockResolvedValueOnce({
       hub: { id: 'h1' },
       revoke: { outcome: 'failed', error: new ApiError({ kind: 'network' }) },
     });
-    await renderWithProviders(<PairScreen />);
+    await renderWithProviders(<Harness />);
     await fireEvent.press(screen.getByRole('button', { name: 'Pair' }));
     expect(await screen.findByText('The previous pairing is still active')).toBeOnTheScreen();
+    expect(expoRouter.__setParams).toHaveBeenCalledWith({ u: undefined, c: undefined, k: undefined, n: undefined });
+    // The route has lost its values now; the notice stays.
+    await arrive({});
+    expect(screen.getByText('The previous pairing is still active')).toBeOnTheScreen();
     expect(expoRouter.router.dismissTo).not.toHaveBeenCalled();
     await fireEvent.press(screen.getByRole('button', { name: 'Continue' }));
     expect(expoRouter.router.dismissTo).toHaveBeenCalledWith('/overview');
   });
 
   it('is translated, including the revoke notice', async () => {
-    expoRouter.useLocalSearchParams.mockReturnValue({ u: 'https://hub.example.com', c: '12345678', k: KEY });
+    expoRouter.useLocalSearchParams.mockReturnValue(link('https://hub.example.com'));
     actions.connectWithScan.mockResolvedValueOnce({ hub: { id: 'h1' }, revoke: { outcome: 'failed', error: null } });
     await renderWithProviders(<PairScreen />, { language: 'zh-CN' });
     await fireEvent.press(screen.getByRole('button', { name: '配对' }));

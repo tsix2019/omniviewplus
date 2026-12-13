@@ -1,26 +1,75 @@
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams, useNavigation } from 'expo-router';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import type { ConnectResult } from '@/connect/actions';
 import { connectWithScan } from '@/connect/actions';
 import { InsecureConfirm } from '@/connect/InsecureConfirm';
-import { pairingFromParams } from '@/connect/pairingUri';
+import { pairingFromParams, type PairingTarget } from '@/connect/pairingUri';
 import { RevokeFailedNotice } from '@/connect/RevokeFailedNotice';
 import { useConnectAttempt } from '@/connect/useConnectAttempt';
 import { routes } from '@/navigation/routes';
 import { Banner, Button, Card, EmptyState, ListRow, Screen } from '@/ui';
 
+function first(value: string | string[] | undefined): string {
+  return (Array.isArray(value) ? value[0] : value) ?? '';
+}
+
+interface PairConfirmProps {
+  target: PairingTarget;
+  onConnected: (result: ConnectResult) => void;
+}
+
+/** The confirmation for one pairing request; mounted afresh for every request. */
+function PairConfirm({ target, onConnected }: PairConfirmProps) {
+  const { t } = useTranslation();
+  const attempt = useConnectAttempt({ onConnected });
+  const [acknowledged, setAcknowledged] = useState(false);
+  const error = attempt.errorFor('pair');
+  const spokenCode = `${t('connect.codeLabel')}, ${target.code.split('').join(' ')}`;
+
+  return (
+    <Screen>
+      <Card>
+        <ListRow title={t('connect.pairServer')} subtitle={target.baseUrl} />
+        <ListRow title={t('connect.codeLabel')} value={target.code} accessibilityLabel={spokenCode} />
+      </Card>
+      {target.insecure ? <InsecureConfirm value={acknowledged} onChange={setAcknowledged} /> : null}
+      {error ? <Banner tone="danger" title={t('common.errorTitle')} message={t(error.key, error.params)} /> : null}
+      <Button
+        label={t('connect.submitPair')}
+        onPress={() => void attempt.run('pair', () => connectWithScan(target))}
+        loading={attempt.busy}
+        disabled={(target.insecure && !acknowledged) || attempt.isWaiting('pair')}
+      />
+    </Screen>
+  );
+}
+
+type Outcome = { arrival: string; kind: 'paired' | 'revokeFailed' };
+
 /**
  * Confirms a pairing that came from a scanned QR code or an ovp://pair link.
  * Nothing is sent until the user has seen the address and pressed Pair. The
- * key (k) goes to the hub with the code; it is never shown.
+ * key (k) goes to the hub with the code; it is never shown. Every request
+ * (a new arrival id n, or other values) starts with a fresh confirmation, so
+ * a link that reaches an open screen never inherits an earlier "I understand"
+ * for plain http, an error or a notice.
  */
 export default function PairScreen() {
   const { t } = useTranslation();
   const params = useLocalSearchParams();
-  const attempt = useConnectAttempt();
-  const [acknowledged, setAcknowledged] = useState(false);
+  const navigation = useNavigation();
+  const [outcome, setOutcome] = useState<Outcome | null>(null);
   const target = pairingFromParams({ u: params.u, c: params.c, k: params.k });
+  const arrival = [first(params.n), first(params.u), first(params.c), first(params.k)].join('|');
+  const finish = () => router.dismissTo(routes.overview);
+
+  // A finished request stays on screen until a new valid one arrives (its own
+  // values are cleared from the route below, so they no longer match).
+  if (outcome && (!target || outcome.arrival === arrival)) {
+    return outcome.kind === 'revokeFailed' ? <RevokeFailedNotice onContinue={finish} /> : <Screen>{null}</Screen>;
+  }
 
   if (!target) {
     return (
@@ -35,25 +84,17 @@ export default function PairScreen() {
     );
   }
 
-  if (attempt.revokeFailed) return <RevokeFailedNotice onContinue={attempt.finish} />;
+  const onConnected = (result: ConnectResult) => {
+    // The code is spent: drop it and the key from this route, so a copy of
+    // this screen left in the back stack holds no secret.
+    navigation.setParams({ u: undefined, c: undefined, k: undefined, n: undefined } as never);
+    if (result.revoke.outcome === 'failed') {
+      setOutcome({ arrival, kind: 'revokeFailed' });
+    } else {
+      setOutcome({ arrival, kind: 'paired' });
+      finish();
+    }
+  };
 
-  const pairing = target;
-  return (
-    <Screen>
-      <Card>
-        <ListRow title={t('connect.pairServer')} subtitle={pairing.baseUrl} />
-        <ListRow title={t('connect.codeLabel')} value={pairing.code} />
-      </Card>
-      {pairing.insecure ? <InsecureConfirm value={acknowledged} onChange={setAcknowledged} /> : null}
-      {attempt.error ? (
-        <Banner tone="danger" title={t('common.errorTitle')} message={t(attempt.error.key, attempt.error.params)} />
-      ) : null}
-      <Button
-        label={t('connect.submitPair')}
-        onPress={() => void attempt.run('pair', () => connectWithScan(pairing))}
-        loading={attempt.busy}
-        disabled={(pairing.insecure && !acknowledged) || attempt.waiting}
-      />
-    </Screen>
-  );
+  return <PairConfirm key={arrival} target={target} onConnected={onConnected} />;
 }
