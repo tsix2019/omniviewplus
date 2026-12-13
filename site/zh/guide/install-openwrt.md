@@ -128,7 +128,7 @@ uclient-fetch -qO- https://<hub>/install.sh | sh -s -- --hub https://<hub>
 迁移之后 `/etc/ovp-agent` 仍留在路由器上，其中的 `config.yaml.replaced-by-package` 仍保存着旧的设备令牌，只有 root 可读。如果软件包安装失败，脚本已把旧的安装恢复，它会重新从 `/etc/ovp-agent` 运行，这时要保留这个目录。只有在软件包的服务在运行、旧服务已不存在、并且面板中显示路由器在线之后，才删除它。下面的命令先检查前两项，满足时才删除；以后执行 `--uninstall --purge` 也会删除它：
 
 ```sh
-if [ ! -e /etc/init.d/ovp-agent ] && /etc/init.d/omniviewplus running; then rm -r /etc/ovp-agent; else echo "the package's service is not running: keep /etc/ovp-agent"; fi
+if [ ! -e /etc/init.d/ovp-agent ] && /etc/init.d/omniviewplus running; then rm -r /etc/ovp-agent; else echo "the old script install is still there or the package's service is not running: keep /etc/ovp-agent"; fi
 ```
 
 要手动迁移，见[改用 OpenWrt 软件包](/zh/guide/install-script#openwrt-package)。
@@ -309,7 +309,7 @@ apk update && apk upgrade omniviewplus-agent luci-app-omniviewplus luci-i18n-omn
 
 用 `--no-feed` 安装、或由安装脚本改为安装的采集端二进制，像其他 Linux 系统上的采集端一样升级（见[更新检查](/zh/guide/update-checks)）。
 
-**系统升级。** 保留配置的 OpenWrt 系统升级会保留 `/etc/config/omniviewplus`、`/etc/omniviewplus` 中的设备身份以及软件源和公钥，但不保留已安装的软件包。升级后再运行一次安装命令；不需要令牌，因为路由器保存着自己的设备令牌，它会以原来的设备身份重新上线：
+**系统升级。** 普通的 OpenWrt 系统升级会替换固件，删除你安装的软件包。保留配置时，它会保留 `/etc/config/omniviewplus`（软件包的 conffile）、`/etc/omniviewplus` 中的设备身份和令牌（列在 `/lib/upgrade/keep.d/omniviewplus-agent` 中）以及软件源和公钥。升级后再运行一次安装命令；不需要令牌，因为路由器保存着自己的设备令牌，它会以原来的设备身份重新上线，面板中不会多出重复的设备：
 
 ```sh
 uclient-fetch -qO- https://<hub>/install.sh | sh -s -- --hub https://<hub>
@@ -324,7 +324,7 @@ apk update && apk add luci-app-omniviewplus luci-i18n-omniviewplus-zh-cn
 /etc/init.d/omniviewplus enable && /etc/init.d/omniviewplus restart
 ```
 
-- 用在线固件选择器或 attended sysupgrade 生成的固件只包含官方软件源中的软件包，所以这类升级之后同样要重新安装 OmniViewPlus 的软件包。
+- 用在线固件选择器或 attended sysupgrade 生成的固件只包含官方软件源中的软件包，所以这类升级之后同样要重新安装 OmniViewPlus 的软件包。只有已经包含 `omniviewplus-agent` 的固件升级后不需要重装；这一点尚未测试。
 - 在 iStoreOS 上，升级后检查软件包是否还在（`ls /etc/init.d/omniviewplus`），不在就重新安装。
 - 从基于 24.10 的版本升级到基于 25.12 的版本时，opkg 会被 apk 取代。升级后再运行一次安装命令，让它设置 apk 软件源。如果升级保留了 `/etc/omniviewplus`，路由器仍是原来的设备；否则请提供令牌，并在面板中删除旧设备。
 

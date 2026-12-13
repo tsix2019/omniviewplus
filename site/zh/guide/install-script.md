@@ -277,10 +277,10 @@ ovp-agent diagnose   # 每个采集器执行一次采集并打印结果，同时
 
 ### 使用 systemd 安装脚本
 
-仓库中的 `deploy/install-hub.sh` 会在 Linux（amd64、arm64 或 armv7）上把 `ovp-hub` 安装为 systemd 服务。先下载并阅读脚本，再以 root 身份执行：
+仓库中的 `deploy/install-hub.sh` 会在 Linux（amd64、arm64 或 armv7）上把 `ovp-hub` 安装为 systemd 服务。从发布标签下载脚本（这里是 `v0.5.0`，请换成最新的发布版本），不要从分支下载；阅读后再以 root 身份执行：
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/tsix2019/omniviewplus/main/deploy/install-hub.sh
+curl -fsSLO https://raw.githubusercontent.com/tsix2019/omniviewplus/v0.5.0/deploy/install-hub.sh
 less install-hub.sh
 sudo sh install-hub.sh
 ```

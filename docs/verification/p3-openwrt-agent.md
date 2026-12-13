@@ -250,11 +250,13 @@ diff /tmp/ubi.before /tmp/ubi.after
 
 ## 8. 系统升级保留身份（验收标准 4）
 
+验收标准 4 已按决定 P3-aa 改写：普通 sysupgrade 只换固件、删除第三方软件包，所以检查的是「保留配置升级后重新安装本包（或刷入已包含 `omniviewplus-agent` 的固件），采集端以原来的身份恢复连接，没有重复设备」；配置与设备令牌由 conffiles 与 keep.d 保留。
+
 1. 面板里记下该路由器的设备 ID。
 2. `sysupgrade -l | grep omniviewplus`：期望列出 `/etc/config/omniviewplus`、`/etc/omniviewplus/state.json`、`/etc/omniviewplus/machine-id`。
 3. 保留配置升级（不加 `-n`）到同一大版本的另一固件。
-4. 原版 OpenWrt 升级后不保留软件包：重新安装同一个包（配置与状态目录已被恢复）。iStoreOS 与内置了本包的固件（Image Builder / ASU）无需此步。
-5. 期望：采集端自动连上，面板里仍是原来的设备 ID，没有新增设备。
+4. 原版 OpenWrt 升级后不保留软件包：检查 `ls /etc/init.d/omniviewplus`，不在就重新安装同一个包（配置与状态目录已被恢复）。iStoreOS 是否保留软件包尚未核实（调研报告第 9 节），同样先检查再决定是否重装，并在表中记下实际情况。用在线固件选择器或 attended sysupgrade 生成的固件只含官方软件源中的包，同样要重装。
+5. 期望：重装（或包仍在）之后采集端连上，面板里仍是原来的设备 ID，没有新增设备。
 
 | 设备 | 升级前后版本 | 是否需要重装包 | 重装后 `/etc/config/omniviewplus` 是否保留原值（有无 `-opkg` 或 `.apk-new` 文件） | 设备 ID 前 / 后 | 结果 |
 |---|---|---|---|---|---|

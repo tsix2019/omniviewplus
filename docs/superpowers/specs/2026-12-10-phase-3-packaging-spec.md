@@ -20,7 +20,7 @@
 | Kubernetes | Helm chart |
 | 包管理器 | Homebrew、Scoop、WinGet |
 
-所有封装只做三件事：放置二进制或镜像、把平台配置转成 `OVP_*` 环境变量、注册服务。任何业务逻辑都不放在封装里。所有平台包设置 `OVP_INSTALL_TYPE=package`（Docker 类为 `docker`），不自升级，只提示新版本。例外（决定 P3-z）：本仓库的 Proxmox VE 脚本只是新建容器并在其中做标准的服务端安装（与 `install-hub.sh` 相同的布局），容器里的服务端是二进制安装，不设置 `OVP_INSTALL_TYPE`，保留带签名校验的自升级（D31–D33），见第 5 节。
+所有封装只做三件事：放置二进制或镜像、把平台配置转成 `OVP_*` 环境变量、注册服务。任何业务逻辑都不放在封装里。所有平台包设置 `OVP_INSTALL_TYPE=package`（Docker 类为 `docker`），不自升级，只提示新版本。例外（决定 P3-z）：本仓库的 Proxmox VE 脚本只是新建容器并在其中做标准的服务端安装（与 `install-hub.sh` 相同的布局），容器里的服务端是二进制安装，不设置 `OVP_INSTALL_TYPE`，保留带签名校验的自升级（D31–D33），见第 5 节。在登录 shell 中手动运行的命令看不到服务环境，所以群晖 spk、威联通 QPKG 和 Proxmox community-scripts 副本还在可执行文件旁安装标记文件 `<可执行文件目录>/.install-type`（归 root 所有，内容 `package`；决定 P3-ac）。它的读取方式与 `.managed-by` 相同（lstat、非阻塞打开、fstat、大小上限，且只认归 root 所有的目录），因此手动运行的命令同样识别包安装，`update` 拒绝替换二进制本身。
 
 ## 2. 采集端增量
 
@@ -60,7 +60,7 @@ OpenWrt 上设为 `/var/run/ovp-agent/status.json`（内存盘，不写闪存）
 - WAN 的判定（决定 P3-q，取代计划 1 的规格澄清 4）：采集端启动以来带过默认路由的接口算作 WAN，之后断开仍以 0 上报；启动以来还没有任何接口带过默认路由时，名为 `wan` 的接口也上报；mwan3 管理但从未带过默认路由的备用线路不上报；被人为关闭的接口（netifd 显示 `autostart` 为 false，即 `ifdown` 或 `option auto '0'`）在重新启用前不上报。状态只在内存中。作为接入点的路由器若 `lan` 没有网关，闲置的 `wan` 会一直以 0 上报，文档要求删除该接口或设 `option auto '0'`。
 - `OVP_WAN_PING_TARGETS` 默认 `223.5.5.5,1.1.1.1`，只接受 IP 字面量，最多 4 个，只在 Linux 上校验（决定 P3-p）；WAN 探测每 30 秒一次，与上报间隔无关；探测经 `SO_BINDTODEVICE` 绑定到各 WAN 的三层设备发出。
 - 不采集任何客户端的 MAC、IP、主机名（按设备流量是第 5 期的可选功能）。
-- 新增默认全局规则：`wan.up` < 1（critical）、`wan.loss_pct` > 20（warning，持续 120 秒）。
+- 新增默认全局规则：`wan.up` < 1（critical，持续 60 秒）、`wan.loss_pct` > 20（warning，持续 120 秒）。
 - 设备详情页新增「路由器」标签页（WAN 状态、延迟与丢包曲线、连接数、Wi-Fi 客户端数）。
 
 ## 3. OpenWrt 包
@@ -136,19 +136,20 @@ procd 脚本要点：
 | `htdocs/luci-static/resources/view/omniviewplus/settings.js` | 设置页 |
 | `root/usr/share/luci/menu.d/luci-app-omniviewplus.json` | 菜单：服务 → OmniViewPlus |
 | `root/usr/share/rpcd/acl.d/luci-app-omniviewplus.json` | 权限：读写 UCI `omniviewplus`、调用 `luci.omniviewplus` |
-| `root/usr/share/rpcd/ucode/luci.omniviewplus.uc` | ubus 对象 `luci.omniviewplus`，方法 `status`（读状态文件并返回，文件不存在时返回 `{running:false}`）和 `version`（执行 `ovp-agent version` 取版本号） |
+| `root/usr/share/rpcd/ucode/luci.omniviewplus.uc` | ubus 对象 `luci.omniviewplus`，方法 `status`（读状态文件并返回，文件不存在时返回 `{running:false}`；另返回布尔值 `enrolled`，状态文件是非空普通文件时为真，从不返回文件内容，决定 P3-u）和 `version`（执行 `ovp-agent version` 取版本号） |
 | `po/zh_Hans/omniviewplus.po`、`po/templates/omniviewplus.pot` | 中文翻译 |
 
 设置页内容：
 
 - 状态区（每 5 秒刷新）：运行中/已停止、已连接/未连接、设备 ID、采集端版本、最近错误；「打开面板」按钮（链接到 `hub` 地址）。
-- 表单：启用、服务端地址（校验为 `http(s)://`）、设备令牌、注册令牌（二者至少填一个，密码框显示）、显示名、采集器多选（`host`、`disk`、`diskio`、`net`、`router`）、探测白名单、CA 文件、下载镜像、WAN 探测目标、日志级别。
+- 表单：启用、服务端地址（校验为 `http(s)://`）、设备令牌、注册令牌（密码框显示；启用时二者至少填一个，但 `enrolled` 为真时两项都可以为空，与 init 脚本和采集端的行为一致，决定 P3-u）、显示名、采集器多选（`host`、`disk`、`diskio`、`net`、`sensors`、`router`）、探测白名单、探测写请求开关（`probe_write`，决定 P3-d）、CA 文件、下载镜像、WAN 探测目标、日志级别。
+- 能写 UCI 的人可以把 `hub` 改到别处并拿到令牌，所以 OpenWrt 文档写明：这个页面的 LuCI 与 UCI 访问只给管理员（决定 P3-u）。
 - 页脚：项目地址、联系邮箱 `tsix2019@gmail.com`。
 - 不使用 `file.exec`；所有系统访问经上面的 ucode 对象，遵守 24.10 起的 ACL 限制。
 
 ### 3.3 构建与软件源
 
-- 正式发布（`vX.Y.Z`，预发布不出 OpenWrt 包）由发布工作流 `.github/workflows/release.yml` 在草稿阶段构建（决定 P3-e）：用固定的官方 SDK 镜像按矩阵构建（`packaging/openwrt/scripts/sdk-build.sh`），签名软件源，在 rootfs 容器中测试，再把软件源归档和单包加进草稿和签名的 `SHA256SUMS`，之后才发布。拉取请求由 `.github/workflows/openwrt.yml` 用一次性密钥只构建并测试 `x86_64`，不使用任何机密。
+- 正式发布（`vX.Y.Z`，预发布不出 OpenWrt 包）由发布工作流 `.github/workflows/release.yml` 在草稿阶段构建（决定 P3-e）：用固定的官方 SDK 镜像按矩阵构建（`packaging/openwrt/scripts/sdk-build.sh`），签名软件源，在 rootfs 容器中测试，再把软件源归档和单包加进草稿和签名的 `SHA256SUMS`，之后才发布。按标签中 `install.sh` 的公钥固定值决定（决定 P3-v）：两个固定值都是全零时跳过 OpenWrt 包并输出 `::warning::`（由该标签构建的服务端照样直接安装二进制）；任一固定值已设置时必须构建 OpenWrt 包，构建失败则发布失败；只缺机密从不导致跳过。签名私钥只在 GitHub 环境 `release` 中（决定 P3-ab，见下）。拉取请求由 `.github/workflows/openwrt.yml` 用一次性密钥只构建并测试 `x86_64`，不使用任何机密。
 
 | SDK | 包格式 | 架构 |
 |---|---|---|
@@ -157,10 +158,11 @@ procd 脚本要点：
 
 构建矩阵只在 `packaging/openwrt/targets.txt` 中定义（计划 2）。软件源目录按包管理器选择：apk 用 `25.12/`，opkg 用 `24.10/`。
 
-- 软件源目录结构：`openwrt/<24.10|25.12>/<架构>/`，含包文件、索引和签名。ipk 源用 usign 密钥签名，apk 源用 EC P-256 密钥签名；私钥存 GitHub Actions 机密 `OVP_OPENWRT_USIGN_KEY`、`OVP_OPENWRT_APK_KEY`，公钥放在 `packaging/openwrt/keys/` 并发布到软件源根目录。
+- 软件源目录结构：`openwrt/<24.10|25.12>/<架构>/`，含包文件、索引和签名。ipk 源用 usign 密钥签名，apk 源用 EC P-256 密钥签名；私钥存 GitHub Actions 机密 `OVP_OPENWRT_USIGN_KEY`、`OVP_OPENWRT_APK_KEY`，与发布签名私钥 `OVP_RELEASE_SIGNING_KEY` 一样放在只对 `v*` 标签开放的 GitHub 环境 `release` 中，用到它们的每个作业都声明 `environment: release`（决定 P3-ab），公钥放在 `packaging/openwrt/keys/` 并发布到软件源根目录。
 - 软件源打包为发布物 `openwrt-feed.tar.gz`；`site.yml` 部署官网时下载最新发布的该文件并解压到站点的 `/openwrt/` 下，因此软件源地址为 `https://tsix2019.github.io/omniviewplus/openwrt/<版本>/<架构>/`。
 - 同时把单个 ipk、apk 文件作为发布物上传，供手动安装。
-- 一键脚本 `install.sh` 在检测到 OpenWrt 时：添加公钥和软件源并用包管理器安装（默认）；加 `--no-feed` 则按第 1 期方式直接放置二进制并写 procd 脚本。
+- 一键脚本 `install.sh` 在检测到 OpenWrt 时：添加公钥和软件源并用包管理器安装（默认）；加 `--no-feed` 则按第 1 期方式直接放置二进制并写 procd 脚本；`--feed-url` 改用另一个软件源（公钥仍须是固定的那个）；`--uninstall --purge` 同时删除配置与设备令牌（决定 P3-c）。
+- 软件源公钥只按脚本中固定的公钥文件 SHA-256 接受，不看 usign keynum（keynum 可伪造，决定 P3-f）。脚本中还没有固定值时，不经软件源，改为直接安装二进制（给了 `--feed-url` 时报错退出）；路由器上的 opkg 或 apk 签名检查被关闭或替换时拒绝使用软件源。
 - 提交 iStore：`packaging/istore/` 下准备 `linkease/openwrt-app-meta` 所需的元数据（Makefile、`config.sh`、图标）和提交步骤清单；实际提交 PR 是需要维护者手动完成的步骤。
 
 ### 3.4 测试
@@ -171,17 +173,20 @@ procd 脚本要点：
 
 ## 4. NAS
 
+NAS 包在正式发布之后作为未签名的便利文件附加到 release，不进签名的 `SHA256SUMS`；预发布不附加；CI 中显式列出所需机密，不用 `secrets: inherit`，拉取请求中的作业只读（决定 P3-h）。
+
 ### 4.1 群晖 DSM 7
 
 - `packaging/synology/compose/`：`hub.yaml`、`agent.yaml`（Container Manager「项目」可直接导入），文档逐步说明。
-- 采集端 spk（`packaging/synology/spk/`）：用脚本直接组装 spk（`INFO`、`package.tgz`、`scripts/`、`conf/privilege`、`conf/resource`、图标），不依赖群晖工具链。`conf/privilege` 使用 `"run-as": "package"`。提供 `x86_64`、`aarch64`、`armv7` 三个架构包。安装向导（`WIZARD_UIFILES/install_uifile`）询问服务端地址和令牌，写入 `/var/packages/OmniViewPlusAgent/var/config.yaml`。
+- 采集端 spk（`packaging/synology/spk/`）：用脚本直接组装 spk（`INFO`、`package.tgz`、`scripts/`、`conf/privilege`、`conf/resource`、图标），不依赖群晖工具链。`conf/privilege` 使用 `"run-as": "package"`。提供 `x86_64`、`aarch64`、`armv7` 三个架构包。安装向导（`WIZARD_UIFILES/install_uifile`）询问服务端地址和令牌，写入 `/var/packages/OmniViewPlusAgent/var/config.yaml`。服务环境设置 `OVP_INSTALL_TYPE=package`，可执行文件旁另有 `.install-type` 标记（决定 P3-ac）。
 - **必须实测并写入文档**：非 root 下哪些指标可采集（预期主机、磁盘用量、网络可用；SMART 和容器不可用）。不可用的指标按「不支持」上报。需要完整指标的用户使用 Docker 方式（特权容器）。
 - 未签名包需要用户在套件中心允许「任何发行者」，文档中说明。
 
 ### 4.2 威联通
 
 - Container Station 的 compose 文件与文档（主）。
-- 采集端 qpkg（`packaging/qnap/`）：用官方 QDK 的 Docker 镜像执行 `qbuild`；`x86_64` 与 `arm_64`。配置文件在 qpkg 安装目录下的 `config.yaml`，安装后在应用中心点开显示一个静态说明页（如何填写配置并重启）。
+- 采集端 qpkg（`packaging/qnap/`）：用官方 QDK 的 Docker 镜像执行 `qbuild`；`x86_64` 与 `arm_64`。配置文件在 qpkg 安装目录下的 `config.yaml`，安装后在应用中心点开显示一个静态说明页（如何填写配置并重启）。服务环境设置 `OVP_INSTALL_TYPE=package`，可执行文件旁另有 `.install-type` 标记（决定 P3-ac）。
+- 安装目录的所有权（决定 P3-x）：安装时把安装目录 chown 为 0:0 并去掉组和其他用户的写权限；服务脚本在安装目录或二进制不归 root 所有、或其他用户可写时拒绝启动；构建时在 `--network none` 容器中以 root 运行 `qbuild`，再把产物 chown 回构建用户。
 
 ### 4.3 飞牛 fnOS
 
@@ -190,7 +195,12 @@ procd 脚本要点：
 
 ### 4.4 unRAID
 
-`packaging/unraid/omniviewplus-hub.xml`、`omniviewplus-agent.xml`（采集端使用 host 网络并挂载 `/proc`、`/sys`、Docker 套接字只读），以及 `ca_profile.xml`。提交 Community Applications 为手动步骤，附清单。
+`packaging/unraid/omniviewplus-hub.xml`、`omniviewplus-agent.xml`，以及 `ca_profile.xml`。
+
+- 服务端以 99:100（nobody:users）运行。
+- 采集端（决定 P3-g、P3-y）：非特权，使用 host 网络与 PID 命名空间，以镜像自带的 UID 10001 运行（不用 99:100：UID 99 与 SMB 访客和许多容器共用，加上 `--pid=host` 后采集端能读取或向它们的进程发信号），状态放在命名卷 `omniviewplus-agent-state`；只读挂载 `/proc`、`/sys`、`/`，另把 `/mnt` 以只读加 slave 传播挂载到 `/host/root/mnt`。Docker 套接字默认不挂载，开启方法与 D4 警告写在模板说明中。文档写明采集端持有它启动时已挂载的每个文件系统的一份引用，并列入真机清单。
+
+提交 Community Applications 为手动步骤，附清单。
 
 ### 4.5 CasaOS / ZimaOS
 
@@ -198,16 +208,16 @@ procd 脚本要点：
 
 ### 4.6 TrueNAS SCALE
 
-文档提供「通过 YAML 安装」的 compose；`packaging/truenas/` 下准备社区目录所需的 `app.yaml`、`questions.yaml`、模板。提交为手动步骤。
+文档提供「通过 YAML 安装」的 compose；`packaging/truenas/` 下按 `ix-dev/community` 格式准备社区目录所需的 `app.yaml`、`questions.yaml`、模板。提交为手动步骤。目录版采集端无法以只读方式挂载宿主根目录并设置 `HOST_ROOT`，因此默认关闭磁盘用量（`OVP_COLLECTORS=all,-disk`），从不以宿主标签上报容器自身的数据；README 如实说明（决定 P3-y）。
 
 ## 5. 其他平台
 
 - **Proxmox VE**（决定 P3-m、P3-z）：两个版本。
   - 本仓库版本 `packaging/proxmox/omniviewplus-lxc.sh`，从发布标签下载后在 PVE 宿主机上以 root 运行：经 HTTPS 下载服务端发布物，用内置的发布公钥以 OpenSSL 校验 `SHA256SUMS.sig`，再校验压缩包的 SHA-256（与 D42/D43 相同，但没有降级路径；占位公钥一律拒绝）。全部校验通过后才用 `pct` 新建非特权 Debian 13 容器，并在其中按 `install-hub.sh` 的布局安装（`/opt/ovp-hub`、`/var/lib/ovp-hub`、`/etc/ovp-hub/ovp-hub.env`、发布物中的 `ovp-hub.service`）。不运行任何下载来的脚本，也不取 `main` 分支上的文件。第 1 节规则的例外：容器里的服务端是二进制安装，不设置 `OVP_INSTALL_TYPE=package`，用带签名校验的自升级或在容器内重跑 `install-hub.sh` 升级（P3-z）。
-  - 提交给 community-scripts 的副本在 `packaging/proxmox/community/`（`ct/`、`install/`、`json/`），遵循社区引擎的约定（`fetch_and_deploy_gh_release`，不校验签名，设置 `OVP_INSTALL_TYPE=package`，用容器内的 `update` 升级）。两者的差异写在 `packaging/proxmox/SUBMITTING.md`。
+  - 提交给 community-scripts 的副本在 `packaging/proxmox/community/`（`ct/`、`install/`、`json/`），遵循社区引擎的约定（`fetch_and_deploy_gh_release`，不校验签名，设置 `OVP_INSTALL_TYPE=package` 并在可执行文件旁安装 `.install-type` 标记（决定 P3-ac），用容器内社区脚本的 `update` 升级）。两者的差异写在 `packaging/proxmox/SUBMITTING.md`。
   - PVE 宿主机上的采集端用通用 `install.sh`。
-- **Helm**：`packaging/helm/omniviewplus/`：服务端为 StatefulSet（一个副本、PVC、Service、可选 Ingress）；采集端为 DaemonSet（`hostNetwork`、`hostPID`、只读挂载宿主根目录，使用注册令牌，令牌来自 Secret）。`helm lint` 与 `helm template` 进 CI；chart 发布到仓库的 OCI 注册表 `ghcr.io/tsix2019/charts/omniviewplus`。
-- **包管理器**：GoReleaser 生成 Homebrew cask、Scoop 清单、WinGet 清单。cask（`Casks/`）与 Scoop 清单（根目录）发布到同一个附属仓库 `tsix2019/omniviewplus-packages`，unRAID 模板的副本与 `ca_profile.xml` 也放在这里，需要维护者预先创建。仓库名不以 `homebrew-` 开头，用户需带地址添加：`brew tap tsix2019/omniviewplus https://github.com/tsix2019/omniviewplus-packages`、`scoop bucket add omniviewplus https://github.com/tsix2019/omniviewplus-packages`。Windows 下通过 Scoop/WinGet 安装的采集端仍用 `ovp-agent install` 注册服务。
+- **Helm**：`packaging/helm/omniviewplus/`：服务端为 StatefulSet（一个副本、PVC、Service、可选 Ingress）；采集端为 DaemonSet（`hostNetwork`、`hostPID`、只读挂载宿主根目录并设置 `HOST_ROOT`，使用注册令牌，令牌来自 Secret；状态目录用 `/var/lib/ovp-agent-k8s`，避免与节点上的原生安装冲突，决定 P3-n）。`helm lint` 与 `helm template` 进 CI；chart 发布到仓库的 OCI 注册表 `ghcr.io/tsix2019/charts/omniviewplus`。
+- **包管理器**：GoReleaser 生成 Homebrew cask、Scoop 清单、WinGet 清单。cask（`Casks/`）与 Scoop 清单（根目录）发布到同一个附属仓库 `tsix2019/omniviewplus-packages`，unRAID 模板的副本与 `ca_profile.xml` 也放在这里，需要维护者预先创建。仓库名不以 `homebrew-` 开头，用户需带地址添加：`brew tap tsix2019/omniviewplus https://github.com/tsix2019/omniviewplus-packages`、`scoop bucket add omniviewplus https://github.com/tsix2019/omniviewplus-packages`。Windows 下通过 Scoop/WinGet 安装的采集端仍用 `ovp-agent install` 注册服务。Homebrew 只提供命令行工具，`ovp-agent install` 拒绝用 Homebrew 装的副本注册服务，作为服务运行时用 `install.sh`（决定 P3-k）。GoReleaser 只生成清单；正式发布之后由单独的 `packages` 作业在 GitHub 环境 `release` 中带令牌推送到附属仓库，跳过预发布（决定 P3-l）。
 
 ## 6. 文档
 
@@ -224,8 +234,9 @@ procd 脚本要点：
 
 | 事项 | 用途 |
 |---|---|
-| 生成 usign 与 apk 签名密钥并存入仓库机密 | OpenWrt 软件源 |
-| 创建附属仓库 `tsix2019/omniviewplus-packages` 与只对它有写权限的访问令牌（机密 `OVP_PKG_REPO_TOKEN`） | Homebrew、Scoop 清单与 unRAID 模板 |
+| 生成 usign 与 apk 签名密钥，存入 GitHub 环境 `release`（只对 `v*` 标签开放；决定 P3-ab），并把公钥固定值写进 `install.sh` | OpenWrt 软件源 |
+| 生成真正的发布签名密钥，私钥 `OVP_RELEASE_SIGNING_KEY` 存入环境 `release`（决定 P3-ab），公钥替换三处副本：`internal/ghrelease/pubkey.go`、`deploy/install-hub.sh`、`packaging/proxmox/omniviewplus-lxc.sh` | 发布物签名、自升级、Proxmox 脚本验签 |
+| 创建附属仓库 `tsix2019/omniviewplus-packages` 与只对它有写权限的访问令牌（机密 `OVP_PKG_REPO_TOKEN`，在环境 `release` 中） | Homebrew、Scoop 清单与 unRAID 模板 |
 | 飞牛开发者证书 | fpk 签名（可选） |
 | 向 iStore、unRAID CA、TrueNAS、Proxmox community-scripts、WinGet 提交 PR | 上架（手动） |
 | 可用于实测的设备：OpenWrt 24.10 与 25.12 各一台、群晖一台 | 验收 |
@@ -235,7 +246,7 @@ procd 脚本要点：
 1. 在真实的 OpenWrt 24.10 和 25.12 设备上通过软件源安装两个包，在 LuCI 页面填入地址和令牌后，设备在面板上线，「路由器」标签页显示 WAN 状态与延迟。
 2. 采集端在路由器上运行 24 小时，闪存写入量不增长（首次登记的一次写入除外）。
 3. MIPS 或 ARMv7 设备上采集端常驻内存不超过约 15MB。
-4. 路由器系统升级（保留配置）后采集端自动恢复连接，不产生重复设备。
+4. 路由器系统升级（保留配置）后重新安装本包（或用 attended sysupgrade / Firmware Selector 刷入已包含 `omniviewplus-agent` 的固件；它们目前只取官方软件源中的包，本包进入它们使用的软件源之前，这条路只能改用自建的 Image Builder 固件，尚未验证），采集端以原来的身份恢复连接，不产生重复设备；配置与设备令牌由 conffiles 与 keep.d 保留。普通 sysupgrade 只换固件，会删除第三方软件包（决定 P3-aa，改写原标准「升级后自动恢复连接」）。
 5. 每个平台的安装文档在真实设备或官方镜像上走通，并标注验证状态；未能验证的平台明确标为「未验证」。
 6. 调研报告第 9 节与打包相关的未核实事项全部有结论。
 7. 群晖 spk 文档列出非 root 下实测可用与不可用的指标。

@@ -80,7 +80,7 @@ ls -ln
 
 ## 升级
 
-有新版本时面板会提示。应用和容器都不会自行替换（`OVP_INSTALL_TYPE` 分别为 `package` 和 `docker`）。
+有新版本时面板会提示。应用和容器都不会自行替换（`OVP_INSTALL_TYPE` 分别为 `package` 和 `docker`）。应用还在采集端二进制旁安装标记文件 `.install-type`（归 root 所有，内容为 `package`），因此通过 SSH 手动运行的 `ovp-agent` 命令同样知道这是包安装，`ovp-agent update` 不会替换二进制。
 
 - **应用：** 下载新的 `.qpkg`，再手动安装一次。`config.yaml` 和 `state` 目录不属于应用包，升级时会保留（尚未在真机上验证）。
 - **容器：** 在应用程序的 YAML 中修改镜像标签，例如把 `ghcr.io/tsix2019/omniviewplus-hub:latest` 改为 `ghcr.io/tsix2019/omniviewplus-hub:0.5.0`，然后重新创建应用程序。

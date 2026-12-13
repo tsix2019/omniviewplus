@@ -82,7 +82,7 @@ sudo tail -n 50 /var/packages/OmniViewPlusAgent/var/ovp-agent.log
 
 ## 升级
 
-有新版本时面板会提示。套件和容器都不会自行替换（`OVP_INSTALL_TYPE` 分别为 `package` 和 `docker`）。
+有新版本时面板会提示。套件和容器都不会自行替换（`OVP_INSTALL_TYPE` 分别为 `package` 和 `docker`）。套件还在采集端二进制旁安装标记文件 `.install-type`（归 root 所有，内容为 `package`），因此通过 SSH 手动运行的 `ovp-agent` 命令同样知道这是包安装，`ovp-agent update` 不会替换二进制。
 
 - **套件：** 下载新的 `.spk`，再用「**手动安装**」安装一次。升级时没有向导，`config.yaml` 与设备令牌保留。
 - **容器：** 在项目的 YAML 中修改镜像标签，例如把 `ghcr.io/tsix2019/omniviewplus-hub:latest` 改为 `ghcr.io/tsix2019/omniviewplus-hub:0.5.0`，然后重新构建项目。用 SSH 时，下面的命令拉取更新的 `latest`；DSM 的 Container Manager 是否提供 `docker compose` 命令、是否接受在其界面之外更新的项目，尚未验证：

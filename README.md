@@ -80,6 +80,11 @@ Default alert rules exist from the start. Add a channel under **Settings → Cha
 | Hub | Linux: amd64, arm64, armv7. Windows: amd64. macOS: amd64, arm64 |
 | Hub Docker image | `ghcr.io/tsix2019/omniviewplus-hub`: linux/amd64, linux/arm64, linux/arm/v7 |
 | Agent Docker image | `ghcr.io/tsix2019/omniviewplus-agent`: linux/amd64, linux/arm64, linux/arm/v7, linux/386, linux/riscv64 |
+| OpenWrt, ImmortalWrt, iStoreOS (from v0.5.0) | Agent packages `omniviewplus-agent` and `luci-app-omniviewplus` from a signed feed (ipk for 24.10, apk for 25.12): x86_64, aarch64, ARMv7 with an FPU, MIPS (little and big endian), RISC-V. The plain binary as a fallback |
+| NAS (from v0.5.0) | Synology DSM 7, QNAP, fnOS, unRAID, CasaOS / ZimaOS, TrueNAS SCALE: containers for the hub and the agent; agent packages for Synology and QNAP |
+| Proxmox VE (from v0.5.0) | Hub in an LXC container, created by a script that verifies the release first; the agent on the node with the install script |
+| Kubernetes (from v0.5.0) | Helm chart `oci://ghcr.io/tsix2019/charts/omniviewplus`: hub as a StatefulSet, agent as a DaemonSet |
+| Package managers (from v0.5.0) | Agent: Homebrew (macOS and Linux, command-line tool only), Scoop and WinGet (Windows) |
 
 ### Tested platforms
 
@@ -87,12 +92,17 @@ The systemd and Docker paths are exercised by CI and automated tests. The Window
 
 The NAS packages and templates (from v0.5.0) have not been tested on a real NAS yet: the Synology package and Container Manager project, the QNAP app and Container Station application, the fnOS apps, the unRAID templates, the CasaOS / ZimaOS app store and the TrueNAS Install via YAML files. Their pages say "Not verified". The Synology package runs the agent as an unprivileged package user, the QNAP app runs it as root, and every agent container runs as the unprivileged user 10001, without the Docker socket by default. The `.spk`, `.qpkg` and `.fpk` files are unsigned convenience files that are not covered by `SHA256SUMS.sig`.
 
+The other ways to install that are new in v0.5.0 have not been tested on real devices either, and their pages say "Not verified" too: the OpenWrt packages and the LuCI app (tested only in OpenWrt root file system containers on x86_64), the Proxmox VE script, the Helm chart, and the Homebrew, Scoop and WinGet packages. The OpenWrt feed goes live only once the maintainer has set its signing keys; until then the install script installs the plain binary on routers.
+
 ## Documentation
 
 - [Quick start](https://tsix2019.github.io/omniviewplus/guide/quick-start.html)
 - [Install with Docker](https://tsix2019.github.io/omniviewplus/guide/install-docker.html)
+- [Installation overview](https://tsix2019.github.io/omniviewplus/guide/install-overview.html): every way to install, with its status
 - [Install with the script](https://tsix2019.github.io/omniviewplus/guide/install-script.html)
+- [OpenWrt, ImmortalWrt and iStoreOS](https://tsix2019.github.io/omniviewplus/guide/install-openwrt.html)
 - NAS: [Synology](https://tsix2019.github.io/omniviewplus/guide/install-synology.html), [QNAP](https://tsix2019.github.io/omniviewplus/guide/install-qnap.html), [fnOS](https://tsix2019.github.io/omniviewplus/guide/install-fnos.html), [unRAID](https://tsix2019.github.io/omniviewplus/guide/install-unraid.html), [CasaOS and ZimaOS](https://tsix2019.github.io/omniviewplus/guide/install-casaos.html), [TrueNAS SCALE](https://tsix2019.github.io/omniviewplus/guide/install-truenas.html)
+- [Proxmox VE](https://tsix2019.github.io/omniviewplus/guide/install-proxmox.html), [Kubernetes](https://tsix2019.github.io/omniviewplus/guide/install-kubernetes.html), [Package managers](https://tsix2019.github.io/omniviewplus/guide/install-packages.html) (Homebrew, Scoop, WinGet)
 - [Hub configuration](https://tsix2019.github.io/omniviewplus/reference/hub-config.html) and [agent configuration](https://tsix2019.github.io/omniviewplus/reference/agent-config.html)
 - [Alerts and notifications](https://tsix2019.github.io/omniviewplus/guide/alerts.html), including probes and the traffic ledger
 - [Needs attention](https://tsix2019.github.io/omniviewplus/guide/attention.html)

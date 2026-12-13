@@ -358,7 +358,8 @@ Show-Owners
 3. 被推翻的说法按实测改写（中英文同步）：PVE 8 的 Debian 13 模板、Linux 上的 cask、WinGet 整机安装的路径（安装页「还没有人核实过……」一句）、Intel Mac 上 cask 与服务的关系。
 4. WinGet 被收录后，按 `docs/maintainers/package-managers.md`「Submitting to WinGet」第 4 步改写包管理器页「已知限制」中尚未收录的那一条。
 5. 发现产物有缺陷时开 issue 修复，在修复发布并重测之前保持「未验证」；问题登记在 `docs/verification/v0.5.0-release-notes.md` 的「发布前必须补上的」中。
-6. 运行 `pnpm --dir site run check` 与 `pnpm --dir site run build`。
+6. README.md 与 README.zh-CN.md「Tested platforms / 已测试的平台」中对应平台的「尚未测试」说法，`site/index.md` 与 `site/zh/index.md` 首页「支持的平台」说明（`platforms.note`）中的「未验证」，`SECURITY.md` 中「has not been verified」一类的说法，以及 `docs/ROADMAP.md` 第 3 期的「待真机验证」：按实测结果改写，中英文同步；只实测了一部分时只改那一部分。
+7. 运行 `pnpm --dir site run check` 与 `pnpm --dir site run build`。
 
 ## 已在容器中完成的检查
 

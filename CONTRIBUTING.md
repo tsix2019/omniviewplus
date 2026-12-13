@@ -59,14 +59,14 @@ Migrations of a version that is not released yet may still change: `hub/store/mi
 
 ### The release signing key
 
-Releases are signed with an Ed25519 key. Its public half is in `internal/ghrelease/pubkey.go` and in `deploy/install-hub.sh`; the private half exists only as the GitHub Actions secret `OVP_RELEASE_SIGNING_KEY`. Until the real key is generated, both hold an all-zero placeholder: every build is then a development build without signature protection (see `SECURITY.md`), and the release workflow stops at `relsign check`. To create the key, once:
+Releases are signed with an Ed25519 key. Its public half has three copies: `internal/ghrelease/pubkey.go`, `deploy/install-hub.sh` and the Proxmox VE script `packaging/proxmox/omniviewplus-lxc.sh`. The private half exists only as the secret `OVP_RELEASE_SIGNING_KEY` of the GitHub Environment `release`, which only `v*` tags may use; every release job that needs it declares `environment: release`. The OpenWrt feed keys `OVP_OPENWRT_USIGN_KEY` and `OVP_OPENWRT_APK_KEY` live in the same Environment (see [docs/maintainers/openwrt-feed.md](docs/maintainers/openwrt-feed.md)). Until the real key is generated, all three copies hold an all-zero placeholder: every build is then a development build without signature protection (see `SECURITY.md`), and the release workflow stops at `relsign check`. To create the key, once:
 
 ```sh
 go run ./internal/ghrelease/cmd/relsign keygen -write internal/ghrelease/pubkey.go   # prints the private key once
-go run ./internal/ghrelease/cmd/relsign pem   # in deploy/install-hub.sh, make this the value of RELEASE_KEY_PEM (between the BEGIN/END OVP RELEASE KEY lines)
+go run ./internal/ghrelease/cmd/relsign pem   # in deploy/install-hub.sh and packaging/proxmox/omniviewplus-lxc.sh, make this the value of RELEASE_KEY_PEM (between the BEGIN/END OVP RELEASE KEY lines)
 ```
 
-Store the printed private key as the `OVP_RELEASE_SIGNING_KEY` secret and nowhere else. `deploy/install-hub_sig_test.go` fails until the key in `install-hub.sh` matches `pubkey.go`.
+Store the printed private key as the `OVP_RELEASE_SIGNING_KEY` secret of the `release` Environment (`gh secret set OVP_RELEASE_SIGNING_KEY --env release --repo tsix2019/omniviewplus`) and nowhere else; do not keep a repository-level secret of the same name. `deploy/install-hub_sig_test.go` fails until the key in `install-hub.sh` matches `pubkey.go`, and `TestReleaseKeyMatchesPubkeyGo` in `packaging/proxmox/` does the same for the Proxmox VE script.
 
 ### NAS packages
 

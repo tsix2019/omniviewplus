@@ -44,7 +44,7 @@ cat /mnt/user/appdata/omniviewplus-hub/setup-code
 - 保存设备令牌的状态是 Docker 卷 `omniviewplus-agent-state`，不是 appdata 文件夹。
 - Docker 套接字不在模板中。模板的 Additional Requirements 说明了如何加上它，并警告这会让容器拥有等同宿主机 root 的权限。
 
-能在服务器上执行 `docker inspect` 的人可以读到容器的环境变量，包括令牌。服务器出现在面板上之后，可以编辑容器、清空令牌字段再应用；设备令牌仍保存在卷中。
+能在服务器上执行 `docker inspect` 的人可以读到容器的环境变量，包括令牌。Unraid 还会把含明文令牌的模板保存在 U 盘上：`/boot/config/plugins/dockerMan/templates-user/my-omniviewplus-agent.xml`。U 盘常以 `flash` 共享在网络上共享，网页界面中字段被遮盖并不改变这一点。服务器出现在面板上之后，请编辑容器、清空令牌字段再应用：这样令牌会从容器和保存的模板中删除，设备令牌仍保存在卷中。
 
 ## 配置
 

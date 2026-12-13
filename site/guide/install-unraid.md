@@ -44,7 +44,7 @@ What the template sets up:
 - Its state, which holds the device token, is the Docker volume `omniviewplus-agent-state`, not an appdata folder.
 - The Docker socket is not part of the template. The template's Additional Requirements describe how to add it, with the warning that it makes the container root-equivalent on the host.
 
-Anyone who can run `docker inspect` on the server can read the container's environment, including the token. Once the server appears in the panel, you can edit the container, clear the token field and apply; the device token stays in the volume.
+Anyone who can run `docker inspect` on the server can read the container's environment, including the token. Unraid also saves the template with the token in plain text on the flash drive, in `/boot/config/plugins/dockerMan/templates-user/my-omniviewplus-agent.xml`; the flash drive is often shared on the network as the `flash` share, and the field being masked in the web UI does not change that. Once the server appears in the panel, edit the container, clear the token field and apply: that removes the token from the container and from the saved template, and the device token stays in the volume.
 
 ## Configuration
 

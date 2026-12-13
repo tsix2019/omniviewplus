@@ -32,5 +32,5 @@ The "Status" column repeats what each page says. Every platform page ends with a
 ## Choosing a way to install
 
 - **The hub needs to be always on** and reachable by all agents. A NAS, a home server, a Proxmox VE container or a small cloud machine all work. There is no hub package for routers: they rarely have the memory and storage that months of history need.
-- **For the agent, prefer the platform's own package** where one exists. It registers the service the way the platform expects and survives system upgrades. Use the install script everywhere else. Homebrew provides only the command-line tool: to run the agent as a service on macOS or Linux, use the install script.
+- **For the agent, prefer the platform's own package** where one exists. It registers the service the way the platform expects, and its settings and device identity are kept over system upgrades (on OpenWrt, a plain system upgrade removes the package itself, so install it again afterwards; see the OpenWrt page). Use the install script everywhere else. Homebrew provides only the command-line tool: to run the agent as a service on macOS or Linux, use the install script.
 - **Install the agent only once per machine.** Two agents on the same machine identify as the same machine and get in each other's way.

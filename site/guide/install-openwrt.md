@@ -128,7 +128,7 @@ uclient-fetch -qO- https://<hub>/install.sh | sh -s -- --hub https://<hub>
 `/etc/ovp-agent` stays on the router afterwards, and `config.yaml.replaced-by-package` in it still holds the old device token, readable by root only. If the package install failed, the script has put the old install back, and it runs from `/etc/ovp-agent` again: keep the directory then. Delete it only once the package's service runs and the old service is gone, and the router shows as online in the panel. This command checks the first two and deletes it only then; `--uninstall --purge` also removes it later:
 
 ```sh
-if [ ! -e /etc/init.d/ovp-agent ] && /etc/init.d/omniviewplus running; then rm -r /etc/ovp-agent; else echo "the package's service is not running: keep /etc/ovp-agent"; fi
+if [ ! -e /etc/init.d/ovp-agent ] && /etc/init.d/omniviewplus running; then rm -r /etc/ovp-agent; else echo "the old script install is still there or the package's service is not running: keep /etc/ovp-agent"; fi
 ```
 
 To make the move by hand instead, see [Moving to the OpenWrt package](/guide/install-script#openwrt-package).
@@ -316,7 +316,7 @@ apk update && apk upgrade omniviewplus-agent luci-app-omniviewplus luci-i18n-omn
 
 A plain binary installed with `--no-feed`, or as the install script's fallback, upgrades like an agent on any other Linux system (see [Update checks](/guide/update-checks)).
 
-**System upgrades.** An OpenWrt system upgrade that keeps the settings keeps `/etc/config/omniviewplus`, the device identity in `/etc/omniviewplus` and the feed with its key, but not the installed packages. Afterwards, run the install command again; it needs no token, because the router keeps its device token, and the router comes back as the same device:
+**System upgrades.** A plain OpenWrt system upgrade replaces the firmware and removes the packages you installed. When it keeps the settings, it keeps `/etc/config/omniviewplus` (a conffile of the package), the device identity and token in `/etc/omniviewplus` (listed in `/lib/upgrade/keep.d/omniviewplus-agent`) and the feed with its key. Afterwards, run the install command again; it needs no token, because the router keeps its device token, and the router comes back as the same device, with no duplicate in the panel:
 
 ```sh
 uclient-fetch -qO- https://<hub>/install.sh | sh -s -- --hub https://<hub>
@@ -331,7 +331,7 @@ apk update && apk add luci-app-omniviewplus luci-i18n-omniviewplus-zh-cn
 /etc/init.d/omniviewplus enable && /etc/init.d/omniviewplus restart
 ```
 
-- Firmware made with the online firmware selector or with attended sysupgrade contains packages from the official feeds only, so install the OmniViewPlus packages again after such an upgrade as well.
+- Firmware made with the online firmware selector or with attended sysupgrade contains packages from the official feeds only, so install the OmniViewPlus packages again after such an upgrade as well. Only firmware that already contains `omniviewplus-agent` comes back without a reinstall; that has not been tested.
 - On iStoreOS, check after an upgrade whether the package is still there (`ls /etc/init.d/omniviewplus`), and install it again if not.
 - An upgrade from a 24.10-based release to a 25.12-based one replaces opkg with apk. Run the install command again afterwards, so that it sets up the apk feed. If the upgrade kept `/etc/omniviewplus`, the router stays the same device; otherwise give a token and delete the old device in the panel.
 

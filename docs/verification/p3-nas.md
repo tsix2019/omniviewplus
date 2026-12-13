@@ -465,6 +465,7 @@ Q="$(/sbin/getcfg OmniViewPlusAgent Install_Path -f /etc/config/qpkg.conf)"; ech
 4. 各页「尚未验证」一条中已实测的项：删去或改成肯定的说法；被推翻的写法（例如「清理」确实删除命名卷、Container Manager 不读 `.env`、CasaOS 不接受 v2 地址、威联通说明页 404、飞牛不允许手动安装）按实测改写，必要时按计划 3「规格澄清」中的备选方案改包，再测一遍。
 5. `docs/research/2026-12-10-competitive-research.md` 第 9 节：「群晖 spk 在非 root 下能读取的指标范围」一项写上结论（日期、型号、DSM 版本、可用与不可用的采集器）；「NAS 打包核实记录」各平台条目末尾补一句「真机（<日期>，<型号/版本>）：<结论>」，只写实测到的事实。
 6. 发现的问题在 `docs/verification/v0.5.0-release-notes.md` 的「发布前必须补上的」中登记。
+7. README.md 与 README.zh-CN.md「Tested platforms / 已测试的平台」中对应平台的「尚未测试」说法，`site/index.md` 与 `site/zh/index.md` 首页「支持的平台」说明（`platforms.note`）中的「未验证」，`SECURITY.md` 中「has not been verified」一类的说法，以及 `docs/ROADMAP.md` 第 3 期的「待真机验证」：按实测结果改写，中英文同步；只实测了一部分时只改那一部分。
 
 ## 已在容器中完成的检查
 

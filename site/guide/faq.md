@@ -115,6 +115,8 @@ No. The hub contacts only the places that you, or its update check, point it to:
 
 Agents contact the hub, the targets of their own probes and, when you run `ovp-agent update`, GitHub. Looking up a machine's public IP address is off unless you set `OVP_PUBLIC_IP_URL` on the agent.
 
+On a router, the `router` collector (on by default, with `collectors 'all'`) also pings `223.5.5.5` (AliDNS) and `1.1.1.1` (Cloudflare) through every WAN interface every 30 seconds, 3 packets each, to measure latency and packet loss. The pings carry no data, but those operators see your WAN addresses. Choose other targets with `wan_ping_targets` (**WAN probe targets** in LuCI, `OVP_WAN_PING_TARGETS` elsewhere), or leave `router` out of the collectors to stop the pings. A router that uses the OpenWrt packages also downloads the package feed from GitHub Pages (`tsix2019.github.io`), during the install and whenever `opkg update` or `apk update` runs.
+
 ## Can I change how often agents report?
 
 Yes. `OVP_REPORT_INTERVAL` on the hub sets the base interval for all agents (5 to 300 seconds, default 30). While someone has a device page open, that device temporarily reports every second.

@@ -19,10 +19,10 @@ OpenWrt 的部分（`openwrt.yml` 的 PR 运行、发布草稿阶段、`/openwrt
 | 1.2 | TrueNAS 渲染依赖的锁文件 | 按 `nas-packages.md`「TrueNAS render dependencies」：在 `TRUENAS_APPS_REF`（`nas.yml`）处检出 `https://github.com/truenas/apps`，`sh packaging/truenas/lock-ci-requirements.sh <检出目录>`（需要 Docker 和网络），审阅 `packaging/truenas/ci-requirements.txt` 后提交 | 每个包都带 `--hash=sha256:`。不做时 PR 上的 `truenas` 作业跳过渲染并打印 `::warning::`（`ready=false`），目录应用一直没有被渲染过 | |
 | 1.3 | 附属仓库 | 按 `docs/maintainers/package-managers.md`「One-time setup」第 1 步建公开仓库 `tsix2019/omniviewplus-packages`，勾选「Add a README file」；unRAID 提交还要求根目录有 Apache-2.0 的 `LICENSE`（`packaging/unraid/SUBMITTING.md`） | 仓库公开，有默认分支和 `LICENSE`；默认分支**没有**要求 PR 的分支保护（否则 `packages` 作业的推送会被拒绝） | |
 | 1.4 | 令牌 | 第 2 步：细粒度令牌，只对该仓库有 Contents: Read and write，设到期日并记进日历 | 令牌只有这一个仓库、这一项权限 | |
-| 1.5 | GitHub Environment `release` | 第 3 步：仓库 Settings → Environments → New environment，名称 `release`；「Deployment branches and tags」选「Selected branches and tags」，只加一条 Tag 规则 `v*`，不加分支规则；需要时加审批人 | Environment 存在，规则只有 `v*` 标签。`release.yml` 的 `packages` 与 `chart` 作业在其中运行（`environment: release`） | |
-| 1.6 | 把令牌存为 Environment 的机密 | 第 4 步：`gh secret set OVP_PKG_REPO_TOKEN --env release --repo tsix2019/omniviewplus`；旧的仓库级同名机密用 `gh secret delete OVP_PKG_REPO_TOKEN --repo tsix2019/omniviewplus` 删除；`gh secret list --env release --repo tsix2019/omniviewplus` | 机密只在 `release` Environment 中 | |
+| 1.5 | GitHub Environment `release` | 第 3 步：仓库 Settings → Environments → New environment，名称 `release`；「Deployment branches and tags」选「Selected branches and tags」，只加一条 Tag 规则 `v*`，不加分支规则。不要设必需的审批人：OpenWrt 的 16 个构建作业都在这个 Environment 中，每个作业都要批一次 | Environment 存在，规则只有 `v*` 标签。决定 P3-ab：用到签名私钥或令牌的 `release.yml` 作业都声明 `environment: release`（`release`、`openwrt-prepare`、`openwrt-build`、`publish`，以及 `packages` 与 `chart`）。建议再加一条标签规则集，限制谁能创建 `v*` 标签：能推这种标签的人就能让这些作业读到机密 | |
+| 1.6 | 把机密存进 Environment | 第 4 步：`gh secret set OVP_PKG_REPO_TOKEN --env release --repo tsix2019/omniviewplus`；发布签名私钥 `OVP_RELEASE_SIGNING_KEY`（第 1.8 行）与两个 OpenWrt 软件源私钥（`p3-luci-feed.md` 第 1.4 行）同样用 `--env release` 存入（决定 P3-ab）。旧的仓库级同名机密用 `gh secret delete <名称> --repo tsix2019/omniviewplus` 删除；`gh secret list --env release --repo tsix2019/omniviewplus` 与 `gh secret list --repo tsix2019/omniviewplus` | 这四个机密只在 `release` Environment 中，仓库级列表里没有它们 | |
 | 1.7 | 不可变发布（release immutability） | 仓库 Settings → General → Releases，看是否开启了不可变发布 | **未开启。** `nas` 作业在发布之后才附加 NAS 文件（决定 P3-h）；开启后发布即锁定，附加会失败，要先改为在草稿阶段附加（p3-03 Task 9 报告中的 E2(b)）再发布 | |
-| 1.8 | 发布公钥 | `v0.4-carryovers.md` 开头的说明：用真实的发布公钥替换全零占位值（`internal/ghrelease/pubkey.go`、`deploy/install-hub.sh`、`packaging/proxmox/omniviewplus-lxc.sh` 中的 `# BEGIN/END OVP RELEASE KEY`，三处一起改） | `go test ./packaging/proxmox/ -run TestReleaseKeyMatchesPubkeyGo` 为 `ok`。不做时 `nas` 作业的 `relsign verify` 失败、Proxmox 脚本拒绝安装 | |
+| 1.8 | 发布公钥 | `v0.4-carryovers.md` 开头的说明：用真实的发布公钥替换全零占位值（`internal/ghrelease/pubkey.go`、`deploy/install-hub.sh`、`packaging/proxmox/omniviewplus-lxc.sh` 中的 `# BEGIN/END OVP RELEASE KEY`，三处一起改）；私钥存为 `release` Environment 的机密 `OVP_RELEASE_SIGNING_KEY`（第 1.6 行） | `go test ./packaging/proxmox/ -run TestReleaseKeyMatchesPubkeyGo` 为 `ok`。不做时 `nas` 作业的 `relsign verify` 失败、Proxmox 脚本拒绝安装 | |
 | 1.9 | 镜像公开 | 在没有登录 ghcr.io 的机器上 `docker pull ghcr.io/tsix2019/omniviewplus-hub:latest`、`…-agent:latest` | 能拉取（CasaOS 商店构建、unRAID、TrueNAS 都依赖公开镜像） | |
 
 ## 2. 第一次 PR 检查运行（不需要机密）
@@ -69,7 +69,7 @@ OpenWrt 的部分（`openwrt.yml` 的 PR 运行、发布草稿阶段、`/openwrt
 
 ## 3. 第一次正式发布：`nas` 作业与 CasaOS 商店
 
-打 `v0.5.0` 标签，按 `p3-luci-feed.md` 第 2.3 节检查草稿阶段并点发布之后，`release.yml` 的 `nas` 作业调用 `nas.yml`（发布模式）。
+打 `v0.5.0` 标签之后，`release.yml` 自己完成草稿阶段并发布（不要在网页上点发布，见 `p3-luci-feed.md` 第 2.3 节），然后 `nas` 作业调用 `nas.yml`（发布模式）。发布之后的某一步失败时，用「Re-run failed jobs」重新运行：发布已经完成时 `publish` 跳过发布步骤，后面的作业照常运行。
 
 | # | 检查 | 期望 | 结果 |
 |---|---|---|---|
@@ -112,6 +112,7 @@ OpenWrt 的部分（`openwrt.yml` 的 PR 运行、发布草稿阶段、`/openwrt
 | 5.2 | TrueNAS 社区目录 | `packaging/truenas/SUBMITTING.md`：fork `truenas/apps`，按摘要固定镜像，渲染与 `ci.py` 部署测试，开 PR | 第 2.2 节通过 | |
 | 5.3 | community-scripts（Proxmox VE） | `packaging/proxmox/SUBMITTING.md`：先做 D1 比较，再向 `community-scripts/DevScripts` 开 PR | `p3-platforms.md` 第 1.8、1.9 节；满足他们的收录条件 | |
 | 5.4 | WinGet | 第 4.4 行 | 每个想进 WinGet 的版本都要提交一次 | |
+| 5.5 | iStore | `packaging/istore/SUBMITTING.md`：向 `linkease/openwrt-app-meta` 提交元数据、向 `linkease/istore-repo` 提交预构建的包，两个 PR 都手动开 | 发布中有 `openwrt-feed.tar.gz`，软件源已在站点上线（`p3-luci-feed.md` 第 2.3、2.4 节）；最好先做完 `p3-luci-feed.md` 第 9 节（iStoreOS） | |
 
 ## 6. 完成之后要改的文档
 

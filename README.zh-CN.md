@@ -80,6 +80,11 @@ curl -fsSL https://mon.example.com/install.sh | sh -s -- --hub https://mon.examp
 | 服务端 | Linux：amd64、arm64、armv7。Windows：amd64。macOS：amd64、arm64 |
 | 服务端 Docker 镜像 | `ghcr.io/tsix2019/omniviewplus-hub`：linux/amd64、linux/arm64、linux/arm/v7 |
 | 采集端 Docker 镜像 | `ghcr.io/tsix2019/omniviewplus-agent`：linux/amd64、linux/arm64、linux/arm/v7、linux/386、linux/riscv64 |
+| OpenWrt、ImmortalWrt、iStoreOS（v0.5.0 起） | 来自签名软件源的采集端软件包 `omniviewplus-agent` 与 `luci-app-omniviewplus`（24.10 用 ipk，25.12 用 apk）：x86_64、aarch64、带 FPU 的 ARMv7、MIPS（小端与大端）、RISC-V。纯二进制作为后备 |
+| NAS（v0.5.0 起） | 群晖 DSM 7、威联通、飞牛 fnOS、unRAID、CasaOS / ZimaOS、TrueNAS SCALE：服务端与采集端容器；群晖与威联通另有采集端软件包 |
+| Proxmox VE（v0.5.0 起） | 服务端运行在 LXC 容器中，由先校验发布物的脚本创建；节点上的采集端用安装脚本 |
+| Kubernetes（v0.5.0 起） | Helm chart `oci://ghcr.io/tsix2019/charts/omniviewplus`：服务端为 StatefulSet，采集端为 DaemonSet |
+| 包管理器（v0.5.0 起） | 采集端：Homebrew（macOS 与 Linux，只提供命令行工具）、Scoop 和 WinGet（Windows） |
 
 ### 已测试的平台
 
@@ -87,12 +92,17 @@ systemd 和 Docker 路径由 CI 与自动化测试覆盖。Windows 服务、laun
 
 NAS 软件包和模板（v0.5.0 起）尚未在真实 NAS 上测试过：群晖套件与 Container Manager 项目、威联通应用与 Container Station 应用程序、飞牛应用、unRAID 模板、CasaOS / ZimaOS 应用商店，以及 TrueNAS 的 Install via YAML 文件。它们的页面都标着「未验证」。群晖套件以无特权的套件用户运行采集端，威联通应用以 root 运行采集端，所有采集端容器都以无特权用户 10001 运行，默认不挂载 Docker 套接字。`.spk`、`.qpkg` 和 `.fpk` 文件是未签名的便利文件，不在 `SHA256SUMS.sig` 的覆盖范围内。
 
+v0.5.0 新增的其他安装方式同样没有在真实设备上测试过，页面同样标着「未验证」：OpenWrt 软件包与 LuCI 应用（只在 x86_64 的 OpenWrt 根文件系统容器中测试过）、Proxmox VE 脚本、Helm chart，以及 Homebrew、Scoop 与 WinGet 软件包。OpenWrt 软件源要等维护者设置好签名密钥后才上线；在此之前，安装脚本在路由器上安装纯二进制。
+
 ## 文档
 
 - [快速开始](https://tsix2019.github.io/omniviewplus/zh/guide/quick-start.html)
 - [Docker 安装](https://tsix2019.github.io/omniviewplus/zh/guide/install-docker.html)
+- [安装总览](https://tsix2019.github.io/omniviewplus/zh/guide/install-overview.html)：所有安装方式及其验证状态
 - [脚本安装](https://tsix2019.github.io/omniviewplus/zh/guide/install-script.html)
+- [OpenWrt、ImmortalWrt 与 iStoreOS](https://tsix2019.github.io/omniviewplus/zh/guide/install-openwrt.html)
 - NAS：[群晖](https://tsix2019.github.io/omniviewplus/zh/guide/install-synology.html)、[威联通](https://tsix2019.github.io/omniviewplus/zh/guide/install-qnap.html)、[飞牛 fnOS](https://tsix2019.github.io/omniviewplus/zh/guide/install-fnos.html)、[unRAID](https://tsix2019.github.io/omniviewplus/zh/guide/install-unraid.html)、[CasaOS 与 ZimaOS](https://tsix2019.github.io/omniviewplus/zh/guide/install-casaos.html)、[TrueNAS SCALE](https://tsix2019.github.io/omniviewplus/zh/guide/install-truenas.html)
+- [Proxmox VE](https://tsix2019.github.io/omniviewplus/zh/guide/install-proxmox.html)、[Kubernetes](https://tsix2019.github.io/omniviewplus/zh/guide/install-kubernetes.html)、[包管理器](https://tsix2019.github.io/omniviewplus/zh/guide/install-packages.html)（Homebrew、Scoop、WinGet）
 - [服务端配置](https://tsix2019.github.io/omniviewplus/zh/reference/hub-config.html)与[采集端配置](https://tsix2019.github.io/omniviewplus/zh/reference/agent-config.html)
 - [告警与通知](https://tsix2019.github.io/omniviewplus/zh/guide/alerts.html)，包括探测和流量账本
 - [需要关注](https://tsix2019.github.io/omniviewplus/zh/guide/attention.html)

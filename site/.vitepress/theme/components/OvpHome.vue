@@ -13,7 +13,7 @@ interface HomeData {
   hero: { name: string; tagline: string; text: string; primary: Action; githubText: string }
   install: { title: string; steps: Step[]; note: string }
   features: { title: string; items: Item[] }
-  platforms: { title: string; items: Item[]; note: string }
+  platforms: { title: string; items: Item[]; note: string; overview?: Action }
   screenshots: { title: string; note: string; items: Shot[] }
   scope: { title: string; items: string[]; roadmapText: string }
 }
@@ -100,6 +100,9 @@ async function copy(code: string, index: number) {
         </li>
       </ul>
       <p class="ovp-note">{{ home.platforms.note }}</p>
+      <p v-if="home.platforms.overview" class="ovp-note">
+        <VPLink :href="home.platforms.overview.link">{{ home.platforms.overview.text }}</VPLink>
+      </p>
     </section>
 
     <section class="ovp-section" aria-labelledby="ovp-scope">

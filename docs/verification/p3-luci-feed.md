@@ -49,7 +49,7 @@ A 与 B 与 `p3-openwrt-agent.md` 第 0.1 节中的 A、B 可以是同一批设�
 | 1.1 | 在本地 Docker 守护进程上运行 `sh packaging/openwrt/scripts/gen-keys.sh ~/ovp-feed-keys`（`unset DOCKER_HOST; docker context use default`）。Windows 的 Git Bash 下加 `MSYS2_ARG_CONV_EXCL="/tmp;/bin/sh"` | 在仓库之外生成 `key-build`、`omniviewplus-usign.pub`、`private-key.pem`、`omniviewplus-apk.pem`；两个私钥文件的权限是 0600；脚本没有打印任何密钥 | |
 | 1.2 | 把两个公钥复制到 `packaging/openwrt/keys/`；`sh packaging/openwrt/scripts/pins.sh print`，把它给出的两行替换进 `hub/installer/install.sh` | `FEED_USIGN_SHA256`、`FEED_APK_SHA256` 不再是全零 | |
 | 1.3 | `OVP_OPENWRT_USIGN_KEY="$(cat ~/ovp-feed-keys/key-build)" OVP_OPENWRT_APK_KEY="$(cat ~/ovp-feed-keys/private-key.pem)" sh packaging/openwrt/scripts/check-keys.sh`；再 `sh packaging/openwrt/scripts/test.sh` 和 `go test ./hub/installer/ -run OpenWrt -count=1` | `check-keys.sh: OK`；`test.sh` 含 `ok   pins.sh`；`go test` 输出 `ok` | |
-| 1.4 | `gh secret set OVP_OPENWRT_USIGN_KEY --repo tsix2019/omniviewplus < ~/ovp-feed-keys/key-build`，`OVP_OPENWRT_APK_KEY` 同理（用 `private-key.pem`）；`gh secret list --repo tsix2019/omniviewplus` | 两个机密名都在列表中 | |
+| 1.4 | 两个私钥存为 GitHub Environment `release` 的机密（决定 P3-ab；Environment 本身见 `p3-first-run.md` 第 1.5 行）：`gh secret set OVP_OPENWRT_USIGN_KEY --env release --repo tsix2019/omniviewplus < ~/ovp-feed-keys/key-build`，`OVP_OPENWRT_APK_KEY` 同理（用 `private-key.pem`）；`gh secret list --env release --repo tsix2019/omniviewplus`，再 `gh secret list --repo tsix2019/omniviewplus` | 两个机密名都在 `release` 的列表中；仓库级列表里没有同名机密（有就用 `gh secret delete <名称> --repo tsix2019/omniviewplus` 删除） | |
 | 1.5 | `git status --short`，然后只提交两个公钥和 `install.sh` | 清单里只有这三个文件，没有任何私钥 | |
 | 1.6 | 把 `key-build`、`private-key.pem` 拷到离线备份，再删除 `~/ovp-feed-keys` | 备份已做；本机上目录已不存在 | |
 | 1.7 | 发布方提交的仓库里，`packaging/openwrt/keys/` 的两个文件在 `.gitattributes` 中是二进制 | `git check-attr -a packaging/openwrt/keys/omniviewplus-apk.pem` 含 `text: unset` | |
@@ -83,9 +83,13 @@ rootfs-test 在 GitHub 的 runner 上要让容器里的路由器连到 runner �
 | 2.2.3 | 并行运行互不冲突 | 同一次运行里两个版本的容器名与端口不同；同时开两个 PR 运行也不互相干扰 | |
 | 2.2.4 | 卸载后什么都不剩 | 日志末尾的 `--uninstall --purge` 检查通过（包、配置、状态目录、软件源、公钥、`sysupgrade.conf` 中的行都已删除） | |
 
-### 2.3 发布草稿阶段：用真实密钥构建（第 1 节做完之后）
+### 2.3 发布：用真实密钥构建（第 1 节做完之后）
 
-合并第 1.5 步的提交后，打正式版本的标签（预发布版如 `v0.5.0-rc.1` 不会有 OpenWrt 包，所以无法用来演练）。发布流程先建草稿，下面各行都在草稿阶段检查；有一行不过就不要点发布。
+合并第 1.5 步的提交后，打正式版本的标签（预发布版如 `v0.5.0-rc.1` 不会有 OpenWrt 包，所以无法用来演练）。发布工作流先建草稿，构建、签名并测试 OpenWrt 包，把它们加进草稿和重新签名的 `SHA256SUMS`，然后**自己发布**，中间没有暂停，也不需要维护者操作。
+
+- **不要在 GitHub 网页上点「Publish release」。** 工作流还在运行时手动发布，发布出去的 `SHA256SUMS` 缺少 OpenWrt 的行，之后的作业也会被跳过。
+- 下面各行看的是这次运行的作业日志和发布之后的发布页。有一行不过时，先不要宣布这个版本，把问题登记到第 12 节第 4 条所说的位置。
+- 发布步骤之后的某一步失败（例如登录 ghcr 或移动 `latest` 镜像标签时的临时错误）时，在运行页点「Re-run failed jobs」：发布已经为同一标签和提交完成时，`publish` 跳过发布步骤，继续做后面的步骤，后续的 `site`、`nas`、`packages`、`chart` 作业照常运行。
 
 | # | 检查 | 期望 | 结果 |
 |---|---|---|---|
@@ -93,13 +97,13 @@ rootfs-test 在 GitHub 的 runner 上要让容器里的路由器连到 runner �
 | 2.3.2 | `check-keys.sh` 在构建之前运行 | 日志中先出现 `check-keys.sh: OK`；密钥没有出现在任何日志行里（多行机密的打码**未验证过**：整份日志搜索 `BEGIN`、`ovp_` 和密钥的前几个字符，应该一个也没有） | |
 | 2.3.3 | 16 个 SDK 构建（8 个架构 × 24.10、25.12） | 全部成功；没有磁盘空间不足；各自上传 `pkgs-<系列>-<架构>` | |
 | 2.3.4 | 非 x86_64 的包 | 任取 `mipsel_24kc` 的 ipk 与 apk，解包核对：`Architecture`、`Depends`、二进制是该架构的 ELF | |
-| 2.3.5 | 机密只在预期的步骤里 | 工作流日志中，`OVP_OPENWRT_*`、`KEY_BUILD`、`PRIVATE_KEY` 只出现在 `check-keys.sh` 步骤和 SDK 构建步骤的 env 里（仓库里 `grep -n 'secrets.OVP_OPENWRT' .github/workflows/*.yml` 同样只有这两类位置） | |
+| 2.3.5 | 机密只在预期的步骤里 | 用到签名私钥的作业（`release`、`openwrt-prepare`、`openwrt-build`、`publish`）在运行页显示 `release` Environment 的部署（决定 P3-ab）；工作流日志中，`OVP_OPENWRT_*`、`KEY_BUILD`、`PRIVATE_KEY` 只出现在 `check-keys.sh` 步骤和 SDK 构建步骤的 env 里（仓库里 `grep -n 'secrets.OVP_OPENWRT' .github/workflows/*.yml` 同样只有这两类位置） | |
 | 2.3.6 | `verify-feed.sh` | 日志中每个 24.10 索引有 `usign -V` 通过、每个 25.12 索引有 `apk verify` 通过，`Packages.gz` 与 `Packages` 一致；条数等于 `targets.txt` 的行数 | |
 | 2.3.7 | rootfs-test（发布模式，真实固定值） | 24.10 与 25.12 都通过，用的是真实的固定值，不是 `OVP_TEST_FEED_*` 测试钩子 | |
-| 2.3.8 | 草稿上的资产 | `gh release view v0.5.0 --json assets,isDraft`：`isDraft` 为 `true`；有 `openwrt-feed.tar.gz` 和各单包文件；`SHA256SUMS` 比 GoReleaser 原来的 28 行多出 OpenWrt 各文件的行（具体行数以 `publish` 作业日志为准）并有新的 `.sig` | |
+| 2.3.8 | 发布上的资产 | 工作流结束后 `gh release view v0.5.0 --json assets,isDraft`：`isDraft` 为 `false`；有 `openwrt-feed.tar.gz` 和各单包文件；`SHA256SUMS` 比 GoReleaser 原来的 28 行多出 OpenWrt 各文件的行（具体行数以 `publish` 作业日志为准）并有新的 `.sig` | |
 | 2.3.9 | 重新签名后的校验 | `SHA256SUMS.sig` 用发布公钥验证通过（`publish` 作业中的 `relsign` 步骤；也可以按安装页「Single package files」的代码块在电脑上验证） | |
-| 2.3.10 | `gh release upload --clobber`、`delete-asset` 对草稿有效 | 日志中没有权限错误；重新运行作业（re-run）后草稿资产没有重复 | |
-| 2.3.11 | 发布后触发站点部署 | 点发布之后 `site.yml` 被 `workflow_dispatch` 触发（只有 `actions: write` 权限），部署成功 | |
+| 2.3.10 | `gh release upload --clobber`、`delete-asset` 对草稿有效；重新运行 | 日志中没有权限错误；重新运行作业（re-run）后资产没有重复；若有发布之后的失败而重新运行过，日志显示 `publish` 跳过了发布步骤并完成后面的步骤 | |
+| 2.3.11 | 发布后触发站点部署 | 工作流发布之后 `site.yml` 被 `workflow_dispatch` 触发（只有 `actions: write` 权限），部署成功 | |
 
 ### 2.4 站点部署：`/openwrt/`
 
@@ -280,6 +284,7 @@ rootfs-test 在 GitHub 的 runner 上要让容器里的路由器连到 runner �
 2. 第 11 节中被推翻的主张（23.05、`apk upgrade <包名>`、attended sysupgrade）：改正页面上的文字。
 3. `site/reference/agent-config.md` 与中文页里 `router` 一行的「尚未在真实路由器上验证」：由 `p3-openwrt-agent.md` 的结果决定，不在本清单范围内。
 4. 发现的问题在 `docs/verification/v0.5.0-release-notes.md` 的「发布前必须补上的」中登记，修好之前不要发布 v0.5.0。
+5. README.md 与 README.zh-CN.md「Tested platforms / 已测试的平台」中对应平台的「尚未测试」说法，`site/index.md` 与 `site/zh/index.md` 首页「支持的平台」说明（`platforms.note`）中的「未验证」，`SECURITY.md` 中「has not been verified」一类的说法，以及 `docs/ROADMAP.md` 第 3 期的「待真机验证」：按实测结果改写，中英文同步；只实测了一部分时只改那一部分。
 
 ## 已在容器中完成的检查
 

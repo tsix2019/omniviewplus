@@ -80,7 +80,7 @@ The agent runs as root, so it can read SMART data (where the NAS has `smartctl`)
 
 ## Upgrade
 
-The panel shows when a new version is out. Neither the app nor the containers replace themselves (`OVP_INSTALL_TYPE` is `package` and `docker`).
+The panel shows when a new version is out. Neither the app nor the containers replace themselves (`OVP_INSTALL_TYPE` is `package` and `docker`). The app also installs a marker file `.install-type` next to the agent binary, owned by root and containing `package`, so `ovp-agent` commands run by hand over SSH know it is a package install too, and `ovp-agent update` does not replace the binary.
 
 - **App:** download the new `.qpkg` and install it manually again. `config.yaml` and the `state` directory are not part of the package, so the upgrade keeps them (not verified on a NAS yet).
 - **Containers:** change the image tag in the application's YAML, for example `ghcr.io/tsix2019/omniviewplus-hub:latest` to `ghcr.io/tsix2019/omniviewplus-hub:0.5.0`, and recreate the application.

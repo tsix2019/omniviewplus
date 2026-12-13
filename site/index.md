@@ -68,7 +68,10 @@ ovp:
         caption: Alerts
   platforms:
     title: Supported platforms
-    note: systemd and Docker are exercised by CI and tests. The Windows service, launchd, procd and OpenRC paths are not yet tested on real systems for this release; reports are welcome (see "Tested platforms" in the README).
+    note: systemd and Docker are exercised by CI and tests. The Windows service, launchd, procd and OpenRC paths are not yet tested on real systems for this release, nor is any of the packages new in v0.5.0 (OpenWrt, NAS, Proxmox VE, Kubernetes, package managers); their pages say "Not verified". Reports are welcome (see "Tested platforms" in the README).
+    overview:
+      text: Every way to install, with its verification status
+      link: /guide/install-overview
     items:
       - title: Agent on Linux
         details: amd64, arm64, armv7, 386, riscv64, mipsle and mips. Runs as a service under systemd, OpenRC or procd.
@@ -78,6 +81,14 @@ ovp:
         details: Linux (amd64, arm64, armv7), Windows (amd64) and macOS (amd64, arm64).
       - title: Docker images
         details: Hub image for linux/amd64, linux/arm64 and linux/arm/v7. The agent image also covers linux/386 and linux/riscv64.
+      - title: Routers
+        details: OpenWrt, ImmortalWrt and iStoreOS (from v0.5.0). Agent and LuCI app packages from a signed feed, with opkg on 24.10 and apk on 25.12.
+      - title: NAS
+        details: Synology DSM 7, QNAP, fnOS, unRAID, CasaOS / ZimaOS and TrueNAS SCALE (from v0.5.0). Containers for the hub and the agent; agent packages for Synology and QNAP.
+      - title: Proxmox VE and Kubernetes
+        details: The hub in a Proxmox VE LXC container, created by a script that verifies the release first. A Helm chart with the hub as a StatefulSet and the agent as a DaemonSet (from v0.5.0).
+      - title: Package managers
+        details: The agent with Homebrew (macOS and Linux, command-line tool only), Scoop and WinGet (Windows), from v0.5.0.
   scope:
     title: What it deliberately does not do
     items:

@@ -132,8 +132,8 @@ rm -rf /etc/ovp-agent /var/lib/ovp-agent
 
 ## 已知限制
 
-- 脚本只能从发布标签获取。分支上的副本带的是开发版本的占位公钥，无法用它校验任何东西，所以会拒绝安装。
-- OmniViewPlus 还没有被 community-scripts.org 收录。仓库中 `packaging/proxmox/community/` 下的文件是为该项目准备的副本，遵循它的约定，与本页不同：不校验发布签名，从 `main` 分支加载 community-scripts 引擎，服务端以 root 运行、文件都在 `/opt/ovp-hub`，用容器里的 `update` 命令升级。不要从本仓库直接运行它们。两者的全部差异见 `packaging/proxmox/SUBMITTING.md`。
+- 从它所安装的那个版本的标签获取脚本。只有这份副本确定与发布物一致：分支上的副本可能含有尚未发布的改动；在维护者提交真正的发布公钥之前，它带的是开发版本的占位公钥，会拒绝安装。真正的公钥提交之后，分支上的副本不再被拒绝，所以不要依赖这种拒绝。
+- OmniViewPlus 还没有被 community-scripts.org 收录。仓库中 `packaging/proxmox/community/` 下的文件是为该项目准备的副本，遵循它的约定，与本页不同：不校验发布签名，从 `main` 分支加载 community-scripts 引擎，服务端以 root 运行、文件都在 `/opt/ovp-hub`，用容器里的 `update` 命令升级。它们在 `ovp-hub` 旁安装标记文件 `.install-type`（归 root 所有，内容为 `package`），因此即使是手动运行的命令也把服务端识别为包安装，`ovp-hub update` 拒绝替换程序。不要从本仓库直接运行它们。两者的全部差异见 `packaging/proxmox/SUBMITTING.md`。
 - 只有服务端提供容器脚本。节点和客户机里的采集端用普通的安装命令安装。
 - 与宿主机在同一台机器上的服务端无法告诉你这台宿主机宕机了，因为它会一起宕机。需要这类告警时，请把服务端运行在另一台机器上。
 - 服务端的服务在启用了 `nesting=1` 的非特权容器里使用 systemd 沙箱。每个选项能否生效取决于 Proxmox VE 版本；服务无法启动时，`pct exec <CTID> -- journalctl -u ovp-hub` 会显示原因。

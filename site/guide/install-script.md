@@ -277,10 +277,10 @@ ovp-agent diagnose   # one collection run of every collector, and what this plat
 
 ### With the systemd install script
 
-The repository contains `deploy/install-hub.sh`, which installs `ovp-hub` as a systemd service on Linux (amd64, arm64 or armv7). Download it, read it, then run it as root:
+The repository contains `deploy/install-hub.sh`, which installs `ovp-hub` as a systemd service on Linux (amd64, arm64 or armv7). Download it from a release tag (`v0.5.0` here; use the newest release), never from a branch, read it, then run it as root:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/tsix2019/omniviewplus/main/deploy/install-hub.sh
+curl -fsSLO https://raw.githubusercontent.com/tsix2019/omniviewplus/v0.5.0/deploy/install-hub.sh
 less install-hub.sh
 sudo sh install-hub.sh
 ```

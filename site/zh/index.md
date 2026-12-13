@@ -66,7 +66,10 @@ ovp:
         caption: 告警
   platforms:
     title: 支持的平台
-    note: systemd 和 Docker 由 CI 与测试覆盖；Windows 服务、launchd、procd 和 OpenRC 路径在本版本中尚未在真实系统上测试，欢迎反馈（见 README 的“已测试的平台”）。
+    note: systemd 和 Docker 由 CI 与测试覆盖；Windows 服务、launchd、procd 和 OpenRC 路径在本版本中尚未在真实系统上测试，v0.5.0 新增的软件包（OpenWrt、NAS、Proxmox VE、Kubernetes、包管理器）也都没有，它们的页面标着「未验证」。欢迎反馈（见 README 的“已测试的平台”）。
+    overview:
+      text: 所有安装方式及其验证状态
+      link: /zh/guide/install-overview
     items:
       - title: Linux 采集端
         details: amd64、arm64、armv7、386、riscv64、mipsle、mips。可作为 systemd、OpenRC 或 procd 服务运行。
@@ -76,6 +79,14 @@ ovp:
         details: Linux（amd64、arm64、armv7）、Windows（amd64）、macOS（amd64、arm64）。
       - title: Docker 镜像
         details: 服务端镜像支持 linux/amd64、linux/arm64、linux/arm/v7；采集端镜像另外支持 linux/386 和 linux/riscv64。
+      - title: 路由器
+        details: OpenWrt、ImmortalWrt 与 iStoreOS（v0.5.0 起）。采集端与 LuCI 应用软件包来自签名软件源，24.10 用 opkg，25.12 用 apk。
+      - title: NAS
+        details: 群晖 DSM 7、威联通、飞牛 fnOS、unRAID、CasaOS / ZimaOS、TrueNAS SCALE（v0.5.0 起）。服务端与采集端容器；群晖与威联通另有采集端软件包。
+      - title: Proxmox VE 与 Kubernetes
+        details: 服务端运行在 Proxmox VE 的 LXC 容器中，由先校验发布物的脚本创建；Helm chart 中服务端为 StatefulSet，采集端为 DaemonSet（v0.5.0 起）。
+      - title: 包管理器
+        details: 采集端可用 Homebrew（macOS 与 Linux，只提供命令行工具）、Scoop 和 WinGet（Windows）安装，v0.5.0 起。
   scope:
     title: 明确不做的事
     items:

@@ -115,6 +115,8 @@ docker exec -it ovp-hub /opt/ovp-hub/ovp-hub user reset-password <name>
 
 采集端访问服务端、它自己的探测目标，以及在你运行 `ovp-agent update` 时访问 GitHub。查询机器公网 IP 的功能默认关闭，只有在采集端设置了 `OVP_PUBLIC_IP_URL` 后才会查询。
 
+在路由器上，`router` 采集器（默认开启，`collectors 'all'`）还会经每个 WAN 接口每 30 秒向 `223.5.5.5`（阿里 DNS）和 `1.1.1.1`（Cloudflare）各发 3 个 ping 包，用来测量延迟和丢包。这些 ping 不带任何数据，但这两家运营方会看到你的 WAN 地址。可以用 `wan_ping_targets` 改成别的目标（LuCI 中的 **WAN 探测目标**，其他平台用 `OVP_WAN_PING_TARGETS`），或者从采集器中去掉 `router` 来停止 ping。使用 OpenWrt 软件包的路由器还会从 GitHub Pages（`tsix2019.github.io`）下载软件源，在安装时以及每次运行 `opkg update` 或 `apk update` 时。
+
 ## 可以调整采集端的上报频率吗？
 
 可以。服务端的 `OVP_REPORT_INTERVAL` 设置全部采集端的基础间隔（5 到 300 秒，默认 30 秒）。有人打开某台设备的详情页时，该设备会临时改为每秒上报。
