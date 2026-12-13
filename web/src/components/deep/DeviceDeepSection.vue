@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { openStream } from '@/api/sse'
 import HintBox from '@/components/p2/HintBox.vue'
-import { deepTabState, type DeepTab, type Device, type LatestValue } from '@/models/capabilities'
+import { deepTabState, grantHintKey, type DeepTab, type Device, type LatestValue } from '@/models/capabilities'
 import { useSnapshotStore, type SnapshotKind } from '@/stores/snapshots'
 import { DEEP_TAB_COMPONENTS } from './tabs'
 
@@ -13,10 +13,11 @@ const snapshots = useSnapshotStore()
 
 const SNAPSHOT_KINDS: SnapshotKind[] = ['containers', 'smart', 'pools', 'services']
 // Containers and SMART are opt-in at install time (D1), so "not supported"
-// there usually means the option is off; the hint names it.
-const UNSUPPORTED_HINT: Partial<Record<DeepTab, string>> = {
-  containers: 'deep.hint.containersUnavailable',
-  disks: 'deep.hint.smartUnavailable',
+// there usually means the option is off; the hint names it, or the package or
+// container that decides it (grantHintKey).
+const UNSUPPORTED_HINT: Partial<Record<DeepTab, 'smart' | 'containers'>> = {
+  containers: 'containers',
+  disks: 'smart',
 }
 
 const tabs = computed(() =>
@@ -28,8 +29,8 @@ const tabs = computed(() =>
 const active = ref<DeepTab | null>(null)
 const current = computed(() => tabs.value.find((tab) => tab.key === active.value) ?? tabs.value[0] ?? null)
 const hintMessage = computed(() => {
-  const key = current.value?.state === 'unsupported' ? UNSUPPORTED_HINT[current.value.key] : undefined
-  return key === undefined ? undefined : t(key)
+  const kind = current.value?.state === 'unsupported' ? UNSUPPORTED_HINT[current.value.key] : undefined
+  return kind === undefined ? undefined : t(grantHintKey(kind, props.device.install_type))
 })
 
 // Keep the selection on a listed tab when a visible() entry disappears.

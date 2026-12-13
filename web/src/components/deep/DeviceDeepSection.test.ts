@@ -75,6 +75,20 @@ describe('DeviceDeepSection', () => {
     expect(hint.text()).toContain('--enable-docker')
   })
 
+  it('leaves containers to the package or the container instead of naming an install option', async () => {
+    for (const [installType, text] of [['package', 'package'], ['docker', 'Docker socket']] as const) {
+      const w = mount(DeviceDeepSection, {
+        props: { device: device({ capabilities: ['snapshot.services'], install_type: installType }), latest: [] },
+        ...mountOptions(),
+      })
+      await w.find('#deep-tab-containers').trigger('click')
+      const hint = w.find('[data-kind="unsupported"]')
+      expect(hint.text()).toContain(text)
+      expect(hint.text()).not.toContain('--enable')
+      w.unmount()
+    }
+  })
+
   it('lists a tab with visible() only while it returns true', async () => {
     const w = mount(DeviceDeepSection, {
       props: { device: device({}), latest: [{ metric: 'gpu.usage', label: '0:RTX', ts: 1, value: 5 }] },

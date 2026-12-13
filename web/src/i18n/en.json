@@ -968,7 +968,11 @@
     },
     "hint": {
       "smartUnavailable": "Not available on this device. If smartctl is installed, re-run the install script with --enable-smart. That makes the agent root-equivalent; see the agent configuration docs.",
-      "containersUnavailable": "Not available on this device. If Docker is installed, re-run the install script with --enable-docker. That makes the agent root-equivalent; see the agent configuration docs."
+      "containersUnavailable": "Not available on this device. If Docker is installed, re-run the install script with --enable-docker. That makes the agent root-equivalent; see the agent configuration docs.",
+      "smartUnavailablePackage": "Not available on this device. This agent was installed as a package, and the package decides whether it can read SMART data; the install script's options do not apply. See the package's install page in the docs.",
+      "containersUnavailablePackage": "Not available on this device. This agent was installed as a package, and the package decides whether it can see the Docker containers; the install script's options do not apply. See the package's install page in the docs.",
+      "smartUnavailableDocker": "Not available in the container: the agent's Docker image has no smartctl. See the agent section of the Docker install guide.",
+      "containersUnavailableDocker": "Not available in the container. The container's settings decide this: it needs the Docker socket and the socket's group, which make it root-equivalent. See \"Containers and the Docker socket\" in the Docker install guide."
     },
     "router": {
       "wan": "WAN",

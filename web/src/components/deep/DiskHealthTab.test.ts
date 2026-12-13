@@ -21,8 +21,8 @@ const pools = {
   pools: [{ type: 'zfs', name: 'tank', health: 'degraded', state: 'DEGRADED', used: 1024, total: 4096, members: [{ name: 'sda', state: 'FAULTED' }] }],
 }
 
-function device(capabilities: string[]): Device {
-  return { id: 7, capabilities, unsupported: [], agent_version: '0.2.0' } as unknown as Device
+function device(capabilities: string[], install_type = 'binary'): Device {
+  return { id: 7, capabilities, unsupported: [], agent_version: '0.2.0', install_type } as unknown as Device
 }
 
 describe('DiskHealthTab', () => {
@@ -62,6 +62,17 @@ describe('DiskHealthTab', () => {
     // Under D1 SMART is opt-in: the hint names the install option.
     expect(w.find('[data-kind="unsupported"]').text()).toContain('--enable-smart')
     expect(w.text()).toContain('zfs:tank')
+  })
+
+  it('does not name the install option for a package or a container', async () => {
+    for (const [installType, text] of [['package', 'package'], ['docker', 'smartctl']]) {
+      const w = mount(DiskHealthTab, { props: { device: device(['snapshot.pools'], installType), latest: [] }, ...mountOptions() })
+      await flushPromises()
+      const hint = w.find('[data-kind="unsupported"]').text()
+      expect(hint).toContain(text)
+      expect(hint).not.toContain('--enable')
+      w.unmount()
+    }
   })
 
   it('shows a pool health value it does not know as plain text with a neutral tone', async () => {

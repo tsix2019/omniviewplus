@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n'
 import HintBox from '@/components/p2/HintBox.vue'
 import StatusPill from '@/components/StatusPill.vue'
 import type { Tone } from '@/components/tone'
-import { CAP, hasCap, type Device, type LatestValue } from '@/models/capabilities'
+import { CAP, grantHintKey, hasCap, type Device, type LatestValue } from '@/models/capabilities'
 import { valueOf } from '@/models/metricHistory'
 import { formatBytes, formatNumber, formatPercent } from '@/utils/format'
 import GlassCard from '@/components/GlassCard.vue'
@@ -70,8 +70,8 @@ function poolPct(p: Schemas['PoolInfo']): number | null {
   <div class="stack">
     <GlassCard>
       <h3 class="p2-panel__title">{{ t('deep.smart.title') }}</h3>
-      <!-- SMART is opt-in (--enable-smart), so the hint names the option. -->
-      <HintBox v-if="!smartOn" kind="unsupported" :message="t('deep.hint.smartUnavailable')" />
+      <!-- SMART is opt-in (--enable-smart), so the hint names the option, or the package or container that decides it. -->
+      <HintBox v-if="!smartOn" kind="unsupported" :message="t(grantHintKey('smart', device.install_type))" />
       <p v-else-if="!smart || smart.status === 'loading'" class="muted">{{ t('p2common.state.loading') }}</p>
       <HintBox v-else-if="smart.status === 'missing'" kind="no_data" />
       <HintBox v-else-if="!smart.data" kind="error" />

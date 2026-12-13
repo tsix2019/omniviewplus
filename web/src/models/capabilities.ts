@@ -61,6 +61,16 @@ function snapshotState(device: DeviceCaps, latest: LatestValue[], caps: string[]
   return 'unsupported'
 }
 
+// grantHintKey is the hint for SMART or containers the agent does not
+// report. For a script or binary install they are opt-in options of the
+// install script (D1). A package (spk, qpkg, the OpenWrt package) or a
+// container decides the agent's rights itself, so its hint never names those
+// options (pre-flight B3). installType is the device's Hello.install_type.
+export function grantHintKey(kind: 'smart' | 'containers', installType: string): string {
+  const suffix = installType === 'package' ? 'Package' : installType === 'docker' ? 'Docker' : ''
+  return `deep.hint.${kind}Unavailable${suffix}`
+}
+
 export function deepTabState(tab: DeepTab, device: DeviceCaps, latest: LatestValue[]): TabState {
   switch (tab) {
     case 'router':

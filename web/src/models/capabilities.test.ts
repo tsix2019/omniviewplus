@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { CAP, deepTabState, hasCap, isPhase1Agent, type DeviceCaps, type LatestValue } from './capabilities'
+import { CAP, deepTabState, grantHintKey, hasCap, isPhase1Agent, type DeviceCaps, type LatestValue } from './capabilities'
 
 function device(part: Partial<DeviceCaps> = {}): DeviceCaps {
   return { capabilities: [], unsupported: [], agent_version: '0.2.0', ...part }
@@ -57,5 +57,18 @@ describe('hasCap', () => {
   it('looks the capability up', () => {
     expect(hasCap({ capabilities: [CAP.logsContainer] }, CAP.logsContainer)).toBe(true)
     expect(hasCap({ capabilities: [] }, CAP.logsContainer)).toBe(false)
+  })
+})
+
+describe('grantHintKey', () => {
+  it('names the install script options only for a script or binary install', () => {
+    expect(grantHintKey('smart', 'binary')).toBe('deep.hint.smartUnavailable')
+    expect(grantHintKey('containers', '')).toBe('deep.hint.containersUnavailable')
+  })
+  it('leaves the rights to the package or the container (pre-flight B3)', () => {
+    expect(grantHintKey('smart', 'package')).toBe('deep.hint.smartUnavailablePackage')
+    expect(grantHintKey('containers', 'package')).toBe('deep.hint.containersUnavailablePackage')
+    expect(grantHintKey('smart', 'docker')).toBe('deep.hint.smartUnavailableDocker')
+    expect(grantHintKey('containers', 'docker')).toBe('deep.hint.containersUnavailableDocker')
   })
 })

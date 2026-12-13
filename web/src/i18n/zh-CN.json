@@ -968,7 +968,11 @@
     },
     "hint": {
       "smartUnavailable": "这台设备上不可用。如果已安装 smartctl，请带 --enable-smart 重新运行安装脚本。这会让采集端拥有相当于 root 的权限，详见采集端配置文档。",
-      "containersUnavailable": "这台设备上不可用。如果已安装 Docker，请带 --enable-docker 重新运行安装脚本。这会让采集端拥有相当于 root 的权限，详见采集端配置文档。"
+      "containersUnavailable": "这台设备上不可用。如果已安装 Docker，请带 --enable-docker 重新运行安装脚本。这会让采集端拥有相当于 root 的权限，详见采集端配置文档。",
+      "smartUnavailablePackage": "这台设备上不可用。此采集端以软件包方式安装，能否读取 SMART 数据由软件包决定，安装脚本的选项不适用。详见文档中该软件包的安装页面。",
+      "containersUnavailablePackage": "这台设备上不可用。此采集端以软件包方式安装，能否看到 Docker 容器由软件包决定，安装脚本的选项不适用。详见文档中该软件包的安装页面。",
+      "smartUnavailableDocker": "容器中不可用：采集端的 Docker 镜像不含 smartctl。详见 Docker 安装指南的采集端部分。",
+      "containersUnavailableDocker": "容器中不可用。这由容器的设置决定：需要挂载 Docker 套接字并加入套接字所属的组，这会让容器拥有相当于 root 的权限。详见 Docker 安装指南中的「容器与 Docker 套接字」一节。"
     },
     "router": {
       "wan": "WAN",
