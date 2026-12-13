@@ -36,7 +36,7 @@ describe('OverviewPlaceholder', () => {
 
   it('shows the live connection and counts events', async () => {
     await renderWithProviders(<OverviewPlaceholder />);
-    expect(useHubStream).toHaveBeenCalledWith(['overview'], expect.any(Function));
+    expect(useHubStream).toHaveBeenCalledWith(['overview', 'alerts'], expect.any(Function));
     expect(screen.getByText('Connected')).toBeOnTheScreen();
     expect(screen.getByText('0 live events received')).toBeOnTheScreen();
 
@@ -64,6 +64,22 @@ describe('OverviewPlaceholder', () => {
       next({ event: 'device.status', data: { id: 1, online: false } });
     });
     expect(screen.getByText('1 live event received')).toBeOnTheScreen();
+  });
+
+  it('shows the latest alert title as sent, so decoding can be checked on a device', async () => {
+    const TITLE = '中文规则 \u{1F680}: 客厅电脑 \u{1F5A5}\u{FE0F}';
+    await renderWithProviders(<OverviewPlaceholder />);
+    expect(screen.queryByText('Latest alert')).toBeNull();
+    const onEvent = useHubStream.mock.calls[useHubStream.mock.calls.length - 1][1] as (e: unknown) => void;
+    await act(async () => {
+      onEvent({ event: 'alert.fired', data: { id: 7, title: TITLE } });
+      // Events without a string title leave the row as it is.
+      onEvent({ event: 'device.summary', data: { id: 1, cpu: 3 } });
+      onEvent({ event: 'alert.resolved', data: 'not json' });
+    });
+    expect(screen.getByText('Latest alert')).toBeOnTheScreen();
+    expect(screen.getByText(TITLE)).toBeOnTheScreen();
+    expect(screen.getByText('3 live events received')).toBeOnTheScreen();
   });
 
   it('reports a reconnecting stream', async () => {

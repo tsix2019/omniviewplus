@@ -106,6 +106,7 @@
     "liveOpen": "已连接",
     "liveReconnecting": "正在重新连接…",
     "liveClosed": "未连接",
+    "liveLastAlert": "最新告警",
     "liveEvents": "已收到 $t(overview.eventCount, {\"count\": {{n}}})",
     "eventCount_one": "{{count}} 条实时事件",
     "eventCount_other": "{{count}} 条实时事件"

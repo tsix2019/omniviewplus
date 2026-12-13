@@ -1,12 +1,14 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import type { StreamState } from '@/api/stream';
+import type { StreamEvent, StreamState } from '@/api/stream';
 import { useHubStream } from '@/api/useHubStream';
 import { useActiveHub } from '@/stores/hubs';
 import { Card, EmptyState, ListRow, Screen, StatusDot, type DeviceStatus } from '@/ui';
 
-const TOPICS = ['overview'] as const;
+// alerts as well: only alert events carry text (titles with rule and device
+// names), so the latest title shows whether non-ASCII text arrives intact.
+const TOPICS = ['overview', 'alerts'] as const;
 
 const LIVE_KEYS: Record<StreamState, string> = {
   connecting: 'overview.liveConnecting',
@@ -22,12 +24,24 @@ const LIVE_DOTS: Record<StreamState, DeviceStatus> = {
   closed: 'offline',
 };
 
+function alertTitle(event: StreamEvent): string | null {
+  const { data } = event;
+  if (typeof data !== 'object' || data === null) return null;
+  const title = (data as { title?: unknown }).title;
+  return typeof title === 'string' && title !== '' ? title : null;
+}
+
 /** Stand-in until phase 4 plan 3 builds the overview. Also proves SSE works on a device. */
 export default function OverviewPlaceholder() {
   const { t } = useTranslation();
   const hub = useActiveHub();
   const [events, setEvents] = useState(0);
-  const state = useHubStream(TOPICS, () => setEvents((n) => n + 1));
+  const [lastAlert, setLastAlert] = useState<string | null>(null);
+  const state = useHubStream(TOPICS, (event) => {
+    setEvents((n) => n + 1);
+    const title = alertTitle(event);
+    if (title !== null) setLastAlert(title);
+  });
 
   if (!hub) return null;
 
@@ -40,6 +54,7 @@ export default function OverviewPlaceholder() {
           leading={<StatusDot status={LIVE_DOTS[state]} />}
         />
         <ListRow title={t('overview.liveEvents', { n: events })} />
+        {lastAlert !== null ? <ListRow title={t('overview.liveLastAlert')} subtitle={lastAlert} /> : null}
       </Card>
       <EmptyState
         title={t('overview.placeholderTitle', { hub: hub.name })}

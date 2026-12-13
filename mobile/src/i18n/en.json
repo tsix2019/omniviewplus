@@ -106,6 +106,7 @@
     "liveOpen": "Connected",
     "liveReconnecting": "Reconnecting…",
     "liveClosed": "Not connected",
+    "liveLastAlert": "Latest alert",
     "liveEvents": "$t(overview.eventCount, {\"count\": {{n}}}) received",
     "eventCount_one": "{{count}} live event",
     "eventCount_other": "{{count}} live events"
