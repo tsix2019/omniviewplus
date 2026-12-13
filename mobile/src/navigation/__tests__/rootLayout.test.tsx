@@ -25,9 +25,12 @@ jest.mock('@/api/session', () => ({
   ...jest.requireActual('@/api/session'),
   useHubUserSync: jest.fn(),
 }));
+// Push, widgets and the update check have their own tests (src/services).
+jest.mock('@/services/AppServices', () => ({ AppServices: jest.fn(() => null) }));
 
 const { useStoresHydrated } = jest.requireMock('@/stores/hydration') as { useStoresHydrated: jest.Mock };
 const { useHubUserSync } = jest.requireMock('@/api/session') as { useHubUserSync: jest.Mock };
+const { AppServices } = jest.requireMock('@/services/AppServices') as { AppServices: jest.Mock };
 
 let schemeCalls: jest.SpyInstance;
 
@@ -69,6 +72,26 @@ describe('RootLayout', () => {
     useStoresHydrated.mockReturnValue(true);
     await render(<RootLayout />);
     expect(useHubUserSync).toHaveBeenCalled();
+  });
+
+  it('starts the app services only once the stores are read', async () => {
+    useStoresHydrated.mockReturnValue(false);
+    await render(<RootLayout />);
+    expect(AppServices).not.toHaveBeenCalled();
+    useStoresHydrated.mockReturnValue(true);
+    await render(<RootLayout />);
+    expect(AppServices).toHaveBeenCalled();
+  });
+
+  it('registers the notification handler and the background task when the module loads', () => {
+    // app/_layout.tsx imports @/services/register first (index.ts does too).
+    const Notifications = jest.requireMock('expo-notifications') as { setNotificationHandler: jest.Mock };
+    const TaskManager = jest.requireMock('expo-task-manager') as { isTaskDefined: jest.Mock };
+    jest.isolateModules(() => {
+      require('../../../app/_layout');
+    });
+    expect(Notifications.setNotificationHandler).toHaveBeenCalled();
+    expect(TaskManager.isTaskDefined).toHaveBeenCalledWith('ovp-widget-refresh');
   });
 
   it('applies the stored language as soon as the preferences are read', async () => {

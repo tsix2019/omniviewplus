@@ -16,6 +16,20 @@ describe('notification setup', () => {
     expect(notificationBehavior({ hub: null, alertId: null, event: 'fired', severity: 'info' }).shouldPlaySound).toBe(false);
   });
 
+  it('keeps the app own ongoing notification silent in the foreground', async () => {
+    // The ongoing critical-alert notification (Android) is redrawn on every
+    // widget refresh; it stays in the list but never pops up or sounds.
+    const silent = { shouldShowBanner: false, shouldShowList: true, shouldPlaySound: false, shouldSetBadge: false };
+    expect(notificationBehavior({ hub: null, alertId: 1, event: 'ongoing', severity: null })).toEqual(silent);
+    const hub = 'a'.repeat(32);
+    await resetStores();
+    useHubs.setState({ hubs: [{ ...hubRecord('h1'), instanceId: hub }], activeHubId: 'h1' });
+    installNotificationHandler();
+    const { handleNotification } = jest.mocked(Notifications.setNotificationHandler).mock.calls.at(-1)![0]!;
+    const ongoing = { request: { content: { data: { hub, alert_id: '9', event: 'ongoing' } }, trigger: null } };
+    await expect(handleNotification(ongoing as never)).resolves.toEqual(silent);
+  });
+
   it('installs the handler', () => {
     installNotificationHandler();
     expect(Notifications.setNotificationHandler).toHaveBeenCalledWith({ handleNotification: expect.any(Function) });

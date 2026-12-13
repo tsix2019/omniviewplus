@@ -1,3 +1,7 @@
+// First: the notification handler and the background task must be registered
+// before anything else runs (also imported by the entry file, index.ts).
+import '@/services/register';
+
 import { PersistQueryClientProvider } from '@tanstack/react-query-persist-client';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
@@ -14,6 +18,7 @@ import { installNetworkManagers } from '@/data/network';
 import { persistOptions } from '@/data/persist';
 import { applyLanguage, initI18n } from '@/i18n';
 import { LockGate, LockGuard } from '@/security/LockGate';
+import { AppServices } from '@/services/AppServices';
 import { useStoresHydrated } from '@/stores/hydration';
 import { usePrefs } from '@/stores/prefs';
 import { ThemeProvider, useTheme } from '@/theme/ThemeProvider';
@@ -68,6 +73,8 @@ export default function RootLayout() {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <PersistQueryClientProvider client={queryClient} persistOptions={persistOptions}>
+        {/* Draws nothing; push, widgets and the update check (p4-04 Task 10). */}
+        <AppServices />
         <ThemeProvider>
           <LockGuard>
             <RootStack />

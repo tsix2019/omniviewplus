@@ -12,6 +12,10 @@ import { extractPushData, type PushData } from './payload';
  * a removed or signed-out hub (one that still has this phone's token, for
  * example after a failed revoke) is not shown while the app is in the
  * foreground; in the background the system shows it anyway.
+ *
+ * The app's own ongoing critical-alert notification (event "ongoing",
+ * Android) is redrawn on every widget refresh: it stays in the list but never
+ * pops up or plays a sound (p4-04 Task 9 report, concern 4).
  */
 export function notificationBehavior(
   data: PushData,
@@ -23,6 +27,9 @@ export function notificationBehavior(
   shouldSetBadge: boolean;
 } {
   if (!hubKnown) return { shouldShowBanner: false, shouldShowList: false, shouldPlaySound: false, shouldSetBadge: false };
+  if (data.event === 'ongoing') {
+    return { shouldShowBanner: false, shouldShowList: true, shouldPlaySound: false, shouldSetBadge: false };
+  }
   return {
     shouldShowBanner: true,
     shouldShowList: true,
@@ -37,7 +44,7 @@ export function notificationBehavior(
  * app lock covers the app: what a notification shows is set by the push
  * privacy setting, not by the app lock, and the same text is on the system
  * lock screen whenever the app is in the background. Called once at module
- * scope (Task 10, src/services/register.ts).
+ * scope (Task 10, src/services/register.ts, imported by the entry index.ts).
  */
 export function installNotificationHandler(): void {
   setNotificationHandler({

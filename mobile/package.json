@@ -2,7 +2,7 @@
   "name": "omniviewplus-mobile",
   "version": "0.0.0",
   "private": true,
-  "main": "expo-router/entry",
+  "main": "index.ts",
   "packageManager": "pnpm@10.34.9",
   "engines": {
     "node": "^22.13.0 || ^24.3.0 || ^26.0.0 || >=27.0.0"
