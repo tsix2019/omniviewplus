@@ -31,6 +31,7 @@ Until the maintainer generates the real release signing key, the key in the sour
 |---|---|
 | Binary | Run `ovp-hub update`, as the service user for a script install (`sudo -u ovp-hub /opt/ovp-hub/ovp-hub update`, with the full path because `sudo`'s `secure_path` may leave out `/usr/local/bin`; run as root it refuses the binary the service user may have replaced, unless given `--force`). It checks, downloads the archive for your system, verifies it and replaces the binary, keeping the previous one as a `.bak` file. It does not restart the hub: restart the service afterwards (`sudo systemctl restart ovp-hub` for the systemd service). Before the new version migrates the database at its first start, it copies the database to `ovp.db.pre-update-<version>` next to it, which needs free disk space for a copy the size of the database; without it the start fails and the old binary is put back. If the new version fails to start, it puts the old binary back, restores the database from that copy, and exits with code 11. Once the new version is running, the copy is deleted. `ovp-hub update --check` only reports whether a newer version exists |
 | Docker | Pull the new image and recreate the container. `ovp-hub update` only prints the latest version and the `docker pull` command to use |
+| Package (`OVP_INSTALL_TYPE=package`, set by a platform package) | Upgrade through the package. `ovp-hub update` only prints the latest version and says to use the package manager |
 
 The archive also contains the agent binaries for all architectures. The new hub offers them for upgrades from the panel.
 
@@ -43,6 +44,7 @@ There are two ways:
   - systemd, with the root-owned layout of v0.4 (see [The upgrade helper on systemd](/guide/install-script#upgrade-helper)): as root, `sudo /opt/ovp-agent/ovp-agent update`, then `sudo systemctl restart ovp-agent`.
   - OpenRC, and systemd installs made before v0.4 that have not been converted: as the service user, which owns the binary: `sudo -u ovp-agent /opt/ovp-agent/ovp-agent update`. Run as root it refuses the binary unless you pass `--force`, see [Running the agent as root](/guide/install-script#root-and-force).
   - Windows: run `install.ps1` again instead.
+  - Installed with a package manager (Homebrew, Scoop, WinGet) or as a platform package: `ovp-agent update` only prints how to upgrade with the package manager, see below.
 
 For an upgrade from the panel, the agent downloads the new binary from your hub, runs it once to confirm it reports the expected version, keeps the old binary as a backup, and exits with code 10 so that the service manager starts the new version. The agent services installed by `ovp-agent install` are set up to restart on any exit. Under systemd the root-owned upgrade helper does the replacing, see [The upgrade helper on systemd](/guide/install-script#upgrade-helper).
 
@@ -52,7 +54,7 @@ An upgrade counts as waiting for confirmation as long as the backup `ovp-agent.b
 
 An agent never downgrades, and never starts an upgrade while a previous one is still waiting for confirmation.
 
-Agents that were installed with Docker do not replace themselves. They answer a pushed upgrade with "managed install", and you upgrade them by pulling the new image.
+Agents that were installed with Docker do not replace themselves. They answer a pushed upgrade with "managed install", and you upgrade them by pulling the new image. Agents installed as a platform package or with a package manager do not replace themselves either, and the panel offers no upgrade for them: upgrade them with the package manager. On Windows, run `ovp-agent install` again from an elevated prompt after `scoop update` or `winget upgrade`, so that the service runs the new version; see [Package managers](/guide/install-packages#upgrade).
 
 ### Signed pushed upgrades {#signed-push}
 

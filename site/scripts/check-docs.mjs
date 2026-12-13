@@ -5,8 +5,23 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { platformPageProblems, unlistedInstallPages } from './platform-pages.mjs'
 
 const siteDir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+
+// Platform installation pages (phase 3 spec, section 6): guide/install-<name>.md.
+// List a new platform page here. It then has to exist in both languages
+// (check 1) and to follow the fixed structure (check 6, platform-pages.mjs).
+// An install-<name>.md that is neither listed here nor one of the generic
+// installation pages is reported.
+const PLATFORM_PAGES = [
+  // Phase 3, plan 2.
+  'guide/install-openwrt.md',
+  // Phase 3, plan 4.
+  'guide/install-proxmox.md',
+  'guide/install-kubernetes.md',
+  'guide/install-packages.md',
+]
 
 // Every page must exist at <path> (English) and zh/<path> (Chinese).
 const PAGES = [
@@ -26,8 +41,7 @@ const PAGES = [
   'reference/agent-config.md',
   'api/index.md',
   'contact.md',
-  // Phase 3, plan 2: OpenWrt platform page.
-  'guide/install-openwrt.md',
+  ...PLATFORM_PAGES,
 ]
 
 // Phase 1 spec, section 8.2.
@@ -270,6 +284,22 @@ for (const p of all) {
 for (const p of all) {
   const text = read(p)
   for (const t of [...STALE_PANEL_TEXT, ...STALE_P207_TEXT]) if (text.includes(t)) problems.push(`${p}: still says "${t}"`)
+}
+
+// 6. Platform installation pages share a fixed structure and state their
+// verification status in a fixed form (platform-pages.mjs).
+// An unlisted platform page is reported and still checked.
+const unlisted = unlistedInstallPages([...en], PLATFORM_PAGES)
+for (const p of unlisted) {
+  problems.push(`${p}: an installation page for one platform must be listed in PLATFORM_PAGES (check-docs.mjs)`)
+}
+const platformPages = [...PLATFORM_PAGES, ...unlisted].sort()
+for (const page of platformPages) {
+  for (const [lang, p] of [['en', page], ['zh', `zh/${page}`]]) {
+    const text = read(p)
+    if (text === null) continue // reported by check 1
+    for (const problem of platformPageProblems(text, lang)) problems.push(`${p}: ${problem}`)
+  }
 }
 
 if (problems.length > 0) {
