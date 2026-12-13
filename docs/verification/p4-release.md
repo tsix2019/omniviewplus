@@ -13,7 +13,7 @@
 
 | # | 检查 | 做法 | 期望 | 结果 |
 |---|---|---|---|---|
-| 1.1 | 触发范围 | 开一个只改 `mobile/README` 之类文件的 PR；再开一个只改 `internal/semver/testdata/vectors.json` 的 PR | 两个 PR 都启动 `mobile`；只改 `hub/` 的 PR 不启动 | 未验证 |
+| 1.1 | 触发范围 | 开一个只改 `mobile/README` 之类文件的 PR；再开一个只改 `internal/semver/testdata/vectors.json` 的 PR；再开一个只改 `hub/` 下某个 Go 文件的 PR；最后开一个只改 `web/src/` 的 PR | 前两个 PR 启动 `mobile`，`Changed paths` 输出 `app=true`，两个安卓 debug 构建都运行；只改 `hub/` 的 PR 也启动 `mobile`，`Changed paths` 输出 `app=false`，`check` 与 `Maestro smoke test` 运行，两个 `Android debug build` 被跳过；只改 `web/src/` 的 PR 不启动 `mobile` | 未验证 |
 | 1.2 | `check` 作业 | 看日志 | 先装 `web/`、再装 `mobile/`（都是 `--frozen-lockfile`）；`typecheck`、`lint`、`test --ci`、`test:scripts`、`check:api`、`check:meta`、`check:manifest` 全部通过；`check:manifest` 打印 `ok store`、`ok direct` 与两行 `ok ios` | 未验证 |
 | 1.3 | 安卓 debug 构建 | 看 `Android debug build (direct)` 与 `(store)` | `expo prebuild` 与 `./gradlew assembleDebug` 成功。JDK 17 是否够用（第 4 期计划 4 预检 D12）以 Gradle 是否报 JDK 版本错误为准；报错时把版本号写进结果栏 | 未验证 |
 | 1.4 | 缓存 | 同一个 PR 再推一次 | 第二次运行恢复 pnpm 与 Gradle 缓存（setup-node、setup-java 的日志写 `Cache restored`） | 未验证 |
@@ -30,7 +30,7 @@
 |---|---|---|---|---|
 | 2.1 | 固定值为全零时跳过 | `mobile/release-cert.sha256` 仍是 64 个 0 时打标签 | `Mobile app / Release certificate pin` 给出 `::warning::Mobile app skipped`；`mobile` 的其他作业都是 skipped；`publish` 照常运行并发布；`SHA256SUMS` 只有 GoReleaser 的 28 行（加上有 OpenWrt 包时的 openwrt- 行），release 上没有 `OmniViewPlus_` 文件 | 未验证 |
 | 2.2 | 固定值格式错误 | 在一个 PR 里把固定值改成大写或少一位 | PR 的 `gate` 作业失败，报 `must hold one line` | 未验证 |
-| 2.3 | 设置固定值后必需 | 按 `docs/maintainers/mobile.md` 设置密钥库机密和固定值，再打标签 | `check`、`Android release build (unsigned)`、`Sign the Android release (apksigner only)`、`iOS archive (direct, ad hoc signed)` 都运行；任一失败时 `publish` 被跳过，release 保持草稿 | 未验证 |
+| 2.3 | 设置固定值后必需 | 按 `docs/maintainers/mobile.md` 设置密钥库机密和固定值，再打标签 | `check`、`Android release build (unsigned)`、`Sign the Android release (apksigner only)`、`iOS archive (direct, ad hoc signed)` 都运行；`check` 中的 `Jest` 步骤显示为 skipped（发布路径不重跑 Jest，由 PR 与 `main` 的运行把关），其余检查照常运行；任一失败时 `publish` 被跳过，release 保持草稿 | 未验证 |
 | 2.4 | 不签名的 release 构建 | 看 `Android release build (unsigned)` | Gradle 接受 `signingConfig(null)`，产物是 `app-release-unsigned.apk`（p4-04 Task 0-1 报告的未验证项）；作业日志里没有任何 `OVP_ANDROID_KEY*` 机密 | 未验证 |
 | 2.5 | 签名作业的隔离与构建工具的固定值（决定 P4-v，第一次发布时必做） | 看 `Sign the Android release` 的步骤列表与 `Check the build tools against their pinned hashes` 的输出 | 只有 checkout、下载构件、`sdkmanager` 安装 `build-tools;36.0.0`、构建工具的哈希检查、`zipalign`、`apksigner`、上传构件；没有 pnpm、npm、node、Gradle。`mobile/android-build-tools.sha256` 还是全零时，这一步给出 `::warning::The Android build tools are not pinned` 并打印四行 `<sha256>  apksigner`、`lib/apksigner.jar`、`zipalign`、`lib64/libc++.so`。**维护者在这次发布之后**：核对这四个哈希（例如与另一台机器上 sdkmanager 装的 36.0.0 比较），按 `docs/maintainers/mobile.md` 的「Pinning the build tools」把它们原样提交为 `mobile/android-build-tools.sha256`；之后的发布在签名前执行 `sha256sum -c`，不一致或缺文件就失败。把提交号写进结果栏 | 未验证 |
 | 2.6 | 证书与固定值一致 | 看 `Verify the signature and the certificate` | `the APK is signed with the pinned certificate <固定值>`；`zipalign -c -P 16` 通过 | 未验证 |

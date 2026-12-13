@@ -417,6 +417,53 @@ m_refused "a changed Maestro zip" "do not match" maestro "$work/mz-real" "$work/
 m_refused "build-tools pins as Maestro pins" "must hold one line" maestro "$work/tools-real" "$work/mz"
 m_refused "a Maestro pin as build-tools pins" "must hold one line" tools "$work/mz-real" "$tools"
 echo "ok   mobile-release.sh maestro: zeros print the hash, a set pin is enforced"
+# app-changed: whether a pull request's changed paths need the app's own
+# jobs (the Android debug builds), or only the smoke test (e2e), which builds
+# the hub and the agent from hub/, agent/, internal/, proto/, go.mod, go.sum.
+printf '%s\n' hub/notify/app.go agent/cmd/ovp-agent/main.go go.sum internal/store/x.go proto/hub/v1/hub.proto >"$work/changed"
+[ "$(m app-changed "$work/changed" 2>/dev/null)" = app=false ] || fail "app-changed: Go-only changes need the app jobs"
+printf '%s\n' hub/notify/app.go mobile/src/App.tsx >"$work/changed"
+[ "$(m app-changed "$work/changed" 2>/dev/null)" = app=true ] || fail "app-changed: a mobile change does not need the app jobs"
+for f in proto/openapi.yaml proto/meta/meta.go internal/ghrelease/pubkey.go internal/ghrelease/testdata/sums-vectors.json \
+  internal/semver/testdata/vectors.json web/scripts/gen-api.mjs web/package.json web/pnpm-lock.yaml \
+  site/scripts/check-meta.mjs scripts/mobile-release.sh .github/workflows/mobile.yml mobile/scripts/e2e-hub.sh; do
+  printf '%s\n' "$f" >"$work/changed"
+  [ "$(m app-changed "$work/changed" 2>/dev/null)" = app=true ] || fail "app-changed: $f does not need the app jobs"
+done
+: >"$work/changed"
+[ "$(m app-changed "$work/changed" 2>/dev/null)" = app=true ] || fail "app-changed: no changed paths must run everything"
+m_refused "app-changed of a missing file" "does not exist" app-changed "$work/missing-changed"
+echo "ok   mobile-release.sh app-changed: Go-only changes run the smoke test only"
+# mobile.yml's path filters are the same for pull requests and pushes, and
+# every entry is either one app-changed knows (app=true) or one of the Go
+# paths the smoke test builds (app=false), so the two lists cannot drift.
+paths_of() {
+  awk -v ev="$1" '
+    $0 ~ "^  " ev ":$" { on = 1; next }
+    on && /^  [a-z_]+:/ { on = 0 }
+    on && /^      - "/ { gsub(/^      - "|"$/, ""); print }
+  ' "$here/../.github/workflows/mobile.yml"
+}
+paths_of pull_request >"$work/pr-paths"
+paths_of push >"$work/push-paths"
+[ -s "$work/pr-paths" ] || fail "no pull_request paths found in mobile.yml"
+cmp -s "$work/pr-paths" "$work/push-paths" || fail "mobile.yml's pull_request and push paths differ"
+go_paths='hub/** agent/** internal/** proto/** go.mod go.sum'
+set -f
+for g in $go_paths; do
+  grep -qx -F -- "$g" "$work/pr-paths" || fail "mobile.yml's paths do not have $g, which the smoke test builds"
+done
+set +f
+while IFS= read -r p; do
+  printf '%s\n' "$p" | sed 's#\*\*#x/y.txt#' >"$work/changed"
+  got=$(m app-changed "$work/changed" 2>/dev/null)
+  case " $go_paths " in
+    *" $p "*) want=app=false ;;
+    *) want=app=true ;;
+  esac
+  [ "$got" = "$want" ] || fail "mobile.yml path $p gives $got, want $want"
+done <"$work/pr-paths"
+echo "ok   mobile.yml's path filters match app-changed"
 m_refused "an unknown command" "usage" frobnicate
 
 echo "test-release-helpers: PASS"

@@ -3,7 +3,9 @@ name: mobile
 # The mobile app (mobile/, phase 4).
 #
 # Check mode (pull requests and pushes to main that touch the app or what it
-# is generated from or tested against): type check, lint, Jest, the script
+# is generated from or tested against, or the Go code of the hub and the
+# agent the smoke test runs; for a change to that Go code alone the changes
+# job skips the Android debug builds): type check, lint, Jest, the script
 # tests, the generated files (src/api/schema.d.ts from proto/openapi.yaml,
 # src/config/meta.ts from proto/meta and internal/ghrelease/pubkey.go), the
 # Android manifests of both channels and the iOS entitlements (check:manifest,
@@ -17,7 +19,8 @@ name: mobile
 # - All zeros (the placeholder, until the maintainer has a keystore): the
 #   gate job warns and every other job is skipped; the release goes on with
 #   the hub and the agents only.
-# - Set: the checks run, then the direct channel's APK and IPA are built and
+# - Set: the checks run (all but Jest, which pull requests and main gate),
+#   then the direct channel's APK and IPA are built and
 #   both are required (any failure keeps the release a draft). The APK is
 #   built unsigned (OVP_ANDROID_UNSIGNED_RELEASE=1) in a job without secrets,
 #   and signed in the android-sign job, which holds the keystore and runs
@@ -76,6 +79,14 @@ on:
       - "site/scripts/check-meta.mjs"
       - "scripts/mobile-release.sh"
       - ".github/workflows/mobile.yml"
+      # The Go code mobile/scripts/e2e-hub.sh builds the smoke test's hub
+      # and agent from: the e2e job only (see the changes job).
+      - "hub/**"
+      - "agent/**"
+      - "internal/**"
+      - "proto/**"
+      - "go.mod"
+      - "go.sum"
   push:
     branches: [main]
     paths:
@@ -91,6 +102,14 @@ on:
       - "site/scripts/check-meta.mjs"
       - "scripts/mobile-release.sh"
       - ".github/workflows/mobile.yml"
+      # The Go code mobile/scripts/e2e-hub.sh builds the smoke test's hub
+      # and agent from: the e2e job only (see the changes job).
+      - "hub/**"
+      - "agent/**"
+      - "internal/**"
+      - "proto/**"
+      - "go.mod"
+      - "go.sum"
   workflow_dispatch:
   workflow_call:
     inputs:
@@ -168,6 +187,55 @@ jobs:
             echo "version=${GITHUB_REF_NAME#v}"
           } >>"$GITHUB_OUTPUT"
 
+  # Check mode: whether this pull request or push needs the app's own jobs
+  # (app=true) or, having changed only the Go code the smoke test builds
+  # (hub/, agent/, internal/, proto/, go.mod, go.sum), only check and e2e
+  # (app=false: the two Android debug builds are skipped). The paths are in
+  # scripts/mobile-release.sh app-changed, which the script tests keep in
+  # step with the filters above. Anything it cannot tell (a manual run, a
+  # first push, a failed fetch) runs everything.
+  changes:
+    name: Changed paths
+    if: ${{ !inputs.release }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      app: ${{ steps.app.outputs.app }}
+    steps:
+      # Two commits: a pull request's merge commit and its first parent, the
+      # base branch it is compared with.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: Decide
+        id: app
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -eu
+          base=''
+          case "$EVENT" in
+            pull_request) base=HEAD^1 ;;
+            push)
+              if printf '%s\n' "$BEFORE" | grep -Eqx '[0-9a-f]{40}' && [ "$BEFORE" != 0000000000000000000000000000000000000000 ] &&
+                git fetch --quiet --no-tags --depth=1 origin "$BEFORE"; then
+                base=$BEFORE
+              fi
+              ;;
+          esac
+          if [ -n "$base" ] && git diff --name-only "$base" HEAD >"$RUNNER_TEMP/changed"; then
+            cat "$RUNNER_TEMP/changed"
+            sh scripts/mobile-release.sh app-changed "$RUNNER_TEMP/changed" >"$RUNNER_TEMP/app"
+          else
+            echo "cannot list the changed paths of this $EVENT run: running everything"
+            echo "app=true" >"$RUNNER_TEMP/app"
+          fi
+          tee -a "$GITHUB_OUTPUT" <"$RUNNER_TEMP/app"
+
   check:
     name: Types, lint, tests, generated files, manifests
     needs: gate
@@ -201,7 +269,14 @@ jobs:
 
       - run: pnpm --dir mobile run typecheck
       - run: pnpm --dir mobile run lint
-      - run: pnpm --dir mobile run test --ci
+      # Not in release mode: release.yml re-runs no unit test suite (no go
+      # test, no web test; ci.yml gates those on pull requests and main), and
+      # the pull request and main runs of this workflow gate Jest, so a Jest
+      # flake cannot keep a tagged release a draft (release review M10). The
+      # deterministic checks around it still run for the tag.
+      - name: Jest
+        if: ${{ !inputs.release }}
+        run: pnpm --dir mobile run test --ci
       - run: pnpm --dir mobile run test:scripts
       - run: pnpm --dir mobile run check:api
       - run: pnpm --dir mobile run check:meta
@@ -215,8 +290,8 @@ jobs:
 
   android:
     name: Android debug build (${{ matrix.channel }})
-    needs: check
-    if: ${{ !inputs.release }}
+    needs: [changes, check]
+    if: ${{ !inputs.release && needs.changes.outputs.app == 'true' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read

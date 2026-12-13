@@ -40,9 +40,19 @@
 #       The same for the Maestro CLI zip the pull request smoke test
 #       downloads: PINFILE (mobile/maestro-cli.sha256) has the one line
 #       "<sha256>  maestro.zip", DIR holds the downloaded maestro.zip.
+#   mobile-release.sh app-changed FILE
+#       FILE lists the paths a pull request (or push) changed, one per line.
+#       Prints "app=true" if one of them is the app or what it is generated
+#       from or tested against (the paths of mobile.yml other than the Go
+#       code below), so the app's own jobs (the Android debug builds) run;
+#       "app=false" if all are Go code that only the smoke test needs
+#       (mobile/scripts/e2e-hub.sh builds the hub and the agent from hub/,
+#       agent/, internal/, proto/, go.mod and go.sum). An empty FILE prints
+#       "app=true". Keep app_paths below in step with mobile.yml's "paths"
+#       (test-release-helpers.sh compares them).
 #
 # Messages go to standard error; standard output is only for the key=value
-# lines of gate, for $GITHUB_OUTPUT.
+# lines of gate and app-changed, for $GITHUB_OUTPUT.
 set -eu
 
 fail() {
@@ -57,6 +67,36 @@ app_groups=com.apple.security.application-groups
 # the apksigner wrapper script, the jar it runs (with the runner's java), and
 # zipalign with the C++ runtime it loads from lib64/.
 tool_files='apksigner lib/apksigner.jar zipalign lib64/libc++.so'
+
+# The paths of mobile.yml that need the app's own jobs ("case" patterns:
+# "*" also matches "/", like "**" in the workflow's filters).
+app_changed() {
+  case "$1" in
+    mobile/* | proto/openapi.yaml | proto/meta/* | internal/ghrelease/pubkey.go | \
+      internal/ghrelease/testdata/* | internal/semver/testdata/* | web/scripts/gen-api.mjs | \
+      web/package.json | web/pnpm-lock.yaml | site/scripts/check-meta.mjs | scripts/mobile-release.sh | \
+      .github/workflows/mobile.yml) return 0 ;;
+  esac
+  return 1
+}
+
+cmd_app_changed() {
+  [ -f "$1" ] || fail "$1 does not exist"
+  if [ ! -s "$1" ]; then
+    echo "no changed paths: running everything" >&2
+    echo "app=true"
+    return 0
+  fi
+  while IFS= read -r f; do
+    if app_changed "$f"; then
+      echo "$f is part of the app: the Android debug builds run" >&2
+      echo "app=true"
+      return 0
+    fi
+  done <"$1"
+  echo "only Go code the smoke test builds changed: the Android debug builds are skipped" >&2
+  echo "app=false"
+}
 
 cmd_gate() {
   [ -f "$1" ] || fail "$1 does not exist"
@@ -165,7 +205,7 @@ cmd_tools() {
   echo "$pin_label in $dir match $pins" >&2
 }
 
-usage="usage: mobile-release.sh gate PINFILE | apk-cert CERTS PIN | entitlements FILE | tools PINFILE [DIR] | maestro PINFILE [DIR]"
+usage="usage: mobile-release.sh gate PINFILE | apk-cert CERTS PIN | entitlements FILE | tools PINFILE [DIR] | maestro PINFILE [DIR] | app-changed FILE"
 [ $# -ge 1 ] || fail "$usage"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -175,6 +215,7 @@ case "$cmd $#" in
   "gate 1") cmd_gate "$1" ;;
   "apk-cert 2") cmd_apk_cert "$1" "$2" ;;
   "entitlements 1") cmd_entitlements "$1" ;;
+  "app-changed 1") cmd_app_changed "$1" ;;
   "tools 1" | "maestro 1")
     pin_set "$cmd"
     check_tool_pins "$1" && echo "$1 is well-formed" >&2
