@@ -28,8 +28,9 @@ canon() {
 
 # agent_pid prints the agent's process ID and succeeds when the pid file
 # names a live process running this package's binary: its command line
-# holds ".../ovp-agent run", and that path is this package's binary however
-# it is spelt (SYNOPKG_PKGDEST may name /var/packages/.../target or the
+# holds ".../ovp-agent run", and that path (relative ones taken from the
+# process's working directory) is this package's binary however it is spelt
+# (SYNOPKG_PKGDEST may name /var/packages/.../target or the
 # volume it links to). A stale or edited pid file is never acted on: "kill
 # -TERM -1" would end every process of the package user, and a reused ID may
 # belong to another program. An exited agent that has not been reaped has an
@@ -49,7 +50,12 @@ agent_pid() {
   done <<EOF
 $(tr '\000' '\n' 2>/dev/null <"/proc/$pid/cmdline")
 EOF
-  [ -n "$exe" ] && [ "$(canon "$exe")" = "$(canon "$BIN")" ] || return 1
+  [ -n "$exe" ] || return 1
+  case "$exe" in
+    /*) ;;
+    *) exe="$(cd -P "/proc/$pid/cwd" 2>/dev/null && pwd -P)/$exe" || return 1 ;;
+  esac
+  [ "$(canon "$exe")" = "$(canon "$BIN")" ] || return 1
   printf '%s\n' "$pid"
 }
 

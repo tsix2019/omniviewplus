@@ -424,7 +424,9 @@ func TestQPKGServiceScript(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"args=run --config " + s.config, "install_type=package", "state_dir=" + filepath.Join(s.root, "state")} {
+	// Relative to the checked install directory, the agent's working
+	// directory (no path lookup between the check and the exec).
+	for _, want := range []string{"args=run --config ./config.yaml", "install_type=package", "state_dir=./state"} {
 		if !strings.Contains(string(got), want+"\n") {
 			t.Errorf("the agent was started without %q:\n%s", want, got)
 		}
@@ -561,7 +563,7 @@ src=
 while [ $# -gt 0 ]; do
   case "$1" in
     --volume) src=${2%:/build}; shift 2 ;;
-    --network | --workdir | --entrypoint) shift 2 ;;
+    --network | --workdir | --entrypoint | --cap-drop | --cap-add | --security-opt) shift 2 ;;
     -c) break ;;
     *) shift ;;
   esac
@@ -673,7 +675,10 @@ func TestQPKGBuildScript(t *testing.T) {
 	if len(lines) < 2 || !strings.HasPrefix(lines[0], "build ") || !strings.Contains(lines[0], "--tag omniviewplus-qdk:2.5.4") {
 		t.Fatalf("docker calls:\n%s", calls)
 	}
-	for _, w := range []string{"run --rm --network none", "--entrypoint /bin/sh omniviewplus-qdk:2.5.4", " sh 1700000000 1.2.3 ", "TAR_OPTIONS="} {
+	for _, w := range []string{
+		"run --rm --network none", "--entrypoint /bin/sh omniviewplus-qdk:2.5.4", " sh 1700000000 1.2.3 ", "TAR_OPTIONS=",
+		"--cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER --security-opt no-new-privileges",
+	} {
 		if !strings.Contains(lines[1], w) {
 			t.Errorf("docker run lacks %q: %s", w, lines[1])
 		}

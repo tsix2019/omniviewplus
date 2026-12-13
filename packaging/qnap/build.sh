@@ -84,9 +84,13 @@ chmod 0755 "$PKG/x86_64/ovp-agent" "$PKG/arm_64/ovp-agent" "$PKG/shared/OmniView
 
 # In the container: $1 epoch, $2 version, $3 the caller's uid:gid, $4 the
 # package tree. The trap gives the tree back even when qbuild fails, so that
-# the caller can delete it.
+# the caller can delete it. Root in the container keeps only what this needs:
+# CHOWN for the two chowns, DAC_OVERRIDE and FOWNER to read, write and touch
+# files of the caller before they are root's. No MKNOD, no new privileges.
 # shellcheck disable=SC2016 # expanded by the shell in the container
 docker run --rm --network none --volume "$PKG:/build" --workdir /build \
+  --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER \
+  --security-opt no-new-privileges \
   --entrypoint /bin/sh "$IMAGE" -c '
     set -eu
     trap "chown -R -h \"\$3\" \"\$4\"" EXIT

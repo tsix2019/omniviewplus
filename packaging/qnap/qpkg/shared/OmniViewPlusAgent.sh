@@ -20,10 +20,6 @@ WEB_LINK_DIR=/home/httpd/cgi-bin/qpkg
 ROOT_UID=0
 
 QPKG_ROOT=$("$GETCFG" "$QPKG_NAME" Install_Path -f "$CONF")
-BIN="$QPKG_ROOT/ovp-agent"
-CONFIG="$QPKG_ROOT/config.yaml"
-PID_FILE="$QPKG_ROOT/ovp-agent.pid"
-LOG_FILE="$QPKG_ROOT/ovp-agent.log"
 LOG_MAX_KB=1024
 export QNAP_QPKG="$QPKG_NAME"
 
@@ -35,6 +31,19 @@ case "$QPKG_ROOT" in
     ;;
 esac
 
+# Every action works inside the install directory, entered once: the
+# ownership check below examines this directory (".") and the agent is
+# started through the same relative paths, so the path to the directory is
+# not looked up again between the check and the exec.
+cd -P -- "$QPKG_ROOT" 2>/dev/null || {
+  echo "$QPKG_NAME: cannot enter $QPKG_ROOT" >&2
+  exit 1
+}
+BIN=./ovp-agent
+CONFIG=./config.yaml
+PID_FILE=./ovp-agent.pid
+LOG_FILE=./ovp-agent.log
+
 # canon PATH prints PATH with its directory resolved (symbolic links, "..").
 canon() {
   d=$(cd -P -- "$(dirname -- "$1")" 2>/dev/null && pwd -P) || return 1
@@ -43,8 +52,9 @@ canon() {
 
 # agent_pid prints the agent's process ID and succeeds when the pid file
 # names a live process running this package's binary: its command line
-# holds ".../ovp-agent run", and that path is this package's binary however
-# it is spelt. A stale or edited pid file is never acted on: "kill -TERM -1"
+# holds ".../ovp-agent run", and that path (relative ones taken from the
+# process's working directory) is this package's binary however it is
+# spelt. A stale or edited pid file is never acted on: "kill -TERM -1"
 # as root would end every process, and a reused ID may belong to another
 # program. An exited agent that has not been reaped has an empty command
 # line.
@@ -63,27 +73,33 @@ agent_pid() {
   done <<EOF
 $(tr '\000' '\n' 2>/dev/null <"/proc/$pid/cmdline")
 EOF
-  [ -n "$exe" ] && [ "$(canon "$exe")" = "$(canon "$BIN")" ] || return 1
+  [ -n "$exe" ] || return 1
+  case "$exe" in
+    /*) ;;
+    *) exe="$(cd -P "/proc/$pid/cwd" 2>/dev/null && pwd -P)/$exe" || return 1 ;;
+  esac
+  [ "$(canon "$exe")" = "$(canon "$BIN")" ] || return 1
   printf '%s\n' "$pid"
 }
 
 # root_owned succeeds when the install directory and the binary are no
-# symbolic links, and nothing in the install directory belongs to anyone but
-# root or is writable by group or others (decision P3-x; pkg_install sets
-# this up). Otherwise whoever owns such a file could replace what root runs
-# here. find does not follow symbolic links. It prints the first offending
-# path.
+# symbolic links, and nothing in the install directory (the current
+# directory) belongs to anyone but root or is writable by group or others
+# (decision P3-x; pkg_install sets this up). Otherwise whoever owns such a
+# file could replace what root runs here. find does not follow symbolic
+# links. It prints the first offending path.
 root_owned() {
-  if [ ! -d "$QPKG_ROOT" ] || [ -L "$QPKG_ROOT" ] || [ ! -f "$BIN" ] || [ -L "$BIN" ]; then
-    printf '%s\n' "$BIN"
+  if [ -L "$QPKG_ROOT" ] || [ ! -f "$BIN" ] || [ -L "$BIN" ]; then
+    printf '%s\n' "$QPKG_ROOT/ovp-agent"
     return 1
   fi
-  bad=$(find "$QPKG_ROOT" \( ! -user "$ROOT_UID" -o \( ! -type l \( -perm -0020 -o -perm -0002 \) \) \) -print 2>/dev/null) || {
+  bad=$(find . \( ! -user "$ROOT_UID" -o \( ! -type l \( -perm -0020 -o -perm -0002 \) \) \) -print 2>/dev/null) || {
     printf '%s\n' "$QPKG_ROOT"
     return 1
   }
   if [ -n "$bad" ]; then
-    printf '%s\n' "$bad" | head -n 1
+    bad=$(printf '%s\n' "$bad" | head -n 1)
+    printf '%s/%s\n' "$QPKG_ROOT" "${bad#./}"
     return 1
   fi
 }
@@ -146,14 +162,14 @@ start() {
     return 0
   fi
   if [ ! -f "$CONFIG" ]; then
-    say "$CONFIG is missing; reinstall the app."
+    say "$QPKG_ROOT/config.yaml is missing; reinstall the app."
     return 1
   fi
   hub=$(hub_value)
   # Not set up yet (config.yaml.example has hub: ""). Succeed, so that App
   # Center offers "Open" for the help page.
   if [ -z "$hub" ]; then
-    say "set hub and a token in $CONFIG, then restart the app."
+    say "set hub and a token in $QPKG_ROOT/config.yaml, then restart the app."
     return 0
   fi
   # A user name or password in the address would end up in logs and the
@@ -161,23 +177,24 @@ start() {
   # The value is not repeated.
   case "$hub" in
     *@*)
-      say "hub in $CONFIG must not contain a user name or password; the agent signs in with its token."
+      say "hub in $QPKG_ROOT/config.yaml must not contain a user name or password; the agent signs in with its token."
       return 1
       ;;
   esac
-  [ -d "$QPKG_ROOT/state" ] || mkdir -m 700 "$QPKG_ROOT/state"
+  [ -d ./state ] || mkdir -m 700 ./state
   if [ -f "$LOG_FILE" ] && [ "$(du -k "$LOG_FILE" | cut -f1)" -gt "$LOG_MAX_KB" ]; then
     mv -f "$LOG_FILE" "$LOG_FILE.1"
   fi
   # The token stays in config.yaml (0600); only its path is on the command
-  # line.
-  OVP_INSTALL_TYPE=package OVP_STATE_DIR="$QPKG_ROOT/state" \
+  # line. The paths are relative to the checked directory, which is also
+  # the agent's working directory.
+  OVP_INSTALL_TYPE=package OVP_STATE_DIR=./state \
     nohup "$BIN" run --config "$CONFIG" >>"$LOG_FILE" 2>&1 </dev/null &
   echo $! >"$PID_FILE"
   sleep 2
   if ! agent_pid >/dev/null; then
     rm -f "$PID_FILE"
-    echo "$QPKG_NAME: the agent stopped right after starting; see $LOG_FILE" >&2
+    echo "$QPKG_NAME: the agent stopped right after starting; see $QPKG_ROOT/ovp-agent.log" >&2
     return 1
   fi
 }

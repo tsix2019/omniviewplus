@@ -14,6 +14,11 @@ pkg_install(){
     # and other write permission: nobody but root may replace what root
     # runs. find does not follow symbolic links, chown -h changes a link
     # itself and never its target, and links get no chmod.
+    # This is defense in depth: packages from packaging/qnap/build.sh already
+    # record 0:0 for every file, so nothing in the tree belongs to another
+    # user while this runs. Only a non-root owner of a directory in the tree
+    # could race the traversal, and the worst it could achieve is a chown to
+    # root or a removed write bit on a path of its choice.
     find "$SYS_QPKG_DIR" -exec "$CMD_CHOWN" -h 0:0 {} + || return 1
     find "$SYS_QPKG_DIR" ! -type l -exec "$CMD_CHMOD" go-w {} + || return 1
 
