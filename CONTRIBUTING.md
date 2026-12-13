@@ -72,6 +72,10 @@ Store the printed private key as the `OVP_RELEASE_SIGNING_KEY` secret of the `re
 
 The NAS packages only place the release's agent binary or image, turn the platform's settings into `OVP_*` variables and register the service. `go test ./packaging/nas/` checks every NAS file: the Compose files against the agent container model of `deploy/docker-compose.yml`, the unRAID templates, the TrueNAS catalog templates, and the package scripts, which it runs on Linux only (they need GNU tar and skip on Windows and macOS). Vendor tools (QNAP's QDK, fnpack, the TrueNAS catalog's `ci.py`) run only in `.github/workflows/nas.yml`. How the packages are built and attached to a release, and the maintainer steps they still need, are in [docs/maintainers/nas-packages.md](docs/maintainers/nas-packages.md). A NAS page on the site stays "Not verified" until someone has followed it on a real device and recorded the model and version.
 
+### Mobile app
+
+`.github/workflows/mobile.yml` checks `mobile/` on pull requests (types, lint, Jest, the generated files, the Android manifests and iOS entitlements, Android debug builds). The release builds the app only once `mobile/release-cert.sha256` pins the certificate of the Android release keystore; the keystore is a secret of the GitHub Environment `release`, and the job that signs with it runs only `zipalign` and `apksigner`. How to set that up, and why the published IPA has no push, is in [docs/maintainers/mobile.md](docs/maintainers/mobile.md); the secrets are listed in [docs/maintainers/release-secrets.md](docs/maintainers/release-secrets.md).
+
 ### Web panel
 
 ```sh
