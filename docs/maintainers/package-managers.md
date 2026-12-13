@@ -27,26 +27,55 @@ manager next to the service copy, so it never replaces itself.
    checksums only archives, binaries, checksums and signatures), so the signed
    count `GORELEASER_SUMS` in `release.yml` does not change. They point at the
    agent archives of the release, with their SHA-256.
-2. **The release job keeps them as workflow artifacts** (`dist/homebrew`,
-   `dist/scoop`, `dist/winget`; the WinGet one is named `winget-manifests`).
+2. **The release job checks them and keeps them as workflow artifacts.** Step
+   `Check the package manager manifests` runs
+   `scripts/check-pkg-manifests.sh`: every download in the cask, the Scoop
+   manifest and the WinGet installer manifest must be an agent archive of this
+   tag, each expected archive exactly once, with its hash in the `SHA256SUMS`
+   just verified. A failure keeps the release a draft. Then it uploads:
+   - `package-manifests`: `dist/homebrew` and `dist/scoop`, which must hold
+     exactly `homebrew/Casks/ovp-agent.rb` and `scoop/ovp-agent.json`. Their
+     SHA-256 values become the release job's output `manifests`.
+   - `winget-manifests`: `dist/winget`. The SHA-256 of each of its files is
+     written to the job summary of the release job.
 3. **A separate `packages` job pushes the cask and the Scoop manifest** to
    `tsix2019/omniviewplus-packages`. It runs after the `publish` job, so the
    download URLs in the manifests already work and the release has passed every
    check. It skips pre-releases with the same rule as the publish step: a
    version with a `-` or `+` part (`v1.0.0-rc.1`) is never pushed. Only this
-   job gets `OVP_PKG_REPO_TOKEN`; the job and the step that hold the signing key
-   never see it, and GoReleaser never sees it. The token is passed to git
-   without being echoed.
+   job gets `OVP_PKG_REPO_TOKEN`, and only in its last step, which runs nothing
+   but `git push`. The job and the step that hold the signing key never see it,
+   and GoReleaser never sees it.
+
+Before the push step, without the token, the `packages` job:
+
+- checks that the `package-manifests` artifact holds exactly the two files, with
+  the hashes of the release job's `manifests` output (artifacts can be written
+  by any job of the run; job outputs cannot);
+- checks that the release of the tag is published, not a draft and not a
+  pre-release, and that the tag still points at the commit of the run;
+- downloads `SHA256SUMS` and `SHA256SUMS.sig` from the published release,
+  verifies the signature, and runs `scripts/check-pkg-manifests.sh` against
+  them again. The archives are not byte-reproducible across runs (only the
+  uncompressed agents are, D46): if the release job was re-run, GoReleaser
+  replaced the archives on the draft, and only the manifests of that same
+  attempt match them;
+- clones `tsix2019/omniviewplus-packages` anonymously (it is public), refuses
+  links where the two files go, copies them to `Casks/ovp-agent.rb` and
+  `ovp-agent.json`, and commits only these two paths, as `github-actions[bot]`
+  with the message `ovp-agent <version>`. Nothing is pushed when the files are
+  already the same.
+
+The push step gives the token to git through a credential helper set in
+`GIT_CONFIG_*` environment variables. It reads the token from the step's
+environment and hands it to git only. The token is never on a command line, in
+a URL, in `.git/config` or in the log, and git tracing is switched off. If the
+branch of the side repository moved between the clone and the push, the push
+is rejected: re-run the `packages` job.
 
 The `packages` job changes exactly two files, `Casks/ovp-agent.rb` and
 `ovp-agent.json`. The repository is shared with the unRAID templates (`unraid/`
-and `ca_profile.xml`, phase-3 plan 3), which it must leave alone.
-
-Before it pushes, the job should check every `sha256` in the two manifests
-against the signed `SHA256SUMS` of the published release. The archives are not
-byte-reproducible across runs (only the uncompressed agents are, D46): if the
-release job is re-run, GoReleaser replaces the archives on the draft, and only
-the manifests of that same attempt match them.
+and `ca_profile.xml`, phase-3 plan 3), which it leaves alone.
 
 ## Secrets
 
@@ -101,8 +130,10 @@ publisher.
    manager's upgrade command (`brew upgrade --cask ovp-agent`,
    `scoop update ovp-agent`) and must not offer to replace the binary.
 
-Without the secret a release still succeeds: the `packages` job pushes nothing,
-and the manifests stay available as workflow artifacts.
+Without the secret a release still succeeds: the `packages` job prints a notice
+and pushes nothing, and the manifests stay available in the
+`package-manifests` artifact of the run (kept for 7 days). If the secret is set
+but the repository does not exist, the job fails.
 
 ## Submitting to WinGet
 
@@ -111,6 +142,9 @@ For every release you want in WinGet:
 1. Download the `winget-manifests` artifact from the `release` workflow run of
    that tag and unpack it. It contains
    `manifests/t/tsix2019/OmniViewPlusAgent/<version>/` with three files.
+   Compare their SHA-256 values with the list in the summary of the run's
+   `release` job; the installer URLs and hashes in them were checked against
+   the signed `SHA256SUMS` of that run.
 2. On a Windows machine, validate and test-install them:
 
    ```powershell
@@ -145,8 +179,10 @@ Change both together or not at all.
 
 ## Checking the config locally
 
-Use a pinned GoReleaser (the one the release uses is "~> v2"; this was last
-checked with v2.20.6) and a clean checkout:
+Use the GoReleaser version that `ci.yml` and `release.yml` pin (v2.20.6) and a
+clean checkout. Change the pin in both workflows together, and run the snapshot
+first: the cask hook and `scripts/check-pkg-manifests.sh` depend on what that
+version writes.
 
 ```sh
 goreleaser check
@@ -155,6 +191,9 @@ goreleaser release --snapshot --clean --skip=sign,docker,publish
 ls dist/homebrew/Casks/ovp-agent.rb dist/scoop/ovp-agent.json
 find dist/winget -name '*.yaml'
 wc -l < dist/SHA256SUMS   # 28, as without the manifests
+sh scripts/check-pkg-manifests.sh dist/SHA256SUMS "$(jq -r .tag dist/metadata.json)" \
+  "$(jq -r .version dist/metadata.json)" dist/homebrew/Casks/ovp-agent.rb \
+  dist/scoop/ovp-agent.json dist/winget
 ```
 
 ## macOS and code signing

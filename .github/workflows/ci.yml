@@ -4,8 +4,9 @@ on:
   push:
   pull_request:
 
-permissions:
-  contents: read
+# Every job grants itself only what it needs; none gets secrets or write
+# access, so pull requests from forks never reach a write path.
+permissions: {}
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -15,6 +16,8 @@ jobs:
   test:
     name: test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -23,6 +26,8 @@ jobs:
       CGO_ENABLED: "0"
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
@@ -53,8 +58,12 @@ jobs:
   generated:
     name: generated code and formatting
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
@@ -82,8 +91,12 @@ jobs:
   cross-compile:
     name: Cross-compile all targets
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
@@ -109,8 +122,12 @@ jobs:
   qemu-smoke:
     name: Agent sizes (every release target) and QEMU smoke test (mipsle, armv7)
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
@@ -136,8 +153,12 @@ jobs:
   web:
     name: Web panel (typecheck, test, build)
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: pnpm/action-setup@v6
         with:
           version: 10
@@ -153,8 +174,12 @@ jobs:
   openapi:
     name: OpenAPI lint
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
@@ -163,8 +188,12 @@ jobs:
   scripts:
     name: Install scripts (shellcheck, dash, busybox, PowerShell)
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Install shells and shellcheck
         run: |
           sudo apt-get update
@@ -182,6 +211,8 @@ jobs:
           shellcheck -x -s sh packaging/synology/spk/build.sh packaging/synology/spk/scripts/*
           shellcheck -s sh packaging/qnap/build.sh packaging/qnap/qpkg/shared/OmniViewPlusAgent.sh packaging/fnos/build.sh packaging/fnos/hub/cmd/* packaging/fnos/agent/cmd/* packaging/casaos/set-version.sh packaging/truenas/render.sh packaging/truenas/lock-ci-requirements.sh packaging/icons/make-icons.sh
           shellcheck -s sh -e SC2034,SC2154 packaging/qnap/qpkg/package_routines
+          # The release workflow's check of the package manager manifests.
+          shellcheck -s sh scripts/check-pkg-manifests.sh scripts/test-check-pkg-manifests.sh
       - name: Syntax check with dash and busybox ash
         run: |
           set -eu
@@ -204,6 +235,8 @@ jobs:
           set -eu
           dash scripts/test-site-add-openwrt-feed.sh
           dash packaging/istore/check.sh
+      - name: Package manager manifest check tests (dash)
+        run: dash scripts/test-check-pkg-manifests.sh
       - name: Dry run under busybox ash
         run: |
           set -eu
@@ -223,8 +256,12 @@ jobs:
   e2e:
     name: End-to-end tests
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
@@ -235,10 +272,13 @@ jobs:
   snapshot:
     name: GoReleaser snapshot
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
@@ -256,13 +296,13 @@ jobs:
         uses: goreleaser/goreleaser-action@v7
         with:
           distribution: goreleaser
-          version: "~> v2"
+          version: v2.20.6
           args: check
       - name: Snapshot build (archives and images, nothing is published)
         uses: goreleaser/goreleaser-action@v7
         with:
           distribution: goreleaser
-          version: "~> v2"
+          version: v2.20.6
           args: release --snapshot --clean --skip=sign
       - name: Check the artifacts
         run: |
@@ -282,3 +322,93 @@ jobs:
           done
           test "$(tar -tzf dist/ovp-hub_*_linux_amd64.tar.gz | grep -c '^agents/ovp-agent_')" -eq 11
           tar -tzf dist/ovp-hub_*_linux_amd64.tar.gz | grep -qx 'deploy/ovp-hub.service'
+      # The manifests GoReleaser generates (phase 3 plan 4, decision P3-l),
+      # checked the way release.yml checks them before they are kept and
+      # pushed: every download is an agent archive of the snapshot's tag
+      # with its hash in dist/SHA256SUMS. They add nothing to SHA256SUMS
+      # (28 lines, checked above).
+      - name: Check the package manager manifests
+        run: |
+          set -eu
+          test -s dist/homebrew/Casks/ovp-agent.rb
+          test -s dist/scoop/ovp-agent.json
+          test "$(find dist/homebrew dist/scoop -type f | wc -l)" -eq 2
+          test "$(find dist/winget -name '*.yaml' | wc -l)" -eq 3
+          # macOS and Linux, amd64 and arm64.
+          test "$(grep -cE '^\s+sha256 "' dist/homebrew/Casks/ovp-agent.rb)" -eq 4
+          grep -q 'com.apple.quarantine' dist/homebrew/Casks/ovp-agent.rb
+          test "$(grep -cE 'ovp-agent_.*_windows_(amd64|arm64)\.zip' dist/scoop/ovp-agent.json)" -eq 2
+          grep -q 'PackageIdentifier: tsix2019.OmniViewPlusAgent' "$(find dist/winget -name '*.installer.yaml')"
+          # The same identifier is compiled into the agent for "ovp-agent update".
+          grep -q '"tsix2019.OmniViewPlusAgent"' internal/installtype/manager.go
+          tag=$(jq -r .tag dist/metadata.json)
+          version=$(jq -r .version dist/metadata.json)
+          sh scripts/check-pkg-manifests.sh dist/SHA256SUMS "$tag" "$version" \
+            dist/homebrew/Casks/ovp-agent.rb dist/scoop/ovp-agent.json dist/winget
+
+  # Phase 3 plan 4: the Proxmox VE scripts and the Helm chart. Pinned tools:
+  # Helm 4.3.3 (checksum-verified by setup-helm), shellcheck 0.12.0 (the
+  # Proxmox script is clean for it; the apt one is older), kubeconform
+  # 0.8.0. packaging/helm/test.sh needs network for kubeconform's schemas.
+  packaging:
+    name: Packaging (Proxmox VE scripts, Helm chart)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      SHELLCHECK_VERSION: v0.12.0
+      SHELLCHECK_SHA256: 28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.3
+          checksum-policy: required
+      - name: Install shellcheck, jq and kubeconform
+        run: |
+          set -eu
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends jq
+          bin="$RUNNER_TEMP/bin"
+          mkdir -p "$bin"
+          curl -fsSL --proto '=https' --tlsv1.2 -o "$RUNNER_TEMP/shellcheck.tar.xz" \
+            "https://github.com/koalaman/shellcheck/releases/download/$SHELLCHECK_VERSION/shellcheck-$SHELLCHECK_VERSION.linux.x86_64.tar.xz"
+          echo "$SHELLCHECK_SHA256  $RUNNER_TEMP/shellcheck.tar.xz" | sha256sum --check --strict
+          tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP" "shellcheck-$SHELLCHECK_VERSION/shellcheck"
+          install -m 0755 "$RUNNER_TEMP/shellcheck-$SHELLCHECK_VERSION/shellcheck" "$bin/shellcheck"
+          GOBIN="$bin" go install github.com/yannh/kubeconform/cmd/kubeconform@v0.8.0
+          echo "$bin" >>"$GITHUB_PATH"
+      - name: Tool versions
+        run: |
+          set -eu
+          shellcheck --version | grep -x "version: ${SHELLCHECK_VERSION#v}"
+          helm version
+          kubeconform -v
+          jq --version
+      - name: Proxmox VE scripts (syntax, shellcheck, community-scripts rules)
+        run: bash packaging/proxmox/test.sh
+      - name: Helm chart (lint, template, kubeconform)
+        run: bash packaging/helm/test.sh
+      # OVP_TEST_HELM: the chart tests fail instead of skipping without
+      # helm. OVP_TEST_OPENSSL: the same for the Proxmox script's functional
+      # tests (bash, curl, OpenSSL 3).
+      - name: Go tests of the chart and the Proxmox VE script
+        env:
+          OVP_TEST_HELM: "1"
+          OVP_TEST_OPENSSL: ed25519
+        run: go test -count=1 ./packaging/helm/... ./packaging/proxmox/...
+      - name: Package the chart the way the release does
+        run: |
+          set -eu
+          helm package packaging/helm/omniviewplus --version 0.0.0-ci --app-version 0.0.0-ci --destination "$RUNNER_TEMP/chart"
+          helm show chart "$RUNNER_TEMP/chart/omniviewplus-0.0.0-ci.tgz" | grep -E '^appVersion: "?0\.0\.0-ci"?$'
+          helm template ovp "$RUNNER_TEMP/chart/omniviewplus-0.0.0-ci.tgz" | grep -F 'image: "ghcr.io/tsix2019/omniviewplus-hub:0.0.0-ci"'
+          if tar -tzf "$RUNNER_TEMP/chart/omniviewplus-0.0.0-ci.tgz" | grep -q '^omniviewplus/ci/'; then
+            echo "::error::the packaged chart contains ci/"
+            exit 1
+          fi

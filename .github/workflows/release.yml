@@ -68,6 +68,9 @@ jobs:
       packages: write
     outputs:
       openwrt: ${{ steps.kind.outputs.openwrt }}
+      # "<sha256>  <path>" of the package-manifests artifact's two files; the
+      # packages job pushes nothing that does not match them.
+      manifests: ${{ steps.manifests.outputs.manifests }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -161,11 +164,17 @@ jobs:
       # ones that also cover them. The container images are different: this
       # step pushes them to ghcr.io with their version tag before any check.
       # Only "latest", which the install guides use, waits for the publish job.
+      # It also writes the package manager manifests to dist/homebrew,
+      # dist/scoop and dist/winget and pushes none of them (decision P3-l):
+      # OVP_PKG_REPO_TOKEN must never be added to this step, which holds the
+      # signing key; only the packages job's push step gets it. GoReleaser is
+      # pinned: the cask hook and the checks of the manifests depend on what
+      # this version writes.
       - name: Build, sign and upload
         uses: goreleaser/goreleaser-action@v7
         with:
           distribution: goreleaser
-          version: "~> v2"
+          version: v2.20.6
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -192,6 +201,65 @@ jobs:
           test "$(find build/agents -maxdepth 1 -name 'ovp-agent_*' -type f | wc -l)" -eq 11
           (cd build/agents && sha256sum ovp-agent_*) | sort -k2 |
             diff - <(grep -E '  ovp-agent_[^ ]+_(linux|windows|darwin)_[a-z0-9]+(\.exe)?$' published/SHA256SUMS | sort -k2)
+
+      # The manifests GoReleaser just wrote (not release assets, not in
+      # SHA256SUMS): every download must be an agent archive of this tag with
+      # its hash in the verified SHA256SUMS, so a failure keeps the release a
+      # draft. dist/homebrew and dist/scoop must hold exactly the cask and the
+      # Scoop manifest; their hashes become the manifests output, which the
+      # packages job checks the artifact against. The WinGet hashes are
+      # printed to the job summary, for the maintainer who submits them.
+      - name: Check the package manager manifests
+        id: manifests
+        run: |
+          set -eu
+          sh scripts/check-pkg-manifests.sh published/SHA256SUMS "$GITHUB_REF_NAME" "${GITHUB_REF_NAME#v}" \
+            dist/homebrew/Casks/ovp-agent.rb dist/scoop/ovp-agent.json dist/winget
+          if [ -n "$(find dist/homebrew dist/scoop ! -type f ! -type d | head -n 1)" ] ||
+            [ "$(find dist/homebrew dist/scoop -type f | wc -l)" -ne 2 ]; then
+            echo "::error::dist/homebrew and dist/scoop must hold Casks/ovp-agent.rb and ovp-agent.json and nothing else"
+            find dist/homebrew dist/scoop
+            exit 1
+          fi
+          (cd dist && sha256sum homebrew/Casks/ovp-agent.rb scoop/ovp-agent.json) >"$RUNNER_TEMP/manifests"
+          cat "$RUNNER_TEMP/manifests"
+          {
+            echo "manifests<<PKG_MANIFESTS_END"
+            cat "$RUNNER_TEMP/manifests"
+            echo "PKG_MANIFESTS_END"
+          } >>"$GITHUB_OUTPUT"
+          {
+            echo "### WinGet manifests (artifact winget-manifests)"
+            echo
+            echo '```'
+            (cd dist/winget && find . -type f -exec sha256sum {} + | LC_ALL=C sort -k 2)
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
+
+      # For the packages job, which pushes them after the publish job. The
+      # paths' common parent is dist/, so the artifact holds
+      # homebrew/Casks/ovp-agent.rb and scoop/ovp-agent.json.
+      - name: Keep the Homebrew cask and the Scoop manifest
+        uses: actions/upload-artifact@v7
+        with:
+          name: package-manifests
+          path: |
+            dist/homebrew
+            dist/scoop
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: false
+
+      # For the manual pull request to microsoft/winget-pkgs
+      # (docs/maintainers/package-managers.md). Kept for the default
+      # retention, not 7 days: the submission is done by hand.
+      - name: Keep the WinGet manifests for the manual submission
+        uses: actions/upload-artifact@v7
+        with:
+          name: winget-manifests
+          path: dist/winget
+          if-no-files-found: error
+          overwrite: false
 
       # The OpenWrt agent package repackages these archives. The draft's
       # assets cannot be downloaded without a token, so the SDK gets them from
@@ -707,3 +775,272 @@ jobs:
     uses: ./.github/workflows/nas.yml
     with:
       tag: ${{ github.ref_name }}
+
+  # Homebrew cask and Scoop manifest (phase 3 plan 4, decision P3-l;
+  # docs/maintainers/package-managers.md). GoReleaser only generated them, in
+  # the release job; this job pushes them to tsix2019/omniviewplus-packages
+  # once the release is published, so their download URLs work and point at
+  # a checked release. Pre-releases and versions with build metadata are
+  # never pushed (the rule of the publish step). It changes exactly
+  # Casks/ovp-agent.rb and ovp-agent.json; the repository also holds the
+  # unRAID templates (phase 3 plan 3), which it never touches.
+  #
+  # OVP_PKG_REPO_TOKEN appears only in the env of the last step, which runs
+  # nothing but git push; git reads it through a credential helper from that
+  # environment, so it is never on a command line, in a URL, in .git/config
+  # or printed. Every step before it runs without the token: the artifact
+  # must match the release job's hash output (artifacts are writable by every
+  # job of the run), and every download in the two manifests must be an agent
+  # archive of this tag whose hash is its line in the published SHA256SUMS,
+  # after that file's signature is verified (the archives are not
+  # byte-reproducible, so manifests of another attempt are refused). Without
+  # the secret nothing is pushed and the release still succeeds.
+  packages:
+    name: Push the Homebrew cask and the Scoop manifest
+    needs: [release, publish]
+    if: >-
+      !cancelled() && needs.publish.result == 'success' &&
+      !contains(github.ref_name, '-') && !contains(github.ref_name, '+')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      MANIFESTS: ${{ needs.release.outputs.manifests }}
+      SIDE_REPO: tsix2019/omniviewplus-packages
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # No cache: relsign below decides what is pushed.
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: package-manifests
+          path: manifests
+
+      # Exactly the two files of the release job's output, byte for byte.
+      - name: Check the manifests against the release job's hashes
+        run: |
+          set -eu
+          m="$RUNNER_TEMP/manifests"
+          printf '%s\n' "$MANIFESTS" >"$m"
+          printf '%s\n' homebrew/Casks/ovp-agent.rb scoop/ovp-agent.json >"$RUNNER_TEMP/want"
+          if [ "$(grep -c -v -E -x '[0-9a-f]{64}  (homebrew/Casks/ovp-agent\.rb|scoop/ovp-agent\.json)' "$m" || true)" -ne 0 ] ||
+            ! cut -c 67- "$m" | LC_ALL=C sort | diff "$RUNNER_TEMP/want" -; then
+            echo "::error::the release job's manifests output is not the two hashes it should be:"
+            cat "$m"
+            exit 1
+          fi
+          if [ -n "$(find manifests ! -type f ! -type d | head -n 1)" ] ||
+            ! (cd manifests && find . -type f | sed 's#^\./##' | LC_ALL=C sort) | diff "$RUNNER_TEMP/want" -; then
+            echo "::error::the package-manifests artifact must hold the cask and the Scoop manifest and nothing else"
+            exit 1
+          fi
+          (cd manifests && sha256sum --check --strict "$m")
+
+      - name: Check the release and the manifests against its signed SHA256SUMS
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          tag="$GITHUB_REF_NAME"
+          version="${tag#v}"
+          case "$version" in
+            *-* | *+*)
+              echo "::error::$tag is a pre-release; its manifests are never pushed"
+              exit 1
+              ;;
+          esac
+          state=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,isPrerelease \
+            --jq '[.tagName, (.isDraft | tostring), (.isPrerelease | tostring)] | join(" ")')
+          if [ "$state" != "$tag false false" ]; then
+            echo "::error::the release of $tag is not a published full release (tag, draft, pre-release: $state)"
+            exit 1
+          fi
+          # The tag must still point at the commit this run built from (an
+          # annotated tag is followed to its commit).
+          obj=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq '.object.type + " " + .object.sha')
+          n=0
+          while [ "${obj%% *}" = tag ] && [ "$n" -lt 5 ]; do
+            obj=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/${obj#* }" --jq '.object.type + " " + .object.sha')
+            n=$((n + 1))
+          done
+          if [ "$obj" != "commit $GITHUB_SHA" ]; then
+            echo "::error::the tag $tag does not point at this run's commit $GITHUB_SHA ($obj)"
+            exit 1
+          fi
+          mkdir published
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" \
+            --pattern SHA256SUMS --pattern SHA256SUMS.sig --dir published
+          go run ./internal/ghrelease/cmd/relsign verify -in published/SHA256SUMS -sig published/SHA256SUMS.sig
+          sh scripts/check-pkg-manifests.sh published/SHA256SUMS "$tag" "$version" \
+            manifests/homebrew/Casks/ovp-agent.rb manifests/scoop/ovp-agent.json
+
+      # Without any token: the repository is public. A clone that fails
+      # (the repository does not exist yet) is fatal only if the secret is
+      # set; the push step decides. Refuses links where the two files go, so
+      # that the copy cannot write to any other file of the repository, and
+      # commits only the two paths.
+      - name: Prepare the commit
+        id: commit
+        run: |
+          set -eu
+          version="${GITHUB_REF_NAME#v}"
+          if ! GIT_TERMINAL_PROMPT=0 git clone --quiet --depth 1 --no-tags "https://github.com/$SIDE_REPO.git" side; then
+            echo "::warning::could not clone $SIDE_REPO"
+            echo "cloned=false" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "cloned=true" >>"$GITHUB_OUTPUT"
+          branch=$(git -C side symbolic-ref --short HEAD)
+          if [ -L side/Casks ] || { [ -e side/Casks ] && [ ! -d side/Casks ]; }; then
+            echo "::error::Casks in $SIDE_REPO is a link or not a directory; fix the repository by hand"
+            exit 1
+          fi
+          for p in Casks/ovp-agent.rb ovp-agent.json; do
+            if [ -L "side/$p" ] || { [ -e "side/$p" ] && [ ! -f "side/$p" ]; }; then
+              echo "::error::$p in $SIDE_REPO is a link or not a regular file; fix the repository by hand"
+              exit 1
+            fi
+          done
+          mkdir -p side/Casks
+          cp manifests/homebrew/Casks/ovp-agent.rb side/Casks/ovp-agent.rb
+          cp manifests/scoop/ovp-agent.json side/ovp-agent.json
+          git -C side add -- Casks/ovp-agent.rb ovp-agent.json
+          changed=$(git -C side status --porcelain --untracked-files=all)
+          if [ -z "$changed" ]; then
+            echo "$SIDE_REPO already has the manifests of $GITHUB_REF_NAME"
+            echo "push=false" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if printf '%s\n' "$changed" | grep -v -x -E '[AM]  (Casks/ovp-agent\.rb|ovp-agent\.json)'; then
+            echo "::error::unexpected changes in the clone of $SIDE_REPO (above)"
+            exit 1
+          fi
+          git -C side -c user.name='github-actions[bot]' \
+            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit --quiet --no-verify -m "ovp-agent $version" -m "From $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$GITHUB_REF_NAME"
+          git -C side show --stat --format='%H %s' HEAD
+          echo "push=true" >>"$GITHUB_OUTPUT"
+          echo "branch=$branch" >>"$GITHUB_OUTPUT"
+
+      # The only step with OVP_PKG_REPO_TOKEN. Git asks the credential helper
+      # (given in GIT_CONFIG_*, not on the command line or in .git/config),
+      # which prints the token to git alone and only for "get". Tracing is
+      # switched off so that git cannot log the request.
+      - name: Push to tsix2019/omniviewplus-packages
+        env:
+          OVP_PKG_REPO_TOKEN: ${{ secrets.OVP_PKG_REPO_TOKEN }}
+          CLONED: ${{ steps.commit.outputs.cloned }}
+          PUSH: ${{ steps.commit.outputs.push }}
+          BRANCH: ${{ steps.commit.outputs.branch }}
+        run: |
+          set -eu
+          if [ -z "${OVP_PKG_REPO_TOKEN:-}" ]; then
+            echo "::notice::OVP_PKG_REPO_TOKEN is not set: the manifests are not pushed (docs/maintainers/package-managers.md). They are in the package-manifests artifact of this run."
+            exit 0
+          fi
+          if [ "$CLONED" != true ]; then
+            echo "::error::OVP_PKG_REPO_TOKEN is set, but $SIDE_REPO could not be cloned; create it first (docs/maintainers/package-managers.md)"
+            exit 1
+          fi
+          if [ "$PUSH" != true ]; then
+            echo "nothing to push"
+            exit 0
+          fi
+          unset GIT_TRACE GIT_TRACE_CURL GIT_TRACE_PACKET GIT_TRACE_SETUP GIT_CURL_VERBOSE GIT_ASKPASS SSH_ASKPASS
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1
+          export GIT_CONFIG_COUNT=2
+          export GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0=
+          export GIT_CONFIG_KEY_1=credential.helper
+          # The helper is shell code for git to run, so its quotes and
+          # variables are meant literally here (SC2016, SC2089, SC2090).
+          # shellcheck disable=SC2016,SC2089
+          GIT_CONFIG_VALUE_1='!f() { test "$1" = get || exit 0; printf "username=x-access-token\npassword=%s\n" "$OVP_PKG_REPO_TOKEN"; }; f'
+          # shellcheck disable=SC2090
+          export GIT_CONFIG_VALUE_1
+          if ! git -C side push origin "HEAD:refs/heads/$BRANCH"; then
+            echo "::error::the push to $SIDE_REPO failed. If its branch moved meanwhile, re-run this job; if the token expired, replace it (docs/maintainers/package-managers.md)."
+            exit 1
+          fi
+
+  # The Helm chart (phase 3 spec, section 5; docs/maintainers/helm-chart.md)
+  # as an OCI artifact, ghcr.io/tsix2019/charts/omniviewplus:X.Y.Z, with the
+  # tag's version as both chart and app version, so it installs this
+  # release's images. After the publish job, which also moved "latest", and
+  # never for a pre-release or a version with build metadata (the rule of the
+  # publish step and of the packages job). Packaged and pushed in this one
+  # job, so no artifact is involved. Only the push step gets the token, and
+  # this is the only job with packages: write that runs no GoReleaser.
+  chart:
+    name: Publish the Helm chart
+    needs: [release, publish]
+    if: >-
+      !cancelled() && needs.publish.result == 'success' &&
+      !contains(github.ref_name, '-') && !contains(github.ref_name, '+')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # The Helm the chart tests use; the download is checked against its
+      # published checksum.
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.3
+          checksum-policy: required
+
+      - name: Package
+        run: |
+          set -eu
+          version="${GITHUB_REF_NAME#v}"
+          if ! printf '%s\n' "$version" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+'; then
+            echo "::error::$GITHUB_REF_NAME is not vMAJOR.MINOR.PATCH; no chart is published"
+            exit 1
+          fi
+          helm lint --strict packaging/helm/omniviewplus
+          mkdir "$RUNNER_TEMP/chart"
+          helm package packaging/helm/omniviewplus --version "$version" --app-version "$version" \
+            --destination "$RUNNER_TEMP/chart"
+          tgz="$RUNNER_TEMP/chart/omniviewplus-$version.tgz"
+          test "$(find "$RUNNER_TEMP/chart" -type f | wc -l)" -eq 1
+          helm show chart "$tgz" >"$RUNNER_TEMP/Chart.yaml"
+          cat "$RUNNER_TEMP/Chart.yaml"
+          grep -qx 'name: omniviewplus' "$RUNNER_TEMP/Chart.yaml"
+          grep -qx -F -e "version: $version" -e "version: \"$version\"" "$RUNNER_TEMP/Chart.yaml"
+          grep -qx -F -e "appVersion: $version" -e "appVersion: \"$version\"" "$RUNNER_TEMP/Chart.yaml"
+          helm template ovp "$tgz" | grep -F "image: \"ghcr.io/tsix2019/omniviewplus-hub:$version\""
+          if tar -tzf "$tgz" | grep -q '^omniviewplus/ci/'; then
+            echo "::error::the packaged chart contains ci/"
+            exit 1
+          fi
+
+      # helm reads the token from standard input; it is never an argument.
+      # Pushing a version again (a re-run) replaces it.
+      - name: Push to oci://ghcr.io/tsix2019/charts
+        env:
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          version="${GITHUB_REF_NAME#v}"
+          printf '%s\n' "$REGISTRY_TOKEN" | helm registry login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          helm push "$RUNNER_TEMP/chart/omniviewplus-$version.tgz" oci://ghcr.io/tsix2019/charts
+          helm show chart oci://ghcr.io/tsix2019/charts/omniviewplus --version "$version" >"$RUNNER_TEMP/pushed.yaml"
+          helm registry logout ghcr.io
+          grep -qx -F -e "appVersion: $version" -e "appVersion: \"$version\"" "$RUNNER_TEMP/pushed.yaml"
+
+      - name: Check that the chart can be pulled without signing in
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          if ! helm show chart oci://ghcr.io/tsix2019/charts/omniviewplus --version "$version" >/dev/null 2>&1; then
+            echo "::warning::The chart was pushed but cannot be pulled anonymously. Make the package charts/omniviewplus public (docs/maintainers/helm-chart.md)."
+          fi
