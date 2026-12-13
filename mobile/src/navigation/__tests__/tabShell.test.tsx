@@ -12,7 +12,7 @@ import TabsLayout from '../../../app/(tabs)/_layout';
 import AlertsScreen from '@/screens/alerts/AlertsScreen';
 import AttentionScreen from '@/screens/attention/AttentionScreen';
 import OverviewScreen from '@/screens/overview/OverviewScreen';
-import SettingsPlaceholder from '@/screens/tabs/SettingsPlaceholder';
+import SettingsScreen from '@/screens/settings/SettingsScreen';
 import { useHubs } from '@/stores/hubs';
 import { hubRecord, resetStores } from '@/test/fixtures';
 import { renderWithProviders } from '@/test/render';
@@ -163,6 +163,6 @@ describe('tab routes', () => {
     expect(OverviewRoute).toBe(OverviewScreen);
     expect(AlertsRoute).toBe(AlertsScreen);
     expect(AttentionRoute).toBe(AttentionScreen);
-    expect(SettingsRoute).toBe(SettingsPlaceholder);
+    expect(SettingsRoute).toBe(SettingsScreen);
   });
 });

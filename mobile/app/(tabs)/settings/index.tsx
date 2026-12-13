@@ -1,1 +1,1 @@
-export { default } from '@/screens/tabs/SettingsPlaceholder';
+export { default } from '@/screens/settings/SettingsScreen';
