@@ -17,7 +17,7 @@ export const FIELDS = {
 }
 
 // Root files (relative to the repository root) that must show the contact email.
-export const EMAIL_FILES = ['README.md', 'README.zh-CN.md', 'SECURITY.md', 'CODE_OF_CONDUCT.md']
+export const EMAIL_FILES = ['README.md', 'README.zh-CN.md', 'SECURITY.md', 'CODE_OF_CONDUCT.md', 'PRIVACY.md']
 
 // parseMetaGo extracts `Name = "value"` string constants from meta.go.
 export function parseMetaGo(src) {

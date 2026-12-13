@@ -1,0 +1,93 @@
+# Privacy policy
+
+OmniViewPlus is self-hosted software. Your hub, your agents and the data they collect stay on machines you run; the project never receives them. This policy covers the parts that talk to anything other than your own hub: the mobile app (from v0.6.0), the update checks and the push relay.
+
+The same text is in the repository as [PRIVACY.md](https://github.com/tsix2019/omniviewplus/blob/main/PRIVACY.md) and [on the website](https://tsix2019.github.io/omniviewplus/privacy), also [in Chinese](https://tsix2019.github.io/omniviewplus/zh/privacy).
+
+## In short
+
+- No analytics, no telemetry, no crash reporting, no advertising and no tracking, in the app, the hub or the agents.
+- The app talks to your own hubs. It talks to GitHub only for update checks (Android and iPhone builds of the `direct` channel), to Apple or Google only to get a push token when you turn push on, and to nobody else unless you open a link or a mail draft yourself.
+- The push relay is used only when a hub has a push channel. It forwards notifications and stores nothing. With the Generic setting it never sees what an alert is about.
+
+## The mobile app
+
+### What the app stores
+
+Everything stays on the phone:
+
+- **In the system's secure storage** (Android Keystore, iOS Keychain), readable after the phone has been unlocked once since it started, so that background refreshes and widgets work: for each hub, the phone token and the widget token; and a copy of the app lock switch.
+- **In the app's storage** (AsyncStorage, not encrypted):
+  - the list of your hubs: address, name, the hub's instance id and version, and your user name, user id and role there;
+  - your settings: theme, language, app lock, push switch, minimum severity, notification content, the Live Activity switch, the daily update check, the download mirror and the devices chosen for the widget;
+  - the result of the last update check, and for each hub whether push registration worked (never the push token itself);
+  - the offline cache (`ovp.queryCache.v1`): the overview, device pages, alerts, needs-attention items, probe lists and your account, so that the app can show the last known state without a network. Each entry is kept for at most 7 days, and the whole cache is dropped when the app version changes. It never contains tokens, the hardware inventory (with MAC and public IP addresses), metric history, probe history or status pages. The address agents connect from (`last_ip`) and probe settings (`params`, which can hold credentials) are blanked before anything is written. The cache belongs to the user signed in to each hub and is deleted when you sign out, remove the hub, sign in as someone else or the hub is set up again at the same address.
+- **In the widgets' storage** (an App Group shared with the widget extension on iPhone, the file `expo.modules.widgets.xml` on Android): what the widgets show, that is the hub name, the device counts, the names and CPU, memory and disk use of the devices you chose, the most severe firing alert with its title and severity, and the time of the last update. The Live Activity on iPhone and the ongoing notification on Android show the alert title and hub name. With the Generic notification content setting, the alert title and the hub name are left out of the alerts widget, the Live Activity and the ongoing notification; the status and devices widgets still show the hub name and the names of the devices you chose. Widget data is wiped when the hub is removed or signed out, when the user changes, and after a reinstall.
+- **Temporarily:** a downloaded update APK in the app's cache, deleted when it fails the checks and otherwise at the next start of the app.
+
+The app does not store your password (it is sent once to your hub to sign in), the pairing code or the QR code's key, and the push token (it asks the system for it each time).
+
+### Backups
+
+- **Android:** cloud backup is off, and the rules for device-to-device transfer leave out the hub list, the settings, the offline cache, the secure storage and the widget data, so none of them travel to another phone. Not verified on a device.
+- **iPhone:** the app excludes nothing from backups. Its files, the widget data and its Keychain entries, tokens included, can travel to a new phone with an iCloud or computer backup, and Keychain entries can survive uninstalling the app. Revoke a phone you no longer use in the web panel under **Account → Phones**: that makes its tokens useless. Not verified on a device.
+
+### What the app sends, and to whom
+
+- **Your hubs.** Pairing or signing in sends the pairing code (with the QR code's key) or your user name, password and two-step code, plus the phone's model name (for example "iPhone 17"; if the system reports no model, the phone's name), the platform and the app version. Afterwards the app uses the phone token for its requests and the widget token for the widgets' summary. When you turn push on, it sends each hub the phone's push token, the provider (APNs or FCM), the APNs environment, your minimum severity and your notification content setting. Removing a hub in the app tells that hub to sign the phone out. Your hub stores the push token in plain text, because it has to hand it to the relay.
+- **Apple or Google.** Only when you turn push on, the system gets a push token from Apple Push Notification service or Firebase Cloud Messaging. Android builds made without Firebase, which includes the released ones so far, cannot do this. In an Android build made with Firebase, the Firebase library that the notification module includes may register with Firebase when the app starts, before you turn push on (not verified).
+- **GitHub.** The update check, see [Update checks](#update-checks). Builds of the `store` channel never contact GitHub.
+- **The push relay.** The app never talks to the relay. Your hub does, see [Push notifications through the relay](#push-notifications-through-the-relay).
+- **Mail.** Only when you tap **Contact the author**, see [Contacting the author](#contacting-the-author).
+- **Links** to GitHub, the website or a store open in your browser or store app when you tap them.
+
+### No analytics or telemetry
+
+The app contains no analytics, crash reporting, advertising or tracking SDKs, and does not use the advertising ID (its permission is blocked in the Android build). It uses no Expo service at run time: no over-the-air updates and no Expo push service. The project's build scripts run the Expo command-line tools with telemetry turned off (`EXPO_NO_TELEMETRY=1`). The camera is used only to scan the pairing QR code; nothing it sees is stored or sent. Face ID, Touch ID and fingerprints are checked by the system; the app only learns whether the check succeeded.
+
+### App lock and screen capture
+
+The optional app lock covers the app's screens until you pass Face ID, Touch ID, a fingerprint or the device passcode. While it is on, screenshots and screen recordings of the app are blocked, and the app switcher shows a blank or blurred image. It protects the screen, not the stored data: the tokens are not tied to biometrics and the offline cache is not encrypted. Notifications and widgets are outside the app: what they show is decided by the notification content setting, not by the lock, so with Full content banners and the lock screen show alert titles even while the app is locked. Not verified on a device.
+
+### Removing your data
+
+Removing a hub in the app deletes its tokens, its cached data and its widget data on the phone, and signs the phone out at the hub. Revoking the phone in the web panel under **Account → Phones** invalidates both of its tokens and deletes its push token on the hub. Uninstalling the app deletes its data, except Keychain entries on iPhone, which may remain until the phone is reset.
+
+## Update checks
+
+The hub and the app check `https://api.github.com/repos/tsix2019/omniviewplus/releases/latest` with a plain request whose only identifying header is `User-Agent: OmniViewPlus`. No device, user or server information is sent, and no cookies. The agents never contact GitHub on their own; they only do when you run `ovp-agent update`.
+
+- The hub checks 5 minutes after it starts and then once a day. Turn it off with `OVP_UPDATE_CHECK=false`.
+- The app checks when you press **Check for updates** and, unless you turn off **Check once a day when the app starts**, at most once a day when it starts. When a newer release has an Android APK, the check also downloads the release's `SHA256SUMS` and `SHA256SUMS.sig` to verify them. The APK itself is downloaded only when you press **Download and install**.
+- Downloads come from GitHub or from a mirror you configure. The version check itself always goes to `api.github.com`.
+
+## Push notifications through the relay
+
+Push is off until you turn it on in the app, and it needs a hub with an `app` notification channel. The project runs no public relay, and release hubs have no built-in relay address. When an alert should reach a phone, your hub sends the relay, per message:
+
+| Field | Content |
+|---|---|
+| `provider`, `token`, `env` | APNs or FCM, the phone's native push token, the APNs environment |
+| `title` | Full: the alert title, at most 120 characters. Generic: `OmniViewPlus` |
+| `body` | Full: the alert text, at most 180 characters. Generic: a fixed "You have a new alert", in the user's language |
+| `severity` | `info`, `warning` or `critical`; not sent with Generic |
+| `data` | your hub's random instance id, the event (`fired`, `resolved`, `repeat`, `escalated`, `test` or `security`) and, for alerts, the alert id |
+| `collapse_key` | `alert-<id>`, for alerts |
+
+The notification content setting (Full or Generic) is chosen in the app and stored per phone on each hub; the hub applies it before anything leaves. Generic keeps the alert's text away from the relay, Apple and Google, but they still see that an event of some kind happened on a hub, and when.
+
+The relay forwards each message to Apple Push Notification service or Firebase Cloud Messaging and keeps nothing: no database, no files. Its logs contain only the time, the provider, the result, the provider's HTTP status and error code, and the first 8 characters of a hash of the push token, never titles, bodies, data or the push token itself. Apple and Google process the notification to deliver it under their own privacy policies.
+
+The relay does not authenticate who sends to it. Anyone who holds a phone's push token, which means the administrators of the hubs the phone is paired with and the operator of the relay a hub uses, can send that phone notifications with any text. The app shows such text as plain text and opens no link in it.
+
+You can avoid the relay entirely by using an [ntfy, Bark or Telegram channel](./guide/alerts), or [run your own relay](./guide/mobile-app#running-your-own-relay).
+
+## Contacting the author
+
+**Contact the author** in the app opens your mail app with a draft that contains the app version, the build channel, the system and its version and the device model. The same lines are shown on the About page before you tap. The draft never contains server addresses, tokens or monitoring data, and nothing is sent until you send it from your mail app. If no mail app is found, the address is copied to the clipboard. What you send is used only to answer you.
+
+## Contact
+
+[tsix2019@gmail.com](mailto:tsix2019@gmail.com)
+
+Changes to this policy are tracked in the repository history.

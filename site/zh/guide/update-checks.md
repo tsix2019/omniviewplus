@@ -7,11 +7,12 @@ OmniViewPlus 通过 GitHub Releases 检查新版本。本页说明会发送什�
 - 服务端向 `https://api.github.com/repos/tsix2019/omniviewplus/releases/latest` 查询最新版本。启动 5 分钟后首次检查，之后每 24 小时一次。
 - 结果显示在面板的**关于**页：当前版本、最新版本和更新日志链接。有新版本时，管理员还会在导航栏看到一个小提示，并可以点击**立即检查**（每分钟最多一次，期间重复点击只会显示缓存的结果）。
 - 不提示预发布版本。
+- 手机 App（自 v0.6.0 起）自己检查更新，见[手机 App](/zh/guide/mobile-app#更新)。
 - GitHub 无法访问时，只记为检查失败，不影响其他功能。
 
 ## 隐私
 
-检查更新只是向 GitHub 发送一个普通的 HTTPS 请求，唯一带有标识的请求头是 `User-Agent: OmniViewPlus`。不发送任何设备、用户或安装信息，也不向项目作者发送任何数据。
+检查更新只是向 GitHub 发送一个普通的 HTTPS 请求，唯一带有标识的请求头是 `User-Agent: OmniViewPlus`。不发送任何设备、用户或安装信息，也不向项目作者发送任何数据。手机 App 的检查也是同样的请求；App 发送的全部内容见[隐私政策](/zh/privacy)。
 
 ## 下载校验
 
@@ -20,6 +21,8 @@ OmniViewPlus 通过 GitHub Releases 检查新版本。本页说明会发送什�
 服务端或采集端每次从 GitHub 下载时（`ovp-hub update`、`ovp-agent update`，以及服务端为推送升级获取采集端二进制），都会先用内置公钥验证 `SHA256SUMS` 的签名，再把文件的 SHA-256 与清单比对。任何一步不通过，文件都会被拒绝。
 
 在面板中推送的升级由采集端自己验签，见[推送升级的签名校验](#signed-push)。`deploy/install-hub.sh` 用 OpenSSL 验签，见[不用 Docker 安装服务端](/zh/guide/install-script#hub-signature)。采集端安装脚本 `install.sh` 和 `install.ps1` 只校验 SHA-256。
+
+安卓 App（自 v0.6.0 起）以同样的方式校验自己的更新：用 App 内置的发布公钥（与服务端相同）验证 `SHA256SUMS` 的签名，把下载的 `OmniViewPlus_<version>_android.apk` 与清单比对之后，才调起系统安装器。没有发布公钥的构建不提供安装。见[手机 App](/zh/guide/mobile-app#更新)；这一点尚未在设备上验证。
 
 ::: warning 发布公钥目前仍是占位值
 在维护者生成正式的发布签名密钥之前，源代码中的公钥是全零的占位值，任何签名都无法通过。使用它的构建属于开发构建：`ovp-hub update` 和 `ovp-agent update` 拒绝所有下载；推送的升级只按服务端公布的 SHA-256 校验（在 systemd 上则根本不会安装）；`install-hub.sh` 跳过签名校验，并拒绝 `--github-mirror`。在正式密钥就位之前，发布流程会拒绝发布（`relsign check`），所以本页所述的保护适用于用该密钥签名的发布。
@@ -119,6 +122,7 @@ Docker 中数据目录为 `/data`，服务端的用户为 `10001:10001`。服务
 |---|---|---|
 | 服务端 | `OVP_UPDATE_CHECK=false`、`--update-check=false` 或 `update.check: false` | 服务端不再向 GitHub 发出任何请求。面板会提示检查更新已关闭，`ovp-hub update` 也不会执行 |
 | 采集端 | `OVP_UPDATE_CHECK=false`、`--update-check=false` 或 `update_check: false` | 采集端拒绝服务端推送的升级；`ovp-agent update`（读取环境变量）也不会执行 |
+| 手机 App | 关于页的 **启动时每天自动检查一次** | App 只在你点 **检查更新** 时检查。`store` 渠道的构建从不检查 |
 
 采集端从不自行访问 GitHub，只有你运行 `ovp-agent update` 时才会。
 
@@ -131,4 +135,6 @@ Docker 中数据目录为 `/data`，服务端的用户为 `10001:10001`。服务
 | `ovp-agent_<version>_<os>_<arch>.tar.gz`（Windows 为 `.zip`） | 采集端 |
 | （只列在 `SHA256SUMS` 中）`ovp-agent_<version>_<os>_<arch>`，Windows 为 `.exe` | 未压缩的采集端，与服务端在 `/dl/` 下提供的文件相同。它们不作为单独的文件上传；其哈希供采集端校验推送的升级 |
 | `ovp-hub_<version>_<os>_<arch>.tar.gz`（Windows 为 `.zip`） | 服务端，`agents/` 目录下含全部架构的采集端 |
+| `OmniViewPlus_<version>_android.apk` | 安卓 App（自 v0.6.0 起）。只有维护者设置好 App 签名密钥之后的发布才有，见[手机 App](/zh/guide/mobile-app#安卓) |
+| `OmniViewPlus_<version>_ios_unsigned.ipa` | 未签名的 iPhone App，供你自行签名（自 v0.6.0 起，条件与 APK 相同）。未验证 |
 | `SHA256SUMS`、`SHA256SUMS.sig` | 校验和及其签名 |

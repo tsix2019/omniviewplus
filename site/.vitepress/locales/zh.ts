@@ -66,6 +66,13 @@ export const zh: LocaleSpecificConfig<DefaultTheme.Config> = {
         ],
       },
       {
+        text: '手机 App',
+        items: [
+          { text: '手机 App', link: '/zh/guide/mobile-app' },
+          { text: '隐私政策', link: '/zh/privacy' },
+        ],
+      },
+      {
         text: '参考',
         items: [
           { text: '服务端配置', link: '/zh/reference/hub-config' },

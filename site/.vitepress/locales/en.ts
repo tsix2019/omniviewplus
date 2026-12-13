@@ -66,6 +66,13 @@ export const en: LocaleSpecificConfig<DefaultTheme.Config> = {
         ],
       },
       {
+        text: 'Mobile app',
+        items: [
+          { text: 'Mobile app', link: '/guide/mobile-app' },
+          { text: 'Privacy policy', link: '/privacy' },
+        ],
+      },
+      {
         text: 'Reference',
         items: [
           { text: 'Hub configuration', link: '/reference/hub-config' },

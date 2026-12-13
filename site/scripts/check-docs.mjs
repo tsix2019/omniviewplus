@@ -7,6 +7,8 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   GENERIC_INSTALL_PAGES,
+  PLATFORM_SECTIONS,
+  STATUS_LINE,
   overviewStatus,
   pageLink,
   pageStatus,
@@ -59,6 +61,9 @@ const PAGES = [
   'reference/agent-config.md',
   'api/index.md',
   'contact.md',
+  // v0.6 (phase 4, plan 4): the phone app and the privacy policy.
+  'guide/mobile-app.md',
+  'privacy.md',
   ...PLATFORM_PAGES,
 ]
 
@@ -234,6 +239,35 @@ const STALE_P207_TEXT = [
   '安装脚本和服务端推送的升级不校验',
 ]
 
+// v0.6 (phase 4, plan 4): the phone app page names every build variable of
+// mobile/app.config.ts and plugins/withReleaseSigning.js, and the privacy
+// policy names what the offline cache never stores (P4-m, P4-n), the widget
+// file left out of Android backup, the Expo telemetry switch and what the
+// update check sends.
+const MOBILE_APP_TOKENS = [
+  'OVP_CHANNEL', 'OVP_VERSION', 'OVP_GOOGLE_SERVICES_FILE', 'OVP_IOS_PUSH', 'OVP_APS_ENV',
+  'OVP_ANDROID_UNSIGNED_RELEASE', 'OVP_ANDROID_KEYSTORE', 'OVP_ANDROID_KEYSTORE_PASSWORD',
+  'OVP_ANDROID_KEY_ALIAS', 'OVP_ANDROID_KEY_PASSWORD', 'EXPO_NO_TELEMETRY=1', 'OVP_IOS_PUSH=1',
+  'mobile/release-cert.sha256', 'OmniViewPlus_<version>_android.apk', 'OmniViewPlus_<version>_ios_unsigned.ipa',
+]
+const PRIVACY_TOKENS = [
+  'ovp.queryCache.v1', 'last_ip', 'params', 'expo.modules.widgets.xml', 'EXPO_NO_TELEMETRY=1',
+  'User-Agent: OmniViewPlus', 'ovp-agent update', 'collapse_key', 'OVP_UPDATE_CHECK=false',
+]
+
+// Pages that are not platform pages but state their verification status in
+// the platform pages' fixed form, under the same last heading (p4-04
+// preflight B6), in both languages and with the same status.
+const STATUS_PAGES = ['guide/mobile-app.md']
+
+// Names that no longer exist. OVP_IOS_PERSONAL_TEAM was replaced by its
+// opposite, OVP_IOS_PUSH=1 (decision P4-r): iOS builds leave the push
+// entitlements out unless asked.
+const STALE_NAMES = ['OVP_IOS_PERSONAL_TEAM']
+
+// The root PRIVACY.md is the English site page with absolute link targets.
+const PRIVACY_COPY = ['../PRIVACY.md', 'privacy.md']
+
 const problems = []
 
 function listMarkdown(dir) {
@@ -245,6 +279,12 @@ function listMarkdown(dir) {
     else if (name.endsWith('.md')) out.push(relative(siteDir, p).replaceAll('\\', '/'))
   }
   return out
+}
+
+// withoutLinkTargets replaces every Markdown link [text](target) by its text,
+// with line endings normalised.
+function withoutLinkTargets(text) {
+  return text.replace(/\r\n/g, '\n').replace(/\[([^\]]*)\]\([^)\s]*\)/g, '$1')
 }
 
 function read(page) {
@@ -287,6 +327,8 @@ requireCode('guide/sso.md', SSO_TOKENS)
 requireCode('guide/prometheus.md', PROMETHEUS_TOKENS)
 for (const [page, paths] of Object.entries(PANEL_PATHS)) requireCode(page, paths)
 for (const [page, tokens] of Object.entries(P207_TOKENS)) requireCode(page, tokens)
+requireCode('guide/mobile-app.md', MOBILE_APP_TOKENS)
+requireCode('privacy.md', PRIVACY_TOKENS)
 
 // 4. The only real email address on the site is the project contact address.
 const meta = JSON.parse(readFileSync(resolve(siteDir, 'meta.json'), 'utf8'))
@@ -303,6 +345,7 @@ for (const p of all) {
 for (const p of all) {
   const text = read(p)
   for (const t of [...STALE_PANEL_TEXT, ...STALE_P207_TEXT]) if (text.includes(t)) problems.push(`${p}: still says "${t}"`)
+  for (const t of STALE_NAMES) if (text.includes(t)) problems.push(`${p}: names ${t}, which no longer exists`)
 }
 
 // 6. Platform installation pages share a fixed structure and state their
@@ -364,6 +407,49 @@ for (const lang of ['en', 'zh']) {
     continue
   }
   for (const page of [OVERVIEW, ...platformPages]) {
+    const link = pageLink(page, lang)
+    if (!links.includes(link)) problems.push(`${file}: the sidebar group "${title}" does not list ${link}`)
+  }
+}
+
+// 8. Pages with a verification status state it in the fixed form under
+// "## Verification status" / "## 验证状态", the same in both languages.
+for (const page of STATUS_PAGES) {
+  const got = {}
+  for (const [lang, p] of [['en', page], ['zh', `zh/${page}`]]) {
+    const text = read(p)
+    if (text === null) continue // reported by check 1
+    got[lang] = pageStatus(text, lang)
+    if (got[lang] === null) {
+      const heading = PLATFORM_SECTIONS[lang][PLATFORM_SECTIONS[lang].length - 1]
+      problems.push(`${p}: the first line under "## ${heading}" must be ${STATUS_LINE[lang].text}`)
+    }
+  }
+  if (got.en && got.zh && (got.en === 'Not verified') !== (got.zh === '未验证')) {
+    problems.push(`zh/${page}: the verification status ("${got.zh}") does not match the English page ("${got.en}")`)
+  }
+}
+
+// 9. The root PRIVACY.md says exactly what the site's privacy page says; only
+// link targets may differ (the site links its own pages relatively).
+{
+  const [rootName, sitePage] = PRIVACY_COPY
+  const root = read(rootName)
+  const page = read(sitePage)
+  if (root === null) problems.push('PRIVACY.md (repository root) is missing')
+  else if (page !== null && withoutLinkTargets(root) !== withoutLinkTargets(page)) {
+    problems.push(`PRIVACY.md and site/${sitePage} differ (only link targets may differ)`)
+  }
+}
+
+// 10. The sidebar has a "Mobile app" group with the app page and the policy.
+for (const [lang, file, title] of [['en', '.vitepress/locales/en.ts', 'Mobile app'], ['zh', '.vitepress/locales/zh.ts', '手机 App']]) {
+  const links = sidebarGroupLinks(read(file) ?? '', title)
+  if (links === null) {
+    problems.push(`${file}: the sidebar has no group "${title}"`)
+    continue
+  }
+  for (const page of ['guide/mobile-app.md', 'privacy.md']) {
     const link = pageLink(page, lang)
     if (!links.includes(link)) problems.push(`${file}: the sidebar group "${title}" does not list ${link}`)
   }

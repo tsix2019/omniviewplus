@@ -7,11 +7,12 @@ OmniViewPlus looks for new versions on GitHub Releases. This page explains what 
 - The hub asks `https://api.github.com/repos/tsix2019/omniviewplus/releases/latest` for the latest release. The first check runs 5 minutes after the hub starts, then once every 24 hours.
 - The result is shown on the **About** page of the panel: current version, latest version and a link to the release notes. Administrators also see a small marker in the navigation when a newer version exists, and can press **Check now** (at most once a minute; repeated presses inside that time show the cached result).
 - Pre-release versions are not offered.
+- The phone app (from v0.6.0) checks for its own updates, see [Mobile app](/guide/mobile-app#updates).
 - If GitHub cannot be reached, the check is recorded as failed and nothing else is affected.
 
 ## Privacy
 
-The check is a single ordinary HTTPS request to GitHub. The only identifying header is `User-Agent: OmniViewPlus`. No device, user or installation information is sent, and nothing is sent to the project's author.
+The check is a single ordinary HTTPS request to GitHub. The only identifying header is `User-Agent: OmniViewPlus`. No device, user or installation information is sent, and nothing is sent to the project's author. The phone app's check is the same kind of request; the [privacy policy](/privacy) describes everything the app sends.
 
 ## Verified downloads
 
@@ -20,6 +21,8 @@ Every release contains `SHA256SUMS` and its Ed25519 signature `SHA256SUMS.sig`. 
 Whenever the hub or an agent downloads from GitHub (`ovp-hub update`, `ovp-agent update`, and the hub fetching an agent binary from GitHub for a push upgrade), the signature of `SHA256SUMS` is verified with the built-in key and the file's SHA-256 checksum is compared with the list. A file that fails either check is rejected.
 
 Upgrades pushed from the panel are verified by the agent itself, see [Signed pushed upgrades](#signed-push). `deploy/install-hub.sh` verifies the signature with OpenSSL, see [Hub without Docker](/guide/install-script#hub-signature). The agent install scripts `install.sh` and `install.ps1` check SHA-256 only.
+
+The Android app (from v0.6.0) checks its own updates the same way: it verifies the signature of `SHA256SUMS` with the release key built into the app, the same key as the hub's, and compares the downloaded `OmniViewPlus_<version>_android.apk` with the list before it opens the system installer. A build without the release key offers no install. See [Mobile app](/guide/mobile-app#updates); this is not verified on a device yet.
 
 ::: warning The release key is still a placeholder
 Until the maintainer generates the real release signing key, the key in the source code is an all-zero placeholder that no signature matches. A build with it is a development build: `ovp-hub update` and `ovp-agent update` refuse every download, a pushed upgrade is checked against the hub's SHA-256 only (and under systemd it is not installed at all), and `install-hub.sh` skips the signature check and refuses `--github-mirror`. The release workflow refuses to publish until the real key is in place (`relsign check`), so the protections on this page apply to releases signed with that key.
@@ -119,6 +122,7 @@ The prefix is put in front of the original download address: `<mirror>/<original
 |---|---|---|
 | Hub | `OVP_UPDATE_CHECK=false`, `--update-check=false` or `update.check: false` | The hub makes no requests to GitHub. The panel says that update checks are turned off, and `ovp-hub update` does nothing |
 | Agent | `OVP_UPDATE_CHECK=false`, `--update-check=false` or `update_check: false` | The agent refuses upgrades pushed by the hub, and `ovp-agent update` (which reads the environment variable) does nothing |
+| Phone app | **Check once a day when the app starts** on the About page | The app checks only when you press **Check for updates**. Builds of the `store` channel never check |
 
 The agent never contacts GitHub on its own; it only does when you run `ovp-agent update`.
 
@@ -131,4 +135,6 @@ See also [Hub configuration](/reference/hub-config) and [Agent configuration](/r
 | `ovp-agent_<version>_<os>_<arch>.tar.gz` (`.zip` for Windows) | The agent |
 | (listed in `SHA256SUMS` only) `ovp-agent_<version>_<os>_<arch>`, `.exe` for Windows | The uncompressed agents, as the hub serves them under `/dl/`. They are not uploaded as separate files; their hashes let agents verify pushed upgrades |
 | `ovp-hub_<version>_<os>_<arch>.tar.gz` (`.zip` for Windows) | The hub, with the agents for all architectures in `agents/` |
+| `OmniViewPlus_<version>_android.apk` | The Android app (from v0.6.0). Only in releases made after the maintainer has set up the app signing key, see [Mobile app](/guide/mobile-app#android) |
+| `OmniViewPlus_<version>_ios_unsigned.ipa` | The iPhone app, unsigned, for signing it yourself (from v0.6.0, under the same condition as the APK). Not verified |
 | `SHA256SUMS`, `SHA256SUMS.sig` | Checksums and their signature |
