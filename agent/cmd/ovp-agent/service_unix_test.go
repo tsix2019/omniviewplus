@@ -1408,7 +1408,7 @@ func TestPreflightRefusesHomebrewBinaries(t *testing.T) {
 		"/opt/homebrew/Caskroom/ovp-agent/1.2.3/ovp-agent",
 		"/usr/local/Caskroom/ovp-agent/1.2.3/ovp-agent",
 		"/opt/homebrew/Cellar/ovp-agent/1.2.3/bin/ovp-agent",
-		"/home/linuxbrew/.linuxbrew/Caskroom/ovp-agent/1.2.3/ovp-agent",
+		"/home/linuxbrew/.linuxbrew/Cellar/ovp-agent/1.2.3/bin/ovp-agent",
 	} {
 		for _, euid := range []int{0, 501} {
 			s, rec := fakeSystem(t, "darwin", nil)
@@ -1489,5 +1489,57 @@ func TestInstallLaunchdKeepsTheHomebrewLink(t *testing.T) {
 	}
 	if isLink() || readFile(t, s, localBinPath) != "agent binary" {
 		t.Error("with --force the service binary should have replaced the link")
+	}
+}
+
+// The advice names what owns the link: a cask or a formula.
+func TestInstallLaunchdHomebrewLinkAdvice(t *testing.T) {
+	for target, want := range map[string]string{
+		"../Caskroom/ovp-agent/1.2.3/ovp-agent":      "brew uninstall --cask ovp-agent",
+		"../Cellar/ovp-agent/1.2.3/bin/ovp-agent":    "brew uninstall ovp-agent",
+		"/opt/homebrew/Cellar/my tool/1.0/ovp-agent": "brew uninstall 'my tool'",
+	} {
+		s, _ := fakeSystem(t, "darwin", nil)
+		link := s.path(localBinPath)
+		if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+		_, err := s.install(testConfig(), testExe)
+		if err == nil || !strings.Contains(err.Error(), `"`+want+`"`) {
+			t.Errorf("link to %s: err = %v, want advice %q", target, err, want)
+		}
+	}
+}
+
+// launchd uninstall leaves Homebrew's link at /usr/local/bin/ovp-agent alone
+// (brew may have put it back over the service's binary) and says so; the
+// service definition goes.
+func TestUninstallLaunchdKeepsTheHomebrewLink(t *testing.T) {
+	s, _ := fakeSystem(t, "darwin", nil)
+	if _, err := s.install(testConfig(), testExe); err != nil {
+		t.Fatal(err)
+	}
+	link := s.path(localBinPath)
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../Caskroom/ovp-agent/1.2.3/ovp-agent", link); err != nil {
+		t.Fatal(err)
+	}
+	note, err := s.uninstall()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(note, localBinPath+" is Homebrew's link") || !strings.Contains(note, "left alone") {
+		t.Errorf("note = %q, want it to say the link was left alone", note)
+	}
+	if fi, err := os.Lstat(link); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Errorf("uninstall removed Homebrew's link: %v", err)
+	}
+	if s.existsL(launchdPlistPath) {
+		t.Error("the service definition should be gone")
 	}
 }

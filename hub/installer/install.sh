@@ -66,11 +66,11 @@ unset ARCH BIN CARRIED CFG_MODE CFG_MOVED DRY_RUN ENABLE_DOCKER ENABLE_SMART \
   INSTALL_DIR KEY_FP LEGACY_ENABLED LEGACY_RUNNING LEGACY_STOPPED MIRROR \
   NAME NO_FEED NO_SERVICE OPENWRT OS PKG PKGS PKG_ARCH PLACING PM \
   PROBE_WRITE PURGE REPO ROLLBACK ROOT SERIES SHA_TOOL TAKEOVER TMP TOKEN \
-  UNINSTALL WGET_KIND b back base batch bin c cfg cleanup_rc conf d data dir \
-  f file foreign fp got gw h hdr helper_path helper_service hook hook_value \
-  hub_authority info init initscript is_root key left legacy m machine me \
-  mine n new old p pkgs plist pm_bits rnd root sig svc_uid unit v want \
-  wget_version ww
+  UNINSTALL WGET_KIND b back base batch bin brew_cmd brew_name c cfg \
+  cleanup_rc conf d data dir f file foreign fp got gw h hdr helper_path \
+  helper_service hook hook_value hub_authority info init initscript is_root \
+  key left legacy link_target m machine me mine n new old p pkgs plist \
+  pm_bits rnd root sig svc_uid unit v want wget_version ww
 
 # Filled in by the hub when it serves this script (the hub only fills in an
 # address made of URL-safe characters); empty when run from a plain copy.
@@ -580,6 +580,26 @@ remove_known() {
   fi
 }
 
+# brew_owner PATH: on macOS, when PATH is a symlink into Homebrew's tree
+# (<prefix>/Caskroom/<cask>/... or <prefix>/Cellar/<formula>/...), prints
+# the brew command that removes that cask or formula; fails otherwise. On an
+# Intel Mac Homebrew links its ovp-agent at /usr/local/bin/ovp-agent, the
+# agent's own path there, and that link is Homebrew's to replace or remove.
+brew_owner() {
+  [ "$OS" = darwin ] && [ -L "$1" ] || return 1
+  link_target=$(readlink "$1") || return 1
+  case "$link_target" in
+    */Caskroom/*) brew_name=${link_target#*/Caskroom/}; brew_cmd='brew uninstall --cask' ;;
+    */Cellar/*) brew_name=${link_target#*/Cellar/}; brew_cmd='brew uninstall' ;;
+    *) return 1 ;;
+  esac
+  brew_name=${brew_name%%/*}
+  case "$brew_name" in
+    '' | *[!A-Za-z0-9@._+-]*) brew_name='<name>' ;;
+  esac
+  printf '%s %s\n' "$brew_cmd" "$brew_name"
+}
+
 # try CMD ARGS...: runs a step of the uninstall whose failure (the service is
 # not running, not enabled, the tool is missing) does not stop it.
 try() {
@@ -717,8 +737,13 @@ uninstall_agent() {
     log "test hook OVP_TEST_ROOT: removing the service and the files below $root"
   fi
   remove_service "$root"
-  # Only the agent's own files and symlinks, at fixed paths, are removed.
-  remove_known "$root/usr/local/bin/ovp-agent"
+  # Only the agent's own files and symlinks, at fixed paths, are removed;
+  # Homebrew's link on macOS is Homebrew's.
+  if brew_owner "$root/usr/local/bin/ovp-agent" >/dev/null; then
+    log "$root/usr/local/bin/ovp-agent is Homebrew's link to its ovp-agent and was left alone"
+  else
+    remove_known "$root/usr/local/bin/ovp-agent"
+  fi
   remove_known "$root/usr/bin/ovp-agent"
   remove_owned_dir "$root/opt/ovp-agent"
 }
@@ -770,6 +795,10 @@ cleanup() {
 # root it belongs to root:0. A directory every user can write to is refused,
 # and so is one whose permissions cannot be checked.
 place_binary() {
+  # Replacing Homebrew's link would break brew upgrade; there is no --force.
+  if brew_cmd=$(brew_owner "$BIN"); then
+    die "$BIN is Homebrew's link to its ovp-agent; remove it from Homebrew first ($brew_cmd; Homebrew provides only the command-line tool), then run this script again"
+  fi
   mkdir -p "$INSTALL_DIR" || die "could not create $INSTALL_DIR"
   is_root=0
   [ "$(id -u)" -ne 0 ] || is_root=1

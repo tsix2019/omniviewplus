@@ -368,9 +368,9 @@ func (s *system) install(cfg *config.Config, exe string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if mgr == mgrLaunchd && !s.force && s.homebrewLink(localBinPath) {
+	if brew := s.homebrewLink(localBinPath); mgr == mgrLaunchd && !s.force && brew != "" {
 		return "", fmt.Errorf("%s is Homebrew's link to its ovp-agent, and the service's binary goes there; "+
-			`remove the cask first ("brew uninstall --cask ovp-agent"; Homebrew provides only the command-line tool), or run the command again with --force to replace the link`, localBinPath)
+			`remove it from Homebrew first ("%s"; Homebrew provides only the command-line tool), or run the command again with --force to replace the link`, localBinPath, brew)
 	}
 	dedicatedUser := mgr == mgrSystemd || mgr == mgrOpenRC
 	rootOwned := mgr == mgrSystemd // plan p2-07, D34-D36; OpenRC keeps the phase 1 layout (D35)
@@ -645,12 +645,31 @@ func (s *system) placeBinary(exe, dst, owner string, always bool) error {
 	return nil
 }
 
-// homebrewLink reports whether p is a symlink into Homebrew's tree, even a
-// dangling one. On Intel Macs Homebrew links its binaries into
-// /usr/local/bin, where the launchd service's binary goes.
-func (s *system) homebrewLink(p string) bool {
+// homebrewLink returns the command that removes what p links to when p is a
+// symlink into Homebrew's tree, even a dangling one, and "" otherwise. On
+// Intel Macs Homebrew links its binaries into /usr/local/bin, where the
+// launchd service's binary goes.
+func (s *system) homebrewLink(p string) string {
 	target, err := os.Readlink(s.path(p))
-	return err == nil && installtype.ManagerFromPath(target) != ""
+	if err != nil {
+		return ""
+	}
+	return brewUninstall(target)
+}
+
+// brewUninstall returns the command that removes the cask or formula that
+// owns target, a path in Homebrew's tree (<prefix>/Caskroom/<cask>/... or
+// <prefix>/Cellar/<formula>/...), or "" for any other path.
+func brewUninstall(target string) string {
+	if _, rest, ok := strings.Cut(target, "/Caskroom/"); ok {
+		name, _, _ := strings.Cut(rest, "/")
+		return shellquote.Join("brew", "uninstall", "--cask", name)
+	}
+	if _, rest, ok := strings.Cut(target, "/Cellar/"); ok {
+		name, _, _ := strings.Cut(rest, "/")
+		return shellquote.Join("brew", "uninstall", name)
+	}
+	return ""
 }
 
 // convertToRootOwned gives /opt/ovp-agent and the binary in it to root,
@@ -951,6 +970,10 @@ func (s *system) uninstall() (string, error) {
 	}
 	if mgr == mgrSystemd {
 		s.run("systemctl", "daemon-reload")
+	}
+	// Homebrew's link at the launchd binary's path is Homebrew's to remove.
+	if mgr == mgrLaunchd && s.homebrewLink(localBinPath) != "" {
+		return "the ovp-agent service was removed; " + localBinPath + " is Homebrew's link to its ovp-agent and was left alone; the configuration file and the state directory were kept", nil
 	}
 	if err := s.removeBinary(mgr); err != nil {
 		return "", fmt.Errorf("remove the installed binary: %w", err)

@@ -198,7 +198,7 @@ func toolDir(t *testing.T, except ...string) string {
 	}
 	for _, tool := range []string{"uname", "dd", "od", "hexdump", "tr", "id", "cat", "curl", "wget", "uclient-fetch",
 		"awk", "cut", "sed", "mktemp", "chmod", "chown", "rm", "rmdir", "mkdir", "cp", "mv", "basename", "tar",
-		"find", "sha256sum", "shasum", "openssl"} {
+		"find", "sha256sum", "shasum", "openssl", "readlink"} {
 		if skip[tool] {
 			continue
 		}
@@ -1077,5 +1077,114 @@ func TestInstallShUnsafeRenderedURLNeedsHub(t *testing.T) {
 	r := runInstallSh(t, "https://x.example/'; echo injected; '", "--token", "t")
 	if r.code == 0 || strings.Contains(r.out, "injected") || !strings.Contains(r.out, "--hub is required") {
 		t.Errorf("exit %d, output:\n%s", r.code, r.out)
+	}
+}
+
+// fakeDarwin returns a PATH entry whose uname reports Darwin for -s and
+// passes everything else to the real uname, so that install.sh takes its
+// macOS paths on the Linux test machine.
+func fakeDarwin(t *testing.T) string {
+	t.Helper()
+	real, err := exec.LookPath("uname")
+	if err != nil {
+		t.Skip("uname not found")
+	}
+	dir := t.TempDir()
+	script := "#!/bin/sh\nif [ \"$1\" = -s ]; then echo Darwin; exit 0; fi\nexec " + shQuote(real) + " \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "uname"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// brewLink makes p a symlink to target, as Homebrew links its binaries.
+func brewLink(t *testing.T, p, target string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, p); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func isSymlink(p string) bool {
+	fi, err := os.Lstat(p)
+	return err == nil && fi.Mode()&os.ModeSymlink != 0
+}
+
+// On an Intel Mac Homebrew links its ovp-agent at /usr/local/bin/ovp-agent,
+// the path of --no-service there. Replacing that link would break brew
+// upgrade, so the script refuses (it has no --force) and says which brew
+// command removes the cask or formula first.
+func TestInstallShNoServiceKeepsTheHomebrewLink(t *testing.T) {
+	agent := fakeAgent(t)
+	name := "ovp-agent_9.9.9_darwin_" + ghrelease.ArchName(runtime.GOARCH)
+	hub := fakeHub(t, map[string][]byte{"SHA256SUMS": []byte(hexSum(agent) + "  " + name + "\n"), name: agent})
+	path := "PATH=" + fakeDarwin(t) + string(os.PathListSeparator) + os.Getenv("PATH")
+	for target, want := range map[string]string{
+		"../Caskroom/ovp-agent/1.2.3/ovp-agent":   "brew uninstall --cask ovp-agent",
+		"../Cellar/ovp-agent/1.2.3/bin/ovp-agent": "brew uninstall ovp-agent",
+	} {
+		dir := filepath.Join(t.TempDir(), "bin")
+		brewLink(t, filepath.Join(dir, "ovp-agent"), target)
+		r := runInstallShWith(t, dir, []string{path}, hub.URL, "--no-service")
+		if r.code == 0 || !strings.Contains(r.out, want) {
+			t.Errorf("link to %s: exit %d, want a refusal naming %q\n%s", target, r.code, want, r.out)
+		}
+		if !isSymlink(filepath.Join(dir, "ovp-agent")) {
+			t.Errorf("link to %s: --no-service replaced Homebrew's link", target)
+		}
+		if _, err := os.Lstat(filepath.Join(dir, "ovp-agent.new")); !os.IsNotExist(err) {
+			t.Errorf("link to %s: a temporary file was left: %v", target, err)
+		}
+	}
+
+	// Any other symlink is replaced as before.
+	dir := filepath.Join(t.TempDir(), "bin")
+	brewLink(t, filepath.Join(dir, "ovp-agent"), "/opt/ovp-agent/ovp-agent")
+	if r := runInstallShWith(t, dir, []string{path}, hub.URL, "--no-service"); r.code != 0 || isSymlink(filepath.Join(dir, "ovp-agent")) {
+		t.Errorf("another symlink: exit %d, want it replaced by the binary\n%s", r.code, r.out)
+	}
+}
+
+// --uninstall on macOS removes the launchd service but leaves Homebrew's link
+// at /usr/local/bin/ovp-agent alone, and says so.
+func TestInstallShUninstallKeepsTheHomebrewLink(t *testing.T) {
+	sh := lookSh(t)
+	root := t.TempDir()
+	logs := t.TempDir()
+	toolLog := filepath.Join(logs, "tools.log")
+	plist := filepath.Join(root, "Library", "LaunchDaemons", "com.tsix2019.omniviewplus.agent.plist")
+	if err := os.MkdirAll(filepath.Dir(plist), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(plist, []byte("<plist/>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "usr", "local", "bin", "ovp-agent")
+	brewLink(t, link, "../Caskroom/ovp-agent/1.2.3/ovp-agent")
+	script := filepath.Join(t.TempDir(), "install.sh")
+	if err := os.WriteFile(script, []byte(render(installSh, "")), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(sh, script, "--uninstall")
+	cmd.Env = append(os.Environ(), "OVP_INSTALL_DIR="+filepath.Join(root, "custom"), "OVP_TEST_ROOT="+root,
+		"PATH="+fakeDarwin(t)+string(os.PathListSeparator)+stubTools(t, toolLog)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if !isSymlink(link) {
+		t.Error("--uninstall removed Homebrew's link")
+	}
+	if !strings.Contains(string(out), "is Homebrew's link") || !strings.Contains(string(out), "left alone") {
+		t.Errorf("--uninstall did not say it left the link alone:\n%s", out)
+	}
+	if _, err := os.Lstat(plist); !os.IsNotExist(err) {
+		t.Errorf("the launchd service was not removed: %v", err)
+	}
+	if b, _ := os.ReadFile(toolLog); !strings.Contains(string(b), "launchctl bootout system/com.tsix2019.omniviewplus.agent") {
+		t.Errorf("launchctl calls: %q", b)
 	}
 }
