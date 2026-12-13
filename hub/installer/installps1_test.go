@@ -510,7 +510,8 @@ func TestInstallPs1NoServiceThenUninstall(t *testing.T) {
 	// agent's leftovers, nothing else. It never runs the installed binary
 	// (the service account may have replaced it) and asks the service
 	// manager about the service instead; the name used here does not exist.
-	for _, f := range []string{"ovp-agent.exe.bak", "ovp-agent.exe.failed", "ovp-agent.exe.123.new", ".ovp-agent-upgrade-1.exe", "keep.txt", "ovp-agent.exe.keep"} {
+	for _, f := range []string{"ovp-agent.exe.bak", "ovp-agent.exe.failed", "ovp-agent.exe.123.new", ".ovp-agent-upgrade-1.exe",
+		"ovp-agent.exe.managed-by", ".ovp-agent.exe.managed-by-123", "keep.txt", "ovp-agent.exe.keep"} {
 		if err := os.WriteFile(filepath.Join(r.installDir, f), []byte("x"), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -535,7 +536,8 @@ func TestInstallPs1NoServiceThenUninstall(t *testing.T) {
 	if u := runInstallPs1With(t, r.installDir, nil, hub, "-Uninstall"); u.code != 0 || !strings.Contains(u.out, "the service is left alone") {
 		t.Errorf("-Uninstall without OVP_TEST_SERVICE_NAME: exit %d, want a note that the service is left alone\n%s", u.code, u.out)
 	}
-	for _, f := range []string{"ovp-agent.exe", "ovp-agent.exe.bak", "ovp-agent.exe.failed", "ovp-agent.exe.123.new", ".ovp-agent-upgrade-1.exe"} {
+	for _, f := range []string{"ovp-agent.exe", "ovp-agent.exe.bak", "ovp-agent.exe.failed", "ovp-agent.exe.123.new", ".ovp-agent-upgrade-1.exe",
+		"ovp-agent.exe.managed-by", ".ovp-agent.exe.managed-by-123"} {
 		if _, err := os.Stat(filepath.Join(r.installDir, f)); !os.IsNotExist(err) {
 			t.Errorf("%s still present after -Uninstall", f)
 		}

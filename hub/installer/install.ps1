@@ -552,12 +552,14 @@ param(
             }
             if ($removeName) { Remove-AgentService $removeName }
             # Only the agent's own files are removed: the binary, the backup
-            # and failed copy of an upgrade, and the temporary files of
-            # install (ovp-agent.exe.*.new) and of upgrades (.ovp-agent-upgrade-*).
-            $leftovers = @($Bin, "$Bin.bak", "$Bin.failed")
+            # and failed copy of an upgrade, the package manager record of a
+            # Scoop or WinGet install (ovp-agent.exe.managed-by), and the
+            # temporary files of install (ovp-agent.exe.*.new and
+            # .ovp-agent.exe.managed-by-*) and of upgrades (.ovp-agent-upgrade-*).
+            $leftovers = @($Bin, "$Bin.bak", "$Bin.failed", "$Bin.managed-by")
             if (Test-Path -LiteralPath $InstallDir -PathType Container) {
                 $leftovers += @(Get-ChildItem -LiteralPath $InstallDir -Force |
-                        Where-Object { $_.Name -clike 'ovp-agent.exe.*.new' -or $_.Name -clike '.ovp-agent-upgrade-*' } |
+                        Where-Object { $_.Name -clike 'ovp-agent.exe.*.new' -or $_.Name -clike '.ovp-agent-upgrade-*' -or $_.Name -clike '.ovp-agent.exe.managed-by-*' } |
                         ForEach-Object { $_.FullName })
             }
             foreach ($f in $leftovers) {
