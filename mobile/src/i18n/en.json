@@ -99,17 +99,6 @@
     "continue": "Continue"
   },
   "overview": {
-    "placeholderTitle": "Connected to {{hub}}",
-    "placeholderMessage": "Signed in as {{user}}. Devices will be listed here.",
-    "liveLabel": "Live updates",
-    "liveConnecting": "Connecting…",
-    "liveOpen": "Connected",
-    "liveReconnecting": "Reconnecting…",
-    "liveClosed": "Not connected",
-    "liveLastAlert": "Latest alert",
-    "liveEvents": "$t(overview.eventCount, {\"count\": {{n}}}) received",
-    "eventCount_one": "{{count}} live event",
-    "eventCount_other": "{{count}} live events",
     "signedInAs": "Signed in as {{user}}",
     "hubA11y": "Server {{name}}",
     "hubHint": "Opens the server list to switch servers",
@@ -149,8 +138,6 @@
     "probesFailing_other": "{{count}} probes failing"
   },
   "alerts": {
-    "placeholderTitle": "Alerts",
-    "placeholderMessage": "Firing and past alerts will be listed here.",
     "segmentLabel": "Alert list",
     "segmentFiring": "Firing",
     "segmentHistory": "History",
@@ -189,12 +176,9 @@
     "textLoss": " (packet loss: {{v}}%)"
   },
   "attention": {
-    "placeholderTitle": "Needs attention",
-    "placeholderMessage": "Items the server flags for attention will be listed here.",
     "emptyTitle": "All clear",
     "emptyMessage": "Nothing needs your attention right now.",
     "generatedAt": "Updated {{ago}}",
-    "stale": "Could not refresh the list. These items may be out of date.",
     "groupCritical": "Critical ({{n}})",
     "groupWarning": "Warning ({{n}})",
     "groupInfo": "Info ({{n}})",
@@ -228,9 +212,6 @@
     "firingAlert": "Firing and not acknowledged"
   },
   "settings": {
-    "placeholderTitle": "Settings",
-    "placeholderMessage": "Servers, notifications, appearance and language will be managed here.",
-    "addHub": "Add a server",
     "serverSection": "Server",
     "manageHubs": "Manage servers",
     "notificationsSection": "Notifications",
@@ -401,7 +382,6 @@
     "agentRunner": "Device",
     "emptyTitle": "No probes",
     "emptyMessage": "Create probes in the web panel.",
-    "failingOf": "{{failing}} failing of {{total}}",
     "notFound": "This probe no longer exists.",
     "checkedAgo": "Last checked {{ago}}",
     "daysLeft_one": "{{count}} day left",

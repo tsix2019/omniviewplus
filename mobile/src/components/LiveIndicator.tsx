@@ -6,12 +6,13 @@ import { useTheme } from '@/theme/ThemeProvider';
 // The display status of a dot, not the hub's DeviceStatus in @/api/types.
 import { AppText, StatusDot, type DeviceStatus as UiDeviceStatus } from '@/ui';
 
-const LABELS = {
+/** The language-pack key naming each live-update state; the overview's hub control reads it too. */
+export const LIVE_STATE_KEYS: Readonly<Record<StreamState, string>> = {
   connecting: 'live.connecting',
   open: 'live.open',
   reconnecting: 'live.reconnecting',
   closed: 'live.closed',
-} as const;
+};
 
 const DOTS: Record<StreamState, UiDeviceStatus> = {
   connecting: 'unknown',
@@ -28,7 +29,7 @@ export interface LiveIndicatorProps {
 export function LiveIndicator({ state }: LiveIndicatorProps) {
   const { t } = useTranslation();
   const { spacing } = useTheme();
-  const text = t(LABELS[state]);
+  const text = t(LIVE_STATE_KEYS[state]);
   return (
     <View
       accessible

@@ -99,17 +99,6 @@
     "continue": "继续"
   },
   "overview": {
-    "placeholderTitle": "已连接到 {{hub}}",
-    "placeholderMessage": "当前以 {{user}} 身份登录。设备将显示在这里。",
-    "liveLabel": "实时更新",
-    "liveConnecting": "正在连接…",
-    "liveOpen": "已连接",
-    "liveReconnecting": "正在重新连接…",
-    "liveClosed": "未连接",
-    "liveLastAlert": "最新告警",
-    "liveEvents": "已收到 $t(overview.eventCount, {\"count\": {{n}}})",
-    "eventCount_one": "{{count}} 条实时事件",
-    "eventCount_other": "{{count}} 条实时事件",
     "signedInAs": "当前用户：{{user}}",
     "hubA11y": "服务端 {{name}}",
     "hubHint": "打开服务端列表以切换服务端",
@@ -149,8 +138,6 @@
     "probesFailing_other": "{{count}} 个探测失败"
   },
   "alerts": {
-    "placeholderTitle": "告警",
-    "placeholderMessage": "进行中和历史告警将显示在这里。",
     "segmentLabel": "告警列表",
     "segmentFiring": "进行中",
     "segmentHistory": "历史",
@@ -189,12 +176,9 @@
     "textLoss": "（丢包 {{v}}%）"
   },
   "attention": {
-    "placeholderTitle": "需要关注",
-    "placeholderMessage": "服务端标记为需要关注的条目将显示在这里。",
     "emptyTitle": "一切正常",
     "emptyMessage": "没有需要关注的事项。",
     "generatedAt": "计算于 {{ago}}",
-    "stale": "无法刷新列表，以下事项可能已过时。",
     "groupCritical": "严重（{{n}}）",
     "groupWarning": "警告（{{n}}）",
     "groupInfo": "提示（{{n}}）",
@@ -228,9 +212,6 @@
     "firingAlert": "进行中且未确认"
   },
   "settings": {
-    "placeholderTitle": "设置",
-    "placeholderMessage": "服务端、通知、外观和语言将在这里管理。",
-    "addHub": "添加服务端",
     "serverSection": "服务端",
     "manageHubs": "管理服务端",
     "notificationsSection": "通知",
@@ -401,7 +382,6 @@
     "agentRunner": "设备",
     "emptyTitle": "没有探测",
     "emptyMessage": "在网页面板创建探测。",
-    "failingOf": "{{failing}} 个失败 / 共 {{total}} 个",
     "notFound": "这个探测已不存在。",
     "checkedAgo": "上次检查：{{ago}}",
     "daysLeft_one": "剩余 {{count}} 天",

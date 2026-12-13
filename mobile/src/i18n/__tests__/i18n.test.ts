@@ -64,9 +64,10 @@ describe('i18n instance', () => {
     initI18n('en');
     expect(i18n.t('errors.locked', { lng: 'en', minutes: 1 })).toContain('in 1 minute.');
     expect(i18n.t('errors.locked', { lng: 'en', minutes: 2 })).toContain('in 2 minutes.');
-    expect(i18n.t('overview.liveEvents', { lng: 'en', n: 1 })).toBe('1 live event received');
-    expect(i18n.t('overview.liveEvents', { lng: 'en', n: 2 })).toBe('2 live events received');
-    expect(i18n.t('overview.liveEvents', { lng: 'zh-CN', n: 2 })).toBe('已收到 2 条实时事件');
+    // A plural nested with $t() in another key.
+    expect(i18n.t('lock.rowSubtitle', { lng: 'en', minutes: 1 })).toContain('after 1 minute away.');
+    expect(i18n.t('lock.rowSubtitle', { lng: 'en', minutes: 5 })).toContain('after 5 minutes away.');
+    expect(i18n.t('lock.rowSubtitle', { lng: 'zh-CN', minutes: 5 })).toContain('离开超过 5 分钟后');
   });
 
   it('applyLanguage before init initializes instead of failing', async () => {

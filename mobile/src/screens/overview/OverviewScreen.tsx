@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { View } from 'react-native';
 
 import { FreshnessBanner } from '@/components/FreshnessBanner';
-import { LiveIndicator } from '@/components/LiveIndicator';
+import { LIVE_STATE_KEYS, LiveIndicator } from '@/components/LiveIndicator';
 import { useOverview, useOverviewLive } from '@/data/overview';
 import { filterDevices, type DeviceSort } from '@/data/overviewModel';
 import { deviceHref, screenRoutes } from '@/navigation/links';
@@ -16,13 +16,6 @@ import { AppText, Card, EmptyState, ErrorState, Screen, SegmentedControl, Skelet
 import { DeviceCard } from './DeviceCard';
 import { GroupChips } from './GroupChips';
 import { SummaryTiles } from './SummaryTiles';
-
-const LIVE_KEYS = {
-  connecting: 'live.connecting',
-  open: 'live.open',
-  reconnecting: 'live.reconnecting',
-  closed: 'live.closed',
-} as const;
 
 /**
  * The device list lives in Screen's ScrollView, not a FlatList: the native tab
@@ -67,7 +60,7 @@ export default function OverviewScreen() {
   const hubLabel = [
     t('overview.hubA11y', { name: hub.name }),
     signedInAs,
-    t('live.a11y', { state: t(LIVE_KEYS[live]) }),
+    t('live.a11y', { state: t(LIVE_STATE_KEYS[live]) }),
   ].join(t('overview.a11ySeparator'));
 
   const refresh = () => {
