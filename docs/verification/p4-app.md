@@ -212,7 +212,7 @@ iOS 各行需要 Mac。iOS 模拟器访问本机服务端用 `localhost`：服�
 | # | 检查 | 做法 | 期望 | 结果 |
 |---|---|---|---|---|
 | 14.1 | 左滑确认 | 以 `admin` 登录，打开 Alerts 标签；在进行中的告警上向左滑，点露出的「Acknowledge」（中文为「确认」） | 左滑时行跟手移动，右侧露出确认按钮；点下后按钮收回，行上立即出现「Acknowledged by admin」，确认按钮不再出现；网页面板的告警页同一条告警显示已由 admin 确认。滑到一半松手，行会弹回，不会确认 | 未验证 |
-| 14.2 | 读屏确认 | 打开 TalkBack（iOS 为 VoiceOver），在 Alerts 上聚焦这条告警，打开操作菜单（TalkBack：三指点按或上下滑选择「操作」；VoiceOver：转子选「操作」） | 整行读出级别、标题、说明文字、设备和时间；操作里有「Acknowledge」（中文「确认」），选它后效果与 14.1 相同，并朗读「Acknowledged by admin」；再聚焦这一行时，读出的内容末尾多了「Acknowledged by admin」。不用左滑也能确认 | 未验证 |
+| 14.2 | 读屏确认 | 打开 TalkBack（iOS 为 VoiceOver），在 Alerts 上聚焦这条告警，打开操作菜单（TalkBack：三指点按或上下滑选择「操作」；VoiceOver：转子选「操作」） | 整行读出级别、标题、说明文字、设备和时间；操作里有「Acknowledge」（中文「确认」），选它后效果与 14.1 相同，并朗读「Acknowledged by admin」；读屏焦点仍停在这一行上，不跳到别的元素或页面顶部；再读这一行时，内容末尾多了「Acknowledged by admin」。不用左滑也能确认。TalkBack 可能在朗读「Acknowledged by admin」之外，再把焦点所在行变化后的整行标签读一遍，这是已接受的重复；记下实际听到的内容。VoiceOver 只应听到一次「Acknowledged by admin」 | 未验证 |
 | 14.3 | 查看者不能确认 | 在面板建一个查看者账户，用它登录网页面板并生成配对二维码，按 3 节为这台手机再配对一次（查看者不能用密码登录 App），打开 Alerts | 进行中的告警左滑没有按钮，读屏操作里没有「Acknowledge」；点开详情只显示「Only operators and administrators can acknowledge alerts.」 | 未验证 |
 | 14.4 | 角色被降级后确认 | 以运维账户登录 App 并停在 Alerts；在面板把这个账户改成查看者；回到 App，不切换页面，直接左滑确认一条进行中的告警 | 先短暂显示已确认，随后撤回为未确认，出现红色横幅「Could not acknowledge the alert」和「Your account is not allowed to do this.」；几秒内这条告警的确认按钮消失（App 重新读了角色） | 未验证 |
 | 14.5 | 告警详情 | 点一条进行中的告警；再切到「History」，点一条已恢复的告警；在中文系统下各看一遍 | 打开详情不用等待（先显示列表里的那一份），标题、级别、说明文字（中文系统下为中文，如「cpu.usage 当前为 …（阈值 > -1）」）、设备、状态、触发时间、持续时长、触发值都显示；点设备一行打开设备详情（需要 Task 10）；已恢复的告警多一行恢复时间；下拉能刷新 | 未验证 |
