@@ -19,28 +19,24 @@ export function formatNumber(value: MaybeNumber, digits = 0): string {
   return valid(value) ? trimmed(value, digits) : DASH;
 }
 
-function scaled(value: number, step: number, units: readonly string[]): string {
-  let v = value;
+const BYTE_UNITS = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'] as const;
+
+/** Sizes in binary units, exactly as the web panel prints them (web/src/utils/format.ts). */
+export function formatBytes(value: MaybeNumber): string {
+  if (!valid(value)) return DASH;
+  let v = Math.abs(value);
   let i = 0;
-  while (Math.abs(v) >= step && i < units.length - 1) {
-    v /= step;
+  while (v >= 1024 && i < BYTE_UNITS.length - 1) {
+    v /= 1024;
     i += 1;
   }
-  const text = i === 0 || Math.abs(v) >= 10 ? String(Math.round(v)) : trimmed(v, 1);
-  return `${text} ${units[i]}`;
+  const text = i === 0 ? String(Math.round(v)) : v.toFixed(1);
+  return `${value < 0 ? '-' : ''}${text} ${BYTE_UNITS[i]}`;
 }
 
-const BYTE_UNITS = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'] as const;
-const RATE_UNITS = ['B/s', 'kB/s', 'MB/s', 'GB/s', 'TB/s'] as const;
-
-/** Sizes in binary units (what operating systems show for memory and disks). */
-export function formatBytes(value: MaybeNumber): string {
-  return valid(value) ? scaled(value, 1024, BYTE_UNITS) : DASH;
-}
-
-/** Network and disk throughput in decimal units. */
+/** Throughput uses the same binary units as the panel, so both show the same number for the same data. */
 export function formatRate(bytesPerSecond: MaybeNumber): string {
-  return valid(bytesPerSecond) ? scaled(bytesPerSecond, 1000, RATE_UNITS) : DASH;
+  return valid(bytesPerSecond) ? `${formatBytes(bytesPerSecond)}/s` : DASH;
 }
 
 export function formatLatency(ms: MaybeNumber): string {

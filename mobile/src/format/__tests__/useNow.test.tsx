@@ -26,4 +26,9 @@ describe('useAgo and useDurationText', () => {
     await renderWithProviders(<Probe ts={0} seconds={null} />);
     expect(screen.getByTestId('out')).toHaveTextContent('never | —');
   });
+
+  it('show never or a dash for non-finite values', async () => {
+    await renderWithProviders(<Probe ts={Number.NaN} seconds={Infinity} />);
+    expect(screen.getByTestId('out')).toHaveTextContent('never | —');
+  });
 });

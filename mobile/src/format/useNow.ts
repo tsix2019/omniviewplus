@@ -18,7 +18,7 @@ export function useNow(intervalMs = 30_000): number {
 export function useAgo(ts: number | null | undefined): string {
   const { t } = useTranslation();
   const now = useNow();
-  if (ts === null || ts === undefined || ts <= 0) return t('time.never');
+  if (ts === null || ts === undefined || !Number.isFinite(ts) || ts <= 0) return t('time.never');
   const { unit, n } = agoParts(ts, now);
   switch (unit) {
     case 'now':

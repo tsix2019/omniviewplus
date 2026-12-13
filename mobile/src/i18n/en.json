@@ -51,7 +51,7 @@
     "session_required": "This action can only be done in the web panel.",
     "too_many_streams": "This account has too many live connections open.",
     "invalid_pair_code": "The pairing code is wrong or has expired. Create a new one in the web panel.",
-    "too_many_devices": "This account already has the maximum of 20 phones. Revoke one in the web panel (Account → Mobile devices) and try again.",
+    "too_many_devices": "This account already has the maximum of 20 phones. Revoke one in the web panel (Account → Phones) and try again.",
     "password_login_disabled": "Password sign-in is limited to administrators. Pair this phone with the QR code from the web panel instead.",
     "hub_too_old": "This server does not support the mobile app yet. Update the server first.",
     "not_hub": "This address does not look like an OmniViewPlus server."
@@ -60,7 +60,7 @@
     "subtitle": "Add your OmniViewPlus server to get started.",
     "scan": "Scan the pairing QR code",
     "manual": "Enter the address manually",
-    "oidcHint": "In the web panel open Account → Mobile devices → Add a phone to show the QR code. Accounts that sign in with single sign-on must pair by QR code.",
+    "oidcHint": "In the web panel open Account → Phones → Add phone to show the QR code. Accounts that sign in with single sign-on must pair by QR code.",
     "reauthTitle": "Signed out",
     "reauthMessage": "This phone was signed out of {{name}}. Add the server again to continue.",
     "scanTitle": "Scan QR code",
@@ -95,7 +95,7 @@
     "pairInvalidTitle": "Invalid pairing link",
     "pairInvalidMessage": "The link is incomplete. Scan the QR code again or enter the address manually.",
     "revokeFailedTitle": "The previous pairing is still active",
-    "revokeFailedMessage": "This phone is paired again, but the server could not be told to remove its previous pairing. In the web panel open Account → Mobile devices and revoke the older entry for this phone.",
+    "revokeFailedMessage": "This phone is paired again, but the server could not be told to remove its previous pairing. In the web panel open Account → Phones and revoke the older entry for this phone.",
     "continue": "Continue"
   },
   "overview": {
@@ -428,7 +428,7 @@
     "removeMessage": "This phone is signed out of the server and its cached data is deleted.",
     "add": "Add a server",
     "revokeFailedTitle": "Revoke this phone in the web panel",
-    "revokeFailedMessage": "{{name}} was removed from this phone, but the server could not be reached to end its session. Revoke this phone in the web panel (Account → Mobile devices) so it can no longer sign in."
+    "revokeFailedMessage": "{{name}} was removed from this phone, but the server could not be reached to end its session. Revoke this phone in the web panel (Account → Phones) so it can no longer sign in."
   },
   "lock": {
     "title": "OmniViewPlus is locked",
@@ -437,7 +437,7 @@
     "unlock": "Unlock",
     "prompt": "Unlock OmniViewPlus",
     "rowTitle": "Unlock with biometrics",
-    "rowSubtitle": "Ask for Face ID, Touch ID or a fingerprint when the app opens and after 5 minutes away.",
+    "rowSubtitle": "Ask for Face ID, Touch ID or a fingerprint when the app opens and after $t(common.minutes, {\"count\": {{minutes}}}) away.",
     "noHardware": "This device has no biometric sensor.",
     "notEnrolled": "Set up Face ID, Touch ID or a fingerprint in the system settings first.",
     "confirmEnable": "Confirm to turn on the app lock",

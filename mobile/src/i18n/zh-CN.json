@@ -437,7 +437,7 @@
     "unlock": "解锁",
     "prompt": "解锁 OmniViewPlus",
     "rowTitle": "使用生物识别解锁",
-    "rowSubtitle": "打开 App 及离开超过 5 分钟后，需要验证面容或指纹。",
+    "rowSubtitle": "打开 App 及离开超过 $t(common.minutes, {\"count\": {{minutes}}})后，需要验证面容或指纹。",
     "noHardware": "此设备没有生物识别传感器。",
     "notEnrolled": "请先在系统设置中录入面容或指纹。",
     "confirmEnable": "验证以开启应用锁",

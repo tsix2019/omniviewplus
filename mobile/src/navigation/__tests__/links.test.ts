@@ -52,6 +52,12 @@ describe('links', () => {
     expect(statusPageUrl('https://mon.example.com/ovp', 'home lab')).toBe('https://mon.example.com/ovp/status/home%20lab');
   });
 
+  it('rejects unsafe ids and encodes slugs', () => {
+    expect(parseIdParam('12345678901234567')).toBeNull();
+    expect(parseIdParam('9007199254740993')).toBeNull();
+    expect(statusPageUrl('https://mon.example.com', 'a/b?c#d')).toBe('https://mon.example.com/status/a%2Fb%3Fc%23d');
+  });
+
   it('opens an alert of the hub named in a push', () => {
     useHubs.setState({ hubs: [hub('a', 'inst-a'), hub('b', 'inst-b'), hub('c', 'inst-c', true)], activeHubId: 'a' });
     expect(hubForInstance(useHubs.getState(), 'inst-c')).toBeNull();
