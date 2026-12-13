@@ -69,9 +69,9 @@
   - 同一文件还安装 `TextDecoderStream`；`ReadableStream` 由 Metro 注入。`TextDecoder` 本身依赖 Hermes，Expo 不补。
   - 所以 SSE 客户端自带增量 UTF-8 解码器（计划 2 预检 C3）。
   - Hermes 上的流式解码与长连接行为：未验证（无模拟器）。
-- **安全存储**：`expo-secure-store` 的 `keychainAccessible: AFTER_FIRST_UNLOCK`、`requireAuthentication`，以及 `get/set/deleteItemAsync(key, options?)`（类型）。
+- **安全存储**：`expo-secure-store` 的 `keychainAccessible: AFTER_FIRST_UNLOCK`、`requireAuthentication`，以及 `get/set/deleteItemAsync(key, options?)`（类型）。钥匙串的可访问级别与 `requireAuthentication` 的实际行为：未验证（无模拟器、无 Mac）。
 - **相机**：`CameraView` 的 `barcodeScannerSettings`、`onBarcodeScanned`（结果含 `data`、`type`），以及 `useCameraPermissions()` 返回的三元组（类型）。扫码：未验证。
-- **本地化**：`getLocales()` 返回的元素含 `languageTag`、`languageCode`，其中 `languageCode` 可能为 `null`（类型）。
+- **本地化**：`getLocales()` 返回的元素含 `languageTag`、`languageCode`，其中 `languageCode` 可能为 `null`（类型）。设备上的实际返回值和插件生成的语言资源在真机上的效果：未验证。
 - **安卓构建配置**：`expo prebuild --platform android --clean --no-install` 在 Windows 上不需要 Android SDK 就能完成（本机）。
   - 生成的清单含 `android.permission.CAMERA`、`android:usesCleartextTraffic="true"` 和 `ovp` scheme。
   - `namespace`/`applicationId` 为 `com.tsix2019.omniviewplus`。
@@ -79,11 +79,12 @@
 - **iOS 构建配置**：Windows 上的 Expo CLI 会跳过 iOS prebuild；在 Linux 容器（`node:24-bookworm-slim`）里可以完成（本机 Docker）。
   - 生成的 `Info.plist` 含 `NSAppTransportSecurity.NSAllowsArbitraryLoads = true`、`NSCameraUsageDescription`、URL scheme `ovp` 和 `CFBundleLocalizations`（`en`、`zh-Hans`）。
   - 部署目标为 iOS 16.4。
+  - `expo-secure-store` 的配置插件会自动加入默认的 `NSFaceIDUsageDescription`（英文的「访问 Face ID 生物识别数据」说明）。计划 3 的生物识别锁屏若要自己的说明文字，需在插件选项 `faceIDPermission` 里设置。
   - `xcodebuild` 与模拟器：未验证（无 Mac）。
 - **打包**：`/mobile` 是独立的 pnpm 工程，用 `node-linker=hoisted` 与 `packageManager: pnpm@10.34.9`，不需要 pnpm workspace。
   - `expo export --platform android` 能打出 Hermes 字节码包（本机），说明 Metro 和自动链接在这种布局下可用。
-- **路由**：总览位于 `/overview`（`app/(tabs)/overview/`），因为 `app/index.tsx` 与 `app/(tabs)/index.tsx` 会争用同一路径 `/`。每个标签是一个目录，内含自己的栈，以获得原生大标题头部。
-- **接口类型**：与网页共用 `web/scripts/gen-api.mjs`。为它加一个输出路径参数，复用网页锁定的 `openapi-typescript` 7.13.0。不另写生成器，也不用 `pnpm dlx`。
+- **路由**：总览位于 `/overview`（`app/(tabs)/overview/`），因为 `app/index.tsx` 与 `app/(tabs)/index.tsx` 会争用同一路径 `/`。每个标签是一个目录，内含自己的栈，以获得原生大标题头部。（计划的设计决定，不是核对结果；实际路由在计划 2 的 Task 14–16 实现，运行效果：未验证。）
+- **接口类型**：与网页共用 `web/scripts/gen-api.mjs`。为它加一个输出路径参数，复用网页锁定的 `openapi-typescript` 7.13.0。不另写生成器，也不用 `pnpm dlx`。（预检 A4/B2 的决定，计划 2 的 Task 3 实现；`check:api` 本机通过。）
 - **服务端手机接口**（核对 `proto/openapi.yaml`，并用本机开发服务端 curl 实测）：
   - 配对请求 `MobilePairCompleteRequest`：`{code, key?, name (1–64), platform: ios|android, app_version? (≤32)}`，`additionalProperties: false`。
     - 实测 `name` 超长时返回 `400 bad_request`，所以要按码点截断后再发送。

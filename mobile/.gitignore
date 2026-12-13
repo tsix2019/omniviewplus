@@ -6,3 +6,14 @@ dist/
 coverage/
 expo-env.d.ts
 *.tsbuildinfo
+
+# Signing material and service configs never belong in the repository
+*.jks
+*.keystore
+*.p8
+*.p12
+*.key
+*.mobileprovision
+.env*.local
+google-services.json
+GoogleService-Info.plist
