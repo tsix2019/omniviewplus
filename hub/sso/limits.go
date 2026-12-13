@@ -1,11 +1,11 @@
 package sso
 
 import (
-	"net/netip"
 	"sync"
 	"time"
 
 	"github.com/tsix2019/omniviewplus/internal/clock"
+	"github.com/tsix2019/omniviewplus/internal/ratelimit"
 )
 
 const (
@@ -51,19 +51,7 @@ func newRateLimiter(clk clock.Clock, limit int, window time.Duration) *rateLimit
 }
 
 func rateKey(client string) string {
-	a, err := netip.ParseAddr(client)
-	if err != nil {
-		return client
-	}
-	a = a.Unmap()
-	if a.Is4() {
-		return a.String()
-	}
-	p, err := a.WithZone("").Prefix(64)
-	if err != nil {
-		return client
-	}
-	return p.String()
+	return ratelimit.Key(client)
 }
 
 // allow records one request for client. Over the limit it returns false and

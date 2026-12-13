@@ -1,11 +1,11 @@
 package statuspage
 
 import (
-	"net/netip"
 	"sync"
 	"time"
 
 	"github.com/tsix2019/omniviewplus/internal/clock"
+	"github.com/tsix2019/omniviewplus/internal/ratelimit"
 )
 
 // rateMaxKeys caps the keys the limiter tracks (D20), as auth.Limiter does
@@ -54,19 +54,7 @@ func newRateLimiter(clk clock.Clock, limit int, window time.Duration) *rateLimit
 // its /64 with any zone dropped. Anything that is not an address is used
 // as is.
 func rateKey(client string) string {
-	a, err := netip.ParseAddr(client)
-	if err != nil {
-		return client
-	}
-	a = a.Unmap()
-	if a.Is4() {
-		return a.String()
-	}
-	p, err := a.WithZone("").Prefix(64)
-	if err != nil {
-		return client
-	}
-	return p.String()
+	return ratelimit.Key(client)
 }
 
 // allow records one request for key. When the key is over its limit it
