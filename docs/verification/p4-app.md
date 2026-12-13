@@ -164,3 +164,13 @@ iOS 各行需要 Mac。iOS 模拟器访问本机服务端用 `localhost`：服�
 | # | 检查 | 做法 | 期望 | 结果 |
 |---|---|---|---|---|
 | 10.1 | 登录锁定 | 手动输入页选「Use a password」，用 1.4 的 `locktest` 连续输错密码 5 次（`hub/auth/limiter.go`：`LoginMaxFailures = 5`，锁 15 分钟）。<br>模拟器经 `10.0.2.2` 访问时，服务端看到的来源地址和电脑上的浏览器相同，所以锁定期间网页面板也可能登录不了；这就是本节放在最后的原因。 | 第 5 次之后显示「Too many failed sign-in attempts. Try again in 15 minutes.」之类的剩余分钟数，「Sign in」按钮变灰。切到「Use a pairing code」时，这条提示不显示，「Pair」可以点；切回来提示仍在。到时间后「Sign in」恢复 | 未验证 |
+
+## 11. 离线缓存与安卓备份（p4-03 Task 3，可在第 10 节之前做）
+
+本机已经验证过的（Jest 与 prebuild，不必重做）：缓存只写成功的、轻量的查询（不写硬件清单、指标曲线、探测历史和状态页）；每条缓存记着取数时的服务端用户，写盘和恢复时都核对，服务端被退出、移除或换了用户登录时立即从磁盘删掉它的缓存；损坏的缓存和别的 App 版本写的缓存直接丢弃，不写日志；缓存里没有令牌。`expo prebuild --platform android` 生成的清单为 `android:allowBackup="false"`、`android:dataExtractionRules="@xml/ovp_data_extraction_rules"`、`android:fullBackupContent="@xml/ovp_backup_rules"`，两份规则只包含除 `SecureStore` 之外的共享偏好，不包含 AsyncStorage 所在的数据库 `RKStorage`。
+
+| # | 检查 | 做法 | 期望 | 结果 |
+|---|---|---|---|---|
+| 11.1 | 离线打开 | 需要 p4-03 的总览页。App 已登录、总览已显示设备时：<br>1. 打开飞行模式；<br>2. 从最近任务里划掉 App，再打开。 | 直接显示上次的设备列表（带「数据来自 N 分钟前」之类的提示），不白屏、不一直转圈；关掉飞行模式后几秒内刷新 | 未验证 |
+| 11.2 | 换用户不串数据 | 1. 以 `admin` 登录，看一眼总览；<br>2. 按 3.13 对同一地址用 `totptest` 登录；<br>3. 马上打开飞行模式，划掉 App 再打开。 | 不出现 `admin` 看到的数据（总览为空或显示需要联网），只可能出现 `totptest` 自己取过的数据 | 未验证 |
+| 11.3 | 安卓 12+ 设备间迁移不带走服务端列表与缓存 | 在安卓 12 或以上，App 已登录并看过总览：<br>1. `adb shell bmgr enabled`，若为 false 则 `adb shell bmgr enable true`；<br>2. `adb shell bmgr transport com.android.localtransport/.LocalTransport`；<br>3. 模拟设备间迁移：`adb shell settings put secure backup_local_transport_parameters 'is_encrypted=true,is_device_transfer=true'`；<br>4. `adb shell bmgr backupnow com.tsix2019.omniviewplus`；<br>5. 卸载后从同一个 APK 重新安装（`adb uninstall com.tsix2019.omniviewplus`，再 `adb install <APK>`），安装时系统会从本地传输恢复；<br>6. 打开 App；<br>7. 收尾：`adb shell settings delete secure backup_local_transport_parameters`。 | 重新安装后是全新状态：添加服务端首页，没有服务端记录，离线也看不到之前的设备列表。第 4 步若提示「Backup is not allowed」也算通过（没有数据离开手机），把原文记下来 | 未验证 |

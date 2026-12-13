@@ -42,6 +42,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       blockedPermissions: channel === 'store' ? [INSTALL_PERMISSION] : [],
       // The query cache (phase 4 plan 3) is plain AsyncStorage on disk. Keep it,
       // and the hub list, out of Android auto backup (p4-03 preflight C3).
+      // Android 12+ device transfer ignores this; plugins/withAndroidDataRules.js covers it.
       allowBackup: false,
     },
     // Translated Info.plist strings (iOS only). InfoPlist.strings does not
@@ -49,7 +50,9 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     locales: { en: './locales/en.json', 'zh-Hans': './locales/zh-Hans.json' },
     plugins: [
       'expo-router',
-      'expo-secure-store',
+      // The app installs its own Android backup and device-transfer rules
+      // (./plugins/withAndroidDataRules.js), which keep secure-store's exclusion.
+      ['expo-secure-store', { configureAndroidBackup: false }],
       [
         'expo-camera',
         {
@@ -61,6 +64,9 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       ['expo-build-properties', { android: { usesCleartextTraffic: true } }],
       // Overrides the default Face ID text that expo-secure-store adds.
       ['expo-local-authentication', { faceIDPermission: 'Allow $(PRODUCT_NAME) to use Face ID to unlock the app.' }],
+      // Keeps AsyncStorage (hub list, preferences, query cache) and secure-store
+      // data out of Android cloud backup and device-to-device transfer.
+      './plugins/withAndroidDataRules',
     ],
     extra: { channel },
   };

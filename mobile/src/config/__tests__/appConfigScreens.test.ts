@@ -36,6 +36,7 @@ describe('app.config for the data screens', () => {
       'expo-localization',
       'expo-build-properties',
       'expo-local-authentication',
+      './plugins/withAndroidDataRules',
     ]);
   });
 
