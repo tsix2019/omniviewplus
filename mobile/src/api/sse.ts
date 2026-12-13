@@ -14,8 +14,11 @@ export interface SseParser {
  * any size; it calls onMessage once per complete event.
  */
 export function createSseParser(onMessage: (message: SseMessage) => void): SseParser {
-  // The unfinished last line; it never holds a CR or LF.
-  let buffer = '';
+  // The pieces of the unfinished last line; they never hold a CR or LF.
+  // Kept as pieces and joined once the line ends: appending each chunk to
+  // one string and indexing it made V8 copy the whole line on every chunk,
+  // which is quadratic for a long line that arrives in many small chunks.
+  let pieces: string[] = [];
   let started = false;
   // The previous chunk ended in CR: a LF at the start of the next one belongs to it.
   let skipLf = false;
@@ -54,22 +57,28 @@ export function createSseParser(onMessage: (message: SseMessage) => void): SsePa
       }
       // Only the new text can hold line ends, so a long line that arrives
       // in many chunks is not scanned again and again.
-      let i = buffer.length;
-      buffer += chunk;
       let start = 0;
-      for (; i < buffer.length; i += 1) {
-        const ch = buffer[i];
+      for (let i = 0; i < chunk.length; i += 1) {
+        const ch = chunk[i];
         if (ch !== '\n' && ch !== '\r') continue;
-        line(buffer.slice(start, i));
+        const tail = chunk.slice(start, i);
+        if (pieces.length === 0) {
+          line(tail);
+        } else {
+          pieces.push(tail);
+          const text = pieces.join('');
+          pieces = [];
+          line(text);
+        }
         if (ch === '\r') {
           // CR, LF and CRLF all end a line. A CR ends it at once, so an event
           // is not held back until the next chunk arrives.
-          if (i + 1 === buffer.length) skipLf = true;
-          else if (buffer[i + 1] === '\n') i += 1;
+          if (i + 1 === chunk.length) skipLf = true;
+          else if (chunk[i + 1] === '\n') i += 1;
         }
         start = i + 1;
       }
-      buffer = buffer.slice(start);
+      if (start < chunk.length) pieces.push(chunk.slice(start));
     },
   };
 }
