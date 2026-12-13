@@ -1,0 +1,209 @@
+name: mobile
+
+# The mobile app (mobile/, phase 4).
+#
+# Check mode (pull requests and pushes to main that touch the app or what it
+# is generated from or tested against): type check, lint, Jest, the script
+# tests, the generated files (src/api/schema.d.ts from proto/openapi.yaml,
+# src/config/meta.ts from proto/meta and internal/ghrelease/pubkey.go), the
+# Android manifests of both channels and the iOS entitlements (check:manifest,
+# config only), and a debug build of both Android channels. Started by hand
+# (workflow_dispatch), it also archives the iOS app without signing, to try
+# the macOS build outside a release.
+#
+# Not verified (user decision 2): nothing here has run yet. The Gradle and
+# Xcode builds were never run on this project, locally or in CI; only the JS
+# checks and expo prebuild ran on the maintainer's machine. See
+# docs/verification/p4-release.md.
+#
+# Rules (the same hardening as release.yml):
+# - Top-level permissions are empty; each job grants itself only what it
+#   needs. Every checkout keeps no credentials. No job gets a secret.
+# - The whole repository is checked out (no sparse checkout): the tests read
+#   the shared test vectors in internal/semver/testdata and
+#   internal/ghrelease/testdata, gen-meta reads proto/meta/meta.go,
+#   internal/ghrelease/pubkey.go and site/scripts/check-meta.mjs, and
+#   check:api runs web/scripts/gen-api.mjs with web/'s own dependencies.
+#   Those paths are in the filters below.
+# - Formatting (Prettier) is not checked: Prettier is not pinned in
+#   mobile/package.json, and pinning it means reformatting 78 files first
+#   (p4-carry-plan4.md), which is left for a change of its own.
+# - The Maestro smoke test on an emulator is not here yet: its scripts
+#   (mobile/scripts/e2e-*.sh, p4-04 Task 13) do not exist yet.
+on:
+  pull_request:
+    paths:
+      - "mobile/**"
+      - "proto/openapi.yaml"
+      - "proto/meta/**"
+      - "internal/ghrelease/pubkey.go"
+      - "internal/ghrelease/testdata/**"
+      - "internal/semver/testdata/**"
+      - "web/scripts/gen-api.mjs"
+      - "web/package.json"
+      - "web/pnpm-lock.yaml"
+      - "site/scripts/check-meta.mjs"
+      - ".github/workflows/mobile.yml"
+  push:
+    branches: [main]
+    paths:
+      - "mobile/**"
+      - "proto/openapi.yaml"
+      - "proto/meta/**"
+      - "internal/ghrelease/pubkey.go"
+      - "internal/ghrelease/testdata/**"
+      - "internal/semver/testdata/**"
+      - "web/scripts/gen-api.mjs"
+      - "web/package.json"
+      - "web/pnpm-lock.yaml"
+      - "site/scripts/check-meta.mjs"
+      - ".github/workflows/mobile.yml"
+  workflow_dispatch:
+
+permissions: {}
+
+env:
+  # Expo CLI telemetry off (p4-02 preflight C7); CI=1 also keeps it
+  # non-interactive.
+  EXPO_NO_TELEMETRY: "1"
+  EXPO_NO_GIT_STATUS: "1"
+  CI: "1"
+
+jobs:
+  check:
+    name: Types, lint, tests, generated files, manifests
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: |
+            mobile/pnpm-lock.yaml
+            web/pnpm-lock.yaml
+
+      # check:api runs the web panel's generator (web/scripts/gen-api.mjs)
+      # with web/'s openapi-typescript, so web/ is installed first.
+      - name: Install
+        run: |
+          pnpm --dir web install --frozen-lockfile
+          pnpm --dir mobile install --frozen-lockfile
+
+      - run: pnpm --dir mobile run typecheck
+      - run: pnpm --dir mobile run lint
+      - run: pnpm --dir mobile run test --ci
+      - run: pnpm --dir mobile run test:scripts
+      - run: pnpm --dir mobile run check:api
+      - run: pnpm --dir mobile run check:meta
+
+      # Prebuilds Android for both channels (REQUEST_INSTALL_PACKAGES only in
+      # direct, the permission list, backup rules, widgets, release-signing
+      # hook) and reads the iOS entitlements after every config plugin (no
+      # push or time-sensitive entitlement without OVP_IOS_PUSH=1, P4-r).
+      - name: Manifests and entitlements of both channels
+        run: pnpm --dir mobile run check:manifest
+
+  android:
+    name: Android debug build (${{ matrix.channel }})
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        channel: [direct, store]
+    env:
+      OVP_CHANNEL: ${{ matrix.channel }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: mobile/pnpm-lock.yaml
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+          cache-dependency-path: mobile/pnpm-lock.yaml
+
+      - run: pnpm --dir mobile install --frozen-lockfile
+
+      - name: Prebuild
+        working-directory: mobile
+        run: node scripts/expo.mjs prebuild --platform android --clean --no-install
+
+      # The debug key: this build only shows that the native project compiles.
+      - name: Build
+        working-directory: mobile/android
+        run: ./gradlew assembleDebug --no-daemon
+
+  ios:
+    name: iOS archive without signing
+    needs: check
+    if: github.event_name == 'workflow_dispatch'
+    # Xcode 26 on the macOS 26 image (runner-images README, 2026-12): React
+    # Native 0.88 needs Xcode 16.1 or later, and the app uses the iOS 26
+    # SDK. The "xcode-27" image is not a label actionlint knows, so it is not
+    # used (p4-04 preflight A16).
+    runs-on: macos-26
+    permissions:
+      contents: read
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      OVP_CHANNEL: direct
+      # The published IPA's configuration: no push, no time-sensitive
+      # entitlement (P4-b, P4-r).
+      OVP_IOS_PUSH: ""
+      OVP_APS_ENV: ""
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: mobile/pnpm-lock.yaml
+
+      - run: pnpm --dir mobile install --frozen-lockfile
+
+      # Also runs pod install.
+      - name: Prebuild
+        working-directory: mobile
+        run: node scripts/expo.mjs prebuild --platform ios --clean
+
+      - name: Archive without signing
+        working-directory: mobile
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          xcodebuild -workspace ios/OmniViewPlus.xcworkspace -scheme OmniViewPlus -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/OmniViewPlus.xcarchive" archive \
+            CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO
+          test -d "$RUNNER_TEMP/OmniViewPlus.xcarchive/Products/Applications/OmniViewPlus.app"
