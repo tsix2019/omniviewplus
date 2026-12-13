@@ -1,0 +1,113 @@
+{
+  "common": {
+    "appName": "OmniViewPlus",
+    "retry": "Try again",
+    "cancel": "Cancel",
+    "back": "Back",
+    "errorTitle": "Something went wrong",
+    "loading": "Loading…"
+  },
+  "tabs": {
+    "overview": "Overview",
+    "alerts": "Alerts",
+    "attention": "Attention",
+    "settings": "Settings"
+  },
+  "severity": {
+    "info": "Info",
+    "warning": "Warning",
+    "critical": "Critical"
+  },
+  "status": {
+    "online": "Online",
+    "offline": "Offline",
+    "unknown": "Unknown"
+  },
+  "errors": {
+    "unknown": "Something went wrong. Try again.",
+    "network": "Cannot reach the server. Check the address and your network. If the server does not use HTTPS, enter the full address starting with http://.",
+    "timeout": "The server took too long to respond.",
+    "aborted": "The request was cancelled.",
+    "bad_response": "The server sent a response the app does not understand.",
+    "internal": "The server reported an error. Try again later.",
+    "unauthorized": "You are signed out of this server. Add it again to continue.",
+    "forbidden": "Your account is not allowed to do this.",
+    "not_found": "Not found.",
+    "rate_limited": "Too many attempts. Wait a moment and try again.",
+    "invalid_credentials": "Wrong user name or password.",
+    "totp_required": "Enter your two-step verification code.",
+    "invalid_totp": "The verification code is not correct.",
+    "locked": "Too many failed sign-in attempts. Try again in {{minutes}} minutes.",
+    "setup_required": "This server has not been set up yet. Open its web panel first.",
+    "password_change_required": "Change your password in the web panel before signing in here.",
+    "session_required": "This action can only be done in the web panel.",
+    "too_many_streams": "This account has too many live connections open.",
+    "invalid_pair_code": "The pairing code is wrong or has expired. Create a new one in the web panel.",
+    "too_many_devices": "This account already has the maximum of 20 phones. Revoke one in the web panel (Account → Mobile devices) and try again.",
+    "password_login_disabled": "Password sign-in is limited to administrators. Pair this phone with the QR code from the web panel instead.",
+    "hub_too_old": "This server does not support the mobile app yet. Update the server first.",
+    "not_hub": "This address does not look like an OmniViewPlus server."
+  },
+  "connect": {
+    "subtitle": "Add your OmniViewPlus server to get started.",
+    "scan": "Scan the pairing QR code",
+    "manual": "Enter the address manually",
+    "oidcHint": "In the web panel open Account → Mobile devices → Add a phone to show the QR code. Accounts that sign in with single sign-on must pair by QR code.",
+    "reauthTitle": "Signed out",
+    "reauthMessage": "This phone was signed out of {{name}}. Add the server again to continue.",
+    "scanTitle": "Scan QR code",
+    "scanHint": "Point the camera at the pairing QR code shown in the web panel.",
+    "scanInvalid": "This is not an OmniViewPlus pairing code.",
+    "cameraDeniedTitle": "Camera access is needed",
+    "cameraDeniedMessage": "The camera is only used to scan the pairing QR code. You can also enter the address manually.",
+    "cameraGrant": "Allow camera access",
+    "cameraOpenSettings": "Open system settings",
+    "manualTitle": "Add a server",
+    "urlLabel": "Server address",
+    "urlHelper": "For example https://mon.example.com or http://192.168.1.10:4399. Without a scheme, https is used.",
+    "urlRequired": "Enter the server address.",
+    "urlInvalid": "This is not a valid address.",
+    "modeLabel": "How to sign in",
+    "modeCode": "Use a pairing code",
+    "modePassword": "Use a password",
+    "codeLabel": "Pairing code",
+    "codeHelper": "The 8-digit code shown under the QR code in the web panel. It is valid for 5 minutes.",
+    "codeInvalid": "The pairing code has 8 digits.",
+    "usernameLabel": "User name",
+    "passwordLabel": "Password",
+    "totpLabel": "Two-step verification code",
+    "required": "This field is required.",
+    "submitPair": "Pair",
+    "submitLogin": "Sign in",
+    "insecureTitle": "Unencrypted connection",
+    "insecureMessage": "This address uses http. Your sign-in details and monitoring data can be read by anyone on the network path. Use https if you can.",
+    "insecureConfirm": "I understand, continue without encryption",
+    "pairTitle": "Pair this phone",
+    "pairServer": "Server",
+    "pairInvalidTitle": "Invalid pairing link",
+    "pairInvalidMessage": "The link is incomplete. Scan the QR code again or enter the address manually."
+  },
+  "overview": {
+    "placeholderTitle": "Connected to {{hub}}",
+    "placeholderMessage": "Signed in as {{user}}. Devices will be listed here.",
+    "liveLabel": "Live updates",
+    "liveConnecting": "Connecting…",
+    "liveOpen": "Connected",
+    "liveReconnecting": "Reconnecting…",
+    "liveClosed": "Not connected",
+    "liveEvents": "{{n}} live events received"
+  },
+  "alerts": {
+    "placeholderTitle": "Alerts",
+    "placeholderMessage": "Firing and past alerts will be listed here."
+  },
+  "attention": {
+    "placeholderTitle": "Needs attention",
+    "placeholderMessage": "Items the server flags for attention will be listed here."
+  },
+  "settings": {
+    "placeholderTitle": "Settings",
+    "placeholderMessage": "Servers, notifications, appearance and language will be managed here.",
+    "addHub": "Add a server"
+  }
+}

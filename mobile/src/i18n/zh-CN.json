@@ -1,0 +1,113 @@
+{
+  "common": {
+    "appName": "OmniViewPlus",
+    "retry": "重试",
+    "cancel": "取消",
+    "back": "返回",
+    "errorTitle": "出错了",
+    "loading": "正在加载…"
+  },
+  "tabs": {
+    "overview": "总览",
+    "alerts": "告警",
+    "attention": "关注",
+    "settings": "设置"
+  },
+  "severity": {
+    "info": "提示",
+    "warning": "警告",
+    "critical": "严重"
+  },
+  "status": {
+    "online": "在线",
+    "offline": "离线",
+    "unknown": "未知"
+  },
+  "errors": {
+    "unknown": "出错了，请重试。",
+    "network": "无法连接服务端。请检查地址和网络；如果服务端没有启用 HTTPS，请输入以 http:// 开头的完整地址。",
+    "timeout": "服务端响应超时。",
+    "aborted": "请求已取消。",
+    "bad_response": "服务端返回了无法识别的内容。",
+    "internal": "服务端出错，请稍后再试。",
+    "unauthorized": "已退出该服务端，请重新添加。",
+    "forbidden": "当前账号没有权限执行此操作。",
+    "not_found": "未找到。",
+    "rate_limited": "尝试过于频繁，请稍后再试。",
+    "invalid_credentials": "用户名或密码错误。",
+    "totp_required": "请输入两步验证码。",
+    "invalid_totp": "验证码不正确。",
+    "locked": "登录失败次数过多，请 {{minutes}} 分钟后再试。",
+    "setup_required": "该服务端尚未完成初始化，请先打开它的网页面板。",
+    "password_change_required": "请先在网页面板修改密码，再在这里登录。",
+    "session_required": "此操作只能在网页面板中进行。",
+    "too_many_streams": "该账号的实时连接数已达上限。",
+    "invalid_pair_code": "配对码错误或已过期，请在网页面板重新生成。",
+    "too_many_devices": "该账号的手机已达上限（20 台）。请在网页面板「账号 → 手机设备」中吊销一台后再试。",
+    "password_login_disabled": "密码登录仅限管理员使用。请改用网页面板上的二维码为这台手机配对。",
+    "hub_too_old": "该服务端还不支持手机 App，请先升级服务端。",
+    "not_hub": "这个地址不像是 OmniViewPlus 服务端。"
+  },
+  "connect": {
+    "subtitle": "添加你的 OmniViewPlus 服务端即可开始使用。",
+    "scan": "扫描配对二维码",
+    "manual": "手动输入地址",
+    "oidcHint": "在网页面板打开「账号 → 手机设备 → 添加手机」即可显示二维码。使用单点登录的账号只能通过扫码配对。",
+    "reauthTitle": "已退出登录",
+    "reauthMessage": "这台手机已在 {{name}} 退出登录，请重新添加该服务端。",
+    "scanTitle": "扫描二维码",
+    "scanHint": "将相机对准网页面板上显示的配对二维码。",
+    "scanInvalid": "这不是 OmniViewPlus 的配对二维码。",
+    "cameraDeniedTitle": "需要相机权限",
+    "cameraDeniedMessage": "相机只用于扫描配对二维码。你也可以手动输入地址。",
+    "cameraGrant": "允许使用相机",
+    "cameraOpenSettings": "打开系统设置",
+    "manualTitle": "添加服务端",
+    "urlLabel": "服务端地址",
+    "urlHelper": "例如 https://mon.example.com 或 http://192.168.1.10:4399。未写协议时按 https 连接。",
+    "urlRequired": "请输入服务端地址。",
+    "urlInvalid": "地址格式不正确。",
+    "modeLabel": "登录方式",
+    "modeCode": "使用配对码",
+    "modePassword": "使用账号密码",
+    "codeLabel": "配对码",
+    "codeHelper": "网页面板二维码下方的 8 位数字配对码，5 分钟内有效。",
+    "codeInvalid": "配对码为 8 位数字。",
+    "usernameLabel": "用户名",
+    "passwordLabel": "密码",
+    "totpLabel": "两步验证码",
+    "required": "此项必填。",
+    "submitPair": "配对",
+    "submitLogin": "登录",
+    "insecureTitle": "连接未加密",
+    "insecureMessage": "该地址使用 http，登录信息和监控数据可能被网络路径上的任何人读取。条件允许时请使用 https。",
+    "insecureConfirm": "我已了解风险，仍然继续",
+    "pairTitle": "配对这台手机",
+    "pairServer": "服务端",
+    "pairInvalidTitle": "配对链接无效",
+    "pairInvalidMessage": "链接不完整。请重新扫描二维码，或手动输入地址。"
+  },
+  "overview": {
+    "placeholderTitle": "已连接到 {{hub}}",
+    "placeholderMessage": "当前以 {{user}} 身份登录。设备将显示在这里。",
+    "liveLabel": "实时更新",
+    "liveConnecting": "正在连接…",
+    "liveOpen": "已连接",
+    "liveReconnecting": "正在重新连接…",
+    "liveClosed": "未连接",
+    "liveEvents": "已收到 {{n}} 条实时事件"
+  },
+  "alerts": {
+    "placeholderTitle": "告警",
+    "placeholderMessage": "进行中和历史告警将显示在这里。"
+  },
+  "attention": {
+    "placeholderTitle": "需要关注",
+    "placeholderMessage": "服务端标记为需要关注的条目将显示在这里。"
+  },
+  "settings": {
+    "placeholderTitle": "设置",
+    "placeholderMessage": "服务端、通知、外观和语言将在这里管理。",
+    "addHub": "添加服务端"
+  }
+}
