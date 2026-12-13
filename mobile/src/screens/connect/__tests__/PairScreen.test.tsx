@@ -60,7 +60,9 @@ describe('PairScreen', () => {
 
   it('explains a failed pairing', async () => {
     expoRouter.useLocalSearchParams.mockReturnValue({ u: 'https://hub.example.com', c: '12345678', k: KEY });
-    actions.connectWithScan.mockRejectedValueOnce(new ApiError({ kind: 'http', status: 401, code: 'invalid_pair_code' }));
+    actions.connectWithScan.mockRejectedValueOnce(
+      new ApiError({ kind: 'http', status: 401, code: 'invalid_pair_code' }),
+    );
     await renderWithProviders(<PairScreen />);
     await fireEvent.press(screen.getByRole('button', { name: 'Pair' }));
     expect(

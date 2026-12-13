@@ -130,7 +130,9 @@ describe('ManualScreen', () => {
         message: 'password sign-in is disabled; use single sign-on',
       }),
     );
-    actions.connectWithCode.mockRejectedValueOnce(new ApiError({ kind: 'http', status: 409, code: 'too_many_devices' }));
+    actions.connectWithCode.mockRejectedValueOnce(
+      new ApiError({ kind: 'http', status: 409, code: 'too_many_devices' }),
+    );
     await renderWithProviders(<ManualScreen />);
     await typeInto('Server address', 'hub.example.com');
     await typeInto('Pairing code', '12345678');
@@ -155,9 +157,7 @@ describe('ManualScreen', () => {
     await typeInto('Username', 'admin');
     await typeInto('Password', 'pw');
     await fireEvent.press(screen.getByRole('button', { name: 'Sign in' }));
-    expect(
-      await screen.findByText('Too many failed sign-in attempts. Try again in 10 minutes.'),
-    ).toBeOnTheScreen();
+    expect(await screen.findByText('Too many failed sign-in attempts. Try again in 10 minutes.')).toBeOnTheScreen();
     expect(screen.getByRole('button', { name: 'Sign in' })).toBeDisabled();
   });
 
