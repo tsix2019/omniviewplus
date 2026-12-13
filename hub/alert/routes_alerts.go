@@ -62,6 +62,22 @@ func (e *Engine) listAlerts(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+// getAlert returns one alert, firing or resolved.
+func (e *Engine) getAlert(w http.ResponseWriter, r *http.Request) error {
+	id, err := pathID(r)
+	if err != nil {
+		return err
+	}
+	a, err := e.st.GetAlert(r.Context(), id)
+	if errors.Is(err, store.ErrNotFound) {
+		return notFound("alert")
+	} else if err != nil {
+		return err
+	}
+	api.WriteJSON(w, http.StatusOK, toAlertJSON(a))
+	return nil
+}
+
 // ackAlert records who acknowledged an alert. The engine stops repeating an
 // acknowledged alert, so the in-memory copy is updated as well.
 func (e *Engine) ackAlert(s *api.Server) api.HandlerFunc {

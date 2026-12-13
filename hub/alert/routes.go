@@ -16,6 +16,7 @@ import (
 // RegisterRoutes mounts the alert-related REST routes on the API server.
 func (e *Engine) RegisterRoutes(s *api.Server) {
 	s.Handle("GET /api/v1/alerts", auth.RoleViewer, e.listAlerts)
+	s.Handle("GET /api/v1/alerts/{id}", auth.RoleViewer, e.getAlert)
 	s.Handle("POST /api/v1/alerts/{id}/ack", auth.RoleOperator, e.ackAlert(s))
 
 	s.Handle("GET /api/v1/rules", auth.RoleViewer, e.listRules)

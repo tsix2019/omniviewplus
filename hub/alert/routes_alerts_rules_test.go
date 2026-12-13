@@ -3,6 +3,7 @@ package alert
 import (
 	"fmt"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -356,6 +357,29 @@ func TestAlertsAPIAlertWithoutDevice(t *testing.T) {
 	e.tick() // loading the firing alerts must not fail on the NULL device_id
 }
 
+// GET /api/v1/alerts/{id} returns the same alert JSON as the list, 404 for an
+// unknown id and for a non-canonical one.
+func TestGetAlert(t *testing.T) {
+	e := newAPIEnv(t)
+	dev := e.device("web-1", "")
+	e.rule(store.AlertRule{Name: "High CPU usage", Kind: "metric", Metric: "cpu.usage", Label: "", Threshold: 90})
+	e.sample(dev, "cpu.usage", "", 95)
+	e.tick()
+	id := e.firing()[0].ID
+
+	got := into[alertJSON](t, e.call(auth.RoleViewer, "GET", fmt.Sprintf("/api/v1/alerts/%d", id), nil), 200)
+	list := into[listJSON[alertJSON]](t, e.call(auth.RoleViewer, "GET", "/api/v1/alerts", nil), 200)
+	if len(list.Items) != 1 || !reflect.DeepEqual(got, list.Items[0]) {
+		t.Fatalf("single alert %+v differs from list item %+v", got, list.Items)
+	}
+	if got.ID != id || got.DeviceName != "web-1" || got.ResolvedAt != nil || got.Value == nil || *got.Value != 95 {
+		t.Fatalf("alert: %+v", got)
+	}
+	for _, path := range []string{"/api/v1/alerts/9999", "/api/v1/alerts/+1", fmt.Sprintf("/api/v1/alerts/0%d", id)} {
+		into[errorBody](t, e.call(auth.RoleViewer, "GET", path, nil), 404)
+	}
+}
+
 func TestRolesAlertsAndRules(t *testing.T) {
 	e := newAPIEnv(t)
 	dev := e.device("web-1", "")
@@ -367,6 +391,7 @@ func TestRolesAlertsAndRules(t *testing.T) {
 
 	e.checkRoles([]roleCase{
 		{"GET", "/api/v1/alerts", nil, auth.RoleViewer},
+		{"GET", fmt.Sprintf("/api/v1/alerts/%d", alertID), nil, auth.RoleViewer},
 		{"POST", fmt.Sprintf("/api/v1/alerts/%d/ack", alertID), nil, auth.RoleOperator},
 		{"GET", "/api/v1/rules", nil, auth.RoleViewer},
 		{"POST", "/api/v1/rules", ruleBody, auth.RoleOperator},
