@@ -25,6 +25,7 @@ import (
 	"github.com/tsix2019/omniviewplus/hub/ingest"
 	"github.com/tsix2019/omniviewplus/hub/installer"
 	"github.com/tsix2019/omniviewplus/hub/maintenance"
+	"github.com/tsix2019/omniviewplus/hub/mobile"
 	"github.com/tsix2019/omniviewplus/hub/notify"
 	"github.com/tsix2019/omniviewplus/hub/prober"
 	"github.com/tsix2019/omniviewplus/hub/promexport"
@@ -303,6 +304,10 @@ func (a *app) serve(ctx context.Context) (err error) {
 	engine.SetReportInterval(a.cfg.ReportInterval)
 	engine.RegisterRoutes(a.api)
 	a.background(engine.Run)
+
+	// Phase 4: the phone app's routes (pairing, sign-in, push registration,
+	// the list of paired phones). p4-01 Task 9 adds the app channel here.
+	mobile.New(mobile.Options{Store: a.st, Ingest: a.ing, Clock: a.clk, PublicURL: a.cfg.PublicURL}).RegisterRoutes(a.api)
 
 	// Probes the hub runs itself (runner=hub), and the heartbeat endpoint
 	// of push probes. A bad OVP_HUB_PROBE_ALLOW was already refused by

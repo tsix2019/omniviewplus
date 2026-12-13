@@ -2302,6 +2302,44 @@ paths:
           description: Revoked.
         default: { $ref: "#/components/responses/Error" }
 
+  /api/v1/users/{id}/mobile-devices:
+    get:
+      tags: [mobile]
+      operationId: listUserMobileDevices
+      summary: A user's paired phones (administrators)
+      description: "`404 not_found` when the user does not exist. Push tokens are never included."
+      x-min-role: admin
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: Every phone of the user, oldest first. Not paginated; next_cursor is always null.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MobileDeviceList" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/v1/users/{id}/mobile-devices/{device_id}:
+    delete:
+      tags: [mobile]
+      operationId: revokeUserMobileDevice
+      summary: Revoke any user's phone (administrators)
+      description: |
+        Both tokens of the phone stop working at once. Needs a cookie session (403
+        `session_required` with a token). A phone that does not belong to the user in the path
+        answers 404 `not_found`.
+      x-min-role: admin
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - name: device_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64, minimum: 1 }
+      responses:
+        "204":
+          description: Revoked.
+        default: { $ref: "#/components/responses/Error" }
+
 components:
   securitySchemes:
     cookieAuth:

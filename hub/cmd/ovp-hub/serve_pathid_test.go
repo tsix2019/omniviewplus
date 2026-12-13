@@ -60,7 +60,9 @@ func TestServeRefusesNonCanonicalPathIDs(t *testing.T) {
 	base = "http://" + s.addr
 
 	// Assumes every numeric path wildcard is named {id} and registered
-	// through api.Server (openapi.yaml's other wildcards are names or tokens).
+	// through api.Server (openapi.yaml's other wildcards are names or tokens),
+	// except {device_id} of an administrator's phone revoke, which always
+	// names the seeded phone 2 (phone 1 goes to /me/mobile-devices/{id}).
 	var withID []string
 	for _, rt := range registered {
 		if strings.Contains(rt.Pattern, "{id}") {
@@ -91,7 +93,7 @@ func TestServeRefusesNonCanonicalPathIDs(t *testing.T) {
 			continue
 		}
 		method, path, _ := strings.Cut(pattern, " ")
-		path = strings.NewReplacer("{kind}", "containers", "{name}", "web").Replace(path)
+		path = strings.NewReplacer("{kind}", "containers", "{name}", "web", "{device_id}", "2").Replace(path)
 		var refused string // the body of the 404 for a malformed id
 		for _, id := range bad {
 			p := strings.Replace(path, "{id}", id, 1)
@@ -166,12 +168,17 @@ func seedOneOfEach(t *testing.T, dir string) {
 	one("status page", id, err)
 	id, err = st.CreateStatusIncident(ctx, &store.StatusIncident{PageID: 1, Title: "i", Status: "investigating"}, now)
 	one("status incident", id, err)
+	// Two phones of the administrator: 1 for /me/mobile-devices/{id}, 2 for
+	// /users/{id}/mobile-devices/{device_id}; each route removes its own.
+	for n := int64(1); n <= 2; n++ {
+		_, tokHash := ingest.NewToken(ingest.PrefixMobile)
+		_, wgtHash := ingest.NewToken(ingest.PrefixWidget)
+		id, err = st.CreateMobileDevice(ctx, 1, "phone", "android", "0.6.0", tokHash, wgtHash, now)
+		if err != nil || id != n {
+			t.Fatalf("seed mobile device: id %d, %v; want id %d", id, err, n)
+		}
+	}
 }
-
-// notServedYet lists documented {id} paths whose handlers a later task of the
-// phone-app plan registers. That task (p4-01 Task 6) removes its entry here and
-// adds a mobile_devices row to seedOneOfEach.
-var notServedYet = map[string]bool{"/api/v1/me/mobile-devices/{id}": true}
 
 // openapiIDOperations lists "METHOD /path" for every operation of
 // proto/openapi.yaml whose path has an {id} parameter, sorted.
@@ -183,7 +190,7 @@ func openapiIDOperations(t *testing.T) []string {
 	}
 	var out []string
 	for path, item := range doc.Paths.Map() {
-		if !strings.Contains(path, "{id}") || notServedYet[path] {
+		if !strings.Contains(path, "{id}") {
 			continue
 		}
 		for method := range item.Operations() {
