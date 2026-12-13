@@ -69,6 +69,9 @@ function deps(over: Partial<PushDeps> = {}): PushDeps & { calls: string[] } {
     }),
     token: jest.fn(async () => TOKEN),
     sync: jest.fn(async () => undefined),
+    forgetToken: jest.fn(async () => {
+      calls.push('forgetToken');
+    }),
     ...over,
   };
 }
@@ -273,6 +276,48 @@ describe('disablePush', () => {
     await disablePush(d);
     expect(d.sync).toHaveBeenCalledWith(null);
     expect(usePrefs.getState().pushEnabled).toBe(false);
+  });
+
+  it('then deletes the FCM/APNs registration on the phone (review M5)', async () => {
+    usePrefs.setState({ pushEnabled: true });
+    const order: string[] = [];
+    const d = deps({
+      sync: jest.fn(async () => {
+        order.push('sync');
+      }),
+      forgetToken: jest.fn(async () => {
+        order.push('forgetToken');
+      }),
+    });
+    await disablePush(d);
+    expect(order).toEqual(['sync', 'forgetToken']);
+  });
+
+  it('keeps the registration when push was turned on again meanwhile', async () => {
+    usePrefs.setState({ pushEnabled: true });
+    const d = deps();
+    const disabling = disablePush(d);
+    usePrefs.getState().setPushEnabled(true);
+    await disabling;
+    expect(d.forgetToken).not.toHaveBeenCalled();
+  });
+
+  it('carries on when the platform cannot delete it (no Firebase, an older OS)', async () => {
+    usePrefs.setState({ pushEnabled: true });
+    const d = deps({
+      forgetToken: jest.fn(async () => {
+        throw new Error('Unregistering for notifications failed: FirebaseApp is not initialized');
+      }),
+    });
+    await expect(disablePush(d)).resolves.toBeUndefined();
+    expect(usePrefs.getState().pushEnabled).toBe(false);
+    // The queue still runs the next job.
+    await expect(refreshPushRegistration(deps())).resolves.toBeUndefined();
+  });
+
+  it('uses expo-notifications unregisterForNotificationsAsync by default', async () => {
+    await defaultPushDeps.forgetToken();
+    expect(Notifications.unregisterForNotificationsAsync).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -652,6 +697,19 @@ describe('native reads that never answer (review I3)', () => {
     expect(saved.b).toEqual({ registered: false, pushAvailable: true, error: null, at: 9 });
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     expect(fetchImpl.mock.calls[0]![0]).toBe('https://b.example.com/api/v1/mobile/push');
+  });
+
+  it('a token deletion that never answers does not hold back the next job', async () => {
+    jest.useFakeTimers();
+    usePrefs.setState({ pushEnabled: true });
+    const d = deps({ forgetToken: jest.fn(() => never<void>()) });
+    const disabling = disablePush(d);
+    const next = deps();
+    const refreshing = refreshPushRegistration(next);
+    await jest.advanceTimersByTimeAsync(NATIVE_TIMEOUT_MS);
+    await disabling;
+    await refreshing;
+    expect(next.ready).toHaveBeenCalled();
   });
 
   it('waits as long as the user needs for the permission prompt', async () => {

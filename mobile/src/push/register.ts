@@ -173,6 +173,13 @@ export interface PushDeps {
   channels(): Promise<void>;
   /** Builds the request from the preferences current when it is called. */
   sync(token: NativePushToken | null, hubIds?: readonly string[]): Promise<void>;
+  /**
+   * Deletes this phone's push registration with FCM (Firebase deleteToken)
+   * or APNs (unregisterForRemoteNotifications), so it stops being refreshed
+   * once the user turned push off (review M5). Rejects where the platform
+   * cannot, e.g. a build without Firebase; the next enable registers again.
+   */
+  forgetToken(): Promise<void>;
 }
 
 export const defaultPushDeps: PushDeps = {
@@ -190,6 +197,7 @@ export const defaultPushDeps: PushDeps = {
     const prefs = usePrefs.getState();
     return syncHubs(token, { minSeverity: prefs.pushMinSeverity, privacy: prefs.pushPrivacy }, defaultSyncDeps, hubIds);
   },
+  forgetToken: () => Notifications.unregisterForNotificationsAsync(),
 };
 
 // ---------------------------------------------------------------------------
@@ -294,15 +302,24 @@ export async function enablePush(deps: PushDeps = defaultPushDeps): Promise<Enab
 
 /**
  * The user turned push off: the switch reads off at once, then every hub
- * drops this phone's token after any PUT already under way. Failures are
- * retried by refreshPushRegistration.
+ * drops this phone's token after any PUT already under way, and the phone
+ * deletes its FCM/APNs registration (best effort, bounded; review M5).
+ * Failed unregistrations are retried by refreshPushRegistration.
  */
 export async function disablePush(deps: PushDeps = defaultPushDeps): Promise<void> {
   choice++;
   usePrefs.getState().setPushEnabled(false);
   await serialized(deps, async () => {
     // Turned on again meanwhile: that enable's own job registers.
-    if (!usePrefs.getState().pushEnabled) await deps.sync(null);
+    if (usePrefs.getState().pushEnabled) return;
+    await deps.sync(null);
+    if (usePrefs.getState().pushEnabled) return;
+    try {
+      await bounded(deps.forgetToken());
+    } catch {
+      // No Firebase in this build, or the platform did not answer: the hubs
+      // no longer hold the token, which is what stops the pushes.
+    }
   });
 }
 

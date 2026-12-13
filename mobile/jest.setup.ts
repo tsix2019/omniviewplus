@@ -200,6 +200,7 @@ jest.mock('expo-notifications', () => ({
     expires: 'never',
   })),
   getDevicePushTokenAsync: jest.fn(async () => ({ type: 'ios', data: 'ab'.repeat(32) })),
+  unregisterForNotificationsAsync: jest.fn(async () => undefined),
   addPushTokenListener: jest.fn(() => ({ remove: jest.fn() })),
   addNotificationReceivedListener: jest.fn(() => ({ remove: jest.fn() })),
   addNotificationResponseReceivedListener: jest.fn(() => ({ remove: jest.fn() })),
