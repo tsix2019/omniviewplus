@@ -20,7 +20,7 @@ import { useStoresHydrated } from '@/stores/hydration';
 import { usePrefs } from '@/stores/prefs';
 import { whenHydrated } from '@/stores/whenHydrated';
 import { autoCheckForUpdate } from '@/update/check';
-import { registerWidgetRefreshTask } from '@/widgets/backgroundTask';
+import { watchWidgetRefreshTask } from '@/widgets/backgroundTask';
 import { refreshWidgets } from '@/widgets/refresh';
 import { watchWidgets } from '@/widgets/watch';
 
@@ -86,11 +86,16 @@ export function AppServices(): null {
   useEffect(() => {
     if (!hydrated) return;
     requestPushRegistration().catch(ignore);
-    registerWidgetRefreshTask().catch(ignore);
+    // Registered only while a widget or the ongoing alert needs it (review M4).
+    const stopTask = watchWidgetRefreshTask();
     refreshWidgets().catch(ignore);
     // Also removes an APK left by an earlier run.
     autoCheckForUpdate().catch(ignore);
-    return watchWidgets();
+    const stopWatching = watchWidgets();
+    return () => {
+      stopWatching();
+      stopTask();
+    };
   }, [hydrated]);
 
   // Back in the foreground. TanStack's focusManager (data/network) refetches

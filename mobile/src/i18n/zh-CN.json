@@ -592,6 +592,8 @@
     "noDevices": "这个服务端还没有设备。",
     "selected": "已选择",
     "missingDevice": "设备 {{id}}（服务端上已没有）",
+    "backgroundRefresh": "在后台更新小组件",
+    "backgroundRefreshHint": "添加小组件后请打开此项。手机会大约每 15 分钟（由系统决定）向服务端获取一次小组件数据。关闭时，小组件在你打开 App 时更新；开启严重告警的常驻显示时，后台更新也会自动进行。",
     "refresh": "立即刷新小组件",
     "refreshed": "小组件已于 {{time}} 更新。",
     "refreshFailed": "无法连接服务端，小组件保留上次的数据。",

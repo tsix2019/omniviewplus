@@ -1,10 +1,12 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Switch } from 'react-native';
 
 import { Section } from '@/components/Section';
 import { useOverview } from '@/data/overview';
 import { useHubs } from '@/stores/hubs';
 import { usePrefs } from '@/stores/prefs';
+import { useTheme } from '@/theme/ThemeProvider';
 import { AppText, Banner, Button, Card, ListRow, Screen } from '@/ui';
 import { formatClock } from '@/widgets/labels';
 import { refreshWidgets, widgetHub, type RefreshOutcome } from '@/widgets/refresh';
@@ -40,6 +42,8 @@ export default function WidgetSettingsScreen() {
   const [limitHit, setLimitHit] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const background = usePrefs((s) => s.widgetBackgroundRefresh);
+  const { colors } = useTheme();
 
   const toggle = (deviceId: number) => {
     if (!hub) return;
@@ -120,6 +124,24 @@ export default function WidgetSettingsScreen() {
           </AppText>
         </Section>
       ) : null}
+
+      <Card padded={false}>
+        <ListRow
+          title={t('widgets.backgroundRefresh')}
+          subtitle={t('widgets.backgroundRefreshHint')}
+          chevron={false}
+          trailing={
+            <Switch
+              testID="widget-background-refresh"
+              accessibilityLabel={t('widgets.backgroundRefresh')}
+              value={background}
+              // watchWidgetRefreshTask registers or removes the background task on this change.
+              onValueChange={(value) => usePrefs.getState().setWidgetBackgroundRefresh(value)}
+              trackColor={{ true: colors.tint, false: colors.surfaceMuted }}
+            />
+          }
+        />
+      </Card>
 
       <Button label={t('widgets.refresh')} loading={refreshing} onPress={() => void refresh()} />
       {note ? (

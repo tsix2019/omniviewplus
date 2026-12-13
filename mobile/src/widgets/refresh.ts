@@ -9,6 +9,7 @@ import type { HubTokens } from '@/stores/secureTokens';
 import { whenHydrated } from '@/stores/whenHydrated';
 
 import { widgetLabels, type WidgetLabels } from './labels';
+import { ongoingAllowed } from './ongoingAllowed';
 import { buildWidgetProps, type WidgetPropsInput } from './props';
 import { ongoingAlert, widgetSet } from './registry';
 import { fetchSummary, type MobileSummary, type SummaryResult } from './summary';
@@ -94,11 +95,7 @@ export function defaultRefreshDeps(): RefreshDeps {
     tokens: (hubId) => getHubTokens(hubId),
     summary: (baseUrl, token, ids) => fetchSummary(baseUrl, token, ids),
     labels: () => widgetLabels((key, options) => (options ? i18n.t(key, options) : i18n.t(key))),
-    ongoingAllowed: (hub) => {
-      const prefs = usePrefs.getState();
-      const state = usePushStatus.getState().hubs[hub.id];
-      return prefs.pushEnabled && prefs.pushOngoing && state?.registered === true && state.pushAvailable;
-    },
+    ongoingAllowed,
     // Until the user's choice is known, details count as hidden (review I2).
     hideDetails: () => !isStoreLoaded(usePrefs) || usePrefs.getState().pushPrivacy === 'generic',
     ready: async () => {

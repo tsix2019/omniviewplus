@@ -592,6 +592,8 @@
     "noDevices": "This server has no devices yet.",
     "selected": "Selected",
     "missingDevice": "Device {{id}} (no longer on the server)",
+    "backgroundRefresh": "Update widgets in the background",
+    "backgroundRefreshHint": "Turn this on once you have added a widget. The phone then asks the server for the widget data about every 15 minutes (the system decides when). While it is off, the widgets update when you open the app; the ongoing alert for critical alerts keeps background updates on by itself.",
     "refresh": "Refresh widgets now",
     "refreshed": "Widgets updated at {{time}}.",
     "refreshFailed": "Could not reach the server; the widgets keep their last data.",

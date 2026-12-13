@@ -26,6 +26,8 @@ describe('prefs store', () => {
       updateAutoCheck: true,
       updateMirror: '',
       widgetDevices: {},
+      // Background widget updates only once the user turns them on (review M4).
+      widgetBackgroundRefresh: false,
     });
   });
 
@@ -40,6 +42,7 @@ describe('prefs store', () => {
     usePrefs.getState().setUpdateAutoCheck(false);
     usePrefs.getState().setUpdateMirror(' https://mirror.example.com ');
     usePrefs.getState().toggleWidgetDevice('h1', 3);
+    usePrefs.getState().setWidgetBackgroundRefresh(true);
     expect(usePrefs.getState()).toMatchObject({ themeMode: 'dark', language: 'zh-CN', biometricLock: true });
 
     const persisted = JSON.parse((await AsyncStorage.getItem('ovp.prefs.v1')) ?? '{}');
@@ -54,6 +57,7 @@ describe('prefs store', () => {
       updateAutoCheck: false,
       updateMirror: 'https://mirror.example.com',
       widgetDevices: { h1: [3] },
+      widgetBackgroundRefresh: true,
     });
   });
 
@@ -105,10 +109,12 @@ describe('prefs store', () => {
           updateAutoCheck: false,
           updateMirror: 'https://mirror.example.com',
           widgetDevices: { h1: [1, 2], h2: [7] },
+          widgetBackgroundRefresh: true,
         },
         defaults,
       ),
     ).toMatchObject({
+      widgetBackgroundRefresh: true,
       pushEnabled: true,
       pushMinSeverity: 'info',
       pushPrivacy: 'generic',
@@ -127,10 +133,12 @@ describe('prefs store', () => {
           updateAutoCheck: null,
           updateMirror: 42,
           widgetDevices: [1, 2],
+          widgetBackgroundRefresh: 'on',
         },
         defaults,
       ),
     ).toMatchObject({
+      widgetBackgroundRefresh: false,
       pushEnabled: false,
       pushMinSeverity: 'warning',
       pushPrivacy: 'full',

@@ -33,6 +33,13 @@ export interface PrefsState {
   updateMirror: string;
   /** Devices of the devices widget, per local hub id; at most MAX_WIDGET_DEVICES each. */
   widgetDevices: Record<string, number[]>;
+  /**
+   * The user placed a widget and wants it updated in the background. Neither
+   * platform API lets the app see whether a widget is placed, so the
+   * background task is registered only while this or the ongoing alert needs
+   * it (review M4; src/widgets/backgroundTask.ts).
+   */
+  widgetBackgroundRefresh: boolean;
   setThemeMode(mode: ThemeMode): void;
   setLanguage(language: LanguagePref): void;
   setBiometricLock(enabled: boolean): void;
@@ -49,6 +56,7 @@ export interface PrefsState {
    */
   toggleWidgetDevice(hubId: string, deviceId: number): boolean;
   forgetWidgetHub(hubId: string): void;
+  setWidgetBackgroundRefresh(enabled: boolean): void;
 }
 
 const THEME_MODES: readonly ThemeMode[] = ['system', 'light', 'dark'];
@@ -70,6 +78,7 @@ type StoredPrefs = Pick<
   | 'updateAutoCheck'
   | 'updateMirror'
   | 'widgetDevices'
+  | 'widgetBackgroundRefresh'
 >;
 
 const DEFAULTS: StoredPrefs = {
@@ -83,6 +92,7 @@ const DEFAULTS: StoredPrefs = {
   updateAutoCheck: true,
   updateMirror: '',
   widgetDevices: {},
+  widgetBackgroundRefresh: false,
 };
 
 function oneOf<T>(allowed: readonly T[], value: unknown, fallback: T): T {
@@ -134,6 +144,7 @@ export function restorePrefs(persisted: unknown, current: StoredPrefs): StoredPr
     updateMirror:
       typeof mirror === 'string' && mirror.length <= MAX_MIRROR_LENGTH ? mirror.trim() : current.updateMirror,
     widgetDevices: restoreWidgetDevices(value.widgetDevices, current.widgetDevices),
+    widgetBackgroundRefresh: bool(value.widgetBackgroundRefresh, current.widgetBackgroundRefresh),
   };
 }
 
@@ -172,6 +183,7 @@ export const usePrefs = create<PrefsState>()(
         delete widgetDevices[hubId];
         set({ widgetDevices });
       },
+      setWidgetBackgroundRefresh: (widgetBackgroundRefresh) => set({ widgetBackgroundRefresh }),
     }),
     {
       name: 'ovp.prefs.v1',
@@ -188,6 +200,7 @@ export const usePrefs = create<PrefsState>()(
         updateAutoCheck: state.updateAutoCheck,
         updateMirror: state.updateMirror,
         widgetDevices: state.widgetDevices,
+        widgetBackgroundRefresh: state.widgetBackgroundRefresh,
       }),
       merge: (persisted, current) => ({ ...current, ...restorePrefs(persisted, current) }),
       onRehydrateStorage: loadFailureGuard<PrefsState>('ovp.prefs.v1'),

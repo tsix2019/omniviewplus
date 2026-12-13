@@ -40,6 +40,16 @@ describe('WidgetSettingsScreen', () => {
     expect(screen.getByText(/To add a widget, touch and hold the home screen/)).toBeOnTheScreen();
   });
 
+  it('turns background updates on and off (review M4)', async () => {
+    await renderWithProviders(<WidgetSettingsScreen />, { language: 'en' });
+    const toggle = screen.getByRole('switch', { name: 'Update widgets in the background' });
+    expect(toggle.props.value).toBe(false);
+    await fireEvent(toggle, 'valueChange', true);
+    expect(usePrefs.getState().widgetBackgroundRefresh).toBe(true);
+    await fireEvent(toggle, 'valueChange', false);
+    expect(usePrefs.getState().widgetBackgroundRefresh).toBe(false);
+  });
+
   it('lets the user pick up to four devices of that server', async () => {
     await renderWithProviders(<WidgetSettingsScreen />, { language: 'en' });
     for (const n of [1, 2, 3, 4]) await fireEvent.press(screen.getByText(`dev${n}`));

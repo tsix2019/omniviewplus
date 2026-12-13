@@ -16,7 +16,7 @@ import { __resetHubsForTests, useHubs, type HubRecord } from '@/stores/hubs';
 import { __resetPrefsForTests, usePrefs } from '@/stores/prefs';
 import { renderWithProviders } from '@/test/render';
 import { autoCheckForUpdate } from '@/update/check';
-import { registerWidgetRefreshTask } from '@/widgets/backgroundTask';
+import { watchWidgetRefreshTask } from '@/widgets/backgroundTask';
 import { refreshWidgets } from '@/widgets/refresh';
 import { watchWidgets } from '@/widgets/watch';
 
@@ -25,6 +25,7 @@ import { AppServices } from '../AppServices';
 let mockNavigationKey: string | undefined = 'root';
 let mockHydrated = true;
 const mockStopWatching = jest.fn();
+const mockStopTask = jest.fn();
 
 jest.mock('expo-router', () => ({
   useRootNavigationState: () => (mockNavigationKey ? { key: mockNavigationKey } : undefined),
@@ -40,7 +41,7 @@ jest.mock('@/push/channels', () => ({ setupNotificationChannels: jest.fn(async (
 jest.mock('@/push/response', () => ({ handleNotificationResponse: jest.fn(async () => undefined) }));
 jest.mock('@/widgets/refresh', () => ({ refreshWidgets: jest.fn(async () => 'ok') }));
 jest.mock('@/widgets/watch', () => ({ watchWidgets: jest.fn(() => mockStopWatching) }));
-jest.mock('@/widgets/backgroundTask', () => ({ registerWidgetRefreshTask: jest.fn(async () => undefined) }));
+jest.mock('@/widgets/backgroundTask', () => ({ watchWidgetRefreshTask: jest.fn(() => mockStopTask) }));
 jest.mock('@/update/check', () => ({ autoCheckForUpdate: jest.fn(async () => null) }));
 
 const INSTANCE = 'a'.repeat(32);
@@ -95,7 +96,7 @@ describe('AppServices', () => {
     await renderWithProviders(<AppServices />);
     await flush();
     expect(refreshPushRegistration).toHaveBeenCalledTimes(1);
-    expect(registerWidgetRefreshTask).toHaveBeenCalledTimes(1);
+    expect(watchWidgetRefreshTask).toHaveBeenCalledTimes(1);
     expect(refreshWidgets).toHaveBeenCalledTimes(1);
     expect(watchWidgets).toHaveBeenCalledTimes(1);
     expect(autoCheckForUpdate).toHaveBeenCalledTimes(1);
@@ -117,11 +118,12 @@ describe('AppServices', () => {
     expect(Notifications.addPushTokenListener).not.toHaveBeenCalled();
   });
 
-  it('stops the widget watcher when it unmounts', async () => {
+  it('stops the widget and background-task watchers when it unmounts', async () => {
     const { unmount } = await renderWithProviders(<AppServices />);
     await flush();
     await unmount();
     expect(mockStopWatching).toHaveBeenCalledTimes(1);
+    expect(mockStopTask).toHaveBeenCalledTimes(1);
   });
 
   it('catches every fire-and-forget call that fails (review M4)', async () => {
@@ -138,7 +140,6 @@ describe('AppServices', () => {
       };
       jest.mocked(refreshPushRegistration).mockImplementation(fail('store'));
       jest.mocked(refreshWidgets).mockImplementation(fail('widgets'));
-      jest.mocked(registerWidgetRefreshTask).mockImplementation(fail('task'));
       jest.mocked(autoCheckForUpdate).mockImplementation(fail('update'));
       jest.mocked(setupNotificationCategories).mockImplementation(fail('category'));
       jest.mocked(setupNotificationChannels).mockImplementation(fail('channels'));
@@ -183,7 +184,6 @@ describe('AppServices', () => {
       process.off('unhandledRejection', unhandled);
       jest.mocked(refreshPushRegistration).mockImplementation(async () => undefined);
       jest.mocked(refreshWidgets).mockImplementation(async () => 'ok');
-      jest.mocked(registerWidgetRefreshTask).mockImplementation(async () => undefined);
       jest.mocked(autoCheckForUpdate).mockImplementation(async () => null);
       jest.mocked(setupNotificationCategories).mockImplementation(async () => undefined);
       jest.mocked(setupNotificationChannels).mockImplementation(async () => undefined);
