@@ -130,14 +130,43 @@ func TestRunUpdateSeesThePackageMarker(t *testing.T) {
 }
 
 // useManager makes installtype.DetectManager report manager, as for a binary
-// that Scoop, WinGet or Homebrew installed, and hides any OpenWrt marker.
+// that Scoop, WinGet or Homebrew installed, and hides any OpenWrt marker and
+// any platform package's marker next to the executable.
 func useManager(t *testing.T, manager string) {
 	t.Helper()
 	t.Setenv("OVP_INSTALL_TYPE", "")
-	orig, origMarker := detectManager, config.PackageMarker
+	orig, origMarker, origExe := detectManager, config.PackageMarker, config.ExeMarker
 	detectManager = func() string { return manager }
 	config.PackageMarker = filepath.Join(t.TempDir(), "absent")
-	t.Cleanup(func() { detectManager, config.PackageMarker = orig, origMarker })
+	config.ExeMarker = func() string { return installtype.Binary }
+	t.Cleanup(func() { detectManager, config.PackageMarker, config.ExeMarker = orig, origMarker, origExe })
+}
+
+// useExeMarker makes config.InstallType see the marker that the Synology
+// spk, the QNAP QPKG or the Proxmox community container installs next to the
+// executable (P3-ac). Only the service gets OVP_INSTALL_TYPE=package; a
+// command run from a shell sees just the marker.
+func useExeMarker(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the marker is only read outside Windows")
+	}
+	useManager(t, "")
+	config.ExeMarker = func() string { return installtype.Package }
+}
+
+// "sudo <QPKG_ROOT>/ovp-agent update" from a shell must not replace the
+// package's binary (final review I1).
+func TestRunUpdateSeesTheExecutableMarker(t *testing.T) {
+	t.Setenv("OVP_UPDATE_CHECK", "")
+	useExeMarker(t)
+	got := captureUpdate(t)
+	if code := runUpdate([]string{}); code != 0 || len(*got) != 1 {
+		t.Fatalf("exit %d, %d calls", code, len(*got))
+	}
+	if o := (*got)[0]; o.InstallType != "package" || o.UpgradeHint != "" {
+		t.Errorf("InstallType = %q, UpgradeHint = %q, want package and no hint", o.InstallType, o.UpgradeHint)
+	}
 }
 
 // localManager is a package manager of this system, its upgrade command and

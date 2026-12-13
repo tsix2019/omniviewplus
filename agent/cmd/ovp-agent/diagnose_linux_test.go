@@ -71,15 +71,21 @@ func TestGrantHintsByInstallType(t *testing.T) {
 	fakeSystemd(t, true)
 	cases := []struct {
 		name, env, marker, manager string
+		exeMarker                  bool
 		want                       string
 	}{
-		{"spk or qpkg (OVP_INSTALL_TYPE=package)", "package", "", "", "the package"},
-		{"OpenWrt package marker", "", "package", "", "the package"},
-		{"package manager", "", "", installtype.ManagerHomebrew, "the package"},
-		{"container", "docker", "", "", "guide/install-docker.html"},
+		{"spk or qpkg service (OVP_INSTALL_TYPE=package)", "package", "", "", false, "the package"},
+		// diagnose is run from a shell, which has only the marker (review I1).
+		{"spk or qpkg from a shell (marker next to the executable)", "", "", "", true, "the package"},
+		{"OpenWrt package marker", "", "package", "", false, "the package"},
+		{"package manager", "", "", installtype.ManagerHomebrew, false, "the package"},
+		{"container", "docker", "", "", false, "guide/install-docker.html"},
 	}
 	for _, tc := range cases {
 		useManager(t, tc.manager)
+		if tc.exeMarker {
+			useExeMarker(t)
+		}
 		t.Setenv("OVP_INSTALL_TYPE", tc.env)
 		if tc.marker != "" {
 			config.PackageMarker = filepath.Join(t.TempDir(), "install-type")
@@ -101,5 +107,20 @@ func TestGrantHintsByInstallType(t *testing.T) {
 		if got := grantHint("cpu", &config.Config{}); got != "" {
 			t.Errorf("%s: hint for a collector without grants: %q", tc.name, got)
 		}
+	}
+}
+
+// The agent's Docker hint for SMART says what the panel says: the image has
+// no smartctl, so no container setting helps (p3-03 B3 M3).
+func TestDockerSmartHintMatchesThePanel(t *testing.T) {
+	fakeSystemd(t, false)
+	useManager(t, "")
+	t.Setenv("OVP_INSTALL_TYPE", "docker")
+	smart := grantHint("smart", &config.Config{})
+	if !strings.Contains(smart, "has no smartctl") || strings.Contains(smart, "settings decide") {
+		t.Errorf("smart hint = %q, want the image's missing smartctl", smart)
+	}
+	if containers := grantHint("containers", &config.Config{}); !strings.Contains(containers, "container's settings decide") {
+		t.Errorf("containers hint = %q", containers)
 	}
 }

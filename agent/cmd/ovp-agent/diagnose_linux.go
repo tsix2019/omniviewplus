@@ -20,7 +20,7 @@ var systemdService = func() bool {
 
 // grantHint says what would give the service the rights a collector lacks.
 // A package (spk, qpkg, the OpenWrt package) or a container decides those
-// rights itself, so for them it never names the install script's options,
+// rights itself (the agent's image has no smartctl at all), so for them it never names the install script's options,
 // not even on a systemd host such as DSM 7 (pre-flight B3). Otherwise the
 // grants exist only for systemd units; elsewhere (OpenRC and procd, which
 // run the agent as root) it says nothing. Other systems have no grants (see
@@ -33,6 +33,10 @@ func grantHint(name string, cfg *config.Config) string {
 	case installtype.Package:
 		return "the package decides the agent's rights; see its install page"
 	case installtype.Docker:
+		// The same as the panel's smartUnavailableDocker (p3-03 B3 M3).
+		if name == "smart" {
+			return "the agent's Docker image has no smartctl; see " + meta.SiteURL + "guide/install-docker.html"
+		}
 		return "the container's settings decide the agent's rights; see " + meta.SiteURL + "guide/install-docker.html"
 	}
 	if !systemdService() {

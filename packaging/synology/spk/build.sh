@@ -1,7 +1,8 @@
 #!/bin/sh
 # Assembles the OmniViewPlus agent package for Synology DSM 7 without the
 # Synology toolkit. An .spk is an uncompressed tar holding INFO (first),
-# package.tgz (the files installed to /var/packages/OmniViewPlusAgent/target),
+# package.tgz (the files installed to /var/packages/OmniViewPlusAgent/target:
+# bin/ovp-agent, its install-type marker bin/.install-type, LICENSE, NOTICE),
 # scripts/, conf/, WIZARD_UIFILES/, LICENSE and the two icons.
 #
 #   build.sh VERSION ARCH AGENT_BINARY OUT_DIR
@@ -88,6 +89,10 @@ tarc() {
 # package.tgz: extracted to /var/packages/OmniViewPlusAgent/target.
 mkdir -p "$WORK/target/bin" "$WORK/spk"
 cp "$BINARY" "$WORK/target/bin/ovp-agent"
+# Decision P3-ac: the marker next to the binary tells the agent that the
+# package owns it also when an administrator runs it from a shell, which
+# lacks the service's OVP_INSTALL_TYPE=package; "update" then refuses.
+printf 'package\n' >"$WORK/target/bin/.install-type"
 cp "$ROOT/LICENSE" "$ROOT/NOTICE" "$WORK/target/"
 
 cp -R "$HERE/scripts" "$HERE/conf" "$HERE/WIZARD_UIFILES" "$WORK/spk/"

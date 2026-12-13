@@ -333,6 +333,36 @@ func TestInstallTypeFromPackageMarker(t *testing.T) {
 	}
 }
 
+// A shell on a NAS lacks the spk's or QPKG's OVP_INSTALL_TYPE; the marker
+// the package installs next to the executable says "package" there (P3-ac).
+func TestInstallTypeFromExecutableMarker(t *testing.T) {
+	origPkg, origExe := PackageMarker, ExeMarker
+	t.Cleanup(func() { PackageMarker, ExeMarker = origPkg, origExe })
+	PackageMarker = filepath.Join(t.TempDir(), "absent")
+	marked := false
+	ExeMarker = func() string {
+		if marked {
+			return "package"
+		}
+		return "binary"
+	}
+
+	if got := InstallType(env(nil)); got != "binary" {
+		t.Errorf("without marker: %q, want binary", got)
+	}
+	marked = true
+	want := "package"
+	if runtime.GOOS == "windows" {
+		want = "binary" // no platform package installs it there
+	}
+	if got := InstallType(env(nil)); got != want {
+		t.Errorf("with marker: %q, want %s", got, want)
+	}
+	if got := InstallType(env(map[string]string{"OVP_INSTALL_TYPE": "docker"})); got != "docker" {
+		t.Errorf("OVP_INSTALL_TYPE must win over the marker: %q", got)
+	}
+}
+
 func TestSaveReplacesTheFileWithMode0600(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows: ovp-agent install creates the file with its DACL first and Save writes into it")

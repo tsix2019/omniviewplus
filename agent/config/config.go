@@ -393,16 +393,25 @@ func (c *Config) marshal() ([]byte, error) {
 // installs with the content "package". A variable for tests.
 var PackageMarker = "/usr/share/ovp-agent/install-type"
 
+// ExeMarker reports "package" when the Synology spk, the QNAP QPKG or
+// another platform package left its marker next to the executable (decision
+// P3-ac), else "binary". A variable for tests. It is set outside Windows
+// only (exemarker_unix.go), so the Windows build does not carry the reader.
+var ExeMarker func() string
+
 // InstallType reports how this agent was installed: OVP_INSTALL_TYPE
-// (docker, package), else the content of PackageMarker, else "binary". The
-// marker covers commands run from a login shell, which lacks the service's
+// (docker, package), else the content of PackageMarker, else ExeMarker. The
+// markers cover commands run from a login shell, which lacks the service's
 // environment. The rule for the values lives in installtype.FromEnv.
 func InstallType(getenv func(string) string) string {
 	if v := getenv("OVP_INSTALL_TYPE"); strings.TrimSpace(v) != "" || runtime.GOOS == "windows" {
 		return installtype.FromEnv(v)
 	}
 	b, _ := os.ReadFile(PackageMarker)
-	return installtype.FromEnv(string(b))
+	if t := installtype.FromEnv(string(b)); t != installtype.Binary {
+		return t
+	}
+	return ExeMarker()
 }
 
 // DefaultWANPingTargets are pinged through every WAN when wan_ping_targets

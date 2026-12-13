@@ -277,6 +277,19 @@ pkg_install
 		}
 	}
 
+	checkMarker := func() {
+		t.Helper()
+		marker := filepath.Join(qpkgRoot, ".install-type")
+		st, err := os.Lstat(marker)
+		if err != nil || !st.Mode().IsRegular() || st.Mode().Perm() != 0o644 {
+			t.Fatalf(".install-type: %v, %v; want a regular 0644 file (decision P3-ac)", st, err)
+		}
+		if b, _ := os.ReadFile(marker); string(b) != "package\n" {
+			t.Errorf(".install-type = %q, want \"package\\n\"", b)
+		}
+	}
+	checkMarker()
+
 	config := filepath.Join(qpkgRoot, "config.yaml")
 	b, err := os.ReadFile(config)
 	if err != nil || string(b) != string(example) {
@@ -293,9 +306,24 @@ pkg_install
 	if err := os.WriteFile(config, mine, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// A link in place of the marker is replaced, never written through.
+	victim := filepath.Join(dir, "victim")
+	if err := os.WriteFile(victim, []byte("keep\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(qpkgRoot, ".install-type")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(victim, filepath.Join(qpkgRoot, ".install-type")); err != nil {
+		t.Fatal(err)
+	}
 	run()
 	if b, _ := os.ReadFile(config); string(b) != string(mine) {
 		t.Errorf("a second pkg_install changed config.yaml to %q", b)
+	}
+	checkMarker()
+	if b, _ := os.ReadFile(victim); string(b) != "keep\n" {
+		t.Errorf("pkg_install wrote the marker through a link: %q", b)
 	}
 }
 
@@ -517,7 +545,7 @@ func TestQPKGServiceScriptRefusesForeignFiles(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.root && os.Geteuid() != 0 {
-				t.Skip("needs root to give a file to another user; the Docker run covers it")
+				t.Skip("needs root to give a file to another user; the ci.yml root-only QPKG step runs it")
 			}
 			s := newQPKGService(t)
 			s.setConfig(t, "hub: \"https://mon.example.com\"\nenroll_token: \"ovp_enr_abc\"\n")

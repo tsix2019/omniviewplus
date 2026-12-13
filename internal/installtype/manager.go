@@ -92,24 +92,31 @@ func ManagerFromPath(exe string) string {
 // must still be the regular file that was checked (os.SameFile stands in for
 // O_NOFOLLOW, which Windows lacks).
 func ReadMarker(exe string) string {
-	path := exe + MarkerSuffix
-	fi, err := os.Lstat(path)
-	if err != nil || !fi.Mode().IsRegular() {
-		return ""
-	}
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
-	if err != nil {
-		return ""
-	}
-	defer f.Close()
-	if opened, err := f.Stat(); err != nil || !opened.Mode().IsRegular() || !os.SameFile(fi, opened) {
-		return ""
-	}
-	b, _ := io.ReadAll(io.LimitReader(f, maxMarkerSize))
-	if m := strings.TrimSpace(string(b)); known(m) {
+	if m, _ := readRecord(exe + MarkerSuffix); known(m) {
 		return m
 	}
 	return ""
+}
+
+// readRecord returns the first maxMarkerSize bytes of the regular file at
+// path, without surrounding white space, and the file's information; "" and
+// nil when path is not a regular file (see ReadMarker for the reasons).
+func readRecord(path string) (string, os.FileInfo) {
+	fi, err := os.Lstat(path)
+	if err != nil || !fi.Mode().IsRegular() {
+		return "", nil
+	}
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return "", nil
+	}
+	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil || !opened.Mode().IsRegular() || !os.SameFile(fi, opened) {
+		return "", nil
+	}
+	b, _ := io.ReadAll(io.LimitReader(f, maxMarkerSize))
+	return strings.TrimSpace(string(b)), opened
 }
 
 // WriteMarker records next to exe that it was copied from the given package

@@ -221,7 +221,8 @@ func serve(ctx context.Context, cfg *config.Config, clk clock.Clock, exit func(i
 		metricsLn, err = net.Listen("tcp", cfg.MetricsListen)
 		if err != nil {
 			// Most likely the port is still taken: the service manager
-			// retries, and Guard still rolls back after 60 seconds.
+			// retries. Guard has not started yet; a pending upgrade is
+			// decided once a later start gets past this bind.
 			fmt.Fprintln(stderr, "ovp-agent: metrics_listen:", err)
 			return 2
 		}

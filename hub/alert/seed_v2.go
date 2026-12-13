@@ -45,10 +45,18 @@ func seedRulesV2() []seedRule {
 // is set the rules are named in that language (D39); before it, they are
 // written in English and maybeLocalize renames them later.
 func SeedRulesV2(ctx context.Context, st *store.Store, clk clock.Clock) error {
+	return seedOnce(ctx, st, clk, seedRulesV2Key, seedRulesV2())
+}
+
+// seedOnce inserts rules as global metric rules unless the settings already
+// hold key, and then records key, all in one transaction: a failure leaves
+// nothing behind and the next pass tries again. A metric that already has a
+// global metric rule is skipped. Names follow install.locale (D39).
+func seedOnce(ctx context.Context, st *store.Store, clk clock.Clock, key string, rules []seedRule) error {
 	now := clk.Now().UnixMilli()
 	return st.Write(ctx, func(tx *sql.Tx) error {
 		var marker string
-		err := tx.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, seedRulesV2Key).Scan(&marker)
+		err := tx.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, key).Scan(&marker)
 		if err == nil {
 			return nil
 		}
@@ -81,7 +89,7 @@ func SeedRulesV2(ctx context.Context, st *store.Store, clk clock.Clock) error {
 			return err
 		}
 
-		for _, r := range seedRulesV2() {
+		for _, r := range rules {
 			if covered[r.metric] {
 				continue
 			}
@@ -98,7 +106,7 @@ func SeedRulesV2(ctx context.Context, st *store.Store, clk clock.Clock) error {
 			}
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO settings (key, value) VALUES (?, ?)`,
-			seedRulesV2Key, strconv.FormatInt(now, 10))
+			key, strconv.FormatInt(now, 10))
 		return err
 	})
 }

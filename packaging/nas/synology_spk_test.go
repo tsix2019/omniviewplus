@@ -173,6 +173,11 @@ func TestSPKBuild(t *testing.T) {
 			t.Errorf("package.tgz lacks %s", want)
 		}
 	}
+	// Decision P3-ac: the marker next to the binary tells "ovp-agent update"
+	// and diagnose run from a shell that the package owns the binary.
+	if m := "bin/.install-type"; string(target[m]) != "package\n" || targetModes[m] != 0o644 {
+		t.Errorf("package.tgz: %s = %q (mode %o), want \"package\\n\" with mode 0644", m, target[m], targetModes[m])
+	}
 	size := 0
 	for name, h := range targetHeaders {
 		size += len(target[name])

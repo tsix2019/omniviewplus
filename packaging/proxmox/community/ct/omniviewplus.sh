@@ -38,6 +38,8 @@ function update_script() {
     msg_ok "Stopped OmniViewPlus"
 
     CLEAN_INSTALL=1 CLEAN_INSTALL_KEEP="data .env" fetch_and_deploy_gh_release "ovp-hub" "tsix2019/omniviewplus" "prebuild" "latest" "/opt/ovp-hub" "ovp-hub_*_linux_$(arch_resolve).tar.gz"
+    echo "package" >/opt/ovp-hub/.install-type
+    chmod 0644 /opt/ovp-hub/.install-type
 
     msg_info "Starting OmniViewPlus"
     systemctl start ovp-hub

@@ -24,6 +24,8 @@ OVP_DATA_DIR=/opt/ovp-hub/data
 OVP_INSTALL_TYPE=package
 EOF
 chmod 0600 /opt/ovp-hub/.env
+echo "package" >/opt/ovp-hub/.install-type
+chmod 0644 /opt/ovp-hub/.install-type
 msg_ok "Configured OmniViewPlus"
 
 msg_info "Creating Service"

@@ -265,12 +265,13 @@ func runUninstall(args []string) int {
 var detectManager = installtype.DetectManager
 
 // installType is how this agent was installed, as reported to the hub in
-// Hello.install_type and used by "ovp-agent update": OVP_INSTALL_TYPE or the
-// OpenWrt package's marker file (config.InstallType), else "package" when a
+// Hello.install_type and used by "ovp-agent update": OVP_INSTALL_TYPE, the
+// OpenWrt package's marker file or the marker a platform package (spk, QPKG)
+// leaves next to the executable (config.InstallType), else "package" when a
 // package manager owns the executable (a Homebrew, Scoop or WinGet path, or
 // on Windows the marker next to the service's copy), else "binary".
-// manager is that package manager, "" when OVP_INSTALL_TYPE or the OpenWrt
-// marker decided.
+// manager is that package manager, "" when OVP_INSTALL_TYPE or a marker
+// decided.
 //
 // install and uninstall ask config.InstallType instead (packageOwned): a
 // package manager's binary may still register a service, which runs a copy.
@@ -285,12 +286,12 @@ func installType() (typ, manager string) {
 }
 
 // packageOwned reports, after saying so, that a package manager installed
-// this agent (OVP_INSTALL_TYPE or the package's marker file): its service and
+// this agent (OVP_INSTALL_TYPE or a package's marker file): its service and
 // binary belong to the package, so install and uninstall leave them alone.
 func packageOwned(cmd string) bool {
 	if config.InstallType(os.Getenv) != installtype.Package {
 		return false
 	}
-	fmt.Fprintf(stderr, "ovp-agent: %s: this agent was installed by a package manager; configure it in /etc/config/omniviewplus on OpenWrt and remove it with the package manager\n", cmd)
+	fmt.Fprintf(stderr, "ovp-agent: %s: this agent was installed by a package manager; configure and remove it through its package (on OpenWrt: /etc/config/omniviewplus)\n", cmd)
 	return true
 }

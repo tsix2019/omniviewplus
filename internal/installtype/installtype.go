@@ -25,14 +25,16 @@ func FromEnv(v string) string {
 }
 
 // Detect returns the install type of the running process. OVP_INSTALL_TYPE
-// wins (Docker images and platform packages set it). Package managers that
-// cannot set an environment variable are recognised by where the binary
-// lives; see DetectManager.
+// wins (Docker images and platform packages set it). A command run from a
+// shell lacks the service's environment, so a platform package also leaves a
+// marker next to the binary (DetectTypeMarker). Package managers that cannot
+// set an environment variable are recognised by where the binary lives; see
+// DetectManager.
 func Detect() string {
 	if t := FromEnv(os.Getenv("OVP_INSTALL_TYPE")); t != Binary {
 		return t
 	}
-	if DetectManager() != "" {
+	if DetectTypeMarker() == Package || DetectManager() != "" {
 		return Package
 	}
 	return Binary

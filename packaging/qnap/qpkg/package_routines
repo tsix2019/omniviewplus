@@ -19,6 +19,15 @@ pkg_install(){
     # user while this runs. Only a non-root owner of a directory in the tree
     # could race the traversal, and the worst it could achieve is a chown to
     # root or a removed write bit on a path of its choice.
+    # Decision P3-ac: the marker next to the binary tells the agent that the
+    # package owns it also when an administrator runs it from a shell, which
+    # lacks the service's OVP_INSTALL_TYPE=package; "update" then refuses.
+    # Whatever is at its name (a link included) is removed first, so the
+    # write never goes through a link; the chown and chmod below then cover
+    # the new file like the rest of the tree.
+    $CMD_RM -f "$SYS_QPKG_DIR/.install-type" || return 1
+    printf 'package\n' >"$SYS_QPKG_DIR/.install-type" || return 1
+    $CMD_CHMOD 644 "$SYS_QPKG_DIR/.install-type" || return 1
     find "$SYS_QPKG_DIR" -exec "$CMD_CHOWN" -h 0:0 {} + || return 1
     find "$SYS_QPKG_DIR" ! -type l -exec "$CMD_CHMOD" go-w {} + || return 1
 

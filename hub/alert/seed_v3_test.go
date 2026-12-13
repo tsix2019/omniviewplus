@@ -164,3 +164,31 @@ func TestEngineSeedV3RetriesAfterFailure(t *testing.T) {
 		t.Fatal("retry did not seed")
 	}
 }
+
+// Every seed set goes through seedOnce, which keeps a rule's own recovery
+// threshold (p3-01 T11 M1: the v3 copy wrote NULL whatever the rule said).
+func TestSeedOnceKeepsTheRecoveryThreshold(t *testing.T) {
+	ctx := context.Background()
+	st, clk := newSeedV3Store(t)
+	recoverAt := 15.0
+	rules := []seedRule{
+		{"WAN packet loss high", "wan.loss_pct", ">", 20, &recoverAt, 120, "warning"},
+		{"WAN down", "wan.up", "<", 1, nil, 60, "critical"},
+	}
+	if err := seedOnce(ctx, st, clk, "seed.rules.test", rules); err != nil {
+		t.Fatal(err)
+	}
+	if n := countRouterRules(t, st, `metric = 'wan.loss_pct' AND recover_threshold = 15`); n != 1 {
+		t.Errorf("%d loss rules with recover_threshold 15, want 1", n)
+	}
+	if n := countRouterRules(t, st, `metric = 'wan.up' AND recover_threshold IS NULL`); n != 1 {
+		t.Errorf("%d WAN down rules without a recovery threshold, want 1", n)
+	}
+	// The key decides "once": a second run inserts nothing.
+	if err := seedOnce(ctx, st, clk, "seed.rules.test", rules); err != nil {
+		t.Fatal(err)
+	}
+	if n := countRouterRules(t, st, ""); n != 2 {
+		t.Errorf("%d rules after a second run, want 2", n)
+	}
+}
