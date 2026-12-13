@@ -50,9 +50,10 @@ export interface HubsState {
    * Marks the hub signed out, then deletes its tokens. With failedToken (the
    * token a 401 answered) nothing happens unless that is still the hub's
    * current token, so a late 401 for an earlier session cannot end a newer
-   * one (preflight C1).
+   * one (preflight C1). Resolves to true when this call signed the hub out;
+   * never rejects (a secure-storage failure still signs the hub out).
    */
-  signOutHub(id: string, failedToken?: string): Promise<void>;
+  signOutHub(id: string, failedToken?: string): Promise<boolean>;
   /** Ignored for unknown ids. */
   setActiveHub(id: string): void;
   updateHub(id: string, patch: Partial<Pick<HubRecord, 'name' | 'instanceId' | 'version' | 'user'>>): void;
@@ -138,15 +139,29 @@ export const useHubs = create<HubsState>()(
       },
 
       async signOutHub(id, failedToken) {
-        if (!isSignedIn(get().hubs, id)) return;
+        if (!isSignedIn(get().hubs, id)) return false;
         if (failedToken !== undefined) {
-          const current = tokenCache.get(id) ?? (await getHubTokens(id));
+          // The cache first, without awaiting, so the flag flips at once.
+          let current = tokenCache.get(id) ?? null;
+          if (!current) {
+            try {
+              current = await getHubTokens(id);
+            } catch {
+              // Unreadable: a newer session would be in the cache, so this
+              // 401 is for the current one.
+            }
+          }
           // No stored tokens at all: nothing newer to protect, so sign out.
-          if (current && current.token !== failedToken) return;
-          if (!isSignedIn(get().hubs, id)) return;
+          if (current && current.token !== failedToken) return false;
+          if (!isSignedIn(get().hubs, id)) return false;
         }
         set((state) => ({ hubs: state.hubs.map((h) => (h.id === id ? { ...h, signedOut: true } : h)) }));
-        await dropTokens(id);
+        try {
+          await dropTokens(id);
+        } catch {
+          // The record is signed out either way; addHub overwrites the entry.
+        }
+        return true;
       },
 
       setActiveHub(id) {
@@ -189,6 +204,19 @@ export async function getHubTokens(hubId: string): Promise<HubTokens | null> {
 /** The ovp_mob_ token of a hub. */
 export async function getHubToken(hubId: string): Promise<string | null> {
   return (await getHubTokens(hubId))?.token ?? null;
+}
+
+/**
+ * The token to send for a hub. A signed-in record without tokens (secure
+ * storage lost or not restored with the rest of the app data, review I1)
+ * can never get a 401 for a token it sent, so it is signed out here instead.
+ */
+export async function getSessionToken(hubId: string): Promise<string | null> {
+  const token = await getHubToken(hubId);
+  if (token === null && isSignedIn(useHubs.getState().hubs, hubId)) {
+    await useHubs.getState().signOutHub(hubId);
+  }
+  return token;
 }
 
 export function __resetHubsForTests(): void {

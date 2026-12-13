@@ -2,7 +2,7 @@ import { act, renderHook } from '@testing-library/react-native';
 import { AppState, type AppStateStatus } from 'react-native';
 
 import { useHubs } from '@/stores/hubs';
-import { mobileToken, newHub, resetStores } from '@/test/fixtures';
+import { hubRecord, mobileToken, newHub, resetStores } from '@/test/fixtures';
 
 import { openHubStream } from '../stream';
 import { streamUrl, useHubStream } from '../useHubStream';
@@ -122,12 +122,44 @@ describe('useHubStream', () => {
     expect(useHubs.getState().hubs.find((h) => h.id === hub.id)?.signedOut).toBe(true);
   });
 
-  it('ignores a 401 for the token of an earlier session', async () => {
+  // Review M1: the stream ends on any 401, so reconnect with the current token.
+  it('reconnects after a 401 for the token of an earlier session', async () => {
     const hub = await addHub('a');
     await renderHook(() => useHubStream(['overview'], jest.fn()));
     await addHub('b');
     await act(async () => options(0).onUnauthorized(mobileToken('a')));
+
     expect(useHubs.getState().hubs.find((h) => h.id === hub.id)?.signedOut).toBe(false);
+    expect(closeMock).toHaveBeenCalledTimes(1);
+    expect(openMock).toHaveBeenCalledTimes(2);
+    expect(await options(1).getToken()).toBe(mobileToken('b'));
+  });
+
+  it('does not reconnect after an ignored 401 once unmounted', async () => {
+    await addHub('a');
+    const view = await renderHook(() => useHubStream(['overview'], jest.fn()));
+    await addHub('b');
+    const onUnauthorized = options(0).onUnauthorized;
+    await view.unmount();
+    await act(async () => onUnauthorized(mobileToken('a')));
+    expect(openMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not reconnect after the 401 signed the hub out', async () => {
+    await addHub('a');
+    await renderHook(() => useHubStream(['overview'], jest.fn()));
+    await act(async () => options(0).onUnauthorized(mobileToken('a')));
+    expect(openMock).toHaveBeenCalledTimes(1);
+  });
+
+  // Review I1.
+  it('signs out a signed-in hub whose token is missing', async () => {
+    useHubs.setState({ hubs: [hubRecord('h1')], activeHubId: 'h1' });
+    await renderHook(() => useHubStream(['overview'], jest.fn()));
+    await act(async () => {
+      expect(await options(0).getToken()).toBeNull();
+    });
+    expect(useHubs.getState().hubs[0].signedOut).toBe(true);
   });
 
   it('reports the connection state', async () => {

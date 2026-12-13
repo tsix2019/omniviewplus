@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 
-import { getHubToken, useActiveHub, useHubs } from '@/stores/hubs';
+import { getSessionToken, useActiveHub, useHubs } from '@/stores/hubs';
 
 import { buildUrl } from './client';
 import { openHubStream, type HubStream, type StreamEvent, type StreamState } from './stream';
@@ -31,22 +31,34 @@ export function useHubStream(topics: readonly string[], onEvent: (event: StreamE
     if (!hubId || !baseUrl || topicKey === '') return;
 
     let stream: HubStream | null = null;
+    let disposed = false;
     // A closed stream still reports 'closed' a moment later; only the newest
     // stream may set the state.
     let generation = 0;
     const open = () => {
-      if (stream) return;
+      if (stream || disposed) return;
       const current = ++generation;
       stream = openHubStream({
         url: streamUrl(baseUrl, topicKey.split(',')),
-        getToken: () => getHubToken(hubId),
+        // Signs out a signed-in hub that has no token (review I1).
+        getToken: () => getSessionToken(hubId),
         onEvent: (event) => handler.current(event),
         onState: (next) => {
           if (current === generation) setState(next);
         },
         // Ignored unless sentToken is still the hub's token (preflight C1).
+        // The stream has stopped either way, so when the hub stays signed in
+        // connect again with its current token (review M1).
         onUnauthorized: (sentToken) => {
-          void useHubs.getState().signOutHub(hubId, sentToken);
+          void useHubs
+            .getState()
+            .signOutHub(hubId, sentToken)
+            .then((signedOut) => {
+              const hub = useHubs.getState().hubs.find((h) => h.id === hubId);
+              if (signedOut || !hub || hub.signedOut || current !== generation) return;
+              close();
+              if (AppState.currentState !== 'background') open();
+            });
         },
       });
     };
@@ -65,6 +77,7 @@ export function useHubStream(topics: readonly string[], onEvent: (event: StreamE
       else if (next === 'background') close();
     });
     return () => {
+      disposed = true;
       subscription.remove();
       close();
     };

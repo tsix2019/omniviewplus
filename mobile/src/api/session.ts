@@ -1,7 +1,15 @@
 import { useEffect, useMemo } from 'react';
 import { AppState } from 'react-native';
 
-import { getHubToken, useActiveHub, useHubs, type HubRecord, type HubUser, type NewHub } from '@/stores/hubs';
+import {
+  getHubToken,
+  getSessionToken,
+  useActiveHub,
+  useHubs,
+  type HubRecord,
+  type HubUser,
+  type NewHub,
+} from '@/stores/hubs';
 
 import { createApiClient, type ApiClient, type RequestOptions } from './client';
 import { ApiError, isApiError } from './errors';
@@ -48,8 +56,10 @@ export function apiForHub(hub: HubRef): ApiClient {
   const client = withForbiddenHook(
     createApiClient({
       baseUrl: hub.baseUrl,
-      getToken: () => getHubToken(hub.id),
+      // Signs out a signed-in hub that has no token (review I1).
+      getToken: () => getSessionToken(hub.id),
       onUnauthorized: (sentToken) => {
+        // signOutHub never rejects.
         void useHubs.getState().signOutHub(hub.id, sentToken);
       },
     }),
@@ -72,12 +82,16 @@ export function useApi(): ApiClient | null {
   return useMemo(() => (hub && !hub.signedOut ? apiForHub(hub) : null), [hub]);
 }
 
-// When a hub goes away (removed or signed out) forget its client and cached data.
+// When a hub goes away (removed or signed out) forget its client and cached
+// data. A re-pair as another user keeps the hub but drops the previous
+// account's data (review I3).
 useHubs.subscribe((state, previous) => {
   for (const old of previous.hubs) {
     const now = state.hubs.find((h) => h.id === old.id);
     if (!now || (now.signedOut && !old.signedOut)) {
       clients.delete(old.id);
+      queryClient.removeQueries({ queryKey: ['hub', old.id] });
+    } else if (now.user.id !== old.user.id) {
       queryClient.removeQueries({ queryKey: ['hub', old.id] });
     }
   }
@@ -97,8 +111,26 @@ export type RevokeOutcome = 'revoked' | 'no_session' | 'failed';
 
 export interface RevokeResult {
   outcome: RevokeOutcome;
-  /** Set when outcome is 'failed'. */
+  /**
+   * The hub's answer when outcome is 'failed'; null when the phone could not
+   * read its own token, so the hub was never asked.
+   */
   error: ApiError | null;
+}
+
+const UNREADABLE = Symbol('unreadable token');
+
+/** The hub's token, or UNREADABLE when secure storage fails. */
+async function readToken(id: string): Promise<string | null | typeof UNREADABLE> {
+  try {
+    return await getHubToken(id);
+  } catch {
+    return UNREADABLE;
+  }
+}
+
+function notAsked(): RevokeResult {
+  return { outcome: 'failed', error: null };
 }
 
 const REVOKE_TIMEOUT_MS = 5000;
@@ -126,8 +158,14 @@ async function revokeSession(baseUrl: string, token: string | null): Promise<Rev
 export async function forgetHub(id: string): Promise<RevokeResult> {
   const hub = useHubs.getState().hubs.find((h) => h.id === id);
   if (!hub) return { outcome: 'no_session', error: null };
-  const result = await revokeSession(hub.baseUrl, hub.signedOut ? null : await getHubToken(id));
-  await useHubs.getState().removeHub(id);
+  const token = hub.signedOut ? null : await readToken(id);
+  const result = token === UNREADABLE ? notAsked() : await revokeSession(hub.baseUrl, token);
+  try {
+    await useHubs.getState().removeHub(id);
+  } catch {
+    // The record is gone already; only deleting the secure-storage entry
+    // failed. The revoke outcome is what the user needs to see.
+  }
   return result;
 }
 
@@ -143,8 +181,17 @@ export async function forgetHub(id: string): Promise<RevokeResult> {
  */
 export async function addHubSession(input: NewHub): Promise<{ hub: HubRecord; revoke: RevokeResult }> {
   const existing = useHubs.getState().hubs.find((h) => h.baseUrl === input.baseUrl);
-  const oldToken = existing && !existing.signedOut ? await getHubToken(existing.id) : null;
-  const hub = await useHubs.getState().addHub(input);
+  const oldToken = existing && !existing.signedOut ? await readToken(existing.id) : null;
+  let hub: HubRecord;
+  try {
+    hub = await useHubs.getState().addHub(input);
+  } catch (error) {
+    // The new session was never stored: do not leave it behind on the hub
+    // as an extra phone (review M3). The old session stays as it was.
+    await revokeSession(input.baseUrl, input.tokens.token);
+    throw error;
+  }
+  if (oldToken === UNREADABLE) return { hub, revoke: notAsked() };
   const revoke = await revokeSession(hub.baseUrl, oldToken === input.tokens.token ? null : oldToken);
   return { hub, revoke };
 }

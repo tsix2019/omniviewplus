@@ -3,7 +3,7 @@ import { AppState, type AppStateStatus } from 'react-native';
 
 import { getHubToken, useHubs } from '@/stores/hubs';
 import { loadTokens } from '@/stores/secureTokens';
-import { fakeResponse, mobileToken, newHub, resetStores } from '@/test/fixtures';
+import { fakeResponse, hubRecord, mobileToken, newHub, resetStores } from '@/test/fixtures';
 
 import { ApiError } from '../errors';
 import { hubQueryKey, queryClient } from '../query';
@@ -25,6 +25,14 @@ function me(role: string, id = 1, username = 'admin') {
     },
     via_token: true,
     read_only: false,
+  };
+}
+
+function secureStore() {
+  return jest.requireMock('expo-secure-store') as {
+    getItemAsync: jest.Mock;
+    setItemAsync: jest.Mock;
+    deleteItemAsync: jest.Mock;
   };
 }
 
@@ -114,6 +122,33 @@ describe('apiForHub', () => {
     expect(record(hub.id)?.signedOut).toBe(false);
     expect(await getHubToken(hub.id)).toBe(mobileToken('b'));
     expect(await loadTokens(hub.id)).toEqual(newHub('x', 'b').tokens);
+  });
+
+  // Review I1: no token means no 401 for a sent token, so sign out here.
+  it('signs out a signed-in hub whose token is missing', async () => {
+    useHubs.setState({ hubs: [hubRecord('h1')], activeHubId: 'h1' });
+    fetchMock.mockResolvedValue(fakeResponse(401, { error: { code: 'unauthorized', message: 'no token' } }));
+
+    await expect(apiForHub(hubRecord('h1')).get('/api/v1/me')).rejects.toMatchObject({ status: 401 });
+
+    expect(record('h1')?.signedOut).toBe(true);
+    expect(fetchMock.mock.calls[0][1].headers.Authorization).toBeUndefined();
+  });
+
+  it('never leaves a sign-out rejection unhandled', async () => {
+    const hub = await useHubs.getState().addHub(newHub('https://mon.example.com'));
+    secureStore().deleteItemAsync.mockRejectedValueOnce(new Error('keystore'));
+    fetchMock.mockResolvedValue(fakeResponse(401, { error: { code: 'unauthorized', message: 'revoked' } }));
+    const unhandled = jest.fn();
+    process.on('unhandledRejection', unhandled);
+    try {
+      await expect(apiForHub(hub).get('/api/v1/me')).rejects.toMatchObject({ status: 401 });
+      await new Promise((resolve) => setImmediate(resolve));
+    } finally {
+      process.off('unhandledRejection', unhandled);
+    }
+    expect(unhandled).not.toHaveBeenCalled();
+    expect(record(hub.id)?.signedOut).toBe(true);
   });
 
   it('drops cached data when a hub is removed', async () => {
@@ -227,6 +262,30 @@ describe('forgetHub', () => {
     await expect(forgetHub('missing')).resolves.toEqual({ outcome: 'no_session', error: null });
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  // Review I2: secure-storage failures must neither block the removal nor
+  // lose the revoke outcome.
+  it('removes the hub and reports a failed revoke when the token cannot be read', async () => {
+    useHubs.setState({ hubs: [hubRecord('h1')], activeHubId: 'h1' });
+    secureStore().getItemAsync.mockRejectedValueOnce(new Error('keystore'));
+
+    await expect(forgetHub('h1')).resolves.toEqual({ outcome: 'failed', error: null });
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(useHubs.getState().hubs).toEqual([]);
+  });
+
+  it('keeps the revoke outcome when deleting the tokens fails', async () => {
+    const hub = await useHubs.getState().addHub(newHub('https://mon.example.com'));
+    fetchMock.mockResolvedValue(fakeResponse(503, { error: { code: 'internal', message: 'down' } }));
+    secureStore().deleteItemAsync.mockRejectedValueOnce(new Error('keystore'));
+
+    const result = await forgetHub(hub.id);
+
+    expect(result.outcome).toBe('failed');
+    expect(result.error).toMatchObject({ status: 503 });
+    expect(useHubs.getState().hubs).toEqual([]);
+  });
 });
 
 describe('addHubSession', () => {
@@ -284,15 +343,60 @@ describe('addHubSession', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('does not revoke anything when saving the new session fails', async () => {
+  it('revokes the new token, not the old one, when saving the new session fails', async () => {
     const first = await useHubs.getState().addHub(newHub('https://mon.example.com', 'a'));
-    const SecureStore = jest.requireMock('expo-secure-store') as { setItemAsync: jest.Mock };
-    SecureStore.setItemAsync.mockRejectedValueOnce(new Error('keychain unavailable'));
+    secureStore().setItemAsync.mockRejectedValueOnce(new Error('keychain unavailable'));
+    fetchMock.mockResolvedValue(fakeResponse(204));
 
     await expect(addHubSession(newHub('https://mon.example.com', 'b'))).rejects.toThrow('keychain');
 
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe('https://mon.example.com/api/v1/mobile/self');
+    expect(init.headers.Authorization).toBe(`Bearer ${mobileToken('b')}`);
     expect(await getHubToken(first.id)).toBe(mobileToken('a'));
+    expect(record(first.id)?.signedOut).toBe(false);
+  });
+
+  it('still rethrows the save error when revoking the new token fails too', async () => {
+    secureStore().setItemAsync.mockRejectedValueOnce(new Error('keychain unavailable'));
+    fetchMock.mockRejectedValue(new Error('offline'));
+    await expect(addHubSession(newHub('https://mon.example.com', 'b'))).rejects.toThrow('keychain');
+    expect(useHubs.getState().hubs).toEqual([]);
+  });
+
+  it('saves the new session when the old token cannot be read', async () => {
+    useHubs.setState({ hubs: [hubRecord('h1')], activeHubId: 'h1' });
+    secureStore().getItemAsync.mockRejectedValueOnce(new Error('keystore'));
+
+    const { hub, revoke } = await addHubSession(newHub('https://h1.example.com', 'b'));
+
+    expect(revoke).toEqual({ outcome: 'failed', error: null });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(hub.id).toBe('h1');
+    expect(record('h1')?.signedOut).toBe(false);
+    expect(await loadTokens('h1')).toEqual(newHub('x', 'b').tokens);
+  });
+
+  // Review I3: the previous account's data must not be shown to the new one.
+  it('drops cached data when the same address is paired as another user', async () => {
+    const first = await useHubs.getState().addHub(newHub('https://mon.example.com', 'a'));
+    queryClient.setQueryData(hubQueryKey(first.id, 'users'), { n: 1 });
+    fetchMock.mockResolvedValue(fakeResponse(204));
+
+    await addHubSession({ ...newHub('https://mon.example.com', 'b'), user: { id: 2, username: 'viewer', role: 'viewer' } });
+
+    expect(queryClient.getQueryData(hubQueryKey(first.id, 'users'))).toBeUndefined();
+  });
+
+  it('keeps cached data when the same user pairs again', async () => {
+    const first = await useHubs.getState().addHub(newHub('https://mon.example.com', 'a'));
+    queryClient.setQueryData(hubQueryKey(first.id, 'overview'), { n: 1 });
+    fetchMock.mockResolvedValue(fakeResponse(204));
+
+    await addHubSession(newHub('https://mon.example.com', 'b'));
+
+    expect(queryClient.getQueryData(hubQueryKey(first.id, 'overview'))).toEqual({ n: 1 });
   });
 });
 

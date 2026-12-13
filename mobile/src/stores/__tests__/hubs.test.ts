@@ -3,7 +3,7 @@ import * as SecureStore from 'expo-secure-store';
 
 import { hubRecord, mobileToken, newHub, resetStores } from '@/test/fixtures';
 
-import { getHubToken, getHubTokens, selectActiveHub, useHubs } from '../hubs';
+import { getHubToken, getHubTokens, getSessionToken, selectActiveHub, useHubs } from '../hubs';
 import { loadTokens, saveTokens } from '../secureTokens';
 
 beforeEach(async () => {
@@ -107,7 +107,7 @@ describe('hubs store', () => {
   });
 
   it('ignores sign-out for unknown hubs', async () => {
-    await expect(useHubs.getState().signOutHub('missing', mobileToken('a'))).resolves.toBeUndefined();
+    await expect(useHubs.getState().signOutHub('missing', mobileToken('a'))).resolves.toBe(false);
     expect(useHubs.getState().hubs).toEqual([]);
   });
 
@@ -199,5 +199,51 @@ describe('token cache', () => {
     await useHubs.getState().addHub(newHub('https://h1.example.com', 'b'));
     expect(await read).toEqual(newHub('x', 'b').tokens);
     expect(await getHubToken('h1')).toBe(mobileToken('b'));
+  });
+});
+
+describe('signOutHub results and failures', () => {
+  const secureStore = () => jest.requireMock('expo-secure-store') as { getItemAsync: jest.Mock; deleteItemAsync: jest.Mock };
+
+  it('resolves to whether it signed the hub out', async () => {
+    const hub = await useHubs.getState().addHub(newHub('https://mon.example.com', 'a'));
+    await expect(useHubs.getState().signOutHub(hub.id, mobileToken('b'))).resolves.toBe(false);
+    await expect(useHubs.getState().signOutHub(hub.id, mobileToken('a'))).resolves.toBe(true);
+    await expect(useHubs.getState().signOutHub(hub.id)).resolves.toBe(false);
+  });
+
+  it('signs out when secure storage cannot be read to compare the token', async () => {
+    useHubs.setState({ hubs: [hubRecord('h1')], activeHubId: 'h1' });
+    secureStore().getItemAsync.mockRejectedValueOnce(new Error('keystore'));
+    await expect(useHubs.getState().signOutHub('h1', mobileToken('a'))).resolves.toBe(true);
+    expect(record('h1')?.signedOut).toBe(true);
+  });
+
+  it('never rejects when deleting the tokens fails', async () => {
+    const hub = await useHubs.getState().addHub(newHub('https://mon.example.com'));
+    secureStore().deleteItemAsync.mockRejectedValueOnce(new Error('keystore'));
+    await expect(useHubs.getState().signOutHub(hub.id)).resolves.toBe(true);
+    expect(record(hub.id)?.signedOut).toBe(true);
+  });
+});
+
+// A record can outlive its tokens, e.g. when Android backup restores
+// AsyncStorage on a new phone but not secure storage (review I1).
+describe('getSessionToken', () => {
+  it('returns the token of a signed-in hub', async () => {
+    const hub = await useHubs.getState().addHub(newHub('https://mon.example.com', 'a'));
+    expect(await getSessionToken(hub.id)).toBe(mobileToken('a'));
+    expect(record(hub.id)?.signedOut).toBe(false);
+  });
+
+  it('signs out a signed-in hub that has no token', async () => {
+    useHubs.setState({ hubs: [hubRecord('h1')], activeHubId: 'h1' });
+    expect(await getSessionToken('h1')).toBeNull();
+    expect(record('h1')?.signedOut).toBe(true);
+  });
+
+  it('returns null for unknown hubs', async () => {
+    expect(await getSessionToken('missing')).toBeNull();
+    expect(useHubs.getState().hubs).toEqual([]);
   });
 });
