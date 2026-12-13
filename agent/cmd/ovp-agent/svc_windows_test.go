@@ -223,6 +223,7 @@ func putBinary(t *testing.T, p string) string {
 // plain download removes it and gives the self-upgrade its Modify grant back.
 func TestPlaceServiceBinaryRecordsThePackageManager(t *testing.T) {
 	acls := recordACLs(t)
+	owners := recordOwners(t)
 	base := t.TempDir()
 	bin := filepath.Join(base, "Program Files", "OmniViewPlus", "agent", "ovp-agent.exe")
 	scoop := putBinary(t, filepath.Join(base, "Users", "me", "scoop", "apps", "ovp-agent", "1.2.3", "ovp-agent.exe"))
@@ -247,8 +248,15 @@ func TestPlaceServiceBinaryRecordsThePackageManager(t *testing.T) {
 		{"from a plain download", plain, "none", "M"},
 		{"again from the service copy without a record", bin, "none", "M"},
 	} {
-		*acls = nil
+		*acls, *owners = nil, nil
 		putBinary(t, bin+".bak")
+		// A leftover of an upgrade the service made while it could
+		// modify the directory.
+		leftover := putBinary(t, filepath.Join(filepath.Dir(bin), ".ovp-agent-upgrade-1.exe"))
+		entries := []string{leftover, bin}
+		if record() != "none" {
+			entries = append(entries, bin+installtype.MarkerSuffix)
+		}
 		if err := placeServiceBinary(c.exe, bin); err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
@@ -264,6 +272,37 @@ func TestPlaceServiceBinaryRecordsThePackageManager(t *testing.T) {
 		if _, err := os.Stat(bin + ".bak"); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("%s: an upgrade backup was left: %v", c.name, err)
 		}
+		// In a managed install Administrators own every entry, so that the
+		// service keeps no owner's right to change a DACL there.
+		var want []string
+		if c.perm == "RX" {
+			want = []string{filepath.Dir(bin) + " S-1-5-32-544"}
+			for _, p := range entries {
+				want = append(want, p+" S-1-5-32-544")
+			}
+		}
+		got := slices.Clone(*owners)
+		slices.Sort(got)
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: owner changes %q, want %q", c.name, got, want)
+		}
+	}
+}
+
+// A failed icacls stops install before the record is written.
+func TestPlaceServiceBinaryStopsWhenTheACLFails(t *testing.T) {
+	orig := setACL
+	setACL = func(string, ...string) error { return errors.New("icacls failed") }
+	t.Cleanup(func() { setACL = orig })
+	base := t.TempDir()
+	bin := filepath.Join(base, "Program Files", "OmniViewPlus", "agent", "ovp-agent.exe")
+	scoop := putBinary(t, filepath.Join(base, "Users", "me", "scoop", "apps", "ovp-agent", "1.2.3", "ovp-agent.exe"))
+	if err := placeServiceBinary(scoop, bin); err == nil || !strings.Contains(err.Error(), "icacls failed") {
+		t.Fatalf("err = %v, want the icacls error", err)
+	}
+	if _, err := os.Stat(bin + installtype.MarkerSuffix); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a record was written although the ACL was not set: %v", err)
 	}
 }
 
@@ -774,7 +813,7 @@ func TestGiveToAdministratorsDoesNotFollowLinks(t *testing.T) {
 	if out, err := exec.Command("cmd", "/c", "mklink", "/J", link, target).CombinedOutput(); err != nil {
 		t.Skipf("mklink /J: %v: %s", err, out)
 	}
-	if err := giveToAdministrators(dir); err != nil {
+	if err := giveToAdministrators(dir, false); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{dir + " S-1-5-32-544", link + " S-1-5-32-544"}

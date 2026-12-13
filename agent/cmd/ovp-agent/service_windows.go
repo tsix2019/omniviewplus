@@ -125,7 +125,10 @@ func windowsBinaryPath(programFiles string) string {
 // install and uninstall need an elevated prompt. The service account may
 // modify the program directory (for the self-upgrade), so an elevated run of
 // a binary from there is refused unless --force is given (see privCheck): a
-// compromised service could have replaced it, as on Unix. Without elevation
+// compromised service could have replaced it, as on Unix. After an install
+// from Scoop or WinGet it may only read the directory (programDirACL); the
+// refusal stands anyway, and the advice points at the package manager's
+// binary, which is the one to install from. Without elevation
 // update and diagnose run with the rights of their user and are not checked.
 func windowsPreflight(exe, binDir string, elevated bool, c privCheck) (warning string, err error) {
 	if !elevated {
@@ -141,7 +144,7 @@ func windowsPreflight(exe, binDir string, elevated bool, c privCheck) (warning s
 	if c.force {
 		return fmt.Sprintf("warning: --force: running %s as administrator although %s", exe, problem), nil
 	}
-	advice := "Run install.ps1 again instead, which downloads and verifies a fresh copy."
+	advice := "Run install.ps1 again instead, which downloads and verifies a fresh copy; for an install from Scoop or WinGet, run install with the package manager's ovp-agent."
 	switch c.cmd {
 	case "uninstall":
 		advice = `Remove the agent with "install.ps1 -Uninstall" instead, which does not run the installed binary.`
@@ -152,7 +155,7 @@ func windowsPreflight(exe, binDir string, elevated bool, c privCheck) (warning s
 		advice = fmt.Sprintf(`Run it from a prompt that is not elevated instead, with an empty configuration, since only administrators may read config.yaml: "& %s diagnose --config NUL" in PowerShell (add --collectors if config.yaml sets them).`,
 			psQuote(exe))
 	}
-	return "", fmt.Errorf("refusing to run %s as administrator: %s so that the agent can upgrade itself, "+
+	return "", fmt.Errorf("refusing to run %s as administrator: %s so that the agent can upgrade itself (unless Scoop or WinGet installed it), "+
 		"so a compromised service may have replaced the file, and whatever it holds now would run with administrator rights. %s "+
 		"If you have checked this file yourself, run the command again with --force", exe, problem, advice)
 }
@@ -301,7 +304,7 @@ func secureStateDir(dir string) error {
 	if err := restrictStateDir(dir); err != nil {
 		return err
 	}
-	if err := giveToAdministrators(dir); err != nil {
+	if err := giveToAdministrators(dir, false); err != nil {
 		return err
 	}
 	return restrictStateDir(dir)
@@ -326,8 +329,10 @@ func secureStateDir(dir string) error {
 // (takeDirOwnerNoFollow) and keeps the protected DACL set just before. An entry deleted or moved away meanwhile (its
 // owner may still do that) is skipped. The take-ownership, backup and
 // restore privileges are enabled for the change, so that a child whose DACL
-// denies Administrators can still be opened and taken.
-func giveToAdministrators(dir string) error {
+// denies Administrators can still be opened and taken. With ownerOnly the
+// children only change owner too, keeping their DACLs (the program
+// directory of a managed install, see placeServiceBinary).
+func giveToAdministrators(dir string, ownerOnly bool) error {
 	admins, err := windows.StringToSid(administratorsSID)
 	if err != nil {
 		return err
@@ -352,7 +357,7 @@ func giveToAdministrators(dir string) error {
 		// and create access), opening the token to every local user and the
 		// directory to new entries until the DACL is applied again.
 		hand := handOver
-		if i == 0 {
+		if i == 0 || ownerOnly {
 			hand = takeDirOwner
 		}
 		err := hand(p, admins)
@@ -563,6 +568,15 @@ func placeServiceBinary(exe, bin string) error {
 	os.Remove(bin + ".failed")
 	for _, args := range programDirACL(filepath.Dir(bin), manager != "") {
 		if err := setACL(args[0], args[1:]...); err != nil {
+			return err
+		}
+	}
+	// What the service created there while it could modify the directory
+	// (an earlier upgrade's binary or temporary files) would stay its own,
+	// with the owner's right to change the DACL: Administrators take over
+	// the ownership; the DACLs icacls has just set stay.
+	if manager != "" {
+		if err := giveToAdministrators(filepath.Dir(bin), true); err != nil {
 			return err
 		}
 	}
