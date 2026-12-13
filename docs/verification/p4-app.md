@@ -627,3 +627,37 @@ iOS 各行需要 Mac。iOS 模拟器访问本机服务端用 `localhost`：服�
 | 30.9 | 立即刷新 | 小组件页点「Refresh widgets now」；再开飞行模式点一次 | 第一次显示「Widgets updated at HH:mm.」（本地时间），小组件的更新时间随之变化；飞行模式下显示「Could not reach the server; the widgets keep their last data.」，小组件保留原来的数据 | 未验证 |
 | 30.10 | 切换服务端 | 加好第 18 节的服务端 B，在服务端列表切到 B，再打开小组件页 | 页面写 B 的名称，列出 B 的设备，A 的选择不显示也不丢失；切回 A 后 A 的选择还在 | 未验证 |
 | 30.11 | 读屏 | 打开 TalkBack（iOS VoiceOver），在通知设置页和小组件页左右滑动 | 推送开关和严重告警开关读作开关并读出名称；Minimum severity、Notification content 的选项读作单选按钮；已选设备读出「Selected」 | 未验证 |
+
+## 31. Maestro 冒烟（p4-04 Task 13）
+
+本机已经验证过的（不必重做）：
+- `mobile/scripts/e2e-hub.sh` 的服务端部分（Windows 的 Git Bash，Go 1.26，真的 `ovp-hub -tags nowebui` 和 `ovp-agent`，数据在仓库外的临时目录）：
+  - 构建两个程序，在 `127.0.0.1:4399` 启动服务端，用 `setup_code`（读自 `<data-dir>/setup-code`）加 `Origin` 头创建管理员，创建设备 `maestro-device`，启动采集端，约 10 秒后总览里该设备为 `online`；
+  - 管理员密码每次随机生成，只写在工作目录的 `maestro.env`；设备令牌只写在工作目录的 `agent/token`；这些和 setup code 都不会打印，失败时给出的服务端日志会去掉含 `setup` 的行；
+  - 用这个管理员调用 `POST /api/v1/mobile/login`（手机密码登录用的接口）返回 200；
+  - 服务端和采集端的更新检查是关的（日志里没有任何 GitHub 请求）；
+  - `--stop` 和 `--run <目录> -- <命令>` 结束后（包括命令失败时）两个进程都不在、4399 端口已关闭、工作目录已删除；目录不在仓库内、非空或没有脚本自己的标记文件时脚本拒绝使用或删除；另一个服务端占着端口时拒绝启动，并且不会动那个服务端。
+- Jest（`scripts/__tests__/maestroFlow.test.ts`）：`maestro/smoke.yaml` 里点击或断言的每一段文字都是 `src/i18n/en.json` 里的英文字符串，每个 `id` 都是 App 源码里真实存在的 `testID`；流程里没有自带的密码或令牌。文件本身用 `js-yaml` 解析通过（两个 YAML 文档：配置头和 24 条命令）。
+- 两个脚本通过 Docker 里的 shellcheck 0.10.0（`-s bash`）。
+
+下面各行需要一台运行中的安卓模拟器（API 35）和第 1.2 行那样的 APK（`direct` 渠道，英文界面；模拟器的语言要设成 English (US)）。Maestro 没有在本机运行过，流程里的选择器都是按真实界面的代码推出来的，第 31.4 行会暴露其中的偏差。
+
+**安装 Maestro（不要用 `curl … | bash`）。** 从 Maestro 项目的 GitHub Releases 页面下载 `2.13.0` 版的发布 zip，把页面上或你自己算出的 SHA-256 与下载的文件核对（`sha256sum maestro.zip`），一致后再解压到一个新的空目录，把其中的 `bin/maestro` 路径放进环境变量 `MAESTRO`。需要 Java 17。
+
+| # | 检查 | 做法 | 期望 | 结果 |
+|---|---|---|---|---|
+| 31.1 | 准备测试服务端 | 在仓库根目录用 Git Bash 运行 `bash mobile/scripts/e2e-hub.sh "$HOME/ovp-e2e"`（目录要在仓库之外、不存在或为空） | 最后两行是 `e2e hub ready: maestro-device is online …` 和 `flow variables: …/maestro.env`；`curl http://127.0.0.1:4399/healthz` 返回 `{"status":"ok"}` | 未验证（服务端部分见上，已在本机验证过；这一行是用户自己再跑一次） |
+| 31.2 | 模拟器能连到服务端 | 启动模拟器，在模拟器的浏览器里打开 `http://10.0.2.2:4399/healthz` | 显示 `{"status":"ok"}`（`10.0.2.2` 是模拟器看到的宿主机回环地址；服务端只监听 `127.0.0.1`，局域网内的别的机器连不上） | 未验证 |
+| 31.3 | 跑整条流程 | `MAESTRO=<maestro 路径> bash mobile/scripts/e2e-android.sh <apk 路径> "$HOME/ovp-e2e"` | 先装好 APK，Maestro 逐条命令都是 `COMPLETED`，最后是流程通过，退出码 0；整个过程中没有出现锁屏（`lock-gate`），因为 App 锁默认关闭 | 未验证 |
+| 31.4 | 流程里各步骤的选择器 | 31.3 不通过时，看 Maestro 停在哪条命令。特别留意：①点「Server address」「Username」「Password」这几个标签能否让对应输入框获得焦点（输入框的无障碍名称是这些标签，上面另有一份只作显示的同名文字；如果点到的是文字而不是输入框，需要给输入框加 `testID` 并改用 `id`）；②设备卡片是一个整体按钮，名称包含在它的无障碍标签里，所以用正则 `.*maestro-device.*` 断言；③点「About」用 `index: 1` 选第二个匹配（第一个是分区标题）；④设置标签、返回键 `back` | 每一条要么通过，要么给出需要改的选择器；偏差记在「结果」里，不要靠放宽断言来通过 | 未验证 |
+| 31.5 | 流程走过的界面 | 31.3 通过时用 `maestro studio` 或人工核对：手动输入 → 服务端地址（`http://10.0.2.2:4399`，出现明文确认）→ 密码方式 → 登录 → 总览出现 `maestro-device` → 设备详情有「Open in the web panel」→ 设置 → 关于页有「App version」和「Check for updates」 | 与流程一致。管理员密码登录走的是 `/api/v1/mobile/login`，服务端的手机设备列表里多出一台名为本 App 的设备 | 未验证 |
+| 31.6 | 清理 | 31.3 之后运行 `bash mobile/scripts/e2e-hub.sh --stop "$HOME/ovp-e2e"` | 打印 `e2e hub stopped`；4399 端口不再应答，`$HOME/ovp-e2e` 已删除（里面有随机的管理员密码和设备令牌） | 未验证 |
+
+CI 里的 Maestro 作业由 Task 14 补，那时把 Maestro 的 zip 按 SHA-256 固定。作业里的命令是：
+
+```
+bash mobile/scripts/e2e-hub.sh --run "$RUNNER_TEMP/ovp-e2e" -- \
+  bash mobile/scripts/e2e-android.sh <apk> "$RUNNER_TEMP/ovp-e2e"
+```
+
+（`MAESTRO` 指向已校验的 `bin/maestro`；`<apk>` 需要是能安装的构建，也就是用一次性调试密钥签名的 release 或 debug APK。）

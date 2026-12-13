@@ -1,0 +1,58 @@
+# Smoke test (phase 4 spec, section 13): sign in with a password, see the
+# device on the overview, open its detail page, open the About page.
+#
+# Not verified: no emulator or device was available when this was written
+# (user decision 2). See docs/verification/p4-app.md, section 31.
+#
+# Run it with scripts/e2e-android.sh, which passes HUB_URL, USERNAME, PASSWORD
+# and DEVICE from the work directory of scripts/e2e-hub.sh. The texts below
+# are the English strings of the app (src/i18n/en.json); the flow needs the
+# app in English, and the test emulator's locale must be en-US.
+appId: com.tsix2019.omniviewplus
+name: Mobile smoke test
+---
+- launchApp:
+    clearState: true
+- tapOn: "Enter the address manually"
+- tapOn: "Server address"
+- inputText: ${HUB_URL}
+- hideKeyboard
+# The hub address is plain http (10.0.2.2), so the app asks for a confirmation.
+- tapOn: "I understand, continue without encryption"
+- tapOn: "Use a password"
+- tapOn: "Username"
+- inputText: ${USERNAME}
+- tapOn: "Password"
+- inputText: ${PASSWORD}
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      text: "Sign in"
+- tapOn: "Sign in"
+# The overview lists the device the agent registered. A device card is one
+# accessible button whose label is "<name>, <status>, ...", so the name is
+# matched as part of the label.
+- extendedWaitUntil:
+    visible:
+      id: "device-card-1"
+    timeout: 30000
+- assertVisible: ".*${DEVICE}.*"
+- tapOn:
+    id: "device-card-1"
+- scrollUntilVisible:
+    element:
+      text: "Open in the web panel"
+    timeout: 20000
+- back
+- tapOn: "Settings"
+- scrollUntilVisible:
+    element:
+      id: "about-row"
+# The section header and its row both read "About"; the second match is the row.
+- tapOn:
+    text: "About"
+    index: 1
+- assertVisible: "App version"
+- scrollUntilVisible:
+    element:
+      text: "Check for updates"
