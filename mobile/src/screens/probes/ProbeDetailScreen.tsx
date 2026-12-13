@@ -7,6 +7,7 @@ import { View } from 'react-native';
 import { MetricChart } from '@/charts/MetricChart';
 import { FreshnessBanner } from '@/components/FreshnessBanner';
 import { useDevice } from '@/data/device';
+import { useOverview } from '@/data/overview';
 import { latencySeries, PROBE_STATE_KEYS, probeState, uptimePercent, type ProbeState } from '@/data/probeModel';
 import {
   hasLatencyChart,
@@ -46,6 +47,12 @@ function capabilitiesOf(data: unknown): string[] | null {
   return Array.isArray(caps) && caps.every((c) => typeof c === 'string') ? caps : null;
 }
 
+/** A device's name as shown, or null when `name` is not a non-empty string. */
+function shownName(name: unknown): string | null {
+  const text = typeof name === 'string' ? stripHidden(name) : '';
+  return text === '' ? null : text;
+}
+
 /**
  * One probe (spec 7.2): its state and last value, availability over 24 hours
  * and the latency chart. Opened from a device (`?device=`), the probe comes
@@ -53,7 +60,11 @@ function capabilitiesOf(data: unknown): string[] | null {
  * (topic device:<id> only); otherwise it comes from the list of every probe,
  * polled while focused (hub-run probes send no live events). Nothing polls
  * while the screen is covered. A probe the agent does not run says why, as
- * the panel does, from the device's capabilities.
+ * the panel does, from the device's capabilities; those are read again on a
+ * pull, a resync and (without a device stream) a return to the foreground,
+ * so the reason follows an agent upgrade. "Runs on" names the device from
+ * its details when read, otherwise from the cached overview, which is never
+ * requested here.
  */
 export default function ProbeDetailScreen() {
   const { t } = useTranslation();
@@ -65,10 +76,14 @@ export default function ProbeDetailScreen() {
   const deviceId = id === null ? null : parseIdParam(params.device);
   const { probe, query } = useProbe(id, deviceId, { poll: focused });
   const history = useProbeHistory(id, { poll: focused });
-  useProbeLive(deviceId);
   // The device's capabilities tell why its agent does not run the probe; read
-  // only for such a probe (usually cached by the device screen).
-  const device = useDevice(probe && probe.agent_supported === false ? probe.device_id : null);
+  // only for such a probe (usually cached by the device screen). Opened from a
+  // device, the stream's resync reads them again; opened from the list of
+  // every probe there is no stream, so the return to the foreground does.
+  const unsupportedOn = probe && probe.agent_supported === false ? probe.device_id : null;
+  const device = useDevice(unsupportedOn, { refetchOnWindowFocus: deviceId === null });
+  useProbeLive(deviceId, { device: unsupportedOn !== null });
+  const overview = useOverview({ enabled: false });
   const state = probe ? probeState(probe, capabilitiesOf(device.data)) : null;
   const lastChecked = useAgo(probe && probe.last_checked_at > 0 ? probe.last_checked_at : null);
   const interval = useIntervalText(t, probe ? intervalSeconds(probe) : null);
@@ -82,7 +97,8 @@ export default function ProbeDetailScreen() {
   const [pulling, setPulling] = useState(false);
   const refresh = () => {
     setPulling(true);
-    void Promise.all([query.refetch(), history.refetch()]).finally(() => setPulling(false));
+    const deviceRefetch = unsupportedOn !== null ? [device.refetch()] : [];
+    void Promise.all([query.refetch(), history.refetch(), ...deviceRefetch]).finally(() => setPulling(false));
   };
 
   let content: ReactNode;
@@ -96,6 +112,11 @@ export default function ProbeDetailScreen() {
     const kindKey = probeKindKey(probe.kind);
     const target = stripHidden(probe.target);
     const ownerId = probe.device_id;
+    const ownerName =
+      ownerId === null
+        ? null
+        : (shownName(device.data?.device?.name) ??
+          shownName(overview.data?.devices?.find((d) => d.id === ownerId)?.name));
     content = (
       <>
         <FreshnessBanner updatedAt={query.dataUpdatedAt} isFetching={query.isFetching} isError={query.isError} />
@@ -116,7 +137,7 @@ export default function ProbeDetailScreen() {
           <ListRow title={t('probe.interval')} value={interval} />
           <ListRow
             title={t('probe.runsOn')}
-            value={ownerId === null ? t('probe.hubRunner') : t('probe.agentRunner')}
+            value={ownerId === null ? t('probe.hubRunner') : (ownerName ?? t('probe.agentRunner'))}
             onPress={ownerId === null ? undefined : () => router.push(deviceHref(ownerId))}
           />
         </Card>

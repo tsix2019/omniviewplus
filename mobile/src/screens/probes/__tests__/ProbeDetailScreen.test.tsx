@@ -1,5 +1,5 @@
 import { focusManager } from '@tanstack/react-query';
-import { act, fireEvent, screen } from '@testing-library/react-native';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
 import { useEffect, useState } from 'react';
 
 import type { Probe, ProbeHistory } from '@/api/types';
@@ -15,8 +15,6 @@ jest.mock('expo-router', () => ({
   useIsFocused: jest.fn(() => true),
 }));
 jest.mock('@/api/useHubStream', () => ({ useHubStream: jest.fn(() => 'open') }));
-
-jest.setTimeout(20_000);
 
 const { Stack, router, useLocalSearchParams, useIsFocused } = jest.requireMock('expo-router') as {
   Stack: { Screen: jest.Mock };
@@ -259,6 +257,111 @@ describe('ProbeDetailScreen', () => {
       });
       // The reopened stream's resync refetches; the return itself does not (as on the overview).
       expect(fake.requests.filter((r) => r.path === '/api/v1/devices/4/probes')).toHaveLength(1);
+    } finally {
+      focusManager.setFocused(undefined);
+    }
+  });
+
+  it("names the device a probe runs on from the cached overview, without asking for it (Task 16)", async () => {
+    const fake = await seedHub({
+      'GET /api/v1/devices/4/probes': list(probe()),
+      'GET /api/v1/probes/3/history': { body: HISTORY },
+    });
+    const client = testQueryClient();
+    client.setQueryData(['hub', fake.hub.id, 'overview'], {
+      summary: { total: 1, online: 1, offline: 0, never_connected: 0, firing_alerts: 0, failing_probes: 1 },
+      groups: [],
+      devices: [{ id: 4, name: 'nas\u200b' }],
+    });
+    await renderWithProviders(<ProbeDetailScreen />, { queryClient: client });
+    expect(await screen.findByLabelText('Runs on, nas')).toBeOnTheScreen();
+    await fireEvent.press(screen.getByLabelText('Runs on, nas'));
+    expect(router.push).toHaveBeenLastCalledWith('/device/4');
+    expect(fake.requests.some((r) => r.path === '/api/v1/overview')).toBe(false);
+    expect(fake.requests.some((r) => r.path === '/api/v1/devices/4')).toBe(false);
+  });
+
+  it("names the device from its details when they are read for a probe its agent does not run", async () => {
+    await seedHub({
+      'GET /api/v1/devices/4/probes': list(probe({ kind: 'icmp', target: 'nas.lan', agent_supported: false, last_ok: null })),
+      'GET /api/v1/probes/3/history': { body: HISTORY },
+      'GET /api/v1/devices/4': { body: { device: { id: 4, name: 'router', capabilities: [] }, latest: [] } },
+    });
+    await renderWithProviders(<ProbeDetailScreen />, { queryClient: testQueryClient() });
+    expect(await screen.findByLabelText('Runs on, router')).toBeOnTheScreen();
+  });
+
+  it("reads the device's capabilities again on a pull, so an upgraded agent's reason is current (Task 16)", async () => {
+    const fake = await seedHub({
+      'GET /api/v1/devices/4/probes': list(probe({ kind: 'icmp', target: 'nas.lan', agent_supported: false, last_ok: null })),
+      'GET /api/v1/probes/3/history': { body: HISTORY },
+      'GET /api/v1/devices/4': { body: { device: { id: 4, capabilities: [] }, latest: [] } },
+    });
+    await renderWithProviders(<ProbeDetailScreen />, { queryClient: testQueryClient() });
+    expect(await screen.findByText('⚠︎ Agent upgrade needed')).toBeOnTheScreen();
+    // The agent was upgraded, but its new version has no ping permission.
+    fake.setRoute('GET /api/v1/devices/4', { body: { device: { id: 4, capabilities: ['probe.dns'] }, latest: [] } });
+    await act(async () => {
+      screen.getByTestId('probe-detail-screen').props.refreshControl.props.onRefresh();
+    });
+    expect(await screen.findByText('⚠︎ Not available on the device')).toBeOnTheScreen();
+    expect(fake.requests.filter((r) => r.path === '/api/v1/devices/4')).toHaveLength(2);
+  });
+
+  it("reads the device's capabilities again when the stream resyncs, only for a probe its agent does not run (Task 16)", async () => {
+    const fake = await seedHub({
+      'GET /api/v1/devices/4/probes': list(probe({ kind: 'icmp', target: 'nas.lan', agent_supported: false, last_ok: null })),
+      'GET /api/v1/probes/3/history': { body: HISTORY },
+      'GET /api/v1/devices/4': { body: { device: { id: 4, capabilities: [] }, latest: [] } },
+    });
+    await renderWithProviders(<Host />, { queryClient: testQueryClient() });
+    expect(await screen.findByText('⚠︎ Agent upgrade needed')).toBeOnTheScreen();
+    fake.setRoute('GET /api/v1/devices/4', { body: { device: { id: 4, capabilities: ['probe.dns'] }, latest: [] } });
+    // The stream drops and opens again, which resyncs.
+    useHubStream.mockImplementation(() => 'reconnecting');
+    await act(async () => bump());
+    useHubStream.mockImplementation(() => 'open');
+    await act(async () => bump());
+    expect(await screen.findByText('⚠︎ Not available on the device')).toBeOnTheScreen();
+    const count = (path: string) => fake.requests.filter((r) => r.path === path).length;
+    expect(count('/api/v1/devices/4')).toBe(2);
+    expect(count('/api/v1/devices/4/probes')).toBe(2);
+  });
+
+  it('reads no device details when the stream resyncs for a probe its agent runs', async () => {
+    const fake = await seedHub({
+      'GET /api/v1/devices/4/probes': list(probe()),
+      'GET /api/v1/probes/3/history': { body: HISTORY },
+    });
+    await renderWithProviders(<Host />, { queryClient: testQueryClient() });
+    expect(await screen.findByText('✕ Failing')).toBeOnTheScreen();
+    useHubStream.mockImplementation(() => 'reconnecting');
+    await act(async () => bump());
+    useHubStream.mockImplementation(() => 'open');
+    await act(async () => bump());
+    const count = (path: string) => fake.requests.filter((r) => r.path === path).length;
+    await waitFor(() => expect(count('/api/v1/devices/4/probes')).toBe(2));
+    expect(count('/api/v1/devices/4')).toBe(0);
+  });
+
+  it("reads an agent probe's device again on a return to the foreground when it came from the list of every probe", async () => {
+    useLocalSearchParams.mockReturnValue({ id: '3' });
+    const fake = await seedHub({
+      'GET /api/v1/probes': list(probe({ kind: 'icmp', target: 'nas.lan', agent_supported: false, last_ok: null })),
+      'GET /api/v1/probes/3/history': { body: HISTORY },
+      'GET /api/v1/devices/4': { body: { device: { id: 4, capabilities: [] }, latest: [] } },
+    });
+    await renderWithProviders(<ProbeDetailScreen />, { queryClient: testQueryClient() });
+    expect(await screen.findByText('⚠︎ Agent upgrade needed')).toBeOnTheScreen();
+    fake.setRoute('GET /api/v1/devices/4', { body: { device: { id: 4, capabilities: ['probe.dns'] }, latest: [] } });
+    try {
+      // No stream for a probe opened from the list: the return itself refetches.
+      await act(async () => {
+        focusManager.setFocused(false);
+        focusManager.setFocused(true);
+      });
+      expect(await screen.findByText('⚠︎ Not available on the device')).toBeOnTheScreen();
+      expect(fake.requests.filter((r) => r.path === '/api/v1/devices/4')).toHaveLength(2);
     } finally {
       focusManager.setFocused(undefined);
     }

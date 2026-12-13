@@ -27,6 +27,8 @@ export const OVERVIEW_RELOAD_DELAY_MS = 1_000;
 export interface OverviewOptions {
   /** Refetch every OVERVIEW_REFRESH_MS while the app is in the foreground. */
   poll?: boolean;
+  /** false: only read what is cached (the overview tab keeps it), never request it. */
+  enabled?: boolean;
 }
 
 /**
@@ -38,6 +40,7 @@ export interface OverviewOptions {
  */
 export function useOverview(options: OverviewOptions = {}) {
   return useHubQuery(keys.overview(), fetchOverview, {
+    enabled: options.enabled ?? true,
     refetchInterval: options.poll ? OVERVIEW_REFRESH_MS : false,
     refetchOnWindowFocus: false,
   });

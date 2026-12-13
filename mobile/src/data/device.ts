@@ -38,8 +38,22 @@ import { useLiveTopics } from './useLiveTopics';
 // catches up when it gets the focus back (useLiveTopics).
 const RESYNCED = { refetchOnWindowFocus: false } as const;
 
-export function useDevice(id: number | null) {
-  return useHubQuery(keys.device(id ?? 0), (api) => fetchDevice(api, id ?? 0), { enabled: id !== null, ...RESYNCED });
+export interface DeviceOptions {
+  /**
+   * true: refetch when the app returns to the foreground. For a caller with
+   * no device stream to resync it (the probe detail opened from the list of
+   * every probe). TanStack decides per observer, so the device screen's own
+   * observer keeps its resync-only rule.
+   */
+  refetchOnWindowFocus?: boolean;
+}
+
+export function useDevice(id: number | null, options: DeviceOptions = {}) {
+  return useHubQuery(keys.device(id ?? 0), (api) => fetchDevice(api, id ?? 0), {
+    enabled: id !== null,
+    ...RESYNCED,
+    ...(options.refetchOnWindowFocus === undefined ? {} : { refetchOnWindowFocus: options.refetchOnWindowFocus }),
+  });
 }
 
 export function useDeviceProbes(id: number | null) {

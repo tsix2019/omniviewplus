@@ -11,7 +11,6 @@ import { fetchAllProbes, fetchDeviceProbes, fetchProbeHistory } from './fetchers
 import { keys } from './keys';
 import { applyProbeResult, parseProbe } from './live';
 import { invalidateLive, mergeLive } from './liveCache';
-import { PROBE_KIND_KEYS } from './probeModel';
 import { useActiveHubId, useHubQuery } from './useHubQuery';
 import { useLiveTopics } from './useLiveTopics';
 
@@ -30,12 +29,8 @@ import { useLiveTopics } from './useLiveTopics';
  */
 export const PROBES_REFRESH_MS = 60_000;
 
-/** The language-pack key naming a probe kind (preflight A12); null for a kind this app does not know. */
-export function probeKindKey(kind: string): string | null {
-  return Object.prototype.hasOwnProperty.call(PROBE_KIND_KEYS, kind)
-    ? PROBE_KIND_KEYS[kind as keyof typeof PROBE_KIND_KEYS]
-    : null;
-}
+// The probe screens import it from here; it lives with the kind keys.
+export { probeKindKey } from './probeModel';
 
 /** A probe's name as shown: without control and format characters (it comes from the panel). */
 export function probeTitle(probe: Pick<Probe, 'name'>): string {
@@ -158,13 +153,23 @@ export function useProbe(id: number | null, deviceId: number | null, options: { 
   return { probe, query };
 }
 
+export interface ProbeLiveOptions {
+  /**
+   * Also refetch the device's details on a resync: its capabilities explain a
+   * probe the agent does not run, and an agent upgraded meanwhile changes
+   * them (Task 10 re-review R1).
+   */
+  device?: boolean;
+}
+
 /**
  * Live results of a device's probes while the probe detail is focused: only
  * the device topic (probe events), merged into the device's probe list
- * through ./liveCache.ts. A resync refetches only that list, not the device
- * detail screen's other data (review minor 3).
+ * through ./liveCache.ts. A resync refetches only that list (and the device
+ * when `options.device` is set), not the device detail screen's other data
+ * (review minor 3).
  */
-export function useProbeLive(deviceId: number | null): StreamState {
+export function useProbeLive(deviceId: number | null, options: ProbeLiveOptions = {}): StreamState {
   const client = useQueryClient();
   const hubId = useActiveHubId();
   const topics = useMemo(() => (deviceId === null ? [] : [`device:${deviceId}`]), [deviceId]);
@@ -178,9 +183,12 @@ export function useProbeLive(deviceId: number | null): StreamState {
     [client, hubId, deviceId],
   );
 
+  const withDevice = options.device ?? false;
   const onResync = useCallback(() => {
-    if (deviceId !== null) invalidateLive(client, hubId, keys.deviceProbes(deviceId));
-  }, [client, hubId, deviceId]);
+    if (deviceId === null) return;
+    invalidateLive(client, hubId, keys.deviceProbes(deviceId));
+    if (withDevice) invalidateLive(client, hubId, keys.device(deviceId));
+  }, [client, hubId, deviceId, withDevice]);
 
   return useLiveTopics(topics, onEvent, onResync);
 }
