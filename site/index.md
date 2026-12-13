@@ -37,8 +37,8 @@ ovp:
         details: Offline, metric threshold and probe failure rules with a hold duration and a separate recovery threshold, three severities, repeat reminders, escalation of unacknowledged alerts, silences and recurring maintenance windows.
       - title: Traffic ledger
         details: Traffic per device and billing cycle, with a quota, an expiry date and calibration to your provider's figure, and alerts on both.
-      - title: Thirteen notification channels
-        details: Feishu, WeCom, DingTalk, Bark, generic webhook, email (SMTP), Telegram, ntfy, Discord, Slack, Gotify, Server酱 (ServerChan) and PushPlus. Channel secrets are encrypted before they are stored. The last five have not yet been checked against the real services.
+      - title: Fourteen notification channels
+        details: Feishu, WeCom, DingTalk, Bark, generic webhook, email (SMTP), Telegram, ntfy, Discord, Slack, Gotify, Server酱 (ServerChan), PushPlus, and push to the OmniViewPlus app through a push relay. Channel secrets are encrypted before they are stored. Discord, Slack, Gotify, Server酱 and PushPlus have not yet been checked against the real services, and app push has never reached a real phone.
       - title: Attention, dashboards and status pages
         details: One list of what needs a look soon, such as disks about to fill up, expiring certificates and offline agents. Dashboards you arrange yourself. Public status pages with uptime, incident notes, badges and an optional custom domain, showing only the names you choose.
       - title: One command per machine
@@ -49,6 +49,8 @@ ovp:
         details: Several users with three roles (admin, operator, viewer), TOTP two-step verification, single sign-on through OpenID Connect, API tokens and an audit log.
       - title: One binary, one SQLite file
         details: The hub is a single static binary with the web panel embedded. No MongoDB, InfluxDB or Redis. Scheduled local backups are built in and can be uploaded to S3-compatible storage. Prometheus can scrape the hub and, optionally, each agent.
+      - title: Mobile app
+        details: From v0.6.0, an Android and iPhone app with your servers, devices, alerts, probes and home screen widgets, paired by QR code. Push needs a relay you run yourself; none is provided. The app has not been run on a device yet.
       - title: Verified updates
         details: The hub checks GitHub Releases once a day and tells you when a new version exists. `ovp-hub update`, `ovp-agent update` and agents receiving a pushed upgrade verify the signature of the checksum file. The check can be turned off.
       - title: English and Chinese

@@ -35,8 +35,8 @@ ovp:
         details: 离线、指标阈值、探测失败三类规则，带持续时间和独立的恢复阈值，三个级别，支持重复提醒、未确认告警的升级、静默和周期性维护窗口。
       - title: 流量账本
         details: 按设备和计费周期统计流量，支持额度、到期时间和按服务商数据校准，并可对两者告警。
-      - title: 十三种通知渠道
-        details: 飞书、企业微信、钉钉、Bark、通用 Webhook、邮件（SMTP）、Telegram、ntfy、Discord、Slack、Gotify、Server酱、PushPlus（推送加）。渠道密钥加密后才入库。后五种尚未用真实服务验证。
+      - title: 十四种通知渠道
+        details: 飞书、企业微信、钉钉、Bark、通用 Webhook、邮件（SMTP）、Telegram、ntfy、Discord、Slack、Gotify、Server酱、PushPlus（推送加），以及经推送中继推送到 OmniViewPlus App。渠道密钥加密后才入库。Discord、Slack、Gotify、Server酱和 PushPlus 尚未用真实服务验证，App 推送从未送达过真实手机。
       - title: 需要关注、看板与状态页
         details: 一个列表汇总近期需要处理的事项，例如将满的磁盘、将到期的证书和离线的采集端。看板由你自己排布。公开状态页带可用率、事件公告、徽章和可选的独立域名，只显示你选定的名称。
       - title: 每台机器一条命令
@@ -47,6 +47,8 @@ ovp:
         details: 多用户，三种角色（管理员、操作员、只读），TOTP 两步验证，OpenID Connect 单点登录，API 令牌，审计日志。
       - title: 单个二进制，单个 SQLite 文件
         details: 服务端是内嵌网页面板的单个静态二进制，不需要 MongoDB、InfluxDB 或 Redis。内置定时本地备份，可上传到 S3 兼容存储。Prometheus 可以抓取服务端，也可以选择抓取每个采集端。
+      - title: 手机 App
+        details: v0.6.0 起提供安卓与 iPhone App，查看服务端、设备、告警、探测和桌面小组件，扫码配对。推送需要你自己运行的中继，项目不提供。App 尚未在设备上运行过。
       - title: 经过校验的更新
         details: 服务端每天检查一次 GitHub Releases，有新版本时提示。`ovp-hub update`、`ovp-agent update` 以及收到推送升级的采集端都会校验校验和文件的签名。检查可以关闭。
       - title: 中英双语

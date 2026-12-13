@@ -69,7 +69,7 @@ A fresh installation already has default alert rules: device offline, high CPU, 
 1. Go to **Settings → Channels** and click **New channel**. Add a channel, for example Telegram, ntfy or email.
 2. Click **Send test** to send a test message.
 
-Rules, thresholds and all thirteen channel types are described in [Alerts and notifications](/guide/alerts).
+Rules, thresholds and all fourteen channel types are described in [Alerts and notifications](/guide/alerts).
 
 ## Next steps
 

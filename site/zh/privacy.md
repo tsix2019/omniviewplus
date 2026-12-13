@@ -69,7 +69,7 @@ App 不包含任何统计分析、崩溃上报、广告或追踪 SDK，不使用
 |---|---|
 | `provider`、`token`、`env` | APNs 或 FCM、手机的原生推送令牌、APNs 环境 |
 | `title` | 完整：告警标题，最多 120 个字符。通用：`OmniViewPlus` |
-| `body` | 完整：告警文字（告警没有文字时为设备名称），最多 180 个字符。通用：固定的「有新的告警」，按用户的语言 |
+| `body` | 完整：告警文字（告警没有文字时为设备名称），最多 180 个字符。通用：固定的「有新的告警」，语言取你的账号在网页面板里设置的语言（没有设置时为英文） |
 | `severity` | `info`、`warning` 或 `critical`；通用模式不发送 |
 | `data` | 你的服务端的随机实例 ID、事件（`fired`、`resolved`、`repeat`、`escalated`、`test` 或 `security`），告警还带告警编号 |
 | `collapse_key` | `alert-<编号>`，仅告警 |

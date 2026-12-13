@@ -7,6 +7,7 @@ Lightweight self-hosted server monitoring for individuals and small teams (1 to 
 - **Hub** (`ovp-hub`): one static Go binary with the web panel embedded and SQLite for storage. No external database.
 - **Agent** (`ovp-agent`): one static Go binary per machine. It connects out to the hub and listens on no port, unless you turn on its optional local Prometheus endpoint.
 - **Web panel**: Vue 3, English and Simplified Chinese, light and dark, works on phones, installable as a PWA.
+- **Mobile app** (from v0.6.0, **not verified on a device**): an Android and iPhone app built with Expo. It pairs with your hub by QR code. Optional push goes through a relay, `ovp-relay`, that you run yourself.
 
 Documentation: <https://tsix2019.github.io/omniviewplus/> ([中文](https://tsix2019.github.io/omniviewplus/zh/))
 
@@ -19,7 +20,7 @@ Documentation: <https://tsix2019.github.io/omniviewplus/> ([中文](https://tsix
 - **Service probes**: HTTP (with JSON conditions), TCP, process, ICMP, DNS, TLS certificate, container and multistep checks run by the agent, and probes run by the hub itself, including domain expiry (RDAP) and heartbeat (push) checks. A local allowlist on each agent, and one on the hub, limits what they may probe.
 - **Alerts**: offline, metric threshold and probe failure rules with a hold duration and a separate recovery threshold, three severities, repeat reminders, escalation of unacknowledged alerts, and silences, including recurring maintenance windows. Global rules can be overridden per group or per device.
 - **Traffic ledger**: per-device traffic per billing cycle (monthly, every N days or manual) with a quota, an expiry date, calibration to the provider's figure and alerts on both.
-- **Thirteen notification channels**: Feishu, WeCom, DingTalk, Bark, generic webhook (HMAC signed), email (SMTP), Telegram, ntfy, Discord, Slack, Gotify, Server酱 (ServerChan) and PushPlus. Channel secrets are encrypted at rest.
+- **Fourteen notification channels**: Feishu, WeCom, DingTalk, Bark, generic webhook (HMAC signed), email (SMTP), Telegram, ntfy, Discord, Slack, Gotify, Server酱 (ServerChan), PushPlus, and push to the OmniViewPlus app (`app`, through a push relay; see below). Channel secrets are encrypted at rest.
 - **Easy enrollment**: the panel generates a one-line install command. One enrollment token can register many machines.
 - **Live updates**: the panel is fed over server-sent events. While a device page is open its agent reports every second.
 - **Resilient agents**: reports are buffered in memory during an outage and sent after reconnecting.
@@ -29,6 +30,7 @@ Documentation: <https://tsix2019.github.io/omniviewplus/> ([中文](https://tsix
 - **REST API** described with OpenAPI.
 - **Integrations**: a Prometheus endpoint on the hub (an API token is required; `read` scope is enough) and an optional local one on each agent.
 - **Operations**: scheduled local backups with optional upload to S3-compatible storage, configurable retention, disk-space protection.
+- **Mobile app** (from v0.6.0): servers, devices and charts, alerts (with acknowledgement), probes, the attention list, home screen widgets, an app lock with biometrics, and verified in-app updates for the Android APK. Pairing uses a QR code or an 8-digit code from the web panel, and each phone gets its own revocable token. No analytics or tracking; see the [privacy policy](PRIVACY.md). **Push does not work out of the box**: the project runs no public push relay and release builds have no Firebase configuration or push entitlement, so the app hides its push switch. Use ntfy, Bark or Telegram, or run your own relay ([deploy/RELAY.md](deploy/RELAY.md)).
 - **Verified updates**: update checks against GitHub Releases. `ovp-hub update`, `ovp-agent update` and agents receiving an upgrade pushed by the hub verify the Ed25519 signature of the checksum file; agent self-upgrade rolls back automatically. The check can be turned off.
 
 ### What it deliberately does not do
@@ -85,6 +87,8 @@ Default alert rules exist from the start. Add a channel under **Settings → Cha
 | Proxmox VE (from v0.5.0) | Hub in an LXC container, created by a script that verifies the release first; the agent on the node with the install script |
 | Kubernetes (from v0.5.0) | Helm chart `oci://ghcr.io/tsix2019/charts/omniviewplus`: hub as a StatefulSet, agent as a DaemonSet |
 | Package managers (from v0.5.0) | Agent: Homebrew (macOS and Linux, command-line tool only), Scoop and WinGet (Windows) |
+| Mobile app (from v0.6.0, not verified on a device) | Android APK (`direct` channel, attached to a release once the maintainer has set up app signing) and an unsigned iPhone IPA that you sign yourself. Not in any app store. Needs a hub of v0.6.0 or newer |
+| Push relay (from v0.6.0) | `ovp-relay`: one Go binary and `deploy/Dockerfile.relay`, for people who build the app with their own Apple and Firebase credentials. No public relay is run |
 
 ### Tested platforms
 
@@ -93,6 +97,8 @@ The systemd and Docker paths are exercised by CI and automated tests. The Window
 The NAS packages and templates (from v0.5.0) have not been tested on a real NAS yet: the Synology package and Container Manager project, the QNAP app and Container Station application, the fnOS apps, the unRAID templates, the CasaOS / ZimaOS app store and the TrueNAS Install via YAML files. Their pages say "Not verified". The Synology package runs the agent as an unprivileged package user, the QNAP app runs it as root, and every agent container runs as the unprivileged user 10001, without the Docker socket by default. The `.spk`, `.qpkg` and `.fpk` files are unsigned convenience files that are not covered by `SHA256SUMS.sig`.
 
 The other ways to install that are new in v0.5.0 have not been tested on real devices either, and their pages say "Not verified" too: the OpenWrt packages and the LuCI app (tested only in OpenWrt root file system containers on x86_64), the Proxmox VE script, the Helm chart, and the Homebrew, Scoop and WinGet packages. The OpenWrt feed goes live only once the maintainer has set its signing keys; until then the install script installs the plain binary on routers.
+
+The mobile app (v0.6.0) has been checked with automated tests, type checks and `expo prebuild` only. It **has not run on any phone, emulator, iPhone or simulator yet**. This covers installing and updating the APK, signing the IPA, the widgets, the Live Activity, the app lock and push. The push relay has been tested only against simulated APNs and FCM servers. Delivery of a push within 30 seconds after the app was killed is **not verified**.
 
 ## Documentation
 
@@ -111,6 +117,7 @@ The other ways to install that are new in v0.5.0 have not been tested on real de
 - [Single sign-on (OIDC)](https://tsix2019.github.io/omniviewplus/guide/sso.html)
 - [Prometheus](https://tsix2019.github.io/omniviewplus/guide/prometheus.html)
 - [Update checks](https://tsix2019.github.io/omniviewplus/guide/update-checks.html)
+- [Mobile app](https://tsix2019.github.io/omniviewplus/guide/mobile-app.html), the [privacy policy](PRIVACY.md) and the [push relay](deploy/RELAY.md)
 - [REST API](https://tsix2019.github.io/omniviewplus/api/)
 - [FAQ](https://tsix2019.github.io/omniviewplus/guide/faq.html)
 - [Changelog](CHANGELOG.md)

@@ -7,6 +7,7 @@
 - **服务端**（`ovp-hub`）：单个静态 Go 二进制，内嵌网页面板，用 SQLite 存储，不需要外部数据库。
 - **采集端**（`ovp-agent`）：每台机器一个静态 Go 二进制，主动连到服务端，自身不监听任何端口，除非开启可选的本机 Prometheus 端点。
 - **网页面板**：Vue 3，简体中文和英文，浅色与深色主题，手机可用，可安装为 PWA。
+- **手机 App**（v0.6.0 起，**未在设备上验证**）：用 Expo 构建的安卓与 iPhone App，扫描二维码与服务端配对。可选的推送经过你自己运行的推送中继 `ovp-relay`。
 
 文档：<https://tsix2019.github.io/omniviewplus/zh/>（[English](https://tsix2019.github.io/omniviewplus/)）
 
@@ -19,7 +20,7 @@
 - **服务探测**：HTTP（可带 JSON 条件）、TCP、进程、ICMP、DNS、TLS 证书、容器和多步骤检查，由采集端执行；服务端也可以自己执行探测，包括域名到期（RDAP）和心跳（push）检查。采集端和服务端各自用本地白名单限制可探测的目标。
 - **告警**：离线、指标阈值、探测失败三类规则，带持续时间和独立的恢复阈值，三个级别，支持重复提醒、未确认告警的升级和静默（包括周期性维护窗口）。全局规则可以按分组或按设备覆盖。
 - **流量账本**：按计费周期（按月、每 N 天或手动）统计每台设备的流量，支持额度、到期时间、按服务商数据校准，并可对两者告警。
-- **十三种通知渠道**：飞书、企业微信、钉钉、Bark、通用 Webhook（HMAC 签名）、邮件（SMTP）、Telegram、ntfy、Discord、Slack、Gotify、Server酱、PushPlus（推送加）。渠道密钥加密存储。
+- **十四种通知渠道**：飞书、企业微信、钉钉、Bark、通用 Webhook（HMAC 签名）、邮件（SMTP）、Telegram、ntfy、Discord、Slack、Gotify、Server酱、PushPlus（推送加），以及推送到 OmniViewPlus App（`app`，经推送中继，见下文）。渠道密钥加密存储。
 - **登记简单**：面板生成一行安装命令；一个注册令牌可以登记多台机器。
 - **实时更新**：面板通过 SSE 获得更新；打开设备详情页时，该设备的采集端每秒上报一次。
 - **断线不丢数据**：断线期间的上报缓存在内存中，重连后补发。
@@ -29,6 +30,7 @@
 - **REST 接口**：以 OpenAPI 描述。
 - **集成**：服务端提供 Prometheus 端点（需要 API 令牌，`read` 范围即可），每个采集端可选开启本机端点。
 - **运维**：定时本地备份，可选上传到 S3 兼容存储；保留期可配置；磁盘空间保护。
+- **手机 App**（v0.6.0 起）：服务端、设备与曲线、告警（可确认）、探测、需要关注、桌面小组件、生物识别 App 锁，以及安卓 APK 的经过校验的应用内更新。用网页面板上的二维码或 8 位配对码配对，每台手机有自己的可吊销令牌。不含统计或跟踪代码，见[隐私政策](PRIVACY.md)。**推送默认不可用**：项目不运行公共推送中继，发布的构建没有 Firebase 配置，也没有推送权限，所以 App 隐藏推送开关。请改用 ntfy、Bark 或 Telegram，或自己运行中继（[deploy/RELAY.md](deploy/RELAY.md)）。
 - **经过校验的更新**：从 GitHub Releases 检查更新。`ovp-hub update`、`ovp-agent update` 以及收到服务端推送升级的采集端都会校验校验和文件的 Ed25519 签名；采集端自升级失败时自动回滚。检查更新可以关闭。
 
 ### 明确不做的事
@@ -85,6 +87,8 @@ curl -fsSL https://mon.example.com/install.sh | sh -s -- --hub https://mon.examp
 | Proxmox VE（v0.5.0 起） | 服务端运行在 LXC 容器中，由先校验发布物的脚本创建；节点上的采集端用安装脚本 |
 | Kubernetes（v0.5.0 起） | Helm chart `oci://ghcr.io/tsix2019/charts/omniviewplus`：服务端为 StatefulSet，采集端为 DaemonSet |
 | 包管理器（v0.5.0 起） | 采集端：Homebrew（macOS 与 Linux，只提供命令行工具）、Scoop 和 WinGet（Windows） |
+| 手机 App（v0.6.0 起，未在设备上验证） | 安卓 APK（`direct` 渠道，维护者配置好 App 签名后随发布提供）和需要自己签名的未签名 iPhone IPA。不在任何应用商店上架。需要 v0.6.0 及以上的服务端 |
+| 推送中继（v0.6.0 起） | `ovp-relay`：单个 Go 二进制和 `deploy/Dockerfile.relay`，供用自己的 Apple、Firebase 凭据构建 App 的人使用。项目不运行公共中继 |
 
 ### 已测试的平台
 
@@ -93,6 +97,8 @@ systemd 和 Docker 路径由 CI 与自动化测试覆盖。Windows 服务、laun
 NAS 软件包和模板（v0.5.0 起）尚未在真实 NAS 上测试过：群晖套件与 Container Manager 项目、威联通应用与 Container Station 应用程序、飞牛应用、unRAID 模板、CasaOS / ZimaOS 应用商店，以及 TrueNAS 的 Install via YAML 文件。它们的页面都标着「未验证」。群晖套件以无特权的套件用户运行采集端，威联通应用以 root 运行采集端，所有采集端容器都以无特权用户 10001 运行，默认不挂载 Docker 套接字。`.spk`、`.qpkg` 和 `.fpk` 文件是未签名的便利文件，不在 `SHA256SUMS.sig` 的覆盖范围内。
 
 v0.5.0 新增的其他安装方式同样没有在真实设备上测试过，页面同样标着「未验证」：OpenWrt 软件包与 LuCI 应用（只在 x86_64 的 OpenWrt 根文件系统容器中测试过）、Proxmox VE 脚本、Helm chart，以及 Homebrew、Scoop 与 WinGet 软件包。OpenWrt 软件源要等维护者设置好签名密钥后才上线；在此之前，安装脚本在路由器上安装纯二进制。
+
+手机 App（v0.6.0）只经过自动化测试、类型检查和 `expo prebuild` 的检查，**还没有在任何手机、模拟器、iPhone 或 iOS 模拟器上运行过**，包括 APK 的安装与升级、IPA 的签名、小组件、实时活动、App 锁和推送。推送中继只在模拟的 APNs、FCM 服务上测试过。「App 被杀后 30 秒内收到推送」**未验证**。
 
 ## 文档
 
@@ -111,6 +117,7 @@ v0.5.0 新增的其他安装方式同样没有在真实设备上测试过，页�
 - [单点登录（OIDC）](https://tsix2019.github.io/omniviewplus/zh/guide/sso.html)
 - [Prometheus](https://tsix2019.github.io/omniviewplus/zh/guide/prometheus.html)
 - [检查更新](https://tsix2019.github.io/omniviewplus/zh/guide/update-checks.html)
+- [手机 App](https://tsix2019.github.io/omniviewplus/zh/guide/mobile-app.html)、[隐私政策](PRIVACY.md)和[推送中继](deploy/RELAY.md)
 - [REST 接口](https://tsix2019.github.io/omniviewplus/zh/api/)
 - [常见问题](https://tsix2019.github.io/omniviewplus/zh/guide/faq.html)
 - [更新日志](CHANGELOG.md)

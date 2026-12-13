@@ -69,7 +69,7 @@ Push is off until you turn it on in the app, and it needs a hub with an `app` no
 |---|---|
 | `provider`, `token`, `env` | APNs or FCM, the phone's native push token, the APNs environment |
 | `title` | Full: the alert title, at most 120 characters. Generic: `OmniViewPlus` |
-| `body` | Full: the alert text (or the device name when the alert has none), at most 180 characters. Generic: a fixed "You have a new alert", in the user's language |
+| `body` | Full: the alert text (or the device name when the alert has none), at most 180 characters. Generic: a fixed "You have a new alert", in the language set for your account in the web panel (English if none is set) |
 | `severity` | `info`, `warning` or `critical`; not sent with Generic |
 | `data` | your hub's random instance id, the event (`fired`, `resolved`, `repeat`, `escalated`, `test` or `security`) and, for alerts, the alert id |
 | `collapse_key` | `alert-<id>`, for alerts |

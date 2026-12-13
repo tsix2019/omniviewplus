@@ -296,7 +296,7 @@ curl -fsS "https://mon.example.com/api/v1/push/ovp_hb_xxxxxxxxxxxxxxxxxxxxxxxxxx
 
 这五种类型的请求格式按各服务的文档编写，并用模拟的服务做了测试，但还没有用真实的 Discord、Slack、Gotify、Server酱或 PushPlus 账号验证。设置好之后请用**测试发送**确认。
 
-`app` 类型经推送中继（[`deploy/RELAY.md`](https://github.com/tsix2019/omniviewplus/blob/main/deploy/RELAY.md)）把告警以推送通知发到 `user_ids` 中各用户的 OmniViewPlus 手机 App（为空时发给所有用户）。`relay` 是中继的基础地址，格式为 `http(s)://host[:port][/path]`，不能带用户信息、查询串或片段，只有管理员能设置。不填时使用服务端内置的中继，而 v0.6.0 没有内置中继：项目不运行公共中继，所以不填 `relay` 时渠道无法保存（`push relay is not configured`）。请改用 ntfy、Bark 等渠道，或按该文档自建中继。`app` 渠道和中继只在模拟的 APNs、FCM 服务上测试过，真实投递未验证。
+`app` 类型经推送中继（[`deploy/RELAY.md`](https://github.com/tsix2019/omniviewplus/blob/main/deploy/RELAY.md)）把告警以推送通知发到 `user_ids` 中各用户的 OmniViewPlus 手机 App（为空时发给所有用户）。`relay` 是中继的基础地址，格式为 `http(s)://host[:port][/path]`，不能带用户信息、查询串或片段，只有管理员能设置。不填时使用服务端内置的中继，而 v0.6.0 没有内置中继：项目不运行公共中继，所以不填 `relay` 时渠道无法保存（`push relay is not configured`）。请改用 ntfy、Bark 等渠道，或按该文档自建中继。`app` 渠道和中继只在模拟的 APNs、FCM 服务上测试过，真实投递未验证。App 如何注册推送、推送里有什么，见[手机 App](/zh/guide/mobile-app#推送通知)。
 
 ### Webhook 请求体
 
