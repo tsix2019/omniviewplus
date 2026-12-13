@@ -47,6 +47,27 @@ func m5Exec(t *testing.T, st *Store, query string, args ...any) {
 	}
 }
 
+// m5Device creates a phone for the user and fails the test if that fails.
+func m5Device(t *testing.T, st *Store, uid int64, name, platform, tokenHash, widgetHash string) int64 {
+	t.Helper()
+	id, err := st.CreateMobileDevice(context.Background(), uid, name, platform, "", tokenHash, widgetHash, 1)
+	if err != nil {
+		t.Fatalf("create mobile device %s: %v", name, err)
+	}
+	return id
+}
+
+// m5DeviceByHash looks a phone up by its token hash and fails the test if
+// that fails.
+func m5DeviceByHash(t *testing.T, st *Store, tokenHash string) *MobileDevice {
+	t.Helper()
+	d, err := st.MobileDeviceByTokenHash(context.Background(), tokenHash)
+	if err != nil {
+		t.Fatalf("MobileDeviceByTokenHash(%q): %v", tokenHash, err)
+	}
+	return d
+}
+
 // TestMigration5UpgradeKeepsData rewinds a database to schema version 4,
 // reopens it and checks that migration 5 creates mobile_devices with exactly
 // the columns of the spec without touching existing rows.
@@ -157,8 +178,8 @@ func TestMobileDeviceLifecycle(t *testing.T) {
 	if err != nil || len(list) != 1 || list[0].LastSeen != 9000 {
 		t.Fatalf("ListMobileDevices(alice) = %+v, %v", list, err)
 	}
-	if list, _ := st.ListMobileDevices(ctx, bob); len(list) != 0 {
-		t.Fatalf("bob sees alice's phone: %+v", list)
+	if list, err := st.ListMobileDevices(ctx, bob); err != nil || len(list) != 0 {
+		t.Fatalf("bob sees alice's phone: %+v, %v", list, err)
 	}
 
 	// Only the owner can delete.
@@ -220,9 +241,9 @@ func TestMobilePushRegistration(t *testing.T) {
 	if err := st.SetUserLocale(ctx, viewer, "zh-CN"); err != nil {
 		t.Fatal(err)
 	}
-	a, _ := st.CreateMobileDevice(ctx, admin, "a", "ios", "", "ha", "wa", 1)
-	b, _ := st.CreateMobileDevice(ctx, viewer, "b", "android", "", "hb", "wb", 1)
-	c, _ := st.CreateMobileDevice(ctx, viewer, "c", "android", "", "hc", "wc", 1)
+	a := m5Device(t, st, admin, "a", "ios", "ha", "wa")
+	b := m5Device(t, st, viewer, "b", "android", "hb", "wb")
+	c := m5Device(t, st, viewer, "c", "android", "hc", "wc")
 
 	if err := st.SetMobilePush(ctx, a, MobilePush{Provider: "apns", Token: "aa11", Env: "sandbox", MinSeverity: "critical", Privacy: "generic"}); err != nil {
 		t.Fatal(err)
@@ -245,20 +266,20 @@ func TestMobilePushRegistration(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(all, want) {
 		t.Fatalf("ListPushTargets(nil) = %+v, %v\nwant %+v", all, err, want)
 	}
-	only, _ := st.ListPushTargets(ctx, []int64{viewer, 12345})
-	if len(only) != 1 || only[0].DeviceID != b {
-		t.Fatalf("ListPushTargets([viewer]) = %+v", only)
+	only, err := st.ListPushTargets(ctx, []int64{viewer, 12345})
+	if err != nil || len(only) != 1 || only[0].DeviceID != b {
+		t.Fatalf("ListPushTargets([viewer]) = %+v, %v", only, err)
 	}
 
 	// The same push token registered by another row moves there.
 	if err := st.SetMobilePush(ctx, c, MobilePush{Provider: "fcm", Token: "tok-1", MinSeverity: "warning", Privacy: "full"}); err != nil {
 		t.Fatal(err)
 	}
-	only, _ = st.ListPushTargets(ctx, []int64{viewer})
-	if len(only) != 1 || only[0].DeviceID != c {
-		t.Fatalf("after re-registration targets = %+v; want only device c", only)
+	only, err = st.ListPushTargets(ctx, []int64{viewer})
+	if err != nil || len(only) != 1 || only[0].DeviceID != c {
+		t.Fatalf("after re-registration targets = %+v, %v; want only device c", only, err)
 	}
-	if d, _ := st.MobileDeviceByTokenHash(ctx, "hb"); d.PushToken != "" || d.PushProvider != "" {
+	if d := m5DeviceByHash(t, st, "hb"); d.PushToken != "" || d.PushProvider != "" {
 		t.Fatalf("old row kept the push token: %+v", d)
 	}
 
@@ -267,31 +288,33 @@ func TestMobilePushRegistration(t *testing.T) {
 	if err := st.UpdateUserAdmin(ctx, viewer, nil, &disabled); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := st.ListPushTargets(ctx, nil); len(got) != 1 || got[0].DeviceID != a {
-		t.Fatalf("targets with a disabled user = %+v", got)
+	if got, err := st.ListPushTargets(ctx, nil); err != nil || len(got) != 1 || got[0].DeviceID != a {
+		t.Fatalf("targets with a disabled user = %+v, %v", got, err)
 	}
 
 	// Unregistering keeps the preferences.
 	if err := st.SetMobilePush(ctx, a, MobilePush{MinSeverity: "critical", Privacy: "generic"}); err != nil {
 		t.Fatal(err)
 	}
-	d, _ := st.MobileDeviceByTokenHash(ctx, "ha")
+	d := m5DeviceByHash(t, st, "ha")
 	if d.PushProvider != "" || d.PushToken != "" || d.PushEnv != "" || d.PushMinSeverity != "critical" || d.PushPrivacy != "generic" {
 		t.Fatalf("after unregister: %+v", d)
 	}
 
 	// ClearMobilePush matches provider and token; a miss is not an error.
-	_ = st.SetMobilePush(ctx, a, MobilePush{Provider: "apns", Token: "aa11", Env: "production", MinSeverity: "warning", Privacy: "full"})
+	if err := st.SetMobilePush(ctx, a, MobilePush{Provider: "apns", Token: "aa11", Env: "production", MinSeverity: "warning", Privacy: "full"}); err != nil {
+		t.Fatal(err)
+	}
 	if err := st.ClearMobilePush(ctx, "fcm", "aa11"); err != nil {
 		t.Fatal(err)
 	}
-	if d, _ := st.MobileDeviceByTokenHash(ctx, "ha"); d.PushToken != "aa11" {
+	if d := m5DeviceByHash(t, st, "ha"); d.PushToken != "aa11" {
 		t.Fatal("ClearMobilePush ignored the provider")
 	}
 	if err := st.ClearMobilePush(ctx, "apns", "aa11"); err != nil {
 		t.Fatal(err)
 	}
-	if d, _ := st.MobileDeviceByTokenHash(ctx, "ha"); d.PushToken != "" || d.PushProvider != "" || d.PushEnv != "" {
+	if d := m5DeviceByHash(t, st, "ha"); d.PushToken != "" || d.PushProvider != "" || d.PushEnv != "" {
 		t.Fatalf("after ClearMobilePush: %+v", d)
 	}
 }
@@ -347,12 +370,12 @@ func TestMobileSummaryQueries(t *testing.T) {
 	channel := `INSERT INTO channels(name, type, config_enc, enabled, created_at) VALUES(?,?,?,?,?)`
 	m5Exec(t, st, channel, "phones off", "app", []byte{1}, 0, 1)
 	m5Exec(t, st, channel, "chat", "ntfy", []byte{1}, 1, 1)
-	if ok, _ := st.HasEnabledChannelType(ctx, "app"); ok {
-		t.Fatal("a disabled app channel counted as enabled")
+	if ok, err := st.HasEnabledChannelType(ctx, "app"); err != nil || ok {
+		t.Fatalf("a disabled app channel counted as enabled: %v, %v", ok, err)
 	}
 	m5Exec(t, st, channel, "phones", "app", []byte{1}, 1, 1)
-	if ok, _ := st.HasEnabledChannelType(ctx, "app"); !ok {
-		t.Fatal("the enabled app channel was not found")
+	if ok, err := st.HasEnabledChannelType(ctx, "app"); err != nil || !ok {
+		t.Fatalf("the enabled app channel was not found: %v, %v", ok, err)
 	}
 }
 
@@ -367,8 +390,8 @@ func TestHubInstanceIDIsStable(t *testing.T) {
 	if err != nil || second != first {
 		t.Fatalf("second call = %q, %v; want %q", second, err, first)
 	}
-	if v, ok, _ := st.GetSetting(ctx, "hub.instance_id"); !ok || v != first {
-		t.Fatalf("settings row = %q, %v", v, ok)
+	if v, ok, err := st.GetSetting(ctx, "hub.instance_id"); err != nil || !ok || v != first {
+		t.Fatalf("settings row = %q, %v, %v", v, ok, err)
 	}
 }
 
@@ -397,7 +420,7 @@ func TestHubInstanceIDConcurrentCallsAgree(t *testing.T) {
 			t.Fatalf("call %d = %q, %v; want %q from every call", i, ids[i], errs[i], ids[0])
 		}
 	}
-	if v, ok, _ := st.GetSetting(ctx, "hub.instance_id"); !ok || v != ids[0] {
-		t.Fatalf("settings row = %q, %v; want %q", v, ok, ids[0])
+	if v, ok, err := st.GetSetting(ctx, "hub.instance_id"); err != nil || !ok || v != ids[0] {
+		t.Fatalf("settings row = %q, %v, %v; want %q", v, ok, err, ids[0])
 	}
 }
