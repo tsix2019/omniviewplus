@@ -66,7 +66,7 @@
 | # | 检查 | 做法 | 期望 | 结果 |
 |---|---|---|---|---|
 | 2.1 | 首页 | 全新安装后打开 App | 显示大标题「OmniViewPlus」、说明文字、「Scan the pairing QR code」与「Enter the address manually」两个按钮，以及单点登录提示。系统语言为中文时显示中文 | 未验证 |
-| 2.2 | 启动不闪 | 1. 在 App 的外观设置里选深色，系统设为浅色；<br>2. 彻底关闭 App 再打开；<br>3. 反过来再试一次。<br>Task 16 的设置页只是占位，没有外观设置；外观设置由 p4-03 提供，在那之前本行无法做。 | 从第一帧起就是所选主题，没有先闪一下另一种主题；状态栏文字颜色与主题相反 | 未验证（需 p4-03 的外观设置） |
+| 2.2 | 启动不闪 | 1. 系统设为浅色，在 App 的 Settings 标签「Appearance」里选「Dark」（中文「外观」→「深色」）；<br>2. 彻底关闭 App 再打开；<br>3. 反过来再试一次：系统设为深色，App 里选「Light」。<br>外观设置由 p4-03 Task 15 提供（第 18 节） | 从第一帧起就是所选主题，没有先闪一下另一种主题；状态栏文字颜色与主题相反 | 未验证 |
 | 2.3 | 启动不卡 | 冷启动十次 | 每次都在 1 秒内出现首页。根布局在存储读完前不画任何东西，这一行就是确认不会一直白屏。日志里没有「Attempted to navigate before mounting the Root Layout」 | 未验证 |
 | 2.4 | 配对后的页面 | 完成一次配对（3.10） | 进入「Overview」标签页，不出现 Expo Router 的「Unmatched Route」页面。标签页本身的检查见第 5 节 | 未验证 |
 
@@ -109,10 +109,10 @@
 |---|---|---|---|---|
 | 5.1 | 配对后进入标签页 | 按 1.5、1.6 用 `admin` 的新链接配对：确认明文 http 后点「Pair」 | 底部有四个标签：Overview、Alerts、Attention、Settings。<br>- 安卓是 Material 底部导航，图标依次为 dashboard、notifications、warning、settings；<br>- iOS 是系统标签栏，图标为 SF Symbols，选中的标签图标是实心的。<br>总览页大标题「Overview」；最上面的服务端卡片写着服务端名、「Signed in as admin」和「Connected」（前面是绿色实心点）；下面是四个汇总数字、搜索框、排序和设备列表（总览页的逐项检查见第 13 节）。网页面板的手机设备列表里出现这台手机，名称是手机型号 | 未验证 |
 | 5.2 | 各个标签 | 依次点 Alerts、Attention、Settings，再回到 Overview | 每个标签都有自己的原生大标题（Alerts、Attention、Settings）和一句说明；切换时不闪白，也不出现「Unmatched Route」。安卓上在别的标签按返回键时的行为记下来（回到 Overview 还是退出 App） | 未验证 |
-| 5.3 | 从设置添加服务端 | Settings 标签点「Add a server」，再按返回键 | 添加服务端首页盖在标签页上；返回后回到 Settings 标签，仍是登录状态 | 未验证 |
+| 5.3 | 从设置添加服务端 | Settings 标签点「Manage servers」，再点「Add a server」（p4-03 Task 15 起「Add a server」在服务端列表里），然后按返回键 | 添加服务端首页盖在标签页上；返回后回到服务端列表，仍是登录状态 | 未验证 |
 | 5.4 | 前后台 | 停在 Overview，按 Home 键，等 10 秒再回到 App | 状态短暂显示「Connecting…」后回到「Connected」（在后台时连接已断开） | 未验证 |
 | 5.5 | 冷启动直接连接 | 从最近任务里划掉 App，再从桌面图标打开 | 直接进入 Overview，几秒内「Live updates」变为「Connected」，不需要先切到后台再回来。App 刚启动时系统可能还没报告前后台状态，这时也要连接 | 未验证 |
-| 5.6 | 地址不写协议 | Settings →「Add a server」→「Enter the address manually」，地址填 `10.0.2.2:4399`（不写协议），选「Use a password」，填 `admin` / `<密码>`，点「Sign in」；然后把地址改成 `http://10.0.2.2:4399`，勾选明文警告后再点「Sign in」 | 第一次：不写协议时按 https 连接，显示红色横幅「Cannot reach the server. Check the address and your network. If the server does not use HTTPS, enter the full address starting with http://.」。第二次：登录成功并回到 Overview。同一地址的记录被替换，不会出现两条（服务端管理页由 p4-03 提供，这里只看到登录成功、没有报错）；网页面板的手机设备列表里多一台本次登录的手机，旧的那条已被 App 吊销 | 未验证 |
+| 5.6 | 地址不写协议 | Settings →「Manage servers」→「Add a server」→「Enter the address manually」，地址填 `10.0.2.2:4399`（不写协议），选「Use a password」，填 `admin` / `<密码>`，点「Sign in」；然后把地址改成 `http://10.0.2.2:4399`，勾选明文警告后再点「Sign in」 | 第一次：不写协议时按 https 连接，显示红色横幅「Cannot reach the server. Check the address and your network. If the server does not use HTTPS, enter the full address starting with http://.」。第二次：登录成功并回到 Overview。同一地址的记录被替换，不会出现两条（Settings →「Manage servers」里这个地址只有一行）；网页面板的手机设备列表里多一台本次登录的手机，旧的那条已被 App 吊销 | 未验证 |
 
 ## 6. 实时推送（SSE）
 
@@ -146,7 +146,7 @@ iOS 各行需要 Mac。iOS 模拟器访问本机服务端用 `localhost`：服�
 | 8.3 | 降低透明度（iOS） | App 停在 Overview 时，打开「设置 → 辅助功能 → 显示与文字大小 → 降低透明度」，回到 App；再关掉它 | 打开后卡片立即变为不透明表面，不需要重启 App；关掉后恢复玻璃。安卓无法检测这个设置，安卓上卡片保持半透明是预期行为 | 未验证（无 Mac） |
 | 8.4 | 安卓的表面 | 在安卓 12 或以上看 Overview 卡片和底部导航；有条件时再在安卓 11 或以下（API 30 及以下的模拟器）看一次 | 安卓 12 以上：卡片是半透明表面加 1 像素高光描边（没有真模糊，这是预期的，见计划 2 规格澄清 9）；底部导航背景为主题表面色，选中标签为主题色。安卓 11 及以下：卡片不透明 | 未验证 |
 | 8.5 | 跟随系统深浅色 | 系统切到深色，回到 App；再切回浅色。安卓和 iOS 各做一次 | 背景变黑、文字变白；状态栏文字变浅色；原生大标题头部和标签栏也一起变深色，没有浅色残留。切回浅色时全部恢复 | 未验证 |
-| 8.6 | App 内覆盖系统深浅色 | 系统为浅色时在 App 的外观设置里选深色（反过来再做一次） | 除了 App 自己的配色，原生头部、标签栏和系统弹窗也跟随 App 的选择（`Appearance.setColorScheme`）；选「跟随系统」后恢复系统设置 | 未验证（需 p4-03 的外观设置） |
+| 8.6 | App 内覆盖系统深浅色 | 系统为浅色时在 Settings 标签「Appearance」里选「Dark」，再看 Overview、设备详情和 Settings →「Manage servers」→「Remove」弹出的确认框（点「Cancel」关掉）；反过来再做一次（系统深色，App 选「Light」）；最后选「System」 | 除了 App 自己的配色，原生头部、标签栏和系统弹窗也跟随 App 的选择（`Appearance.setColorScheme`），切换后立即生效、不用重启；选「System」（「跟随系统」）后恢复系统设置 | 未验证 |
 
 ## 9. 无障碍与布局
 
@@ -198,7 +198,7 @@ iOS 各行需要 Mac。iOS 模拟器访问本机服务端用 `localhost`：服�
 | 13.1 | 数字与面板一致 | 6.1 的采集端在线时，并排打开网页面板的总览和 App 的 Overview；再在采集端的终端按 Ctrl+C 停掉它 | 两边的在线、离线、从未连接、进行中告警和失败探测数字相同（App 把从未连接写在「Offline」格下面）。停掉采集端后几秒内，App 上这台设备变为「Offline · last seen …」，CPU 等数字消失，在线、离线数字随之改变，不用下拉；重新启动采集端后变回在线 | 未验证 |
 | 13.2 | 告警和探测数字 | 1. 按 6.1 第 4 步造一条告警，App 停在 Overview；<br>2. 在面板给这台设备加一个必然失败的探测（如 TCP 连 `127.0.0.1:1`），等它第一次检查 | 告警出现后 2 秒左右「Firing alerts」加 1，设备卡片出现「1 alert firing」；探测失败后最多 60 秒「Failing probes」加 1，设备卡片出现「1 probe failing」（探测没有总览事件，靠每分钟的刷新） | 未验证 |
 | 13.3 | 搜索、分组、排序 | 在面板给设备设好分组，回到 App 下拉刷新；输入名称的一部分、IP 的一部分；点各个分组；切换四种排序；再在面板把两台设备改名为 `node9` 和 `node10`，选「Name」排序 | 列表即时过滤和排序；`node9` 排在 `node10` 前面（名称里的数字按数值比较，与面板相同；这依赖 Hermes 的 `Intl.Collator` 支持 `numeric`，Jest 里验证的是 Node 的实现）；没有匹配时显示「No device matches」；下拉刷新时出现刷新圈，松手后数据更新、刷新圈消失；实时更新时不会自己冒出刷新圈 | 未验证 |
-| 13.4 | 跳转 | 点设备卡片、「Firing alerts」格、「Failing probes」格、服务端卡片 | 分别打开这台设备的详情（标题为设备名，左上角可返回；设备详情见第 16 节）、切到 Alerts 标签、在总览标签内打开探测列表（标题「Probes」，左上角可返回总览；探测页见第 15 节）、打开服务端列表（需要 Task 15）。对应页面完成之前点它们会出现 Expo Router 的「Unmatched Route」，这是预期的；设备卡片和「Failing probes」格都不应再出现它 | 未验证 |
+| 13.4 | 跳转 | 点设备卡片、「Firing alerts」格、「Failing probes」格、服务端卡片 | 分别打开这台设备的详情（标题为设备名，左上角可返回；设备详情见第 16 节）、切到 Alerts 标签、在总览标签内打开探测列表（标题「Probes」，左上角可返回总览；探测页见第 15 节）、切到 Settings 标签并打开服务端列表（标题「Servers」；左上角返回到 Settings 页，而不是空白或直接离开标签——设置栈用 `unstable_settings.anchor = 'index'` 把 Settings 页垫在下面，这一点只在真机上能看到）。四个都不应出现 Expo Router 的「Unmatched Route」 | 未验证 |
 | 13.5 | 滚动与标签栏 | 设备多到一屏放不下时（可在面板多登记几台，或用最大字体），在 Overview 上向下滚动，再点一次底部的 Overview 标签 | iOS 26 上标签栏随下滑收缩；点当前标签时列表回到顶部（列表放在 `ScrollView` 里正是为了这两点）。安卓上滚动流畅、最后一张卡片不被底部导航挡住。有条件时在面板登记 50 台以上在线设备（或在一台低端安卓手机上）停在 Overview 几分钟并来回滚动：每台设备每 5 秒一次实时更新时滚动仍然流畅，手机不明显发热（每次更新只重画对应的那张卡片） | 未验证 |
 | 13.6 | 回到总览时补上变化 | 停在 Overview，切到 Settings 标签；在采集端的终端按 Ctrl+C 停掉它，等 10 秒，再切回 Overview | 切回后立即（不用下拉）显示这台设备为「Offline」，在线、离线数字已更新，「Connected」在几秒内恢复。切走期间 App 不连实时流，回来时重新读一次总览补上错过的变化 | 未验证 |
 | 13.7 | 前后台恢复 | 1. 停在 Overview，按 Home 键，在面板改一台设备的名称，等 10 秒再回到 App；<br>2. 切到 Settings 标签，按 Home 键，再改一次名称，等 10 秒回到 App，再切回 Overview | 第 1 步回来后几秒内出现新名称，不用下拉，不出现刷新圈。第 2 步回到 App 时停在 Settings，切回 Overview 后立即出现新名称。请求次数（第 1 步只读一次总览，第 2 步在 Settings 上一次也不读）只在 Jest 里验证过：服务端不记每个请求，真机上要看次数得在手机和服务端之间加一个代理 | 未验证 |
@@ -268,7 +268,7 @@ iOS 各行需要 Mac。iOS 模拟器访问本机服务端用 `localhost`：服�
 
 本机已经验证过的（Jest，不必重做）：偏好 `biometricLock` 默认关闭，只从存储里的布尔值恢复；锁关闭时遮罩不出现，进入后台也不遮挡；开启后冷启动时遮罩与页面同一帧出现，自动弹出一次系统验证（`disableDeviceFallback: false`，允许设备密码），成功后才显示页面；遮罩下的页面对读屏隐藏、不接受触摸；失败、取消、验证抛出异常都显示「Authentication failed. Try again.」和「Unlock」，连续失败始终锁定、不自己再弹；验证进行中再点「Unlock」不会弹第二次；`lockout` 显示次数过多的说明；`not_enrolled`、`passcode_not_set`、`not_available` 时保持锁定并提示先在系统设置里设置，设置好后同一个按钮能解锁；App 一离开前台（`inactive` 或 `background`）就盖上纯背景（C5），5 分钟内回来直接揭开、不验证；离开满 5 分钟（从第一次离开前台算起）回来就锁定并弹一次验证；系统时钟倒退或只往回拨一部分（单调时钟显示已满 5 分钟）都会锁定（C6）；单调时钟在休眠中停走时仍按系统时钟锁定；iOS 系统验证框本身让 App 变为 `inactive` 时不会反复弹验证；在后台冷启动（例如由通知操作拉起）时等到前台才弹验证；开关打开前检查有没有传感器和已录入的生物识别（检查本身出错按「没有传感器」处理），打开和关闭都要验证一次，失败时不改变；关闭时允许设备密码（生物识别已删除也能关）；开启后生物识别被删除时，设置行写明改用设备密码；`ovp://pair` 链接到达时配对确认页在遮罩下，看不到、按不到、不发送，解锁后仍要点「Pair」才配对。测试里系统验证、`AppState` 和时钟都是替身。
 
-先做第 2–3 节，让 App 连上一个服务端。打开锁的开关在设置页（需要 p4-03 Task 15 的设置页；还没有时本节写「未验证：设置页未完成」）。安卓模拟器上先在系统设置里设好 PIN 并录入一个指纹：录入时按提示运行 `adb -e emu finger touch 1`；验证时 `adb -e emu finger touch 1` 是已录入的手指，`adb -e emu finger touch 2` 是未录入的手指。
+先做第 2–3 节，让 App 连上一个服务端。打开锁的开关在设置页（Settings 标签的「Security」分区，p4-03 Task 15）。安卓模拟器上先在系统设置里设好 PIN 并录入一个指纹：录入时按提示运行 `adb -e emu finger touch 1`；验证时 `adb -e emu finger touch 1` 是已录入的手指，`adb -e emu finger touch 2` 是未录入的手指。
 
 | # | 检查 | 做法 | 期望 | 结果 |
 |---|---|---|---|---|
@@ -288,3 +288,27 @@ iOS 各行需要 Mac。iOS 模拟器访问本机服务端用 `localhost`：服�
 | 17.14 | 键盘 | 解锁后在 Settings 进入添加服务端的手动输入页，点地址框调出键盘；按 Home 键等 6 分钟后回来 | 锁屏盖住整个屏幕，键盘已收起 | 未验证 |
 | 17.15 | 关闭 | 在 Settings 关掉开关，在验证框点取消；再关一次并验证 | 取消后开关仍打开，副标题写「Authentication failed. Try again.」；验证后关闭，此后冷启动不再锁定 | 未验证 |
 | 17.16 | iOS 面容 ID | 需要 Mac 与 iOS 模拟器（Features → Face ID → Enrolled / Matching Face / Non-matching Face）：重做 17.1、17.3、17.4、17.8；中文系统下首次使用时看系统的权限说明 | 首次使用弹出「允许 OmniViewPlus 使用面容 ID 解锁 App。」（英文「Allow OmniViewPlus to use Face ID to unlock the app.」）；面容 ID 框出现和消失时 App 短暂变为 `inactive`，不会反复弹验证框；其余与安卓相同 | 未验证（无 Mac） |
+
+## 18. 设置与服务端管理（p4-03 Task 15）
+
+本机已经验证过的（Jest，不必重做）：设置页的分区（Server、Notifications、Appearance、Language、Security）与中英文；当前服务端一行写出服务端名、地址和角色，点它或「Manage servers」打开 `/settings/hubs`；「Status pages」一行只对运维和管理员显示（`useStatusPagesAvailable`，按当前服务端存储的角色）；外观与语言的分段按钮写入偏好并显示当前选择；生物识别开关就是第 17 节的开关；「About」还没有任何内容（计划 4 加）。服务端列表：当前服务端写「Current」，已退出的写「Signed out」且点它进入添加服务端流程；点另一个服务端切换并回到 Overview（`router.dismissTo('/overview')`）；移除经 `forgetHub`：先请求 `DELETE /api/v1/mobile/self`（最多 5 秒）再删本机记录，服务端没能确认（离线、超时、5xx，或读不到本机令牌即 `error` 为 `null`）时弹出「Revoke this phone in the web panel」；移除进行中显示「Removing…」，不会重复请求；确认框只写「Remove this server?」，不出现服务端名和地址（系统弹窗压在应用锁的遮罩之上），App 锁定时按下确认框的「Remove」不起作用。状态页：已发布的点开 `<服务端地址>/status/<slug>`，草稿不能点；403 显示只有运维和管理员能看；其他错误可以重试。测试里路由、系统弹窗、`Linking` 和服务端都是替身。
+
+> **发布前必须替换（规格澄清 17）**：Notifications 分区现在只是占位：一行「Alerts on this phone」，点开是一页说明，引导用户在网页面板配置 ntfy、Bark 或 Telegram 渠道。没有可用的推送中继（用户决定 3、P4-c），所以这里没有任何推送开关。计划 4 用真正的通知设置替换 `NotificationsRow.tsx` 和 `NotificationsScreen.tsx`；在那之前不能发布 App。
+
+先做第 2–3 节，让 App 连上 1.3 的服务端（下文称服务端 A，用 `admin` 配对）。18.4–18.8 还要第二个服务端 B：在另一个 Git Bash 终端里按 1.3 设好 `PATH`，用同一个 `DEV` 目录启动
+`go run -tags nowebui ./hub/cmd/ovp-hub serve --listen 0.0.0.0:4400 --data-dir "$DEV/data-b" --public-url http://10.0.2.2:4400`，
+用 `$DEV/data-b/setup-code` 建它的管理员（`curl -s -H 'Content-Type: application/json' -H 'Origin: http://localhost:4400' -d "{\"setup_code\":\"$(cat "$DEV/data-b/setup-code")\",\"username\":\"admin\",\"password\":\"<密码>\"}" http://localhost:4400/api/v1/setup`，命令前加空格，见 1.5），再在 App 里 Settings →「Manage servers」→「Add a server」→「Enter the address manually」，地址 `http://10.0.2.2:4400`，用密码登录。
+
+| # | 检查 | 做法 | 期望 | 结果 |
+|---|---|---|---|---|
+| 18.1 | 设置页 | 点 Settings 标签，上下滚动；再把系统语言或 App 语言切成中文看一次 | 依次是 Server（当前服务端名、地址和「Administrator」，下面「Manage servers」和「Status pages」）、Notifications（「Alerts on this phone」）、Appearance、Language、Security（「Unlock with biometrics」）。没有任何推送开关，也没有「About」。最后一个分区不被底部导航挡住 | 未验证 |
+| 18.2 | 语言 | Language 里依次选「简体中文」「English」「System」；选中文后冷启动一次 | 选中后整个 App 立即换语言，包括标签栏、原生大标题和返回按钮的文字，不用重启；冷启动后仍是所选语言；「System」跟随系统的第一语言 | 未验证 |
+| 18.3 | 外观 | 见 2.2 和 8.6 | 同 2.2、8.6 | 未验证 |
+| 18.4 | 切换服务端 | 加好服务端 B 后打开 Settings →「Manage servers」，点服务端 A 那一行；再回来点 B | 列表里 B 写「Current」；点 A 后回到 Overview，显示的是 A 的设备和服务端名，没有一帧 B 的数据；再点 B 同样。切换后 Settings 页的当前服务端一行随之改变 | 未验证 |
+| 18.5 | 移除（服务端确认） | 当前为 A 时，在列表里点 B 下面的「Remove」，先点「Cancel」，再点一次并确认「Remove」 | 确认框标题「Remove this server?」，不写服务端名和地址。取消后什么都不变；确认后 B 从列表消失，没有第二个提示框。服务端 B 上这台手机已经不在（`GET /api/v1/users/1/mobile-devices`，用 B 的管理员 Cookie；或 B 的网页面板「Account → Phones」） | 未验证 |
+| 18.6 | 移除（服务端没能确认，C2） | 按 18.1 前的步骤再加一次 B；在 B 的终端按 Ctrl+C 停掉它；在 App 里移除 B；然后重新启动 B | 点确认后那一行显示「Removing…」，最多约 5 秒后 B 从列表消失，并弹出「Revoke this phone in the web panel」，说明服务端没能让这台手机退出、要去网页面板「Account → Phones」吊销（中文「请在网页面板中吊销这台手机」）。B 重新启动后，它的手机设备列表里仍有这台手机；在那里吊销它 | 未验证 |
+| 18.7 | 移除最后一个服务端 | 只剩 A 时移除 A（A 在线） | 移除后 App 直接回到添加服务端首页；A 的网页面板里这台手机已被吊销。做完重新配对 A | 未验证 |
+| 18.8 | 确认框与应用锁 | 按第 17 节打开锁，按本节开头再加一次 B。打开 B 的「Remove」确认框不要点；按 Home 键等 6 分钟后回到 App；先在锁屏上方的确认框里点「Remove」，再解锁 | 回来时系统确认框可能还在锁屏之上（安卓切到后台时也可能已被系统关掉，记下现象）；框里没有服务端名和地址。锁定时点「Remove」不起作用：解锁后 B 仍在列表里，服务端 B 上这台手机也还在 | 未验证 |
+| 18.9 | 状态页 | 1. 在服务端 A 的网页面板建两个状态页，一个发布、一个不发布（草稿）；<br>2. App 里 Settings →「Status pages」；<br>3. 点已发布的那个，再回到 App 点草稿；<br>4. 在面板「Users」里建一个查看者（viewer）账户，在网页用它登录一次并改好密码；再在 App 里 Settings →「Manage servers」→「Add a server」→「Enter the address manually」，地址 `http://10.0.2.2:4399`，选「Use a password」用这个账户登录（同一地址的 `admin` 记录被替换）；看 Settings。做完再用 `admin` 登录回来 | 列表写出两个页面：标题、`/status/<slug>`（或自定义域名）和「Published」/「Draft」。点已发布的用系统浏览器打开 `http://10.0.2.2:4399/status/<slug>`，内容与面板的公开页一致；点草稿没有反应。查看者登录后看不到「Status pages」一行。App 里不能编辑状态页 | 未验证 |
+| 18.10 | 通知占位 | 点 Notifications 下的「Alerts on this phone」 | 打开标题「Notifications」的页面，只有一段说明：告警经网页面板配置的通知渠道发送，添加 ntfy、Bark 或 Telegram 渠道即可在手机上收到。没有推送开关、没有请求通知权限的系统弹窗。发布前必须被计划 4 替换（见本节开头） | 未验证 |
+| 18.11 | 读屏 | 打开 TalkBack（iOS VoiceOver），在 Settings 和服务端列表里左右滑动 | Appearance、Language 的每个选项读作单选按钮并读出是否选中；服务端行读出名称、地址和「Current」或「Signed out」；移除按钮读作「Remove <服务端名>」；生物识别开关读作开关 | 未验证 |
