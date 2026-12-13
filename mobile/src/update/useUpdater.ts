@@ -43,10 +43,16 @@ const defaultUpdaterDeps: UpdaterDeps = {
   installDeps: defaultInstallDeps,
 };
 
-/** The manual update check and install of the about page. */
+/**
+ * The manual update check and install of the about page. install() accepts
+ * only the very APK offer (same object) this hook's latest checkForUpdate
+ * produced, so no caller can hand it an offer whose URL and digest were not
+ * verified against the signed SHA256SUMS (review Task 12 follow-up 1).
+ */
 export function useUpdater(deps: UpdaterDeps = defaultUpdaterDeps): Updater {
   const [state, setState] = useState<UpdaterState>({ phase: 'idle' });
   const running = useRef(false);
+  const checkedOffer = useRef<ApkOffer | null>(null);
 
   const check = useCallback(async () => {
     const d = deps;
@@ -55,7 +61,9 @@ export function useUpdater(deps: UpdaterDeps = defaultUpdaterDeps): Updater {
     try {
       setState({ phase: 'checking' });
       const startedAt = Date.now();
+      checkedOffer.current = null;
       const result = await checkForUpdate(currentAppVersion(), d.checkDeps());
+      checkedOffer.current = result.status === 'available' && result.offer.kind === 'apk' ? result.offer : null;
       recordCheckResult(result, startedAt);
       setState({ phase: 'result', result });
     } finally {
@@ -65,7 +73,7 @@ export function useUpdater(deps: UpdaterDeps = defaultUpdaterDeps): Updater {
 
   const install = useCallback(async (offer: ApkOffer) => {
     const d = deps;
-    if (!d.enabled || !d.canInstall || running.current) return;
+    if (!d.enabled || !d.canInstall || running.current || offer !== checkedOffer.current) return;
     running.current = true;
     try {
       setState({ phase: 'installing', offer, stage: 'downloading' });

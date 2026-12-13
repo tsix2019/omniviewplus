@@ -1,9 +1,13 @@
-import { fireEvent, screen } from '@testing-library/react-native';
+import { fireEvent, screen, waitFor } from '@testing-library/react-native';
+import { useState } from 'react';
+import { AccessibilityInfo } from 'react-native';
 
 import { featuresFor } from '@/config/features';
+import { __resetLockForTests } from '@/security/lockStore';
+import { usePrefs } from '@/stores/prefs';
 import { resetStores } from '@/test/fixtures';
 import { renderWithProviders } from '@/test/render';
-import type { ApkOffer, PageOffer } from '@/update/check';
+import type { ApkOffer, CheckResult, PageOffer } from '@/update/check';
 import type { Updater, UpdaterState } from '@/update/useUpdater';
 
 import AboutScreen, { AboutView, type AboutViewProps } from '../AboutScreen';
@@ -48,7 +52,27 @@ function props(over: Partial<AboutViewProps> = {}): AboutViewProps {
 
 beforeEach(async () => {
   await resetStores();
+  __resetLockForTests();
 });
+
+afterEach(() => {
+  jest.restoreAllMocks();
+});
+
+/** AboutView with an updater whose check goes through 'checking' to the given result. */
+function CheckingHarness({ base, result }: { base: AboutViewProps; result: CheckResult }) {
+  const [state, setState] = useState<UpdaterState>({ phase: 'idle' });
+  const u: Updater = {
+    state,
+    check: async () => {
+      setState({ phase: 'checking' });
+      await Promise.resolve();
+      setState({ phase: 'result', result });
+    },
+    install: async () => undefined,
+  };
+  return <AboutView {...base} updater={u} />;
+}
 
 describe('AboutView in the direct channel', () => {
   it('has the update check, contact and donation links', async () => {
@@ -131,6 +155,48 @@ describe('AboutView in the direct channel', () => {
     expect(screen.queryByTestId('about-install')).toBeNull();
   });
 
+  it('retries the same checked offer after a failed install (review follow-up 4)', async () => {
+    const u = updater({ phase: 'installFailed', offer: OFFER, reason: 'download' });
+    await renderWithProviders(<AboutView {...props({ updater: u })} />, { language: 'en' });
+    await fireEvent.press(screen.getByTestId('about-retry-install'));
+    expect(u.install).toHaveBeenCalledTimes(1);
+    expect((u.install as jest.Mock).mock.calls[0][0]).toBe(OFFER);
+  });
+
+  it('announces a finished check that the banner alone would not read out (review follow-up 3)', async () => {
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation(() => undefined);
+    const latest: CheckResult = { status: 'latest', latestVersion: '1.2.3' };
+    const view = await renderWithProviders(<CheckingHarness base={props()} result={latest} />, { language: 'en' });
+    expect(announce).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByTestId('about-check-update'));
+    await waitFor(() => expect(announce).toHaveBeenCalledWith('You have the latest version.'));
+    await view.unmount();
+
+    announce.mockClear();
+    const available: CheckResult = { status: 'available', offer: OFFER };
+    await renderWithProviders(<CheckingHarness base={props()} result={available} />, { language: 'en' });
+    await fireEvent.press(screen.getByTestId('about-check-update'));
+    await waitFor(() => expect(announce).toHaveBeenCalledWith('Version 1.3.0 is available.'));
+    expect(announce).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not announce while the app lock covers the app', async () => {
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation(() => undefined);
+    usePrefs.getState().setBiometricLock(true); // cold start: locked
+    const latest: CheckResult = { status: 'latest', latestVersion: '1.2.3' };
+    await renderWithProviders(<CheckingHarness base={props()} result={latest} />, { language: 'en' });
+    await fireEvent.press(screen.getByTestId('about-check-update'));
+    await waitFor(() => expect(screen.getByText('You have the latest version.')).toBeOnTheScreen());
+    expect(announce).not.toHaveBeenCalled();
+  });
+
+  it('does not announce a result that was already there when the page opened', async () => {
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation(() => undefined);
+    const u = updater({ phase: 'result', result: { status: 'latest', latestVersion: '1.2.3' } });
+    await renderWithProviders(<AboutView {...props({ updater: u })} />, { language: 'en' });
+    expect(announce).not.toHaveBeenCalled();
+  });
+
   it('explains a failed install and links to the release page', async () => {
     const u = updater({ phase: 'installFailed', offer: OFFER, reason: 'checksum' });
     const p = props({ updater: u });
@@ -165,6 +231,28 @@ describe('AboutView in the direct channel', () => {
     await fireEvent.changeText(field, '');
     await fireEvent(field, 'endEditing');
     expect(p.updatePrefs.setMirror).toHaveBeenLastCalledWith('');
+  });
+
+  it('keeps a valid mirror edit when the user leaves with Back before the field loses focus (review follow-up 2)', async () => {
+    const p = props();
+    const view = await renderWithProviders(<AboutView {...p} />, { language: 'en' });
+    await fireEvent.changeText(screen.getByLabelText('Download mirror'), ' https://mirror.example.com/gh/ ');
+    expect(p.updatePrefs.setMirror).not.toHaveBeenCalled();
+    await view.unmount(); // Back pops the screen
+    expect(p.updatePrefs.setMirror).toHaveBeenCalledTimes(1);
+    expect(p.updatePrefs.setMirror).toHaveBeenCalledWith('https://mirror.example.com/gh/');
+  });
+
+  it('drops an invalid or unchanged mirror when the user leaves', async () => {
+    const p = props();
+    p.updatePrefs.mirror = 'https://saved.example.com/';
+    const view = await renderWithProviders(<AboutView {...p} />, { language: 'en' });
+    await fireEvent.changeText(screen.getByLabelText('Download mirror'), 'https://user:pw@mirror.example.com/');
+    await view.unmount();
+
+    const again = await renderWithProviders(<AboutView {...p} />, { language: 'en' });
+    await again.unmount();
+    expect(p.updatePrefs.setMirror).not.toHaveBeenCalled();
   });
 
   it('shows what the mail will contain and contacts the author', async () => {

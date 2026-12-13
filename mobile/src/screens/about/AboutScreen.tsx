@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Platform, Switch, View } from 'react-native';
 
@@ -18,6 +18,7 @@ import {
 } from '@/config/links';
 import { meta } from '@/config/meta';
 import { resolveLanguage } from '@/i18n';
+import { announceUnlessLocked } from '@/security/lockState';
 import { useActiveHub } from '@/stores/hubs';
 import { usePrefs } from '@/stores/prefs';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -79,9 +80,10 @@ export interface AboutViewProps {
 type UpdateProps = Pick<AboutViewProps, 'updater' | 'updatePrefs' | 'openUrl' | 'releasesUrl'>;
 
 /**
- * The outcome of the last check or install. The install button only ever
- * passes the offer checkForUpdate produced (held in the updater's state); the
- * screen never builds an offer itself (amendment Task 5 review).
+ * The outcome of the last check or install. The install and retry buttons
+ * only ever pass the offer checkForUpdate produced (held in the updater's
+ * state); the screen never builds an offer itself (amendment Task 5 review),
+ * and useUpdater refuses any other offer.
  */
 function UpdateResult({ updater, openUrl, releasesUrl }: Omit<UpdateProps, 'updatePrefs'>) {
   const { t } = useTranslation();
@@ -89,12 +91,20 @@ function UpdateResult({ updater, openUrl, releasesUrl }: Omit<UpdateProps, 'upda
   if (state.phase === 'installing') return <Banner tone="info" title={t(STAGE_KEYS[state.stage])} />;
   if (state.phase === 'installFailed') {
     return (
-      <Banner
-        tone="danger"
-        title={t(INSTALL_FAILURE_KEYS[state.reason])}
-        actionLabel={t('update.openRelease')}
-        onAction={() => openUrl(state.offer.pageUrl)}
-      />
+      <>
+        <Banner
+          tone="danger"
+          title={t(INSTALL_FAILURE_KEYS[state.reason])}
+          actionLabel={t('update.openRelease')}
+          onAction={() => openUrl(state.offer.pageUrl)}
+        />
+        <Button
+          testID="about-retry-install"
+          variant="secondary"
+          label={t('common.retry')}
+          onPress={() => void updater.install(state.offer)}
+        />
+      </>
     );
   }
   if (state.phase !== 'result') return null;
@@ -139,10 +149,46 @@ function UpdateSection({ updater, updatePrefs, openUrl, releasesUrl }: UpdatePro
   const [mirror, setMirror] = useState(updatePrefs.mirror);
   const mirrorValid = isValidMirror(mirror);
   const busy = updater.state.phase === 'checking' || updater.state.phase === 'installing';
+
+  // The typed mirror, the value last saved and the current setter, readable
+  // when the screen goes away.
+  const mirrorRef = useRef({ typed: updatePrefs.mirror, saved: updatePrefs.mirror.trim(), save: updatePrefs.setMirror });
+  useEffect(() => {
+    mirrorRef.current.save = updatePrefs.setMirror;
+  }, [updatePrefs.setMirror]);
   // Only a value isValidMirror accepts is ever stored (preflight B8: no credentials).
-  const saveMirror = () => {
-    if (isValidMirror(mirror)) updatePrefs.setMirror(mirror.trim());
+  const saveMirror = useCallback(() => {
+    const m = mirrorRef.current;
+    if (!isValidMirror(m.typed)) return;
+    const next = m.typed.trim();
+    if (next === m.saved) return;
+    m.saved = next;
+    m.save(next);
+  }, []);
+  // Back pops the screen without always ending the edit first: save on leaving too (review follow-up 2).
+  useEffect(() => saveMirror, [saveMirror]);
+  const changeMirror = (value: string) => {
+    mirrorRef.current.typed = value;
+    setMirror(value);
   };
+
+  // A success or info banner is no live region (only warnings and failures
+  // are), so announce a check that just finished, unless the lock covers the
+  // app (review follow-up 3). Failures are read out by their danger banner.
+  // A result that was already there when the page opened, or the offer shown
+  // again after the installer returned, is not news.
+  const lastState = useRef(updater.state);
+  useEffect(() => {
+    const state = updater.state;
+    const was = lastState.current;
+    lastState.current = state;
+    if (state === was || state.phase !== 'result' || was.phase === 'installing') return;
+    const result = state.result;
+    if (result.status === 'latest') announceUnlessLocked(t('update.upToDate'));
+    else if (result.status === 'available') {
+      announceUnlessLocked(t('update.available', { version: result.offer.version }));
+    }
+  }, [updater.state, t]);
   return (
     <View testID="about-update">
       <Section title={t('update.header')}>
@@ -175,7 +221,7 @@ function UpdateSection({ updater, updatePrefs, openUrl, releasesUrl }: UpdatePro
           helper={t('update.mirrorHint')}
           error={mirrorValid ? null : t('update.mirrorInvalid')}
           value={mirror}
-          onChangeText={setMirror}
+          onChangeText={changeMirror}
           onEndEditing={saveMirror}
           onSubmitEditing={saveMirror}
           autoCapitalize="none"

@@ -1,11 +1,16 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as ed from '@noble/ed25519';
 import { act, renderHook } from '@testing-library/react-native';
 
-import type { ApkOffer, CheckDeps } from '../check';
+import { apkAssetName, type ApkOffer, type CheckDeps } from '../check';
 import type { InstallDeps } from '../install';
 import { ReleaseError } from '../release';
 import { __resetUpdateStatusForTests, useUpdateStatus } from '../store';
-import { useUpdater, type UpdaterDeps } from '../useUpdater';
+import { useUpdater, type Updater, type UpdaterDeps } from '../useUpdater';
+import '../verify'; // configures noble's SHA-512 for ed.sign below
+
+const SEED = Uint8Array.from({ length: 32 }, (_, i) => 255 - i);
+const PUBLIC_KEY = Buffer.from(ed.getPublicKey(SEED)).toString('base64');
 
 const OFFER: ApkOffer = {
   kind: 'apk',
@@ -36,6 +41,52 @@ function checkDeps(over: Partial<CheckDeps> = {}): CheckDeps {
   };
 }
 
+/**
+ * A check that produces OFFER as an APK offer: a release listing the APK, and
+ * a SHA256SUMS signed with a throwaway test key (the hook installs only offers
+ * its own check produced, review Task 12 follow-up 1).
+ */
+function apkCheckDeps(over: Partial<CheckDeps> = {}): CheckDeps {
+  const sums = new TextEncoder().encode(`${OFFER.sha256}  ${apkAssetName('1.3.0')}\n`);
+  const sig = new TextEncoder().encode(`${Buffer.from(ed.sign(sums, SEED)).toString('base64')}\n`);
+  const files: Record<string, Uint8Array> = {
+    'https://github.com/dl/SHA256SUMS': sums,
+    'https://github.com/dl/SHA256SUMS.sig': sig,
+  };
+  return checkDeps({
+    canInstallApk: true,
+    publicKey: PUBLIC_KEY,
+    fetchRelease: async () => ({
+      version: '1.3.0',
+      tag: 'v1.3.0',
+      pageUrl: OFFER.pageUrl,
+      notes: '',
+      assets: [
+        { name: OFFER.apkName, url: OFFER.apkUrl, size: OFFER.apkSize },
+        { name: 'SHA256SUMS', url: 'https://github.com/dl/SHA256SUMS', size: sums.length },
+        { name: 'SHA256SUMS.sig', url: 'https://github.com/dl/SHA256SUMS.sig', size: sig.length },
+      ],
+    }),
+    fetchBytes: async (url) => {
+      const file = files[url];
+      if (!file) throw new ReleaseError('network', 'not found');
+      return file;
+    },
+    ...over,
+  });
+}
+
+/** Runs the hook's own check and returns the APK offer it produced. */
+async function checkedOffer(updater: { current: Updater }): Promise<ApkOffer> {
+  await act(() => updater.current.check());
+  const state = updater.current.state;
+  if (state.phase !== 'result' || state.result.status !== 'available' || state.result.offer.kind !== 'apk') {
+    throw new Error(`no APK offer: ${JSON.stringify(state)}`);
+  }
+  expect(state.result.offer).toEqual(OFFER);
+  return state.result.offer;
+}
+
 function installDeps(over: Partial<InstallDeps> = {}): InstallDeps {
   return {
     download: jest.fn(async () => ({
@@ -51,7 +102,7 @@ function installDeps(over: Partial<InstallDeps> = {}): InstallDeps {
 }
 
 function deps(over: Partial<UpdaterDeps> = {}): UpdaterDeps {
-  return { enabled: true, canInstall: true, checkDeps: () => checkDeps(), installDeps: installDeps(), ...over };
+  return { enabled: true, canInstall: true, checkDeps: () => apkCheckDeps(), installDeps: installDeps(), ...over };
 }
 
 beforeEach(async () => {
@@ -61,7 +112,7 @@ beforeEach(async () => {
 
 describe('useUpdater', () => {
   it('checks, shows the result and records it', async () => {
-    const { result } = await renderHook(() => useUpdater(deps()));
+    const { result } = await renderHook(() => useUpdater(deps({ checkDeps: () => checkDeps() })));
     expect(result.current.state).toEqual({ phase: 'idle' });
     await act(() => result.current.check());
     expect(result.current.state).toEqual({
@@ -108,9 +159,32 @@ describe('useUpdater', () => {
   it('installs a verified offer and goes back to the offer afterwards', async () => {
     const install = installDeps();
     const { result } = await renderHook(() => useUpdater(deps({ installDeps: install })));
-    await act(() => result.current.install(OFFER));
+    const offer = await checkedOffer(result);
+    await act(() => result.current.install(offer));
     expect(install.openInstaller).toHaveBeenCalledWith('content://apk');
-    expect(result.current.state).toEqual({ phase: 'result', result: { status: 'available', offer: OFFER } });
+    expect(result.current.state).toEqual({ phase: 'result', result: { status: 'available', offer } });
+  });
+
+  it('installs only the offer its own latest check produced (review follow-up 1)', async () => {
+    const install = installDeps();
+    let check = apkCheckDeps();
+    const { result } = await renderHook(() => useUpdater(deps({ checkDeps: () => check, installDeps: install })));
+    // Before any check, nothing is installed, not even a well-formed offer.
+    await act(() => result.current.install(OFFER));
+    expect(install.download).not.toHaveBeenCalled();
+    expect(result.current.state).toEqual({ phase: 'idle' });
+
+    const offer = await checkedOffer(result);
+    // An equal copy (or a forged offer) is not the checked object.
+    await act(() => result.current.install({ ...offer }));
+    await act(() => result.current.install({ ...offer, apkUrl: 'https://evil.example.com/app.apk' }));
+    expect(install.download).not.toHaveBeenCalled();
+
+    // A later check that offers nothing to install forgets the earlier offer.
+    check = checkDeps();
+    await act(() => result.current.check());
+    await act(() => result.current.install(offer));
+    expect(install.download).not.toHaveBeenCalled();
   });
 
   it('reports a checksum failure', async () => {
@@ -118,8 +192,9 @@ describe('useUpdater', () => {
       download: async () => ({ contentUri: 'content://apk', sha256: async () => 'b'.repeat(64), delete: () => undefined }),
     });
     const { result } = await renderHook(() => useUpdater(deps({ installDeps: install })));
-    await act(() => result.current.install(OFFER));
-    expect(result.current.state).toEqual({ phase: 'installFailed', offer: OFFER, reason: 'checksum' });
+    const offer = await checkedOffer(result);
+    await act(() => result.current.install(offer));
+    expect(result.current.state).toEqual({ phase: 'installFailed', offer, reason: 'checksum' });
     expect(install.openInstaller).not.toHaveBeenCalled();
   });
 
@@ -160,9 +235,11 @@ describe('useUpdater', () => {
       .mockResolvedValue({ contentUri: 'content://apk', sha256: async () => OFFER.sha256, delete: jest.fn() });
     const install = installDeps({ download });
     const { result } = await renderHook(() => useUpdater(deps({ installDeps: install })));
-    await act(() => result.current.install(OFFER));
-    expect(result.current.state).toEqual({ phase: 'installFailed', offer: OFFER, reason: 'download' });
-    await act(() => result.current.install(OFFER));
+    const offer = await checkedOffer(result);
+    await act(() => result.current.install(offer));
+    expect(result.current.state).toEqual({ phase: 'installFailed', offer, reason: 'download' });
+    // Retrying the failed offer is allowed: it is still the checked one.
+    await act(() => result.current.install(offer));
     expect(install.openInstaller).toHaveBeenCalledTimes(1);
     await act(() => result.current.check());
     expect(result.current.state).toMatchObject({ phase: 'result', result: { status: 'available' } });

@@ -1,7 +1,19 @@
-import { newHub, resetStores } from '@/test/fixtures';
-import { useHubs } from '@/stores/hubs';
+import { Alert } from 'react-native';
 
-import { buildContactMail, contactAuthor, contactDetails, contactInfo, MAIL_SUBJECT, type ContactDeps } from '../contact';
+import { __resetLockForTests, useLock } from '@/security/lockStore';
+import { useHubs } from '@/stores/hubs';
+import { usePrefs } from '@/stores/prefs';
+import { newHub, resetStores } from '@/test/fixtures';
+
+import {
+  buildContactMail,
+  contactAuthor,
+  contactDetails,
+  contactInfo,
+  defaultContactDeps,
+  MAIL_SUBJECT,
+  type ContactDeps,
+} from '../contact';
 
 const INFO = { appVersion: '1.2.3', channel: 'direct' as const, os: 'Android', osVersion: 'API 35', model: 'Pixel 9' };
 
@@ -11,7 +23,16 @@ function deps(over: Partial<ContactDeps> = {}): ContactDeps {
 
 beforeEach(async () => {
   await resetStores();
+  __resetLockForTests();
 });
+
+afterEach(() => {
+  jest.restoreAllMocks();
+});
+
+async function flush(): Promise<void> {
+  for (let i = 0; i < 5; i++) await Promise.resolve();
+}
 
 describe('contact the author', () => {
   it('writes to the project address with a fixed subject', () => {
@@ -19,9 +40,8 @@ describe('contact the author', () => {
     expect(mail.to).toBe('tsix2019@gmail.com');
     expect(mail.subject).toBe('[OmniViewPlus App] ');
     expect(MAIL_SUBJECT).toBe('[OmniViewPlus App] ');
-    expect(mail.body).toContain('App: 1.2.3 (direct)');
-    expect(mail.body).toContain('System: Android API 35');
-    expect(mail.body).toContain('Device: Pixel 9');
+    // The whole body: room to write, a separator and the three details, nothing else.
+    expect(mail.body).toBe('\n\n---\nApp: 1.2.3 (direct)\nSystem: Android API 35\nDevice: Pixel 9\n');
     expect(mail.url).toBe(
       `mailto:tsix2019@gmail.com?subject=${encodeURIComponent('[OmniViewPlus App] ')}&body=${encodeURIComponent(mail.body)}`,
     );
@@ -85,5 +105,24 @@ describe('contact the author', () => {
     expect(d.openUrl).toHaveBeenCalledWith(buildContactMail(INFO).url);
     expect(d.copy).not.toHaveBeenCalled();
     expect(d.notify).not.toHaveBeenCalled();
+  });
+
+  it('shows its notice at once while nothing covers the app', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    defaultContactDeps.notify('copied');
+    await flush();
+    expect(alert).toHaveBeenCalledWith('OmniViewPlus', 'copied');
+  });
+
+  it('holds its notice until the app lock no longer covers the app (P4-h)', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    usePrefs.getState().setBiometricLock(true); // cold start: locked
+    defaultContactDeps.notify('copied');
+    await flush();
+    expect(alert).not.toHaveBeenCalled();
+    useLock.getState().unlock();
+    await flush();
+    expect(alert).toHaveBeenCalledTimes(1);
+    expect(alert).toHaveBeenCalledWith('OmniViewPlus', 'copied');
   });
 });
