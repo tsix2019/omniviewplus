@@ -1,0 +1,36 @@
+# OmniViewPlus hub for TrueNAS (24.10 and later): Apps > Discover > the menu
+# (three dots) > Install via YAML. Name "omniviewplus-hub", paste this file,
+# Save. Then open http://<TrueNAS>:4399 and create the administrator.
+# TrueNAS has no .env file for these apps: edit the values below before
+# pasting (it does not interpolate ${...} from anywhere).
+# Documentation: https://tsix2019.github.io/omniviewplus/guide/install-truenas
+services:
+  hub:
+    image: ghcr.io/tsix2019/omniviewplus-hub:latest
+    container_name: ovp-hub
+    restart: unless-stopped
+    # The image's own user; the hub never runs as root.
+    user: "10001:10001"
+    ports:
+      - "4399:4399"
+    environment:
+      # The image already sets this; repeated so the file says what it is.
+      OVP_INSTALL_TYPE: docker
+      # Address users and agents reach the hub at, for example
+      # https://mon.example.com. Used in install commands and notification
+      # links. Set it when the hub is behind a reverse proxy.
+      OVP_PUBLIC_URL: ""
+      # Comma-separated CIDRs of reverse proxies whose X-Forwarded-* headers
+      # are trusted.
+      OVP_TRUSTED_PROXIES: ""
+      # Set to "false" to never contact GitHub for update checks.
+      OVP_UPDATE_CHECK: "true"
+    volumes:
+      # A named volume: the hub runs as user 10001 and Docker gives a new
+      # volume the owner of the image's /data. A dataset would need
+      # chown 10001 first. Back up the database snapshots in /data/backups
+      # and /data/master.key.
+      - ovp-hub-data:/data
+
+volumes:
+  ovp-hub-data:

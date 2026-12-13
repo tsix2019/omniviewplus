@@ -1,0 +1,63 @@
+# OmniViewPlus agent for TrueNAS (24.10 and later): Apps > Discover > the
+# menu (three dots) > Install via YAML. Name "omniviewplus-agent".
+# This custom app reads more than the catalog app, which may not mount the
+# host's root file system.
+#
+# The same container as the agent service in deploy/docker-compose.yml: it
+# runs as user 10001, not privileged, and reads the NAS through the read-only
+# mounts below. In the container SMART data, ZFS pools and services are
+# reported as not supported (the image has no smartctl or zpool), and the
+# NAS's containers only with the Docker socket, see below.
+#
+# TrueNAS has no .env file for these apps and does not interpolate ${...}:
+# type the values into OVP_HUB and one token below before pasting.
+#   OVP_TOKEN         from Settings > Devices > Add device in the panel
+#   OVP_ENROLL_TOKEN  or from Settings > Devices > New enrollment token
+# After the first start the device token is kept in the ovp-agent-state
+# volume, and the token can be removed (Edit the app). Anyone who can read
+# the app's configuration or run "docker inspect" on the NAS can read it.
+# Documentation: https://tsix2019.github.io/omniviewplus/guide/install-truenas
+services:
+  agent:
+    image: ghcr.io/tsix2019/omniviewplus-agent:latest
+    container_name: ovp-agent
+    restart: unless-stopped
+    # The image's own user; the agent needs no root to read the mounts below.
+    user: "10001:10001"
+    network_mode: host
+    # pid: host lets the agent see every process on the NAS, and the
+    # read-only bind mounts below expose the NAS's file systems to it.
+    pid: host
+    environment:
+      # The image already sets this; repeated so the file says what it is.
+      OVP_INSTALL_TYPE: docker
+      OVP_HUB: ""           # for example https://mon.example.com
+      OVP_TOKEN: ""
+      OVP_ENROLL_TOKEN: ""
+      # Name shown in the panel. Empty: the host name of the NAS.
+      OVP_NAME: ""
+      # Where the NAS's /proc, /sys and root file system are mounted below.
+      HOST_PROC: /host/proc
+      HOST_SYS: /host/sys
+      HOST_ETC: /host/root/etc
+      HOST_ROOT: /host/root  # disk usage of the NAS's pools, not the container's
+    # Container metrics and logs of this NAS (optional): uncomment the
+    # docker.sock line below and group_add. WARNING: whoever can use the
+    # Docker socket controls the host, so this makes the agent container
+    # root-equivalent on the host. ":ro" does not limit the Docker API.
+    # The agent runs as UID 10001 and needs the socket's group. 999 is the
+    # docker group the TrueNAS apps use; check with
+    #   stat -c %g /var/run/docker.sock
+    # and replace 999 if it differs.
+    # group_add:
+    #   - "${DOCKER_GID:-999}"
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/host/root:ro,rslave  # rslave: pools imported later show up too
+      # Keeps the device token, so a recreated container stays the same device.
+      - ovp-agent-state:/var/lib/ovp-agent
+      # - /var/run/docker.sock:/var/run/docker.sock:ro
+
+volumes:
+  ovp-agent-state:

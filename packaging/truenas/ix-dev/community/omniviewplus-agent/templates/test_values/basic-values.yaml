@@ -1,0 +1,25 @@
+resources:
+  limits:
+    cpus: 1.0
+    memory: 256
+
+omniviewplus_agent:
+  hub: http://127.0.0.1:4399
+  token: ""
+  enroll_token: ovp_enr_test
+  name: ""
+  docker_enable: false
+  additional_envs: []
+
+ix_volumes:
+  state: /opt/tests/mnt/omniviewplus-agent/state
+
+storage:
+  state:
+    type: ix_volume
+    ix_volume_config:
+      dataset_name: state
+      create_host_path: true
+  additional_storage: []
+
+labels: []

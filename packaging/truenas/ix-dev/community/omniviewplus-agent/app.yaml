@@ -1,0 +1,41 @@
+app_version: 0.0.0
+capabilities: []
+categories:
+- monitoring
+changelog_url: https://github.com/tsix2019/omniviewplus/releases
+date_added: '2026-12-13'
+description: The OmniViewPlus agent sends the metrics of this TrueNAS system (CPU, memory, disk I/O, network, sensors, and optionally containers) to an OmniViewPlus hub.
+home: https://tsix2019.github.io/omniviewplus/
+host_mounts:
+- description: Required to read processes, CPU, memory and network counters.
+  host_path: /proc
+- description: Required to read devices, sensors and disk counters.
+  host_path: /sys
+- description: Required to identify the operating system.
+  host_path: /etc/os-release
+- description: Optional, to read container metrics and logs (off by default).
+  host_path: /var/run/docker.sock
+icon: https://raw.githubusercontent.com/tsix2019/omniviewplus/main/packaging/icons/omniviewplus-256.png
+keywords:
+- monitoring
+- metrics
+- agent
+lib_version: 2.3.23
+lib_version_hash: ''
+maintainers:
+- email: dev@truenas.com
+  name: truenas
+  url: https://www.truenas.com/
+name: omniviewplus-agent
+run_as_context:
+- description: Container [omniviewplus-agent] runs as a non-root user and group.
+  gid: 10001
+  group_name: Host group is [10001]
+  uid: 10001
+  user_name: Host user is [10001]
+screenshots: []
+sources:
+- https://github.com/tsix2019/omniviewplus
+title: OmniViewPlus Agent
+train: community
+version: 1.0.0

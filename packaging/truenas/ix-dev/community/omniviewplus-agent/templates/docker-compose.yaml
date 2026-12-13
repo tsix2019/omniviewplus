@@ -1,0 +1,55 @@
+{% set tpl = ix_lib.base.render.Render(values) %}
+
+{% set c1 = tpl.add_container(values.consts.agent_container_name, "image") %}
+{% set perm_container = tpl.deps.perms(values.consts.perms_container_name) %}
+{% set perms_config = {"uid": 10001, "gid": 10001, "mode": "check"} %}
+
+{# Decision P3-g: the image's user 10001, not root and not privileged. #}
+{% do c1.set_user(10001, 10001) %}
+{% do c1.set_network_mode("host") %}
+{% do c1.set_pid_mode("host") %}
+{# The agent has no web page to check. #}
+{% do c1.healthcheck.disable() %}
+
+{% do c1.environment.add_env("OVP_INSTALL_TYPE", "docker") %}
+{% do c1.environment.add_env("OVP_HUB", values.omniviewplus_agent.hub) %}
+{% if values.omniviewplus_agent.token %}
+  {% do c1.environment.add_env("OVP_TOKEN", values.omniviewplus_agent.token) %}
+{% endif %}
+{% if values.omniviewplus_agent.enroll_token %}
+  {% do c1.environment.add_env("OVP_ENROLL_TOKEN", values.omniviewplus_agent.enroll_token) %}
+{% endif %}
+{% if values.omniviewplus_agent.name %}
+  {% do c1.environment.add_env("OVP_NAME", values.omniviewplus_agent.name) %}
+{% endif %}
+{# The catalog may not mount the host's / (library RESTRICTED_IN), so there
+   is no HOST_ROOT and disk usage covers only the paths mounted below. #}
+{% do c1.environment.add_env("HOST_PROC", "/host/proc") %}
+{% do c1.environment.add_env("HOST_SYS", "/host/sys") %}
+{% do c1.environment.add_env("HOST_ETC", "/host/etc") %}
+{% do c1.environment.add_user_envs(values.omniviewplus_agent.additional_envs) %}
+
+{% do c1.add_storage("/host/proc", {"type": "host_path", "read_only": true, "host_path_config": {"path": "/proc"}}) %}
+{% do c1.add_storage("/host/sys", {"type": "host_path", "read_only": true, "host_path_config": {"path": "/sys"}}) %}
+{% do c1.add_storage("/host/etc/os-release", {"type": "host_path", "read_only": true, "host_path_config": {"path": "/etc/os-release"}}) %}
+{# Opt-in (decisions D1, D4): the socket makes the container root-equivalent on the host. #}
+{% if values.omniviewplus_agent.docker_enable %}
+  {% do c1.add_docker_socket() %}
+{% endif %}
+
+{% do c1.add_storage("/var/lib/ovp-agent", values.storage.state) %}
+{% do perm_container.add_or_skip_action("state", values.storage.state, perms_config) %}
+{% for store in values.storage.additional_storage %}
+  {% do c1.add_storage(store.mount_path, store) %}
+{% endfor %}
+
+{% if perm_container.has_actions() %}
+  {% do perm_container.activate() %}
+  {% do c1.depends.add_dependency(values.consts.perms_container_name, "service_completed_successfully") %}
+{% endif %}
+
+{% do tpl.notes.declare_risk("host_network") %}
+{% do tpl.notes.declare_risk("host_pid") %}
+{% do tpl.notes.declare_risk("docker_access") %}
+
+{{ tpl.render() | tojson }}

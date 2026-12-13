@@ -1,0 +1,33 @@
+app_version: 0.0.0
+capabilities: []
+categories:
+- monitoring
+changelog_url: https://github.com/tsix2019/omniviewplus/releases
+date_added: '2026-12-13'
+description: OmniViewPlus is a lightweight self-hosted server monitor. The hub stores the metrics that OmniViewPlus agents send, shows them in a web panel, evaluates alert rules and sends notifications.
+home: https://tsix2019.github.io/omniviewplus/
+host_mounts: []
+icon: https://raw.githubusercontent.com/tsix2019/omniviewplus/main/packaging/icons/omniviewplus-256.png
+keywords:
+- monitoring
+- metrics
+- alerts
+lib_version: 2.3.23
+lib_version_hash: ''
+maintainers:
+- email: dev@truenas.com
+  name: truenas
+  url: https://www.truenas.com/
+name: omniviewplus-hub
+run_as_context:
+- description: Container [omniviewplus-hub] runs as a non-root user and group.
+  gid: 568
+  group_name: omniviewplus-hub
+  uid: 568
+  user_name: omniviewplus-hub
+screenshots: []
+sources:
+- https://github.com/tsix2019/omniviewplus
+title: OmniViewPlus Hub
+train: community
+version: 1.0.0

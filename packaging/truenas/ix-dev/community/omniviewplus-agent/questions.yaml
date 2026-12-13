@@ -1,0 +1,268 @@
+groups:
+  - name: OmniViewPlus Agent Configuration
+    description: Configure OmniViewPlus Agent
+  - name: Storage Configuration
+    description: Configure Storage for OmniViewPlus Agent
+  - name: Labels Configuration
+    description: Configure Labels for OmniViewPlus Agent
+  - name: Resources Configuration
+    description: Configure Resources for OmniViewPlus Agent
+
+questions:
+  - variable: omniviewplus_agent
+    label: ""
+    group: OmniViewPlus Agent Configuration
+    schema:
+      type: dict
+      attrs:
+        - variable: hub
+          label: Hub Address
+          description: Address of your OmniViewPlus hub, for example https://mon.example.com or http://192.168.1.10:4399.
+          schema:
+            type: string
+            required: true
+        - variable: token
+          label: Device Token
+          description: From Settings, Devices, Add device in the panel of the hub. Either this or an enrollment token.
+          schema:
+            type: string
+            default: ""
+            private: true
+        - variable: enroll_token
+          label: Enrollment Token
+          description: From Settings, Devices, New enrollment token in the panel of the hub. Used once to obtain a device token.
+          schema:
+            type: string
+            default: ""
+            private: true
+        - variable: name
+          label: Display Name
+          description: Name shown in the panel. Empty means the host name.
+          schema:
+            type: string
+            default: ""
+        - variable: docker_enable
+          label: Monitor Containers
+          description: |
+            Mount the Docker socket so that the agent can report containers and their logs.</br>
+            WARNING: whoever can use the Docker socket controls the host, so this makes the agent container root-equivalent on the host.
+            Read-only does not limit the Docker API.
+          schema:
+            type: boolean
+            default: false
+        - variable: additional_envs
+          label: Additional Environment Variables
+          description: Configure additional environment variables for OmniViewPlus Agent (see the agent configuration reference).
+          schema:
+            type: list
+            default: []
+            items:
+              - variable: env
+                label: Environment Variable
+                schema:
+                  type: dict
+                  attrs:
+                    - variable: name
+                      label: Name
+                      schema:
+                        type: string
+                        required: true
+                    - variable: value
+                      label: Value
+                      schema:
+                        type: string
+
+  - variable: storage
+    label: ""
+    group: Storage Configuration
+    schema:
+      type: dict
+      attrs:
+        - variable: state
+          label: OmniViewPlus Agent State Storage
+          description: Keeps the device token, so that a reinstalled app stays the same device.
+          schema:
+            type: dict
+            attrs:
+              - variable: type
+                label: Type
+                description: |
+                  ixVolume: Is dataset created automatically by the system.</br>
+                  Host Path: Is a path that already exists on the system.
+                schema:
+                  type: string
+                  required: true
+                  default: "ix_volume"
+                  enum:
+                    - value: "host_path"
+                      description: Host Path (Path that already exists on the system)
+                    - value: "ix_volume"
+                      description: ixVolume (Dataset created automatically by the system)
+              - variable: ix_volume_config
+                label: ixVolume Configuration
+                description: The configuration for the ixVolume dataset.
+                schema:
+                  type: dict
+                  show_if: [["type", "=", "ix_volume"]]
+                  $ref:
+                    - "normalize/ix_volume"
+                  attrs:
+                    - variable: acl_enable
+                      label: Enable ACL
+                      description: Enable ACL for the storage.
+                      schema:
+                        type: boolean
+                        default: false
+                    - variable: dataset_name
+                      label: Dataset Name
+                      description: The name of the dataset to use for storage.
+                      schema:
+                        type: string
+                        required: true
+                        hidden: true
+                        default: "state"
+                    - variable: acl_entries
+                      label: ACL Configuration
+                      schema:
+                        type: dict
+                        show_if: [["acl_enable", "=", true]]
+                        attrs: []
+              - variable: host_path_config
+                label: Host Path Configuration
+                schema:
+                  type: dict
+                  show_if: [["type", "=", "host_path"]]
+                  attrs:
+                    - variable: acl_enable
+                      label: Enable ACL
+                      description: Enable ACL for the storage.
+                      schema:
+                        type: boolean
+                        default: false
+                    - variable: acl
+                      label: ACL Configuration
+                      schema:
+                        type: dict
+                        show_if: [["acl_enable", "=", true]]
+                        attrs: []
+                        $ref:
+                          - "normalize/acl"
+                    - variable: path
+                      label: Host Path
+                      description: The host path to use for storage.
+                      schema:
+                        type: hostpath
+                        show_if: [["acl_enable", "=", false]]
+                        required: true
+        - variable: additional_storage
+          label: Additional Storage
+          description: |
+            The catalog app cannot mount the host's root file system, so it only reports the disk usage of paths mounted here.</br>
+            Mount a pool read-only with the same Mount Path as its host path (for example /mnt/tank on /mnt/tank) to report its usage.
+          schema:
+            type: list
+            default: []
+            items:
+              - variable: storageEntry
+                label: Storage Entry
+                schema:
+                  type: dict
+                  attrs:
+                    - variable: type
+                      label: Type
+                      description: |
+                        Host Path: Is a path that already exists on the system.
+                      schema:
+                        type: string
+                        required: true
+                        default: "host_path"
+                        enum:
+                          - value: "host_path"
+                            description: Host Path (Path that already exists on the system)
+                    - variable: read_only
+                      label: Read Only
+                      description: Mount the volume as read only.
+                      schema:
+                        type: boolean
+                        default: true
+                    - variable: mount_path
+                      label: Mount Path
+                      description: The path inside the container to mount the storage.
+                      schema:
+                        type: path
+                        required: true
+                    - variable: host_path_config
+                      label: Host Path Configuration
+                      schema:
+                        type: dict
+                        show_if: [["type", "=", "host_path"]]
+                        attrs:
+                          - variable: path
+                            label: Host Path
+                            description: The host path to use for storage.
+                            schema:
+                              type: hostpath
+                              required: true
+
+  - variable: labels
+    label: ""
+    group: Labels Configuration
+    schema:
+      type: list
+      default: []
+      items:
+        - variable: label
+          label: Label
+          schema:
+            type: dict
+            attrs:
+              - variable: key
+                label: Key
+                schema:
+                  type: string
+                  required: true
+              - variable: value
+                label: Value
+                schema:
+                  type: string
+                  required: true
+              - variable: containers
+                label: Containers
+                description: Containers where the label should be applied
+                schema:
+                  type: list
+                  items:
+                    - variable: container
+                      label: Container
+                      schema:
+                        type: string
+                        required: true
+                        enum:
+                          - value: omniviewplus-agent
+                            description: omniviewplus-agent
+
+  - variable: resources
+    label: ""
+    group: Resources Configuration
+    schema:
+      type: dict
+      attrs:
+        - variable: limits
+          label: Limits
+          schema:
+            type: dict
+            attrs:
+              - variable: cpus
+                label: CPUs
+                description: CPUs limit for OmniViewPlus Agent.
+                schema:
+                  type: int
+                  default: 1
+                  required: true
+              - variable: memory
+                label: Memory (in MB)
+                description: Memory limit for OmniViewPlus Agent.
+                schema:
+                  type: int
+                  default: 256
+                  required: true
