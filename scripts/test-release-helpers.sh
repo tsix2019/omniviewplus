@@ -207,7 +207,7 @@ fi
 # empty or a plain http(s) URL: whitespace would split it into more linker
 # flags.
 for u in '' https://relay.example.com https://relay.example.com/ http://127.0.0.1:8080/push \
-  https://Relay-1.example.com:443/v1/push https://[::1]:8443/x 'https://relay.example.com/a_b~c.d%2F+e'; do
+  https://Relay-1.example.com:443/v1/push 'https://[::1]:8443/x' 'https://relay.example.com/a_b~c.d%2F+e'; do
   sh "$here/check-relay-url.sh" "$u" 2>"$work/out" || fail "check-relay-url.sh refused '$u': $(cat "$work/out")"
 done
 echo "ok   check-relay-url.sh accepts empty and http(s) URLs"
