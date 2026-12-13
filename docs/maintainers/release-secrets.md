@@ -6,7 +6,7 @@ job, and each job's `permissions:` decide what it can do.
 
 | Secret | Where it lives | Read by | What it is |
 |---|---|---|---|
-| `OVP_RELEASE_SIGNING_KEY` | environment `release` | `release.yml`: `release` (relsign check, GoReleaser's "Build, sign and upload"), `publish` (relsign check, "Sign the new SHA256SUMS") | Ed25519 private seed that signs `SHA256SUMS`. Every hub and agent self-update, `install-hub.sh` and the Proxmox VE script trust it. See CONTRIBUTING.md, "The release signing key". |
+| `OVP_RELEASE_SIGNING_KEY` | environment `release` | `release.yml`: `release` (relsign check, GoReleaser's "Build, sign and upload"), `publish` (relsign check, "Sign the new SHA256SUMS") | Ed25519 private seed that signs `SHA256SUMS`. Every hub and agent self-update, `install-hub.sh`, the Proxmox VE script and the phone app's update check trust it. See CONTRIBUTING.md, "The release signing key". |
 | `OVP_OPENWRT_USIGN_KEY` | environment `release` | `release.yml`: `openwrt-prepare` (`check-keys.sh`), the 24.10 legs of `openwrt-build` (SDK build step, as `KEY_BUILD`) | usign secret key of the OpenWrt 24.10 feed. See openwrt-feed.md. |
 | `OVP_OPENWRT_APK_KEY` | environment `release` | `release.yml`: `openwrt-prepare` (`check-keys.sh`), the 25.12 legs of `openwrt-build` (SDK build step, as `PRIVATE_KEY`) | EC P-256 private key of the OpenWrt 25.12 feed. See openwrt-feed.md. |
 | `OVP_PKG_REPO_TOKEN` | environment `release` | `release.yml`: `packages`, its push step only | Fine-grained token, Contents: Read and write on `tsix2019/omniviewplus-packages` only. See package-managers.md. |
@@ -33,7 +33,7 @@ the binaries they end up in.
 
 | Variable | Where it lives | Read by | What it is |
 |---|---|---|---|
-| `OVP_PUSH_RELAY_URL` | Variables of the GitHub Environment `release` (an environment variable, not a repository variable) | `release.yml`: `release`, GoReleaser's "Build, sign and upload" (step-level `env:`), which injects it into `ovp-hub` only (an `-X` on the `id: hub` build), never into `ovp-agent` | The hub's built-in push relay address for the `app` channel (`meta.PushRelayURL`). **Unset for v0.6.0:** the project does not run a public relay, so the built-in address is empty and the `app` channel works only where an administrator enters a relay. If it is set later, set it before tagging and do not change it between the draft and the publish: a re-run would build a hub that differs from the signed `SHA256SUMS`. See deploy/RELAY.md. |
+| `OVP_PUSH_RELAY_URL` | Variables of the GitHub Environment `release` (an environment variable, not a repository variable). **Do not define a repository or organization variable with this name:** `${{ vars.OVP_PUSH_RELAY_URL }}` falls back to one when the environment has none, which would silently build that address into `ovp-hub` | `release.yml`: `release`, GoReleaser's "Build, sign and upload" (step-level `env:`), which injects it into `ovp-hub` only (an `-X` on the `id: hub` build), never into `ovp-agent` | The hub's built-in push relay address for the `app` channel (`meta.PushRelayURL`). **Unset for v0.6.0:** the project does not run a public relay, so the built-in address is empty and the `app` channel works only where an administrator enters a relay. If it is set later, set it before tagging and do not change it between the draft and the publish: a re-run would build a hub that differs from the signed `SHA256SUMS`. See deploy/RELAY.md. |
 
 ## Why an environment
 

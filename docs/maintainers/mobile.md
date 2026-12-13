@@ -16,15 +16,16 @@ mobile jobs were written, and nobody has built the app with Gradle or Xcode
 
 Everything on this list is done by the maintainer, by hand. Nothing in the
 repository creates a key, a keystore or an account for you, and the release
-workflow never does either. The decision numbers are in the phase 4
-decisions (`.superpowers/sdd/p4-decisions.md`).
+workflow never does either. The decision numbers (P4-a to P4-v) are listed
+in appendix A of the
+[phase 4 spec](../superpowers/specs/2026-12-10-phase-4-mobile-spec.md#附录-a实施中的决定p4-ap4-v).
 
 | Step | Needed for v0.6.0? | Without it |
 |---|---|---|
 | [Android keystore](#setting-up-android-signing-once) and its pinned certificate `mobile/release-cert.sha256` (P4-a) | Only if the release is to have an app | The pin stays all zeros: the release has no APK and no IPA (`::warning::Mobile app skipped`); the hub and the agents are released as usual. |
 | The four `OVP_ANDROID_*` secrets of the environment `release` ([release-secrets.md](release-secrets.md)) | With the pin | A tag whose pin is set but whose secrets are missing stays a draft. |
 | [Pins for the Android build tools](#pinning-the-android-build-tools-after-the-first-release) `mobile/android-build-tools.sha256` (P4-v) | After the first release with an app | The signing job prints the hashes and a warning but does not check them. |
-| The release signing key `OVP_RELEASE_SIGNING_KEY` ([CONTRIBUTING.md, "The release signing key"](../../CONTRIBUTING.md)) and its public key, which goes into `internal/ghrelease/pubkey.go`; `pnpm gen:meta` then writes it to `mobile/src/config/meta.ts` (`releasePublicKey`, currently the all-zeros placeholder) | For in-app updates | While it is the all-zeros placeholder, the app offers no install, only the link to the release page. |
+| The release signing key `OVP_RELEASE_SIGNING_KEY` ([CONTRIBUTING.md, "The release signing key"](../../CONTRIBUTING.md)) and its public key, which goes into `internal/ghrelease/pubkey.go`; `pnpm --dir mobile gen:meta` then writes it to `mobile/src/config/meta.ts` (`releasePublicKey`, currently the all-zeros placeholder) | **Yes, for every release**, with or without the app | No release at all: the release workflow runs `relsign check` first, and it fails unless the secret's public half equals the key in `pubkey.go`. While that is the all-zeros placeholder, neither the hub, the agents nor the app can be published (and the app would offer no install, only the link to the release page). |
 | [Firebase](#firebase-optional) (P4-c, P4-u) | No | Android has no native push and the app hides the push switch. |
 | [A push relay](#push-relay-optional) (`deploy/RELAY.md`) | No | The `app` notification channel is unavailable; ntfy, Bark and Telegram work as before. **The project runs no public relay.** |
 | An Apple developer account and `OVP_IOS_PUSH=1` ([iOS push builds](#ios-push-builds-ovp_ios_push1), P4-r) | No | The IPA has no push and no Live Activity; it is sideloaded with a free Apple ID. |
@@ -334,8 +335,10 @@ the App Group on both targets, and whether the three widgets show data after
 you add a server. Then replace the widgets bullet in the iPhone section of
 `site/guide/mobile-app.md` and `site/zh/guide/mobile-app.md` with
 `**Verified on <device and iOS version>.**` or the matching "does not work"
-sentence, in the fixed status format `site/scripts/check-docs.mjs` expects.
-Without a Mac the sentence stays as it is: it says "not verified".
+sentence, and update the page's `## Verification status` section to match.
+`site/scripts/check-docs.mjs` (check 8) validates only that section, not the
+iPhone bullet, so keep the two consistent by hand. Without a Mac the sentence
+stays as it is: it says "not verified".
 
 ## Device checks before you announce a release
 
@@ -382,6 +385,11 @@ workflow itself already verifies these files before it publishes.)
 
 ## Checks before a release
 
+- The real release public key is in `internal/ghrelease/pubkey.go` (not the
+  all-zeros placeholder), and `pnpm --dir mobile gen:meta` was run in the
+  same pull request, so `mobile/src/config/meta.ts` matches it. Without the
+  key, `relsign check` stops every release; with a stale `meta.ts`, the
+  `check:meta` step of the mobile `check` job fails.
 - `mobile/release-cert.sha256` holds the pin you expect (or zeros, if the
   release is to have no app).
 - `mobile/android-build-tools.sha256` holds the hashes of the build tools

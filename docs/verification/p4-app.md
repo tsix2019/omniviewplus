@@ -494,7 +494,7 @@ iOS 各行需要 Mac。iOS 模拟器访问本机服务端用 `localhost`：服�
 | 25.9 | 严重告警常驻 | 第 22.4 行的条件下（推送可用、已注册），打开「严重告警常驻」，触发一条 critical 告警后回到 App；再让它恢复 | 安卓出现一条常驻通知、iOS 出现实时活动，内容是告警标题和服务端；点它打开该告警；恢复后下一次刷新时消失。没有中继时这一项不出现 | 未验证（无 Firebase、无中继） |
 | 25.10 | 刷新节流 | 用 Android Studio 的 Network Inspector 看请求；在 10 秒内反复切到桌面再回到 App 五次 | 发往 `/api/v1/mobile/summary` 的请求 30 秒内最多一次，之后最多再补一次；请求头的令牌以 `ovp_wgt_` 开头（只看前缀，不要截图完整令牌） | 未验证 |
 | 25.11 | 启动不清空 | 25.1 之后开飞行模式，从最近任务里划掉 App 再打开，回桌面 | 小组件仍是上一次的数据和时间，没有变成「正在等待数据」；常驻通知或实时活动没有消失 | 未验证 |
-| 25.12 | 不随设备迁移 | 安卓 12 及以上：25.1 之后用 `adb shell bmgr backupnow com.tsix2019.omniviewplus` 做一次备份（或真的做一次设备间迁移），在新设备或恢复后看 `shared_prefs/` | 没有 `expo.modules.widgets.xml`；装好后小组件先显示「请打开 App 添加服务端」 | 未验证 |
+| 25.12 | 不随设备迁移 | 安卓 12 及以上，25.1 之后：按 11.3 的第 1–5 步做一次模拟的设备间迁移（本地传输加 `is_device_transfer=true`；只用 `bmgr backupnow` 不够，`allowBackup="false"` 时普通备份本来就什么都不带，看不出规则是否生效），重新安装后先不打开 App，看桌面上的小组件；可调试的构建再用 `adb shell run-as com.tsix2019.omniviewplus ls shared_prefs/` 看文件列表；最后按 11.3 第 7 步收尾。也可以真的做一次设备间迁移 | 没有 `expo.modules.widgets.xml`；小组件先显示「请打开 App 添加服务端」。第 4 步若提示「Backup is not allowed」，把原文记下，这时本行说明不了迁移规则，结果写「未验证」和原因 | 未验证 |
 | 25.13 | 重定向不带走令牌 | 在开发服务端前放一个反向代理，把 `/api/v1/mobile/summary` 以 302 重定向到另一台自己控制的主机（例如 Caddy 的 `redir`），App 连接代理地址；回到 App 一次，再回桌面 | 小组件保留上一次的内容（按网络错误处理）；另一台主机的访问日志里没有这次请求，或请求里没有 `Authorization` 头 | 未验证 |
 
 ## 26. 关于页与联系作者（p4-04 Task 12）
@@ -653,7 +653,7 @@ iOS 各行需要 Mac。iOS 模拟器访问本机服务端用 `localhost`：服�
 | 31.5 | 流程走过的界面 | 31.3 通过时用 `maestro studio` 或人工核对：手动输入 → 服务端地址（`http://10.0.2.2:4399`，出现明文确认）→ 密码方式 → 登录 → 总览出现 `maestro-device` → 设备详情有「Open in the web panel」→ 设置 → 关于页有「App version」和「Check for updates」 | 与流程一致。管理员密码登录走的是 `/api/v1/mobile/login`，服务端的手机设备列表里多出一台名为本 App 的设备 | 未验证 |
 | 31.6 | 清理 | 31.3 之后运行 `bash mobile/scripts/e2e-hub.sh --stop "$HOME/ovp-e2e"` | 打印 `e2e hub stopped`；4399 端口不再应答，`$HOME/ovp-e2e` 已删除（里面有随机的管理员密码和设备令牌） | 未验证 |
 
-CI 里的 Maestro 作业由 Task 14 补，那时把 Maestro 的 zip 按 SHA-256 固定。作业里的命令是：
+CI 里的 Maestro 作业已在 `mobile.yml` 的 `e2e` 作业中（p4-04 Task 14，Maestro 的 zip 按 `mobile/maestro-cli.sha256` 固定，首次运行见 `docs/verification/p4-release.md` 第 1.7 行）。作业里的命令是：
 
 ```
 bash mobile/scripts/e2e-hub.sh --run "$RUNNER_TEMP/ovp-e2e" -- \
@@ -661,3 +661,19 @@ bash mobile/scripts/e2e-hub.sh --run "$RUNNER_TEMP/ovp-e2e" -- \
 ```
 
 （`MAESTRO` 指向已校验的 `bin/maestro`；`<apk>` 需要是能安装的构建，也就是用一次性调试密钥签名的 release 或 debug APK。）
+
+
+## 32. 网页面板的手机设备卡片与 `app` 渠道表单（p4-01 Task 16 Step 9）
+
+不需要手机：用浏览器打开开发服务端（带网页面板的构建，或 `pnpm --dir web run dev` 指向 `-tags nowebui` 的服务端，数据在仓库外的临时目录），准备一个管理员和一个操作员账户。配对用 curl 模拟 App：`POST /api/v1/mobile/pair/complete`，正文 `{"code":"<8 位数字>","name":"curl-phone","platform":"android"}`（手动输入方式，不带 `key`）。第 32.7 行要用到第 32.2 行得到的手机令牌：只放在终端变量里，不要贴进本文件。
+
+| # | 检查 | 做法 | 期望 | 结果 |
+|---|---|---|---|---|
+| 32.1 | 添加手机对话框 | 管理员登录，账户 → 手机设备（Account → Phones）→ 添加手机（Add phone） | 弹出配对二维码、服务端地址和 8 位配对码，倒计时从 5 分钟开始；到期后显示「This code has expired.」（中文「配对码已过期。」）和「New code」按钮，点它得到新的码 | 未验证 |
+| 32.2 | 配对后自动关闭 | 对话框开着时用上面的 curl 提交当前配对码 | curl 返回 200 和 `token`、`widget_token`；对话框显示「curl-phone is paired.」后自动关闭；列表出现 curl-phone，平台 Android，App 版本为空，最近在线有值，推送为「Off」（中文「未开启」） | 未验证 |
+| 32.3 | 配对码只能用一次 | 用同一个码再提交一次 | `401 invalid_pair_code`；列表没有多出一台 | 未验证 |
+| 32.4 | `app` 渠道表单（管理员） | 设置 → 渠道 → 新建，类型选「Phone app」（中文「手机 App」，即 `app`）；先不填中继地址（`relay`）保存，再填 `https://relay.example.com` 保存 | 有「所有用户的手机 / 以下用户的手机」选择和中继地址输入框，输入框下有只有管理员能设置的提示；不填时保存失败，提示包含 `push relay is not configured`；填了之后能保存 | 未验证 |
+| 32.5 | `app` 渠道表单（操作员） | 换操作员登录，打开 32.4 保存的渠道 | 中继地址只读，显示管理员填的值；改别的字段（例如名称）能保存，中继地址不变。另用操作员的 API 令牌 `PUT` 同一渠道并改 `relay`，返回 `403 forbidden` | 未验证 |
+| 32.6 | 没有手机开推送时的测试 | 管理员在 32.4 的渠道上点「发送测试」（curl-phone 没有注册推送） | 测试失败，提示包含 `no paired phone has push notifications turned on`，不显示成功（终审修正，见规格 4.5 第 4 条）；不会向 `relay.example.com` 发出请求 | 未验证 |
+| 32.7 | 吊销 | 回到账户 → 手机设备，吊销 curl-phone 并确认 | 显示「Phone revoked.」（中文「已吊销。」），列表里没有它；用 32.2 的手机令牌请求 `GET /api/v1/me` 返回 `401` | 未验证 |
+| 32.8 | 中文界面 | 把账户语言切到中文，重看 32.1、32.4 | 卡片标题「手机设备」、按钮「添加手机」、表格列名和渠道表单都是中文，没有漏翻的英文 | 未验证 |

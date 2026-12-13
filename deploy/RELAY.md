@@ -109,7 +109,7 @@ docker run -d --name ovp-relay --restart unless-stopped -p 127.0.0.1:8080:8080 \
 
 ### 让服务端用上它
 
-- 发布版内置地址：v0.6.0 不设置，内置地址为空。将来维护者运行中继时，在 GitHub Environment `release` 的 Variables 里设 `OVP_PUSH_RELAY_URL`（例如 `https://relay.example.com`；它是 environment `release` 的变量，不是仓库变量）。发布工作流只注入 `ovp-hub`，从不注入采集端 `ovp-agent`。要在打标签之前设好，草稿到发布之间不要改：重新运行会构建出与已签名的校验和不同的服务端。本地构建可用 `OVP_PUSH_RELAY_URL=https://relay.example.com sh scripts/build.sh`（同样只进 `ovp-hub`）。清单见 `docs/maintainers/release-secrets.md`。
+- 发布版内置地址：v0.6.0 不设置，内置地址为空。将来维护者运行中继时，在 GitHub Environment `release` 的 Variables 里设 `OVP_PUSH_RELAY_URL`（例如 `https://relay.example.com`；它是 environment `release` 的变量，不是仓库变量）。**不要**另建同名的仓库变量或组织变量：工作流里的 `${{ vars.OVP_PUSH_RELAY_URL }}` 在环境里没有这个变量时会退回到仓库或组织的同名变量，那个地址就会悄悄编进 `ovp-hub`。发布工作流只注入 `ovp-hub`，从不注入采集端 `ovp-agent`。要在打标签之前设好，草稿到发布之间不要改：重新运行会构建出与已签名的校验和不同的服务端。本地构建可用 `OVP_PUSH_RELAY_URL=https://relay.example.com sh scripts/build.sh`（同样只进 `ovp-hub`）。清单见 `docs/maintainers/release-secrets.md`。
 - 单个渠道指定：服务端的管理员在网页面板新建 `app` 渠道时，在中继地址（`relay`）里填 `http(s)://host[:port][/path]` 形式的地址，不能带用户名、密码、查询串或片段。请用 `https://`：`http://` 也能保存，但告警内容会以明文传给中继。这个地址在接口响应里不打码，不要在里面放凭据。
 - 内置地址为空、渠道里也没填时，`app` 渠道无法保存（提示 `push relay is not configured`），请改用 ntfy、Bark 等渠道。
 
@@ -230,7 +230,7 @@ docker run -d --name ovp-relay --restart unless-stopped -p 127.0.0.1:8080:8080 \
 
 ### Pointing hubs at it
 
-- Built-in address: v0.6.0 does not set one, so it is empty. If the maintainers run a relay later, they set `OVP_PUSH_RELAY_URL` (e.g. `https://relay.example.com`) under Variables of the GitHub Environment `release`: a variable of environment `release`, not a repository variable. The release workflow injects it into `ovp-hub` only, never into the agent `ovp-agent`. Set it before tagging and do not change it between the draft and the publish: a re-run would build a hub that differs from the signed checksums. Local builds: `OVP_PUSH_RELAY_URL=https://relay.example.com sh scripts/build.sh` (again injected into `ovp-hub` only). The inventory is `docs/maintainers/release-secrets.md`.
+- Built-in address: v0.6.0 does not set one, so it is empty. If the maintainers run a relay later, they set `OVP_PUSH_RELAY_URL` (e.g. `https://relay.example.com`) under Variables of the GitHub Environment `release`: a variable of environment `release`, not a repository variable. **Do not** define a repository or organization variable with this name: when the environment has none, the workflow's `${{ vars.OVP_PUSH_RELAY_URL }}` falls back to a repository or organization variable of the same name, which would silently build that address into `ovp-hub`. The release workflow injects it into `ovp-hub` only, never into the agent `ovp-agent`. Set it before tagging and do not change it between the draft and the publish: a re-run would build a hub that differs from the signed checksums. Local builds: `OVP_PUSH_RELAY_URL=https://relay.example.com sh scripts/build.sh` (again injected into `ovp-hub` only). The inventory is `docs/maintainers/release-secrets.md`.
 - Per channel: a hub administrator enters an `http(s)://host[:port][/path]` address as the relay (`relay`) when creating an `app` channel in the web panel; it may not carry a user name, password, query or fragment. Use `https://`: `http://` is accepted, but then the alert text reaches the relay unencrypted. The address is not masked in API responses, so never put credentials in it.
 - With neither, the `app` channel cannot be saved (`push relay is not configured`); use ntfy, Bark or another channel instead.
 
