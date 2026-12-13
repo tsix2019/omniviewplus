@@ -1,9 +1,15 @@
-import type { ApiClient } from '@/api/client';
-import { mobileLogin, pairComplete, type MobileDeviceInfo, type MobileSession } from '@/api/mobileAuth';
-import { addHubSession, publicApi, type RevokeResult } from '@/api/session';
-import { useHubs, type HubRecord, type NewHub } from '@/stores/hubs';
+import type { ApiClient } from "@/api/client";
+import {
+  mobileLogin,
+  pairComplete,
+  type MobileDeviceInfo,
+  type MobileSession,
+} from "@/api/mobileAuth";
+import { addHubSession, publicApi, type RevokeResult } from "@/api/session";
+import { useHubs, type HubRecord, type NewHub } from "@/stores/hubs";
 
-import { deviceInfo } from './device';
+import { deviceInfo } from "./device";
+import type { PairingTarget } from "./pairingUri";
 
 export interface ConnectResult {
   hub: HubRecord;
@@ -15,6 +21,8 @@ export interface ConnectDeps {
   api(baseUrl: string): ApiClient;
   addHub(input: NewHub): Promise<ConnectResult>;
   device(): MobileDeviceInfo;
+  /** Resolves once the stored hub list is loaded; awaited before any request so a used code is never lost. */
+  ready(): Promise<void>;
 }
 
 /**
@@ -34,14 +42,15 @@ export function whenHubsHydrated(): Promise<void> {
 
 export const defaultConnectDeps: ConnectDeps = {
   api: publicApi,
-  addHub: async (input) => {
-    await whenHubsHydrated();
-    return addHubSession(input);
-  },
+  addHub: (input) => addHubSession(input),
   device: deviceInfo,
+  ready: whenHubsHydrated,
 };
 
-export function sessionToNewHub(baseUrl: string, session: MobileSession): NewHub {
+export function sessionToNewHub(
+  baseUrl: string,
+  session: MobileSession,
+): NewHub {
   return {
     baseUrl,
     name: session.hub.name,
@@ -53,18 +62,40 @@ export function sessionToNewHub(baseUrl: string, session: MobileSession): NewHub
 }
 
 /**
- * Pairs with a one-time code from the web panel and makes the hub active.
- * Pass `key` only for a scanned QR code; it is sent once, never retried
- * without it, and never kept.
+ * Pairs with a code the user typed. Never sends a key: a wrong code counts
+ * toward the hub's 5-attempt limit for manual entry.
  */
 export async function connectWithCode(
   baseUrl: string,
   code: string,
   deps: ConnectDeps = defaultConnectDeps,
-  key?: string,
 ): Promise<ConnectResult> {
-  const session = await pairComplete(deps.api(baseUrl), { ...deps.device(), code, ...(key ? { key } : {}) });
+  await deps.ready();
+  const session = await pairComplete(deps.api(baseUrl), {
+    ...deps.device(),
+    code,
+  });
   return deps.addHub(sessionToNewHub(baseUrl, session));
+}
+
+/**
+ * Pairs from a scanned QR code or a deep link. Always sends the 128-bit key
+ * (P4-e), exactly once and never retried without it; an empty key is refused
+ * before any request. The key is never logged, kept or shown.
+ */
+export async function connectWithScan(
+  target: PairingTarget,
+  deps: ConnectDeps = defaultConnectDeps,
+): Promise<ConnectResult> {
+  if (target.key.trim() === "")
+    throw new Error("a scanned pairing code needs its key");
+  await deps.ready();
+  const session = await pairComplete(deps.api(target.baseUrl), {
+    ...deps.device(),
+    code: target.code,
+    key: target.key,
+  });
+  return deps.addHub(sessionToNewHub(target.baseUrl, session));
 }
 
 export interface PasswordCredentials {
@@ -79,6 +110,7 @@ export async function connectWithPassword(
   credentials: PasswordCredentials,
   deps: ConnectDeps = defaultConnectDeps,
 ): Promise<ConnectResult> {
+  await deps.ready();
   const totp = credentials.totp?.trim();
   const session = await mobileLogin(deps.api(baseUrl), {
     ...deps.device(),

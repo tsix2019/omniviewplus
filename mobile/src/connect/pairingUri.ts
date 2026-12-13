@@ -1,4 +1,4 @@
-import { normalizeHubUrl } from './url';
+import { normalizeHubUrl } from "./url";
 
 export interface PairingTarget {
   baseUrl: string;
@@ -10,7 +10,7 @@ export interface PairingTarget {
 
 /** The hub's one-time code: 8 digits (MobilePairStart.code). Spaces and dashes are ignored. */
 export function normalizePairCode(input: string): string | null {
-  const code = input.replace(/[\s-]/g, '');
+  const code = input.replace(/[\s-]/g, "");
   return /^[0-9]{8}$/.test(code) ? code : null;
 }
 
@@ -36,24 +36,25 @@ export function pairingFromParams(params: {
   return { baseUrl: url.url, code, key, insecure: url.insecure };
 }
 
-const KNOWN_PARAMS: ReadonlySet<string> = new Set(['u', 'c', 'k']);
+const KNOWN_PARAMS: ReadonlySet<string> = new Set(["u", "c", "k"]);
 
 /**
  * Parses the text of a scanned QR code. Anything but exactly
  * ovp://pair?u=&c=&k= is refused: other schemes or hosts, unknown or repeated
- * parameters, fragments.
+ * parameters, fragments. The format is frozen: a parameter the hub adds
+ * later makes older apps refuse the code.
  */
 export function parsePairingUri(data: string): PairingTarget | null {
   const match = /^ovp:\/\/pair\/?\?([^#]*)$/i.exec(data.trim());
   if (!match) return null;
   const params: Record<string, string> = {};
-  for (const part of match[1].split('&')) {
-    const eq = part.indexOf('=');
+  for (const part of match[1].split("&")) {
+    const eq = part.indexOf("=");
     if (eq <= 0) return null;
     const name = part.slice(0, eq);
     if (!KNOWN_PARAMS.has(name) || name in params) return null;
     try {
-      params[name] = decodeURIComponent(part.slice(eq + 1).replace(/\+/g, ' '));
+      params[name] = decodeURIComponent(part.slice(eq + 1).replace(/\+/g, " "));
     } catch {
       return null;
     }

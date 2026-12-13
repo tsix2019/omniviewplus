@@ -1,13 +1,15 @@
-import Constants from 'expo-constants';
-import * as Device from 'expo-device';
-import { Platform } from 'react-native';
+import Constants from "expo-constants";
+import * as Device from "expo-device";
+import { Platform } from "react-native";
 
-import type { MobileDeviceInfo, MobilePlatform } from '@/api/mobileAuth';
+import type { MobileDeviceInfo, MobilePlatform } from "@/api/mobileAuth";
 
 const MAX_NAME_CHARS = 64;
 
+// The hub also drops control and format (bidi) characters from names and
+// refuses a name that is empty afterwards, so they must not count as text.
 function clean(name: string | null | undefined): string {
-  return (name ?? '').trim();
+  return (name ?? "").replace(/[\p{Cc}\p{Cf}]/gu, "").trim();
 }
 
 /**
@@ -19,12 +21,15 @@ export function pickDeviceName(
   deviceName: string | null | undefined,
   platform: MobilePlatform,
 ): string {
-  const name = clean(modelName) || clean(deviceName) || (platform === 'ios' ? 'iPhone' : 'Android');
-  return Array.from(name).slice(0, MAX_NAME_CHARS).join('').trim();
+  const name =
+    clean(modelName) ||
+    clean(deviceName) ||
+    (platform === "ios" ? "iPhone" : "Android");
+  return Array.from(name).slice(0, MAX_NAME_CHARS).join("").trim();
 }
 
 export function currentPlatform(): MobilePlatform {
-  return Platform.OS === 'ios' ? 'ios' : 'android';
+  return Platform.OS === "ios" ? "ios" : "android";
 }
 
 export function deviceInfo(): MobileDeviceInfo {
@@ -32,6 +37,6 @@ export function deviceInfo(): MobileDeviceInfo {
   return {
     name: pickDeviceName(Device.modelName, Device.deviceName, platform),
     platform,
-    app_version: Constants.expoConfig?.version ?? '0.0.0',
+    app_version: Constants.expoConfig?.version ?? "0.0.0",
   };
 }
