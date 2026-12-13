@@ -6,15 +6,8 @@ import { useTranslation } from 'react-i18next';
 import type { Probe } from '@/api/types';
 import { FreshnessBanner } from '@/components/FreshnessBanner';
 import { useOverview } from '@/data/overview';
-import {
-  listedProbes,
-  PROBE_STATE_KEYS,
-  probeKindKey,
-  probeState,
-  probeTitle,
-  sortProbes,
-  useAllProbes,
-} from '@/data/probes';
+import { PROBE_STATE_KEYS, probeState, sortProbes } from '@/data/probeModel';
+import { listedProbes, probeKindKey, probeTitle, useAllProbes } from '@/data/probes';
 import { stripHidden } from '@/format/text';
 import { probeHref } from '@/navigation/links';
 import { Card, EmptyState, ErrorState, ListRow, Screen, SkeletonList } from '@/ui';
@@ -32,12 +25,17 @@ function probeSubtitle(t: TFunction, probe: Probe, names: ReadonlyMap<number, st
  * Every probe of the hub, agent-run and hub-run, failures first. The
  * overview's "Failing probes" tile and the certificate and domain items of
  * Needs attention open it. Hub probes send no live events, so the list polls
- * while it is focused and catches up when it gets the focus back.
+ * while it is focused and catches up when it gets the focus back. A probe the
+ * agent does not run says why, as the panel does (without the devices'
+ * capabilities, the reason is guessed from the kind).
  */
 export default function ProbesScreen() {
   const { t } = useTranslation();
   const focused = useIsFocused();
-  const all = useAllProbes({ poll: focused });
+  // Covered by a probe's detail, the list stays mounted: it neither polls nor
+  // refetches on a return to the foreground, and catches up when it is
+  // focused again (review I1).
+  const all = useAllProbes({ poll: focused, refetchOnWindowFocus: focused });
   // Device names for the "runs on" part; usually already cached by the overview.
   const overview = useOverview();
   const names = useMemo(

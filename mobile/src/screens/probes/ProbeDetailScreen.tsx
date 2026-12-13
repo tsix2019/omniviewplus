@@ -6,21 +6,21 @@ import { View } from 'react-native';
 
 import { MetricChart } from '@/charts/MetricChart';
 import { FreshnessBanner } from '@/components/FreshnessBanner';
-import { useDeviceLive } from '@/data/device';
+import { useDevice } from '@/data/device';
+import { latencySeries, PROBE_STATE_KEYS, probeState, uptimePercent, type ProbeState } from '@/data/probeModel';
 import {
   hasLatencyChart,
-  latencySeries,
-  PROBE_STATE_KEYS,
+  historyPoints,
+  intervalSeconds,
   probeKindKey,
-  probeState,
   probeTitle,
   probeValue,
-  uptimePercent,
   useProbe,
   useProbeHistory,
+  useProbeLive,
 } from '@/data/probes';
 import { stripHidden } from '@/format/text';
-import { formatPercent } from '@/format/units';
+import { DASH, formatPercent } from '@/format/units';
 import { useAgo, useDurationText } from '@/format/useNow';
 import { deviceHref, parseIdParam } from '@/navigation/links';
 import { useStackScreenOptions } from '@/navigation/stackColors';
@@ -28,18 +28,32 @@ import { useTheme } from '@/theme/ThemeProvider';
 import { AppText, Banner, Card, EmptyState, ErrorState, ListRow, Screen, SkeletonList, StatTile } from '@/ui';
 
 /** Whole minutes from two minutes up read as a duration ("5 min", "12 h 0 min"); shorter or odd intervals in seconds. */
-function useIntervalText(t: TFunction, seconds: number): string {
-  const whole = Number.isFinite(seconds) && seconds >= 120 && seconds % 60 === 0;
+function useIntervalText(t: TFunction, seconds: number | null): string {
+  const whole = seconds !== null && seconds >= 120 && seconds % 60 === 0;
   const duration = useDurationText(whole ? seconds : null);
+  if (seconds === null) return DASH;
   return whole ? duration : t('probe.everySeconds', { n: seconds });
+}
+
+/** Why the agent does not run the probe (web probeStatus): a banner title and message. */
+const UNSUPPORTED_TEXT: Partial<Record<ProbeState, { title: string; message: string }>> = {
+  needsUpgrade: { title: 'probe.agentUpgradeTitle', message: 'probe.agentUpgradeMessage' },
+  notAvailable: { title: 'probe.notAvailableTitle', message: 'probe.notAvailableMessage' },
+};
+
+function capabilitiesOf(data: unknown): string[] | null {
+  const caps = (data as { device?: { capabilities?: unknown } } | undefined)?.device?.capabilities;
+  return Array.isArray(caps) && caps.every((c) => typeof c === 'string') ? caps : null;
 }
 
 /**
  * One probe (spec 7.2): its state and last value, availability over 24 hours
  * and the latency chart. Opened from a device (`?device=`), the probe comes
- * from the device's list and follows the device's live results; otherwise it
- * comes from the list of every probe, polled while focused (hub-run probes
- * send no live events).
+ * from the device's list and follows the device's live probe results
+ * (topic device:<id> only); otherwise it comes from the list of every probe,
+ * polled while focused (hub-run probes send no live events). Nothing polls
+ * while the screen is covered. A probe the agent does not run says why, as
+ * the panel does, from the device's capabilities.
  */
 export default function ProbeDetailScreen() {
   const { t } = useTranslation();
@@ -50,14 +64,19 @@ export default function ProbeDetailScreen() {
   const id = parseIdParam(params.id);
   const deviceId = id === null ? null : parseIdParam(params.device);
   const { probe, query } = useProbe(id, deviceId, { poll: focused });
-  const history = useProbeHistory(id);
-  useDeviceLive(deviceId);
+  const history = useProbeHistory(id, { poll: focused });
+  useProbeLive(deviceId);
+  // The device's capabilities tell why its agent does not run the probe; read
+  // only for such a probe (usually cached by the device screen).
+  const device = useDevice(probe && probe.agent_supported === false ? probe.device_id : null);
+  const state = probe ? probeState(probe, capabilitiesOf(device.data)) : null;
   const lastChecked = useAgo(probe && probe.last_checked_at > 0 ? probe.last_checked_at : null);
-  const interval = useIntervalText(t, probe?.interval_sec ?? Number.NaN);
-  const uptime = uptimePercent(history.data?.points ?? []);
+  const interval = useIntervalText(t, probe ? intervalSeconds(probe) : null);
+  const points = useMemo(() => historyPoints(history.data), [history.data]);
+  const uptime = uptimePercent(points);
   const series = useMemo(
-    () => (history.data ? [latencySeries(history.data.points, t('probe.latency'))] : []),
-    [history.data, t],
+    () => (history.data ? [latencySeries(points, t('probe.latency'))] : []),
+    [history.data, points, t],
   );
 
   const [pulling, setPulling] = useState(false);
@@ -73,18 +92,17 @@ export default function ProbeDetailScreen() {
     content = query.isError ? <ErrorState error={query.error} onRetry={() => void query.refetch()} /> : <SkeletonList rows={4} />;
   } else {
     const value = probeValue(probe);
+    const unsupported = state ? UNSUPPORTED_TEXT[state] : undefined;
     const kindKey = probeKindKey(probe.kind);
     const target = stripHidden(probe.target);
     const ownerId = probe.device_id;
     content = (
       <>
         <FreshnessBanner updatedAt={query.dataUpdatedAt} isFetching={query.isFetching} isError={query.isError} />
-        {!probe.agent_supported ? (
-          <Banner tone="warning" title={t('probe.agentUpgradeTitle')} message={t('probe.agentUpgradeMessage')} />
-        ) : null}
+        {unsupported ? <Banner tone="warning" title={t(unsupported.title)} message={t(unsupported.message)} /> : null}
         <Card>
           <View style={{ gap: spacing.xs }}>
-            <AppText variant="title">{t(PROBE_STATE_KEYS[probeState(probe)])}</AppText>
+            <AppText variant="title">{t(PROBE_STATE_KEYS[state ?? 'unknown'])}</AppText>
             <AppText variant="footnote" tone="secondary">
               {t('probe.checkedAgo', { ago: lastChecked })}
             </AppText>

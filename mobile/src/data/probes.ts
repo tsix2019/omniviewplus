@@ -1,15 +1,19 @@
-import type { UseQueryResult } from '@tanstack/react-query';
+import { useQueryClient, type UseQueryResult } from '@tanstack/react-query';
+import { useCallback, useMemo } from 'react';
 
-import type { Probe, ProbeHistoryPoint, ProbeList } from '@/api/types';
+import type { StreamEvent, StreamState } from '@/api/stream';
+import type { Probe, ProbeHistory, ProbeHistoryPoint, ProbeList } from '@/api/types';
 import { RANGE_REFRESH_MS, rangeWindow } from '@/charts/ranges';
-import type { ChartSeries } from '@/charts/series';
 import { stripHidden } from '@/format/text';
 import { formatPercent } from '@/format/units';
 
-import { useDeviceProbes } from './device';
-import { fetchAllProbes, fetchProbeHistory } from './fetchers';
+import { fetchAllProbes, fetchDeviceProbes, fetchProbeHistory } from './fetchers';
 import { keys } from './keys';
-import { useHubQuery } from './useHubQuery';
+import { applyProbeResult, parseProbe } from './live';
+import { invalidateLive, mergeLive } from './liveCache';
+import { PROBE_KIND_KEYS } from './probeModel';
+import { useActiveHubId, useHubQuery } from './useHubQuery';
+import { useLiveTopics } from './useLiveTopics';
 
 // The probe list (every probe of the hub, hub-run ones included) and one
 // probe's detail. The hub has no GET /api/v1/probes/{id}: a probe is read from
@@ -17,8 +21,8 @@ import { useHubQuery } from './useHubQuery';
 // GET /api/v1/probes?runner=all. Every v0.6.0 hub has both routes (user
 // decision 1, preflight A1), so there is no fallback for older hubs.
 //
-// The pure helpers below follow the p4-03 Task 10 brief's probeModel (same
-// names and rules) so the device detail and these screens agree.
+// State, order, availability and the latency series come from ./probeModel.ts,
+// shared with the device detail.
 
 /**
  * How often a focused probe list or hub probe refetches. Hub-run probes send
@@ -26,46 +30,11 @@ import { useHubQuery } from './useHubQuery';
  */
 export const PROBES_REFRESH_MS = 60_000;
 
-export type ProbeState = 'ok' | 'failing' | 'unknown' | 'disabled';
-
-export const PROBE_STATE_KEYS = {
-  ok: 'probe.stateOk',
-  failing: 'probe.stateFailing',
-  unknown: 'probe.stateUnknown',
-  disabled: 'probe.stateDisabled',
-} as const satisfies Record<ProbeState, string>;
-
-export function probeState(probe: Pick<Probe, 'enabled' | 'last_ok'>): ProbeState {
-  if (!probe.enabled) return 'disabled';
-  if (probe.last_ok === null || probe.last_ok === undefined) return 'unknown';
-  return probe.last_ok ? 'ok' : 'failing';
-}
-
-const ORDER: Record<ProbeState, number> = { failing: 0, unknown: 1, ok: 2, disabled: 3 };
-
-/** Failures first, then no result yet, ok and paused; each by name, then id. */
-export function sortProbes(list: readonly Probe[]): Probe[] {
-  return [...list].sort(
-    (a, b) => ORDER[probeState(a)] - ORDER[probeState(b)] || a.name.localeCompare(b.name) || a.id - b.id,
-  );
-}
-
-const KIND_KEYS: Readonly<Record<string, string>> = {
-  http: 'probe.kindHttp',
-  tcp: 'probe.kindTcp',
-  process: 'probe.kindProcess',
-  icmp: 'probe.kindIcmp',
-  dns: 'probe.kindDns',
-  tls: 'probe.kindTls',
-  container: 'probe.kindContainer',
-  multistep: 'probe.kindMultistep',
-  domain: 'probe.kindDomain',
-  push: 'probe.kindPush',
-};
-
 /** The language-pack key naming a probe kind (preflight A12); null for a kind this app does not know. */
 export function probeKindKey(kind: string): string | null {
-  return Object.prototype.hasOwnProperty.call(KIND_KEYS, kind) ? KIND_KEYS[kind] : null;
+  return Object.prototype.hasOwnProperty.call(PROBE_KIND_KEYS, kind)
+    ? PROBE_KIND_KEYS[kind as keyof typeof PROBE_KIND_KEYS]
+    : null;
 }
 
 /** A probe's name as shown: without control and format characters (it comes from the panel). */
@@ -92,32 +61,23 @@ export function probeValue(probe: Pick<Probe, 'kind' | 'last_value'>): ProbeValu
   const value = probe.last_value;
   if (typeof value !== 'number' || !Number.isFinite(value)) return null;
   if (probe.kind === 'tls' || probe.kind === 'domain') {
-    if (value < 0) return { key: 'attention.expired', params: {} };
-    if (value < 1) return { key: 'attention.lessThanDay', params: {} };
+    if (value < 0) return { key: 'probe.expired', params: {} };
+    if (value < 1) return { key: 'probe.lessThanDay', params: {} };
     return { key: 'probe.daysLeft', params: { count: Math.floor(value) } };
   }
   if (probe.kind === 'icmp') return { key: 'probe.packetLoss', params: { pct: formatPercent(value, 0) } };
   return null;
 }
 
-/** Successful checks over all checks, in percent; null without checks. */
-export function uptimePercent(points: readonly ProbeHistoryPoint[]): number | null {
-  let ok = 0;
-  let total = 0;
-  for (const point of points) {
-    ok += point.ok_count;
-    total += point.total;
-  }
-  return total === 0 ? null : (ok / total) * 100;
+/** The check interval in seconds; null when it is missing or not a positive number. */
+export function intervalSeconds(probe: Pick<Probe, 'interval_sec'>): number | null {
+  const value = probe.interval_sec;
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null;
 }
 
-/** Latency where checks ran; hours without a check are gaps. */
-export function latencySeries(points: readonly ProbeHistoryPoint[], name: string): ChartSeries {
-  return {
-    id: 'latency',
-    name,
-    points: points.filter((p) => p.total > 0).map((p) => ({ ts: p.ts, value: p.latency_ms })),
-  };
+/** The history's points; none when the answer has an unexpected shape. */
+export function historyPoints(history: ProbeHistory | undefined): ProbeHistoryPoint[] {
+  return Array.isArray(history?.points) ? history.points : [];
 }
 
 function isListedProbe(value: unknown): value is Probe {
@@ -142,6 +102,13 @@ export interface AllProbesOptions {
   enabled?: boolean;
   /** Refetch every PROBES_REFRESH_MS; pass whether the screen is focused. */
   poll?: boolean;
+  /**
+   * false: this observer does not refetch when the app returns to the
+   * foreground (a covered screen that catches up when it is focused again).
+   * TanStack refetches on focus when any observer wants it, so other screens
+   * keep the default.
+   */
+  refetchOnWindowFocus?: boolean;
 }
 
 /** Every probe of the active hub: agent-run ones and the ones the hub runs itself. */
@@ -149,18 +116,22 @@ export function useAllProbes(options: AllProbesOptions = {}) {
   return useHubQuery(keys.probes(), fetchAllProbes, {
     enabled: options.enabled ?? true,
     refetchInterval: options.poll ? PROBES_REFRESH_MS : false,
+    refetchOnWindowFocus: options.refetchOnWindowFocus,
   });
 }
 
-/** The last 24 hours of results (hourly points, as the hub aggregates ranges over 6 hours). */
-export function useProbeHistory(id: number | null) {
+/**
+ * The last 24 hours of results (hourly points, as the hub aggregates ranges
+ * over 6 hours), refetched every RANGE_REFRESH_MS['24h'] while `poll` is set.
+ */
+export function useProbeHistory(id: number | null, options: { poll?: boolean } = {}) {
   return useHubQuery(
     keys.probeHistory(id ?? 0),
     (api) => {
       const { from, to } = rangeWindow('24h', Date.now());
       return fetchProbeHistory(api, id ?? 0, from, to);
     },
-    { enabled: id !== null, refetchInterval: RANGE_REFRESH_MS['24h'] },
+    { enabled: id !== null, refetchInterval: options.poll ? RANGE_REFRESH_MS['24h'] : false },
   );
 }
 
@@ -170,14 +141,46 @@ export interface ProbeResult {
 }
 
 /**
- * One probe: from its device's list when the device is known (that list
- * follows the device's live results), otherwise from the list of every probe,
- * polled while `poll` is set.
+ * One probe: from its device's list when the device is known, otherwise from
+ * the list of every probe, polled while `poll` is set. The device's list
+ * follows the device's live results (useProbeLive), whose reopened stream
+ * catches up after the background, so it does not also refetch on the return
+ * (as the overview, review I2 of Task 7).
  */
 export function useProbe(id: number | null, deviceId: number | null, options: { poll?: boolean } = {}): ProbeResult {
-  const byDevice = useDeviceProbes(id === null ? null : deviceId);
+  const byDevice = useHubQuery(keys.deviceProbes(deviceId ?? 0), (api) => fetchDeviceProbes(api, deviceId ?? 0), {
+    enabled: id !== null && deviceId !== null,
+    refetchOnWindowFocus: false,
+  });
   const all = useAllProbes({ enabled: deviceId === null && id !== null, poll: options.poll });
   const query = deviceId === null ? all : byDevice;
   const probe = (id === null ? null : listedProbes(query.data).find((p) => p.id === id)) ?? null;
   return { probe, query };
+}
+
+/**
+ * Live results of a device's probes while the probe detail is focused: only
+ * the device topic (probe events), merged into the device's probe list
+ * through ./liveCache.ts. A resync refetches only that list, not the device
+ * detail screen's other data (review minor 3).
+ */
+export function useProbeLive(deviceId: number | null): StreamState {
+  const client = useQueryClient();
+  const hubId = useActiveHubId();
+  const topics = useMemo(() => (deviceId === null ? [] : [`device:${deviceId}`]), [deviceId]);
+
+  const onEvent = useCallback(
+    (event: StreamEvent) => {
+      if (deviceId === null || event.event !== 'probe') return;
+      const result = parseProbe(event.data);
+      if (result) mergeLive<ProbeList>(client, hubId, keys.deviceProbes(deviceId), (old) => applyProbeResult(old, result));
+    },
+    [client, hubId, deviceId],
+  );
+
+  const onResync = useCallback(() => {
+    if (deviceId !== null) invalidateLive(client, hubId, keys.deviceProbes(deviceId));
+  }, [client, hubId, deviceId]);
+
+  return useLiveTopics(topics, onEvent, onResync);
 }

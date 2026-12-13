@@ -2,19 +2,17 @@ import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import { renderHook, waitFor } from '@testing-library/react-native';
 import type { ReactNode } from 'react';
 
-import type { Probe, ProbeHistoryPoint, ProbeList } from '@/api/types';
+import type { Probe, ProbeHistory, ProbeList } from '@/api/types';
 import { queryParams, resetTestState, seedHub, testQueryClient } from '@/test/fakeHub';
 
 import {
   hasLatencyChart,
-  latencySeries,
+  historyPoints,
+  intervalSeconds,
   listedProbes,
   probeKindKey,
-  probeState,
   probeTitle,
   probeValue,
-  sortProbes,
-  uptimePercent,
   useProbe,
   useProbeHistory,
 } from '../probes';
@@ -55,26 +53,7 @@ beforeEach(async () => {
   await resetTestState();
 });
 
-describe('probe state', () => {
-  it('follows the last result, and a paused probe is paused whatever it last said', () => {
-    expect(probeState(probe(1, { last_ok: true }))).toBe('ok');
-    expect(probeState(probe(1, { last_ok: false }))).toBe('failing');
-    expect(probeState(probe(1, { last_ok: null }))).toBe('unknown');
-    expect(probeState(probe(1, { enabled: false, last_ok: false }))).toBe('disabled');
-  });
-
-  it('lists failures first, then no result, ok and paused, each by name', () => {
-    const list = [
-      probe(1, { name: 'b', last_ok: true }),
-      probe(2, { name: 'z', enabled: false }),
-      probe(3, { name: 'c', last_ok: false }),
-      probe(4, { name: 'a', last_ok: null }),
-      probe(5, { name: 'a', last_ok: true }),
-      probe(6, { name: 'a', last_ok: true }),
-    ];
-    expect(sortProbes(list).map((p) => p.id)).toEqual([3, 4, 5, 6, 1, 2]);
-  });
-
+describe('probe text', () => {
   it('names every probe kind through the language pack, and passes an unknown kind through', () => {
     const kinds = ['http', 'tcp', 'process', 'icmp', 'dns', 'tls', 'container', 'multistep', 'domain', 'push'];
     expect(kinds.map(probeKindKey)).toEqual([
@@ -109,8 +88,8 @@ describe('the last value', () => {
   it('reads days left for certificates and domains, rounded down as the panel does', () => {
     expect(probeValue(probe(1, { kind: 'tls', last_value: 12.9 }))).toEqual({ key: 'probe.daysLeft', params: { count: 12 } });
     expect(probeValue(probe(1, { kind: 'domain', last_value: 1 }))).toEqual({ key: 'probe.daysLeft', params: { count: 1 } });
-    expect(probeValue(probe(1, { kind: 'tls', last_value: 0.4 }))).toEqual({ key: 'attention.lessThanDay', params: {} });
-    expect(probeValue(probe(1, { kind: 'domain', last_value: -3 }))).toEqual({ key: 'attention.expired', params: {} });
+    expect(probeValue(probe(1, { kind: 'tls', last_value: 0.4 }))).toEqual({ key: 'probe.lessThanDay', params: {} });
+    expect(probeValue(probe(1, { kind: 'domain', last_value: -3 }))).toEqual({ key: 'probe.expired', params: {} });
   });
 
   it('reads packet loss for ping, in whole percent', () => {
@@ -129,27 +108,17 @@ describe('the last value', () => {
 });
 
 describe('probe history', () => {
-  const points: ProbeHistoryPoint[] = [
-    { ts: 1, ok_count: 59, total: 60, latency_ms: 20, detail: '' },
-    { ts: 2, ok_count: 0, total: 0, latency_ms: 0, detail: '' },
-    { ts: 3, ok_count: 60, total: 60, latency_ms: 30, detail: '' },
-  ];
-
-  it('computes availability over all checks', () => {
-    expect(uptimePercent(points)).toBeCloseTo((119 / 120) * 100);
-    expect(uptimePercent([])).toBeNull();
-    expect(uptimePercent([{ ts: 1, ok_count: 0, total: 0, latency_ms: 0, detail: '' }])).toBeNull();
+  it('reads history points defensively', () => {
+    const point = { ts: 1, ok_count: 1, total: 1, latency_ms: 3, detail: '' };
+    expect(historyPoints({ points: [point] } as ProbeHistory)).toEqual([point]);
+    expect(historyPoints({ points: 'none' } as unknown as ProbeHistory)).toEqual([]);
+    expect(historyPoints(undefined)).toEqual([]);
   });
 
-  it('draws latency only where checks ran', () => {
-    expect(latencySeries(points, 'Latency')).toEqual({
-      id: 'latency',
-      name: 'Latency',
-      points: [
-        { ts: 1, value: 20 },
-        { ts: 3, value: 30 },
-      ],
-    });
+  it('reads the interval only when it is a positive number', () => {
+    expect(intervalSeconds(probe(1, { interval_sec: 30 }))).toBe(30);
+    expect(intervalSeconds({ ...probe(1), interval_sec: undefined as unknown as number })).toBeNull();
+    expect(intervalSeconds(probe(1, { interval_sec: 0 }))).toBeNull();
   });
 
   it('has no latency chart for heartbeats and domain expiry (preflight A12)', () => {

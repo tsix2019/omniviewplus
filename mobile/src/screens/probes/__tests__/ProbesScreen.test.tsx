@@ -1,4 +1,5 @@
-import { act, fireEvent, screen } from '@testing-library/react-native';
+import { focusManager } from '@tanstack/react-query';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
 import { useEffect, useState } from 'react';
 
 import type { DeviceSummary, Overview, Probe } from '@/api/types';
@@ -169,6 +170,61 @@ describe('ProbesScreen', () => {
     });
     expect(await screen.findByTestId('freshness-banner')).toBeOnTheScreen();
     expect(screen.getByText('shop TLS')).toBeOnTheScreen();
+  });
+
+  it('says why an agent does not run a probe, as the panel does', async () => {
+    await seedHub({
+      'GET /api/v1/overview': { body: OVERVIEW },
+      'GET /api/v1/probes': {
+        body: {
+          items: [
+            probe(1, { name: 'k', last_ok: true }),
+            probe(2, { name: 'ping', kind: 'icmp', target: 'nas.lan', agent_supported: false, last_ok: null }),
+            probe(3, { name: 'old', agent_supported: false, last_ok: true }),
+            probe(4, { name: 'f', last_ok: false }),
+          ],
+          next_cursor: null,
+        },
+      },
+    });
+    await renderWithProviders(<ProbesScreen />, { queryClient: testQueryClient() });
+    expect(await screen.findByLabelText('old, nas · HTTP · https://nas.lan, ⚠︎ Agent upgrade needed')).toBeOnTheScreen();
+    expect(screen.getByLabelText('ping, nas · Ping (ICMP) · nas.lan, ⚠︎ Not available on the device')).toBeOnTheScreen();
+    const order = screen.getAllByTestId('probe-row').map((row) => String(row.props.accessibilityLabel).split(',')[0]);
+    expect(order).toEqual(['f', 'old', 'ping', 'k']);
+  });
+
+  it('does not refetch on returning to the foreground while a probe covers it (review I1)', async () => {
+    const fake = await seedHub({ 'GET /api/v1/overview': { body: OVERVIEW }, 'GET /api/v1/probes': { body: LIST } });
+    await renderWithProviders(<Host />, { queryClient: testQueryClient() });
+    expect(await screen.findByText('shop TLS')).toBeOnTheScreen();
+    const count = () => fake.requests.filter((r) => r.path === '/api/v1/probes').length;
+    const resume = async () => {
+      await act(async () => {
+        focusManager.setFocused(false);
+        focusManager.setFocused(true);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+    };
+    try {
+      expect(count()).toBe(1);
+      // Covered by a probe's detail, the app goes to the background and back.
+      useIsFocused.mockReturnValue(false);
+      await act(async () => bump());
+      await resume();
+      expect(count()).toBe(1);
+
+      // Uncovered: catches up once.
+      useIsFocused.mockReturnValue(true);
+      await act(async () => bump());
+      await waitFor(() => expect(count()).toBe(2));
+
+      // On screen, a return to the foreground refreshes it.
+      await resume();
+      await waitFor(() => expect(count()).toBe(3));
+    } finally {
+      focusManager.setFocused(undefined);
+    }
   });
 
   it('refreshes every minute while focused, because hub probes send no live events (A9)', async () => {
