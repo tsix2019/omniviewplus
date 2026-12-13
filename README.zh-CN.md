@@ -85,7 +85,7 @@ curl -fsSL https://mon.example.com/install.sh | sh -s -- --hub https://mon.examp
 
 systemd 和 Docker 路径由 CI 与自动化测试覆盖。Windows 服务、launchd、procd 和 OpenRC 的安装路径，在本版本中尚未在真实系统上测试过。另有一些功能只有自动化测试覆盖，尚未在真实硬件或真实服务上验证：SMART 与 GPU 采集、真实主机上的容器日志、Podman、Discord、Slack、Gotify、Server酱和 PushPlus 渠道、真实网络中的 ICMP、DNS 与域名探测、真实身份提供方的单点登录、S3 上传和 Prometheus 抓取。文档中对它们有标注。欢迎在这些平台和服务上试用并反馈（请提交 issue）。
 
-NAS 软件包和模板（v0.5.0 起）尚未在真实 NAS 上测试过：群晖套件与 Container Manager 项目、威联通应用与 Container Station 应用程序、飞牛应用、unRAID 模板、CasaOS / ZimaOS 应用商店，以及 TrueNAS 的 Install via YAML 文件。它们的页面都标着「未验证」。群晖套件以无特权的套件用户运行采集端，威联通应用以 root 运行采集端，所有采集端容器都以无特权用户 10001 运行，且不挂载 Docker 套接字。`.spk`、`.qpkg` 和 `.fpk` 文件是未签名的便利文件，不在 `SHA256SUMS.sig` 的覆盖范围内。
+NAS 软件包和模板（v0.5.0 起）尚未在真实 NAS 上测试过：群晖套件与 Container Manager 项目、威联通应用与 Container Station 应用程序、飞牛应用、unRAID 模板、CasaOS / ZimaOS 应用商店，以及 TrueNAS 的 Install via YAML 文件。它们的页面都标着「未验证」。群晖套件以无特权的套件用户运行采集端，威联通应用以 root 运行采集端，所有采集端容器都以无特权用户 10001 运行，默认不挂载 Docker 套接字。`.spk`、`.qpkg` 和 `.fpk` 文件是未签名的便利文件，不在 `SHA256SUMS.sig` 的覆盖范围内。
 
 ## 文档
 

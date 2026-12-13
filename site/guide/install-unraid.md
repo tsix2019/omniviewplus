@@ -35,7 +35,7 @@ The hub runs as `nobody:users` (`--user 99:100` in Extra Parameters), the owner 
 1. In the panel of your hub go to **Settings → Devices**. **Add device** gives a one-time device token for this server; **New enrollment token** is a separate button and gives an enrollment token that several machines can use. One of the two is enough.
 2. **Docker → Add Container**, choose the template `omniviewplus-agent`. Enter the hub address and the token in its field (**Device token** or **Enrollment token**; both are masked), and apply.
 
-The server appears in the panel within a minute, with the disk usage of the array and the pools.
+The server appears in the panel within a minute. Its disk usage should include the array and the pools (not verified yet).
 
 What the template sets up:
 
@@ -71,12 +71,12 @@ Finally delete the device in the panel under **Settings → Devices**.
 ## Known limitations
 
 - **Stop the agent before you unmount a disk.** The agent holds a copy of every file system that was mounted when it started. Unmounting or detaching an Unassigned Devices disk or a remote share, closing an encrypted disk or exporting a pool can then fail with "busy", or the disk is still in use after unRAID shows it as unmounted, which makes unplugging it unsafe. Stop the agent container first and start it again afterwards. The array is not affected, because Docker stops before the array.
-- **Disks mounted later may be writable inside the container.** Read-only applies to the file systems mounted when the agent starts. A disk mounted under `/mnt` while the agent runs reaches the container with its own mount options, so it is probably writable there wherever its permissions allow user `10001` (for example an NTFS or exFAT disk mounted for everyone). The agent only reads; the risk is a compromised agent. Restart the agent after mounting such a disk if you want it read-only there too.
+- **Disks may be writable inside the container.** `/` and `/mnt` are mounted read-only, but Docker makes the file systems below them (the array, the pools, other disks) read-only only with Docker Engine 25.0 or later on Linux 5.12 or later. With an older engine, they are mounted read-write inside the container from the start, so they are writable there wherever their permissions allow user `10001`. A disk mounted under `/mnt` while the agent runs reaches the container with its own mount options in any case (for example an NTFS or exFAT disk mounted for everyone). The agent only reads; the risk is a compromised agent. `uname -r` and `docker version` on the server show the kernel and the engine version. With both new enough, restarting the agent after mounting a disk makes it read-only there too.
 - `/` is mounted `ro`, not `ro,rslave`: unRAID's Docker manager has no `rslave` mode and turns unknown modes into read-write.
 - The agent container reads less than a host install: the image has no `smartctl`, `zpool` or `btrfs`, so SMART data, ZFS and btrfs pools and services are reported as not supported, and containers only with the Docker socket.
 - Deleting the Docker vDisk or directory deletes the agent's volume, and the agent then needs a token again.
 - Not yet listed in Community Applications.
-- **Not verified:** the `/mnt` slave mount, whether a later disk is writable, the "busy" behaviour, and whether the Docker manager, which creates missing host paths, leaves a stray empty folder named `omniviewplus-agent-state` somewhere.
+- **Not verified:** whether the disk usage includes the array and the pools, the `/mnt` slave mount, which disks are writable inside the container, the "busy" behaviour, and whether the Docker manager, which creates missing host paths, leaves a stray empty folder named `omniviewplus-agent-state` somewhere.
 
 ## Verification status
 

@@ -116,6 +116,8 @@ Why each option is there:
 | `/` (read-only, `rslave`), `HOST_ROOT` | Disk usage of the host's file systems; `HOST_ROOT` tells the agent where the host root is mounted, so it reads the host's file systems instead of the container's, and `rslave` lets file systems the host mounts after the container started show up too |
 | `ovp-agent-state` volume | Keeps the device token the hub issued, so a recreated container is the same device |
 
+Read-only covers the file systems mounted below `/` only with Docker Engine 25.0 or later on Linux 5.12 or later, where read-only bind mounts are recursive. With an older kernel or engine, those file systems (data disks, for example) are mounted read-write inside the container, so they are writable there wherever their permissions allow user `10001`. A file system the host mounts after the container started reaches it through `rslave` with its own mount options. The agent never writes to them; the risk is a compromised agent. `uname -r` and `docker version` show the kernel and the engine version.
+
 Instead of an enrollment token you can pass a device token with `OVP_TOKEN`. Anyone who can run `docker inspect` on the host can read environment variables of a container, so keep the token in a `.env` file or a Compose secret rather than in shell history. All settings are listed in [Agent configuration](/reference/agent-config); `deploy/docker-compose.yml` contains the same agent service as a commented-out block.
 
 An agent running in Docker does not upgrade itself. Pull the new image and recreate the container.

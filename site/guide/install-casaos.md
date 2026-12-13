@@ -44,7 +44,7 @@ The app settings show the token in plain text, and anyone who can run `docker in
 
 ### Custom installation (without the store)
 
-Use the app store's custom installation and import a Compose file: [OmniViewPlusHub/docker-compose.yml](https://github.com/tsix2019/omniviewplus/blob/main/packaging/casaos/Apps/OmniViewPlusHub/docker-compose.yml) or [OmniViewPlusAgent/docker-compose.yml](https://github.com/tsix2019/omniviewplus/blob/main/packaging/casaos/Apps/OmniViewPlusAgent/docker-compose.yml). Replace `latest` in the `image:` line with the release you want, for example `0.5.0`. Then set the agent's variables as above.
+Use the app store's custom installation and import a Compose file: [OmniViewPlusHub/docker-compose.yml](https://github.com/tsix2019/omniviewplus/blob/main/packaging/casaos/Apps/OmniViewPlusHub/docker-compose.yml) or [OmniViewPlusAgent/docker-compose.yml](https://github.com/tsix2019/omniviewplus/blob/main/packaging/casaos/Apps/OmniViewPlusAgent/docker-compose.yml). Replace `latest` in the `image:` line with the release you want, for example `0.5.0`. Then set the agent's variables as above. Use the file of the release you install: open the same path under its tag (for example `v0.5.0`) instead of `main`.
 
 ## Configuration
 
@@ -69,6 +69,7 @@ Finally delete the device in the panel under **Settings → Devices**.
 ## Known limitations
 
 - The store has no signature. A third-party action builds it on each release; the release workflow and the site check it against this repository's source files before they publish it, but there is nothing for you to verify it with.
+- **Read-only is not guaranteed for every file system.** The root file system is mounted read-only, but Docker makes the file systems mounted below it (the device's data disks, for example) read-only only with Docker Engine 25.0 or later on Linux 5.12 or later. With an older kernel or engine they are mounted read-write inside the container from the start, so they are writable there wherever their permissions allow user `10001`. Many device kernels are older than 5.12. A file system mounted on the host after the agent started reaches the container with its own mount options too. The agent never writes there; the risk is a compromised agent. `uname -r` and `sudo docker version` on the device show the kernel and the engine version. Not verified on a NAS.
 - The agent container reads less than a host install: the image has no `smartctl`, `zpool` or `btrfs`, so SMART data, ZFS and btrfs pools and services are reported as not supported, and containers only with the Docker socket.
 - The agent has no web page; its settings are environment variables in the app's settings, shown in plain text.
 - The screenshot in the store is a placeholder until a real one exists.

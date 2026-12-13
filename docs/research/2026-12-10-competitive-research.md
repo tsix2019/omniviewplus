@@ -264,6 +264,7 @@
   - 检测到但未声明的风险会报错。
   - `item.yaml`、`templates/library`，以及 `app.yaml` 中的 `lib_version_hash`、`capabilities`、`run_as_context`、`risks` 由工具生成。
   - 来源：github.com/truenas/apps、github.com/truenas/middleware（plugins/apps/compose_utils.py）、apps.truenas.com、forums.truenas.com/t/31134。
+- **只读绑定挂载的递归性（2026-12-13 核实，Docker 官方文档）**：只读绑定挂载对其下的子挂载也只读（递归只读）需要 Linux 5.12 及更新内核；更旧的内核上「submounts are automatically mounted as read-write by default」（docs.docker.com/engine/storage/bind-mounts）。Docker Engine 25.0.0 起才支持递归只读，并把只读绑定挂载默认改为递归只读（docs.docker.com/engine/release-notes/25.0）。所以在内核早于 5.12 或引擎早于 25.0 的 NAS 上，`/:/host/root:ro,rslave` 下已挂载的数据卷从一开始就在采集端容器里可写（只要权限或 ACL 允许 UID 10001）；DSM 7.x 常见 4.4 或 5.10 内核，许多 QTS 5 机型也早于 5.12（按机型未核实）。第 3 期计划 3 任务 12 的逐台清单须加入：`uname -r`；`docker version`（服务端引擎版本）；在采集端容器里以 UID 10001 做写入测试，例如 `docker exec ovp-agent touch /host/root/volume1/ovp-write-test`（群晖；威联通用 `/host/root/share/CACHEDEV1_DATA`，unRAID 用 `/host/root/mnt/user`，飞牛与 CasaOS 换成各自的数据卷与容器名 `omniviewplus-agent`），记录结果后在宿主机上删除测试文件。另加：群晖 `.env` 所在共享文件夹的 ACL 是否让其他用户能读到该文件；飞牛停止并启动应用是否会新建容器（`env_file` 只在创建时读取）。
 - **官网平台页的写法（2026-12-13，第 3 期计划 3 任务 10）**：六个 NAS 页面一律标「未验证」。群晖页提醒用「停止」而不是「清理」（清理是否删除命名卷未核实），采集端容器的 `.env` 以 0600 权限写入且令牌不出现在命令行上；Container Manager 是否读取 `.env`、DSM 上的 `rslave`、`docker.sock` 的属组列为待核实。面板文字统一为：「添加设备」给出一次性的设备令牌，「新建注册令牌」是另一个按钮。
 
 ## 10. 来源

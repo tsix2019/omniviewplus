@@ -116,6 +116,8 @@ docker run -d --name ovp-agent --restart unless-stopped \
 | `/`（只读、`rslave`）、`HOST_ROOT` | 宿主机各文件系统的磁盘用量；`HOST_ROOT` 告诉采集端宿主机根目录挂载在哪里，这样读取的是宿主机而不是容器的文件系统；`rslave` 让宿主机在容器启动后才挂载的文件系统也能被看到 |
 | `ovp-agent-state` 卷 | 保存服务端签发的设备令牌，容器重建后仍是同一台设备 |
 
+只有 Docker Engine 25.0 及更新版本运行在 Linux 5.12 及更新内核上时，只读绑定挂载才是递归的，只读才覆盖挂在 `/` 下的文件系统。内核或引擎更旧时，这些文件系统（例如数据盘）在容器里以读写方式挂载，只要文件权限允许用户 `10001`，在容器里就可写。容器启动后宿主机才挂载的文件系统经 `rslave` 进入容器，带着自己的挂载选项。采集端从不往这些地方写，风险在于采集端被攻破。用 `uname -r` 和 `docker version` 查看内核和引擎版本。
+
 也可以不用注册令牌，改用 `OVP_TOKEN` 传入设备令牌。能在宿主机上执行 `docker inspect` 的人可以读到容器的环境变量，所以请把令牌放在 `.env` 文件或 Compose secret 里，不要留在 shell 历史中。全部配置项见[采集端配置](/zh/reference/agent-config)；`deploy/docker-compose.yml` 中有同样的采集端服务，默认被注释掉。
 
 Docker 中的采集端不会自升级，升级时拉取新镜像并重建容器。

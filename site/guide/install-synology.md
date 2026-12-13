@@ -46,7 +46,7 @@ The NAS appears in the panel within a minute. The wizard checks the answers befo
 The container is the same as the agent service in [`deploy/docker-compose.yml`](https://github.com/tsix2019/omniviewplus/blob/main/deploy/docker-compose.yml): it runs as user `10001`, not privileged, in the host's network and process namespace, with read-only access to `/proc`, `/sys` and the root file system (`HOST_ROOT`). The Docker socket is not mounted (see [Install with Docker](/guide/install-docker#containers-and-the-docker-socket)).
 
 1. Get a token as in step 1 above.
-2. Log in with SSH and create the project folder with a `.env` file that holds the hub address and the token. The commands below ask for the token without echoing it and write the file with mode `0600`, readable by root only, so the token is neither on a command line nor readable through the shared folder. Replace the address; for a device token write `OVP_TOKEN=` instead of `OVP_ENROLL_TOKEN=`:
+2. Log in with SSH and create the project folder with a `.env` file that holds the hub address and the token. The commands below ask for the token without echoing it and write the file with mode `0600`, readable by root only, so the token is not on a command line. Whether the shared folder's ACLs still give other users access to the new file has not been verified; keep the project folder in a shared folder that only administrators can open. Replace the address; for a device token write `OVP_TOKEN=` instead of `OVP_ENROLL_TOKEN=`:
 
 ```sh
 sudo mkdir -p /volume1/docker/omniviewplus-agent
@@ -58,6 +58,8 @@ sudo ls -l .env
 ```
 
 3. Download [agent.yaml](https://github.com/tsix2019/omniviewplus/blob/main/packaging/synology/compose/agent.yaml) and create a Container Manager project: name `omniviewplus-agent`, path `/volume1/docker/omniviewplus-agent` (the folder with `.env`), source **Upload docker-compose.yml** with `agent.yaml`.
+
+The links above point to the files on `main`. For a given release, open the same path under its tag (for example `v0.5.0`), so that the file matches that release's images.
 
 If creating the project fails with `required variable OVP_HUB is missing a value`, Container Manager did not read the `.env` file (not verified yet). Then replace the `${…}` values of `OVP_HUB` and of one token in the project's YAML editor instead, and delete the `.env` file.
 
@@ -83,7 +85,7 @@ To stop a project, use **Stop**, not **Clean**. Container Manager's help says th
 The panel shows when a new version is out. Neither the package nor the containers replace themselves (`OVP_INSTALL_TYPE` is `package` and `docker`).
 
 - **Package:** download the new `.spk` and install it with **Manual Install** again. There is no wizard on an upgrade; `config.yaml` and the device token are kept.
-- **Containers:** in the project's YAML change the image tag, for example `ghcr.io/tsix2019/omniviewplus-hub:latest` to `ghcr.io/tsix2019/omniviewplus-hub:0.5.0`, and build the project again. To pull a newer `latest` over SSH:
+- **Containers:** in the project's YAML change the image tag, for example `ghcr.io/tsix2019/omniviewplus-hub:latest` to `ghcr.io/tsix2019/omniviewplus-hub:0.5.0`, and build the project again. Over SSH, the following pulls a newer `latest`; whether DSM's Container Manager provides the `docker compose` command and accepts a project updated outside its interface has not been verified:
 
 ```sh
 cd /volume1/docker/omniviewplus-hub
@@ -106,8 +108,9 @@ Delete the agent's `.env` file with the project folder. Finally delete the devic
 
 - **The package reads less.** It runs as its own unprivileged user (`run-as: package`). Expected to work: CPU, memory, load, network, disk I/O, disk usage of the volumes, temperatures where DSM exposes them, md arrays, failed systemd units, processes (some fields of other users' processes may be missing) and probes. Not available: SMART data, containers, btrfs pool usage and GPU metrics; they are reported as not supported. This list has not been measured on a NAS yet.
 - **The container reads less than a host install, too.** The image has no `smartctl` or `btrfs`, so SMART data, btrfs pools and services are reported as not supported. Containers need the Docker socket, which makes the agent container root-equivalent on the host; `stat -c %g /var/run/docker.sock` gives the group to add (on DSM it may be `0`, not verified).
+- **Read-only is not guaranteed for every file system.** The root file system is mounted read-only, but Docker makes the file systems mounted below it (the NAS's data volumes, for example) read-only only with Docker Engine 25.0 or later on Linux 5.12 or later. With an older kernel or engine they are mounted read-write inside the container from the start, so they are writable there wherever their permissions allow user `10001`. Many NAS kernels are older than 5.12. A file system mounted on the host after the agent started reaches the container with its own mount options too. The agent never writes there; the risk is a compromised agent. `uname -r` and `sudo docker version` on the NAS show the kernel and the engine version. Not verified on a NAS.
 - **`rslave` on DSM is not verified.** The root mount uses `ro,rslave`, which needs `/` to be a shared mount. If the container does not start because of the mount propagation, change `ro,rslave` to `ro`; volumes mounted later then appear after a restart of the agent.
-- **Not verified:** whether Container Manager reads `.env`, and whether Clean deletes named volumes.
+- **Not verified:** whether Container Manager reads `.env`, whether the shared folder's ACLs expose it, whether Clean deletes named volumes, and the upgrade over SSH.
 - DSM does not restart the agent if it stops. Start the package again and read `ovp-agent.log`.
 - Do not run `ovp-agent diagnose` as root on the package's binary, and do not use `--force`: run as root it refuses a binary that root does not own, which is the rule that keeps root from running a file the package user can change.
 - There is no hub package; run the hub as a container.

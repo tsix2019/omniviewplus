@@ -9,12 +9,12 @@ On TrueNAS the **hub** and the **agent** are installed as custom apps with **Ins
 
 ## Install
 
-TrueNAS does not substitute variables in these apps: it has no `.env` file for them, a `${…}` reference becomes empty and a required one makes the installation fail. So the files have empty values that you fill in before you save.
+TrueNAS gives these apps no variables: there is no `.env` file for them, so a `${…}` reference is replaced from an empty environment. It becomes empty, only a default written into it survives (as in `${DOCKER_GID:-999}`), and a required one makes the installation fail. So the files have empty values that you fill in before you save.
 
 ### Hub
 
 1. Open **Apps → Discover Apps**, then the menu (three dots) next to **Custom App**, and choose **Install via YAML**.
-2. Name: `omniviewplus-hub`. Custom Config: paste [hub.yaml](https://github.com/tsix2019/omniviewplus/blob/main/packaging/truenas/yaml/hub.yaml). Fill in `OVP_PUBLIC_URL` if the hub is reached through a name or a reverse proxy. Save.
+2. Name: `omniviewplus-hub`. Custom Config: paste [hub.yaml](https://github.com/tsix2019/omniviewplus/blob/main/packaging/truenas/yaml/hub.yaml) (the link shows `main`; for a given release, take the file under its tag, for example `v0.5.0`). Fill in `OVP_PUBLIC_URL` if the hub is reached through a name or a reverse proxy. Save.
 3. Open `http://<TrueNAS>:4399` and create the administrator. The setup wizard asks for a one-time setup code. Open a shell on TrueNAS (System, Shell, or SSH) and read it:
 
 ```sh
@@ -35,7 +35,7 @@ TrueNAS keeps the YAML with the token, and anyone who can read the app's configu
 
 ## Configuration
 
-Edit the app (its YAML) and change the environment. The settings are listed in the [hub configuration](/reference/hub-config) and the [agent configuration](/reference/agent-config). Type every value in directly; `${…}` references are not substituted.
+Edit the app (its YAML) and change the environment. The settings are listed in the [hub configuration](/reference/hub-config) and the [agent configuration](/reference/agent-config). Type every value in directly; a `${…}` reference keeps only its default.
 
 Container metrics are optional: uncomment the `docker.sock` line and the `group_add` lines in the agent's YAML. The group is `999`, the Docker group of the TrueNAS apps; check it with `stat -c %g /var/run/docker.sock`. Whoever can use the Docker socket controls the host, so this makes the agent container root-equivalent on the host.
 
@@ -56,6 +56,7 @@ Finally delete the device in the panel under **Settings → Devices**.
 ## Known limitations
 
 - **The catalog apps are not submitted yet.** They are in `packaging/truenas/ix-dev` of the repository. Catalog apps may not mount the host's root file system, so the catalog agent turns the disk usage collector off (`OVP_COLLECTORS=all,-disk`): it reports no disk usage at all, and disk usage alerts do not fire for it. Disk I/O is still reported. For disk usage, use the YAML agent on this page.
+- **Read-only is not guaranteed for every file system.** The root file system is mounted read-only, but Docker makes the file systems mounted below it (the pools' datasets, for example) read-only only with Docker Engine 25.0 or later on Linux 5.12 or later. With an older kernel or engine they are mounted read-write inside the container from the start, so they are writable there wherever their permissions allow user `10001`. A file system mounted on the host after the agent started reaches the container with its own mount options too. The agent never writes there; the risk is a compromised agent. `uname -r` and `sudo docker version` on TrueNAS show the kernel and the engine version. Not verified on a NAS.
 - The agent container reads less than a host install: the image has no `smartctl` or `zpool`, so SMART data, ZFS pools and services are reported as not supported, and containers only with the Docker socket.
 - TrueNAS checks only the YAML syntax of custom apps.
 - **Not verified:** the installation end to end, the `rslave` root mount, the group of the Docker socket, and whether TrueNAS keeps the named volumes when an app is edited or deleted.

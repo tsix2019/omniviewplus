@@ -32,7 +32,7 @@ docker exec ovp-hub cat /data/setup-code
 2. 从[最新发布](https://github.com/tsix2019/omniviewplus/releases/latest)下载与处理器对应的 `.qpkg` 文件。
 3. 应用没有 QNAP 签名。在 App Center 的设置中允许安装没有有效数字签名的应用程序。
 4. 在 App Center 中手动安装该文件并启用应用。设置好之前，它不启动采集端，只发布一个说明页，在 App Center 中点「**打开**」即可看到。
-5. 以 `admin` 身份 SSH 登录 NAS（或使用 `sudo`），打开设置文件：
+5. 以 `admin` 身份 SSH 登录 NAS（该文件属于 root，权限 `0600`），打开设置文件：
 
 ```sh
 cd "$(/sbin/getcfg OmniViewPlusAgent Install_Path -f /etc/config/qpkg.conf)"
@@ -57,6 +57,8 @@ name: ""
 1. 按上面第 1 步取得令牌。
 2. 打开 [agent.yaml](https://github.com/tsix2019/omniviewplus/blob/main/packaging/qnap/compose/agent.yaml) 并复制。
 3. 与服务端相同，用它创建 Container Station 应用程序 `omniviewplus-agent`。在 Container Station 的 YAML 编辑器中，把 `OVP_HUB` 的 `${…}` 值换成服务端地址，把 `OVP_TOKEN` 或 `OVP_ENROLL_TOKEN` 的值换成令牌。Container Station 能否改用变量提供这些值尚未验证。
+
+上面的链接指向 `main` 分支上的文件。安装某个发布时，请在其标签下打开同一路径（例如 `v0.5.0`），使文件与该发布的镜像一致。
 
 首次启动后，设备令牌保存在名称以 `ovp-agent-state` 结尾的卷中。之后可以把令牌从 YAML 中删掉，再重新创建应用程序。Container Station 会保存这份 YAML，能在 NAS 上执行 `docker inspect` 的人也能读到容器的环境变量，包括仍然设置着的令牌。
 
@@ -103,6 +105,7 @@ cd "$(/sbin/getcfg OmniViewPlusAgent Install_Path -f /etc/config/qpkg.conf)"
 sh ./OmniViewPlusAgent.sh restart
 ```
 
+- **只读并不覆盖每个文件系统。** 根文件系统以只读挂载，但只有 Docker Engine 25.0 及更新版本运行在 Linux 5.12 及更新内核上时，Docker 才会把挂在其下的文件系统（例如 NAS 的数据卷）也设为只读。内核或引擎更旧时，它们从一开始就在容器里以读写方式挂载，只要文件权限允许用户 `10001`，在容器里就可写。许多 NAS 的内核比 5.12 旧。采集端启动后宿主机才挂载的文件系统，也带着自己的挂载选项进入容器。采集端从不往那里写，风险在于采集端被攻破。在 NAS 上用 `uname -r` 和 `sudo docker version` 查看内核和引擎版本。尚未在真机上验证。
 - **容器能读取的内容较少。** 镜像里没有 `smartctl`、`zpool` 和 `btrfs`，所以在容器里 SMART 数据、ZFS 与 btrfs 存储池和服务上报为「不支持」。容器指标需要 Docker 套接字，这会让采集端容器拥有等同宿主机 root 的权限。
 - 应用没有设置页面，需要通过 SSH 编辑 `config.yaml`。
 - 采集端退出后 QTS 不会自动重启它。请停止并启动应用，并查看 `ovp-agent.log`。

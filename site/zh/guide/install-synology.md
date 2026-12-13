@@ -46,7 +46,7 @@ sudo docker exec ovp-hub cat /data/setup-code
 这个容器与 [`deploy/docker-compose.yml`](https://github.com/tsix2019/omniviewplus/blob/main/deploy/docker-compose.yml) 中的采集端服务相同：以用户 `10001` 运行，非特权，使用宿主机的网络与进程命名空间，只读访问 `/proc`、`/sys` 和根文件系统（`HOST_ROOT`）。默认不挂载 Docker 套接字（见 [Docker 安装](/zh/guide/install-docker#containers-and-the-docker-socket)）。
 
 1. 按上面第 1 步取得令牌。
-2. 用 SSH 登录，新建项目文件夹，并在其中写一个保存服务端地址和令牌的 `.env` 文件。下面的命令在输入令牌时不回显，并以 `0600` 权限写入文件（只有 root 能读），令牌既不出现在命令行上，也不能通过共享文件夹读到。把地址换成你自己的；如果用的是设备令牌，把 `OVP_ENROLL_TOKEN=` 改为 `OVP_TOKEN=`：
+2. 用 SSH 登录，新建项目文件夹，并在其中写一个保存服务端地址和令牌的 `.env` 文件。下面的命令在输入令牌时不回显，并以 `0600` 权限写入文件（只有 root 能读），令牌不出现在命令行上。共享文件夹的 ACL 是否仍让其他用户能访问这个新文件尚未验证；请把项目文件夹放在只有管理员能打开的共享文件夹里。把地址换成你自己的；如果用的是设备令牌，把 `OVP_ENROLL_TOKEN=` 改为 `OVP_TOKEN=`：
 
 ```sh
 sudo mkdir -p /volume1/docker/omniviewplus-agent
@@ -58,6 +58,8 @@ sudo ls -l .env
 ```
 
 3. 下载 [agent.yaml](https://github.com/tsix2019/omniviewplus/blob/main/packaging/synology/compose/agent.yaml)，在 Container Manager 中新建项目：项目名称 `omniviewplus-agent`；路径 `/volume1/docker/omniviewplus-agent`（放 `.env` 的文件夹）；来源选「**上传 docker-compose.yml**」并选择 `agent.yaml`。
+
+上面的链接指向 `main` 分支上的文件。安装某个发布时，请在其标签下打开同一路径（例如 `v0.5.0`），使文件与该发布的镜像一致。
 
 如果新建项目时报错 `required variable OVP_HUB is missing a value`，说明 Container Manager 没有读取 `.env` 文件（尚未验证）。这时请改在项目的 YAML 编辑器中替换 `OVP_HUB` 和其中一个令牌的 `${…}` 值，并删除 `.env` 文件。
 
@@ -83,7 +85,7 @@ sudo tail -n 50 /var/packages/OmniViewPlusAgent/var/ovp-agent.log
 有新版本时面板会提示。套件和容器都不会自行替换（`OVP_INSTALL_TYPE` 分别为 `package` 和 `docker`）。
 
 - **套件：** 下载新的 `.spk`，再用「**手动安装**」安装一次。升级时没有向导，`config.yaml` 与设备令牌保留。
-- **容器：** 在项目的 YAML 中修改镜像标签，例如把 `ghcr.io/tsix2019/omniviewplus-hub:latest` 改为 `ghcr.io/tsix2019/omniviewplus-hub:0.5.0`，然后重新构建项目。用 SSH 拉取更新的 `latest`：
+- **容器：** 在项目的 YAML 中修改镜像标签，例如把 `ghcr.io/tsix2019/omniviewplus-hub:latest` 改为 `ghcr.io/tsix2019/omniviewplus-hub:0.5.0`，然后重新构建项目。用 SSH 时，下面的命令拉取更新的 `latest`；DSM 的 Container Manager 是否提供 `docker compose` 命令、是否接受在其界面之外更新的项目，尚未验证：
 
 ```sh
 cd /volume1/docker/omniviewplus-hub
@@ -106,8 +108,9 @@ sudo docker volume ls | grep ovp-
 
 - **套件能读取的内容较少。** 它以自己的无特权用户运行（`run-as: package`）。预计可用：CPU、内存、负载、网络、磁盘 I/O、各存储空间的磁盘用量、DSM 公开的温度、md 阵列、失败的 systemd 单元、进程（其他用户的进程可能缺少部分字段）和探测。不可用：SMART 数据、容器、btrfs 存储池用量和 GPU 指标，它们上报为「不支持」。这份清单尚未在真机上测量。
 - **容器能读取的内容也比直接装在主机上少。** 镜像里没有 `smartctl` 和 `btrfs`，所以 SMART 数据、btrfs 存储池和服务上报为「不支持」。容器指标需要 Docker 套接字，这会让采集端容器拥有等同宿主机 root 的权限；要加入的组由 `stat -c %g /var/run/docker.sock` 给出（在 DSM 上可能是 `0`，尚未验证）。
+- **只读并不覆盖每个文件系统。** 根文件系统以只读挂载，但只有 Docker Engine 25.0 及更新版本运行在 Linux 5.12 及更新内核上时，Docker 才会把挂在其下的文件系统（例如 NAS 的数据卷）也设为只读。内核或引擎更旧时，它们从一开始就在容器里以读写方式挂载，只要文件权限允许用户 `10001`，在容器里就可写。许多 NAS 的内核比 5.12 旧。采集端启动后宿主机才挂载的文件系统，也带着自己的挂载选项进入容器。采集端从不往那里写，风险在于采集端被攻破。在 NAS 上用 `uname -r` 和 `sudo docker version` 查看内核和引擎版本。尚未在真机上验证。
 - **DSM 上的 `rslave` 尚未验证。** 根目录挂载用 `ro,rslave`，它要求 `/` 是 shared 挂载。如果容器因挂载传播而无法启动，把 `ro,rslave` 改为 `ro`；之后挂载的存储空间要在重启采集端后才出现。
-- **尚未验证：** Container Manager 是否读取 `.env`，清理是否删除命名卷。
+- **尚未验证：** Container Manager 是否读取 `.env`，共享文件夹的 ACL 是否让它暴露，清理是否删除命名卷，以及通过 SSH 升级。
 - 采集端退出后 DSM 不会自动重启它。请重新启动套件并查看 `ovp-agent.log`。
 - 不要以 root 对套件的程序运行 `ovp-agent diagnose`，也不要加 `--force`：以 root 运行时它会拒绝不属于 root 的程序，这条规则防止 root 运行套件用户能修改的文件。
 - 没有服务端套件，请用容器运行服务端。

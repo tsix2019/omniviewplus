@@ -44,7 +44,7 @@ sudo docker exec omniviewplus-hub cat /data/setup-code
 
 ### 自定义安装（不用商店）
 
-使用应用商店的自定义安装导入 Compose 文件：[OmniViewPlusHub/docker-compose.yml](https://github.com/tsix2019/omniviewplus/blob/main/packaging/casaos/Apps/OmniViewPlusHub/docker-compose.yml) 或 [OmniViewPlusAgent/docker-compose.yml](https://github.com/tsix2019/omniviewplus/blob/main/packaging/casaos/Apps/OmniViewPlusAgent/docker-compose.yml)。把 `image:` 一行中的 `latest` 换成要安装的版本，例如 `0.5.0`。然后按上文设置采集端的变量。
+使用应用商店的自定义安装导入 Compose 文件：[OmniViewPlusHub/docker-compose.yml](https://github.com/tsix2019/omniviewplus/blob/main/packaging/casaos/Apps/OmniViewPlusHub/docker-compose.yml) 或 [OmniViewPlusAgent/docker-compose.yml](https://github.com/tsix2019/omniviewplus/blob/main/packaging/casaos/Apps/OmniViewPlusAgent/docker-compose.yml)。把 `image:` 一行中的 `latest` 换成要安装的版本，例如 `0.5.0`。然后按上文设置采集端的变量。请使用所安装发布的文件：在其标签下（例如 `v0.5.0`）而不是 `main` 上打开同一路径。
 
 ## 配置
 
@@ -69,6 +69,7 @@ sudo docker volume ls | grep omniviewplus
 ## 已知限制
 
 - 商店没有签名。它在每次发布时由第三方 Action 构建；发布工作流和官网在发布之前会按本仓库的源文件检查它，但你没有可以用来校验它的东西。
+- **只读并不覆盖每个文件系统。** 根文件系统以只读挂载，但只有 Docker Engine 25.0 及更新版本运行在 Linux 5.12 及更新内核上时，Docker 才会把挂在其下的文件系统（例如 设备的数据盘）也设为只读。内核或引擎更旧时，它们从一开始就在容器里以读写方式挂载，只要文件权限允许用户 `10001`，在容器里就可写。许多设备的内核比 5.12 旧。采集端启动后宿主机才挂载的文件系统，也带着自己的挂载选项进入容器。采集端从不往那里写，风险在于采集端被攻破。在设备上用 `uname -r` 和 `sudo docker version` 查看内核和引擎版本。尚未在真机上验证。
 - 采集端容器能读取的内容比直接装在主机上少：镜像里没有 `smartctl`、`zpool` 和 `btrfs`，所以 SMART 数据、ZFS 与 btrfs 存储池和服务上报为「不支持」；容器指标需要 Docker 套接字。
 - 采集端没有网页，它的设置是应用设置中的环境变量，以明文显示。
 - 商店里的截图在有真实截图之前是占位图。

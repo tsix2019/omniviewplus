@@ -32,7 +32,7 @@ The hub runs as user `10001`, not as root, and keeps its data in a Docker volume
 2. Download the `.qpkg` file for your processor from the [latest release](https://github.com/tsix2019/omniviewplus/releases/latest).
 3. The app is not signed by QNAP. In App Center's settings, allow the installation of applications without a valid digital signature.
 4. In App Center install the file manually and enable the app. Until it is set up, it starts nothing and only publishes a help page, which App Center's **Open** shows.
-5. Log in to the NAS with SSH as `admin` (or use `sudo`) and open the settings file:
+5. Log in to the NAS with SSH as `admin` (the file belongs to root and has mode `0600`) and open the settings file:
 
 ```sh
 cd "$(/sbin/getcfg OmniViewPlusAgent Install_Path -f /etc/config/qpkg.conf)"
@@ -57,6 +57,8 @@ The container is the same as the agent service in [`deploy/docker-compose.yml`](
 1. Get a token as in step 1 above.
 2. Open [agent.yaml](https://github.com/tsix2019/omniviewplus/blob/main/packaging/qnap/compose/agent.yaml) and copy it.
 3. Create a Container Station application `omniviewplus-agent` from it, as for the hub. In Container Station's YAML editor replace the `${…}` value of `OVP_HUB` with the hub address and that of `OVP_TOKEN` or `OVP_ENROLL_TOKEN` with the token. Whether Container Station can supply these values from variables instead has not been verified.
+
+The links above point to the files on `main`. For a given release, open the same path under its tag (for example `v0.5.0`), so that the file matches that release's images.
 
 After the first start the device token is kept in the volume whose name ends in `ovp-agent-state`. You can then remove the token from the YAML again and recreate the application. Container Station keeps the YAML, and anyone who can run `docker inspect` on the NAS can read the container's environment, including a token that is still set.
 
@@ -103,6 +105,7 @@ cd "$(/sbin/getcfg OmniViewPlusAgent Install_Path -f /etc/config/qpkg.conf)"
 sh ./OmniViewPlusAgent.sh restart
 ```
 
+- **Read-only is not guaranteed for every file system.** The root file system is mounted read-only, but Docker makes the file systems mounted below it (the NAS's data volumes, for example) read-only only with Docker Engine 25.0 or later on Linux 5.12 or later. With an older kernel or engine they are mounted read-write inside the container from the start, so they are writable there wherever their permissions allow user `10001`. Many NAS kernels are older than 5.12. A file system mounted on the host after the agent started reaches the container with its own mount options too. The agent never writes there; the risk is a compromised agent. `uname -r` and `sudo docker version` on the NAS show the kernel and the engine version. Not verified on a NAS.
 - **The container reads less.** The image has no `smartctl`, `zpool` or `btrfs`, so SMART data, ZFS and btrfs pools and services are reported as not supported in the container. Containers need the Docker socket, which makes the agent container root-equivalent on the host.
 - The app has no settings page; the settings are edited in `config.yaml` over SSH.
 - QTS does not restart the agent if it stops. Stop and start the app and read `ovp-agent.log`.
