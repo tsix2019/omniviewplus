@@ -190,5 +190,197 @@
         "a1._-+b": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
       }
     }
+  ],
+  "signature_note": "signature cases use the public RFC 8032 section 7.1 test keys; the S + L and small-order R signatures were derived from the published test 1 key",
+  "signature": [
+    {
+      "name": "accepted: signature and one trailing newline (the relsign output)",
+      "key": "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=",
+      "sums": "560d7e456bf26693ff108e431c11bae29f8a6a65116ff22d5c9d9223d0a7fb4a  OmniViewPlus_0.6.0_android.apk\n11e1319d50ce81f3fcdd5b98aca530de93a163d17fa863a0c8dcde71bc7b86b6  ovp-hub_0.6.0_linux_amd64.tar.gz\n",
+      "sig": "nb5q26aXUaNtczAmMoiZ/YECzTT+d/h/+l1vsM4HJSCvkIm2IvRChei4y48ybJvs/7+OGQkcEwLY9DWch8oNBQ==\n",
+      "want": "ok"
+    },
+    {
+      "name": "accepted: signature without the trailing newline",
+      "key": "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=",
+      "sums": "560d7e456bf26693ff108e431c11bae29f8a6a65116ff22d5c9d9223d0a7fb4a  OmniViewPlus_0.6.0_android.apk\n11e1319d50ce81f3fcdd5b98aca530de93a163d17fa863a0c8dcde71bc7b86b6  ovp-hub_0.6.0_linux_amd64.tar.gz\n",
+      "sig": "nb5q26aXUaNtczAmMoiZ/YECzTT+d/h/+l1vsM4HJSCvkIm2IvRChei4y48ybJvs/7+OGQkcEwLY9DWch8oNBQ==",
+      "want": "ok"
+    },
+    {
+      "name": "accepted: RFC 8032 section 7.1 test 1 (empty message)",
+      "key": "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=",
+      "sums": "",
+      "sig": "5VZDAMNgrHKQhuLMgG6CioSHfx645dl02HPgZSJJAVVfuIIVkKM7rMYeOXAc+bRr0lv18FlbviRlUUFDjnoQCw==\n",
+      "want": "ok"
+    },
+    {
+      "name": "accepted: RFC 8032 section 7.1 test 2",
+      "key": "PUAXw+hDiVqStwqnTRt+vJyYLM8uxJaMwM1V8Sr0Zgw=",
+      "sums": "r",
+      "sig": "kqAJqfDUyrhyDoILX2QlQKKye1QWUD+Ps3YiI+vbadoIWsHkPhWZbkWPNhPQ8R2MOHsurrQwKu6wDSkWErsMAA==\n",
+      "want": "ok"
+    },
+    {
+      "name": "rejected: tampered SHA256SUMS",
+      "key": "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=",
+      "sums": "560e7e456bf26693ff108e431c11bae29f8a6a65116ff22d5c9d9223d0a7fb4a  OmniViewPlus_0.6.0_android.apk\n11e1319d50ce81f3fcdd5b98aca530de93a163d17fa863a0c8dcde71bc7b86b6  ovp-hub_0.6.0_linux_amd64.tar.gz\n",
+      "sig": "nb5q26aXUaNtczAmMoiZ/YECzTT+d/h/+l1vsM4HJSCvkIm2IvRChei4y48ybJvs/7+OGQkcEwLY9DWch8oNBQ==\n",
+      "want": "bad_signature"
+    },
+    {
+      "name": "rejected: signed by another key",
+      "key": "PUAXw+hDiVqStwqnTRt+vJyYLM8uxJaMwM1V8Sr0Zgw=",
+      "sums": "560d7e456bf26693ff108e431c11bae29f8a6a65116ff22d5c9d9223d0a7fb4a  OmniViewPlus_0.6.0_android.apk\n11e1319d50ce81f3fcdd5b98aca530de93a163d17fa863a0c8dcde71bc7b86b6  ovp-hub_0.6.0_linux_amd64.tar.gz\n",
+      "sig": "nb5q26aXUaNtczAmMoiZ/YECzTT+d/h/+l1vsM4HJSCvkIm2IvRChei4y48ybJvs/7+OGQkcEwLY9DWch8oNBQ==\n",
+      "want": "bad_signature"
+    },
+    {
+      "name": "rejected: two trailing newlines",
+      "key": "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=",
+      "sums": "560d7e456bf26693ff108e431c11bae29f8a6a65116ff22d5c9d9223d0a7fb4a  OmniViewPlus_0.6.0_android.apk\n11e1319d50ce81f3fcdd5b98aca530de93a163d17fa863a0c8dcde71bc7b86b6  ovp-hub_0.6.0_linux_amd64.tar.gz\n",
+      "sig": "nb5q26aXUaNtczAmMoiZ/YECzTT+d/h/+l1vsM4HJSCvkIm2IvRChei4y48ybJvs/7+OGQkcEwLY9DWch8oNBQ==\n\n",
+      "want": "bad_signature"
+    },
+    {
+      "name": "rejected: crlf",
+      "key": "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=",
+      "sums": "560d7e456bf26693ff108e431c11bae29f8a6a65116ff22d5c9d9223d0a7fb4a  OmniViewPlus_0.6.0_android.apk\n11e1319d50ce81f3fcdd5b98aca530de93a163d17fa863a0c8dcde71bc7b86b6  ovp-hub_0.6.0_linux_amd64.tar.gz\n",
+      "sig": "nb5q26aXUaNtczAmMoiZ/YECzTT+d/h/+l1vsM4HJSCvkIm2IvRChei4y48ybJvs/7+OGQkcEwLY9DWch8oNBQ==\r\n",
+      "want": "bad_signature"
+    },
+    {
+      "name": "rejected: leading space",
+      "key": "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=",
+      "sums": "560d7e456bf26693ff108e431c11bae29f8a6a65116ff22d5c9d9223d0a7fb4a  OmniViewPlus_0.6.0_android.apk\n11e1319d50ce81f3fcdd5b98aca530de93a163d17fa863a0c8dcde71bc7b86b6  ovp-hub_0.6.0_linux_amd64.tar.gz\n",
+      "sig": " nb5q26aXUaNtczAmMoiZ/YECzTT+d/h/+l1vsM4HJSCvkIm2IvRChei4y48ybJvs/7+OGQkcEwLY9DWch8oNBQ==\n",
+      "want": "bad_signature"
+    },
+    {
+      "name": "rejected: trailing space",
+      "key": "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=",
+      "sums": "560d7e456bf26693ff108e431c11bae29f8a6a65116ff22d5c9d9223d0a7fb4a  OmniViewPlus_0.6.0_android.apk\n11e1319d50ce81f3fcdd5b98aca530de93a163d17fa863a0c8dcde71bc7b86b6  ovp-hub_0.6.0_linux_amd64.tar.gz\n",
+      "sig": "nb5q26aXUaNtczAmMoiZ/YECzTT+d/h/+l1vsM4HJSCvkIm2IvRChei4y48ybJvs/7+OGQkcEwLY9DWch8oNBQ== \n",
+      "want": "bad_signature"
+    },
+    {
+      "name": "rejected: trailing tab",
+      "key": "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=",
+      "sums": "560d7e456bf26693ff108e431c11bae29f8a6a65116ff22d5c9d9223d0a7fb4a  OmniViewPlus_0.6.0_android.apk\n11e1319d50ce81f3fcdd5b98aca530de93a163d17fa863a0c8dcde71bc7b86b6  ovp-hub_0.6.0_linux_amd64.tar.gz\n",
+      "sig": "nb5q26aXUaNtczAmMoiZ/YECzTT+d/h/+l1vsM4HJSCvkIm2IvRChei4y48ybJvs/7+OGQkcEwLY9DWch8oNBQ==\t",
+      "want": "bad_signature"
+    },
+    {
+      "name": "rejected: embedded newline",
+      "key": "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=",
+      "sums": "560d7e456bf26693ff108e431c11bae29f8a6a65116ff22d5c9d9223d0a7fb4a  OmniViewPlus_0.6.0_android.apk\n11e1319d50ce81f3fcdd5b98aca530de93a163d17fa863a0c8dcde71bc7b86b6  ovp-hub_0.6.0_linux_amd64.tar.gz\n",
+      "sig": "nb5q26aXUaNtczAmMoiZ/YECzTT+d/h/+l1vsM4H\nJSCvkIm2IvRChei4y48ybJvs/7+OGQkcEwLY9DWch8oNBQ==\n",
+      "want": "bad_signature"
+    },
+    {
+      "name": "rejected: length 87 (one padding character missing)",
+      "key": "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=",
+      "sums": "560d7e456bf26693ff108e431c11bae29f8a6a65116ff22d5c9d9223d0a7fb4a  OmniViewPlus_0.6.0_android.apk\n11e1319d50ce81f3fcdd5b98aca530de93a163d17fa863a0c8dcde71bc7b86b6  ovp-hub_0.6.0_linux_amd64.tar.gz\n",
+      "sig": "nb5q26aXUaNtczAmMoiZ/YECzTT+d/h/+l1vsM4HJSCvkIm2IvRChei4y48ybJvs/7+OGQkcEwLY9DWch8oNBQ=\n",
+      "want": "bad_signature"
+    },
+    {
+      "name": "rejected: unpadded (length 86)",
+      "key": "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=",
+      "sums": "560d7e456bf26693ff108e431c11bae29f8a6a65116ff22d5c9d9223d0a7fb4a  OmniViewPlus_0.6.0_android.apk\n11e1319d50ce81f3fcdd5b98aca530de93a163d17fa863a0c8dcde71bc7b86b6  ovp-hub_0.6.0_linux_amd64.tar.gz\n",
+      "sig": "nb5q26aXUaNtczAmMoiZ/YECzTT+d/h/+l1vsM4HJSCvkIm2IvRChei4y48ybJvs/7+OGQkcEwLY9DWch8oNBQ\n",
+      "want": "bad_signature"
+    },
+    {
+      "name": "rejected: trailing garbage (length 92)",
+      "key": "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=",
+      "sums": "560d7e456bf26693ff108e431c11bae29f8a6a65116ff22d5c9d9223d0a7fb4a  OmniViewPlus_0.6.0_android.apk\n11e1319d50ce81f3fcdd5b98aca530de93a163d17fa863a0c8dcde71bc7b86b6  ovp-hub_0.6.0_linux_amd64.tar.gz\n",
+      "sig": "nb5q26aXUaNtczAmMoiZ/YECzTT+d/h/+l1vsM4HJSCvkIm2IvRChei4y48ybJvs/7+OGQkcEwLY9DWch8oNBQ==AAAA\n",
+      "want": "bad_signature"
+    },
+    {
+      "name": "rejected: url-safe alphabet",
+      "key": "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=",
+      "sums": "560d7e456bf26693ff108e431c11bae29f8a6a65116ff22d5c9d9223d0a7fb4a  OmniViewPlus_0.6.0_android.apk\n11e1319d50ce81f3fcdd5b98aca530de93a163d17fa863a0c8dcde71bc7b86b6  ovp-hub_0.6.0_linux_amd64.tar.gz\n",
+      "sig": "nb5q26aXUaNtczAmMoiZ_YECzTT-d_h_-l1vsM4HJSCvkIm2IvRChei4y48ybJvs_7-OGQkcEwLY9DWch8oNBQ==\n",
+      "want": "bad_signature"
+    },
+    {
+      "name": "rejected: non-canonical padding bits",
+      "key": "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=",
+      "sums": "560d7e456bf26693ff108e431c11bae29f8a6a65116ff22d5c9d9223d0a7fb4a  OmniViewPlus_0.6.0_android.apk\n11e1319d50ce81f3fcdd5b98aca530de93a163d17fa863a0c8dcde71bc7b86b6  ovp-hub_0.6.0_linux_amd64.tar.gz\n",
+      "sig": "nb5q26aXUaNtczAmMoiZ/YECzTT+d/h/+l1vsM4HJSCvkIm2IvRChei4y48ybJvs/7+OGQkcEwLY9DWch8oNBR==\n",
+      "want": "bad_signature"
+    },
+    {
+      "name": "rejected: character outside the alphabet",
+      "key": "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=",
+      "sums": "560d7e456bf26693ff108e431c11bae29f8a6a65116ff22d5c9d9223d0a7fb4a  OmniViewPlus_0.6.0_android.apk\n11e1319d50ce81f3fcdd5b98aca530de93a163d17fa863a0c8dcde71bc7b86b6  ovp-hub_0.6.0_linux_amd64.tar.gz\n",
+      "sig": "nb5q26aXUa*tczAmMoiZ/YECzTT+d/h/+l1vsM4HJSCvkIm2IvRChei4y48ybJvs/7+OGQkcEwLY9DWch8oNBQ==\n",
+      "want": "bad_signature"
+    },
+    {
+      "name": "rejected: padding inside the text",
+      "key": "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=",
+      "sums": "560d7e456bf26693ff108e431c11bae29f8a6a65116ff22d5c9d9223d0a7fb4a  OmniViewPlus_0.6.0_android.apk\n11e1319d50ce81f3fcdd5b98aca530de93a163d17fa863a0c8dcde71bc7b86b6  ovp-hub_0.6.0_linux_amd64.tar.gz\n",
+      "sig": "nb5q26aXUaNtczAmMoiZ/YECzTT+d/h/+l1vsM4H=SCvkIm2IvRChei4y48ybJvs/7+OGQkcEwLY9DWch8oNBQ==\n",
+      "want": "bad_signature"
+    },
+    {
+      "name": "rejected: empty",
+      "key": "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=",
+      "sums": "560d7e456bf26693ff108e431c11bae29f8a6a65116ff22d5c9d9223d0a7fb4a  OmniViewPlus_0.6.0_android.apk\n11e1319d50ce81f3fcdd5b98aca530de93a163d17fa863a0c8dcde71bc7b86b6  ovp-hub_0.6.0_linux_amd64.tar.gz\n",
+      "sig": "",
+      "want": "bad_signature"
+    },
+    {
+      "name": "rejected: only a newline",
+      "key": "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=",
+      "sums": "560d7e456bf26693ff108e431c11bae29f8a6a65116ff22d5c9d9223d0a7fb4a  OmniViewPlus_0.6.0_android.apk\n11e1319d50ce81f3fcdd5b98aca530de93a163d17fa863a0c8dcde71bc7b86b6  ovp-hub_0.6.0_linux_amd64.tar.gz\n",
+      "sig": "\n",
+      "want": "bad_signature"
+    },
+    {
+      "name": "rejected: S not reduced (S + L)",
+      "key": "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=",
+      "sums": "560d7e456bf26693ff108e431c11bae29f8a6a65116ff22d5c9d9223d0a7fb4a  OmniViewPlus_0.6.0_android.apk\n11e1319d50ce81f3fcdd5b98aca530de93a163d17fa863a0c8dcde71bc7b86b6  ovp-hub_0.6.0_linux_amd64.tar.gz\n",
+      "sig": "nb5q26aXUaNtczAmMoiZ/YECzTT+d/h/+l1vsM4HJSCcZH8TPVdV3b5VwzIRZnoBAMCOGQkcEwLY9DWch8oNFQ==\n",
+      "want": "bad_signature"
+    },
+    {
+      "name": "rejected: small-order component in R (cofactored verifiers accept it)",
+      "key": "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=",
+      "sums": "560d7e456bf26693ff108e431c11bae29f8a6a65116ff22d5c9d9223d0a7fb4a  OmniViewPlus_0.6.0_android.apk\n11e1319d50ce81f3fcdd5b98aca530de93a163d17fa863a0c8dcde71bc7b86b6  ovp-hub_0.6.0_linux_amd64.tar.gz\n",
+      "sig": "LI9lYQX1Lz5h7O25XAoGUM7GaqA5kNItNH/P12qpuyLbIOAg8xYYf6/xFJjgL1HGDR0vH03lYAq9pWo2YwLQBQ==\n",
+      "want": "bad_signature"
+    },
+    {
+      "name": "no key: all-zero placeholder key",
+      "key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+      "sums": "560d7e456bf26693ff108e431c11bae29f8a6a65116ff22d5c9d9223d0a7fb4a  OmniViewPlus_0.6.0_android.apk\n11e1319d50ce81f3fcdd5b98aca530de93a163d17fa863a0c8dcde71bc7b86b6  ovp-hub_0.6.0_linux_amd64.tar.gz\n",
+      "sig": "nb5q26aXUaNtczAmMoiZ/YECzTT+d/h/+l1vsM4HJSCvkIm2IvRChei4y48ybJvs/7+OGQkcEwLY9DWch8oNBQ==\n",
+      "want": "no_key"
+    },
+    {
+      "name": "no key: all-zero placeholder key and a malformed signature",
+      "key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+      "sums": "560d7e456bf26693ff108e431c11bae29f8a6a65116ff22d5c9d9223d0a7fb4a  OmniViewPlus_0.6.0_android.apk\n11e1319d50ce81f3fcdd5b98aca530de93a163d17fa863a0c8dcde71bc7b86b6  ovp-hub_0.6.0_linux_amd64.tar.gz\n",
+      "sig": "garbage",
+      "want": "no_key"
+    },
+    {
+      "name": "no key: key of the wrong length",
+      "key": "AQID",
+      "sums": "560d7e456bf26693ff108e431c11bae29f8a6a65116ff22d5c9d9223d0a7fb4a  OmniViewPlus_0.6.0_android.apk\n11e1319d50ce81f3fcdd5b98aca530de93a163d17fa863a0c8dcde71bc7b86b6  ovp-hub_0.6.0_linux_amd64.tar.gz\n",
+      "sig": "nb5q26aXUaNtczAmMoiZ/YECzTT+d/h/+l1vsM4HJSCvkIm2IvRChei4y48ybJvs/7+OGQkcEwLY9DWch8oNBQ==\n",
+      "want": "no_key"
+    },
+    {
+      "name": "no key: key that is not base64",
+      "key": "not a key",
+      "sums": "560d7e456bf26693ff108e431c11bae29f8a6a65116ff22d5c9d9223d0a7fb4a  OmniViewPlus_0.6.0_android.apk\n11e1319d50ce81f3fcdd5b98aca530de93a163d17fa863a0c8dcde71bc7b86b6  ovp-hub_0.6.0_linux_amd64.tar.gz\n",
+      "sig": "nb5q26aXUaNtczAmMoiZ/YECzTT+d/h/+l1vsM4HJSCvkIm2IvRChei4y48ybJvs/7+OGQkcEwLY9DWch8oNBQ==\n",
+      "want": "no_key"
+    }
   ]
 }

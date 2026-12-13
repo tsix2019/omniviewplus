@@ -185,6 +185,49 @@ func TestParseSumsSharedVectors(t *testing.T) {
 	}
 }
 
+// The "signature" cases of testdata/sums-vectors.json pin the SHA256SUMS.sig
+// format (one trailing "\n" at most, exactly 88 characters, strict base64)
+// and the Ed25519 rules (canonical S, cofactorless check) for both VerifySums
+// and the mobile app's verifySumsSignature. want is "ok", "bad_signature" or
+// "no_key"; key is the base64 public key, and a key that does not decode is
+// installed as nil.
+func TestVerifySumsSharedVectors(t *testing.T) {
+	raw, err := os.ReadFile("testdata/sums-vectors.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var f struct {
+		Signature []struct {
+			Name string `json:"name"`
+			Key  string `json:"key"`
+			Sums string `json:"sums"`
+			Sig  string `json:"sig"`
+			Want string `json:"want"`
+		} `json:"signature"`
+	}
+	if err := json.Unmarshal(raw, &f); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.Signature) == 0 {
+		t.Fatal("sums-vectors.json has no signature cases")
+	}
+	wantErr := map[string]error{"ok": nil, "bad_signature": ErrBadSignature, "no_key": ErrNoKey}
+	for _, c := range f.Signature {
+		want, known := wantErr[c.Want]
+		if !known {
+			t.Fatalf("%s: unknown want %q", c.Name, c.Want)
+		}
+		pub, err := base64.StdEncoding.DecodeString(c.Key)
+		if err != nil {
+			pub = nil
+		}
+		ghreleasetest.SetPublicKey(t, ed25519.PublicKey(pub))
+		if err := VerifySums([]byte(c.Sums), []byte(c.Sig)); !errors.Is(err, want) || (want == nil && err != nil) {
+			t.Errorf("%s: VerifySums = %v, want %v", c.Name, err, want)
+		}
+	}
+}
+
 func TestSignRejectsMalformedKey(t *testing.T) {
 	if _, err := Sign("not-a-key", []byte("x")); err == nil {
 		t.Fatal("expected an error for a malformed signing key")
