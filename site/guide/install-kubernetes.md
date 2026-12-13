@@ -13,11 +13,14 @@ The Helm chart runs the hub as a StatefulSet with a persistent volume and, optio
 
 The examples use the release name `ovp` and the namespace `monitoring`, which gives the resource names used on this page (`ovp-omniviewplus-hub` and so on). Replace `0.5.0` with the release you install.
 
+Keep all your settings in one values file, `ovp-values.yaml`, and pass it to every `helm install` and `helm upgrade` (see Upgrade for why). It may start empty.
+
 1. Install the hub:
 
    ```sh
+   touch ovp-values.yaml
    helm install ovp oci://ghcr.io/tsix2019/charts/omniviewplus --version 0.5.0 \
-     --namespace monitoring --create-namespace
+     --namespace monitoring --create-namespace -f ovp-values.yaml
    ```
 
 2. Open the web panel and create the administrator account. Without an Ingress, forward a local port and open `http://127.0.0.1:4399`:
@@ -33,33 +36,43 @@ The examples use the release name `ovp` and the namespace `monitoring`, which gi
    kubectl -n monitoring exec ovp-omniviewplus-hub-0 -- cat /data/setup-code
    ```
 
-3. Monitor the nodes of the cluster. In the panel go to **Settings → Devices**, click **New enrollment token**, allow at least one use per node, and store the token in a Secret:
+3. Monitor the nodes of the cluster. In the panel go to **Settings → Devices**, click **New enrollment token** and allow at least one use per node. Store the token in a Secret without putting it on a command line, where other users of the machine could see it in the process list: type it at the prompt of `read` (in bash or zsh; for `sh`, see [Keeping a token out of the process list](/guide/install-script#keeping-a-token-out-of-the-process-list)), then hand it to `kubectl` in a file that only you can read:
 
    ```sh
-   kubectl -n monitoring create secret generic ovp-enroll --from-literal=enroll-token=<token>
+   read -rs OVP_ENROLL_TOKEN; echo
+   (umask 077; printf 'enroll-token=%s\n' "$OVP_ENROLL_TOKEN" > ovp-enroll.env)
+   kubectl -n monitoring create secret generic ovp-enroll --from-env-file=ovp-enroll.env
+   rm ovp-enroll.env; unset OVP_ENROLL_TOKEN
    ```
 
-   The agent pods use the host network, the host PID namespace and read-only `hostPath` mounts. If your cluster enforces the Pod Security Standards, the namespace must allow the `privileged` level ([Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/)). The containers themselves are not privileged and get no capabilities.
+   The agent pods use the host network, the host PID namespace and read-only `hostPath` mounts. If your cluster enforces the Pod Security Standards, the namespace must allow the `privileged` level ([Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/)). No container is privileged. The agent container gets no capabilities; only the short init container that prepares the state directory runs as root, with the single capability `CHOWN` (see Configuration).
 
    ```sh
    kubectl label namespace monitoring pod-security.kubernetes.io/enforce=privileged --overwrite
    ```
 
-   Then turn the agent on:
+   Then turn the agent on. Add these lines to `ovp-values.yaml`:
+
+   ```yaml
+   agent:
+     enabled: true
+     existingSecret: ovp-enroll
+   ```
+
+   and apply the file:
 
    ```sh
    helm upgrade ovp oci://ghcr.io/tsix2019/charts/omniviewplus --version 0.5.0 \
-     --namespace monitoring --reuse-values \
-     --set agent.enabled=true --set agent.existingSecret=ovp-enroll
+     --namespace monitoring -f ovp-values.yaml
    ```
 
    Each node appears in the overview about 30 seconds after its agent pod starts.
 
-The chart prints these steps again after `helm install`.
+After `helm install` the chart prints a short version of these steps.
 
 ### A values file for a typical setup
 
-Keep your settings in a file instead of `--set` flags:
+A fuller `ovp-values.yaml`, with an Ingress and the agent on every node including the control plane:
 
 ```yaml
 # ovp-values.yaml
@@ -91,24 +104,27 @@ helm upgrade --install ovp oci://ghcr.io/tsix2019/charts/omniviewplus --version 
 
 ## Configuration
 
-`helm show values oci://ghcr.io/tsix2019/charts/omniviewplus --version 0.5.0` prints every setting with a comment. The chart checks every value before it renders anything and refuses values that do not fit, naming the setting but not the value.
+The table lists every setting of the chart. `helm show values oci://ghcr.io/tsix2019/charts/omniviewplus --version 0.5.0` prints them with a comment each. The chart checks every value before it renders anything and refuses values that do not fit, naming the setting but not the value.
 
 | Value | Default | Meaning |
 |---|---|---|
 | `hub.enabled` | `true` | Deploy the hub. Set to `false` to run only the agent against a hub elsewhere |
+| `hub.image.repository`, `hub.image.pullPolicy` | `ghcr.io/tsix2019/omniviewplus-hub`, `IfNotPresent` | Image and pull policy, for example for a mirror registry |
 | `hub.image.tag`, `hub.image.digest` | empty | Image tag, or a digest `sha256:…` that pins the image and takes precedence over the tag. Empty means the release the chart was published with |
 | `hub.publicUrl` | empty | Address users and agents reach the hub at. Sets `OVP_PUBLIC_URL`. An address with a user name or password is refused |
 | `hub.trustedProxies` | empty | Comma-separated CIDRs whose `X-Forwarded-*` headers the hub trusts. Sets `OVP_TRUSTED_PROXIES` |
 | `hub.extraEnv` | `[]` | More environment variables, for example `[{name: OVP_RETENTION_RAW, value: 48h}]` |
 | `hub.envFromSecret` | empty | Name of a Secret whose keys become environment variables, for example `OVP_MASTER_KEY` |
-| `hub.service.type`, `hub.service.port` | `ClusterIP`, `4399` | The hub's Service |
+| `hub.service.type`, `hub.service.port`, `hub.service.annotations` | `ClusterIP`, `4399`, `{}` | The hub's Service |
 | `hub.ingress.enabled` | `false` | Create an Ingress |
 | `hub.ingress.className`, `hub.ingress.host`, `hub.ingress.tlsSecretName`, `hub.ingress.annotations` | empty, `mon.example.com`, empty, `{}` | IngressClass, host name, TLS Secret and controller annotations. Without `tlsSecretName` the Ingress serves plain HTTP |
+| `hub.ingress.path`, `hub.ingress.pathType` | `/`, `Prefix` | Path of the Ingress rule |
 | `hub.persistence.enabled` | `true` | Keep the data on a PersistentVolumeClaim. With `false` the data is lost when the pod is deleted |
-| `hub.persistence.size`, `hub.persistence.storageClass` | `5Gi`, empty | Size and StorageClass of the claim. Empty uses the cluster default |
+| `hub.persistence.size`, `hub.persistence.storageClass`, `hub.persistence.accessModes` | `5Gi`, empty, `[ReadWriteOnce]` | Size, StorageClass and access modes of the claim. An empty StorageClass uses the cluster default |
 | `hub.persistence.existingClaim` | empty | Use an existing claim instead of creating one |
 | `hub.resources`, `hub.nodeSelector`, `hub.tolerations`, `hub.affinity`, `hub.podAnnotations` | empty | Scheduling and resources of the hub pod |
 | `agent.enabled` | `false` | Run the agent on every node |
+| `agent.image.repository`, `agent.image.pullPolicy` | `ghcr.io/tsix2019/omniviewplus-agent`, `IfNotPresent` | As for the hub |
 | `agent.image.tag`, `agent.image.digest` | empty | As for the hub |
 | `agent.hubUrl` | empty | Hub address for the agents. Empty means the hub of this release, through its Service inside the cluster. Required when `hub.enabled` is `false`. An address with a user name or password is refused |
 | `agent.existingSecret`, `agent.secretKey` | empty, `enroll-token` | Secret and key that hold the enrollment token |
@@ -128,16 +144,18 @@ The hub keeps long-lived connections open: a WebSocket per agent and a live-upda
 
 The agents inside the cluster connect to the hub's Service directly, not through the Ingress.
 
-The agent reads the node through read-only mounts: `/proc`, `/sys` and the node's root file system at `/host/root`, with mount propagation from the host, so that file systems the node mounts later show up too. Its state directory on the node, `/var/lib/ovp-agent-k8s`, is separate from `/var/lib/ovp-agent`, the directory of an agent installed on the node itself. Before the agent starts, a small init container running as root hands that directory to the agent's user, 10001; it does so only for an empty directory, the one the kubelet creates.
+The agent reads the node through read-only mounts: `/proc`, `/sys` and the node's root file system at `/host/root`, with mount propagation from the host, so that file systems the node mounts later show up too. Its state directory on the node, `/var/lib/ovp-agent-k8s`, is separate from `/var/lib/ovp-agent`, the directory of an agent installed on the node itself. Before the agent starts, a small init container hands that directory to the agent's user, 10001. It is the only container that runs as root, it has only the capability `CHOWN`, and it takes over only an empty directory, the one the kubelet creates.
 
 ## Upgrade
 
-The hub and the agents in the cluster never replace themselves: the images report themselves as a Docker install. The panel tells you when a new version is out. To upgrade both, install the chart of the new release:
+The hub and the agents in the cluster never replace themselves: the images report themselves as a Docker install. The panel tells you when a new version is out. To upgrade both, install the chart of the new release with your values file:
 
 ```sh
 helm upgrade ovp oci://ghcr.io/tsix2019/charts/omniviewplus --version <new version> \
-  --namespace monitoring --reuse-values
+  --namespace monitoring -f ovp-values.yaml
 ```
+
+Pass your values file rather than `--reuse-values`. `--reuse-values` replays the values of the installed release, defaults included, and ignores the defaults of the new chart: a setting that the new chart adds then has no value, and the chart may fail to render or behave differently from a fresh install. With `-f ovp-values.yaml` the new chart's defaults apply, overridden by your own settings. Settings you once gave with `--set` are not kept this way: move them into the file.
 
 There is a single hub pod, so the panel is unavailable for the few seconds the new pod needs to start. Agents keep their measurements meanwhile and send them after reconnecting.
 
@@ -150,7 +168,7 @@ kubectl -n monitoring cp ovp-omniviewplus-hub-0:/data/before-upgrade.db ./before
 
 The backup does not contain the master key. Unless you set `OVP_MASTER_KEY` through a Secret, copy `/data/master.key` the same way and keep it with the backup.
 
-The claim of the hub's volume cannot change after the first install: Kubernetes does not allow changes to the volume claim template of a StatefulSet, so a `helm upgrade` that changes `hub.persistence.size`, `hub.persistence.storageClass` or `hub.persistence.existingClaim` fails. To resize the volume, expand the claim `data-ovp-omniviewplus-hub-0` itself, if its StorageClass allows that.
+The claim of the hub's volume cannot change after the first install: Kubernetes does not allow changes to the volume claim template of a StatefulSet, so a `helm upgrade` that changes `hub.persistence.enabled`, `hub.persistence.size`, `hub.persistence.storageClass`, `hub.persistence.accessModes` or `hub.persistence.existingClaim` fails. To resize the volume, expand the claim `data-ovp-omniviewplus-hub-0` itself, if its StorageClass allows that.
 
 ## Uninstall
 

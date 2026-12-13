@@ -22,51 +22,129 @@ export const STATUS_LINE = {
   zh: { re: /^\*\*(未验证|已在 \S.* 实测)。\*\*$/, text: '**未验证。** or **已在 <型号/版本> 实测。**' },
 }
 
-// lines returns the lines of a Markdown text outside fenced code blocks, as
-// [line number, text] pairs. A fence closes with at least as many of the
-// same character it opened with, so a ```` block may contain ``` lines.
-function lines(text) {
-  const out = []
+// scan splits a Markdown text into the lines outside fenced code blocks and
+// HTML comments, as [line number, text] pairs, and the fenced code blocks,
+// each with its fence lines and indentation. A fence closes with at least as
+// many of the same character it opened with, so a ```` block may contain
+// ``` lines.
+function scan(text) {
+  const raw = text.split(/\r?\n/)
+  const body = []
+  const blocks = []
   let fence = ''
-  text.split(/\r?\n/).forEach((line, i) => {
+  let block = []
+  let comment = false
+  raw.forEach((line, i) => {
     const m = /^\s*(`{3,}|~{3,})/.exec(line)
     if (fence) {
-      if (m && m[1][0] === fence[0] && m[1].length >= fence.length && line.trim() === m[1]) fence = ''
+      block.push(line)
+      if (m && m[1][0] === fence[0] && m[1].length >= fence.length && line.trim() === m[1]) {
+        blocks.push(block.join('\n'))
+        fence = ''
+      }
+      return
+    }
+    if (comment || line.includes('<!--')) {
+      // Keep what lies outside the comment markers on this line.
+      let rest = ''
+      let t = line
+      while (t !== '') {
+        if (comment) {
+          const end = t.indexOf('-->')
+          if (end < 0) break
+          comment = false
+          t = t.slice(end + 3)
+        } else {
+          const start = t.indexOf('<!--')
+          if (start < 0) {
+            rest += t
+            break
+          }
+          rest += t.slice(0, start)
+          comment = true
+          t = t.slice(start + 4)
+        }
+      }
+      body.push([i, rest])
       return
     }
     if (m) {
       fence = m[1]
+      block = [line]
       return
     }
-    out.push([i, line])
+    body.push([i, line])
   })
-  return out
+  return { raw, body, blocks }
+}
+
+// codeBlocks returns the fenced code blocks of a Markdown text.
+export function codeBlocks(text) {
+  return scan(text).blocks
+}
+
+// status returns the verification status line under the last section, without
+// its asterisks and final full stop, or null when it is missing or malformed.
+function status(text, lang) {
+  const { raw, body } = scan(text)
+  const last = PLATFORM_SECTIONS[lang][PLATFORM_SECTIONS[lang].length - 1]
+  const heading = body.find(([, line]) => headingTitle(line) === last)
+  // The first non-empty line of the page after the heading, code included,
+  // so that a code block in front of the status line does not hide it.
+  const first = heading && raw.slice(heading[0] + 1).find((line) => line.trim() !== '')
+  const m = first && STATUS_LINE[lang].re.exec(first.trim())
+  return m ? m[1] : null
+}
+
+// headingTitle returns the title of a level-2 heading without a custom
+// anchor such as {#uninstall}, or null for any other line.
+function headingTitle(line) {
+  const m = /^## (.+?)\s*(\{#[^}]*\})?\s*$/.exec(line)
+  return m ? m[1] : null
 }
 
 // platformPageProblems returns what is wrong with the structure of a platform
 // page in language lang ('en' or 'zh'); an empty list when nothing is.
 export function platformPageProblems(text, lang) {
   const want = PLATFORM_SECTIONS[lang]
-  const body = lines(text)
-  // Level-2 headings, without a custom anchor such as {#uninstall}.
-  const h2 = []
-  body.forEach(([, line], k) => {
-    const m = /^## (.+?)\s*(\{#[^}]*\})?\s*$/.exec(line)
-    if (m) h2.push({ title: m[1], k })
-  })
   const problems = []
-  const got = h2.map((h) => h.title).filter((t) => want.includes(t))
+  const got = scan(text)
+    .body.map(([, line]) => headingTitle(line))
+    .filter((t) => t !== null && want.includes(t))
   if (got.join('|') !== want.join('|')) {
     problems.push(
       `a platform page needs the sections ${want.map((s) => `"## ${s}"`).join(', ')} in this order ` +
         `(found: ${got.length > 0 ? got.join(', ') : 'none'})`,
     )
   }
-  const last = want[want.length - 1]
-  const heading = h2.find((h) => h.title === last)
-  const first = heading && body.slice(heading.k + 1).find(([, line]) => line.trim() !== '')
-  if (!first || !STATUS_LINE[lang].re.test(first[1].trim())) {
-    problems.push(`the first line under "## ${last}" must be ${STATUS_LINE[lang].text}`)
+  if (status(text, lang) === null) {
+    problems.push(`the first line under "## ${want[want.length - 1]}" must be ${STATUS_LINE[lang].text}`)
+  }
+  return problems
+}
+
+// pairProblems compares the English and the Chinese version of a platform
+// page (spec 6): their code blocks must be identical, byte for byte, and
+// both must state the same verification status. The device in a
+// "Verified on" line is written in each language, so only verified versus
+// not verified is compared. A missing or malformed status line is left to
+// platformPageProblems.
+export function pairProblems(enText, zhText) {
+  const problems = []
+  const en = codeBlocks(enText)
+  const zh = codeBlocks(zhText)
+  const rule = '(spec 6: code blocks are identical in both languages)'
+  if (en.length !== zh.length) {
+    problems.push(`has ${zh.length} code blocks, the English page has ${en.length} ${rule}`)
+  } else {
+    en.forEach((b, i) => {
+      if (zh[i] !== b) problems.push(`code block ${i + 1} differs from the English page ${rule}`)
+    })
+  }
+  const enStatus = status(enText, 'en')
+  const zhStatus = status(zhText, 'zh')
+  if (enStatus !== null && zhStatus !== null && (enStatus === 'Not verified') !== (zhStatus === '未验证')) {
+    problems.push(`the verification status ("${zhStatus}") does not match the English page ("${enStatus}")`)
   }
   return problems
 }

@@ -17,14 +17,16 @@ Proxmox VE 的脚本会新建一个 Debian LXC 容器，并在其中安装服务
    ```sh
    curl -fsSLO https://raw.githubusercontent.com/tsix2019/omniviewplus/v0.5.0/packaging/proxmox/omniviewplus-lxc.sh
    less omniviewplus-lxc.sh
-   bash omniviewplus-lxc.sh
+   bash omniviewplus-lxc.sh --version 0.5.0
    ```
 
-   不带参数时，它用默认设置在新容器里安装最新版本。要指定容器 ID、固定地址或更多内存，请加参数（全部参数见「配置」）：
+   `--version 0.5.0` 安装与脚本同一版本的服务端。不加它时，脚本安装最新版本，可能比脚本本身新。要指定容器 ID、固定地址或更多内存，请再加参数（全部参数见「配置」）：
 
    ```sh
-   bash omniviewplus-lxc.sh --ctid 120 --ip 192.168.1.50/24 --gateway 192.168.1.1 --memory 1024
+   bash omniviewplus-lxc.sh --version 0.5.0 --ctid 120 --ip 192.168.1.50/24 --gateway 192.168.1.1 --memory 1024
    ```
+
+   根磁盘默认放在存储 `local-lvm` 上。如果节点上没有这个名称的存储（例如 ZFS 安装通常是 `local-zfs`），请用 `--storage` 指定你的存储；`pvesm status` 会列出它们。
 
 3. 脚本最后打印网页面板地址 `http://<容器地址>:4399`，以及查看一次性设置码的命令。打开面板创建管理员账号，设置向导会要求输入这个设置码：
 
@@ -58,15 +60,15 @@ Proxmox VE 的脚本会新建一个 Debian LXC 容器，并在其中安装服务
 | 参数 | 默认值 | 含义 |
 |---|---|---|
 | `--version X.Y.Z` | 最新版本 | 要安装的服务端版本。不指定时，脚本向 `api.github.com` 查询最新版本 |
-| `--ctid N` | 下一个空闲 ID | 容器 ID。已存在的容器绝不复用 |
+| `--ctid N` | 下一个空闲 ID | 容器 ID，不小于 100。已存在的容器绝不复用 |
 | `--hostname NAME` | `omniviewplus` | 容器的主机名 |
 | `--storage NAME` | `local-lvm` | 根磁盘所用的存储 |
 | `--template-storage NAME` | `local` | Debian 模板所用的存储 |
 | `--bridge NAME` | `vmbr0` | 网桥 |
-| `--ip CIDR` | `dhcp` | 带前缀长度的 IPv4 地址，例如 `192.168.1.50/24`，或 `dhcp` |
+| `--ip CIDR` | `dhcp` | 带前缀长度的 IPv4 地址，例如 `192.168.1.50/24`，或 `dhcp`。脚本只配置 IPv4 |
 | `--gateway ADDRESS` | 无 | IPv4 网关，与 `--ip` 一起使用 |
 | `--cores N` | `1` | CPU 核心数 |
-| `--memory MB` | `512` | 内存（MB） |
+| `--memory MB` | `512` | 内存（MB），至少 100。容器另有 512 MB 交换空间 |
 | `--disk GB` | `4` | 根磁盘大小（GB） |
 | `--no-os-upgrade` | | 不更新新容器里的软件包 |
 | `--keep-on-failure` | | 安装失败时保留新容器 |
@@ -100,7 +102,7 @@ pct exec <CTID> -- runuser -u ovp-hub -- /opt/ovp-hub/ovp-hub update
 pct exec <CTID> -- systemctl restart ovp-hub
 ```
 
-`ovp-hub update` 以拥有程序的服务用户身份运行。它校验新版本的签名和校验和，替换程序，把旧版本保留为 `.bak` 文件；重启后运行新版本。新版本启动失败时会换回旧版本。详见[检查更新](/zh/guide/update-checks)。如果希望能手动回退，请先给容器做快照或备份。
+`ovp-hub update` 以拥有程序的服务用户身份运行。它校验新版本的签名和校验和，替换程序，把旧版本保留为 `.bak` 文件；重启后运行新版本。新版本启动失败时会换回旧版本。详见[检查更新](/zh/guide/update-checks)。这样运行的 `ovp-hub update` 不读取 `/etc/ovp-hub/ovp-hub.env`：如果你在那里设置了 `OVP_GITHUB_MIRROR`，请在命令中用 `--github-mirror` 加上同一个地址。如果希望能手动回退，请先给容器做快照或备份。
 
 在容器里运行 `install-hub.sh` 也能升级，见[不用 Docker 运行服务端](/zh/guide/install-script#不用-docker-运行服务端)。不要为了升级再次运行 Proxmox VE 脚本：它总是新建一个容器。
 
@@ -117,10 +119,12 @@ pct destroy <CTID>
 
 Debian 模板仍留在模板存储里；如果没有别的用途，可以在**存储 → CT 模板**中删除。
 
-节点上的采集端：用 `--uninstall` 运行安装脚本；如果不打算再装，再删除配置和状态（详见[卸载](/zh/guide/install-script#卸载)）：
+节点上的采集端：从你的服务端下载安装脚本，阅读后用 `--uninstall` 运行。它删除服务和程序，不运行已安装的 `ovp-agent`。如果不打算再装采集端，再删除配置和状态（详见[卸载](/zh/guide/install-script#卸载)）：
 
 ```sh
-curl -fsSL https://mon.example.com/install.sh | sh -s -- --uninstall
+curl -fsSLO https://mon.example.com/install.sh
+less install.sh
+sh install.sh --uninstall
 rm -rf /etc/ovp-agent /var/lib/ovp-agent
 ```
 

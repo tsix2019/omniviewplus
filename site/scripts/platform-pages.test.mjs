@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { PLATFORM_SECTIONS, platformPageProblems, unlistedInstallPages } from './platform-pages.mjs'
+import { PLATFORM_SECTIONS, codeBlocks, pairProblems, platformPageProblems, unlistedInstallPages } from './platform-pages.mjs'
 
 // A page with the given level-2 sections, each followed by `body`, and
 // `status` as the first line under the last one.
@@ -114,4 +114,62 @@ test('installation pages that are neither listed nor generic are reported', () =
   ]
   assert.deepEqual(unlistedInstallPages(pages, ['guide/install-openwrt.md']), ['guide/install-synology.md'])
   assert.deepEqual(unlistedInstallPages(pages, ['guide/install-openwrt.md', 'guide/install-synology.md']), [])
+})
+
+test('a heading inside an HTML comment does not count', () => {
+  const sections = PLATFORM_SECTIONS.en.filter((s) => s !== 'Upgrade')
+  const text = page(sections, '**Not verified.**').replace(
+    '## Configuration\n\nText.',
+    '## Configuration\n\nText.\n\n<!--\n## Upgrade\n-->\n\n<!-- ## Upgrade -->',
+  )
+  assert.equal(platformPageProblems(text, 'en').length, 1)
+})
+
+test('a code block before the status line does not hide it', () => {
+  const text = page(PLATFORM_SECTIONS.en, '```sh\necho\n```\n\n**Not verified.**')
+  assert.equal(platformPageProblems(text, 'en').length, 1)
+})
+
+test('code blocks are collected with their fences and indentation', () => {
+  const text = 'a\n\n```sh\nx\n```\n\n1. b\n\n   ````md\n   ```\n   y\n   ```\n   ````\n\n~~~\nz\n~~~\n'
+  assert.deepEqual(codeBlocks(text), ['```sh\nx\n```', '   ````md\n   ```\n   y\n   ```\n   ````', '~~~\nz\n~~~'])
+})
+
+test('identical code blocks and matching status lines pass the pair check', () => {
+  const block = '\n\n```sh\nhelm install ovp <chart>\n```'
+  const en = page(PLATFORM_SECTIONS.en, '**Not verified.**', `Text.${block}`)
+  const zh = page(PLATFORM_SECTIONS.zh, '**未验证。**', `正文。${block}`)
+  assert.deepEqual(pairProblems(en, zh), [])
+  const enV = page(PLATFORM_SECTIONS.en, '**Verified on Proxmox VE 9.1.**', `Text.${block}`)
+  const zhV = page(PLATFORM_SECTIONS.zh, '**已在 Proxmox VE 9.1 实测。**', `正文。${block}`)
+  assert.deepEqual(pairProblems(enV, zhV), [])
+})
+
+test('a code block that differs between the languages is reported', () => {
+  const en = page(PLATFORM_SECTIONS.en, '**Not verified.**', 'Text.\n\n```sh\nhelm install ovp\n```')
+  const same = page(PLATFORM_SECTIONS.zh, '**未验证。**', '正文。\n\n```sh\nhelm install ovp\n```')
+  assert.deepEqual(pairProblems(en, same), [])
+  // A trailing space in the first block only.
+  const changed = same.replace('helm install ovp\n', 'helm install ovp  \n')
+  assert.deepEqual(pairProblems(en, changed), [
+    'code block 1 differs from the English page (spec 6: code blocks are identical in both languages)',
+  ])
+  const indented = page(PLATFORM_SECTIONS.zh, '**未验证。**', '正文。\n\n   ```sh\n   helm install ovp\n   ```')
+  assert.equal(pairProblems(en, indented).length, 6)
+  const fewer = page(PLATFORM_SECTIONS.zh, '**未验证。**', '正文。')
+  assert.deepEqual(pairProblems(en, fewer), [
+    'has 0 code blocks, the English page has 6 (spec 6: code blocks are identical in both languages)',
+  ])
+})
+
+test('verification status lines that disagree between the languages are reported', () => {
+  const en = page(PLATFORM_SECTIONS.en, '**Not verified.**')
+  const zh = page(PLATFORM_SECTIONS.zh, '**已在 某设备 实测。**')
+  assert.deepEqual(pairProblems(en, zh), [
+    'the verification status ("已在 某设备 实测") does not match the English page ("Not verified")',
+  ])
+  const enV = page(PLATFORM_SECTIONS.en, '**Verified on X.**')
+  assert.equal(pairProblems(enV, page(PLATFORM_SECTIONS.zh, '**未验证。**')).length, 1)
+  // A malformed status line is reported by platformPageProblems, not here.
+  assert.deepEqual(pairProblems(page(PLATFORM_SECTIONS.en, 'Works.'), zh), [])
 })

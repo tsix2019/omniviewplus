@@ -20,7 +20,7 @@ Only the agent is packaged. Run the hub with [Docker](/guide/install-docker) or 
 
 ## Install
 
-You need the hub's address and a token from the panel. Under **Settings → Devices** either click **New enrollment token** (one token for many machines) or click **Add device** and copy the device token from the command it shows. The examples use an enrollment token with `--enroll-token`; with a device token use `--token` instead.
+You need the hub's address and a token from the panel. Under **Settings → Devices** either click **New enrollment token** (one token for many machines) or click **Add device** and copy the device token from the command it shows. The examples never put the token on a command line, where other users of the machine could see it in the process list: they read it into the environment variable `OVP_ENROLL_TOKEN`, which `ovp-agent` reads like `--enroll-token` ([Keeping a token out of the process list](/guide/install-script#keeping-a-token-out-of-the-process-list)). For a device token use `OVP_TOKEN` instead, or `--token-file` with a file that holds it.
 
 ### Scoop
 
@@ -32,10 +32,12 @@ scoop install --global omniviewplus/ovp-agent
 ovp-agent version
 ```
 
-Then register the service from the same elevated window:
+Then register the service from the same elevated window. Type the token at the prompt:
 
 ```powershell
-ovp-agent install --hub https://mon.example.com --enroll-token <token>
+$env:OVP_ENROLL_TOKEN = Read-Host -Prompt 'enrollment token'
+ovp-agent install --hub https://mon.example.com
+Remove-Item Env:OVP_ENROLL_TOKEN
 ```
 
 Why `--global`: a per-user install keeps the program in your user profile, where your account, and any program running as it, can replace the file that the elevated `ovp-agent install` then copies into the service's directory. A global install keeps it under `%ProgramData%\scoop`, installed by an administrator. If you only want the command-line tool, a per-user `scoop install omniviewplus/ovp-agent` is fine.
@@ -48,7 +50,7 @@ Once the package is listed in the WinGet community repository (see Known limitat
 winget install --id tsix2019.OmniViewPlusAgent --scope machine
 ```
 
-Open a new elevated window so that `ovp-agent` is on the `PATH`, then register the service as shown for Scoop. `--scope machine` has the same reason as `--global` for Scoop.
+Open a new elevated window so that `ovp-agent` is on the `PATH`, then register the service as shown for Scoop. `--scope machine` has the same reason as `--global` for Scoop. Nobody has checked yet that a machine-wide WinGet install lands in a directory the agent recognises as WinGet's. If it does, `ovp-agent update --check` names the `winget upgrade` command once a newer version exists.
 
 ### What `ovp-agent install` does on Windows
 
@@ -67,7 +69,8 @@ ovp-agent version
 The command-line tool is useful for `ovp-agent version`, `ovp-agent update --check`, `ovp-agent diagnose --config /dev/null`, or to run the agent in the foreground with a state directory of your own:
 
 ```sh
-ovp-agent run --hub https://mon.example.com --enroll-token <token> --state-dir "$HOME/.ovp-agent"
+read -rs OVP_ENROLL_TOKEN && export OVP_ENROLL_TOKEN; echo
+ovp-agent run --hub https://mon.example.com --state-dir "$HOME/.ovp-agent"
 ```
 
 To run the agent as a service, use the command for Linux and macOS that **Add device** shows, which runs the [install script](/guide/install-script). `ovp-agent install` refuses Homebrew's copy: its files belong to the account that runs `brew`, and the service would run them as `root`. This applies to Homebrew on Linux as well. Do not get around the refusal with `--force`.
@@ -88,7 +91,7 @@ On Apple silicon, Homebrew lives in `/opt/homebrew`, and the cask and the servic
 Restart-Service OmniViewPlusAgent
 ```
 
-The Homebrew command-line tool has no configuration of its own. It takes flags and `OVP_*` environment variables, and reads `/usr/local/etc/ovp-agent/config.yaml` if that file exists. A service set up with the install script uses the files listed in [Where the files go](/guide/install-script#where-the-files-go).
+The Homebrew command-line tool has no configuration of its own. It takes flags and `OVP_*` environment variables, and reads the default configuration file if it exists: `/usr/local/etc/ovp-agent/config.yaml` on macOS, `/etc/ovp-agent/config.yaml` on Linux. A service set up with the install script uses the files listed in [Where the files go](/guide/install-script#where-the-files-go).
 
 How the agent knows that a package manager owns it, in this order:
 
@@ -109,7 +112,7 @@ Upgrade with the package manager:
 | Scoop, per-user install | `scoop update` and then `scoop update ovp-agent` |
 | WinGet | `winget upgrade --id tsix2019.OmniViewPlusAgent` |
 
-An agent installed this way never replaces itself. The panel offers no upgrade for it, and `ovp-agent update` (also with `--check`) only prints the command above for your package manager.
+An agent installed this way never replaces itself. The panel offers no upgrade for it, and when a newer version exists, `ovp-agent update` (also with `--check`) only prints the command above for your package manager.
 
 On Windows the service keeps running the copy that `ovp-agent install` made until you run that command again. After every `scoop update` or `winget upgrade`, run it from an elevated PowerShell window:
 

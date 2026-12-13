@@ -17,14 +17,16 @@ A script for Proxmox VE creates a Debian LXC container and installs the hub in i
    ```sh
    curl -fsSLO https://raw.githubusercontent.com/tsix2019/omniviewplus/v0.5.0/packaging/proxmox/omniviewplus-lxc.sh
    less omniviewplus-lxc.sh
-   bash omniviewplus-lxc.sh
+   bash omniviewplus-lxc.sh --version 0.5.0
    ```
 
-   Without options it installs the latest release into a new container with the defaults. To choose the container ID, a fixed address or more memory, pass options (all of them are listed under Configuration):
+   `--version 0.5.0` installs the hub of the same release as the script. Without it the script installs the latest release, which may be newer than the script. To choose the container ID, a fixed address or more memory, add options (all of them are listed under Configuration):
 
    ```sh
-   bash omniviewplus-lxc.sh --ctid 120 --ip 192.168.1.50/24 --gateway 192.168.1.1 --memory 1024
+   bash omniviewplus-lxc.sh --version 0.5.0 --ctid 120 --ip 192.168.1.50/24 --gateway 192.168.1.1 --memory 1024
    ```
+
+   The root disk goes to the storage `local-lvm` by default. If your node has no storage of that name (for example a ZFS install, where it is usually `local-zfs`), name yours with `--storage`; `pvesm status` lists them.
 
 3. The script ends with the address of the web panel, `http://<container address>:4399`, and the command that shows the one-time setup code. Open the panel and create the administrator account; the setup wizard asks for the code:
 
@@ -58,15 +60,15 @@ Options of `omniviewplus-lxc.sh` (`--help` prints them):
 | Option | Default | Meaning |
 |---|---|---|
 | `--version X.Y.Z` | the latest release | Hub release to install. The script asks `api.github.com` for the latest release otherwise |
-| `--ctid N` | the next free ID | Container ID. An existing container is never reused |
+| `--ctid N` | the next free ID | Container ID, 100 or higher. An existing container is never reused |
 | `--hostname NAME` | `omniviewplus` | Host name of the container |
 | `--storage NAME` | `local-lvm` | Storage for the root disk |
 | `--template-storage NAME` | `local` | Storage for the Debian template |
 | `--bridge NAME` | `vmbr0` | Network bridge |
-| `--ip CIDR` | `dhcp` | IPv4 address with prefix length, for example `192.168.1.50/24`, or `dhcp` |
+| `--ip CIDR` | `dhcp` | IPv4 address with prefix length, for example `192.168.1.50/24`, or `dhcp`. The script configures IPv4 only |
 | `--gateway ADDRESS` | none | IPv4 gateway, together with `--ip` |
 | `--cores N` | `1` | CPU cores |
-| `--memory MB` | `512` | Memory in MB |
+| `--memory MB` | `512` | Memory in MB, at least 100. The container also gets 512 MB of swap |
 | `--disk GB` | `4` | Size of the root disk in GB |
 | `--no-os-upgrade` | | Do not update the packages of the new container |
 | `--keep-on-failure` | | Keep the new container if the install fails |
@@ -100,7 +102,7 @@ pct exec <CTID> -- runuser -u ovp-hub -- /opt/ovp-hub/ovp-hub update
 pct exec <CTID> -- systemctl restart ovp-hub
 ```
 
-`ovp-hub update` runs as the service user, which owns the program. It verifies the signature and the checksum of the new release, replaces the program and keeps the old one as a `.bak` file; the restart starts the new version. If it fails to start, the old version is put back. The details are in [Update checks](/guide/update-checks). Take a snapshot or a backup of the container first if you want to be able to go back by hand.
+`ovp-hub update` runs as the service user, which owns the program. It verifies the signature and the checksum of the new release, replaces the program and keeps the old one as a `.bak` file; the restart starts the new version. If it fails to start, the old version is put back. The details are in [Update checks](/guide/update-checks). Run this way, `ovp-hub update` does not read `/etc/ovp-hub/ovp-hub.env`: if you set `OVP_GITHUB_MIRROR` there, add the same address as `--github-mirror` to the command. Take a snapshot or a backup of the container first if you want to be able to go back by hand.
 
 Running `install-hub.sh` inside the container also upgrades it, see [Hub without Docker](/guide/install-script#hub-without-docker). Do not run the Proxmox VE script again for an upgrade: it always creates a new container.
 
@@ -117,10 +119,12 @@ pct destroy <CTID>
 
 The Debian template stays on the template storage; remove it under **Storage → CT Templates** if nothing else uses it.
 
-The agent on the node: run the install script with `--uninstall`, then delete the configuration and the state if you do not plan to install it again ([Uninstall](/guide/install-script#uninstall) has the details):
+The agent on the node: download the install script from your hub, read it, and run it with `--uninstall`. It removes the service and the program without running the installed `ovp-agent`. Then delete the configuration and the state if you do not plan to install the agent again ([Uninstall](/guide/install-script#uninstall) has the details):
 
 ```sh
-curl -fsSL https://mon.example.com/install.sh | sh -s -- --uninstall
+curl -fsSLO https://mon.example.com/install.sh
+less install.sh
+sh install.sh --uninstall
 rm -rf /etc/ovp-agent /var/lib/ovp-agent
 ```
 

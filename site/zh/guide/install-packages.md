@@ -20,7 +20,7 @@
 
 ## 安装步骤
 
-你需要服务端地址和面板中的令牌。在**设置 → 设备**中，或点击**新建注册令牌**（一个令牌用于多台机器），或点击**添加设备**，从显示的命令里复制设备令牌。示例使用注册令牌和 `--enroll-token`；用设备令牌时改为 `--token`。
+你需要服务端地址和面板中的令牌。在**设置 → 设备**中，或点击**新建注册令牌**（一个令牌用于多台机器），或点击**添加设备**，从显示的命令里复制设备令牌。示例从不把令牌写在命令行上（机器上的其他用户能在进程列表中看到命令行），而是把它读入环境变量 `OVP_ENROLL_TOKEN`，`ovp-agent` 读取它的方式与 `--enroll-token` 相同（见[不让令牌出现在进程列表中](/zh/guide/install-script#不让令牌出现在进程列表中)）。用设备令牌时改用 `OVP_TOKEN`，或用 `--token-file` 指向保存令牌的文件。
 
 ### Scoop
 
@@ -32,10 +32,12 @@ scoop install --global omniviewplus/ovp-agent
 ovp-agent version
 ```
 
-然后在同一个管理员窗口中注册服务：
+然后在同一个管理员窗口中注册服务，在提示处输入令牌：
 
 ```powershell
-ovp-agent install --hub https://mon.example.com --enroll-token <token>
+$env:OVP_ENROLL_TOKEN = Read-Host -Prompt 'enrollment token'
+ovp-agent install --hub https://mon.example.com
+Remove-Item Env:OVP_ENROLL_TOKEN
 ```
 
 为什么要用 `--global`：按用户安装时，程序位于你的用户目录中，你的账户以及以它身份运行的任何程序都能替换这个文件，而以管理员身份运行的 `ovp-agent install` 随后会把它复制到服务的目录里。全局安装把程序放在 `%ProgramData%\scoop` 下，由管理员安装。如果只需要命令行工具，按用户安装 `scoop install omniviewplus/ovp-agent` 即可。
@@ -48,7 +50,7 @@ ovp-agent install --hub https://mon.example.com --enroll-token <token>
 winget install --id tsix2019.OmniViewPlusAgent --scope machine
 ```
 
-再打开一个新的管理员窗口，让 `ovp-agent` 出现在 `PATH` 中，然后按 Scoop 一节的方法注册服务。使用 `--scope machine` 的理由与 Scoop 的 `--global` 相同。
+再打开一个新的管理员窗口，让 `ovp-agent` 出现在 `PATH` 中，然后按 Scoop 一节的方法注册服务。使用 `--scope machine` 的理由与 Scoop 的 `--global` 相同。还没有人核实过 WinGet 的整机安装是否落在采集端能识别为 WinGet 的目录中。如果是，有新版本时 `ovp-agent update --check` 会给出 `winget upgrade` 命令。
 
 ### `ovp-agent install` 在 Windows 上做了什么
 
@@ -67,7 +69,8 @@ ovp-agent version
 命令行工具可用于 `ovp-agent version`、`ovp-agent update --check`、`ovp-agent diagnose --config /dev/null`，或者用你自己的状态目录在前台运行采集端：
 
 ```sh
-ovp-agent run --hub https://mon.example.com --enroll-token <token> --state-dir "$HOME/.ovp-agent"
+read -rs OVP_ENROLL_TOKEN && export OVP_ENROLL_TOKEN; echo
+ovp-agent run --hub https://mon.example.com --state-dir "$HOME/.ovp-agent"
 ```
 
 要把采集端作为服务运行，请使用**添加设备**给出的 Linux 和 macOS 命令，它运行的是[安装脚本](/zh/guide/install-script)。`ovp-agent install` 会拒绝 Homebrew 的副本：它的文件归运行 `brew` 的账户所有，而服务会以 `root` 身份运行它们。Linux 上的 Homebrew 也是如此。不要用 `--force` 绕过这个拒绝。
@@ -88,7 +91,7 @@ brew uninstall --cask ovp-agent
 Restart-Service OmniViewPlusAgent
 ```
 
-Homebrew 的命令行工具没有自己的配置。它接受命令行参数和 `OVP_*` 环境变量，如果 `/usr/local/etc/ovp-agent/config.yaml` 存在也会读取。用安装脚本设置的服务使用[文件的位置](/zh/guide/install-script#文件的位置)中列出的文件。
+Homebrew 的命令行工具没有自己的配置。它接受命令行参数和 `OVP_*` 环境变量，默认配置文件存在时也会读取：macOS 上是 `/usr/local/etc/ovp-agent/config.yaml`，Linux 上是 `/etc/ovp-agent/config.yaml`。用安装脚本设置的服务使用[文件的位置](/zh/guide/install-script#文件的位置)中列出的文件。
 
 采集端按以下顺序判断自己是否归包管理器管理：
 
@@ -109,7 +112,7 @@ Homebrew 的命令行工具没有自己的配置。它接受命令行参数和 `
 | Scoop，按用户安装 | 先 `scoop update`，再 `scoop update ovp-agent` |
 | WinGet | `winget upgrade --id tsix2019.OmniViewPlusAgent` |
 
-这样安装的采集端从不替换自身。面板不为它提供升级，`ovp-agent update`（包括加 `--check` 时）只打印上表中对应包管理器的命令。
+这样安装的采集端从不替换自身。面板不为它提供升级；有新版本时，`ovp-agent update`（包括加 `--check` 时）只打印上表中对应包管理器的命令。
 
 在 Windows 上，服务一直运行 `ovp-agent install` 复制的那份副本，直到你再次执行这个命令。每次 `scoop update` 或 `winget upgrade` 之后，请在管理员 PowerShell 窗口中执行：
 

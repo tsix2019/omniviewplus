@@ -5,7 +5,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { platformPageProblems, unlistedInstallPages } from './platform-pages.mjs'
+import { pairProblems, platformPageProblems, unlistedInstallPages } from './platform-pages.mjs'
 
 const siteDir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -287,7 +287,8 @@ for (const p of all) {
 }
 
 // 6. Platform installation pages share a fixed structure and state their
-// verification status in a fixed form (platform-pages.mjs).
+// verification status in a fixed form; the English and the Chinese page have
+// identical code blocks and the same status (platform-pages.mjs).
 // An unlisted platform page is reported and still checked.
 const unlisted = unlistedInstallPages([...en], PLATFORM_PAGES)
 for (const p of unlisted) {
@@ -299,6 +300,11 @@ for (const page of platformPages) {
     const text = read(p)
     if (text === null) continue // reported by check 1
     for (const problem of platformPageProblems(text, lang)) problems.push(`${p}: ${problem}`)
+  }
+  const enText = read(page)
+  const zhText = read(`zh/${page}`)
+  if (enText !== null && zhText !== null) {
+    for (const problem of pairProblems(enText, zhText)) problems.push(`zh/${page}: ${problem}`)
   }
 }
 

@@ -13,11 +13,14 @@ Helm chart 把服务端作为带持久卷的 StatefulSet 运行，并可选地�
 
 示例使用发布名 `ovp` 和命名空间 `monitoring`，本页用到的资源名（`ovp-omniviewplus-hub` 等）由此而来。请把 `0.5.0` 换成要安装的版本。
 
+把所有设置放在一个 values 文件 `ovp-values.yaml` 里，每次 `helm install` 和 `helm upgrade` 都传入它（原因见「升级」）。一开始它可以是空的。
+
 1. 安装服务端：
 
    ```sh
+   touch ovp-values.yaml
    helm install ovp oci://ghcr.io/tsix2019/charts/omniviewplus --version 0.5.0 \
-     --namespace monitoring --create-namespace
+     --namespace monitoring --create-namespace -f ovp-values.yaml
    ```
 
 2. 打开网页面板，创建管理员账号。没有 Ingress 时，转发一个本地端口，然后打开 `http://127.0.0.1:4399`：
@@ -33,33 +36,43 @@ Helm chart 把服务端作为带持久卷的 StatefulSet 运行，并可选地�
    kubectl -n monitoring exec ovp-omniviewplus-hub-0 -- cat /data/setup-code
    ```
 
-3. 监控集群的节点。在面板中进入**设置 → 设备**，点击**新建注册令牌**，使用次数至少为节点数，然后把令牌存进 Secret：
+3. 监控集群的节点。在面板中进入**设置 → 设备**，点击**新建注册令牌**，使用次数至少为节点数。把令牌存进 Secret 时不要写在命令行上，否则机器上的其他用户能在进程列表中看到它：在 `read` 的提示处输入令牌（bash 或 zsh；`sh` 的写法见[不让令牌出现在进程列表中](/zh/guide/install-script#不让令牌出现在进程列表中)），再通过一个只有你能读的文件交给 `kubectl`：
 
    ```sh
-   kubectl -n monitoring create secret generic ovp-enroll --from-literal=enroll-token=<token>
+   read -rs OVP_ENROLL_TOKEN; echo
+   (umask 077; printf 'enroll-token=%s\n' "$OVP_ENROLL_TOKEN" > ovp-enroll.env)
+   kubectl -n monitoring create secret generic ovp-enroll --from-env-file=ovp-enroll.env
+   rm ovp-enroll.env; unset OVP_ENROLL_TOKEN
    ```
 
-   采集端 Pod 使用宿主机网络、宿主机 PID 命名空间和只读的 `hostPath` 挂载。如果集群启用了 Pod 安全标准，命名空间必须允许 `privileged` 级别（[Pod 安全标准](https://kubernetes.io/docs/concepts/security/pod-security-standards/)）。容器本身不是特权容器，也不获得任何 capability。
+   采集端 Pod 使用宿主机网络、宿主机 PID 命名空间和只读的 `hostPath` 挂载。如果集群启用了 Pod 安全标准，命名空间必须允许 `privileged` 级别（[Pod 安全标准](https://kubernetes.io/docs/concepts/security/pod-security-standards/)）。没有任何容器是特权容器。采集端容器不获得任何 capability；只有准备状态目录的短暂初始化容器以 root 运行，且只有 `CHOWN` 这一个 capability（见「配置」）。
 
    ```sh
    kubectl label namespace monitoring pod-security.kubernetes.io/enforce=privileged --overwrite
    ```
 
-   然后启用采集端：
+   然后启用采集端。在 `ovp-values.yaml` 中加入：
+
+   ```yaml
+   agent:
+     enabled: true
+     existingSecret: ovp-enroll
+   ```
+
+   再应用这个文件：
 
    ```sh
    helm upgrade ovp oci://ghcr.io/tsix2019/charts/omniviewplus --version 0.5.0 \
-     --namespace monitoring --reuse-values \
-     --set agent.enabled=true --set agent.existingSecret=ovp-enroll
+     --namespace monitoring -f ovp-values.yaml
    ```
 
    每个节点的采集端 Pod 启动约 30 秒后，节点出现在总览中。
 
-`helm install` 之后，chart 会再次打印这些步骤。
+`helm install` 之后，chart 会打印这些步骤的简要版本。
 
 ### 常见配置的 values 文件
 
-把设置写在文件里，而不是用一串 `--set`：
+更完整的 `ovp-values.yaml`，带 Ingress，并在包括控制平面在内的每个节点上运行采集端：
 
 ```yaml
 # ovp-values.yaml
@@ -91,24 +104,27 @@ helm upgrade --install ovp oci://ghcr.io/tsix2019/charts/omniviewplus --version 
 
 ## 配置
 
-`helm show values oci://ghcr.io/tsix2019/charts/omniviewplus --version 0.5.0` 会打印每个设置及其注释。chart 在渲染之前检查每个值，拒绝不合规的值，报错时只说明是哪个设置，不回显值本身。
+下表列出 chart 的全部设置。`helm show values oci://ghcr.io/tsix2019/charts/omniviewplus --version 0.5.0` 会打印它们及各自的注释。chart 在渲染之前检查每个值，拒绝不合规的值，报错时只说明是哪个设置，不回显值本身。
 
 | 值 | 默认值 | 含义 |
 |---|---|---|
 | `hub.enabled` | `true` | 部署服务端。设为 `false` 时只运行采集端，连接别处的服务端 |
+| `hub.image.repository`、`hub.image.pullPolicy` | `ghcr.io/tsix2019/omniviewplus-hub`、`IfNotPresent` | 镜像与拉取策略，例如使用镜像仓库时 |
 | `hub.image.tag`、`hub.image.digest` | 空 | 镜像标签，或固定镜像的摘要 `sha256:…`（优先于标签）。为空表示 chart 发布时对应的版本 |
 | `hub.publicUrl` | 空 | 用户和采集端访问服务端的地址，设置 `OVP_PUBLIC_URL`。带用户名或密码的地址会被拒绝 |
 | `hub.trustedProxies` | 空 | 逗号分隔的 CIDR，服务端信任来自这些地址的 `X-Forwarded-*` 头，设置 `OVP_TRUSTED_PROXIES` |
 | `hub.extraEnv` | `[]` | 更多环境变量，例如 `[{name: OVP_RETENTION_RAW, value: 48h}]` |
 | `hub.envFromSecret` | 空 | 一个 Secret 的名称，其中的键都成为环境变量，例如 `OVP_MASTER_KEY` |
-| `hub.service.type`、`hub.service.port` | `ClusterIP`、`4399` | 服务端的 Service |
+| `hub.service.type`、`hub.service.port`、`hub.service.annotations` | `ClusterIP`、`4399`、`{}` | 服务端的 Service |
 | `hub.ingress.enabled` | `false` | 创建 Ingress |
 | `hub.ingress.className`、`hub.ingress.host`、`hub.ingress.tlsSecretName`、`hub.ingress.annotations` | 空、`mon.example.com`、空、`{}` | IngressClass、主机名、TLS Secret 和控制器注解。不设 `tlsSecretName` 时 Ingress 只提供明文 HTTP |
+| `hub.ingress.path`、`hub.ingress.pathType` | `/`、`Prefix` | Ingress 规则的路径 |
 | `hub.persistence.enabled` | `true` | 把数据保存在 PersistentVolumeClaim 上。设为 `false` 时，Pod 删除后数据丢失 |
-| `hub.persistence.size`、`hub.persistence.storageClass` | `5Gi`、空 | 卷声明的大小和 StorageClass。为空时使用集群默认值 |
+| `hub.persistence.size`、`hub.persistence.storageClass`、`hub.persistence.accessModes` | `5Gi`、空、`[ReadWriteOnce]` | 卷声明的大小、StorageClass 和访问模式。StorageClass 为空时使用集群默认值 |
 | `hub.persistence.existingClaim` | 空 | 使用已有的卷声明，不新建 |
 | `hub.resources`、`hub.nodeSelector`、`hub.tolerations`、`hub.affinity`、`hub.podAnnotations` | 空 | 服务端 Pod 的调度与资源 |
 | `agent.enabled` | `false` | 在每个节点上运行采集端 |
+| `agent.image.repository`、`agent.image.pullPolicy` | `ghcr.io/tsix2019/omniviewplus-agent`、`IfNotPresent` | 与服务端相同 |
 | `agent.image.tag`、`agent.image.digest` | 空 | 与服务端相同 |
 | `agent.hubUrl` | 空 | 采集端连接的服务端地址。为空表示本次发布的服务端，经集群内的 Service 访问。`hub.enabled` 为 `false` 时必填。带用户名或密码的地址会被拒绝 |
 | `agent.existingSecret`、`agent.secretKey` | 空、`enroll-token` | 保存注册令牌的 Secret 及其中的键 |
@@ -128,16 +144,18 @@ helm upgrade --install ovp oci://ghcr.io/tsix2019/charts/omniviewplus --version 
 
 集群内的采集端直接连接服务端的 Service，不经过 Ingress。
 
-采集端通过只读挂载读取节点信息：`/proc`、`/sys`，以及挂在 `/host/root` 的节点根文件系统；后者启用了从宿主机方向的挂载传播，节点之后挂载的文件系统也能看到。它在节点上的状态目录 `/var/lib/ovp-agent-k8s` 与 `/var/lib/ovp-agent`（直接装在节点上的采集端所用的目录）分开。采集端启动之前，一个以 root 运行的小初始化容器把这个目录交给采集端的用户 10001；它只接管空目录，也就是 kubelet 新建的那个目录。
+采集端通过只读挂载读取节点信息：`/proc`、`/sys`，以及挂在 `/host/root` 的节点根文件系统；后者启用了从宿主机方向的挂载传播，节点之后挂载的文件系统也能看到。它在节点上的状态目录 `/var/lib/ovp-agent-k8s` 与 `/var/lib/ovp-agent`（直接装在节点上的采集端所用的目录）分开。采集端启动之前，一个小初始化容器把这个目录交给采集端的用户 10001。它是唯一以 root 运行的容器，只有 `CHOWN` 这一个 capability，并且只接管空目录，也就是 kubelet 新建的那个目录。
 
 ## 升级
 
-集群里的服务端和采集端从不替换自身：镜像把自己报告为 Docker 安装。面板会提示有新版本。要同时升级两者，安装新版本的 chart：
+集群里的服务端和采集端从不替换自身：镜像把自己报告为 Docker 安装。面板会提示有新版本。要同时升级两者，用你的 values 文件安装新版本的 chart：
 
 ```sh
 helm upgrade ovp oci://ghcr.io/tsix2019/charts/omniviewplus --version <new version> \
-  --namespace monitoring --reuse-values
+  --namespace monitoring -f ovp-values.yaml
 ```
+
+请传入你的 values 文件，不要用 `--reuse-values`。`--reuse-values` 会重放已安装版本的值（包括当时的默认值），而忽略新 chart 的默认值：新 chart 新增的设置因此没有值，chart 可能渲染失败，或者表现得与全新安装不同。用 `-f ovp-values.yaml` 时，生效的是新 chart 的默认值加上你自己的设置。以前用 `--set` 给出的设置不会这样保留下来：请把它们移进文件。
 
 服务端只有一个 Pod，新 Pod 启动的几秒内面板不可用。采集端在此期间保留测量数据，重新连接后再发送。
 
@@ -150,7 +168,7 @@ kubectl -n monitoring cp ovp-omniviewplus-hub-0:/data/before-upgrade.db ./before
 
 备份不含主密钥。除非你通过 Secret 设置了 `OVP_MASTER_KEY`，否则请用同样的方法复制 `/data/master.key`，并与备份放在一起。
 
-服务端卷的声明在首次安装后不能再改：Kubernetes 不允许修改 StatefulSet 的卷声明模板，所以修改了 `hub.persistence.size`、`hub.persistence.storageClass` 或 `hub.persistence.existingClaim` 的 `helm upgrade` 会失败。要扩容，请直接扩展卷声明 `data-ovp-omniviewplus-hub-0`（前提是它的 StorageClass 允许）。
+服务端卷的声明在首次安装后不能再改：Kubernetes 不允许修改 StatefulSet 的卷声明模板，所以修改了 `hub.persistence.enabled`、`hub.persistence.size`、`hub.persistence.storageClass`、`hub.persistence.accessModes` 或 `hub.persistence.existingClaim` 的 `helm upgrade` 会失败。要扩容，请直接扩展卷声明 `data-ovp-omniviewplus-hub-0`（前提是它的 StorageClass 允许）。
 
 ## 卸载
 
