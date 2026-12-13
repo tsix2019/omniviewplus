@@ -383,8 +383,33 @@ func TestSenderPanicIsContained(t *testing.T) {
 		t.Fatalf("results = %s", got)
 	}
 	log := f.log.String()
-	if strings.Contains(log, "SECRET") || !strings.Contains(log, `"reason":"panic"`) || !strings.Contains(log, `"token":"`+TokenTag("bad")+`"`) {
+	if strings.Contains(log, "SECRET") || !strings.Contains(log, `"reason":"panic"`) || !strings.Contains(log, `"token":"`+TokenTag("bad")+`"`) ||
+		!strings.Contains(log, `"panic_type":"string"`) {
 		t.Fatalf("log = %s", log)
+	}
+}
+
+type panicSecret struct{ token string }
+
+// Only the panic value's type name is logged, for a value of any type,
+// including an error whose text holds the token, and panic(nil).
+func TestSenderPanicLogsOnlyTheType(t *testing.T) {
+	for _, c := range []struct {
+		value any
+		want  string
+	}{
+		{errors.New("SECRET-ERR"), `"panic_type":"*errors.errorString"`},
+		{panicSecret{"SECRET-VAL"}, `"panic_type":"relay.panicSecret"`},
+		{nil, `"panic_type":"*runtime.PanicNilError"`},
+	} {
+		f := newServerFixture(func(o *Options) {
+			o.Senders[ProviderFCM] = senderFunc(func(context.Context, *Message) error { panic(c.value) })
+		})
+		_, resp := f.push(t, peer, "", req(fcmMsg("bad")))
+		log := f.log.String()
+		if results(resp) != "provider_error" || strings.Contains(log, "SECRET") || !strings.Contains(log, c.want) {
+			t.Errorf("panic(%T): results %s, log %s", c.value, results(resp), log)
+		}
 	}
 }
 

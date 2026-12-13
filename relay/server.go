@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -158,9 +159,10 @@ func (s *Server) handlePush(w http.ResponseWriter, r *http.Request) {
 			defer func() {
 				// net/http recovers only the handler goroutine: without
 				// this a bad provider answer would end the process. The
-				// panic value may hold anything and is not logged.
-				if recover() != nil {
-					results[i] = s.finish(m, errSenderPanic, "panic")
+				// panic value may hold anything and is not logged; its
+				// type name (a fixed word) helps find the bug.
+				if v := recover(); v != nil {
+					results[i] = s.finish(m, errSenderPanic, "panic", "panic_type", fmt.Sprintf("%T", v))
 				}
 			}()
 			results[i] = s.finish(m, sender.Send(ctx, m), "")
@@ -200,8 +202,9 @@ func tokenKey(token string) string {
 // finish logs the outcome of one message and returns its result. Only fixed
 // words, numbers and TokenTag reach the log: never the title, body, data,
 // collapse key, the token itself or an underlying error's text (a transport
-// error names the URL, which may carry the token).
-func (s *Server) finish(m *Message, err error, stage string) Result {
+// error names the URL, which may carry the token). extra holds further
+// attribute pairs of the same kind.
+func (s *Server) finish(m *Message, err error, stage string, extra ...any) Result {
 	res := ResultOf(err)
 	label := "ok"
 	if !res.OK {
@@ -221,6 +224,7 @@ func (s *Server) finish(m *Message, err error, stage string) Result {
 	case err != nil:
 		attrs = append(attrs, "reason", "transport")
 	}
+	attrs = append(attrs, extra...)
 	s.opt.Log.Info("push", attrs...)
 	return res
 }
