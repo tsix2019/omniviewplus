@@ -84,7 +84,7 @@ Accounts that sign in with single sign-on pair with the QR code or the pairing c
 
 The phone appears under **Account → Phones** with its model name, for example "iPhone 17". For `http://` addresses the app warns that the connection is not encrypted and asks you to confirm.
 
-The app trusts only the system's certificate store and has no switch to ignore certificate errors. On an iPhone you can use a hub with a certificate from your own CA after installing the CA profile and turning on full trust for it in **Settings → General → About → Certificate Trust Settings**. On Android, apps trust a CA you install yourself only when they opt in, and this app does not: use a certificate from a public CA (for example Let's Encrypt) for `https://`. Neither case is verified on a device.
+The app has no switch to ignore certificate errors. On an iPhone you can use a hub with a certificate from your own CA after installing the CA profile and turning on full trust for it in **Settings → General → About → Certificate Trust Settings**. On Android the app trusts the CA certificates you install yourself as well as the system's: install your CA under **Settings → Security → Encryption & credentials → Install a certificate → CA certificate** (the menu names differ between phones). This also means that any CA installed on the phone, including one that a company's device management installed, can read the app's traffic, tokens included: install only CAs you control. Plain `http://` is handled as before. Neither case is verified on a device.
 
 You can add several servers and switch between them. Removing a server in the app signs the phone out at the hub and deletes its tokens and cached data on the phone. Revoking the phone in the web panel under **Account → Phones** signs the app out of that server at its next request, and the widgets ask you to sign in again.
 
@@ -168,7 +168,7 @@ The APK download, the signature check and the installer are **not verified** on 
 - Push does not work out of the box in v0.6.0, see [Push notifications](#push-notifications).
 - Android notifications have no Acknowledge button.
 - The app has no single sign-on; accounts that use it pair with a QR code or pairing code.
-- On Android a hub with a certificate from your own CA cannot be used, see [Adding a server](#adding-a-server).
+- On Android the app trusts every CA installed on the phone, including one installed by device management, see [Adding a server](#adding-a-server).
 - The app lock does not encrypt the offline cache or protect the tokens on disk. If the phone sleeps while the app is in the background, someone who holds the unlocked phone can turn the system clock back to open the app without a check, as if it had been away for less than 5 minutes.
 - The widget names in the widget gallery are in English only.
 

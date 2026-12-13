@@ -580,3 +580,19 @@ iOS 各行需要 Mac。iOS 模拟器访问本机服务端用 `localhost`：服�
 | 28.7 | 常驻通知不弹横幅 | 第 27.11 行的条件，App 停在前台时触发 critical 告警，再让它的内容变化（例如在 App 里改通知内容） | 常驻通知出现在通知栏，但没有横幅、没有声音；每次刷新原地更新，不会反复弹出 | 未验证（无 Firebase、无中继） |
 | 28.8 | 推送注册不刷审计 | 第 22.4 行的条件，推送已开：冷启动 App；10 分钟内再进出通知设置页几次（需要 Task 11）；看网页面板的审计日志 | 冷启动后每个服务端一条 `mobile.push`；1 分钟内反复进出通知设置页不再增加；超过 1 分钟后再进一次最多每个服务端再加一条 | 未验证（无 Firebase、无中继） |
 | 28.9 | 移除服务端后不再保留推送状态 | 推送已开，添加两个服务端，按 18.5 移除其中一个，冷启动后打开通知设置页 | 页面只列出剩下的服务端，没有已移除服务端的注册状态或错误 | 未验证（无 Firebase、无中继） |
+
+## 29. 用户安装的 CA 与 FCM 自动初始化（决定 P4-t、P4-u）
+
+本机已经验证过的（`expo prebuild` 与 Jest，不必重做）：
+- `pnpm check:manifest` 核对两个渠道生成的安卓清单：`<application>` 引用 `@xml/ovp_network_security_config`；该文件只有一个 `<base-config>`，信任锚恰好是 `system` 和 `user` 两个证书库，没有按域名的规则、证书固定或 `debug-overrides`；`cleartextTrafficPermitted` 与清单里的 `android:usesCleartextTraffic` 相同，且仍为 `true`（明文规则不变：有网络安全配置时，安卓 7 起只看配置文件，不看清单里的这个属性）；模板的 debug 清单没有自己的网络安全配置；`<meta-data android:name="firebase_messaging_auto_init_enabled" android:value="false"/>` 恰好一条。
+- 推送关闭时，启动时的重新注册、询问中继、新会话和修改通知偏好都不读取推送令牌（`getDevicePushTokenAsync` 一次也不调用）；用户打开推送时才显式读取一次并上报 `fcm` 令牌；关闭推送后不再读取（`src/push/__tests__/fcmOptIn.test.ts`）。安卓上 `getDevicePushTokenAsync` 调用的是 `FirebaseMessaging.getInstance().getToken()`（expo-notifications 58.1.11 的 `PushTokenModule.kt`）。按 Firebase 的接口文档，自动初始化只管启动时生成令牌和定期校验，显式调用 `getToken()` 照常生成令牌，所以开启推送时不需要重新打开自动初始化；expo-notifications 也没有提供打开它的接口。这一点要在真机上确认（29.5）。
+
+下面各行需要第 1.1 行的安卓环境。29.1–29.2 不需要推送条件；29.4–29.5 需要带 `google-services.json` 的构建（Firebase 项目，v0.6.0 不准备，用户决定 3、P4-c）。不要把私钥、令牌或 Firebase 配置贴进本文件。
+
+| # | 检查 | 做法 | 期望 | 结果 |
+|---|---|---|---|---|
+| 29.1 | 服务端使用用户安装的 CA 签发的证书 | 1. 在 `$DEV` 里用 openssl 建一个测试 CA 和服务端证书（`subjectAltName` 写电脑的局域网 IP，模拟器写 `10.0.2.2`），私钥只放在 `$DEV`；<br>2. 第 1.3 行的服务端加 `--tls-cert "$DEV/hub.crt" --tls-key "$DEV/hub.key"`，`--public-url` 改成 `https://…`；<br>3. 先**不装** CA，在 App 里手动输入 `https://` 地址；<br>4. `adb push "$DEV/ca.crt" /sdcard/Download/`，在「设置 → 安全 → 加密与凭据 → 安装证书 → CA 证书」里安装（各品牌菜单名不同），再添加一次；<br>5. 在「受信任的凭据 → 用户」里删掉这个 CA，强制停止 App 后再打开 | 第 3 步：连接失败，显示证书错误，不提供「忽略证书错误」；第 4 步：添加成功，总览和实时推送正常；第 5 步：重新连接时又是证书错误。debug 构建和 release 构建各做一次（release：在 `mobile/android` 下不设 `OVP_ANDROID_UNSIGNED_RELEASE` 和 `OVP_ANDROID_KEYSTORE`，`./gradlew assembleRelease` 用模板自带的调试密钥签名，可以直接 `adb install`；不要生成签名密钥） | 未验证 |
+| 29.2 | 明文 http 不变 | 用第 1.3 行的 `http://` 服务端添加，debug 构建和 release 构建各一次 | 与之前相同：先警告连接不加密、确认后能用；release 构建也不会因为网络安全配置而拒绝明文（`adb logcat -d \| grep -i cleartext` 没有 `Cleartext HTTP traffic … not permitted`） | 未验证 |
+| 29.3 | 合并后的清单 | 第 21 节构建出的 `app-release-unsigned.apk`：`"$ANDROID_HOME"/build-tools/<版本>/aapt2 dump xmltree --file AndroidManifest.xml app/build/outputs/apk/release/app-release-unsigned.apk`，查找 `networkSecurityConfig` 和 `firebase_messaging_auto_init_enabled` | `networkSecurityConfig` 指向本 App 的资源（没有被某个 Maven 依赖替换）；`firebase_messaging_auto_init_enabled` 的值为 `false`，只有一条 | 未验证 |
+| 29.4 | 开启推送之前没有 FCM 注册 | 带 `google-services.json` 的 debug 构建，全新安装（或清除数据）；打开 App、添加服务端、浏览各页，但**不**开启推送。然后：<br>1. `adb shell run-as com.tsix2019.omniviewplus ls shared_prefs files`；<br>2. 可选：让手机经电脑上的抓包代理上网（代理的 CA 按 29.1 装成用户 CA），看有没有访问 `firebaseinstallations.googleapis.com` 或 `fcmtoken.googleapis.com`（`android.clients.google.com`） | 没有 Firebase 的令牌和安装记录（例如 `shared_prefs/com.google.android.gms.appid.xml` 里没有令牌，`files` 里没有 `PersistedInstallation.*.json`）；抓包里没有上述地址的请求 | 未验证（无 Firebase） |
+| 29.5 | 开启推送时显式注册 | 29.4 之后，在通知设置页打开推送（第 22.4 行的条件，需要推送中继）；再重复 29.4 的第 1 步，看第 22.5 行的接口；冷启动 App 一次 | 开启后出现令牌和安装记录，服务端上这台手机 `push_enabled: true`、`push_provider: fcm`；冷启动后仍能收到推送（自动初始化关着，令牌由 App 每次启动时重新读取上报） | 未验证（无 Firebase、无中继） |
