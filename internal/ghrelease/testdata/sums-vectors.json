@@ -191,7 +191,7 @@
       }
     }
   ],
-  "signature_note": "signature cases use the public RFC 8032 section 7.1 test keys; the S + L and small-order R signatures were derived from the published test 1 key",
+  "signature_note": "signature cases use the public RFC 8032 section 7.1 test keys; the S + L, small-order R and key-decoding signatures were derived from the published test 1 seed, and every want is the result of Go's VerifySums",
   "signature": [
     {
       "name": "accepted: signature and one trailing newline (the relsign output)",
@@ -352,6 +352,55 @@
       "key": "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=",
       "sums": "560d7e456bf26693ff108e431c11bae29f8a6a65116ff22d5c9d9223d0a7fb4a  OmniViewPlus_0.6.0_android.apk\n11e1319d50ce81f3fcdd5b98aca530de93a163d17fa863a0c8dcde71bc7b86b6  ovp-hub_0.6.0_linux_amd64.tar.gz\n",
       "sig": "LI9lYQX1Lz5h7O25XAoGUM7GaqA5kNItNH/P12qpuyLbIOAg8xYYf6/xFJjgL1HGDR0vH03lYAq9pWo2YwLQBQ==\n",
+      "want": "bad_signature"
+    },
+    {
+      "name": "rejected: public key that is not a curve point",
+      "key": "AgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+      "sums": "560d7e456bf26693ff108e431c11bae29f8a6a65116ff22d5c9d9223d0a7fb4a  OmniViewPlus_0.6.0_android.apk\n11e1319d50ce81f3fcdd5b98aca530de93a163d17fa863a0c8dcde71bc7b86b6  ovp-hub_0.6.0_linux_amd64.tar.gz\n",
+      "sig": "nb5q26aXUaNtczAmMoiZ/YECzTT+d/h/+l1vsM4HJSCvkIm2IvRChei4y48ybJvs/7+OGQkcEwLY9DWch8oNBQ==\n",
+      "want": "bad_signature"
+    },
+    {
+      "name": "accepted: identity public key with non-canonical y = p + 1 (Go decodes y >= p)",
+      "key": "7v///////////////////////////////////////38=",
+      "sums": "560d7e456bf26693ff108e431c11bae29f8a6a65116ff22d5c9d9223d0a7fb4a  OmniViewPlus_0.6.0_android.apk\n11e1319d50ce81f3fcdd5b98aca530de93a163d17fa863a0c8dcde71bc7b86b6  ovp-hub_0.6.0_linux_amd64.tar.gz\n",
+      "sig": "xMEifX//lBqXYEns7617Zj+lEh12nLvXmlPTROR3PpjvzauQeFY0EgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\n",
+      "want": "ok"
+    },
+    {
+      "name": "accepted: identity public key, x = 0 with the sign bit set (Go accepts it)",
+      "key": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIA=",
+      "sums": "560d7e456bf26693ff108e431c11bae29f8a6a65116ff22d5c9d9223d0a7fb4a  OmniViewPlus_0.6.0_android.apk\n11e1319d50ce81f3fcdd5b98aca530de93a163d17fa863a0c8dcde71bc7b86b6  ovp-hub_0.6.0_linux_amd64.tar.gz\n",
+      "sig": "xMEifX//lBqXYEns7617Zj+lEh12nLvXmlPTROR3PpjvzauQeFY0EgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\n",
+      "want": "ok"
+    },
+    {
+      "name": "accepted: small-order (order 8) public key, R with the matching small-order component",
+      "key": "xxdqcD1N2E+6PAt2DRBnDyogU/osOczGTsf9d5KsA3o=",
+      "sums": "560d7e456bf26693ff108e431c11bae29f8a6a65116ff22d5c9d9223d0a7fb4a  OmniViewPlus_0.6.0_android.apk\n11e1319d50ce81f3fcdd5b98aca530de93a163d17fa863a0c8dcde71bc7b86b6  ovp-hub_0.6.0_linux_amd64.tar.gz\n",
+      "sig": "58qqgzc6lK+uQ/7Fm0R8mbooKxmnYWwkx4WtiWah4Q7oAwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\n",
+      "want": "ok"
+    },
+    {
+      "name": "rejected: small-order (order 8) public key, R with another small-order component (cofactored verifiers accept it)",
+      "key": "xxdqcD1N2E+6PAt2DRBnDyogU/osOczGTsf9d5KsA3o=",
+      "sums": "560d7e456bf26693ff108e431c11bae29f8a6a65116ff22d5c9d9223d0a7fb4a  OmniViewPlus_0.6.0_android.apk\n11e1319d50ce81f3fcdd5b98aca530de93a163d17fa863a0c8dcde71bc7b86b6  ovp-hub_0.6.0_linux_amd64.tar.gz\n",
+      "sig": "kzVb4Md+BQJwuURvKU2pui/2bU1qY7QSS3WkD/D451DoAwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\n",
+      "want": "bad_signature"
+    },
+    {
+      "name": "accepted: mixed-order public key (RFC 8032 test 1 key + order-8 point), R with the matching small-order component",
+      "key": "kVgxKpqNbjs0yJHW1hRE+LghHFEX660VvbC9aLB+AkU=",
+      "sums": "560d7e456bf26693ff108e431c11bae29f8a6a65116ff22d5c9d9223d0a7fb4a  OmniViewPlus_0.6.0_android.apk\n11e1319d50ce81f3fcdd5b98aca530de93a163d17fa863a0c8dcde71bc7b86b6  ovp-hub_0.6.0_linux_amd64.tar.gz\n",
+      "sig": "kzVb4Md+BQJwuURvKU2pui/2bU1qY7QSS3WkD/D451Bpxo7zbQiCgW5N12EZiMNuxq3tpst8xitO3/9nT4YSDA==\n",
+      "want": "ok"
+    },
+    {
+      "name": "rejected: mixed-order public key (RFC 8032 test 1 key + order-8 point), R with another small-order component (cofactored verifiers accept it)",
+      "key": "kVgxKpqNbjs0yJHW1hRE+LghHFEX660VvbC9aLB+AkU=",
+      "sums": "560d7e456bf26693ff108e431c11bae29f8a6a65116ff22d5c9d9223d0a7fb4a  OmniViewPlus_0.6.0_android.apk\n11e1319d50ce81f3fcdd5b98aca530de93a163d17fa863a0c8dcde71bc7b86b6  ovp-hub_0.6.0_linux_amd64.tar.gz\n",
+      "sig": "HCPPuHGrelmM+fQ7rQDd3Mh6Y5ne7k1cFuTqqrihFP1xZmGhiQj0Of+TvF3oR19V2nvKzJDfWWMVysFN2g5PCQ==\n",
       "want": "bad_signature"
     },
     {
