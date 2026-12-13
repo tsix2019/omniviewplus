@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -136,14 +137,34 @@ func (m *Message) Check() error {
 		return errInvalidMessage
 	}
 	for k, v := range m.Data {
-		if !dataKeyRe.MatchString(k) || k == "from" || k == "message_type" || k == "aps" || len(v) > maxDataValue || !utf8.ValidString(v) {
+		if !validDataKey(k) || len(v) > maxDataValue || !utf8.ValidString(v) {
 			return errInvalidMessage
 		}
 	}
-	if len(m.CollapseKey) > maxCollapseKey {
+	if len(m.CollapseKey) > maxCollapseKey || !printableASCII(m.CollapseKey) {
 		return errInvalidMessage
 	}
 	return nil
+}
+
+// validDataKey refuses keys outside dataKeyRe and the keys APNs and FCM
+// reserve: "aps", "from", "message_type" and anything starting with
+// "google" or "gcm".
+func validDataKey(k string) bool {
+	return dataKeyRe.MatchString(k) && k != "from" && k != "message_type" && k != "aps" &&
+		!strings.HasPrefix(k, "google") && !strings.HasPrefix(k, "gcm")
+}
+
+// printableASCII reports whether s holds only ' ' to '~'. The collapse key
+// becomes the apns-collapse-id header, where a control byte would turn
+// into a transport error instead of a validation error.
+func printableASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < ' ' || s[i] > '~' {
+			return false
+		}
+	}
+	return true
 }
 
 // validFCMToken reports whether token is 1 to maxFCMToken visible ASCII

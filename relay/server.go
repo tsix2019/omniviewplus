@@ -19,7 +19,15 @@ import (
 	"github.com/tsix2019/omniviewplus/proto/meta"
 )
 
-var errNotConfigured = errors.New("relay: provider not configured")
+var (
+	errNotConfigured = errors.New("relay: provider not configured")
+	errSenderPanic   = errors.New("relay: sender panicked")
+)
+
+// limitedLogEvery spaces the summary lines about messages refused by the
+// address limit: anyone can send those, so they are counted, not logged
+// one by one.
+const limitedLogEvery = time.Second
 
 // Options configures a Server.
 type Options struct {
@@ -40,6 +48,10 @@ type Server struct {
 	opt    Options
 	tokens *Limiter
 	ips    *Limiter
+
+	limitedMu      sync.Mutex
+	limitedNext    time.Time // when the next summary line may be written
+	limitedDropped int       // address-limited messages not yet in a line
 }
 
 // NewServer fills in the defaults of o and returns a Server.
@@ -84,7 +96,17 @@ func (s *Server) handlePush(w http.ResponseWriter, r *http.Request) {
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	var req Request
-	if err := dec.Decode(&req); err != nil {
+	err := dec.Decode(&req)
+	if err == nil {
+		// Nothing but white space may follow the first value. Reading on
+		// also finds a body over the cap whose first value ends below it.
+		if _, err = dec.Token(); errors.Is(err, io.EOF) {
+			err = nil
+		} else if err == nil {
+			err = errors.New("data after the first JSON value")
+		}
+	}
+	if err != nil {
 		var tooBig *http.MaxBytesError
 		if errors.As(err, &tooBig) {
 			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "too_large"})
@@ -104,15 +126,23 @@ func (s *Server) handlePush(w http.ResponseWriter, r *http.Request) {
 	results := make([]Result, len(req.Messages))
 	sem := make(chan struct{}, s.opt.Workers)
 	var wg sync.WaitGroup
+	addrLimited := 0
 	for i := range req.Messages {
 		m := &req.Messages[i]
+		// The address bucket goes first, before validation: malformed
+		// messages spend it too, and a limited address costs the token's
+		// bucket nothing. Address-limited messages are only counted, so an
+		// anonymous client cannot make the relay write unbounded logs.
+		if !s.ips.Allow(ip) {
+			results[i] = ResultOf(ErrThrottled)
+			addrLimited++
+			continue
+		}
 		if err := m.Check(); err != nil {
 			results[i] = s.finish(m, err, "invalid")
 			continue
 		}
-		// The address bucket goes first: a limited address costs the
-		// token's bucket nothing.
-		if !s.ips.Allow(ip) || !s.tokens.Allow(m.Provider+":"+tokenKey(m.Token)) {
+		if !s.tokens.Allow(m.Provider + ":" + tokenKey(m.Token)) {
 			results[i] = s.finish(m, ErrThrottled, "limited")
 			continue
 		}
@@ -125,11 +155,41 @@ func (s *Server) handlePush(w http.ResponseWriter, r *http.Request) {
 		sem <- struct{}{}
 		go func(i int, m *Message) {
 			defer func() { <-sem; wg.Done() }()
+			defer func() {
+				// net/http recovers only the handler goroutine: without
+				// this a bad provider answer would end the process. The
+				// panic value may hold anything and is not logged.
+				if recover() != nil {
+					results[i] = s.finish(m, errSenderPanic, "panic")
+				}
+			}()
 			results[i] = s.finish(m, sender.Send(ctx, m), "")
 		}(i, m)
 	}
+	s.logAddrLimited(addrLimited)
 	wg.Wait()
 	writeJSON(w, http.StatusOK, Response{Results: results})
+}
+
+// logAddrLimited counts n messages refused by the address limit and writes
+// at most one summary line per limitedLogEvery, carrying the count since
+// the last line. It names neither the address nor any token.
+func (s *Server) logAddrLimited(n int) {
+	if n == 0 {
+		return
+	}
+	now := s.opt.Clock.Now()
+	s.limitedMu.Lock()
+	s.limitedDropped += n
+	if now.Before(s.limitedNext) {
+		s.limitedMu.Unlock()
+		return
+	}
+	count := s.limitedDropped
+	s.limitedDropped = 0
+	s.limitedNext = now.Add(limitedLogEvery)
+	s.limitedMu.Unlock()
+	s.opt.Log.Warn("push_limited", "reason", "address", "count", count)
 }
 
 func tokenKey(token string) string {
@@ -194,7 +254,9 @@ func (s *Server) clientIP(r *http.Request) string {
 	if !s.trusted(peer) {
 		return peer.String()
 	}
-	hops := strings.Split(r.Header.Get("X-Forwarded-For"), ",")
+	// Join every header line: a proxy may append its own line rather than
+	// extend the client's (as hub/config.ClientIP does).
+	hops := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
 	for i := len(hops) - 1; i >= 0; i-- {
 		a, err := netip.ParseAddr(strings.TrimSpace(hops[i]))
 		if err != nil {

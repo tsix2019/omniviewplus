@@ -269,7 +269,7 @@ func TestFullLimiterTableRefuses(t *testing.T) {
 	if f.fcm.count() != 1 {
 		t.Fatalf("sends = %d; want 1", f.fcm.count())
 	}
-	if !strings.Contains(f.log.String(), `"reason":"limited"`) {
+	if !strings.Contains(f.log.String(), `"msg":"push_limited","reason":"address","count":1`) {
 		t.Fatalf("log = %s", f.log)
 	}
 }
@@ -335,17 +335,56 @@ func TestConcurrentRequests(t *testing.T) {
 	}
 }
 
-// Every send shares one deadline per request.
+// Every send of a request shares one deadline, SendTimeout after the
+// request arrived. (The deadline is wall-clock time: context.WithTimeout
+// does not read the injected clock.)
 func TestSendTimeout(t *testing.T) {
-	needsDeadline := senderFunc(func(ctx context.Context, _ *Message) error {
-		if _, ok := ctx.Deadline(); !ok {
+	const timeout = 7 * time.Second
+	var mu sync.Mutex
+	var deadlines []time.Time
+	record := senderFunc(func(ctx context.Context, _ *Message) error {
+		d, ok := ctx.Deadline()
+		if !ok {
 			return errors.New("no deadline")
 		}
+		mu.Lock()
+		deadlines = append(deadlines, d)
+		mu.Unlock()
 		return nil
 	})
-	f := newServerFixture(func(o *Options) { o.Senders[ProviderFCM] = needsDeadline })
-	if _, resp := f.push(t, peer, "", req(fcmMsg("a"))); results(resp) != "ok" {
-		t.Fatalf("results = %s", results(resp))
+	f := newServerFixture(func(o *Options) { o.Senders[ProviderFCM] = record; o.SendTimeout = timeout })
+	before := time.Now()
+	_, resp := f.push(t, peer, "", req(fcmMsg("a"), fcmMsg("b")))
+	after := time.Now()
+	if results(resp) != "ok,ok" || len(deadlines) != 2 {
+		t.Fatalf("results = %s, %d deadlines", results(resp), len(deadlines))
+	}
+	if !deadlines[0].Equal(deadlines[1]) {
+		t.Fatalf("deadlines differ: %v, %v", deadlines[0], deadlines[1])
+	}
+	if d := deadlines[0]; d.Before(before.Add(timeout)) || d.After(after.Add(timeout)) {
+		t.Fatalf("deadline %v not within [%v, %v]", d, before.Add(timeout), after.Add(timeout))
+	}
+}
+
+// A panicking sender costs its message a provider_error, not the process;
+// the panic value (which may hold anything) is not logged.
+func TestSenderPanicIsContained(t *testing.T) {
+	f := newServerFixture(func(o *Options) {
+		o.Senders[ProviderFCM] = senderFunc(func(_ context.Context, m *Message) error {
+			if m.Token == "bad" {
+				panic("SECRET-PANIC " + m.Token)
+			}
+			return nil
+		})
+	})
+	_, resp := f.push(t, peer, "", req(fcmMsg("bad"), fcmMsg("good")))
+	if got := results(resp); got != "provider_error,ok" {
+		t.Fatalf("results = %s", got)
+	}
+	log := f.log.String()
+	if strings.Contains(log, "SECRET") || !strings.Contains(log, `"reason":"panic"`) || !strings.Contains(log, `"token":"`+TokenTag("bad")+`"`) {
+		t.Fatalf("log = %s", log)
 	}
 }
 
@@ -365,5 +404,71 @@ func TestHealthz(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || rec.Code != 200 || body.Status != "ok" ||
 		body.Version == "" || body.Providers["apns"] || !body.Providers["fcm"] {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+}
+
+// A trusted proxy that appends its own X-Forwarded-For line (HAProxy's
+// option forwardfor) puts the real client in the last line; the client's
+// own first line must not choose its address (review Important 1).
+func TestClientIPJoinsHeaderLines(t *testing.T) {
+	f := newServerFixture(func(o *Options) { o.TrustedProxies = []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")} })
+	r := httptest.NewRequest("POST", "/v1/push", nil)
+	r.RemoteAddr = "10.0.0.2:1000"
+	r.Header.Add("X-Forwarded-For", "203.0.113.99")
+	r.Header.Add("X-Forwarded-For", "198.51.100.7, 10.0.0.3")
+	if got := f.srv.clientIP(r); got != "198.51.100.7" {
+		t.Fatalf("clientIP = %s; want 198.51.100.7", got)
+	}
+}
+
+// Strict decoding also refuses data after the first JSON value, and a body
+// over the cap is 413 even when its first value ends below the cap.
+func TestRequestTrailingData(t *testing.T) {
+	f := newServerFixture(nil)
+	one, _ := json.Marshal(req(fcmMsg("a")))
+	for name, c := range map[string]struct {
+		body string
+		code int
+	}{
+		"junk":        {string(one) + " junk", 400},
+		"second":      {string(one) + string(one), 400},
+		"padded":      {string(one) + strings.Repeat(" ", MaxBodyBytes), 413},
+		"newline end": {string(one) + "\n", 200},
+	} {
+		rec, _ := f.push(t, peer, "", c.body)
+		if rec.Code != c.code {
+			t.Errorf("%s: %d %s; want %d", name, rec.Code, rec.Body, c.code)
+		}
+	}
+	if f.fcm.count() != 1 {
+		t.Fatalf("sends = %d; want 1 (only the clean request)", f.fcm.count())
+	}
+}
+
+// Malformed messages spend the address budget too, and messages refused by
+// the address limit are logged as at most one summary line a second, so an
+// anonymous client cannot make the relay write unbounded logs.
+func TestMalformedSpendAddressBudget(t *testing.T) {
+	f := newServerFixture(func(o *Options) { o.IPPerMinute = 3 })
+	bad := fcmMsg("a b")
+	if _, resp := f.push(t, peer, "", req(bad, bad, bad, fcmMsg("ok"))); results(resp) != "invalid_token,invalid_token,invalid_token,rate_limited" {
+		t.Fatalf("results = %s", results(resp))
+	}
+	if f.fcm.count() != 0 {
+		t.Fatalf("sends = %d", f.fcm.count())
+	}
+	for i := 0; i < 50; i++ {
+		f.push(t, peer, "", req(bad, bad, bad, bad, bad))
+	}
+	if n := strings.Count(f.log.String(), "\n"); n != 4 {
+		t.Fatalf("%d log lines; want 3 invalid + 1 summary:\n%s", n, f.log)
+	}
+	if !strings.Contains(f.log.String(), `"msg":"push_limited","reason":"address","count":1`) {
+		t.Fatalf("log = %s", f.log)
+	}
+	f.clk.Advance(time.Second)
+	f.push(t, peer, "", req(bad))
+	if !strings.Contains(f.log.String(), `"msg":"push_limited","reason":"address","count":251`) {
+		t.Fatalf("the second summary does not count the dropped lines:\n%s", f.log)
 	}
 }

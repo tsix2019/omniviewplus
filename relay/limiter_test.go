@@ -2,6 +2,7 @@ package relay
 
 import (
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -95,32 +96,44 @@ func TestLimiterCapsBuckets(t *testing.T) {
 	}
 }
 
-// Run with -race: Allow, the sweeps and Len share one table.
+// Run with -race: Allow, the sweeps and Len share one table. The clock
+// stands still during each round, so every key is allowed exactly its
+// capacity, however the calls interleave; the second round starts after a
+// minute, so its first calls sweep the refilled buckets concurrently.
 func TestLimiterConcurrent(t *testing.T) {
 	clk := clock.NewFake(time.Unix(1_790_000_000, 0))
 	l := NewLimiter(clk, 30)
 	l.maxKeys = 50
-	done := make(chan int)
-	for g := 0; g < 8; g++ {
-		go func(g int) {
-			n := 0
-			for i := 0; i < 200; i++ {
-				if l.Allow(fmt.Sprint("k", (g*200+i)%40)) {
-					n++
+	for round := 0; round < 2; round++ {
+		var mu sync.Mutex
+		allowed := map[string]int{}
+		var wg sync.WaitGroup
+		for g := 0; g < 8; g++ {
+			wg.Add(1)
+			go func(g int) {
+				defer wg.Done()
+				for i := 0; i < 200; i++ {
+					key := fmt.Sprint("k", (g*200+i)%40) // 40 calls per key in all
+					if l.Allow(key) {
+						mu.Lock()
+						allowed[key]++
+						mu.Unlock()
+					}
+					if i%50 == 0 {
+						_ = l.Len()
+					}
 				}
-				if i%50 == 0 {
-					clk.Advance(time.Minute)
-					_ = l.Len()
-				}
+			}(g)
+		}
+		wg.Wait()
+		if len(allowed) != 40 || l.Len() != 40 {
+			t.Fatalf("round %d: %d keys allowed, Len %d; want 40, 40", round, len(allowed), l.Len())
+		}
+		for k, n := range allowed {
+			if n != 30 {
+				t.Fatalf("round %d: key %s allowed %d times; want its capacity 30", round, k, n)
 			}
-			done <- n
-		}(g)
-	}
-	total := 0
-	for g := 0; g < 8; g++ {
-		total += <-done
-	}
-	if total == 0 || l.Len() > 50 {
-		t.Fatalf("allowed %d, Len %d", total, l.Len())
+		}
+		clk.Advance(time.Minute)
 	}
 }

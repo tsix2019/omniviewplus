@@ -55,6 +55,10 @@ func TestCheckRejects(t *testing.T) {
 		"key uppercase": func(m *Message) { m.Data = map[string]string{"Hub": "x"} },
 		"long value":    func(m *Message) { m.Data = map[string]string{"hub": strings.Repeat("x", 257)} },
 		"collapse key":  func(m *Message) { m.CollapseKey = strings.Repeat("x", 65) },
+		"key google":    func(m *Message) { m.Data = map[string]string{"googlex": "x"} },
+		"key gcm":       func(m *Message) { m.Data = map[string]string{"gcm_id": "x"} },
+		"collapse ctl":  func(m *Message) { m.CollapseKey = "alert\r\n9" },
+		"collapse utf8": func(m *Message) { m.CollapseKey = "alert-é" },
 	}
 	for name, mutate := range other {
 		m := valid()
