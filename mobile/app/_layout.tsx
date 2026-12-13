@@ -13,6 +13,7 @@ import { installNetworkManagers } from '@/data/network';
 // data from disk when it is signed out, removed or signed in as another user.
 import { persistOptions } from '@/data/persist';
 import { applyLanguage, initI18n } from '@/i18n';
+import { LockGate, LockGuard } from '@/security/LockGate';
 import { useStoresHydrated } from '@/stores/hydration';
 import { usePrefs } from '@/stores/prefs';
 import { ThemeProvider, useTheme } from '@/theme/ThemeProvider';
@@ -61,11 +62,17 @@ export default function RootLayout() {
 
   // The persisted cache is restored only now, after the hub list is read:
   // each cached query is checked against the user signed in to its hub.
+  // The app lock (P4-h) is an overlay drawn in the same frame as the screens,
+  // so with the lock on not one frame of data shows on a cold start; links
+  // such as ovp://pair open behind it and wait until the owner unlocks.
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <PersistQueryClientProvider client={queryClient} persistOptions={persistOptions}>
         <ThemeProvider>
-          <RootStack />
+          <LockGuard>
+            <RootStack />
+          </LockGuard>
+          <LockGate />
         </ThemeProvider>
       </PersistQueryClientProvider>
     </GestureHandlerRootView>

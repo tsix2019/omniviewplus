@@ -449,7 +449,10 @@
     "noHardware": "此设备没有生物识别传感器。",
     "notEnrolled": "请先在系统设置中录入面容或指纹。",
     "confirmEnable": "验证以开启应用锁",
-    "confirmDisable": "验证以关闭应用锁"
+    "confirmDisable": "验证以关闭应用锁",
+    "lockedOut": "失败次数过多。请用设备密码解锁，或稍后再试。",
+    "unavailable": "此设备没有可用的面容、指纹或锁屏密码。请先在系统设置中设置，再点「解锁」。",
+    "passcodeOnly": "当前没有录入面容或指纹，将用设备密码解锁 App。"
   },
   "statusPages": {
     "title": "状态页",

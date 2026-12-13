@@ -449,7 +449,10 @@
     "noHardware": "This device has no biometric sensor.",
     "notEnrolled": "Set up Face ID, Touch ID or a fingerprint in the system settings first.",
     "confirmEnable": "Confirm to turn on the app lock",
-    "confirmDisable": "Confirm to turn off the app lock"
+    "confirmDisable": "Confirm to turn off the app lock",
+    "lockedOut": "Too many failed attempts. Unlock with the device passcode or try again later.",
+    "unavailable": "This device has no Face ID, fingerprint or passcode the app can use. Set one up in the system settings, then tap Unlock.",
+    "passcodeOnly": "No Face ID, Touch ID or fingerprint is set up now, so the device passcode unlocks the app."
   },
   "statusPages": {
     "title": "Status pages",
