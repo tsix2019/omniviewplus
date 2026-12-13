@@ -37,14 +37,17 @@ export function parseHttpUrl(url: string): HttpUrl | null {
   return { scheme, host, port, origin: `${scheme}://${host}${port === '' ? '' : `:${port}`}`, rest: m[3] };
 }
 
+const RELEASE_HOSTS = new Set(['github.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com']);
+
 /**
  * Hosts GitHub serves release files from: the download link itself
- * (github.com) and the storage it redirects to (objects.githubusercontent.com,
- * release-assets.githubusercontent.com).
+ * (github.com) and the storage it redirects to. Other *.githubusercontent.com
+ * hosts (raw, gist, user-images) serve user content and are not included.
+ * This only keeps requests away from third parties; it is not a trust check:
+ * a download is trusted only once its signature and checksum verify.
  */
 export function isGitHubDownloadHost(host: string): boolean {
-  const h = host.toLowerCase();
-  return h === 'github.com' || (h.endsWith('.githubusercontent.com') && h.length > '.githubusercontent.com'.length);
+  return RELEASE_HOSTS.has(host.toLowerCase());
 }
 
 /** An https URL on a GitHub download host, as the releases API reports asset links. */

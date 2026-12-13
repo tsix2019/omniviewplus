@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { fetch as expoFetch } from 'expo/fetch';
 import * as ed from '@noble/ed25519';
 
 import { meta } from '@/config/meta';
@@ -199,6 +200,44 @@ describe('defaultCheckDeps', () => {
     expect(defaultCheckDeps().mirror).toBe('');
   });
 
+  it('sends the API query and the small downloads without cookies and with a timeout (review I1, I2)', async () => {
+    const realFetch = global.fetch;
+    const body = new TextEncoder().encode(
+      JSON.stringify({ tag_name: 'v1.3.0', html_url: PAGE, body: '', assets: [] }),
+    );
+    const spy = jest.fn(async () => ({
+      ok: true,
+      status: 200,
+      url: 'https://api.github.com/repos/tsix2019/omniviewplus/releases/latest',
+      headers: { get: () => null },
+      body: null,
+      arrayBuffer: async () => body.slice().buffer,
+    }));
+    global.fetch = spy as unknown as typeof fetch;
+    try {
+      await expect(defaultCheckDeps().fetchRelease()).resolves.toMatchObject({ version: '1.3.0' });
+      expect(spy).toHaveBeenCalledWith(
+        'https://api.github.com/repos/tsix2019/omniviewplus/releases/latest',
+        expect.objectContaining({ credentials: 'omit', signal: expect.any(AbortSignal) }),
+      );
+    } finally {
+      global.fetch = realFetch;
+    }
+
+    (expoFetch as unknown as jest.Mock).mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      headers: { get: () => null },
+      body: null,
+      arrayBuffer: async () => new ArrayBuffer(3),
+    });
+    await defaultCheckDeps().fetchBytes('https://github.com/dl/SHA256SUMS', MAX_SUMS_BYTES);
+    expect(expoFetch).toHaveBeenCalledWith(
+      'https://github.com/dl/SHA256SUMS',
+      expect.objectContaining({ credentials: 'omit', redirect: 'manual', signal: expect.any(AbortSignal) }),
+    );
+  });
+
   it('reads the app version from the build', () => {
     expect(currentAppVersion()).toBe('0.0.0-test');
   });
@@ -231,10 +270,23 @@ describe('autoCheckForUpdate', () => {
     clear.mockRestore();
   });
 
-  it('does not record a failed check, so the next launch tries again', async () => {
+  it('does not record a network failure, so the next launch tries again', async () => {
+    const d = deps({
+      fetchRelease: async () => {
+        throw new ReleaseError('network', 'offline');
+      },
+    });
+    await expect(autoCheckForUpdate(1e13, d)).resolves.toEqual({ status: 'error', reason: 'network' });
+    expect(useUpdateStatus.getState().lastCheckAt).toBe(0);
+  });
+
+  it('records a failure that a retry cannot fix, so it is not repeated on every launch (review M1)', async () => {
+    useUpdateStatus.getState().recordCheck(5, '1.2.0');
     const d = deps({ publicKey: ZERO_KEY });
     await expect(autoCheckForUpdate(1e13, d)).resolves.toEqual({ status: 'error', reason: 'no_key' });
-    expect(useUpdateStatus.getState().lastCheckAt).toBe(0);
+    expect(useUpdateStatus.getState()).toMatchObject({ lastCheckAt: 1e13, latestVersion: '1.2.0' });
+    await expect(autoCheckForUpdate(1e13 + 1000, d)).resolves.toBeNull();
+    expect(d.fetchRelease).toHaveBeenCalledTimes(1);
   });
 
   it('never runs in the store channel', async () => {

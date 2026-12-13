@@ -8,7 +8,7 @@ import { whenStoreLoaded } from '@/stores/persistSafety';
 import { usePrefs } from '@/stores/prefs';
 
 import { decodeBase64 } from './base64';
-import { guardedFetcher } from './download';
+import { guardedFetcher, timedFetcher } from './download';
 import { isGitHubDownloadUrl, parseHttpUrl } from './hosts';
 import { clearStaleDownloads } from './install';
 import {
@@ -163,17 +163,25 @@ export function defaultCheckDeps(): CheckDeps {
     mirror: isValidMirror(mirror) ? mirror.trim() : '',
     publicKey: meta.releasePublicKey,
     releasesUrl: releasesUrlFor(features),
-    fetchRelease: () => fetchLatestRelease(),
+    // No cookies, bounded by timeouts (review I1, I2).
+    fetchRelease: () => fetchLatestRelease(timedFetcher()),
     fetchBytes: (url, maxBytes) => fetchBytes(url, maxBytes, fetcher),
   };
 }
 
-/** Records a check that reached GitHub; failed checks are not recorded, so the next launch tries again. */
+/**
+ * Records a check for the once-a-day rule. A network failure is not recorded,
+ * so the next launch tries again; a failure a retry cannot fix (no key, a bad
+ * signature or answer, an unlisted APK) counts as a check, so it is not
+ * repeated on every launch (review M1). Failures keep the last known version.
+ */
 export function recordCheckResult(result: CheckResult, at: number): void {
-  if (result.status === 'error') return;
-  useUpdateStatus
-    .getState()
-    .recordCheck(at, result.status === 'latest' ? result.latestVersion : result.offer.version);
+  const status = useUpdateStatus.getState();
+  if (result.status === 'error') {
+    if (result.reason !== 'network') status.recordCheck(at, status.latestVersion);
+    return;
+  }
+  status.recordCheck(at, result.status === 'latest' ? result.latestVersion : result.offer.version);
 }
 
 /**

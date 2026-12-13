@@ -44,7 +44,7 @@ function installDeps(over: Partial<InstallDeps> = {}): InstallDeps {
       delete: jest.fn(),
     })),
     openInstaller: jest.fn(async () => undefined),
-    whenUnobscured: async () => undefined,
+    whenForeground: async () => undefined,
     clearDownloads: jest.fn(),
     ...over,
   };
@@ -121,5 +121,50 @@ describe('useUpdater', () => {
     await act(() => result.current.install(OFFER));
     expect(result.current.state).toEqual({ phase: 'installFailed', offer: OFFER, reason: 'checksum' });
     expect(install.openInstaller).not.toHaveBeenCalled();
+  });
+
+  it('ignores a second check or install while one is running (review M5)', async () => {
+    let finish: () => void = () => undefined;
+    const fetchRelease = jest.fn(
+      () =>
+        new Promise<Awaited<ReturnType<CheckDeps['fetchRelease']>>>((resolve) => {
+          finish = () =>
+            resolve({ version: '1.3.0', tag: 'v1.3.0', pageUrl: OFFER.pageUrl, notes: '', assets: [] });
+        }),
+    );
+    const install = installDeps();
+    const { result } = await renderHook(() =>
+      useUpdater(deps({ checkDeps: () => checkDeps({ fetchRelease }), installDeps: install })),
+    );
+    let first: Promise<void> = Promise.resolve();
+    await act(async () => {
+      first = result.current.check();
+      await Promise.resolve();
+    });
+    expect(result.current.state).toEqual({ phase: 'checking' });
+    await act(() => result.current.check());
+    await act(() => result.current.install(OFFER));
+    expect(fetchRelease).toHaveBeenCalledTimes(1);
+    expect(install.download).not.toHaveBeenCalled();
+    await act(async () => {
+      finish();
+      await first;
+    });
+    expect(result.current.state).toMatchObject({ phase: 'result' });
+  });
+
+  it('can check and install again after a failed install', async () => {
+    const download = jest
+      .fn()
+      .mockRejectedValueOnce(new Error('timed out'))
+      .mockResolvedValue({ contentUri: 'content://apk', sha256: async () => OFFER.sha256, delete: jest.fn() });
+    const install = installDeps({ download });
+    const { result } = await renderHook(() => useUpdater(deps({ installDeps: install })));
+    await act(() => result.current.install(OFFER));
+    expect(result.current.state).toEqual({ phase: 'installFailed', offer: OFFER, reason: 'download' });
+    await act(() => result.current.install(OFFER));
+    expect(install.openInstaller).toHaveBeenCalledTimes(1);
+    await act(() => result.current.check());
+    expect(result.current.state).toMatchObject({ phase: 'result', result: { status: 'available' } });
   });
 });

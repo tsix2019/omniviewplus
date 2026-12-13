@@ -42,6 +42,10 @@ describe('isGitHubDownloadUrl', () => {
     expect(isGitHubDownloadUrl('https://github.com.evil.example/x')).toBe(false);
     expect(isGitHubDownloadUrl('https://evilgithub.com/x')).toBe(false);
     expect(isGitHubDownloadUrl('https://githubusercontent.com/x')).toBe(false);
+    // Hosts that serve user content are not release storage (review M3).
+    expect(isGitHubDownloadUrl('https://raw.githubusercontent.com/x')).toBe(false);
+    expect(isGitHubDownloadUrl('https://gist.githubusercontent.com/x')).toBe(false);
+    expect(isGitHubDownloadUrl('https://user-images.githubusercontent.com/x')).toBe(false);
     expect(isGitHubDownloadUrl('https://x.githubusercontent.com.evil.example/x')).toBe(false);
   });
 });

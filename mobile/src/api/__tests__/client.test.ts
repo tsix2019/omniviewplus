@@ -54,6 +54,26 @@ describe('createApiClient', () => {
     expect(calls[0].init.body).toBeUndefined();
   });
 
+  it('never sends or stores cookies: the hub authenticates the phone by its bearer token', async () => {
+    const { calls, fetchImpl } = recorder(fakeResponse(200, {}));
+    const api = createApiClient({ baseUrl: 'https://hub.example.com', getToken: () => 'ovp_mob_abc', fetchImpl });
+    await api.get('/a');
+    await api.post('/b', { x: 1 }, { auth: false });
+    expect(calls.map((c) => c.init.credentials)).toEqual(['omit', 'omit']);
+  });
+
+  it('passes credentials: omit to the platform fetch by default', async () => {
+    const realFetch = global.fetch;
+    const spy = jest.fn(async () => fakeResponse(200, {}));
+    global.fetch = spy as unknown as typeof fetch;
+    try {
+      await createApiClient({ baseUrl: 'https://hub.example.com' }).get('/a');
+      expect(spy).toHaveBeenCalledWith('https://hub.example.com/a', expect.objectContaining({ credentials: 'omit' }));
+    } finally {
+      global.fetch = realFetch;
+    }
+  });
+
   it('sends no Authorization header without a token or with auth: false', async () => {
     const { calls, fetchImpl } = recorder(fakeResponse(200, {}));
     await createApiClient({ baseUrl: 'http://h', getToken: () => null, fetchImpl }).get('/a');

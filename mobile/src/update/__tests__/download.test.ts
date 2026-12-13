@@ -2,8 +2,18 @@ import { createHash } from 'node:crypto';
 
 import { fetch as expoFetch } from 'expo/fetch';
 
-import { downloadToStorage, guardedFetcher, MAX_REDIRECTS, type RawFetch, type UpdateStorage } from '../download';
-import { fetchBytes, MAX_SUMS_BYTES, ReleaseError, type FetchResponse } from '../release';
+import {
+  APK_TIMEOUTS,
+  downloadToStorage,
+  guardedFetcher,
+  MAX_REDIRECTS,
+  SMALL_FILE_TIMEOUTS,
+  timedFetcher,
+  type RawFetch,
+  type SignalFetch,
+  type UpdateStorage,
+} from '../download';
+import { fetchBytes, fetchLatestRelease, MAX_SUMS_BYTES, ReleaseError, type FetchResponse } from '../release';
 
 const GH = 'https://github.com/tsix2019/omniviewplus/releases/download/v0.6.0/OmniViewPlus_0.6.0_android.apk';
 const STORAGE_HOST = 'https://release-assets.githubusercontent.com/blob?sig=1';
@@ -48,8 +58,9 @@ function response(s: Served): FetchResponse & { cancel: jest.Mock } {
 
 /** A raw fetch that serves `routes` by URL and records every request. */
 function server(routes: Record<string, Served>) {
-  const raw = jest.fn(async (url: string, init: { headers: Record<string, string>; redirect: 'manual' }) => {
+  const raw = jest.fn(async (url: string, init: Parameters<RawFetch>[1]) => {
     expect(init.redirect).toBe('manual');
+    expect(init.credentials).toBe('omit');
     const route = routes[url];
     if (route === undefined) throw new Error(`unexpected request to ${url}`);
     return response(route);
@@ -136,10 +147,18 @@ describe('guardedFetcher', () => {
     });
   });
 
-  it('uses expo/fetch with manual redirects by default', async () => {
+  it('uses expo/fetch with manual redirects, no cookies and an abort signal by default', async () => {
     (expoFetch as unknown as jest.Mock).mockResolvedValueOnce(response({ chunks: [bytes('x')] }));
-    await guardedFetcher()(GH, { headers: { 'User-Agent': 'OmniViewPlus' } });
-    expect(expoFetch).toHaveBeenCalledWith(GH, { headers: { 'User-Agent': 'OmniViewPlus' }, redirect: 'manual' });
+    const res = await guardedFetcher()(GH, { headers: { 'User-Agent': 'OmniViewPlus' } });
+    expect(expoFetch).toHaveBeenCalledWith(GH, {
+      headers: { 'User-Agent': 'OmniViewPlus' },
+      redirect: 'manual',
+      credentials: 'omit',
+      signal: expect.any(AbortSignal),
+    });
+    // Reading to the end stops the timers.
+    const reader = res.body!.getReader();
+    while (!(await reader.read()).done);
   });
 });
 
@@ -208,5 +227,124 @@ describe('downloadToStorage', () => {
     }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ReleaseError);
     expect(String((err as Error).message)).not.toMatch(/secret-path|evil|token123/);
+  });
+});
+
+/** A reader whose read() never settles until the signal aborts (if the fake honours it at all). */
+function stalled(afterChunks: Uint8Array[] = []): FetchResponse & { cancel: jest.Mock } {
+  return { ...response({}), ...stallingBody(afterChunks) };
+}
+
+function stallingBody(chunks: Uint8Array[]) {
+  const cancel = jest.fn(async () => undefined);
+  return {
+    cancel,
+    body: {
+      getReader: () => ({
+        read: () => {
+          const value = chunks.shift();
+          return value !== undefined ? Promise.resolve({ done: false, value }) : new Promise<never>(() => undefined);
+        },
+        cancel,
+      }),
+    },
+  };
+}
+
+describe('timeouts (review I1)', () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('gives up when no bytes arrive for the idle timeout and aborts the request', async () => {
+    let signal: AbortSignal | undefined;
+    const raw = jest.fn(async (_url: string, init: Parameters<RawFetch>[1]) => {
+      signal = init.signal;
+      return stalled([bytes('x')]);
+    }) as jest.Mock & RawFetch;
+    const done = fetchBytes(GH, MAX_SUMS_BYTES, guardedFetcher(raw)).catch((e: unknown) => e);
+    await jest.advanceTimersByTimeAsync(SMALL_FILE_TIMEOUTS.idleMs + 1);
+    expect(await done).toMatchObject({ reason: 'network' });
+    expect(signal?.aborted).toBe(true);
+  });
+
+  it('gives up when the server never answers', async () => {
+    const raw = jest.fn(() => new Promise<never>(() => undefined)) as unknown as RawFetch;
+    const done = guardedFetcher(raw)(GH).catch((e: unknown) => e);
+    await jest.advanceTimersByTimeAsync(SMALL_FILE_TIMEOUTS.idleMs + 1);
+    expect(await done).toMatchObject({ reason: 'network' });
+  });
+
+  it('keeps going while bytes arrive, but stops at the overall ceiling', async () => {
+    // One byte every idle/2: never idle, but endless.
+    let reads = 0;
+    const endless: FetchResponse = {
+      ...response({}),
+      body: {
+        getReader: () => ({
+          read: () =>
+            new Promise((resolve) => {
+              reads++;
+              setTimeout(() => resolve({ done: false, value: new Uint8Array(1) }), SMALL_FILE_TIMEOUTS.idleMs / 2);
+            }),
+          cancel: async () => undefined,
+        }),
+      },
+    };
+    const done = fetchBytes(GH, MAX_SUMS_BYTES, guardedFetcher(async () => endless)).catch((e: unknown) => e);
+    await jest.advanceTimersByTimeAsync(SMALL_FILE_TIMEOUTS.totalMs + SMALL_FILE_TIMEOUTS.idleMs);
+    expect(await done).toMatchObject({ reason: 'network' });
+    expect(reads).toBeGreaterThan(2);
+  });
+
+  it('deletes the partial APK when the download stalls, and a retry works', async () => {
+    const { storage, files } = memoryStorage();
+    const first = downloadToStorage(GH, 'app.apk', 100, {
+      fetcher: guardedFetcher(async () => stalled([bytes('half')]), APK_TIMEOUTS),
+      storage,
+    }).catch((e: unknown) => e);
+    await jest.advanceTimersByTimeAsync(APK_TIMEOUTS.idleMs + 1);
+    expect(await first).toMatchObject({ reason: 'network' });
+    expect(files.get('app.apk')).toMatchObject({ closed: true, deleted: true });
+
+    const retry = await downloadToStorage(GH, 'app.apk', 100, {
+      fetcher: guardedFetcher(server({ [GH]: { chunks: [bytes('whole')] } }), APK_TIMEOUTS),
+      storage,
+    });
+    expect(await retry.sha256()).toBe(createHash('sha256').update('whole').digest('hex'));
+  });
+
+  it('clears its timers once the body is read', async () => {
+    const res = await guardedFetcher(server({ [GH]: { chunks: [bytes('x')] } }))(GH);
+    const reader = res.body!.getReader();
+    while (!(await reader.read()).done);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+});
+
+describe('timedFetcher', () => {
+  it('sends no cookies and an abort signal, and bounds the GitHub API query', async () => {
+    jest.useFakeTimers();
+    try {
+      const inner = jest.fn(() => new Promise<never>(() => undefined)) as unknown as SignalFetch & jest.Mock;
+      const done = fetchLatestRelease(timedFetcher(inner)).catch((e: unknown) => e);
+      await jest.advanceTimersByTimeAsync(SMALL_FILE_TIMEOUTS.idleMs + 1);
+      expect(await done).toMatchObject({ reason: 'network' });
+      expect(inner).toHaveBeenCalledWith(expect.stringContaining('api.github.com'), {
+        headers: expect.objectContaining({ 'User-Agent': 'OmniViewPlus' }),
+        credentials: 'omit',
+        signal: expect.any(AbortSignal),
+      });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('keeps the final URL so the API host check still applies', async () => {
+    const res = { ...response({ chunks: [bytes('{}')] }), url: 'https://evil.example/x' };
+    await expect(fetchLatestRelease(timedFetcher(async () => res))).rejects.toMatchObject({ reason: 'bad_response' });
   });
 });

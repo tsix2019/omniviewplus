@@ -163,6 +163,25 @@ describe('fetchLatestRelease', () => {
   });
 });
 
+describe('the default fetcher', () => {
+  const realFetch = global.fetch;
+  afterEach(() => {
+    global.fetch = realFetch;
+  });
+
+  it('sends no cookies (review I2)', async () => {
+    const f = fake(JSON.stringify(RAW));
+    const spy = jest.fn(async () => f.response);
+    global.fetch = spy as unknown as typeof fetch;
+    await fetchLatestRelease();
+    await fetchBytes('https://github.com/x/SHA256SUMS', MAX_SUMS_BYTES);
+    expect(spy).toHaveBeenCalledTimes(2);
+    for (const call of spy.mock.calls as unknown as [string, { credentials?: string }][]) {
+      expect(call[1].credentials).toBe('omit');
+    }
+  });
+});
+
 describe('downloads', () => {
   it('uses the same caps as internal/ghrelease', () => {
     expect(MAX_API_BYTES).toBe(4 << 20);

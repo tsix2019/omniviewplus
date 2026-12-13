@@ -68,6 +68,13 @@ describe('prefs store', () => {
     expect(usePrefs.getState().widgetDevices).toEqual({ h2: [99] });
   });
 
+  it('refuses widget device ids that a restore would drop (review M6)', () => {
+    for (const id of [0, -1, 1.5, Number.NaN, Number.MAX_SAFE_INTEGER + 1]) {
+      expect(usePrefs.getState().toggleWidgetDevice('h1', id)).toBe(false);
+    }
+    expect(usePrefs.getState().widgetDevices).toEqual({});
+  });
+
   it('drops a hub whose last widget device is removed', () => {
     usePrefs.getState().toggleWidgetDevice('h1', 1);
     usePrefs.getState().toggleWidgetDevice('h1', 1);

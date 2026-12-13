@@ -74,8 +74,12 @@ export class ReleaseError extends Error {
   }
 }
 
-// Looked up at call time so tests can replace the global.
-const defaultFetcher: Fetcher = (url, init) => fetch(url, init) as unknown as Promise<FetchResponse>;
+// Looked up at call time so tests can replace the global. Never with cookies:
+// fetch defaults to the app-wide cookie jar, and a cookie set by GitHub or a
+// mirror would identify the phone across checks (review I2; Go's client never
+// uses a jar either).
+const defaultFetcher: Fetcher = (url, init) =>
+  fetch(url, { ...init, credentials: 'omit' }) as unknown as Promise<FetchResponse>;
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null;

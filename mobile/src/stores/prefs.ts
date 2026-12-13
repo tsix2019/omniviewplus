@@ -43,7 +43,10 @@ export interface PrefsState {
   setUpdateAutoCheck(enabled: boolean): void;
   /** Stores the mirror trimmed; callers check it with isValidMirror (@/update/store) first. */
   setUpdateMirror(mirror: string): void;
-  /** Adds or removes a widget device; false (and no change) when the hub already has MAX_WIDGET_DEVICES. */
+  /**
+   * Adds or removes a widget device; false (and no change) when the hub
+   * already has MAX_WIDGET_DEVICES or the id is not a positive integer.
+   */
   toggleWidgetDevice(hubId: string, deviceId: number): boolean;
   forgetWidgetHub(hubId: string): void;
 }
@@ -86,6 +89,11 @@ function oneOf<T>(allowed: readonly T[], value: unknown, fallback: T): T {
   return allowed.includes(value as T) ? (value as T) : fallback;
 }
 
+/** A device id the widget store keeps: the same rule as restoreWidgetDevices. */
+function isWidgetDeviceId(id: unknown): id is number {
+  return typeof id === 'number' && Number.isSafeInteger(id) && id > 0;
+}
+
 function bool(value: unknown, fallback: boolean): boolean {
   return typeof value === 'boolean' ? value : fallback;
 }
@@ -103,7 +111,7 @@ function restoreWidgetDevices(value: unknown, fallback: Record<string, number[]>
     const kept: number[] = [];
     for (const id of ids) {
       if (kept.length >= MAX_WIDGET_DEVICES) break;
-      if (typeof id === 'number' && Number.isSafeInteger(id) && id > 0 && !kept.includes(id)) kept.push(id);
+      if (isWidgetDeviceId(id) && !kept.includes(id)) kept.push(id);
     }
     if (kept.length > 0) out[hubId] = kept;
   }
@@ -145,6 +153,7 @@ export const usePrefs = create<PrefsState>()(
       setUpdateAutoCheck: (updateAutoCheck) => set({ updateAutoCheck }),
       setUpdateMirror: (mirror) => set({ updateMirror: mirror.trim() }),
       toggleWidgetDevice: (hubId, deviceId) => {
+        if (!isWidgetDeviceId(deviceId)) return false;
         const all = get().widgetDevices;
         const current = all[hubId] ?? [];
         let next: number[];

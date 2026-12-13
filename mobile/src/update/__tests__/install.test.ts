@@ -7,7 +7,11 @@ import {
   clearStaleDownloads,
   defaultInstallDeps,
   downloadAndInstall,
+  FOREGROUND_WAIT_MS,
+  INSTALLER_TIMEOUT_MS,
   InstallError,
+  waitForForeground,
+  type ForegroundGate,
   type InstallDeps,
   type InstallStage,
 } from '../install';
@@ -39,8 +43,8 @@ function deps(bytes: Uint8Array = APK) {
     openInstaller: jest.fn(async (_uri: string) => {
       order.push('installer');
     }),
-    whenUnobscured: jest.fn(async () => {
-      order.push('unobscured');
+    whenForeground: jest.fn(async () => {
+      order.push('foreground');
     }),
     clearDownloads: jest.fn(),
   } satisfies InstallDeps;
@@ -55,7 +59,7 @@ describe('downloadAndInstall', () => {
     expect(d.download).toHaveBeenCalledWith(OFFER.apkUrl, OFFER.apkName, APK.length);
     expect(d.openInstaller).toHaveBeenCalledWith('content://apk');
     expect(stages).toEqual(['downloading', 'verifying', 'installing']);
-    expect(order).toEqual(['unobscured', 'installer', 'delete']);
+    expect(order).toEqual(['foreground', 'installer', 'delete']);
     expect(d.clearDownloads).toHaveBeenCalledTimes(1); // leftovers of an earlier run
   });
 
@@ -83,7 +87,7 @@ describe('downloadAndInstall', () => {
     const { d, file } = deps(new TextEncoder().encode('tampered apk'));
     await expect(downloadAndInstall(OFFER, () => undefined, d)).rejects.toMatchObject({ reason: 'checksum' });
     expect(file.delete).toHaveBeenCalled();
-    expect(d.whenUnobscured).not.toHaveBeenCalled();
+    expect(d.whenForeground).not.toHaveBeenCalled();
     expect(d.openInstaller).not.toHaveBeenCalled();
   });
 
@@ -98,7 +102,7 @@ describe('downloadAndInstall', () => {
   it('waits until the app lock no longer covers the app before opening the installer', async () => {
     const { d } = deps();
     let unlock: () => void = () => undefined;
-    d.whenUnobscured.mockImplementationOnce(
+    d.whenForeground.mockImplementationOnce(
       () =>
         new Promise<void>((resolve) => {
           unlock = resolve;
@@ -129,7 +133,7 @@ describe('downloadAndInstall', () => {
   it('runs one install at a time', async () => {
     const { d } = deps();
     let release: () => void = () => undefined;
-    d.whenUnobscured.mockImplementationOnce(
+    d.whenForeground.mockImplementationOnce(
       () =>
         new Promise<void>((resolve) => {
           release = resolve;
@@ -137,7 +141,7 @@ describe('downloadAndInstall', () => {
     );
     const first = downloadAndInstall(OFFER, () => undefined, d);
     await expect(downloadAndInstall(OFFER, () => undefined, d)).rejects.toMatchObject({ reason: 'download' });
-    await new Promise((r) => setTimeout(r, 0)); // let the first install reach whenUnobscured
+    await new Promise((r) => setTimeout(r, 0)); // let the first install reach whenForeground
     release();
     await first;
     expect(d.download).toHaveBeenCalledTimes(1);
@@ -145,14 +149,14 @@ describe('downloadAndInstall', () => {
 });
 
 describe('clearStaleDownloads', () => {
-  it('clears leftovers, never while an install is running, and never throws', async () => {
+  it('clears leftovers, defers while an install is running, and never throws', async () => {
     const clearDownloads = jest.fn();
     clearStaleDownloads({ clearDownloads });
     expect(clearDownloads).toHaveBeenCalledTimes(1);
 
     const { d } = deps();
     let release: () => void = () => undefined;
-    d.whenUnobscured.mockImplementationOnce(
+    d.whenForeground.mockImplementationOnce(
       () =>
         new Promise<void>((resolve) => {
           release = resolve;
@@ -161,9 +165,11 @@ describe('clearStaleDownloads', () => {
     const running = downloadAndInstall(OFFER, () => undefined, d);
     clearStaleDownloads({ clearDownloads });
     expect(clearDownloads).toHaveBeenCalledTimes(1);
-    await new Promise((r) => setTimeout(r, 0)); // let the install reach whenUnobscured
+    await new Promise((r) => setTimeout(r, 0)); // let the install reach whenForeground
     release();
     await running;
+    // Skipped while busy, not forever: it runs once the install is over (review I1).
+    expect(clearDownloads).toHaveBeenCalledTimes(2);
 
     expect(() =>
       clearStaleDownloads({
@@ -183,5 +189,110 @@ describe('defaultInstallDeps.openInstaller', () => {
       type: 'application/vnd.android.package-archive',
       flags: 1,
     });
+  });
+});
+
+describe('bounded waits (review I1)', () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('gives up on an installer start that never returns, deletes the file and allows a retry', async () => {
+    const { d, file } = deps();
+    d.openInstaller.mockImplementationOnce(() => new Promise<never>(() => undefined));
+    const first = downloadAndInstall(OFFER, () => undefined, d).catch((e: unknown) => e);
+    await jest.advanceTimersByTimeAsync(INSTALLER_TIMEOUT_MS + 1);
+    expect(await first).toMatchObject({ reason: 'installer' });
+    expect(file.delete).toHaveBeenCalled();
+
+    await expect(downloadAndInstall(OFFER, () => undefined, d)).resolves.toBeUndefined();
+    expect(d.openInstaller).toHaveBeenCalledTimes(2);
+  });
+
+  it('gives up when the user does not come back to the app, without opening the installer', async () => {
+    const { d, file } = deps();
+    d.whenForeground.mockImplementationOnce(() => new Promise<never>(() => undefined));
+    const first = downloadAndInstall(OFFER, () => undefined, d).catch((e: unknown) => e);
+    await jest.advanceTimersByTimeAsync(FOREGROUND_WAIT_MS + 1);
+    expect(await first).toMatchObject({ reason: 'installer' });
+    expect(d.openInstaller).not.toHaveBeenCalled();
+    expect(file.delete).toHaveBeenCalled();
+    await expect(downloadAndInstall(OFFER, () => undefined, d)).resolves.toBeUndefined();
+  });
+
+  it('clears its timers after a normal install', async () => {
+    const { d } = deps();
+    await downloadAndInstall(OFFER, () => undefined, d);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+});
+
+describe('waitForForeground', () => {
+  function gate(initial: string, obscured = false) {
+    const listeners = new Set<(s: string) => void>();
+    let state = initial;
+    let hidden = obscured;
+    let unlock: () => void = () => undefined;
+    const g: ForegroundGate = {
+      currentState: () => state,
+      onChange: (fn) => {
+        listeners.add(fn);
+        return () => listeners.delete(fn);
+      },
+      whenUnobscured: () =>
+        hidden
+          ? new Promise<void>((resolve) => {
+              unlock = () => {
+                hidden = false;
+                resolve();
+              };
+            })
+          : Promise.resolve(),
+      isObscured: () => hidden,
+    };
+    return {
+      g,
+      listeners,
+      set(next: string) {
+        state = next;
+        for (const fn of [...listeners]) fn(next);
+      },
+      unlock: () => unlock(),
+    };
+  }
+
+  async function settled(p: Promise<void>): Promise<boolean> {
+    let done = false;
+    void p.then(() => {
+      done = true;
+    });
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+    return done;
+  }
+
+  it('resolves at once in the foreground with nothing covering the app', async () => {
+    expect(await settled(waitForForeground(gate('active').g))).toBe(true);
+  });
+
+  it('waits for the app to come back to the foreground (app lock off, Home pressed)', async () => {
+    const t = gate('background');
+    const wait = waitForForeground(t.g);
+    expect(await settled(wait)).toBe(false);
+    t.set('inactive');
+    expect(await settled(wait)).toBe(false);
+    t.set('active');
+    expect(await settled(wait)).toBe(true);
+    expect(t.listeners.size).toBe(0);
+  });
+
+  it('also waits for the app lock', async () => {
+    const t = gate('active', true);
+    const wait = waitForForeground(t.g);
+    expect(await settled(wait)).toBe(false);
+    t.unlock();
+    expect(await settled(wait)).toBe(true);
   });
 });

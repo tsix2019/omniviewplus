@@ -4,6 +4,11 @@
 // downloads too), and the APK is streamed into app-private storage under a
 // size cap. Integrity still comes only from the signed SHA256SUMS: a download
 // is never trusted because of the host it came from.
+//
+// Every request is bounded (review I1): React Native's OkHttp client has no
+// connect or read timeout, so a silent connection would otherwise never end.
+// No request sends or stores cookies (review I2): the Go client never uses a
+// cookie jar either, and a cookie would identify the phone across checks.
 import { fetch as expoFetch } from 'expo/fetch';
 import { Directory, File, FileMode, Paths } from 'expo-file-system';
 
@@ -13,15 +18,157 @@ import { REQUEST_HEADERS, ReleaseError, type Fetcher, type FetchResponse } from 
 /** The same cap as the Go client (internal/ghrelease maxRedirects). */
 export const MAX_REDIRECTS = 10;
 
-/** A fetch that does not follow redirects itself (expo/fetch with redirect: 'manual'). */
-export type RawFetch = (
-  url: string,
-  init: { headers: Record<string, string>; redirect: 'manual' },
-) => Promise<FetchResponse>;
+export interface Timeouts {
+  /** Give up when no response or no body bytes arrive for this long. */
+  idleMs: number;
+  /** Give up when the whole request takes longer than this. */
+  totalMs: number;
+}
 
-// expo/fetch streams the body and, unlike React Native's XHR-based fetch,
-// supports redirect: 'manual' (OkHttp with followRedirects(false) on Android).
+/** The API answer, SHA256SUMS and its signature. */
+export const SMALL_FILE_TIMEOUTS: Timeouts = { idleMs: 30_000, totalMs: 2 * 60_000 };
+/** The APK (at most MAX_ASSET_BYTES). */
+export const APK_TIMEOUTS: Timeouts = { idleMs: 30_000, totalMs: 30 * 60_000 };
+
+interface BoundedInit {
+  headers: Record<string, string>;
+  credentials: 'omit';
+  signal: AbortSignal;
+}
+
+/** A fetch that does not follow redirects itself (expo/fetch with redirect: 'manual'). */
+export type RawFetch = (url: string, init: BoundedInit & { redirect: 'manual' }) => Promise<FetchResponse>;
+
+/** A fetch that follows redirects itself (the GitHub API query; the host is checked afterwards). */
+export type SignalFetch = (url: string, init: BoundedInit) => Promise<FetchResponse>;
+
+// expo/fetch streams the body and supports redirect: 'manual' (OkHttp with
+// followRedirects(false) on Android). Its default is credentials: 'include'
+// with the app-wide cookie jar, hence 'omit' on every request.
 const defaultRawFetch: RawFetch = (url, init) => expoFetch(url, init) as unknown as Promise<FetchResponse>;
+// Looked up at call time so tests can replace the global.
+const defaultSignalFetch: SignalFetch = (url, init) => fetch(url, init) as unknown as Promise<FetchResponse>;
+
+/**
+ * The timers of one request: an idle timer reset by every answer and chunk,
+ * and an overall ceiling. When one fires, the request is aborted and every
+ * pending step fails with ReleaseError('network'), so callers run their
+ * normal failure path (delete the partial file, clear their busy flags).
+ * The race does not rely on the fetch implementation honouring the signal.
+ */
+class Watchdog {
+  private readonly controller = new AbortController();
+  readonly signal = this.controller.signal;
+  private readonly expired: Promise<never>;
+  private reject: (e: unknown) => void = () => undefined;
+  private idle: ReturnType<typeof setTimeout> | undefined;
+  private readonly total: ReturnType<typeof setTimeout>;
+  private done = false;
+
+  constructor(private readonly timeouts: Timeouts) {
+    this.expired = new Promise<never>((_, reject) => {
+      this.reject = reject;
+    });
+    this.expired.catch(() => undefined);
+    this.total = setTimeout(() => this.fire(), timeouts.totalMs);
+    this.touch();
+  }
+
+  private touch(): void {
+    if (this.done) return;
+    clearTimeout(this.idle);
+    this.idle = setTimeout(() => this.fire(), this.timeouts.idleMs);
+  }
+
+  private fire(): void {
+    if (this.done) return;
+    this.abort();
+    this.reject(new ReleaseError('network', 'download timed out'));
+  }
+
+  /** The request is over: stop the timers. */
+  stop(): void {
+    this.done = true;
+    clearTimeout(this.idle);
+    clearTimeout(this.total);
+  }
+
+  /** The request failed or was given up: stop the timers and cancel the transfer. */
+  abort(): void {
+    this.stop();
+    this.controller.abort();
+  }
+
+  /** Waits for p, failing when a timer fires first; a result counts as activity. */
+  async guard<T>(p: Promise<T>): Promise<T> {
+    const value = await Promise.race([p, this.expired]);
+    this.touch();
+    return value;
+  }
+
+  /** The response with its body reads bounded; the timers stop at the end of the body. */
+  watch(response: FetchResponse): FetchResponse {
+    const body = response.body;
+    if (!response.ok || body === null || body === undefined) {
+      this.stop();
+      return response;
+    }
+    return {
+      ok: response.ok,
+      status: response.status,
+      url: response.url,
+      headers: response.headers,
+      body: {
+        getReader: () => {
+          const reader = body.getReader();
+          return {
+            read: async () => {
+              try {
+                const chunk = await this.guard(reader.read());
+                if (chunk.done) this.stop();
+                return chunk;
+              } catch (e) {
+                this.abort();
+                throw e;
+              }
+            },
+            cancel: async () => {
+              this.abort();
+              await reader.cancel();
+            },
+          };
+        },
+      },
+      arrayBuffer: async () => {
+        try {
+          return await this.guard(response.arrayBuffer());
+        } finally {
+          this.stop();
+        }
+      },
+    };
+  }
+}
+
+/**
+ * A Fetcher for the GitHub API query (Task 4's fetchLatestRelease): the
+ * platform fetch, which follows redirects (fetchLatestRelease checks the final
+ * URL), without cookies and bounded by timeouts.
+ */
+export function timedFetcher(inner: SignalFetch = defaultSignalFetch, timeouts = SMALL_FILE_TIMEOUTS): Fetcher {
+  return async (url, init) => {
+    const dog = new Watchdog(timeouts);
+    try {
+      const response = await dog.guard(
+        inner(url, { headers: { ...(init?.headers ?? {}) }, credentials: 'omit', signal: dog.signal }),
+      );
+      return dog.watch(response);
+    } catch (e) {
+      dog.abort();
+      throw e;
+    }
+  };
+}
 
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 
@@ -37,24 +184,33 @@ async function discard(response: FetchResponse): Promise<void> {
  * A Fetcher (usable with Task 4's fetchBytes) that follows at most
  * MAX_REDIRECTS redirects, each only where mayFollowRedirect allows: within
  * the starting origin, or to an https GitHub download host. Any other target
- * is refused before it is contacted. Errors never contain a URL, which may
- * carry the user's mirror (preflight B8).
+ * is refused before it is contacted. Requests carry no cookies and are bounded
+ * by `timeouts` across all hops and the body. Errors never contain a URL,
+ * which may carry the user's mirror (preflight B8).
  */
-export function guardedFetcher(raw: RawFetch = defaultRawFetch): Fetcher {
+export function guardedFetcher(raw: RawFetch = defaultRawFetch, timeouts = SMALL_FILE_TIMEOUTS): Fetcher {
   return async (url, init) => {
     if (parseHttpUrl(url) === null) throw new ReleaseError('bad_response', 'invalid download address');
     const headers = { ...(init?.headers ?? {}) };
-    let current = url;
-    for (let redirects = 0; ; redirects++) {
-      const response = await raw(current, { headers, redirect: 'manual' });
-      if (!REDIRECTS.has(response.status)) return response;
-      await discard(response);
-      if (redirects >= MAX_REDIRECTS) throw new ReleaseError('bad_response', 'too many redirects');
-      const next = resolveLocation(current, response.headers?.get('location'));
-      if (next === null || !mayFollowRedirect(url, next)) {
-        throw new ReleaseError('bad_response', 'download redirected to another host');
+    const dog = new Watchdog(timeouts);
+    try {
+      let current = url;
+      for (let redirects = 0; ; redirects++) {
+        const response = await dog.guard(
+          raw(current, { headers, redirect: 'manual', credentials: 'omit', signal: dog.signal }),
+        );
+        if (!REDIRECTS.has(response.status)) return dog.watch(response);
+        await discard(response);
+        if (redirects >= MAX_REDIRECTS) throw new ReleaseError('bad_response', 'too many redirects');
+        const next = resolveLocation(current, response.headers?.get('location'));
+        if (next === null || !mayFollowRedirect(url, next)) {
+          throw new ReleaseError('bad_response', 'download redirected to another host');
+        }
+        current = next;
       }
-      current = next;
+    } catch (e) {
+      dog.abort();
+      throw e;
     }
   };
 }
@@ -129,11 +285,15 @@ export interface DownloadDeps {
   storage: UpdateStorage;
 }
 
-const defaultDownloadDeps = (): DownloadDeps => ({ fetcher: guardedFetcher(), storage: fileStorage });
+const defaultDownloadDeps = (): DownloadDeps => ({
+  fetcher: guardedFetcher(defaultRawFetch, APK_TIMEOUTS),
+  storage: fileStorage,
+});
 
 const tooLarge = () => new ReleaseError('bad_response', 'download exceeds its size cap');
 
-function safely(action: () => void): void {
+/** Runs a clean-up step whose failure must not mask the real result. */
+export function safely(action: () => void): void {
   try {
     action();
   } catch {

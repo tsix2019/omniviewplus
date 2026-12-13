@@ -11,6 +11,12 @@ export interface HttpRequestInit {
   headers: Record<string, string>;
   body?: string;
   signal?: AbortSignal;
+  /**
+   * Always 'omit': the hub authenticates the phone by its bearer token, and
+   * the platform fetch would otherwise use the app-wide cookie jar, storing
+   * any cookie a hub (or a proxy in front of it) sets and sending it back.
+   */
+  credentials: 'omit';
 }
 
 export type FetchLike = (url: string, init: HttpRequestInit) => Promise<HttpResponse>;
@@ -130,6 +136,7 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
         headers,
         body,
         signal: controller.signal,
+        credentials: 'omit',
       });
       status = response.status;
       retryAfter = readRetryAfter(response.headers);
