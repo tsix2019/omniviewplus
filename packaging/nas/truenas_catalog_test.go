@@ -1,6 +1,7 @@
 package nas
 
 import (
+	"fmt"
 	"maps"
 	"regexp"
 	"slices"
@@ -31,8 +32,84 @@ import (
 //     the checks fail anywhere, and "host_path" appears only in an allowed
 //     literal, read-only add_storage.
 
-// jinjaTag matches a Jinja statement, expression or comment.
-var jinjaTag = regexp.MustCompile(`(?s)\{%[-+]?\s*(.*?)\s*[-+]?%\}|\{\{[-+]?\s*(.*?)\s*[-+]?\}\}|\{#.*?#\}`)
+// scannedTag is one Jinja tag: kind '%' (statement), '{' (expression) or
+// '#' (comment), and its body without the delimiters and whitespace control.
+type scannedTag struct {
+	kind byte
+	body string
+}
+
+// scanTags splits a template into tags the way Jinja's lexer does, so that
+// the checks see the statements Jinja runs: a tag starts at the earliest
+// "{%", "{{" or "{#"; a comment ends at the first "#}"; a statement or
+// expression ends at the first "%}" or "}}" that is outside a string (single
+// or double quoted, with backslash escapes) and outside open brackets (Jinja
+// ignores block and variable ends while its balancing stack is not empty).
+// rest is the text outside tags.
+func scanTags(text string) (tags []scannedTag, rest string, err error) {
+	var out strings.Builder
+	i := 0
+	for i < len(text) {
+		k := i
+		for k+1 < len(text) && !(text[k] == '{' && strings.IndexByte("%{#", text[k+1]) >= 0) {
+			k++
+		}
+		if k+1 >= len(text) {
+			out.WriteString(text[i:])
+			break
+		}
+		out.WriteString(text[i:k])
+		kind := text[k+1]
+		start := k + 2
+		if kind == '#' {
+			end := strings.Index(text[start:], "#}")
+			if end < 0 {
+				return nil, "", fmt.Errorf("unterminated comment at byte %d", k)
+			}
+			tags = append(tags, scannedTag{'#', text[start : start+end]})
+			i = start + end + 2
+			continue
+		}
+		closer := "%}"
+		if kind == '{' {
+			closer = "}}"
+		}
+		var stack []byte
+		var quote byte
+		p, end := start, -1
+		for p < len(text) && end < 0 {
+			c := text[p]
+			switch {
+			case quote != 0:
+				if c == '\\' {
+					p++
+				} else if c == quote {
+					quote = 0
+				}
+			case c == '"' || c == '\'':
+				quote = c
+			case len(stack) == 0 && strings.HasPrefix(text[p:], closer):
+				end = p
+				continue
+			case c == '(' || c == '[' || c == '{':
+				stack = append(stack, map[byte]byte{'(': ')', '[': ']', '{': '}'}[c])
+			case c == ')' || c == ']' || c == '}':
+				if len(stack) == 0 || stack[len(stack)-1] != c {
+					return nil, "", fmt.Errorf("unbalanced %q at byte %d", c, p)
+				}
+				stack = stack[:len(stack)-1]
+			}
+			p++
+		}
+		if end < 0 {
+			return nil, "", fmt.Errorf("unterminated tag at byte %d", k)
+		}
+		body := strings.TrimSpace(strings.TrimRight(strings.TrimLeft(text[start:end], "-+"), "-+"))
+		tags = append(tags, scannedTag{kind, body})
+		i = end + 2
+	}
+	return tags, out.String(), nil
+}
 
 type jinjaStmt struct {
 	text  string
@@ -41,24 +118,33 @@ type jinjaStmt struct {
 }
 
 // parseTemplateText returns the statements of a template, each with the if
-// conditions and for loops it sits in, and checks the template's frame:
-// only set, do, if/endif and for/endfor statements, no text outside tags,
-// and exactly one expression, the final {{ tpl.render() | tojson }}.
+// conditions and for loops it sits in, and checks the template's frame: no
+// backslash anywhere (no allowed shape needs one, and escapes are where a
+// scanner and Jinja could disagree), only set, do, if/endif and for/endfor
+// statements, no text outside tags, and exactly one expression, the final
+// {{ tpl.render() | tojson }}.
 func parseTemplateText(t testing.TB, rel, text string) []jinjaStmt {
 	t.Helper()
+	if strings.Contains(text, `\`) {
+		t.Errorf("%s: contains a backslash; the catalog templates may not use escapes", rel)
+	}
+	tags, rest, err := scanTags(text)
+	if err != nil {
+		t.Errorf("%s: %v", rel, err)
+		return nil
+	}
 	var stmts []jinjaStmt
 	var conds, loops []string
 	exprs := 0
-	rest := jinjaTag.ReplaceAllStringFunc(text, func(tag string) string {
-		m := jinjaTag.FindStringSubmatch(tag)
-		switch {
-		case strings.HasPrefix(tag, "{{"):
+	for _, tag := range tags {
+		switch tag.kind {
+		case '{':
 			exprs++
-			if m[2] != "tpl.render() | tojson" {
-				t.Errorf("%s: expression {{ %s }}; only {{ tpl.render() | tojson }} is allowed", rel, m[2])
+			if tag.body != "tpl.render() | tojson" {
+				t.Errorf("%s: expression {{ %s }}; only {{ tpl.render() | tojson }} is allowed", rel, tag.body)
 			}
-		case strings.HasPrefix(tag, "{%"):
-			s := m[1]
+		case '%':
+			s := tag.body
 			word, arg, _ := strings.Cut(s, " ")
 			switch word {
 			case "if":
@@ -83,8 +169,7 @@ func parseTemplateText(t testing.TB, rel, text string) []jinjaStmt {
 			}
 			stmts = append(stmts, jinjaStmt{s, slices.Clone(conds), slices.Clone(loops)})
 		}
-		return ""
-	})
+	}
 	if len(conds) != 0 || len(loops) != 0 {
 		t.Errorf("%s: unclosed if or for", rel)
 	}
@@ -208,7 +293,7 @@ var argShapes = map[string]*regexp.Regexp{
 	"c1.set_pid_mode":                   regexp.MustCompile(`^"host"$`),
 	"c1.healthcheck.disable":            regexp.MustCompile(`^$`),
 	"c1.healthcheck.set_test":           regexp.MustCompile(`^"wget", \{"port": values\.network\.web_port\.port_number, "path": "/healthz"(, "spider": false)?(, "busybox": true)?\}$`),
-	"c1.environment.add_env":            regexp.MustCompile(`^"[A-Z_]+", ("[^"]*"|values(\.[a-z_]+)+|":%d"\|format\(values(\.[a-z_]+)+\))$`),
+	"c1.environment.add_env":            regexp.MustCompile(`^"[A-Z_]+", ("[^"\\]*"|values(\.[a-z_]+)+|":%d"\|format\(values(\.[a-z_]+)+\))$`),
 	"c1.environment.add_user_envs":      regexp.MustCompile(`^values\.omniviewplus_(hub|agent)\.additional_envs$`),
 	"c1.add_port":                       regexp.MustCompile(`^values\.network\.web_port$`),
 	"c1.add_storage":                    regexp.MustCompile(`.`), // checkStorageCall
@@ -224,8 +309,8 @@ var (
 	doStmt        = regexp.MustCompile(`^do ([a-z_][a-z_0-9]*(?:\.[a-z_][a-z_0-9]*)+)\((.*)\)$`)
 	setStmt       = regexp.MustCompile(`^set ([A-Za-z_]\w*) = (.+)$`)
 	ifValues      = regexp.MustCompile(`^values(\.[a-z_]+)+$`)
-	storageArgs   = regexp.MustCompile(`^"([^"]+)", (.+)$`)
-	hostPathDict  = regexp.MustCompile(`^\{"type": "host_path", "read_only": true, "host_path_config": \{"path": "([^"]+)"\}\}$`)
+	storageArgs   = regexp.MustCompile(`^"([^"\\]+)", (.+)$`)
+	hostPathDict  = regexp.MustCompile(`^\{"type": "host_path", "read_only": true, "host_path_config": \{"path": "([^"\\]+)"\}\}$`)
 	storageKeyArg = regexp.MustCompile(`^values\.storage\.([a-z_]+)$`)
 	skipAction    = regexp.MustCompile(`^"[a-z_]+", values\.storage\.([a-z_]+), perms_config$`)
 )
@@ -755,6 +840,13 @@ func TestTrueNASTemplateProbes(t *testing.T) {
 		{"L2 list loop over setters", "agent", `{% for f in [c1.set_user] %}{% do f(0, 0) %}{% endfor %}`, false},
 		{"P attr with a concatenated name", "agent", `{% set _ = (c1|attr("set_" ~ "privileged"))(true) %}`, false},
 		{"H2 second container with storage", "agent", `{% set c2 = tpl.add_container(values.consts.agent_container_name, "image") %}{% do c2.add_storage("/host/x", values.storage.state) %}`, false},
+		// Re-review 2: an escaped quote that a regex tag scan takes as the end
+		// of a string, hiding the next statement in what it thinks is a
+		// comment. Jinja runs the hidden statement.
+		{"X1 escaped quote hides set_privileged", "agent", `{% do c1.environment.add_env("X", "a\") %}{#") %}{% do c1.set_privileged(true) %}{# #}`, false},
+		{"X2 escaped quote hides root and the socket", "agent", `{% do c1.environment.add_env("X", "a\") %}{#") %}{% do c1.set_user(0, 0) %}{% do c1.add_docker_socket() %}{# #}`, false},
+		{"X3 escaped quote in the hub", "hub", `{% do c1.environment.add_env("X", "a\") %}{#") %}{% do c1.set_user(0, 0) %}{# #}`, false},
+		{"X1q escaped single quote", "agent", `{% do c1.environment.add_env("X", 'a\') %}{#') %}{% do c1.set_privileged(true) %}{# #}`, false},
 	} {
 		a, check := agent, checkAgentTemplate
 		if p.app == "hub" {
@@ -774,6 +866,13 @@ func TestTrueNASTemplateProbes(t *testing.T) {
 		} else {
 			t.Logf("probe %s: %s", p.name, errs[0])
 		}
+		// The X probes must also fail without the backslash rule: the
+		// string-aware scan exposes the hidden statement to the allow-list.
+		if strings.HasPrefix(p.name, "X") && !slices.ContainsFunc(errs, func(e string) bool {
+			return !strings.Contains(e, "backslash") && (strings.Contains(e, "set_privileged") || strings.Contains(e, "set_user"))
+		}) {
+			t.Errorf("probe %s: only the backslash rule caught it: %v", p.name, errs)
+		}
 	}
 	// The unmodified templates pass.
 	for _, a := range []catalogApp{agent, hub} {
@@ -784,5 +883,49 @@ func TestTrueNASTemplateProbes(t *testing.T) {
 		if errs := record(t, func(tb testing.TB) { check(tb, a, a.text) }); len(errs) > 0 {
 			t.Errorf("%s: %v", a.name, errs)
 		}
+	}
+}
+
+// TestJinjaScanTags pins how scanTags splits templates, to match Jinja's
+// lexer (strings with backslash escapes and bracket balancing inside tags;
+// comments end at the first "#}"). The X1 case shows that even without the
+// backslash rule the hidden statement reaches the allow-list checks.
+func TestJinjaScanTags(t *testing.T) {
+	type tag = scannedTag
+	for _, c := range []struct {
+		name, text string
+		want       []tag
+	}{
+		{"X1", `{% do c1.environment.add_env("X", "a\") %}{#") %}{% do c1.set_privileged(true) %}{# #}`,
+			[]tag{{'%', `do c1.environment.add_env("X", "a\") %}{#")`}, {'%', "do c1.set_privileged(true)"}, {'#', " "}}},
+		{"X1q", `{% do f('a\') %}{#') %}{% do c1.set_privileged(true) %}{# #}`,
+			[]tag{{'%', `do f('a\') %}{#')`}, {'%', "do c1.set_privileged(true)"}, {'#', " "}}},
+		{"end inside a string", `{% do f("%}{% do x() %}") %}`, []tag{{'%', `do f("%}{% do x() %}")`}}},
+		{"end inside brackets", `{% do f({"a": 1}) %}`, []tag{{'%', `do f({"a": 1})`}}},
+		{"expression with a dict", `{{ {"a": {"b": 1}} }}`, []tag{{'{', `{"a": {"b": 1}}`}}},
+		{"comment hides a statement, as in Jinja", `{# {% do x() %} #}`, []tag{{'#', ` {% do x() %} `}}},
+		{"whitespace control", "{%- do x() -%}\n{%+ do y() %}", []tag{{'%', "do x()"}, {'%', "do y()"}}},
+	} {
+		got, _, err := scanTags(c.text)
+		if err != nil || !slices.Equal(got, c.want) {
+			t.Errorf("%s: scanTags = %q, %v; want %q", c.name, got, err, c.want)
+		}
+	}
+	for _, bad := range []string{`{% do f("x) %}`, `{% do f( %}`, `{# x`, `{% do f(] %}`} {
+		if _, _, err := scanTags(bad); err == nil {
+			t.Errorf("scanTags(%q) succeeded", bad)
+		}
+	}
+	// Without the backslash rule, the allow-list still sees and rejects the
+	// statement X1 hides.
+	if errs := record(t, func(tb testing.TB) {
+		tags, _, _ := scanTags(`{% do c1.environment.add_env("X", "a\") %}{#") %}{% do c1.set_privileged(true) %}{# #}`)
+		if len(tags) < 2 || tags[1].body != "do c1.set_privileged(true)" {
+			tb.Errorf("X1: the hidden statement was not found")
+			return
+		}
+		checkTemplate(tb, "X1", "{% "+tags[1].body+" %}\n{{ tpl.render() | tojson }}\n", agentPolicy)
+	}); len(errs) == 0 {
+		t.Error("X1: the hidden statement passed the allow-list")
 	}
 }
