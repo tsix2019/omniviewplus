@@ -154,55 +154,6 @@ questions:
                         type: hostpath
                         show_if: [["acl_enable", "=", false]]
                         required: true
-        - variable: additional_storage
-          label: Additional Storage
-          description: |
-            The catalog app cannot mount the host's root file system, so it only reports the disk usage of paths mounted here.</br>
-            Mount a pool read-only with the same Mount Path as its host path (for example /mnt/tank on /mnt/tank) to report its usage.
-          schema:
-            type: list
-            default: []
-            items:
-              - variable: storageEntry
-                label: Storage Entry
-                schema:
-                  type: dict
-                  attrs:
-                    - variable: type
-                      label: Type
-                      description: |
-                        Host Path: Is a path that already exists on the system.
-                      schema:
-                        type: string
-                        required: true
-                        default: "host_path"
-                        enum:
-                          - value: "host_path"
-                            description: Host Path (Path that already exists on the system)
-                    - variable: read_only
-                      label: Read Only
-                      description: Mount the volume as read only.
-                      schema:
-                        type: boolean
-                        default: true
-                    - variable: mount_path
-                      label: Mount Path
-                      description: The path inside the container to mount the storage.
-                      schema:
-                        type: path
-                        required: true
-                    - variable: host_path_config
-                      label: Host Path Configuration
-                      schema:
-                        type: dict
-                        show_if: [["type", "=", "host_path"]]
-                        attrs:
-                          - variable: path
-                            label: Host Path
-                            description: The host path to use for storage.
-                            schema:
-                              type: hostpath
-                              required: true
 
   - variable: labels
     label: ""

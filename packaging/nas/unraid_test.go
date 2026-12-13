@@ -63,21 +63,32 @@ var unraidPathModes = []string{"rw", "rw,slave", "rw,shared", "ro", "ro,slave", 
 
 // unraidAllowed lists, per template, the only ways in which the docker run
 // options of an Unraid template may differ from the shared container model.
-// Each entry is replaced by its shared equivalent before checkHub/checkAgent
-// run; anything else must pass them unchanged.
+// Each listed volume is replaced by its shared equivalent (or, when the
+// equivalent is "", dropped) before checkHub/checkAgent run; anything else
+// must pass them unchanged. The user must be exactly the listed one.
 //
+// Hub:
 //   - user 99:100 (nobody:users): dockerMan creates a missing appdata folder
-//     with owner 99:100 when the container is created, and the image's user
-//     10001 could not write to it. Both are unprivileged, non-root users.
-//   - the appdata bind mount on /data or /var/lib/ovp-agent: Unraid keeps
-//     container data in a dedicated appdata folder, not in named volumes. A
-//     bind mount of that folder grants no privilege.
+//     with owner 99:100, and the image's user 10001 could not write to it.
+//     The hub has its own network and PID namespace, so sharing UID 99 with
+//     other workloads only matters for its folder (the template says to keep
+//     the appdata share private).
+//   - the appdata bind mount on /data: Unraid keeps container data in an
+//     appdata folder. A bind mount of that folder grants no privilege.
+//
+// Agent (decision P3-y): the image's user 10001, never 99:100, because with
+// the host PID namespace UID 99 could read and signal the processes of every
+// nobody:users container.
+//   - the state is the named volume omniviewplus-agent-state: dockerMan
+//     passes a host value that is not a path to docker run unchanged, so
+//     Docker creates a named volume and gives it the image's user. dockerMan
+//     only adds the mode, which a named volume ignores.
 //   - "/:/host/root:ro" without rslave: dockerMan has no rslave mode (see
 //     unraidPathModes), and "ro,slave" needs / to be a shared or slave mount
-//     in Docker's mount namespace, which is not verified on Unraid (its
-//     rc.local only makes /mnt rshared). Docker starts after the array, so
-//     the array and pool disks are visible; disks mounted later show up
-//     after a container restart. The page and the template say so.
+//     in Docker's mount namespace, which is not verified on Unraid.
+//   - "/mnt:/host/root/mnt:ro,slave" in addition: Unraid makes /mnt rshared
+//     (rc.local), so disks and shares mounted under /mnt later still show up.
+//     It only adds a read-only view of a subtree the root mount already shows.
 var unraidAllowed = map[string]struct {
 	user    string
 	volumes map[string]string
@@ -89,10 +100,11 @@ var unraidAllowed = map[string]struct {
 		},
 	},
 	"omniviewplus-agent.xml": {
-		user: "99:100",
+		user: "",
 		volumes: map[string]string{
-			"/mnt/user/appdata/omniviewplus-agent:/var/lib/ovp-agent:rw": "unraid-appdata:/var/lib/ovp-agent",
-			"/:/host/root:ro": "/:/host/root:ro,rslave",
+			"omniviewplus-agent-state:/var/lib/ovp-agent:rw": "omniviewplus-agent-state:/var/lib/ovp-agent",
+			"/:/host/root:ro":              "/:/host/root:ro,rslave",
+			"/mnt:/host/root/mnt:ro,slave": "",
 		},
 	},
 }
@@ -200,6 +212,9 @@ func unraidService(tpl unraidTemplate) (composeService, error) {
 		}
 	}
 	for _, c := range tpl.Configs {
+		// dockerMan's xmlToCommand, for every Type:
+		//   $hostConfig = strlen($config['Value']) ? $config['Value'] : $config['Default'];
+		// so an empty Variable becomes NAME='' only if its Default is empty too.
 		v := c.Value
 		if v == "" {
 			v = c.Default
@@ -238,12 +253,18 @@ func unraidChecked(t *testing.T, file string, tpl unraidTemplate) composeService
 		s.User = ""
 	}
 	seen := map[string]bool{}
-	for i, v := range s.Volumes {
-		if shared, ok := allow.volumes[v]; ok {
-			s.Volumes[i] = shared
-			seen[v] = true
+	var vols []string
+	for _, v := range s.Volumes {
+		shared, ok := allow.volumes[v]
+		switch {
+		case !ok:
+			vols = append(vols, v)
+		case shared != "":
+			vols = append(vols, shared)
 		}
+		seen[v] = seen[v] || ok
 	}
+	s.Volumes = vols
 	for _, v := range slices.Sorted(maps.Keys(allow.volumes)) {
 		if !seen[v] {
 			t.Errorf("%s: no volume %q", file, v)
@@ -268,6 +289,9 @@ func TestUnraidHubTemplate(t *testing.T) {
 	if d := c["/data"]; d.Type != "Path" || d.Mode != "rw" || d.Default != "/mnt/user/appdata/omniviewplus-hub" {
 		t.Errorf("/data = %+v", d)
 	}
+	if !strings.Contains(c["/data"].Description, "keep the appdata share private") || !strings.Contains(c["/data"].Description, "already exists must belong to 99:100") {
+		t.Error("/data: the description must say that an existing folder needs owner 99:100 and that the share should stay private")
+	}
 	// Same hub settings as deploy/docker-compose.yml (D20, D41).
 	for k, want := range map[string]string{"OVP_PUBLIC_URL": "", "OVP_TRUSTED_PROXIES": "", "OVP_UPDATE_CHECK": "true"} {
 		if v, ok := c[k]; !ok || v.Type != "Variable" || v.Value != want {
@@ -283,10 +307,10 @@ func TestUnraidAgentTemplate(t *testing.T) {
 	if !strings.HasPrefix(tpl.Repository, agentImage) || tpl.Network != "host" || tpl.WebUI != "" {
 		t.Errorf("Repository %q, Network %q, WebUI %q", tpl.Repository, tpl.Network, tpl.WebUI)
 	}
-	if tpl.ExtraParams != "--pid=host --user 99:100" {
-		t.Errorf("ExtraParams %q", tpl.ExtraParams)
+	if tpl.ExtraParams != "--pid=host" {
+		t.Errorf("ExtraParams %q, want --pid=host only (the image's user 10001, decision P3-y)", tpl.ExtraParams)
 	}
-	for _, m := range []string{"/proc", "/sys", "/"} {
+	for _, m := range []string{"/proc", "/sys", "/", "/mnt"} {
 		var found bool
 		for _, cfg := range c {
 			if cfg.Type == "Path" && cfg.Value == m {
@@ -300,8 +324,8 @@ func TestUnraidAgentTemplate(t *testing.T) {
 			t.Errorf("no Path for the host's %s", m)
 		}
 	}
-	if s := c["/var/lib/ovp-agent"]; s.Mode != "rw" || s.Default != "/mnt/user/appdata/omniviewplus-agent" {
-		t.Errorf("state = %+v", s)
+	if s := c["/var/lib/ovp-agent"]; s.Mode != "rw" || s.Value != "omniviewplus-agent-state" || s.Default != s.Value {
+		t.Errorf("state = %+v, want the named volume omniviewplus-agent-state (decision P3-y)", s)
 	}
 	if c["OVP_HUB"].Required != "true" || c["OVP_ENROLL_TOKEN"].Mask != "true" || c["OVP_TOKEN"].Mask != "true" {
 		t.Error("the hub address must be required and both tokens masked")
@@ -318,10 +342,15 @@ func TestUnraidAgentTemplate(t *testing.T) {
 			t.Errorf("Requires lacks %q", want)
 		}
 	}
-	// The root mount has no rslave (see unraidAllowed); the template says
-	// what that means.
-	if !strings.Contains(c["/host/root"].Description, "restart") {
-		t.Errorf("/host/root: the description must say that disks mounted later need a container restart")
+	// The root mount has no rslave (see unraidAllowed): the agent pins every
+	// file system mounted at its start. The template says what to do.
+	if !strings.Contains(c["/host/root"].Description, "stop it before unmounting") {
+		t.Errorf("/host/root: the description must say to stop the agent before unmounting")
+	}
+	for _, want := range []string{"Stop the agent container before you unmount", "busy", "10001", "99:100"} {
+		if !strings.Contains(tpl.Requires, want) {
+			t.Errorf("Requires lacks %q", want)
+		}
 	}
 }
 

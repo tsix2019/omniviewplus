@@ -123,7 +123,7 @@ func TestCasaOSApps(t *testing.T) {
 	const hubFile = casaDir + "/Apps/OmniViewPlusHub/docker-compose.yml"
 	hc, hub, _ := casaApp(t, "OmniViewPlusHub", "omniviewplus-hub", "io.github.tsix2019.omniviewplus.hub")
 	checkHub(t, hubFile, hub)
-	if hub.Image != hubImage+"latest" || hub.Ports[0] != "4399:4399" {
+	if hub.Image != hubImage+"latest" || !slices.Equal(hub.Ports, []string{"4399:4399"}) {
 		t.Errorf("hub image %q, ports %v", hub.Image, hub.Ports)
 	}
 	x := hc.XCasaOS
@@ -155,7 +155,8 @@ func TestCasaOSApps(t *testing.T) {
 	var described []string
 	for _, e := range asList(sx["envs"]) {
 		m, _ := e.(map[string]any)
-		described = append(described, m["container"].(string))
+		name, _ := m["container"].(string)
+		described = append(described, name)
 	}
 	for _, k := range []string{"OVP_HUB", "OVP_TOKEN", "OVP_ENROLL_TOKEN", "OVP_NAME"} {
 		if v, ok := agent.Environment[k]; !ok || v != "" {
@@ -173,7 +174,7 @@ func TestCasaOSApps(t *testing.T) {
 			t.Errorf("agent: tips.before_install.%s must say how to set OVP_HUB and a token", lang)
 		}
 	}
-	if !strings.Contains(before["en_US"].(string), "root-equivalent") {
+	if tip, _ := before["en_US"].(string); !strings.Contains(tip, "root-equivalent") {
 		t.Errorf("agent: tips.before_install.en_US must carry the Docker socket warning (root-equivalent)")
 	}
 }
@@ -216,10 +217,13 @@ func TestCasaOSSetVersion(t *testing.T) {
 			}
 		}
 	}
-	for _, bad := range []string{"v1.2.3", "1.2", "1.2.3-rc.1", "1.2.3; rm -rf /"} {
+	for _, bad := range []string{"v1.2.3", "1.2", "1.2.3-rc.1", "1.2.3; rm -rf /", "1.2.3\nx", "x\n1.2.3", ""} {
 		if _, err := runScript(t, nil, casaDir+"/set-version.sh", bad, store); err == nil {
 			t.Errorf("set-version.sh accepted %q", bad)
 		}
+	}
+	if left, _ := filepath.Glob(filepath.Join(store, "Apps", "*", "*.tmp")); len(left) > 0 {
+		t.Errorf("set-version.sh left %v behind", left)
 	}
 	if _, err := runScript(t, nil, casaDir+"/set-version.sh", "1.2.4", t.TempDir()); err == nil {
 		t.Error("set-version.sh succeeded on a directory without apps")

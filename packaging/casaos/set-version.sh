@@ -16,7 +16,13 @@ if [ $# -ne 2 ]; then
   exit 2
 fi
 VERSION=$1
-if ! printf '%s\n' "$VERSION" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+'; then
+# The case rejects anything but digits and dots (a newline too, which grep
+# would treat as a second line); grep then requires exactly x.y.z.
+case $VERSION in
+  '' | *[!0-9.]*) bad=1 ;;
+  *) bad=0 ;;
+esac
+if [ "$bad" -ne 0 ] || ! printf '%s\n' "$VERSION" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+'; then
   echo "set-version.sh: version must be x.y.z, got '$VERSION'" >&2
   exit 2
 fi

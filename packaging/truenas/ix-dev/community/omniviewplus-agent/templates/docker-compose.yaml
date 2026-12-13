@@ -23,7 +23,10 @@
   {% do c1.environment.add_env("OVP_NAME", values.omniviewplus_agent.name) %}
 {% endif %}
 {# The catalog may not mount the host's / (library RESTRICTED_IN), so there
-   is no HOST_ROOT and disk usage covers only the paths mounted below. #}
+   is no HOST_ROOT. Without it the disk collector would statfs the host's
+   mount points inside the container and report the container's numbers
+   under host labels (decision P3-y), so it is off. #}
+{% do c1.environment.add_env("OVP_COLLECTORS", "all,-disk") %}
 {% do c1.environment.add_env("HOST_PROC", "/host/proc") %}
 {% do c1.environment.add_env("HOST_SYS", "/host/sys") %}
 {% do c1.environment.add_env("HOST_ETC", "/host/etc") %}
@@ -39,9 +42,6 @@
 
 {% do c1.add_storage("/var/lib/ovp-agent", values.storage.state) %}
 {% do perm_container.add_or_skip_action("state", values.storage.state, perms_config) %}
-{% for store in values.storage.additional_storage %}
-  {% do c1.add_storage(store.mount_path, store) %}
-{% endfor %}
 
 {% if perm_container.has_actions() %}
   {% do perm_container.activate() %}

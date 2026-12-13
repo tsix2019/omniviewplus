@@ -49,22 +49,43 @@ holds the Homebrew and Scoop manifests).
 
 ## How the templates differ from the Compose files
 
-Both follow decision P3-g (not privileged, not root). `packaging/nas/unraid_test.go`
-turns each template into the `docker run` options Unraid builds from it and
-runs the same checks as for every Compose file; `unraidAllowed` lists the only
-differences, with the reasons:
+Both follow decisions P3-g and P3-y (not privileged, not root).
+`packaging/nas/unraid_test.go` turns each template into the `docker run`
+options Unraid builds from it and runs the same checks as for every Compose
+file; `unraidAllowed` lists the only differences, with the reasons:
 
-- `--user 99:100` (nobody:users) for both containers, because Unraid's Docker
-  manager creates a missing appdata folder with that owner.
-- appdata folders instead of named volumes for `/data` and `/var/lib/ovp-agent`.
-- The host's `/` is mounted `ro`, not `ro,rslave`. Unraid's Docker manager
-  accepts only `rw`, `ro` and their `,slave` / `,shared` variants and silently
-  turns any other value into `rw`. `ro,slave` needs `/` to be a shared or slave
-  mount in Docker's mount namespace, which is not verified on Unraid. Docker
-  starts after the array, so array and pool disks are visible; disks mounted
-  later appear after a restart of the agent container.
+- **Hub:** `--user 99:100` (nobody:users) and the appdata folder
+  `/mnt/user/appdata/omniviewplus-hub` on `/data`. Unraid's Docker manager
+  creates a missing appdata folder with owner 99:100; a folder that already
+  exists must be given to 99:100 first. UID 99 is also the SMB guest user, so
+  keep the appdata share private (not exported or public): `master.key` and
+  `ovp.db` are mode 0600 but owned by 99.
+- **Agent:** the image's own user 10001, never 99:100 (decision P3-y). With
+  the host PID namespace, a UID shared with SMB guests and most community
+  containers could read their environment and signal their processes. Its
+  state is the Docker volume `omniviewplus-agent-state` (the State path's host
+  value is a volume name, which the Docker manager passes to `docker run`
+  unchanged; Docker gives a new volume to user 10001). Deleting the Docker
+  vDisk or directory deletes the volume, and the agent then needs a token
+  again.
+- **Agent root mount:** the host's `/` is mounted `ro`, not `ro,rslave`.
+  Unraid's Docker manager accepts only `rw`, `ro` and their `,slave` /
+  `,shared` variants and silently turns any other value into `rw`. `ro,slave`
+  on `/` needs `/` to be a shared or slave mount in Docker's mount namespace,
+  which is not verified on Unraid. Unraid makes `/mnt` rshared, so `/mnt` is
+  mounted a second time on `/host/root/mnt` with `ro,slave`: disks and shares
+  mounted under `/mnt` after the agent started show up too (not verified).
+- **Mounts are pinned while the agent runs.** The agent's mount namespace
+  holds a copy of every file system that was mounted when it started.
+  Unmounting or detaching an Unassigned Devices disk or a remote share,
+  closing an encrypted disk (`cryptsetup close`) or exporting a pool can fail
+  with "busy", or the kernel keeps the disk in use after Unraid shows it as
+  unmounted, which makes unplugging it unsafe. Stop the agent container first
+  and start it again afterwards. The array is not affected, because Docker
+  stops before the array. `<Requires>` and the Host root description say so.
 - The Docker socket is not part of the template. `<Requires>` explains how to
-  add it and warns that it makes the container root-equivalent on the host.
+  add it (`--group-add` with the socket's group, usually 0 on Unraid) and
+  warns that it makes the container root-equivalent on the host.
 
 ## Before submitting
 
@@ -89,13 +110,24 @@ differences, with the reasons:
 3. In the panel, Settings > Devices > Add device gives a device token;
    New enrollment token gives an enrollment token for several machines.
 4. Add Container > `omniviewplus-agent`: fill in the hub address and one
-   token, Apply. The server appears in the panel within a minute, and its disk
-   usage includes the array and the pools.
-5. Mount a disk with Unassigned Devices, restart the agent container and check
-   that the disk shows up.
-6. Remove both containers and add them again with the same appdata folders.
-   The hub keeps its data and the agent stays the same device.
-7. Optional: add the Docker socket as described in `<Requires>` and check that
+   token, Apply. Check that the generated `docker run` command (shown on
+   Apply) has `-v 'omniviewplus-agent-state':'/var/lib/ovp-agent':'rw'` and
+   no `--user`, that `docker volume ls` lists `omniviewplus-agent-state`, and
+   that `ps -o user,pid,cmd -C ovp-agent` on the host shows user 10001. The
+   server appears in the panel within a minute, and its disk usage includes
+   the array and the pools. Note whether the Docker manager left a stray
+   directory named `omniviewplus-agent-state` (it tries to create missing
+   host paths).
+5. With the agent running, mount a disk with Unassigned Devices: check that
+   it shows up without restarting the agent (the `/mnt` slave mount).
+6. With the agent running, unmount that disk again, and unmount a disk that
+   was mounted before the agent started. Record whether Unassigned Devices
+   reports "busy" or claims success while `grep <device> /proc/*/mountinfo`
+   still finds it in the agent's namespace. Then stop the agent, unmount, and
+   confirm that the documented workaround works.
+7. Remove both containers and add them again (same appdata folder, same
+   volume). The hub keeps its data and the agent stays the same device.
+8. Optional: add the Docker socket as described in `<Requires>` and check that
    the containers appear. Record the socket's group ID.
 
 ## Submit

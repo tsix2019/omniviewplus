@@ -20,6 +20,5 @@ storage:
     ix_volume_config:
       dataset_name: state
       create_host_path: true
-  additional_storage: []
 
 labels: []

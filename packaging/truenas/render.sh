@@ -14,15 +14,15 @@ if [ $# -ne 1 ] || [ ! -f "$1/.github/scripts/ci.py" ]; then
   echo "usage: $0 APPS_CHECKOUT (a checkout of github.com/truenas/apps)" >&2
   exit 2
 fi
-HERE=$(cd "$(dirname "$0")" && pwd)
-APPS=$(cd "$1" && pwd)
+HERE=$(cd -- "$(dirname -- "$0")" && pwd)
+APPS=$(cd -- "$1" && pwd)
 
 for app in omniviewplus-hub omniviewplus-agent; do
   rm -rf "$APPS/ix-dev/community/$app"
   cp -R "$HERE/ix-dev/community/$app" "$APPS/ix-dev/community/$app"
 done
 
-cd "$APPS"
+cd -- "$APPS"
 for app in omniviewplus-hub omniviewplus-agent; do
   for values in "ix-dev/community/$app/templates/test_values/"*.yaml; do
     echo "== $app $(basename "$values")"

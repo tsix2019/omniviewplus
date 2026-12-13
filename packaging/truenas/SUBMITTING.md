@@ -47,9 +47,14 @@ Rules used here (checked 2026-12-13, `CONTRIBUTIONS.md` of truenas/apps and
 - Image keys end with `image`; tags are pinned versions. Icons and screenshots
   are uploaded to the TrueNAS CDN by the reviewer.
 - The library refuses a host path mount of `/` or `/mnt` itself
-  (`validations.py`), so the catalog agent has no `HOST_ROOT` and reports disk
-  usage only for paths added under Additional Storage. It reads `/proc`, `/sys`
-  and `/etc/os-release` read-only, like the catalog's Glances app.
+  (`validations.py`), so the catalog agent has no `HOST_ROOT`. Without it,
+  the disk collector would statfs the host's mount points inside the
+  container and report the container's numbers under host labels, so the
+  template turns it off (`OVP_COLLECTORS=all,-disk`, decision P3-y): the
+  catalog agent reports **no disk usage**, and there is no Additional Storage
+  option. Disk I/O (from `/proc/diskstats`) is still reported. It reads
+  `/proc`, `/sys` and `/etc/os-release` read-only, like the catalog's Glances
+  app. Users who need disk usage install with "Install via YAML".
 - Both apps follow decision P3-g: the hub runs as the `run_as` user (568 by
   default), the agent as 10001; neither is privileged or adds capabilities.
   The Docker socket (`Monitor Containers`) is off by default and its question
@@ -65,9 +70,15 @@ Rules used here (checked 2026-12-13, `CONTRIBUTIONS.md` of truenas/apps and
 
 `packaging/nas/truenas_test.go` checks these rules statically: it parses
 `app.yaml`, `ix_values.yaml`, `questions.yaml` and the test values, and parses
-every Jinja statement of the templates (only allowed library calls, the user,
-the host mounts, the socket condition, declared risks, and that every
-`values.*` the template reads is defined).
+every Jinja statement of the templates. Every call must be an allowed library
+method, also with spaces around the dots or before the parenthesis; string
+subscripts (`c1["…"]`), `attr` and every identifier naming a privilege setter
+are rejected anywhere; `host_path` may appear only in a literal, read-only
+`add_storage` from a per-app allow-list, and every other `add_storage` mounts
+an allowed `values.storage.<key>` on its fixed path (or, for the hub, the
+Additional Storage loop). It also checks the user, the socket condition, the
+declared risks, `OVP_COLLECTORS` and that every `values.*` the template reads
+is defined. This is not a render: `render.sh` (CI) is still needed.
 
 ## Before opening the pull request
 
@@ -95,7 +106,10 @@ the host mounts, the socket condition, declared risks, and that every
    The hub must become healthy (its health check fetches `/healthz` with the
    image's BusyBox wget).
 4. Install both apps on a TrueNAS system from the fork's catalog, and confirm
-   that the agent reports to the hub and which metrics it misses.
+   that the agent reports to the hub, that its device shows no disk usage
+   entries at all (only disk I/O), and which other metrics it misses. Also
+   try `OVP_COLLECTORS` under Additional Environment Variables and record
+   whether the library rejects the duplicate variable.
 
 ## Open the pull request
 

@@ -262,12 +262,12 @@ func TestTrueNASCatalogFiles(t *testing.T) {
 }
 
 // jinjaTag matches a Jinja statement, expression or comment.
-var jinjaTag = regexp.MustCompile(`(?s)\{%-?\s*(.*?)\s*-?%\}|\{\{-?\s*(.*?)\s*-?\}\}|\{#.*?#\}`)
+var jinjaTag = regexp.MustCompile(`(?s)\{%[-+]?\s*(.*?)\s*-?%\}|\{\{-?\s*(.*?)\s*-?\}\}|\{#.*?#\}`)
 
 // jinjaCall is a "do" statement that calls a library method.
 var jinjaCall = regexp.MustCompile(`^do ([a-z_0-9]+)\.([a-z_.]+)\((.*)\)$`)
 
-// truenasMethods are the library calls (library/2.3.23) the templates may
+// truenasMethods are the library calls (library/2.3.23) a do statement may
 // make. Everything else fails, among them set_privileged, add_caps,
 // add_security_opt, remove_security_opt, add_device(s), set_ipc_mode,
 // add_group, set_command and set_entrypoint.
@@ -280,22 +280,37 @@ var truenasMethods = []string{
 	"portals.add", "notes.declare_risk",
 }
 
-// truenasSetMethods are the calls allowed outside a do statement: the
-// renderer, a container, the permissions helper and its has_actions().
-var truenasSetMethods = []string{"base.render.Render", "add_container", "deps.perms", "has_actions"}
+// truenasOtherCalls are the other calls a statement may contain: the
+// renderer, a container, the permissions helper and its has_actions(), and
+// the format filter.
+var truenasOtherCalls = []string{"base.render.Render", "add_container", "deps.perms", "has_actions", "format"}
 
-// anyCall finds every method call in a statement.
-var anyCall = regexp.MustCompile(`\.([A-Za-z_][A-Za-z_0-9.]*)\(`)
+// anyCall finds every call in a statement, also with spaces around the dots
+// or before the parenthesis: the dotted name before "(".
+var anyCall = regexp.MustCompile(`([A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)*)\s*\(`)
+
+// stringSubscript is an item lookup with a string key (c1["set_privileged"]),
+// which reaches any method without a dotted call.
+var stringSubscript = regexp.MustCompile(`\[\s*["']`)
+
+// identToken is one identifier, also inside a string literal.
+var identToken = regexp.MustCompile(`[A-Za-z_]\w*`)
+
+// forbiddenToken is any identifier that names a privilege setter or a way
+// around the call checks, wherever it appears in a statement (as a call, an
+// attribute, a string key or an attr() argument).
+var forbiddenToken = regexp.MustCompile(`(?i)privileged|^caps?$|_caps?$|cap_add|cap_drop|security|device|ipc|sysctl|cgroup|add_group|userns|command|entrypoint|^attr$|getattr|__`)
 
 type jinjaStmt struct {
 	text  string
 	conds []string // enclosing if conditions
+	loops []string // enclosing for statements
 }
 
 // parseTemplate returns the statements of a catalog template, each with the
-// if conditions it sits in, and checks the template's shape: only set, do,
-// if/endif and for/endfor statements, and exactly one expression, the final
-// {{ tpl.render() | tojson }}.
+// if conditions and for loops it sits in, and checks the template's shape:
+// only set, do, if/endif and for/endfor statements, and exactly one
+// expression, the final {{ tpl.render() | tojson }}.
 func parseTemplate(t *testing.T, rel string) []jinjaStmt {
 	t.Helper()
 	return parseTemplateText(t, rel, string(readRepoFile(t, rel)))
@@ -304,7 +319,7 @@ func parseTemplate(t *testing.T, rel string) []jinjaStmt {
 func parseTemplateText(t testing.TB, rel, text string) []jinjaStmt {
 	t.Helper()
 	var stmts []jinjaStmt
-	var conds []string
+	var conds, loops []string
 	exprs := 0
 	rest := jinjaTag.ReplaceAllStringFunc(text, func(tag string) string {
 		m := jinjaTag.FindStringSubmatch(tag)
@@ -326,16 +341,24 @@ func parseTemplateText(t testing.TB, rel, text string) []jinjaStmt {
 				} else {
 					conds = conds[:len(conds)-1]
 				}
-			case "set", "do", "for", "endfor":
+			case "for":
+				loops = append(loops, s)
+			case "endfor":
+				if len(loops) == 0 {
+					t.Errorf("%s: endfor without for", rel)
+				} else {
+					loops = loops[:len(loops)-1]
+				}
+			case "set", "do":
 			default:
 				t.Errorf("%s: statement {%% %s %%} is not allowed", rel, s)
 			}
-			stmts = append(stmts, jinjaStmt{s, slices.Clone(conds)})
+			stmts = append(stmts, jinjaStmt{s, slices.Clone(conds), slices.Clone(loops)})
 		}
 		return ""
 	})
-	if len(conds) != 0 {
-		t.Errorf("%s: unclosed if", rel)
+	if len(conds) != 0 || len(loops) != 0 {
+		t.Errorf("%s: unclosed if or for", rel)
 	}
 	if exprs != 1 || !strings.HasSuffix(strings.TrimSpace(text), "{{ tpl.render() | tojson }}") {
 		t.Errorf("%s: must end with the only expression {{ tpl.render() | tojson }}", rel)
@@ -346,18 +369,65 @@ func parseTemplateText(t testing.TB, rel, text string) []jinjaStmt {
 	return stmts
 }
 
+// storagePolicy is what a catalog template may mount.
+type storagePolicy struct {
+	// keys maps values.storage.<key> to the container path it is mounted on.
+	keys map[string]string
+	// hostPaths maps a container path to the host path mounted read-only on
+	// it, as a literal host_path dict. No other host path may appear.
+	hostPaths map[string]string
+	// loop allows the hub's "for store in values.storage.additional_storage"
+	// loop, in which store is mounted on store.mount_path.
+	loop bool
+}
+
+const additionalStorageLoop = "for store in values.storage.additional_storage"
+
+var (
+	storageArgs   = regexp.MustCompile(`^"([^"]+)", (.+)$`)
+	hostPathDict  = regexp.MustCompile(`^\{"type": "host_path", "read_only": true, "host_path_config": \{"path": "([^"]+)"\}\}$`)
+	storageKeyArg = regexp.MustCompile(`^values\.storage\.([a-z_]+)$`)
+)
+
 // calls returns the library calls of a template, keyed by method, with their
-// argument text and conditions; it fails on methods outside truenasMethods.
-func calls(t testing.TB, rel string, stmts []jinjaStmt) map[string][]jinjaStmt {
+// argument text and conditions. It fails on any call outside truenasMethods
+// and truenasOtherCalls, on string subscripts and forbidden identifiers in
+// any statement, and on storage that storagePolicy does not allow: every
+// add_storage mounts an allowed values.storage key, an allowed literal
+// read-only host path, or the store of the hub's loop, and "host_path"
+// appears nowhere else.
+func calls(t testing.TB, rel string, stmts []jinjaStmt, p storagePolicy) map[string][]jinjaStmt {
 	t.Helper()
 	out := map[string][]jinjaStmt{}
 	for _, s := range stmts {
-		// No statement may call anything else, not even nested in an
-		// argument or in a set.
 		for _, m := range anyCall.FindAllStringSubmatch(s.text, -1) {
-			if !slices.Contains(truenasMethods, m[1]) && !slices.Contains(truenasSetMethods, m[1]) {
-				t.Errorf("%s: %s() is not allowed in the catalog templates", rel, m[1])
+			name := strings.Join(strings.Fields(m[1]), "")
+			if _, method, ok := strings.Cut(name, "."); ok {
+				name = method
 			}
+			if !slices.Contains(truenasMethods, name) && !slices.Contains(truenasOtherCalls, name) {
+				t.Errorf("%s: %s() is not allowed in the catalog templates", rel, name)
+			}
+		}
+		if stringSubscript.MatchString(s.text) {
+			t.Errorf("%s: {%% %s %%}: subscripts with a string key are not allowed", rel, s.text)
+		}
+		for _, tok := range identToken.FindAllString(s.text, -1) {
+			if forbiddenToken.MatchString(tok) {
+				t.Errorf("%s: {%% %s %%}: %q is not allowed in the catalog templates", rel, s.text, tok)
+			}
+		}
+		for _, l := range s.loops {
+			if !p.loop || l != additionalStorageLoop {
+				t.Errorf("%s: {%% %s %%} is not allowed", rel, l)
+			}
+		}
+		allowedHostPath := false
+		if m := jinjaCall.FindStringSubmatch(s.text); m != nil && m[2] == "add_storage" {
+			allowedHostPath = checkStorageCall(t, rel, m[3], s, p)
+		}
+		if strings.Contains(s.text, "host_path") && !allowedHostPath {
+			t.Errorf("%s: {%% %s %%}: host paths are allowed only as literal, read-only add_storage arguments", rel, s.text)
 		}
 		if !strings.HasPrefix(s.text, "do ") {
 			continue
@@ -370,10 +440,52 @@ func calls(t testing.TB, rel string, stmts []jinjaStmt) map[string][]jinjaStmt {
 		if !slices.Contains(truenasMethods, m[2]) {
 			t.Errorf("%s: %s() is not allowed in the catalog templates", rel, m[2])
 		}
-		out[m[2]] = append(out[m[2]], jinjaStmt{m[3], s.conds})
+		out[m[2]] = append(out[m[2]], jinjaStmt{m[3], s.conds, s.loops})
 	}
 	return out
 }
+
+// checkStorageCall checks the arguments of one add_storage call against p
+// and reports whether it is an allowed literal host path.
+func checkStorageCall(t testing.TB, rel, args string, s jinjaStmt, p storagePolicy) bool {
+	t.Helper()
+	m := storageArgs.FindStringSubmatch(args)
+	switch {
+	case m == nil && args == "store.mount_path, store" && p.loop && slices.Equal(s.loops, []string{additionalStorageLoop}):
+		return false
+	case m == nil:
+		t.Errorf("%s: add_storage(%s): want a literal container path and an allowed source", rel, args)
+	case hostPathDict.MatchString(m[2]):
+		if host := hostPathDict.FindStringSubmatch(m[2])[1]; p.hostPaths[m[1]] != host {
+			t.Errorf("%s: add_storage(%s): host path %s on %s is not in the allow-list", rel, args, host, m[1])
+			return false
+		}
+		return true
+	case storageKeyArg.MatchString(m[2]):
+		if key := storageKeyArg.FindStringSubmatch(m[2])[1]; p.keys[key] != m[1] {
+			t.Errorf("%s: add_storage(%s): values.storage.%s on %s is not allowed", rel, args, key, m[1])
+		}
+	default:
+		t.Errorf("%s: add_storage(%s): the source must be values.storage.<key> or a literal read-only host path", rel, args)
+	}
+	return false
+}
+
+// The storage policies of the two catalog apps.
+var (
+	hubStoragePolicy = storagePolicy{
+		keys: map[string]string{"data": "/data"},
+		loop: true,
+	}
+	agentStoragePolicy = storagePolicy{
+		keys: map[string]string{"state": "/var/lib/ovp-agent"},
+		hostPaths: map[string]string{
+			"/host/proc":           "/proc",
+			"/host/sys":            "/sys",
+			"/host/etc/os-release": "/etc/os-release",
+		},
+	}
+)
 
 func args(cs []jinjaStmt) []string {
 	var out []string
@@ -450,7 +562,7 @@ func TestTrueNASCatalogHubTemplate(t *testing.T) {
 	rel := truenasApps + app + "/templates/docker-compose.yaml"
 	stmts := parseTemplate(t, rel)
 	checkValueRefs(t, app, stmts)
-	c := calls(t, rel, stmts)
+	c := calls(t, rel, stmts, hubStoragePolicy)
 
 	if got := args(c["set_user"]); !slices.Equal(got, []string{"values.run_as.user, values.run_as.group"}) {
 		t.Errorf("hub: set_user(%v), want the run_as question", got)
@@ -500,7 +612,7 @@ func TestTrueNASCatalogAgentTemplate(t *testing.T) {
 	rel := truenasApps + app + "/templates/docker-compose.yaml"
 	stmts := parseTemplate(t, rel)
 	checkValueRefs(t, app, stmts)
-	c := calls(t, rel, stmts)
+	c := calls(t, rel, stmts, agentStoragePolicy)
 
 	// Decision P3-g: the image's user 10001, not root and not privileged
 	// (calls() already rejects set_privileged, add_caps and the like).
@@ -517,24 +629,21 @@ func TestTrueNASCatalogAgentTemplate(t *testing.T) {
 		t.Error("agent: no health check, ports or portals (it has no web page)")
 	}
 
-	// Host paths: read-only /proc, /sys and /etc/os-release only. The
-	// catalog library refuses a mount of the host's / (validations.py
-	// RESTRICTED_IN), so there is no HOST_ROOT (preflight A1) and disk usage
-	// is partial; the README and the question text say so.
-	hostPath := regexp.MustCompile(`^"([^"]+)", \{"type": "host_path", "read_only": true, "host_path_config": \{"path": "([^"]+)"\}\}$`)
+	// Host paths: read-only /proc, /sys and /etc/os-release only (calls()
+	// enforces agentStoragePolicy). The catalog library refuses a mount of
+	// the host's / (validations.py RESTRICTED_IN), so there is no HOST_ROOT
+	// (preflight A1) and the disk collector is off (decision P3-y).
 	mounts := map[string]string{}
 	for _, a := range args(c["add_storage"]) {
-		if m := hostPath.FindStringSubmatch(a); m != nil {
-			mounts[m[1]] = m[2]
-		} else if strings.Contains(a, "host_path") {
-			t.Errorf("agent: add_storage(%s): host paths must be literal and read-only", a)
+		if m := storageArgs.FindStringSubmatch(a); m != nil && hostPathDict.MatchString(m[2]) {
+			mounts[m[1]] = hostPathDict.FindStringSubmatch(m[2])[1]
 		}
 	}
-	if want := map[string]string{"/host/proc": "/proc", "/host/sys": "/sys", "/host/etc/os-release": "/etc/os-release"}; !maps.Equal(mounts, want) {
-		t.Errorf("agent: host mounts %v, want %v", mounts, want)
+	if !maps.Equal(mounts, agentStoragePolicy.hostPaths) {
+		t.Errorf("agent: host mounts %v, want %v", mounts, agentStoragePolicy.hostPaths)
 	}
-	if !slices.Contains(args(c["add_storage"]), `"/var/lib/ovp-agent", values.storage.state`) {
-		t.Error("agent: the state storage is missing")
+	if got := args(c["add_storage"]); len(got) != len(agentStoragePolicy.hostPaths)+1 || !slices.Contains(got, `"/var/lib/ovp-agent", values.storage.state`) {
+		t.Errorf("agent: storage %v, want the host paths and the state only", got)
 	}
 	meta := loadYAML(t, truenasApps+app+"/app.yaml")
 	var declared []string
@@ -552,6 +661,7 @@ func TestTrueNASCatalogAgentTemplate(t *testing.T) {
 		"HOST_PROC":        `"/host/proc"`,
 		"HOST_SYS":         `"/host/sys"`,
 		"HOST_ETC":         `"/host/etc"`,
+		"OVP_COLLECTORS":   `"all,-disk"`, // no HOST_ROOT: no container numbers under host labels (P3-y)
 	} {
 		if env[k] != want {
 			t.Errorf("agent: %s = %s, want %s", k, env[k], want)
@@ -593,13 +703,20 @@ func TestTrueNASCatalogAgentTemplate(t *testing.T) {
 		t.Errorf("agent: declared risks %v", declared)
 	}
 	readme := string(readRepoFile(t, truenasApps+app+"/README.md"))
-	if !strings.Contains(readme, "Install via YAML") || !strings.Contains(readme, "root file system") {
-		t.Error("agent/README.md must say that disk usage is partial and point to Install via YAML")
+	for _, want := range []string{"Install via YAML", "Disk usage (space used and free) is not reported", "OVP_COLLECTORS=all,-disk"} {
+		if !strings.Contains(readme, want) {
+			t.Errorf("agent/README.md must say %q (disk usage is off, Install via YAML has it)", want)
+		}
+	}
+	// Additional Storage only served disk usage, which is off.
+	if _, ok := q["storage.additional_storage"]; ok {
+		t.Error("agent: the Additional Storage question is gone with the disk collector")
 	}
 }
 
-// TestTrueNASTemplateCheckerRejects feeds the template checks a few bad
-// templates, so that they cannot pass by accident.
+// TestTrueNASTemplateCheckerRejects feeds the template checks bad templates,
+// among them the bypasses of the Tasks 6-8 review (A-C), so that they cannot
+// pass by accident.
 func TestTrueNASTemplateCheckerRejects(t *testing.T) {
 	const end = "{{ tpl.render() | tojson }}\n"
 	for name, text := range map[string]string{
@@ -613,17 +730,49 @@ func TestTrueNASTemplateCheckerRejects(t *testing.T) {
 		"macro":      "{% macro x() %}{% endmacro %}\n" + end,
 		"unclosed":   "{% if values.x %}\n" + end,
 		"noend":      "{% do c1.set_user(10001, 10001) %}\n",
+		// Review A: a host_path dict built in a set, mounted read-write.
+		"A-set-host-path": "{% set root = {\"type\": \"host_path\", \"read_only\": false, \"host_path_config\": {\"path\": \"/mnt/tank\"}} %}\n" +
+			"{% do c1.add_storage(\"/host/root\", root) %}\n" + end,
+		// Review B: a subscript call.
+		"B-subscript":    "{% set x = c1[\"set_privileged\"](true) %}\n" + end,
+		"B-subscript-sq": "{% do c1['add_caps']([\"SYS_ADMIN\"]) %}\n" + end,
+		"B-attr-filter":  "{% set x = (c1|attr(\"set_privileged\"))(true) %}\n" + end,
+		"B-bare-alias":   "{% set f = c1.set_user %}\n{% do f(0, 0) %}\n" + end,
+		// Review C: a space before the parenthesis or around the dot.
+		"C-space-paren":   "{% do c1.environment.add_env(\"X\", c1.add_caps ([\"SYS_ADMIN\"])) %}\n" + end,
+		"C-space-dot":     "{% do c1 . set_privileged (true) %}\n" + end,
+		"C-parenthesised": "{% do (c1).set_privileged(true) %}\n" + end,
+		// Host paths and storage outside the policy.
+		"host-path-not-listed": "{% do c1.add_storage(\"/host/root\", {\"type\": \"host_path\", \"read_only\": true, \"host_path_config\": {\"path\": \"/\"}}) %}\n" + end,
+		"host-path-rw":         "{% do c1.add_storage(\"/host/proc\", {\"type\": \"host_path\", \"read_only\": false, \"host_path_config\": {\"path\": \"/proc\"}}) %}\n" + end,
+		"host-path-other-path": "{% do c1.add_storage(\"/host/proc\", {\"type\": \"host_path\", \"read_only\": true, \"host_path_config\": {\"path\": \"/mnt\"}}) %}\n" + end,
+		"host-path-in-env":     "{% do c1.environment.add_env(\"X\", \"host_path\") %}\n" + end,
+		"unknown-storage-key":  "{% do c1.add_storage(\"/x\", values.storage.extra) %}\n" + end,
+		"storage-key-moved":    "{% do c1.add_storage(\"/host/root\", values.storage.state) %}\n" + end,
+		"storage-alias":        "{% set s = values.storage.state %}\n{% do c1.add_storage(\"/var/lib/ovp-agent\", s) %}\n" + end,
+		"loop-not-allowed":     "{% for store in values.storage.additional_storage %}\n{% do c1.add_storage(store.mount_path, store) %}\n{% endfor %}\n" + end,
+		"store-outside-loop":   "{% do c1.add_storage(store.mount_path, store) %}\n" + end,
+		"bare-function":        "{% set x = range(3) %}\n" + end,
+		"devices":              "{% do c1.devices.add_device(\"/dev/sda\", \"/dev/sda\") %}\n" + end,
 	} {
 		errs := record(t, func(tb testing.TB) {
-			calls(tb, name, parseTemplateText(tb, name, text))
+			calls(tb, name, parseTemplateText(tb, name, text), agentStoragePolicy)
 		})
 		if len(errs) == 0 {
 			t.Errorf("%s: the template checks accepted it", name)
 		}
 	}
-	// A good template passes.
-	good := "{% set c1 = tpl.add_container(values.consts.x, \"image\") %}\n{% if values.a %}\n  {% do c1.add_docker_socket() %}\n{% endif %}\n" + end
-	if errs := record(t, func(tb testing.TB) { calls(tb, "good", parseTemplateText(tb, "good", good)) }); len(errs) > 0 {
+	// Good templates pass: the agent's kinds of statements, and the hub's
+	// additional storage loop under the hub policy.
+	good := "{% set c1 = tpl.add_container(values.consts.x, \"image\") %}\n{% if values.a %}\n  {% do c1.add_docker_socket() %}\n{% endif %}\n" +
+		"{% do c1.add_storage(\"/host/proc\", {\"type\": \"host_path\", \"read_only\": true, \"host_path_config\": {\"path\": \"/proc\"}}) %}\n" +
+		"{% do c1.add_storage(\"/var/lib/ovp-agent\", values.storage.state) %}\n" +
+		"{% do c1.environment.add_env(\"OVP_LISTEN\", \":%d\"|format(values.p)) %}\n" + end
+	if errs := record(t, func(tb testing.TB) { calls(tb, "good", parseTemplateText(tb, "good", good), agentStoragePolicy) }); len(errs) > 0 {
 		t.Errorf("good template: %v", errs)
+	}
+	hub := "{% for store in values.storage.additional_storage %}\n{% do c1.add_storage(store.mount_path, store) %}\n{% endfor %}\n" + end
+	if errs := record(t, func(tb testing.TB) { calls(tb, "hub", parseTemplateText(tb, "hub", hub), hubStoragePolicy) }); len(errs) > 0 {
+		t.Errorf("hub loop: %v", errs)
 	}
 }
