@@ -15,6 +15,12 @@
     "attention": "Attention",
     "settings": "Settings"
   },
+  "banner": {
+    "info": "Information",
+    "success": "Success",
+    "warning": "Warning",
+    "danger": "Error"
+  },
   "severity": {
     "info": "Info",
     "warning": "Warning",

@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { View } from 'react-native';
 
 import { useTheme } from '@/theme/ThemeProvider';
@@ -41,12 +42,13 @@ const GLYPH_TONES: Record<BannerTone, TextTone> = {
 };
 
 export function Banner({ tone, title, message, actionLabel, onAction, testID }: BannerProps) {
+  const { t } = useTranslation();
   const { colors, radius, spacing } = useTheme();
   const urgent = tone === 'warning' || tone === 'danger';
   return (
     <View
       testID={testID}
-      accessibilityLiveRegion={urgent ? 'polite' : 'none'}
+      accessibilityLiveRegion={tone === 'danger' ? 'assertive' : urgent ? 'polite' : 'none'}
       style={{
         flexDirection: 'row',
         gap: spacing.md,
@@ -57,7 +59,7 @@ export function Banner({ tone, title, message, actionLabel, onAction, testID }: 
         backgroundColor: colors.surface,
       }}
     >
-      <AppText variant="headline" tone={GLYPH_TONES[tone]} accessible={false} importantForAccessibility="no">
+      <AppText variant="headline" tone={GLYPH_TONES[tone]} accessibilityLabel={t(`banner.${tone}`)}>
         {GLYPHS[tone]}
       </AppText>
       <View style={{ flex: 1, gap: spacing.xs }}>

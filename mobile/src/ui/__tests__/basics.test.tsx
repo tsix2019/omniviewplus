@@ -1,5 +1,5 @@
 import { fireEvent, screen } from '@testing-library/react-native';
-import { Text } from 'react-native';
+import { Switch, Text } from 'react-native';
 
 import { renderWithProviders } from '@/test/render';
 import { palettes } from '@/theme/tokens';
@@ -138,5 +138,60 @@ describe('StatTile', () => {
     await renderWithProviders(<StatTile label="Offline" value={0} tone="danger" onPress={onPress} />);
     await fireEvent.press(screen.getByRole('button', { name: 'Offline, 0' }));
     expect(onPress).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('accessibility', () => {
+  it('keeps a trailing switch reachable inside a pressable row', async () => {
+    const onPress = jest.fn();
+    const onValueChange = jest.fn();
+    await renderWithProviders(
+      <ListRow
+        title="Alerts"
+        onPress={onPress}
+        trailing={<Switch value={false} onValueChange={onValueChange} accessibilityLabel="Enable alerts" />}
+      />,
+    );
+    const toggle = screen.getByLabelText('Enable alerts');
+    expect(toggle).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: 'Alerts' })).not.toContainElement(toggle);
+    await fireEvent(toggle, 'valueChange', true);
+    expect(onValueChange).toHaveBeenCalledWith(true);
+    expect(onPress).not.toHaveBeenCalled();
+  });
+
+  it('keeps interactive controls at least 44 pt tall', async () => {
+    await renderWithProviders(
+      <>
+        <Button label="Go" onPress={jest.fn()} />
+        <Card onPress={jest.fn()} accessibilityLabel="Open card">
+          <Text>c</Text>
+        </Card>
+        <ListRow title="Row" onPress={jest.fn()} />
+        <TextField label="Field" />
+      </>,
+    );
+    for (const [node, min] of [
+      [screen.getByRole('button', { name: 'Go' }), 50],
+      [screen.getByRole('button', { name: 'Open card' }), 44],
+      [screen.getByRole('button', { name: 'Row' }), 48],
+      [screen.getByLabelText('Field'), 48],
+    ] as const) {
+      expect(node).toHaveStyle({ minHeight: min });
+    }
+  });
+
+  it('lets text scale and wrap instead of truncating values', async () => {
+    await renderWithProviders(
+      <>
+        <StatTile label="Online devices" value="1234567" caption="of 2000 total" />
+        <ListRow title="Version" value="0.6.0-long-build-name" />
+      </>,
+    );
+    for (const text of ['1234567', 'Online devices', 'of 2000 total', '0.6.0-long-build-name']) {
+      const node = screen.getByText(text);
+      expect(node.props.allowFontScaling).not.toBe(false);
+      expect(node.props.numberOfLines).toBeUndefined();
+    }
   });
 });

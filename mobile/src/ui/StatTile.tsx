@@ -30,14 +30,14 @@ export function StatTile({ label, value, tone = 'default', caption, onPress, acc
   const a11y = [label, shown, caption].filter((part): part is string => !!part).join(', ');
   const body = (
     <View style={{ gap: spacing.xxs }}>
-      <AppText variant="title" tone={TONES[tone]} numberOfLines={1}>
+      <AppText variant="title" tone={TONES[tone]}>
         {shown}
       </AppText>
-      <AppText variant="footnote" tone="secondary" numberOfLines={2}>
+      <AppText variant="footnote" tone="secondary">
         {label}
       </AppText>
       {caption ? (
-        <AppText variant="caption" tone="tertiary" numberOfLines={1}>
+        <AppText variant="caption" tone="tertiary">
           {caption}
         </AppText>
       ) : null}

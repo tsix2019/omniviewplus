@@ -57,6 +57,18 @@ describe('Banner', () => {
   });
 });
 
+describe('Banner level', () => {
+  it('speaks its level', async () => {
+    await renderWithProviders(<Banner tone="danger" title="Bad" />);
+    expect(screen.getByLabelText('Error')).toBeOnTheScreen();
+  });
+
+  it('speaks its level in Chinese', async () => {
+    await renderWithProviders(<Banner tone="warning" title="x" />, { language: 'zh-CN' });
+    expect(screen.getByLabelText('警告')).toBeOnTheScreen();
+  });
+});
+
 describe('EmptyState', () => {
   it('shows a header and an optional action', async () => {
     const onAction = jest.fn();
@@ -101,6 +113,21 @@ describe('StatusDot', () => {
     await renderWithProviders(<StatusDot status="offline" />);
     expect(screen.getByLabelText('Offline')).toBeOnTheScreen();
     expect(screen.queryByText('Offline')).toBeNull();
+  });
+
+  it('differs by shape, not only by color', async () => {
+    await renderWithProviders(
+      <>
+        <StatusDot status="online" testID="on" size={10} />
+        <StatusDot status="offline" testID="off" size={10} />
+        <StatusDot status="unknown" testID="unk" size={10} />
+      </>,
+    );
+    const shape = (id: string) => screen.getByTestId(id).children[0] as never;
+    expect(shape('on')).toHaveStyle({ width: 10, height: 10, borderRadius: 5 });
+    expect(shape('on')).not.toHaveStyle({ borderWidth: 2 });
+    expect(shape('off')).toHaveStyle({ width: 10, height: 10, borderRadius: 5, borderWidth: 2 });
+    expect(shape('unk')).toHaveStyle({ width: 10, height: 2 });
   });
 
   it('can show the label as text', async () => {

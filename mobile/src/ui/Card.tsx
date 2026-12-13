@@ -59,7 +59,7 @@ export function Card(props: CardProps) {
       accessibilityHint={props.accessibilityHint}
       testID={testID}
       // Scale instead of opacity: glass must not sit under a parent with opacity < 1.
-      style={({ pressed }) => ({ transform: [{ scale: pressed ? 0.98 : 1 }] })}
+      style={({ pressed }) => ({ minHeight: 44, transform: [{ scale: pressed ? 0.98 : 1 }] })}
     >
       <Glass mode={mode} radius={radius.lg} style={surfaceStyle}>
         {children}
