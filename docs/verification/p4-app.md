@@ -31,6 +31,7 @@
 另外在本机做过的构建与接口检查（不是 App 本身在运行）：
 - `expo prebuild --platform android`（`pnpm check:manifest`）通过；`expo export --platform android` 能把含标签页的整个 App 打成 Hermes 包。
 - iOS 的 `Info.plist` 这次没有重新生成：Task 16 没有改 `app.config.ts`，沿用 Task 0 在 Linux 容器里的核对结果（见规格 2.1）。
+- p4-04 Task 1 起，`pnpm check:manifest` 还核对：App 清单与自动链接的原生库清单里的全部安卓权限都在允许列表里（`SYSTEM_ALERT_WINDOW`、`AD_ID`、存储与媒体读写权限被屏蔽）；三个小组件已注册；`build.gradle` 有发布签名钩子和由 `OVP_VERSION` 算出的 `versionCode`；用 `expo config --type introspect` 核对 iOS 权限声明：默认只有 App Group，设 `OVP_IOS_PUSH=1` 才有 `aps-environment` 和时效通知（决定 P4-r）。Gradle 在构建时从 Maven 依赖合并进来的权限不在其中，见第 21 节。
 - 用 curl 对开发服务端（`-tags nowebui`，数据在仓库外的临时目录）检查：
   - 扫码方式配对（`code` 加 `key`）成功，名称「客厅的手机 📱」原样出现在手机设备列表里；同一个码和密钥再用一次返回 `401 invalid_pair_code`；
   - 手机令牌能打开 `/api/v1/stream`：响应类型 `text/event-stream`，先收到 `: ok`，20 秒后收到 `: keep-alive`；
@@ -353,3 +354,17 @@ iOS 各行需要 Mac。iOS 模拟器访问本机服务端用 `localhost`：服�
 | 20.8 | Step 8：生物识别 | 按第 17 节开头录入指纹，做 17.1、17.3、17.9 | 冷启动出现「OmniViewPlus is locked」并弹出系统验证，`adb -e emu finger touch 1` 后进入；后台 6 分钟回来再次锁定，不足 5 分钟回来不锁 | 未验证 |
 | 20.9 | Step 9：外观、语言、多服务端 | 1. 做 18.2，再在「Appearance」依次选「Dark」「Light」「System」（8.6）；<br>2. 按第 18 节开头加服务端 B，做 18.4；<br>3. 在 B 的 Overview 停一会儿，切回 A，按 18.5 移除 B；再按第 18 节开头把 B 加回来，看它的 Overview。 | 1. 立即生效，各页面没有英文或中文残留（规格 14.9）。<br>2. 切换后底部标签回到 Overview，数据换成另一个服务端的，没有一帧旧服务端的数据。<br>3. 移除前有确认框；加回 B 后先显示加载占位，再显示 B 的数据，不会先闪一下移除前缓存的设备列表（移除时缓存一起删掉了） | 未验证 |
 | 20.10 | Step 10：iOS | 需要 Mac，不需要 Apple 开发者账号：按 1.7 在 iOS 26 或更新的模拟器上运行，重做 20.2、20.3、20.4、20.9；再做 8.3 和 17.16 | 卡片和数字块是液态玻璃（8.1）；曲线正常绘制；左滑确认跟手；打开「降低透明度」后卡片变为不透明（8.3）；面容 ID 用 `Features → Face ID → Enrolled` 与 `Matching Face` 按 20.8 验证（17.16） | 未验证（无 Mac） |
+
+## 21. 发布构建合并后的权限（p4-04 Task 1）
+
+`pnpm check:manifest` 只看得到 `expo prebuild` 生成的 App 清单和自动链接的原生库自己的清单。Maven 依赖的清单要到 Gradle 构建时才合并进来：`expo-notifications` 无条件依赖 `firebase-messaging`（有没有 `google-services.json` 都一样），`expo-background-task` 和 `expo-widgets` 依赖 WorkManager，androidx.core 还会加一个本 App 专用的权限。本节用真正的 release 构建核对合并后的结果。需要第 1.1 行的 Android SDK；只用不签名的 release 构建，不需要也不要生成任何签名密钥。
+
+做法（两种渠道各做一次，`<渠道>` 为 `store` 或 `direct`）：
+1. 在 `mobile/` 下：`OVP_CHANNEL=<渠道> EXPO_NO_TELEMETRY=1 npx expo prebuild --platform android --clean --no-install`；
+2. `cd android && OVP_CHANNEL=<渠道> OVP_ANDROID_UNSIGNED_RELEASE=1 ./gradlew assembleRelease`，产物是 `app/build/outputs/apk/release/app-release-unsigned.apk`（文件名不对，说明签名开关没有生效，也记下来）；
+3. `"$ANDROID_HOME"/build-tools/<版本>/aapt2 dump permissions app/build/outputs/apk/release/app-release-unsigned.apk`。
+
+| # | 检查 | 做法 | 期望 | 结果 |
+|---|---|---|---|---|
+| 21.1 | store 渠道合并后的权限 | 按本节做法，`<渠道>` 为 `store` | 有：`INTERNET`、`CAMERA`、`USE_BIOMETRIC`、`USE_FINGERPRINT`、`ACCESS_NETWORK_STATE`、`ACCESS_WIFI_STATE`、`DETECT_SCREEN_CAPTURE`、`VIBRATE`、`POST_NOTIFICATIONS`、`RECEIVE_BOOT_COMPLETED`（expo-notifications、expo-task-manager、WorkManager）、`WAKE_LOCK`（firebase-messaging、WorkManager）、`com.google.android.c2dm.permission.RECEIVE`（firebase-messaging）、`FOREGROUND_SERVICE`（WorkManager）、`com.tsix2019.omniviewplus.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`（androidx.core）。<br>没有：`REQUEST_INSTALL_PACKAGES`、`SYSTEM_ALERT_WINDOW`、`com.google.android.gms.permission.AD_ID`、`READ_EXTERNAL_STORAGE`、`WRITE_EXTERNAL_STORAGE`、`READ_MEDIA_IMAGES`。<br>列表之外的权限原样抄进「结果」栏，由维护者判断是加进 `scripts/check-manifest.mjs` 的允许列表（写明原因）还是在 `app.config.ts` 里屏蔽 | 未验证 |
+| 21.2 | direct 渠道合并后的权限 | 按本节做法，`<渠道>` 为 `direct` | 与 21.1 相同，另外多一个 `REQUEST_INSTALL_PACKAGES`（只有 direct 渠道能安装下载的更新）；同样没有 `SYSTEM_ALERT_WINDOW`、`AD_ID` 和三个存储与媒体权限 | 未验证 |
