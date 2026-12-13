@@ -7,7 +7,8 @@ name: mobile
 # tests, the generated files (src/api/schema.d.ts from proto/openapi.yaml,
 # src/config/meta.ts from proto/meta and internal/ghrelease/pubkey.go), the
 # Android manifests of both channels and the iOS entitlements (check:manifest,
-# config only), and a debug build of both Android channels. Started by hand
+# config only), a debug build of both Android channels, and the Maestro
+# smoke test on an emulator against a throwaway hub. Started by hand
 # (workflow_dispatch), it also archives the iOS app without signing, to try
 # the macOS build outside a release.
 #
@@ -57,8 +58,9 @@ name: mobile
 # - Formatting (Prettier) is not checked: Prettier is not pinned in
 #   mobile/package.json, and pinning it means reformatting 78 files first
 #   (p4-carry-plan4.md), which is left for a change of its own.
-# - The Maestro smoke test on an emulator is not here yet: its scripts
-#   (mobile/scripts/e2e-*.sh, p4-04 Task 13) do not exist yet.
+# - Downloaded tools are pinned by SHA-256 in committed pin files that start
+#   as all zeros (decision P4-v): mobile/android-build-tools.sha256 for the
+#   signing job, mobile/maestro-cli.sha256 for the smoke test (e2e job).
 on:
   pull_request:
     paths:
@@ -117,8 +119,9 @@ env:
   CI: "1"
 
 jobs:
-  # Checks mobile/release-cert.sha256 in every run, so a malformed pin fails
-  # the pull request that makes it. In release mode it also decides: enabled
+  # Checks mobile/release-cert.sha256, and the form of
+  # mobile/android-build-tools.sha256 and mobile/maestro-cli.sha256, in
+  # every run, so a malformed pin fails the pull request that makes it. In release mode it also decides: enabled
   # is "true" only for a release whose pin is set.
   gate:
     name: Release certificate pin
@@ -140,6 +143,10 @@ jobs:
           RELEASE: ${{ inputs.release && 'true' || 'false' }}
         run: |
           set -eu
+          # The pins of downloaded tools (P4-v): their form only; android-sign
+          # and e2e check the files.
+          sh scripts/mobile-release.sh tools mobile/android-build-tools.sha256
+          sh scripts/mobile-release.sh maestro mobile/maestro-cli.sha256
           if [ "$RELEASE" != true ]; then
             sh scripts/mobile-release.sh gate mobile/release-cert.sha256 >/dev/null 2>"$RUNNER_TEMP/gate.err" || {
               cat "$RUNNER_TEMP/gate.err"
@@ -252,6 +259,99 @@ jobs:
         working-directory: mobile/android
         run: ./gradlew assembleDebug --no-daemon
 
+  # The Maestro smoke test (p4-04 Task 13; phase 4 spec, section 13) on an
+  # Android emulator, against a throwaway hub and agent that
+  # mobile/scripts/e2e-hub.sh builds from this commit and deletes afterwards
+  # (needs go, node, curl and openssl). Check mode only; no secrets. The APK
+  # is the direct channel's release build signed with the debug key (no
+  # keystore and no OVP_ANDROID_UNSIGNED_RELEASE, plugins/withReleaseSigning.js):
+  # installable, and with the JavaScript bundled, so no Metro server is
+  # needed. The Maestro CLI zip is checked against mobile/maestro-cli.sha256
+  # before it is unpacked, the pattern of decision P4-v: while that file is
+  # all zeros the job prints the zip's hash and a ::warning:: and goes on;
+  # once set, a different zip fails the job. Logs and Maestro's output are not
+  # kept as artifacts: they can hold the run's throwaway administrator
+  # password. Not verified: nothing here has run
+  # (docs/verification/p4-release.md, docs/verification/p4-app.md section 31).
+  e2e:
+    name: Maestro smoke test (Android emulator)
+    needs: check
+    if: ${{ !inputs.release }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      OVP_CHANNEL: direct
+      MAESTRO_VERSION: 2.13.0
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: mobile/pnpm-lock.yaml
+
+      # Maestro needs Java 17 as well.
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+          cache-dependency-path: mobile/pnpm-lock.yaml
+
+      - run: pnpm --dir mobile install --frozen-lockfile
+
+      - name: Prebuild
+        working-directory: mobile
+        run: node scripts/expo.mjs prebuild --platform android --clean --no-install
+
+      # app-release.apk, not app-release-unsigned.apk: signed with the debug key.
+      - name: Build a release APK signed with the debug key
+        working-directory: mobile/android
+        run: |
+          set -eu
+          ./gradlew assembleRelease --no-daemon
+          test -f app/build/outputs/apk/release/app-release.apk
+
+      - name: Download and check the Maestro CLI
+        run: |
+          set -eu
+          mkdir "$RUNNER_TEMP/maestro-dl"
+          curl -fsSL --proto '=https' --tlsv1.2 -o "$RUNNER_TEMP/maestro-dl/maestro.zip" \
+            "https://github.com/mobile-dev-inc/maestro/releases/download/cli-$MAESTRO_VERSION/maestro.zip"
+          sh scripts/mobile-release.sh maestro mobile/maestro-cli.sha256 "$RUNNER_TEMP/maestro-dl"
+          unzip -q "$RUNNER_TEMP/maestro-dl/maestro.zip" -d "$RUNNER_TEMP/maestro"
+          test -x "$RUNNER_TEMP/maestro/maestro/bin/maestro"
+          echo "MAESTRO=$RUNNER_TEMP/maestro/maestro/bin/maestro" >>"$GITHUB_ENV"
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      # e2e-hub.sh --run starts the hub and the agent, runs the flow, and
+      # always stops them and deletes the work directory.
+      - name: Run the smoke flow on an emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: bash mobile/scripts/e2e-hub.sh --run "$RUNNER_TEMP/ovp-e2e" -- bash mobile/scripts/e2e-android.sh mobile/android/app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/ovp-e2e"
+
   # The direct channel's release APK, unsigned. No secrets: this job runs
   # npm and Gradle code. No google-services.json either, so the APK has no
   # FCM (decision P4-c: no Firebase for v0.6.0; the app hides push).
@@ -329,8 +429,10 @@ jobs:
   # admits only v* tags). Runs no npm, pnpm, Gradle or Expo code and restores
   # no cache: the repository's checkout is only for scripts/mobile-release.sh,
   # and the signing tools are zipalign and apksigner of a pinned version of
-  # the Android build tools, installed by the runner's sdkmanager, which
-  # checks the package against Google's repository. The keystore exists as a
+  # the Android build tools, installed by the runner's sdkmanager (which
+  # checks the package against Google's repository) and then checked against
+  # the SHA-256 pinned in mobile/android-build-tools.sha256 before any of them
+  # runs (decision P4-v). The keystore exists as a
   # file (mode 0600) only during the signing step and its passwords reach
   # apksigner through the environment (env:NAME), never as arguments.
   android-sign:
@@ -381,8 +483,17 @@ jobs:
           tools="$ANDROID_HOME/build-tools/$BUILD_TOOLS"
           test -x "$tools/zipalign"
           test -x "$tools/apksigner"
-          echo "apksigner $("$tools/apksigner" --version)"
-          sha256sum "$tools/zipalign" "$tools/lib/apksigner.jar"
+
+      # Decision P4-v: before any of them runs, the files the signing step
+      # executes or loads (the apksigner wrapper and jar, zipalign and its
+      # lib64/libc++.so) must have the SHA-256 pinned in
+      # mobile/android-build-tools.sha256 ("sha256sum -c" form, paths below
+      # the build-tools directory). While that file is all zeros (until the
+      # maintainer pins what the first release printed), this prints the
+      # lines to commit and a ::warning::. A change of BUILD_TOOLS needs new
+      # pins.
+      - name: Check the build tools against their pinned hashes
+        run: sh scripts/mobile-release.sh tools mobile/android-build-tools.sha256 "$ANDROID_HOME/build-tools/$BUILD_TOOLS"
 
       # A missing secret fails: the pin is set, so the APK is required.
       # 16 KiB alignment of uncompressed native libraries (-P 16, Android 15
@@ -443,9 +554,11 @@ jobs:
           retention-days: 7
           overwrite: true
 
-  # Release mode: the IPA (P4-b). By hand: the same build without the IPA.
+  # Release mode: the direct channel and its IPA (P4-b). By hand: both
+  # channels, without the IPA (the store channel differs only in features,
+  # but should still compile).
   ios:
-    name: iOS archive (ad hoc signed, unsigned IPA)
+    name: iOS archive (${{ matrix.channel }}, ad hoc signed)
     needs: [gate, check]
     if: >-
       ${{ (inputs.release && needs.gate.outputs.enabled == 'true') ||
@@ -457,17 +570,32 @@ jobs:
     runs-on: macos-26
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        # One leg in a release, so the job output below is the direct IPA's.
+        channel: ${{ fromJSON(inputs.release && '["direct"]' || '["direct", "store"]') }}
     outputs:
       line: ${{ steps.ipa.outputs.line }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
-      OVP_CHANNEL: direct
+      OVP_CHANNEL: ${{ matrix.channel }}
       # The published IPA's configuration: no push, no time-sensitive
       # entitlement (P4-b, P4-r).
       OVP_IOS_PUSH: ""
       OVP_APS_ENV: ""
       VERSION: ${{ needs.gate.outputs.version }}
     steps:
+      # A runner image that dropped this Xcode fails here, not deep in the
+      # build.
+      - name: Check the pinned Xcode
+        run: |
+          if [ ! -d "$DEVELOPER_DIR" ]; then
+            echo "::error::$DEVELOPER_DIR is not on this runner image: pick an installed Xcode from the macos-26 image's list (github.com/actions/runner-images, images/macos/macos-26-arm64-Readme.md) and update DEVELOPER_DIR in mobile.yml"
+            ls -d /Applications/Xcode*.app || true
+            exit 1
+          fi
+
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
@@ -487,7 +615,7 @@ jobs:
       # The tag's version in a release (app.config.ts reads OVP_VERSION; an
       # empty value would be refused, so it is set only when there is one).
       - name: Release version
-        if: ${{ inputs.release }}
+        if: ${{ inputs.release && matrix.channel == 'direct' }}
         run: echo "OVP_VERSION=$VERSION" >>"$GITHUB_ENV"
 
       # Also runs pod install.
@@ -530,7 +658,9 @@ jobs:
             plutil -convert xml1 -o "$RUNNER_TEMP/prebuild.xml" "$f"
             sh ../scripts/mobile-release.sh entitlements "$RUNNER_TEMP/prebuild.xml"
           done
-          find "$app" -depth \( -name '*.framework' -o -name '*.dylib' \) -exec codesign --force --sign - --timestamp=none {} \;
+          # "{} +" fails the step if codesign fails on any of them ("\;" would
+          # not); -depth keeps nested code before the code that contains it.
+          find "$app" -depth \( -name '*.framework' -o -name '*.dylib' \) -exec codesign --force --sign - --timestamp=none {} +
           codesign --force --sign - --timestamp=none --entitlements "$appex_ent" "$appex"
           codesign --force --sign - --timestamp=none --entitlements "$app_ent" "$app"
           codesign --verify --deep --strict --verbose=2 "$app"
@@ -541,7 +671,7 @@ jobs:
 
       - name: Package the IPA
         id: ipa
-        if: ${{ inputs.release }}
+        if: ${{ inputs.release && matrix.channel == 'direct' }}
         run: |
           set -euo pipefail
           name="OmniViewPlus_${VERSION}_ios_unsigned.ipa"
@@ -557,7 +687,7 @@ jobs:
           echo "line=$line" >>"$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v7
-        if: ${{ inputs.release }}
+        if: ${{ inputs.release && matrix.channel == 'direct' }}
         with:
           name: mobile-ios
           path: ${{ runner.temp }}/out/

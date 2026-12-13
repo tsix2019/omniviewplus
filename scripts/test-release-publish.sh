@@ -389,6 +389,11 @@ m10 "a missing mobile artifact directory" "is not a directory" "$work/missing-mo
 if ln -s "$work/mobile" "$work/mlink" 2>/dev/null && [ -L "$work/mlink" ]; then
   m10 "a mobile artifact directory that is a link" "is not a directory" "$work/mlink" "$work/mlines"
 fi
+rm "$work/mart/OmniViewPlus_0.9.3_android.apk"
+if ln -s "$work/mobile/OmniViewPlus_0.9.3_android.apk" "$work/mart/OmniViewPlus_0.9.3_android.apk" 2>/dev/null &&
+  [ -L "$work/mart/OmniViewPlus_0.9.3_android.apk" ]; then
+  m10 "a mobile artifact file that is a link" "links or special files" "$work/mart" "$work/mlines"
+fi
 expect_fail "state with malformed mobile lines" "the APK and the IPA" v0.9.3 state "$work/lines" "$work/apkonly"
 echo "ok   the mobile lines and artifacts are bound to this tag and the mobile jobs' outputs"
 
@@ -404,5 +409,11 @@ run v0.9.3 verify "$work/lines" "$work/mlines" 2>"$work/out" || fail "verify of 
 grep -q '3 GoReleaser lines, 3 OpenWrt files and 2 mobile files' "$work/out" || fail "verify does not count the lines: $(cat "$work/out")"
 echo "ok   line counts: 3 GoReleaser + 3 OpenWrt + 2 mobile"
 expect_fail "upload with the old arguments of a SHA256SUMS that names mobile files" "not in" v0.9.3 upload "$work/openwrt" "$work/m11"
+cp -R "$work/mobile" "$work/mlinked"
+rm "$work/mlinked/OmniViewPlus_0.9.3_ios_unsigned.ipa"
+if ln -s "$work/mobile/OmniViewPlus_0.9.3_ios_unsigned.ipa" "$work/mlinked/OmniViewPlus_0.9.3_ios_unsigned.ipa" 2>/dev/null &&
+  [ -L "$work/mlinked/OmniViewPlus_0.9.3_ios_unsigned.ipa" ]; then
+  expect_fail "upload of a mobile file that is a link" "not in the mobile artifacts" v0.9.3 upload "$work/openwrt" "$work/mlinked" "$work/m11"
+fi
 
 echo "test-release-publish: PASS"

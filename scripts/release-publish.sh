@@ -170,6 +170,33 @@ download_sums() {
   fi
 }
 
+# verify_class PREFIX LABEL LINES DIR: one class of added files (openwrt-
+# or OmniViewPlus_). DIR holds the downloaded, signature-verified SHA256SUMS
+# and "names", the release's file names. The PREFIX lines of SHA256SUMS must
+# be exactly LINES, and the release's PREFIX files exactly the files of LINES,
+# with those hashes. LABEL names the class in messages.
+verify_class() {
+  vc_prefix=$1 vc_label=$2 vc_lines=$3 vc_dir="$4/$1"
+  mkdir "$vc_dir"
+  { grep -E "^[0-9a-f]{64}  $vc_prefix" "$4/SHA256SUMS" || true; } | LC_ALL=C sort >"$vc_dir/release"
+  LC_ALL=C sort "$vc_lines" >"$vc_dir/wanted"
+  if ! diff "$vc_dir/wanted" "$vc_dir/release" >&2; then
+    fail "the $vc_prefix lines of SHA256SUMS of $tag are not this run's $vc_label files (< this run, > the release)"
+  fi
+  { grep "^$vc_prefix" "$4/names" || true; } | LC_ALL=C sort >"$vc_dir/have"
+  cut -c 67- "$vc_dir/wanted" | LC_ALL=C sort >"$vc_dir/want"
+  if ! diff "$vc_dir/want" "$vc_dir/have" >&2; then
+    fail "the $vc_prefix files of $tag are not those of SHA256SUMS (< SHA256SUMS, > the release)"
+  fi
+  if [ -s "$vc_dir/want" ]; then
+    mkdir "$vc_dir/files"
+    gh release download "$tag" --repo "$repo" --pattern "$vc_prefix*" --dir "$vc_dir/files" >&2 ||
+      fail "cannot download the $vc_prefix files of $tag"
+    (cd "$vc_dir/files" && sha256sum -c --strict "$vc_dir/wanted") >&2 ||
+      fail "an $vc_prefix file of $tag does not match SHA256SUMS"
+  fi
+}
+
 # cmd_verify LINES MOBILE_LINES
 cmd_verify() {
   check_lines "$1"
@@ -184,46 +211,11 @@ cmd_verify() {
     fail "SHA256SUMS of $tag has no line for the linux/amd64 agent"
   grep -q -E '^[0-9a-f]{64}  ovp-agent_[^ /]+_windows_amd64\.exe$' "$d/goreleaser" ||
     fail "SHA256SUMS of $tag has no line for the windows/amd64 agent"
-  { grep -E '^[0-9a-f]{64}  openwrt-' "$d/SHA256SUMS" || true; } | LC_ALL=C sort >"$d/openwrt"
-  LC_ALL=C sort "$1" >"$d/wanted"
-  if ! diff "$d/wanted" "$d/openwrt" >&2; then
-    fail "the openwrt- lines of SHA256SUMS of $tag are not this run's OpenWrt files (< this run, > the release)"
-  fi
-  # The release's openwrt- files: exactly those, with these hashes.
   gh release view "$tag" --repo "$repo" --json assets --jq '.assets[].name' >"$d/names" ||
     fail "cannot list the files of $tag"
-  { grep '^openwrt-' "$d/names" || true; } | LC_ALL=C sort >"$d/have"
-  cut -c 67- "$d/wanted" | LC_ALL=C sort >"$d/want"
-  if ! diff "$d/want" "$d/have" >&2; then
-    fail "the openwrt- files of $tag are not those of SHA256SUMS (< SHA256SUMS, > the release)"
-  fi
-  if [ -s "$d/want" ]; then
-    mkdir "$d/files"
-    gh release download "$tag" --repo "$repo" --pattern 'openwrt-*' --dir "$d/files" >&2 ||
-      fail "cannot download the openwrt- files of $tag"
-    (cd "$d/files" && sha256sum -c --strict "$d/wanted") >&2 ||
-      fail "an openwrt- file of $tag does not match SHA256SUMS"
-  fi
-  # The same for the mobile app: its lines, and the release's OmniViewPlus_
-  # files, exactly those of this run, with their hashes.
-  { grep -E '^[0-9a-f]{64}  OmniViewPlus_' "$d/SHA256SUMS" || true; } | LC_ALL=C sort >"$d/mobile"
-  LC_ALL=C sort "$2" >"$d/mwanted"
-  if ! diff "$d/mwanted" "$d/mobile" >&2; then
-    fail "the OmniViewPlus_ lines of SHA256SUMS of $tag are not this run's mobile files (< this run, > the release)"
-  fi
-  { grep '^OmniViewPlus_' "$d/names" || true; } | LC_ALL=C sort >"$d/mhave"
-  cut -c 67- "$d/mwanted" | LC_ALL=C sort >"$d/mwant"
-  if ! diff "$d/mwant" "$d/mhave" >&2; then
-    fail "the OmniViewPlus_ files of $tag are not those of SHA256SUMS (< SHA256SUMS, > the release)"
-  fi
-  if [ -s "$d/mwant" ]; then
-    mkdir "$d/mfiles"
-    gh release download "$tag" --repo "$repo" --pattern 'OmniViewPlus_*' --dir "$d/mfiles" >&2 ||
-      fail "cannot download the OmniViewPlus_ files of $tag"
-    (cd "$d/mfiles" && sha256sum -c --strict "$d/mwanted") >&2 ||
-      fail "an OmniViewPlus_ file of $tag does not match SHA256SUMS"
-  fi
-  say "SHA256SUMS of $tag: signature verified, $want GoReleaser lines, $(wc -l <"$d/wanted" | tr -d ' ') OpenWrt files and $(wc -l <"$d/mwanted" | tr -d ' ') mobile files"
+  verify_class openwrt- OpenWrt "$1" "$d"
+  verify_class OmniViewPlus_ mobile "$2" "$d"
+  say "SHA256SUMS of $tag: signature verified, $want GoReleaser lines, $(wc -l <"$1" | tr -d ' ') OpenWrt files and $(wc -l <"$2" | tr -d ' ') mobile files"
 }
 
 cmd_state() {
@@ -250,48 +242,53 @@ cmd_state() {
   echo "published=true"
 }
 
+# artifact_path KIND NAME: where the file NAME of a line is in its artifact
+# directory. The openwrt-feed artifact has openwrt-feed.tar.gz at the top and
+# the single packages below assets/; the mobile files are at the top.
+artifact_path() {
+  if [ "$1" = openwrt ] && [ "$2" != openwrt-feed.tar.gz ]; then echo "assets/$2"; else echo "$2"; fi
+}
+
+# check_files KIND DIR LINES: the artifact directory DIR holds exactly the
+# files of LINES, with their hashes, and no links or special files. KIND is
+# openwrt (the openwrt-feed job's output) or mobile (the mobile jobs'
+# outputs).
+check_files() {
+  cf_kind=$1 cf_dir=$2 cf_lines=$3
+  case "$cf_kind" in
+    openwrt) cf_what="the openwrt-feed artifact" cf_from="the openwrt-feed job's output" cf_job="the openwrt-feed job" ;;
+    mobile) cf_what="the mobile artifact directory" cf_from="the mobile jobs' outputs" cf_job="the mobile job" ;;
+    *) fail "check_files: unknown kind $cf_kind" ;;
+  esac
+  if [ ! -d "$cf_dir" ] || [ -L "$cf_dir" ]; then fail "$cf_dir is not a directory"; fi
+  if [ -n "$(find "$cf_dir" ! -type f ! -type d | head -n 1)" ]; then
+    fail "$cf_what holds links or special files"
+  fi
+  while IFS= read -r line; do
+    artifact_path "$cf_kind" "${line#*  }"
+  done <"$cf_lines" | LC_ALL=C sort >"$work/$cf_kind-want"
+  (cd "$cf_dir" && find . -type f | sed 's#^\./##' | LC_ALL=C sort) >"$work/$cf_kind-have"
+  if ! diff "$work/$cf_kind-want" "$work/$cf_kind-have" >&2; then
+    fail "$cf_what does not hold exactly the files of $cf_from (< output, > artifact)"
+  fi
+  while IFS= read -r line; do
+    name=${line#*  }
+    [ "$(sha256sum "$cf_dir/$(artifact_path "$cf_kind" "$name")" | cut -d ' ' -f 1)" = "${line%%  *}" ] ||
+      fail "$name in $cf_what does not match $cf_job's hash"
+  done <"$cf_lines"
+}
+
 # check_artifact OPENWRT LINES: exactly the files of LINES, with their hashes.
 check_artifact() {
-  dir=$1
-  if [ ! -d "$dir" ] || [ -L "$dir" ]; then fail "$dir is not a directory"; fi
+  if [ ! -d "$1" ] || [ -L "$1" ]; then fail "$1 is not a directory"; fi
   [ -s "$2" ] || fail "no OpenWrt lines: the openwrt-feed job's output is empty"
-  if [ -n "$(find "$dir" ! -type f ! -type d | head -n 1)" ]; then
-    fail "the openwrt-feed artifact holds links or special files"
-  fi
-  while IFS= read -r line; do
-    name=${line#*  }
-    if [ "$name" = openwrt-feed.tar.gz ]; then echo "$name"; else echo "assets/$name"; fi
-  done <"$2" | LC_ALL=C sort >"$work/artifact-want"
-  (cd "$dir" && find . -type f | sed 's#^\./##' | LC_ALL=C sort) >"$work/artifact-have"
-  if ! diff "$work/artifact-want" "$work/artifact-have" >&2; then
-    fail "the openwrt-feed artifact does not hold exactly the files of the openwrt-feed job's output (< output, > artifact)"
-  fi
-  while IFS= read -r line; do
-    name=${line#*  }
-    if [ "$name" = openwrt-feed.tar.gz ]; then p="$dir/$name"; else p="$dir/assets/$name"; fi
-    [ "$(sha256sum "$p" | cut -d ' ' -f 1)" = "${line%%  *}" ] ||
-      fail "$name in the openwrt-feed artifact does not match the openwrt-feed job's hash"
-  done <"$2"
+  check_files openwrt "$1" "$2"
 }
 
 # check_mobile_artifact MOBILE MOBILE_LINES: exactly the files of
 # MOBILE_LINES, with their hashes, directly in MOBILE.
 check_mobile_artifact() {
-  dir=$1
-  if [ ! -d "$dir" ] || [ -L "$dir" ]; then fail "$dir is not a directory"; fi
-  if [ -n "$(find "$dir" ! -type f ! -type d | head -n 1)" ]; then
-    fail "the mobile artifacts hold links or special files"
-  fi
-  cut -c 67- "$2" | LC_ALL=C sort >"$work/mobile-want"
-  (cd "$dir" && find . -type f | sed 's#^\./##' | LC_ALL=C sort) >"$work/mobile-have"
-  if ! diff "$work/mobile-want" "$work/mobile-have" >&2; then
-    fail "the mobile artifacts do not hold exactly the files of the mobile jobs' outputs (< outputs, > artifacts)"
-  fi
-  while IFS= read -r line; do
-    name=${line#*  }
-    [ "$(sha256sum "$dir/$name" | cut -d ' ' -f 1)" = "${line%%  *}" ] ||
-      fail "$name in the mobile artifacts does not match the mobile job's hash"
-  done <"$2"
+  check_files mobile "$1" "$2"
 }
 
 cmd_sums() {

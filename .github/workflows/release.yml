@@ -823,6 +823,12 @@ jobs:
           set -eu
           if [ "$OPENWRT" = true ]; then
             printf '%s\n' "$FILES" | sed '/^$/d' >"$RUNNER_TEMP/openwrt-files"
+            # The feed pins are set (P3-v): never go on without the OpenWrt
+            # files, whatever else this release adds.
+            if [ ! -s "$RUNNER_TEMP/openwrt-files" ]; then
+              echo "::error::OpenWrt packages are required, but the openwrt-feed job's output is empty"
+              exit 1
+            fi
           else
             : >"$RUNNER_TEMP/openwrt-files"
           fi

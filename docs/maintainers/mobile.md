@@ -255,6 +255,18 @@ hashes in advance, so the file starts with 64 zeros on every line.
   every hash: put the zeros back in the same pull request, release once, and
   paste the new hashes as above.
 
+### The Maestro CLI of the smoke test
+
+The pull request smoke test (`mobile.yml` job `e2e`) downloads the Maestro
+CLI (`maestro.zip` of the release `cli-2.13.0`, `MAESTRO_VERSION` in
+`mobile.yml`) and runs it on a runner with no secrets. It is pinned the same
+way, in `mobile/maestro-cli.sha256` (one line `<sha256>  maestro.zip`), which
+also starts as zeros. While it is zeros, the step "Download and check the
+Maestro CLI" prints the line to commit and a `::warning::`; compare the hash
+with the zip on the Maestro release page if you can, and commit it. Once set,
+a different zip fails the job before it is unpacked. A new `MAESTRO_VERSION`
+needs the zeros back and a new pin.
+
 ## Where the app downloads updates from
 
 The update check asks only

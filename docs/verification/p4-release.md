@@ -17,8 +17,10 @@
 | 1.2 | `check` 作业 | 看日志 | 先装 `web/`、再装 `mobile/`（都是 `--frozen-lockfile`）；`typecheck`、`lint`、`test --ci`、`test:scripts`、`check:api`、`check:meta`、`check:manifest` 全部通过；`check:manifest` 打印 `ok store`、`ok direct` 与两行 `ok ios` | 未验证 |
 | 1.3 | 安卓 debug 构建 | 看 `Android debug build (direct)` 与 `(store)` | `expo prebuild` 与 `./gradlew assembleDebug` 成功。JDK 17 是否够用（第 4 期计划 4 预检 D12）以 Gradle 是否报 JDK 版本错误为准；报错时把版本号写进结果栏 | 未验证 |
 | 1.4 | 缓存 | 同一个 PR 再推一次 | 第二次运行恢复 pnpm 与 Gradle 缓存（setup-node、setup-java 的日志写 `Cache restored`） | 未验证 |
-| 1.5 | iOS 归档 | 在 Actions 页面手动运行 `mobile`（workflow_dispatch） | `iOS archive (ad hoc signed, unsigned IPA)` 在 `macos-26`、Xcode 26.6 上成功（`xcodebuild -version` 一行写进结果栏）；`Prebuild` 中 `pod install` 成功；权限检查同 2.10；手动运行不打包 IPA、不上传构件 | 未验证 |
+| 1.5 | iOS 归档 | 在 Actions 页面手动运行 `mobile`（workflow_dispatch） | `iOS archive (direct, ad hoc signed)` 与 `(store, …)` 两个作业都在 `macos-26`、Xcode 26.6 上成功（`Check the pinned Xcode` 通过；`xcodebuild -version` 一行写进结果栏）；`Prebuild` 中 `pod install` 成功；权限检查同 2.10；手动运行不打包 IPA、不上传构件 | 未验证 |
 | 1.6 | 最小权限 | 看任一作业「Set up job」里的「GITHUB_TOKEN Permissions」 | 只有 `Contents: read`；PR 运行中没有任何作业声明 `environment` | 未验证 |
+| 1.7 | Maestro 冒烟测试（`e2e` 作业，p4-04 Task 13 的脚本） | 看 PR 运行中的 `Maestro smoke test (Android emulator)` | `Build a release APK signed with the debug key` 产出 `app-release.apk`；`Download and check the Maestro CLI` 下载 `cli-2.13.0` 的 `maestro.zip`，固定值为全零时给出 `::warning::The Maestro CLI is not pinned` 和一行 `<sha256>  maestro.zip`；KVM 开启后模拟器（API 35、x86_64、google_apis、en-US）启动；`e2e-hub.sh --run` 打印 `e2e hub ready`，流程跑完后服务端、采集端和工作目录都被清掉；`mobile/maestro/smoke.yaml` 全部步骤通过（选择器的风险见 `docs/verification/p4-app.md` 第 31 节） | 未验证 |
+| 1.8 | 固定 Maestro 的哈希 | 1.7 第一次成功后，把打印的那一行与 Maestro 发布页上 `maestro.zip` 的哈希比较，按 `docs/maintainers/mobile.md`「The Maestro CLI of the smoke test」提交为 `mobile/maestro-cli.sha256`，再开一个 PR | 新 PR 的 `e2e` 作业打印 `the Maestro CLI in … match`，没有警告；把 zip 换成别的内容（例如改 `MAESTRO_VERSION`）时作业在解压前失败，报 `do not match` | 未验证 |
 
 ## 2. 发布集成（p4-04 Task 14b，决定 P4-a、P4-b、P4-r）
 
@@ -30,7 +32,7 @@
 | 2.2 | 固定值格式错误 | 在一个 PR 里把固定值改成大写或少一位 | PR 的 `gate` 作业失败，报 `must hold one line` | 未验证 |
 | 2.3 | 设置固定值后必需 | 按 `docs/maintainers/mobile.md` 设置密钥库机密和固定值，再打标签 | `check`、`Android release build (unsigned)`、`Sign the Android release (apksigner only)`、`iOS archive (ad hoc signed, unsigned IPA)` 都运行；任一失败时 `publish` 被跳过，release 保持草稿 | 未验证 |
 | 2.4 | 不签名的 release 构建 | 看 `Android release build (unsigned)` | Gradle 接受 `signingConfig(null)`，产物是 `app-release-unsigned.apk`（p4-04 Task 0-1 报告的未验证项）；作业日志里没有任何 `OVP_ANDROID_KEY*` 机密 | 未验证 |
-| 2.5 | 签名作业的隔离 | 看 `Sign the Android release` 的步骤列表 | 只有 checkout、下载构件、`sdkmanager` 安装 `build-tools;36.0.0`、`zipalign`、`apksigner`、上传构件；没有 pnpm、npm、node、Gradle；`Install the pinned Android build tools` 打印 apksigner 版本和两个 SHA-256（写进结果栏，供以后固定） | 未验证 |
+| 2.5 | 签名作业的隔离与构建工具的固定值（决定 P4-v，第一次发布时必做） | 看 `Sign the Android release` 的步骤列表与 `Check the build tools against their pinned hashes` 的输出 | 只有 checkout、下载构件、`sdkmanager` 安装 `build-tools;36.0.0`、构建工具的哈希检查、`zipalign`、`apksigner`、上传构件；没有 pnpm、npm、node、Gradle。`mobile/android-build-tools.sha256` 还是全零时，这一步给出 `::warning::The Android build tools are not pinned` 并打印四行 `<sha256>  apksigner`、`lib/apksigner.jar`、`zipalign`、`lib64/libc++.so`。**维护者在这次发布之后**：核对这四个哈希（例如与另一台机器上 sdkmanager 装的 36.0.0 比较），按 `docs/maintainers/mobile.md` 的「Pinning the build tools」把它们原样提交为 `mobile/android-build-tools.sha256`；之后的发布在签名前执行 `sha256sum -c`，不一致或缺文件就失败。把提交号写进结果栏 | 未验证 |
 | 2.6 | 证书与固定值一致 | 看 `Verify the signature and the certificate` | `the APK is signed with the pinned certificate <固定值>`；`zipalign -c -P 16` 通过 | 未验证 |
 | 2.7 | 证书不一致时失败 | 在一个测试仓库（或临时改固定值的预发布标签）上，用另一份密钥库签名 | 报 `not the pinned`，`publish` 被跳过，release 保持草稿 | 未验证 |
 | 2.8 | 缺少密钥库机密时失败 | 固定值已设置、但环境 `release` 里没有 `OVP_ANDROID_KEYSTORE_BASE64` | `Align and sign` 报 `is not set in the environment "release"`，release 保持草稿（不会悄悄跳过 App） | 未验证 |
@@ -41,3 +43,5 @@
 | 2.13 | 重跑 | 在 2.3 的运行中让 `publish` 之后的作业失败一次，再「Re-run failed jobs」 | `state` 输出 `published=true`，不修改已发布的 release | 未验证 |
 | 2.14 | App 的检查更新 | 用发布出来的 APK 装上上一个版本，再在 App 里检查更新 | App 用内置公钥验证新的 `SHA256SUMS.sig`，找到 APK 行并通过 SHA-256 核对（与 `docs/verification/p4-app.md` 第 23 节一起做） | 未验证 |
 | 2.15 | 安装与升级 | 在真机上装发布的 APK，再装下一个版本 | 直接覆盖升级，不需要卸载（证书相同） | 未验证 |
+| 2.16 | 只重跑签名作业 | 在 2.3 的运行中让 `android-sign` 失败一次（例如暂时把 `OVP_ANDROID_KEY_ALIAS` 设错），改回后「Re-run failed jobs」 | 重跑的 `android-sign` 用同一个 `mobile-android-unsigned` 构件和 `android-release` 的输出；`publish` 拿到的 `needs.mobile.outputs.android` 是这次重跑的行，`ios` 的行仍是之前成功的那次；`sums` 与 `verify` 通过 | 未验证 |
+| 2.17 | 作业输出没有被当作机密遮掉 | 看 `publish` 的「This run's mobile files」 | 打印两行 `<sha256>  OmniViewPlus_…`。如果 `android` 一行为空（日志里有 `Skip output 'line' since it may contain secret`），说明别名或密码是这行文字的一部分：按 `docs/maintainers/mobile.md` 换成更长的随机密码 | 未验证 |
