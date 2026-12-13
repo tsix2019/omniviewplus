@@ -31,7 +31,8 @@ const LINKED = ['hub', 'token', 'enroll_token'];
 
 // What the last status reply said about the agent. enrolled: the agent has
 // saved a device token in its state file and can start without a token in
-// UCI (P3-u).
+// UCI (P3-u). A device token stored in UCI also shows as enrolled in the
+// status (I-1), but is checked through tokenKept, which sees it cleared.
 const agent = { enrolled: false };
 
 function revalidate(section, sectionId) {
@@ -183,7 +184,16 @@ return view.extend({
 			fields.state.textContent = st.running ? _('Running') : _('Stopped');
 			fields.connection.textContent = st.connected ? _('Connected') : _('Not connected');
 			fields.device.textContent = st.deviceId != null ? String(st.deviceId) : '-';
-			fields.enrolled.textContent = st.enrolled ? _('Enrolled: device token saved on this router') : _('Not enrolled');
+			switch (util.enrollment(st.enrolled, storedToken('main', 'token'))) {
+			case 'state':
+				fields.enrolled.textContent = _('Enrolled: device token saved on this router');
+				break;
+			case 'token':
+				fields.enrolled.textContent = _('Enrolled: device token stored in the settings below');
+				break;
+			default:
+				fields.enrolled.textContent = _('Not enrolled');
+			}
 			fields.version.textContent = st.version || installedVersion || '-';
 			fields.error.textContent = st.lastError || '-';
 			const hub = st.hub || util.panelURL(uci.get('omniviewplus', 'main', 'hub'));

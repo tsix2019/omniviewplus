@@ -265,6 +265,23 @@ test('an enrolled agent may be enabled without a token (P3-u)', async () => {
   assert.ok(q.nodes.some((n) => n.textContent === 'Not enrolled'))
 })
 
+// I-1: a router added with a device token has no state file, only the
+// token in UCI; the Enrollment row says so instead of "Not enrolled". The
+// form still needs the token: clearing it leaves nothing to start with.
+test('a stored device token shows as enrolled (I-1)', async () => {
+  const p = await page({ enabled: '1', hub: 'https://mon.example.com', token: SECRET }, { running: false, enrolled: false })
+  assert.ok(p.nodes.some((n) => n.textContent === 'Enrolled: device token stored in the settings below'))
+  assert.ok(!p.nodes.some((n) => n.textContent === 'Not enrolled'))
+  assert.ok(!p.nodes.some((n) => n.textContent.includes(SECRET)))
+  const s = p.section
+  s.form = { enabled: '1', token: '', enroll_token: '', token_clear: '1', enroll_token_clear: '0' }
+  assert.equal(s.options.token.validate('main', ''), 'Enter a device token or an enrollment token')
+
+  // An enrollment token alone is not an enrolment yet.
+  const q = await page({ enabled: '1', hub: 'https://mon.example.com', enroll_token: ENROLL_SECRET }, { running: false, enrolled: false })
+  assert.ok(q.nodes.some((n) => n.textContent === 'Not enrolled'))
+})
+
 test('ovp-agent version runs only when the status has no version, never in the poll', async () => {
   const p = await page({}, { running: true, version: '0.5.0' })
   assert.deepEqual(p.calls, { status: 1, version: 0 })

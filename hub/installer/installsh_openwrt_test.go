@@ -98,7 +98,11 @@ case "$1" in
 esac
 exit 0
 `
-	// "get" answers from the last "set" line that "uci batch" read.
+	// "uci batch" keeps the options it sets in the configuration file, one
+	// "<option>=<value>" line each after the header the fake package writes,
+	// and "delete" drops them: like the real uci, what a run stored is there
+	// for the next run, until --purge removes the file. "get" answers from
+	// there.
 	fakeUciSh = `#!/bin/sh
 printf 'uci %s\n' "$*" >>"$OVP_FAKE_CMDS"
 { printf '== uci %s\n' "$*"; env; } >>"$OVP_FAKE_ENV"
@@ -109,9 +113,32 @@ while [ $# -gt 0 ]; do
     *) break ;;
   esac
 done
+conf="$OVP_TEST_ROOT/etc/config/omniviewplus"
+# drop OPTION: removes OPTION's line; "cat >" keeps the file's mode.
+drop() {
+  awk -v k="$1=" 'index($0, k) != 1' "$conf" >"$conf.t" && cat "$conf.t" >"$conf" && rm -f "$conf.t"
+}
 case "$1" in
-  batch) { echo "== batch $(ls -l "$OVP_TEST_ROOT/etc/config/omniviewplus" | cut -c1-10)"; cat; } >>"$OVP_FAKE_UCI" ;;
-  get) sed -n "s/^set $2=//p" "$OVP_FAKE_UCI" | tail -n 1 | sed "s/^'//; s/'\$//; s/'\\\\''/'/g" ;;
+  batch)
+    in=$(cat)
+    { echo "== batch $(ls -l "$conf" | cut -c1-10)"; printf '%s\n' "$in"; } >>"$OVP_FAKE_UCI"
+    printf '%s\n' "$in" | while IFS= read -r l; do
+      case "$l" in
+        'set '*=*)
+          k=${l#set }
+          drop "${k%%=*}"
+          printf '%s\n' "$k" >>"$conf"
+          ;;
+        'delete '*) drop "${l#delete }" ;;
+      esac
+    done
+    ;;
+  get)
+    [ -f "$conf" ] || exit 1
+    v=$(awk -v k="$2=" 'index($0, k) == 1 { v = substr($0, length(k) + 1) } END { print v }' "$conf")
+    [ -n "$v" ] || exit 1
+    printf '%s\n' "$v" | sed "s/^'//; s/'\$//; s/'\\\\''/'/g"
+    ;;
   *) exit 1 ;;
 esac
 `
@@ -928,27 +955,213 @@ func TestInstallShOpenWrtNeedsATokenUntilEnrolled(t *testing.T) {
 	if r := o.install(t, "--hub", "http://hub.test", "--feed-url", o.feedURL()); r.code != 0 {
 		t.Fatalf("exit %d\n%s", r.code, r.out)
 	}
+
+	// A device token stored in /etc/config/omniviewplus counts as well
+	// (I-1); an enrollment token alone does not: the agent has not
+	// enrolled with it yet.
+	o = newFakeOpenWrt(t, "opkg", "mipsel_24kc", false)
+	mustWrite(t, o.path("etc/config/omniviewplus"), "config agent 'main'\nomniviewplus.main.enroll_token='ovp_enr_A'\n", 0o600)
+	if r := o.install(t, "--hub", "http://hub.test", "--feed-url", o.feedURL()); r.code == 0 {
+		t.Fatalf("a stored enrollment token counts as enrolled:\n%s", r.out)
+	}
+	mustWrite(t, o.path("etc/config/omniviewplus"), "config agent 'main'\nomniviewplus.main.token='ovp_dev_A'\n", 0o600)
+	r = o.install(t, "--hub", "http://hub.test", "--feed-url", o.feedURL())
+	if r.code != 0 {
+		t.Fatalf("exit %d\n%s", r.code, r.out)
+	}
+	noSecret(t, r, "ovp_dev_A")
 }
 
-// installed returns a router with the packages installed from the feed and
-// the files the agent makes at run time.
+// installedToken is the device token installedOpenWrt installs with.
+const installedToken = "ovp_dev_Installed1"
+
+// installedOpenWrt returns a router with the packages installed from the
+// feed with a device token, as the panel's Add device hands out, and the
+// files the service makes at run time. The agent writes no state.json for a
+// device token: it saves one only when the hub issues a token at
+// enrollment (I-1).
 func installedOpenWrt(t *testing.T, pm, arch string, luci bool) *fakeOpenWrt {
 	t.Helper()
 	o := newFakeOpenWrt(t, pm, arch, luci)
-	if r := o.install(t, "--hub", "http://hub.test:4399", "--token", "t", "--feed-url", o.feedURL()); r.code != 0 {
+	if r := o.install(t, "--hub", "http://hub.test:4399", "--token", installedToken, "--feed-url", o.feedURL()); r.code != 0 {
 		t.Fatalf("install: exit %d\n%s", r.code, r.out)
 	}
-	mustWrite(t, o.path("etc/omniviewplus/state.json"), "{}", 0o600)
-	mustWrite(t, o.path("etc/omniviewplus/machine-id"), "m", 0o600)
 	mustWrite(t, o.path("var/run/ovp-agent/status.json"), "{}", 0o644)
-	mustWrite(t, o.path("var/run/ovp-agent/credentials.yaml"), "token: 't'\n", 0o600)
+	mustWrite(t, o.path("var/run/ovp-agent/credentials.yaml"), "token: '"+installedToken+"'\n", 0o600)
 	return o
+}
+
+// I-1: a router added with a device token has its token in
+// /etc/config/omniviewplus and no state.json. That counts as enrolled, so
+// the re-run without a token works: on the installed package, and after a
+// sysupgrade that removed the package but kept the configuration (P3-aa).
+// The stored token is kept as it is and never shown.
+func TestInstallShOpenWrtDeviceTokenRerun(t *testing.T) {
+	for _, pm := range []string{"opkg", "apk"} {
+		arch := map[string]string{"opkg": "mipsel_24kc", "apk": "riscv64_generic"}[pm]
+		o := installedOpenWrt(t, pm, arch, false)
+		o.gone(t, "etc/omniviewplus/state.json")
+		for _, step := range []string{"package installed", "after a sysupgrade"} {
+			if step == "after a sysupgrade" {
+				// A sysupgrade drops the package's files; conffiles and
+				// sysupgrade.conf keep the configuration and the feed.
+				for _, p := range []string{".pkg", "usr/bin/ovp-agent", "usr/share/ovp-agent", "etc/init.d/omniviewplus"} {
+					if err := os.RemoveAll(o.path(p)); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			r := o.install(t, "--hub", "http://hub.test:4399", "--feed-url", o.feedURL())
+			if r.code != 0 {
+				t.Fatalf("%s, %s: exit %d\n%s", pm, step, r.code, r.out)
+			}
+			if !strings.Contains(r.out, "no token given") {
+				t.Errorf("%s, %s: output:\n%s", pm, step, r.out)
+			}
+			if strings.Contains(r.uci, "token") {
+				t.Errorf("%s, %s: the stored token was changed:\n%s", pm, step, r.uci)
+			}
+			if !strings.Contains(r.cmds, "init restart") {
+				t.Errorf("%s, %s: the service was not started:\n%s", pm, step, r.cmds)
+			}
+			if got := o.read(t, "etc/config/omniviewplus"); !strings.Contains(got, "omniviewplus.main.token='"+installedToken+"'\n") {
+				t.Errorf("%s, %s: the configuration lost the token:\n%s", pm, step, got)
+			}
+			noSecret(t, r, installedToken)
+		}
+	}
+}
+
+// legacyRouter is a script install made with a device token: its init
+// script, the old binary, the machine ID and a config.yaml with the token,
+// but no state.json.
+func legacyRouter(t *testing.T, config string) *fakeOpenWrt {
+	t.Helper()
+	o := newFakeOpenWrt(t, "opkg", "mipsel_24kc", false)
+	mustWrite(t, o.path("etc/init.d/ovp-agent"), fakeInit("legacy-init"), 0o755)
+	mustWrite(t, o.path("usr/bin/ovp-agent"), string(testBinary(t)), 0o755)
+	mustWrite(t, o.path("etc/ovp-agent/machine-id"), "m1", 0o600)
+	mustWrite(t, o.path("etc/ovp-agent/config.yaml"), config, 0o600)
+	return o
+}
+
+// I-1: the takeover of a script install made with a device token. The
+// token: line of its config.yaml is carried into /etc/config/omniviewplus
+// on uci batch's stdin only: never on a command line, in an environment or
+// in the output.
+func TestInstallShOpenWrtTakeoverCarriesTheDeviceToken(t *testing.T) {
+	const tok = "ovp_dev_Legacy1"
+	for _, line := range []string{
+		"token: " + tok,
+		`token: "` + tok + `"`,
+		"token: '" + tok + "'",
+		"token:   " + tok + " \t",
+	} {
+		o := legacyRouter(t, "hub: http://hub.test\n"+line+"\nname: r1\n")
+		r := o.install(t, "--hub", "http://hub.test", "--feed-url", o.feedURL())
+		if r.code != 0 {
+			t.Fatalf("%q: exit %d\n%s", line, r.code, r.out)
+		}
+		if !strings.Contains(r.uci, "set omniviewplus.main.token='"+tok+"'\ndelete omniviewplus.main.enroll_token\n") {
+			t.Errorf("%q: uci batch:\n%s", line, r.uci)
+		}
+		if got := o.read(t, "etc/config/omniviewplus"); !strings.Contains(got, "omniviewplus.main.token='"+tok+"'\n") {
+			t.Errorf("%q: configuration:\n%s", line, got)
+		}
+		noSecret(t, r, tok)
+		if !strings.Contains(r.out, "/etc/ovp-agent/config.yaml") {
+			t.Errorf("%q: the output does not say where the token came from:\n%s", line, r.out)
+		}
+		if !inOrder(r.cmds, "legacy-init stop", "legacy-init disable", "opkg install omniviewplus-agent", "init restart") {
+			t.Errorf("%q: unexpected command sequence:\n%s", line, r.cmds)
+		}
+		o.gone(t, "etc/ovp-agent/config.yaml")
+		o.exists(t, "etc/ovp-agent/config.yaml.replaced-by-package")
+		o.gone(t, "etc/omniviewplus/state.json")
+		if got := o.read(t, "etc/omniviewplus/machine-id"); got != "m1" {
+			t.Errorf("%q: machine-id = %q", line, got)
+		}
+	}
+
+	// The dry run says so, without the token, and changes nothing.
+	o := legacyRouter(t, "hub: http://hub.test\ntoken: "+tok+"\n")
+	r := o.install(t, "--hub", "http://hub.test", "--feed-url", o.feedURL(), "--dry-run")
+	if r.code != 0 || !strings.Contains(r.out, "[dry-run] carry the script install's device token") || r.cmds != "" {
+		t.Errorf("dry run: exit %d\n%s\n%s", r.code, r.out, r.cmds)
+	}
+	noSecret(t, r, tok)
+	o.exists(t, "etc/ovp-agent/config.yaml")
+}
+
+// A token given on the command line, or one already stored in
+// /etc/config/omniviewplus, wins over the script install's token.
+func TestInstallShOpenWrtTakeoverKeepsAGivenOrStoredToken(t *testing.T) {
+	const tok = "ovp_dev_Legacy1"
+	o := legacyRouter(t, "hub: http://hub.test\ntoken: "+tok+"\n")
+	r := o.install(t, "--hub", "http://hub.test", "--enroll-token", "ovp_enr_Given1", "--feed-url", o.feedURL())
+	if r.code != 0 || strings.Contains(r.uci, tok) ||
+		!strings.Contains(r.uci, "set omniviewplus.main.enroll_token='ovp_enr_Given1'\ndelete omniviewplus.main.token\n") {
+		t.Errorf("--enroll-token: exit %d\n%s\nuci:\n%s", r.code, r.out, r.uci)
+	}
+
+	o = legacyRouter(t, "hub: http://hub.test\ntoken: "+tok+"\n")
+	mustWrite(t, o.path("etc/config/omniviewplus"), "config agent 'main'\nomniviewplus.main.token='ovp_dev_Stored1'\n", 0o600)
+	r = o.install(t, "--hub", "http://hub.test", "--feed-url", o.feedURL())
+	if r.code != 0 || strings.Contains(r.uci, "token") {
+		t.Errorf("stored token: exit %d\n%s\nuci:\n%s", r.code, r.out, r.uci)
+	}
+	if got := o.read(t, "etc/config/omniviewplus"); !strings.Contains(got, "omniviewplus.main.token='ovp_dev_Stored1'\n") || strings.Contains(got, tok) {
+		t.Errorf("stored token: configuration:\n%s", got)
+	}
+	noSecret(t, r, tok, "ovp_dev_Stored1")
+}
+
+// A script install without a token this script can carry, and without a
+// state file, is not enrolled: the install stops before anything changes
+// and says where the token is. Only one top-level token: line with a value
+// the hub issues counts, read from a regular file.
+func TestInstallShOpenWrtTakeoverNeedsAUsableToken(t *testing.T) {
+	outside := filepath.Join(t.TempDir(), "config.yaml")
+	mustWrite(t, outside, "token: ovp_dev_Outside1\n", 0o600)
+	for _, c := range []struct{ name, config string }{
+		{"no token", "hub: http://hub.test\n"},
+		{"empty", "token: ''\n"},
+		{"odd value", "token: a b\n"},
+		{"comment", "token: ovp_dev_A # c\n"},
+		{"two lines", "token: ovp_dev_A\ntoken: ovp_dev_B\n"},
+		{"nested", "agent:\n  token: ovp_dev_A\n"},
+		{"enrollment token only", "enroll_token: ovp_enr_A\n"},
+		{"symlink", ""},
+	} {
+		o := legacyRouter(t, c.config)
+		if c.name == "symlink" {
+			if err := os.Remove(o.path("etc/ovp-agent/config.yaml")); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(outside, o.path("etc/ovp-agent/config.yaml")); err != nil {
+				t.Skipf("no symlinks: %v", err)
+			}
+		}
+		r := o.install(t, "--hub", "http://hub.test", "--feed-url", o.feedURL())
+		if r.code == 0 || !strings.Contains(r.out, "one of --token or --enroll-token is required") ||
+			!strings.Contains(r.out, "token: line of /etc/ovp-agent/config.yaml") {
+			t.Errorf("%s: exit %d\n%s", c.name, r.code, r.out)
+		}
+		if r.cmds != "" || r.uci != "" {
+			t.Errorf("%s: commands ran:\n%s%s", c.name, r.cmds, r.uci)
+		}
+		o.exists(t, "etc/init.d/ovp-agent")
+		noSecret(t, r, "ovp_dev_A", "ovp_dev_B", "ovp_enr_A", "ovp_dev_Outside1")
+	}
 }
 
 // P3-c: --uninstall removes the packages, the feed and its key, and keeps
 // the configuration and the device token, as on the other platforms.
 func TestInstallShOpenWrtUninstall(t *testing.T) {
 	o := installedOpenWrt(t, "opkg", "mipsel_24kc", true)
+	// The state a router enrolled with an enrollment token has as well.
+	mustWrite(t, o.path("etc/omniviewplus/state.json"), "{}", 0o600)
+	mustWrite(t, o.path("etc/omniviewplus/machine-id"), "m", 0o600)
 	r := o.install(t, "--uninstall")
 	if r.code != 0 {
 		t.Fatalf("uninstall: exit %d\n%s", r.code, r.out)
@@ -974,6 +1187,9 @@ func TestInstallShOpenWrtUninstall(t *testing.T) {
 	}
 	for _, p := range []string{"etc/config/omniviewplus", "etc/omniviewplus/state.json", "etc/omniviewplus/machine-id"} {
 		o.exists(t, p)
+	}
+	if got := o.read(t, "etc/config/omniviewplus"); !strings.Contains(got, "omniviewplus.main.token='"+installedToken+"'\n") {
+		t.Errorf("the device token was not kept:\n%s", got)
 	}
 	if !strings.Contains(r.out, "--purge") {
 		t.Errorf("the output does not say how to remove the kept files:\n%s", r.out)

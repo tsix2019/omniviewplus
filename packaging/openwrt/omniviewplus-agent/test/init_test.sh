@@ -138,7 +138,7 @@ uci token ovp_dev_x
 legacy_enabled=0
 start
 hasnt "open"
-legacy_msg="logger -t omniviewplus not starting: the script install $LEGACY_INIT is still enabled or running; copy its state.json and machine-id to $STATE_DIR, then run: $LEGACY_INIT stop; $LEGACY_INIT disable; /etc/init.d/omniviewplus start"
+legacy_msg="logger -t omniviewplus not starting: the script install $LEGACY_INIT is still enabled or running; run install.sh again to move it to this package, or by hand: copy its state.json (if any) and machine-id to $STATE_DIR, set option token to the token: line of /etc/ovp-agent/config.yaml if it has one, then run: $LEGACY_INIT stop; $LEGACY_INIT disable; /etc/init.d/omniviewplus start"
 has "$legacy_msg"
 [ ! -e "$SECRETS_FILE" ] || fail "secrets file written for a refused start"
 

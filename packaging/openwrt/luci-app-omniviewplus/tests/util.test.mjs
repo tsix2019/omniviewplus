@@ -162,6 +162,14 @@ test('canEnable: a kept token, or an agent that has enrolled already (P3-u)', ()
   assert.equal(util.canEnable('true', false, false), false)
 })
 
+test('enrollment: the state file, else a stored device token (I-1)', () => {
+  assert.equal(util.enrollment(true, false), 'state')
+  assert.equal(util.enrollment(true, true), 'state')
+  assert.equal(util.enrollment(false, true), 'token')
+  assert.equal(util.enrollment(false, false), '')
+  assert.equal(util.enrollment('true', 'yes'), '')
+})
+
 test('statusView normalises the ubus reply', () => {
   assert.deepEqual(util.statusView({ running: false }), {
     running: false, connected: false, deviceId: null, version: '', lastError: '', hub: '', enrolled: false,

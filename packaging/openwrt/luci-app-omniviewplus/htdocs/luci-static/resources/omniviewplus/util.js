@@ -215,6 +215,17 @@ return baseclass.extend({
 		return enrolled === true || tokenKept === true || enrollKept === true;
 	},
 
+	// enrollment tells what the Enrollment row shows (I-1): 'state' when the
+	// agent saved a device token in its state file at enrollment, 'token'
+	// when a device token is stored in UCI (a router added with a device
+	// token has no state file), '' otherwise. An enrollment token alone is
+	// no enrolment yet.
+	enrollment: function(stateEnrolled, tokenStored) {
+		if (stateEnrolled === true)
+			return 'state';
+		return tokenStored === true ? 'token' : '';
+	},
+
 	// statusView normalises the reply of ubus luci.omniviewplus status.
 	statusView: function(reply) {
 		const st = (reply != null && typeof reply === 'object') ? reply : {};

@@ -59,7 +59,7 @@ export LC_ALL
 # Every variable this script sets, so that none keeps a value or the export
 # flag from the caller's environment: an exported TOKEN or batch would
 # otherwise carry the token to every command run below (m3).
-unset ARCH BIN CARRIED CFG_MODE CFG_MOVED DRY_RUN ENABLE_DOCKER ENABLE_SMART \
+unset ARCH BIN CARRIED CARRY_TOKEN CFG_MODE CFG_MOVED DRY_RUN ENABLE_DOCKER ENABLE_SMART \
   ENROLL FEED FEED_APK_SHA256 FEED_DEFAULT FEED_PENDING FEED_PIN \
   FEED_PLACEHOLDER FEED_URL FEED_URL_GIVEN FEED_USIGN_SHA256 FETCH_TOOL \
   GRANT HAVE_CURL HAVE_UCLIENT HUB HUB_DEFAULT INIT INSECURE INSECURE_WARNED \
@@ -69,8 +69,8 @@ unset ARCH BIN CARRIED CFG_MODE CFG_MOVED DRY_RUN ENABLE_DOCKER ENABLE_SMART \
   UNINSTALL WGET_KIND b back base batch bin brew_cmd brew_name c cfg \
   cleanup_rc conf d data dir f file foreign fp got gw h hdr helper_path \
   helper_service hook hook_value hub_authority info init initscript is_root \
-  key left legacy link_target m machine me mine n new old p pkgs plist \
-  pm_bits rnd root sig svc_uid unit v want wget_version ww
+  key lcfg left legacy line link_target lt m machine me mine n new old p pkgs \
+  plist pm_bits rnd root sig svc_uid unit v want wget_version ww
 
 # Filled in by the hub when it serves this script (the hub only fills in an
 # address made of URL-safe characters); empty when run from a plain copy.
@@ -150,6 +150,9 @@ LEGACY_STOPPED=0
 CFG_MOVED=0
 CFG_MODE=''
 CARRIED=''
+# The script install's device token, from the token: line of its
+# config.yaml, for openwrt_configure to put into UCI (openwrt_legacy_token).
+CARRY_TOKEN=''
 # The feed was added by this run and is to be removed again if the run
 # stops before the package's agent is installed.
 FEED_PENDING=0
@@ -927,11 +930,59 @@ is_state() {
   [ -f "$1" ] && [ ! -L "$1" ] && [ -s "$1" ]
 }
 
-# openwrt_enrolled: the router already has a device token, the package's or
-# the script install's, which the package takes over (P3-u). The file's
-# contents are never read here.
+# openwrt_uci_token: /etc/config/omniviewplus holds a device token. The
+# value is only tested for being empty, never shown.
+openwrt_uci_token() {
+  [ -f "$ROOT/etc/config/omniviewplus" ] && [ ! -L "$ROOT/etc/config/omniviewplus" ] || return 1
+  [ -n "$(openwrt_uci get omniviewplus.main.token 2>/dev/null)" ]
+}
+
+# openwrt_legacy_token: the script install's /etc/ovp-agent/config.yaml,
+# root's file, has a device token. "ovp-agent install" writes it as one
+# top-level "token:" line, plain or quoted. It is read by the shell itself
+# into CARRY_TOKEN, and only a value is_token accepts: openwrt_configure
+# then puts it into UCI through its here-document, so it never reaches a
+# command line or an environment. Only a regular file is read, without
+# following a symlink; a file with two token lines counts as none.
+openwrt_legacy_token() {
+  CARRY_TOKEN=''
+  lcfg="$ROOT/etc/ovp-agent/config.yaml"
+  if [ -L "$ROOT/etc/ovp-agent" ] || [ -L "$lcfg" ] || [ ! -f "$lcfg" ] || [ ! -r "$lcfg" ]; then
+    return 1
+  fi
+  lt=''
+  n=0
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+      token:*)
+        lt=${line#token:}
+        n=$((n + 1))
+        ;;
+    esac
+  done <"$lcfg"
+  [ "$n" -eq 1 ] || return 1
+  lt=${lt#"${lt%%[![:space:]]*}"}
+  lt=${lt%"${lt##*[![:space:]]}"}
+  case "$lt" in
+    \"*\") lt=${lt#\"} && lt=${lt%\"} ;;
+    \'*\') lt=${lt#\'} && lt=${lt%\'} ;;
+  esac
+  is_token "$lt" || return 1
+  CARRY_TOKEN=$lt
+}
+
+# openwrt_enrolled: the router already has a device token (P3-u, I-1): the
+# package's, in its state file (an enrollment token was used) or in
+# /etc/config/omniviewplus (a device token was used), or else the script
+# install's, which the package takes over: its state file, or the token:
+# line of its config.yaml, which is then carried into UCI. The package's
+# own token comes first, as openwrt_carry_state keeps the package's files.
+# No token is ever shown.
 openwrt_enrolled() {
-  is_state "$ROOT/etc/omniviewplus/state.json" || is_state "$ROOT/etc/ovp-agent/state.json"
+  if is_state "$ROOT/etc/omniviewplus/state.json" || openwrt_uci_token; then
+    return 0
+  fi
+  openwrt_legacy_token || is_state "$ROOT/etc/ovp-agent/state.json"
 }
 
 openwrt_feed_dir() {
@@ -1292,6 +1343,13 @@ delete omniviewplus.main.enroll_token"
   elif [ -z "$TOKEN" ] && [ -n "$ENROLL" ]; then
     batch="$batch
 delete omniviewplus.main.token"
+  elif [ -n "$CARRY_TOKEN" ]; then
+    # The script install's device token (openwrt_legacy_token), which
+    # is_token has checked; as with --token, it replaces a stored
+    # enrollment token.
+    batch="$batch
+set omniviewplus.main.token='$CARRY_TOKEN'
+delete omniviewplus.main.enroll_token"
   fi
   if [ -n "$NAME" ]; then
     batch="$batch
@@ -1315,6 +1373,10 @@ EOF
   if [ "$(openwrt_uci get omniviewplus.main.hub)" != "$HUB" ] ||
     [ "$(openwrt_uci get omniviewplus.main.enabled)" != 1 ]; then
     die "uci did not store the settings in $conf"
+  fi
+  if [ -n "$CARRY_TOKEN" ]; then
+    openwrt_uci_token || die "uci did not store the device token in $conf; it is still the token: line of /etc/ovp-agent/config.yaml.replaced-by-package"
+    log "carried the script install's device token from /etc/ovp-agent/config.yaml to /etc/config/omniviewplus"
   fi
   init="$ROOT/etc/init.d/omniviewplus"
   if [ ! -f "$init" ] || [ -L "$init" ]; then
@@ -1794,9 +1856,11 @@ if [ "$FEED" -eq 1 ]; then
   fi
 fi
 if [ "$NO_SERVICE" -eq 0 ] && [ -z "$TOKEN" ] && [ -z "$ENROLL" ]; then
-  # An enrolled router keeps its device token (P3-u).
+  # An enrolled router keeps its device token (P3-u, I-1).
   if [ "$FEED" -eq 1 ] && openwrt_enrolled; then
-    log "no token given: the agent uses the device token saved at enrollment, which works only with the hub it enrolled with"
+    log "no token given: the agent keeps the device token this router already has, which works only with the hub that issued it"
+  elif [ "$FEED" -eq 1 ]; then
+    die "one of --token or --enroll-token is required: this router has no device token in /etc/config/omniviewplus or /etc/omniviewplus/state.json, nor a script install's in /etc/ovp-agent/state.json or the token: line of /etc/ovp-agent/config.yaml (root's files)"
   else
     die "one of --token or --enroll-token is required"
   fi
@@ -1807,6 +1871,9 @@ if [ "$DRY_RUN" -eq 1 ]; then
     log "[dry-run] check the feed key $FEED_URL/$(openwrt_key_name) against the SHA-256 pinned in install.sh"
     if openwrt_has_binary_install; then
       log "[dry-run] stop and remove the script install's service and binary (not run), copy state.json and machine-id to /etc/omniviewplus, rename /etc/ovp-agent/config.yaml"
+    fi
+    if [ -n "$CARRY_TOKEN" ]; then
+      log "[dry-run] carry the script install's device token (not shown) from /etc/ovp-agent/config.yaml to /etc/config/omniviewplus"
     fi
     log "[dry-run] add the feed $(openwrt_feed_dir)/ and its key, keep both over sysupgrade"
     log "[dry-run] $PM: install $(openwrt_packages)"

@@ -55,6 +55,9 @@ msgstr "未连接"
 msgid "Enrolled: device token saved on this router"
 msgstr "已登记：设备令牌已保存在本路由器上"
 
+msgid "Enrolled: device token stored in the settings below"
+msgstr "已登记：设备令牌保存在下方的设置中"
+
 msgid "Not enrolled"
 msgstr "未登记"
 

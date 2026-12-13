@@ -101,9 +101,11 @@ start_service() {
 		return 0
 	fi
 	# The documentation describes the one-time move from the script
-	# install to this package.
+	# install to this package; install.sh run again without a token does
+	# it. A script install made with a device token has no state.json:
+	# its token is the token: line of its config.yaml (I-1).
 	if legacy_active; then
-		not_starting "the script install $LEGACY_INIT is still enabled or running; copy its state.json and machine-id to $STATE_DIR, then run: $LEGACY_INIT stop; $LEGACY_INIT disable; /etc/init.d/omniviewplus start"
+		not_starting "the script install $LEGACY_INIT is still enabled or running; run install.sh again to move it to this package, or by hand: copy its state.json (if any) and machine-id to $STATE_DIR, set option token to the token: line of /etc/ovp-agent/config.yaml if it has one, then run: $LEGACY_INIT stop; $LEGACY_INIT disable; /etc/init.d/omniviewplus start"
 		return 0
 	fi
 	if [ -z "$hub" ]; then
@@ -180,7 +182,7 @@ stop_service() {
 
 	rm -f "$SECRETS_FILE"
 	registered=$(ubus call service list '{"name":"omniviewplus"}' 2>/dev/null) || return 0
-	# shellcheck disable=SC2317 # procd_kill is called by rc.common's stop
+	# shellcheck disable=SC2317,SC2329 # procd_kill is called by rc.common's stop
 	case "$registered" in
 	*'"omniviewplus"'*) ;;
 	*) procd_kill() { :; } ;;

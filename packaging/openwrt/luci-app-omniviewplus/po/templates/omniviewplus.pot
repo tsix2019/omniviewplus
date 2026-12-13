@@ -46,6 +46,9 @@ msgstr ""
 msgid "Enrolled: device token saved on this router"
 msgstr ""
 
+msgid "Enrolled: device token stored in the settings below"
+msgstr ""
+
 msgid "Not enrolled"
 msgstr ""
 
