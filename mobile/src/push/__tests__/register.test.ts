@@ -53,6 +53,7 @@ function deps(over: Partial<PushDeps> = {}): PushDeps & { calls: string[] } {
   const calls: string[] = [];
   return {
     calls,
+    ready: jest.fn(async () => undefined),
     detect: jest.fn(async () => ({ capability: 'ok' as const, apnsEnv: 'sandbox' as const })),
     offered: jest.fn(() => true),
     channels: jest.fn(async () => {
@@ -327,11 +328,18 @@ describe('refreshPushRegistration', () => {
 });
 
 describe('refreshPushAvailability', () => {
+  it('sends nothing on a build that cannot receive pushes (review M2)', async () => {
+    const d = deps({ detect: jest.fn(async () => ({ capability: 'noFcm' as const, apnsEnv: '' as const })) });
+    await refreshPushAvailability(d);
+    expect(d.sync).not.toHaveBeenCalled();
+  });
+
   it('asks every hub with an unregistration while push is off', async () => {
     const d = deps();
     await refreshPushAvailability(d);
     expect(d.sync).toHaveBeenCalledWith(null);
-    expect(d.detect).not.toHaveBeenCalled();
+    expect(d.permission).not.toHaveBeenCalled();
+    expect(d.token).not.toHaveBeenCalled();
   });
 
   it('registers again while push is on', async () => {
@@ -355,7 +363,8 @@ describe('notePushSession', () => {
     const d = deps();
     await notePushSession('h1', false, d, () => 4);
     expect(usePushStatus.getState().hubs.h1.pushAvailable).toBe(false);
-    expect(d.sync).toHaveBeenCalledWith(TOKEN);
+    // Only the new session's hub: one audit entry, not one per hub (review M1).
+    expect(d.sync).toHaveBeenCalledWith(TOKEN, ['h1']);
   });
 });
 
@@ -381,5 +390,197 @@ describe('the default lock wait', () => {
     useLock.getState().unlock();
     await wait;
     expect(done).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Races (review I1): a fake hub that applies each PUT when the test lets it
+// arrive, so requests can be delivered in any order.
+
+interface InFlight {
+  hubId: string;
+  body: { token: string };
+  resolve(value: unknown): void;
+}
+
+function fakeHubs(ids: string[]) {
+  const held: InFlight[] = [];
+  const tokens: Record<string, string> = {};
+  const clientFor = (hubId: string): ApiClient =>
+    ({
+      put: jest.fn(
+        (_path: string, body: unknown) =>
+          new Promise((resolve) => held.push({ hubId, body: body as { token: string }, resolve })),
+      ),
+    }) as unknown as ApiClient;
+  const syncDepsFor: SyncDeps = {
+    hubs: () => useHubs.getState().hubs,
+    api: (h) => clientFor(h.id),
+    now: () => 1,
+    state: (id) => usePushStatus.getState().hubs[id],
+    save: (id, st) => usePushStatus.getState().setHubState(id, st),
+  };
+  useHubs.setState({ hubs: ids.map((id) => hub(id)) });
+  usePushStatus.setState({ hubs: Object.fromEntries(ids.map((id) => [id, state({ pushAvailable: true })])) });
+  /** Lets the newest request reach its hub first: the worst order for an unserialized client. */
+  async function deliverNewestFirst(): Promise<void> {
+    for (let i = 0; i < 50; i++) {
+      await new Promise((r) => setTimeout(r, 0));
+      const next = held.pop();
+      if (!next) continue;
+      tokens[next.hubId] = next.body.token;
+      next.resolve({ registered: next.body.token !== '', push_available: true });
+    }
+  }
+  return { held, tokens, syncDepsFor, deliverNewestFirst };
+}
+
+function racingDeps(syncDepsFor: SyncDeps): PushDeps {
+  return {
+    ...deps(),
+    sync: (token, hubIds) => {
+      const prefs = usePrefs.getState();
+      return syncHubs(token, { minSeverity: prefs.pushMinSeverity, privacy: prefs.pushPrivacy }, syncDepsFor, hubIds);
+    },
+  };
+}
+
+describe('one push job at a time (review I1)', () => {
+  it('turning push off while the enable PUT is under way leaves every hub without the token', async () => {
+    const hubs = fakeHubs(['a', 'b']);
+    const d = racingDeps(hubs.syncDepsFor);
+    const enabling = enablePush(d);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(hubs.held).toHaveLength(1); // the enable job's PUT to hub a
+    const disabling = disablePush(d);
+    expect(usePrefs.getState().pushEnabled).toBe(false); // the switch reads off at once
+    await hubs.deliverNewestFirst();
+    await Promise.all([enabling, disabling]);
+    expect(hubs.tokens).toEqual({ a: '', b: '' });
+    expect(usePushStatus.getState().hubs.a.registered).toBe(false);
+    expect(usePushStatus.getState().hubs.b.registered).toBe(false);
+  });
+
+  it('turning push off during a refresh leaves every hub without the token', async () => {
+    usePrefs.setState({ pushEnabled: true });
+    const hubs = fakeHubs(['a', 'b']);
+    const d = racingDeps(hubs.syncDepsFor);
+    const refreshing = refreshPushRegistration(d);
+    await new Promise((r) => setTimeout(r, 0));
+    const disabling = disablePush(d);
+    await hubs.deliverNewestFirst();
+    await Promise.all([refreshing, disabling]);
+    expect(hubs.tokens).toEqual({ a: '', b: '' });
+  });
+
+  it('an availability check racing enablePush leaves every hub with the token', async () => {
+    const hubs = fakeHubs(['a', 'b']);
+    const d = racingDeps(hubs.syncDepsFor);
+    const checking = refreshPushAvailability(d); // push off: unregistration PUTs
+    await new Promise((r) => setTimeout(r, 0));
+    const enabling = enablePush(d);
+    await hubs.deliverNewestFirst();
+    await expect(enabling).resolves.toBe('enabled');
+    await checking;
+    expect(hubs.tokens).toEqual({ a: TOKEN.token, b: TOKEN.token });
+    expect(usePushStatus.getState().hubs.a.registered).toBe(true);
+    expect(usePushStatus.getState().hubs.b.registered).toBe(true);
+  });
+
+  it('sends the preferences current when the job runs, not when it was queued', async () => {
+    usePrefs.setState({ pushEnabled: true });
+    const hubs = fakeHubs(['a']);
+    const d = racingDeps(hubs.syncDepsFor);
+    const bodies: unknown[] = [];
+    const put = hubs.syncDepsFor.api;
+    hubs.syncDepsFor.api = (h) => {
+      const client = put(h);
+      const original = client.put;
+      return {
+        put: (path: string, body: unknown) => {
+          bodies.push(body);
+          return original(path, body);
+        },
+      } as unknown as ApiClient;
+    };
+    const first = changePushPreferences({ minSeverity: 'info' }, d);
+    const second = changePushPreferences({ minSeverity: 'critical' }, d);
+    await hubs.deliverNewestFirst();
+    await Promise.all([first, second]);
+    expect(bodies).toEqual([
+      expect.objectContaining({ min_severity: 'critical' }),
+      expect.objectContaining({ min_severity: 'critical' }),
+    ]);
+  });
+
+  it('an enable overtaken by a disable while the prompt was up does not turn push on', async () => {
+    let answer: (granted: boolean) => void = () => undefined;
+    const d = deps({ permission: jest.fn(() => new Promise<boolean>((r) => (answer = r))) });
+    const enabling = enablePush(d);
+    await new Promise((r) => setTimeout(r, 0));
+    await disablePush(d);
+    answer(true);
+    await expect(enabling).resolves.toBe('failed');
+    expect(usePrefs.getState().pushEnabled).toBe(false);
+    expect(d.sync).toHaveBeenCalledTimes(1);
+    expect(d.sync).toHaveBeenCalledWith(null);
+  });
+
+  it('a failed job does not stop the ones after it', async () => {
+    usePrefs.setState({ pushEnabled: true });
+    const d = deps({
+      sync: jest
+        .fn()
+        .mockRejectedValueOnce(new Error('boom'))
+        .mockResolvedValue(undefined),
+    });
+    await expect(refreshPushRegistration(d)).rejects.toThrow('boom');
+    await refreshPushRegistration(d);
+    expect(d.sync).toHaveBeenCalledTimes(2);
+  });
+
+  it('waits for the stores to load before a job reads them (review M7)', async () => {
+    usePrefs.setState({ pushEnabled: true });
+    let loaded: () => void = () => undefined;
+    const d = deps({ ready: jest.fn(() => new Promise<void>((r) => (loaded = r))) });
+    const refreshing = refreshPushRegistration(d);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(d.detect).not.toHaveBeenCalled();
+    loaded();
+    await refreshing;
+    expect(d.sync).toHaveBeenCalledWith(TOKEN);
+  });
+});
+
+describe('a hub removed while its request runs', () => {
+  it('gets no new status entry (review M4)', async () => {
+    useHubs.setState({ hubs: [hub('a')] });
+    const client = api(async () => {
+      useHubs.setState({ hubs: [] });
+      return { registered: true, push_available: true };
+    });
+    await syncHubs(TOKEN, { minSeverity: 'warning', privacy: 'full' }, {
+      hubs: () => useHubs.getState().hubs,
+      api: () => client,
+      now: () => 1,
+      state: () => undefined,
+      save: (id, st) => usePushStatus.getState().setHubState(id, st),
+    });
+    expect(usePushStatus.getState().hubs).toEqual({});
+  });
+});
+
+describe('notificationPermission and the lock (review M5)', () => {
+  it('waits for the lock right before the system prompt', async () => {
+    jest
+      .mocked(Notifications.getPermissionsAsync)
+      .mockResolvedValueOnce({ status: 'undetermined', granted: false, canAskAgain: true, expires: 'never' } as never);
+    let unlock: () => void = () => undefined;
+    const asking = notificationPermission(true, () => new Promise<void>((r) => (unlock = r)));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(Notifications.requestPermissionsAsync).not.toHaveBeenCalled();
+    unlock();
+    await expect(asking).resolves.toBe(true);
+    expect(Notifications.requestPermissionsAsync).toHaveBeenCalledTimes(1);
   });
 });

@@ -2,6 +2,7 @@ import { AccessibilityInfo } from 'react-native';
 
 import { useStoresHydrated } from '@/stores/hydration';
 import { useLockMirror } from '@/stores/lockMirror';
+import { isStoreLoaded, onStoreLoaded } from '@/stores/persistSafety';
 import { usePrefs } from '@/stores/prefs';
 
 import { type GateView, gateView, lockObscures } from './appLock';
@@ -44,8 +45,22 @@ export function useAppObscured(): boolean {
   return lockObscures({ enabled, phase, away });
 }
 
-/** The same as useAppObscured, read once outside React (callbacks, promise handlers). */
+/**
+ * Whether the lock preference and its secure-storage mirror have been read.
+ * Before that both read as "off", which says nothing (the gate draws its
+ * cover until the stores are hydrated).
+ */
+function lockStateKnown(): boolean {
+  return isStoreLoaded(usePrefs) && useLockMirror.getState().loaded;
+}
+
+/**
+ * The same as useAppObscured, read once outside React (callbacks, promise
+ * handlers). Also true while the lock state is not known yet (cold start,
+ * fail closed): code outside React can run before the stores are hydrated.
+ */
 export function isAppObscured(): boolean {
+  if (!lockStateKnown()) return true;
   const { phase, away } = useLock.getState();
   return lockObscures({ enabled: lockEnabledNow(), phase, away });
 }
@@ -64,7 +79,12 @@ export function whenUnobscured(): Promise<void> {
       for (const off of offs) off();
       resolve();
     };
-    offs.push(useLock.subscribe(check), usePrefs.subscribe(check), useLockMirror.subscribe(check));
+    offs.push(
+      useLock.subscribe(check),
+      usePrefs.subscribe(check),
+      onStoreLoaded(usePrefs, check),
+      useLockMirror.subscribe(check),
+    );
   });
 }
 

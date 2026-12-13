@@ -9,6 +9,7 @@ import i18n from '@/i18n';
 import { whenUnobscured } from '@/security/lockState';
 import { useHubs, type HubRecord } from '@/stores/hubs';
 import { usePrefs, type PushPrivacy } from '@/stores/prefs';
+import { whenHydrated } from '@/stores/whenHydrated';
 
 import { detectPushEnvironment, type ApnsEnv, type PushEnvironment } from './capability';
 import { setupNotificationChannels } from './channels';
@@ -105,7 +106,9 @@ export async function syncHubs(
   const body = pushBody(token, prefs);
   for (const hub of deps.hubs()) {
     if (hub.signedOut || (hubIds && !hubIds.includes(hub.id))) continue;
-    deps.save(hub.id, await registerHub(deps.api(hub), body, deps.now(), deps.state(hub.id)));
+    const state = await registerHub(deps.api(hub), body, deps.now(), deps.state(hub.id));
+    // A hub removed while its request ran gets no new entry (review M4).
+    if (deps.hubs().some((h) => h.id === hub.id)) deps.save(hub.id, state);
   }
 }
 
@@ -118,20 +121,29 @@ export function pushOffered(hubs: readonly HubRecord[], statuses: Readonly<Recor
   return hubs.some((hub) => !hub.signedOut && statuses[hub.id]?.pushAvailable === true);
 }
 
-/** Signed-in hubs that may still hold this phone's token although push is off. */
-function pendingUnregistrations(): string[] {
+/** Signed-in hubs (of `hubIds`, if given) that may still hold this phone's token although push is off. */
+function pendingUnregistrations(hubIds?: readonly string[]): string[] {
   const statuses = usePushStatus.getState().hubs;
   return useHubs
     .getState()
     .hubs.filter((hub) => !hub.signedOut && statuses[hub.id]?.registered === true)
-    .map((hub) => hub.id);
+    .map((hub) => hub.id)
+    .filter((id) => !hubIds || hubIds.includes(id));
 }
 
-/** True when notifications are allowed; asks the system only when `ask` is set and asking is possible. */
-export async function notificationPermission(ask: boolean): Promise<boolean> {
+/**
+ * True when notifications are allowed; asks the system only when `ask` is set
+ * and asking is possible. The prompt shows above the app lock, so it waits
+ * until nothing covers the app, right before asking (review M5).
+ */
+export async function notificationPermission(
+  ask: boolean,
+  unobscured: () => Promise<void> = whenUnobscured,
+): Promise<boolean> {
   const current = await Notifications.getPermissionsAsync();
   if (current.granted) return true;
   if (!ask || !current.canAskAgain) return false;
+  await unobscured();
   const answer = await Notifications.requestPermissionsAsync({
     ios: { allowAlert: true, allowBadge: true, allowSound: true },
   });
@@ -142,10 +154,14 @@ export async function notificationPermission(ask: boolean): Promise<boolean> {
  * - `unsupported`: this build cannot receive native pushes (no FCM, no
  *   aps-environment, P4-r).
  * - `unavailable`: no signed-in hub has a push relay; nothing was asked.
+ * - `failed`: a platform call failed, or the user turned push off again
+ *   before this finished.
  */
 export type EnableOutcome = 'enabled' | 'denied' | 'unsupported' | 'unavailable' | 'failed';
 
 export interface PushDeps {
+  /** Resolves once the hubs, prefs and push-status stores are loaded (review M7). */
+  ready(): Promise<void>;
   detect(): Promise<PushEnvironment>;
   /** pushOffered for the current hubs. */
   offered(): boolean;
@@ -154,14 +170,18 @@ export interface PushDeps {
   permission(ask: boolean): Promise<boolean>;
   token(apnsEnv: ApnsEnv): Promise<NativePushToken>;
   channels(): Promise<void>;
+  /** Builds the request from the preferences current when it is called. */
   sync(token: NativePushToken | null, hubIds?: readonly string[]): Promise<void>;
 }
 
 export const defaultPushDeps: PushDeps = {
+  ready: async () => {
+    await Promise.all([whenHydrated(useHubs), whenHydrated(usePrefs), whenHydrated(usePushStatus)]);
+  },
   detect: () => detectPushEnvironment(),
   offered: () => pushOffered(useHubs.getState().hubs, usePushStatus.getState().hubs),
   unobscured: whenUnobscured,
-  permission: notificationPermission,
+  permission: (ask) => notificationPermission(ask),
   token: getNativePushToken,
   // The channel names take no options.
   channels: () => setupNotificationChannels((key) => i18n.t(key)),
@@ -171,42 +191,37 @@ export const defaultPushDeps: PushDeps = {
   },
 };
 
-/** The user turned push on: channels, permission (asked only here), token, then every hub. */
-export async function enablePush(deps: PushDeps = defaultPushDeps): Promise<EnableOutcome> {
-  const env = await deps.detect();
-  if (env.capability !== 'ok') return 'unsupported';
-  if (!deps.offered()) return 'unavailable';
-  let token: NativePushToken;
-  try {
-    // Android 13+: the channels must exist before the permission prompt.
-    await deps.channels();
-    // The prompt would show above the lock screen (P4-h).
-    await deps.unobscured();
-    if (!(await deps.permission(true))) return 'denied';
-    token = await deps.token(env.apnsEnv);
-  } catch {
-    return 'failed';
-  }
-  usePrefs.getState().setPushEnabled(true);
-  await deps.sync(token);
-  return 'enabled';
+// ---------------------------------------------------------------------------
+// Every PUT goes through one FIFO queue (review I1). Two loops over the hubs
+// running side by side could otherwise land an older registration or
+// unregistration after a newer one. Each job decides between token and no
+// token, and reads the preferences, when it starts, not when it was queued.
+
+let queue: Promise<void> = Promise.resolve();
+
+function serialized(deps: PushDeps, job: () => Promise<void>): Promise<void> {
+  const run = queue.then(async () => {
+    await deps.ready();
+    await job();
+  });
+  // A failed job does not stop the ones after it.
+  queue = run.catch(() => undefined);
+  return run;
 }
 
-/** The user turned push off: every hub drops this phone's token. Failures are retried by refreshPushRegistration. */
-export async function disablePush(deps: PushDeps = defaultPushDeps): Promise<void> {
-  usePrefs.getState().setPushEnabled(false);
-  await deps.sync(null);
+/** Resolves once every queued push job has finished. For tests. */
+export function __pushQueueIdle(): Promise<void> {
+  return queue;
 }
 
-/**
- * Launch, token rotation, a new hub session or changed preferences: register
- * again without prompting. While push is off it only retries unregistrations
- * that failed earlier. Never rejects on a token or permission failure; a
- * token that cannot be read right now leaves the hubs as they are.
- */
-export async function refreshPushRegistration(deps: PushDeps = defaultPushDeps): Promise<void> {
+// Bumped by every enable and disable: an enable overtaken by a later choice
+// (the user turned push off while the prompt was up) does not turn it on.
+let choice = 0;
+
+/** Registers with the hubs while push is on; while it is off, retries failed unregistrations only. */
+async function registrationJob(deps: PushDeps, hubIds?: readonly string[]): Promise<void> {
   if (!usePrefs.getState().pushEnabled) {
-    const pending = pendingUnregistrations();
+    const pending = pendingUnregistrations(hubIds);
     if (pending.length > 0) await deps.sync(null, pending);
     return;
   }
@@ -217,45 +232,107 @@ export async function refreshPushRegistration(deps: PushDeps = defaultPushDeps):
     if (!(await deps.permission(false))) return;
     token = await deps.token(env.apnsEnv);
   } catch {
+    // A token that cannot be read right now leaves the hubs as they are.
     return;
   }
-  await deps.sync(token);
+  if (!usePrefs.getState().pushEnabled) return; // turned off meanwhile; that job unregisters
+  await (hubIds ? deps.sync(token, hubIds) : deps.sync(token));
+}
+
+/** The user turned push on: channels, permission (asked only here), token, then every hub. */
+export async function enablePush(deps: PushDeps = defaultPushDeps): Promise<EnableOutcome> {
+  const mine = ++choice;
+  let token: NativePushToken;
+  try {
+    await deps.ready();
+    const env = await deps.detect();
+    if (env.capability !== 'ok') return 'unsupported';
+    if (!deps.offered()) return 'unavailable';
+    // Android 13+: the channels must exist before the permission prompt.
+    await deps.channels();
+    // The prompt would show above the lock screen (P4-h).
+    await deps.unobscured();
+    if (!(await deps.permission(true))) return 'denied';
+    token = await deps.token(env.apnsEnv);
+  } catch {
+    return 'failed';
+  }
+  if (choice !== mine) return 'failed';
+  usePrefs.getState().setPushEnabled(true);
+  await serialized(deps, async () => {
+    if (usePrefs.getState().pushEnabled) await deps.sync(token);
+  });
+  return 'enabled';
+}
+
+/**
+ * The user turned push off: the switch reads off at once, then every hub
+ * drops this phone's token after any PUT already under way. Failures are
+ * retried by refreshPushRegistration.
+ */
+export async function disablePush(deps: PushDeps = defaultPushDeps): Promise<void> {
+  choice++;
+  usePrefs.getState().setPushEnabled(false);
+  await serialized(deps, async () => {
+    // Turned on again meanwhile: that enable's own job registers.
+    if (!usePrefs.getState().pushEnabled) await deps.sync(null);
+  });
+}
+
+/**
+ * Launch, token rotation or a foreground: register again without prompting.
+ * While push is off it only retries unregistrations that failed earlier, at
+ * every call (the caller throttles, review M3). Never rejects on a token or
+ * permission failure; a token that cannot be read right now leaves the hubs
+ * as they are.
+ */
+export function refreshPushRegistration(deps: PushDeps = defaultPushDeps): Promise<void> {
+  return serialized(deps, () => registrationJob(deps));
 }
 
 /**
  * Asks every hub again whether it has a push relay, for the notifications
- * screen. While push is off that is an unregistration (the hub answers
+ * screen. Nothing is sent on a build that cannot receive pushes (review M2).
+ * While push is off that is an unregistration (the hub answers
  * push_available to any PUT); while it is on, a registration.
  */
-export async function refreshPushAvailability(deps: PushDeps = defaultPushDeps): Promise<void> {
-  if (usePrefs.getState().pushEnabled) {
-    await refreshPushRegistration(deps);
-    return;
-  }
-  await deps.sync(null);
+export function refreshPushAvailability(deps: PushDeps = defaultPushDeps): Promise<void> {
+  return serialized(deps, async () => {
+    let env: PushEnvironment;
+    try {
+      env = await deps.detect();
+    } catch {
+      return;
+    }
+    if (env.capability !== 'ok') return;
+    if (usePrefs.getState().pushEnabled) await registrationJob(deps);
+    else await deps.sync(null);
+  });
 }
 
 /**
  * A hub session was just saved (a new hub, or a re-pair at the same address,
  * maybe as another user): the hub has no push token for it yet. Records the
- * session's push_available and, while push is on, registers at once.
+ * session's push_available at once and, while push is on, registers with
+ * that hub only (review M1).
  */
-export async function notePushSession(
+export function notePushSession(
   hubId: string,
   pushAvailable: boolean,
   deps: PushDeps = defaultPushDeps,
   now: () => number = Date.now,
 ): Promise<void> {
   usePushStatus.getState().setHubState(hubId, { registered: false, pushAvailable, error: null, at: now() });
-  await refreshPushRegistration(deps);
+  return serialized(deps, () => registrationJob(deps, [hubId]));
 }
 
-export async function changePushPreferences(
+/** Saves the preferences at once; the queued registration sends whatever is current when it runs. */
+export function changePushPreferences(
   patch: { minSeverity?: Severity; privacy?: PushPrivacy },
   deps: PushDeps = defaultPushDeps,
 ): Promise<void> {
   const prefs = usePrefs.getState();
   if (patch.minSeverity) prefs.setPushMinSeverity(patch.minSeverity);
   if (patch.privacy) prefs.setPushPrivacy(patch.privacy);
-  await refreshPushRegistration(deps);
+  return serialized(deps, () => registrationJob(deps));
 }
