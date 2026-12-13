@@ -40,7 +40,7 @@ describe('language packs', () => {
   it('name keys as area.name in lowerCamelCase (errors.<hub code> keys keep the hub snake_case)', () => {
     for (const key of Object.keys(enFlat)) {
       expect(key).toMatch(
-        key.startsWith('errors.') ? /^errors\.[a-z][a-z0-9_]*$/ : /^[a-z][A-Za-z0-9]*\.[a-z][A-Za-z0-9]*$/,
+        key.startsWith('errors.') ? /^errors\.[a-z][a-z0-9_]*$/ : /^[a-z][A-Za-z0-9]*\.[a-z][A-Za-z0-9]*(_one|_other)?$/,
       );
     }
   });

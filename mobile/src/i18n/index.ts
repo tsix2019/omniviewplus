@@ -1,5 +1,5 @@
 import { getLocales } from 'expo-localization';
-import i18n from 'i18next';
+import { createInstance } from 'i18next';
 import { initReactI18next } from 'react-i18next';
 
 import type { LanguagePref } from '@/stores/prefs';
@@ -10,6 +10,9 @@ import zhCN from './zh-CN.json';
 export type Language = 'zh-CN' | 'en';
 
 export const LANGUAGES: readonly Language[] = ['zh-CN', 'en'];
+
+// A dedicated instance (not the package default) so tests and the app share one explicit object.
+const i18n = createInstance();
 
 const resources = {
   en: { translation: en },
@@ -40,6 +43,10 @@ export function initI18n(pref: LanguagePref): typeof i18n {
 }
 
 export async function applyLanguage(pref: LanguagePref): Promise<void> {
+  if (!i18n.isInitialized) {
+    initI18n(pref);
+    return;
+  }
   const language = resolveLanguage(pref);
   if (i18n.language !== language) await i18n.changeLanguage(language);
 }

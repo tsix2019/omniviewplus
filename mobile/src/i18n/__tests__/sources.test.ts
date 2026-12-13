@@ -48,7 +48,10 @@ describe('source files', () => {
   it('only use language-pack keys that exist', () => {
     const missing: string[] = [];
     // t('area.name') calls, and 'errors.name' literals returned by the error mappers.
-    const patterns = [/\bt\(\s*'([A-Za-z0-9_.]+)'/g, /'(errors\.[A-Za-z0-9_]+)'/g];
+    const patterns = [
+      /\bt\(\s*['"`]([A-Za-z0-9_.]+)['"`]/g,
+      /['"`](errors\.[A-Za-z0-9_]+)['"`]/g,
+    ];
     for (const file of files) {
       const text = readFileSync(file, 'utf8');
       for (const pattern of patterns) {

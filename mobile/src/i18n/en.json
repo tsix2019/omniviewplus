@@ -5,7 +5,9 @@
     "cancel": "Cancel",
     "back": "Back",
     "errorTitle": "Something went wrong",
-    "loading": "Loading…"
+    "loading": "Loading…",
+    "minutes_one": "{{count}} minute",
+    "minutes_other": "{{count}} minutes"
   },
   "tabs": {
     "overview": "Overview",
@@ -34,10 +36,10 @@
     "forbidden": "Your account is not allowed to do this.",
     "not_found": "Not found.",
     "rate_limited": "Too many attempts. Wait a moment and try again.",
-    "invalid_credentials": "Wrong user name or password.",
+    "invalid_credentials": "Wrong username or password.",
     "totp_required": "Enter your two-step verification code.",
     "invalid_totp": "The verification code is not correct.",
-    "locked": "Too many failed sign-in attempts. Try again in {{minutes}} minutes.",
+    "locked": "Too many failed sign-in attempts. Try again in $t(common.minutes, {\"count\": {{minutes}}}).",
     "setup_required": "This server has not been set up yet. Open its web panel first.",
     "password_change_required": "Change your password in the web panel before signing in here.",
     "session_required": "This action can only be done in the web panel.",
@@ -73,7 +75,7 @@
     "codeLabel": "Pairing code",
     "codeHelper": "The 8-digit code shown under the QR code in the web panel. It is valid for 5 minutes.",
     "codeInvalid": "The pairing code has 8 digits.",
-    "usernameLabel": "User name",
+    "usernameLabel": "Username",
     "passwordLabel": "Password",
     "totpLabel": "Two-step verification code",
     "required": "This field is required.",
@@ -95,7 +97,9 @@
     "liveOpen": "Connected",
     "liveReconnecting": "Reconnecting…",
     "liveClosed": "Not connected",
-    "liveEvents": "{{n}} live events received"
+    "liveEvents": "$t(overview.eventCount, {\"count\": {{n}}}) received",
+    "eventCount_one": "{{count}} live event",
+    "eventCount_other": "{{count}} live events"
   },
   "alerts": {
     "placeholderTitle": "Alerts",

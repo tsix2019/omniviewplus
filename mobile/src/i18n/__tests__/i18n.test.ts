@@ -2,6 +2,8 @@ import { getLocales } from 'expo-localization';
 
 import { API_ERROR_KEYS } from '@/api/errorKey';
 
+import enPack from '../en.json';
+import zhPack from '../zh-CN.json';
 import i18n, { applyLanguage, detectLanguage, initI18n, LANGUAGES, resolveLanguage } from '../index';
 
 describe('language selection', () => {
@@ -39,21 +41,43 @@ describe('i18n instance', () => {
     expect(i18n.t('tabs.overview')).toBe('Overview');
   });
 
-  it('has a non-empty message for every API error key in both languages', () => {
-    initI18n('en');
+  it('has a distinct non-empty message for every API error key in both packs', () => {
+    // Read the packs directly: with fallbackLng en, i18n.exists() is true for a key only en has.
+    const get = (pack: unknown, key: string): unknown =>
+      key.split('.').reduce<unknown>((node, part) => (node as Record<string, unknown> | undefined)?.[part], pack);
     for (const key of API_ERROR_KEYS) {
-      for (const lng of LANGUAGES) {
-        expect([key, lng, i18n.exists(key, { lng })]).toEqual([key, lng, true]);
-        const text = i18n.t(key, { lng, minutes: 7 });
-        expect([key, lng, text.trim() !== '' && text !== key]).toEqual([key, lng, true]);
-      }
+      const en = get(enPack, key);
+      const zh = get(zhPack, key);
+      expect([key, 'en', typeof en === 'string' && en.trim() !== '']).toEqual([key, 'en', true]);
+      expect([key, 'zh-CN', typeof zh === 'string' && zh.trim() !== '']).toEqual([key, 'zh-CN', true]);
+      expect([key, zh !== en]).toEqual([key, true]);
     }
   });
 
   it('fills the minutes of errors.locked in both languages', () => {
     initI18n('en');
     expect(i18n.t('errors.locked', { lng: 'en', minutes: 15 })).toContain('15 minutes');
-    expect(i18n.t('errors.locked', { lng: 'zh-CN', minutes: 15 })).toContain('15');
+    expect(i18n.t('errors.locked', { lng: 'zh-CN', minutes: 15 })).toContain('15 分钟');
+  });
+
+  it('uses English plural forms for counts', () => {
+    initI18n('en');
+    expect(i18n.t('errors.locked', { lng: 'en', minutes: 1 })).toContain('in 1 minute.');
+    expect(i18n.t('errors.locked', { lng: 'en', minutes: 2 })).toContain('in 2 minutes.');
+    expect(i18n.t('overview.liveEvents', { lng: 'en', n: 1 })).toBe('1 live event received');
+    expect(i18n.t('overview.liveEvents', { lng: 'en', n: 2 })).toBe('2 live events received');
+    expect(i18n.t('overview.liveEvents', { lng: 'zh-CN', n: 2 })).toBe('已收到 2 条实时事件');
+  });
+
+  it('applyLanguage before init initializes instead of failing', async () => {
+    let fresh!: typeof import('../index');
+    jest.isolateModules(() => {
+      fresh = require('../index');
+    });
+    expect(fresh.default.isInitialized).toBeFalsy();
+    await fresh.applyLanguage('zh-CN');
+    expect(fresh.default.isInitialized).toBe(true);
+    expect(fresh.default.t('tabs.overview')).toBe('总览');
   });
 
   it('words password_login_disabled for the app, not the hub single sign-on text', () => {
