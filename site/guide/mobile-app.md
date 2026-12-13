@@ -86,6 +86,8 @@ The phone appears under **Account → Phones** with its model name, for example 
 
 The app has no switch to ignore certificate errors. On an iPhone you can use a hub with a certificate from your own CA after installing the CA profile and turning on full trust for it in **Settings → General → About → Certificate Trust Settings**. On Android the app trusts the CA certificates you install yourself as well as the system's: install your CA under **Settings → Security → Encryption & credentials → Install a certificate → CA certificate** (the menu names differ between phones). This also means that any CA installed on the phone, including one that a company's device management installed, can read the app's traffic, tokens included. That is true for every server, also one with a certificate from a public CA, because the setting covers the whole app, not one server: install only CAs you control. Plain `http://` is handled as before. Neither case is verified on a device.
 
+If a pairing link (a QR code or an `ovp://pair` link) belongs to a different user than the one this phone is already signed in as on the same server address, the app asks before it replaces the account: **Sign in as {name}** or **Stay signed in as {name}**. If you decline, the app signs the new session out at the hub and keeps the current account. When the hub cannot be reached at that moment, it cannot do that: the declined session stays listed under **Account → Phones** in the web panel until you revoke it there. Typing a pairing code or a password yourself does not ask. Not verified on a device.
+
 You can add several servers and switch between them. Removing a server in the app deletes its tokens and cached data on the phone and tries to sign the phone out at the hub; if the hub cannot be reached, the app tells you to revoke the phone in the web panel. Revoking the phone in the web panel under **Account → Phones** signs the app out of that server at its next request, and the widgets ask you to sign in again.
 
 ## Push notifications
@@ -133,7 +135,7 @@ Three home screen widgets, small and medium, for the server selected in the app:
 - **Devices:** CPU, memory and disk of up to four devices you choose under **Settings → Notifications → Alerts on this phone → Home screen widgets** (the small widget shows the first one).
 - **Alerts:** the most severe firing alert and the number of firing alerts.
 
-Widgets cannot connect to your hub themselves. The app fetches a compact summary with a read-only widget token when it comes to the foreground, when a push arrives and in a background task that the system runs about every 15 minutes or less often. Each widget shows when its data was updated. If the phone was revoked, the widgets ask you to open the app and sign in again. The widgets show their data whether or not the app lock is on; see [What a notification shows](#what-a-notification-shows) for what Generic hides. The widget names in the system's widget gallery are in English only.
+Widgets cannot connect to your hub themselves. The app fetches a compact summary with a read-only widget token when it comes to the foreground and when a push arrives. It does not refresh them in the background by default: turn on **Update widgets in the background** under **Settings → Notifications → Alerts on this phone → Home screen widgets** once you have added a widget, and the phone then runs a background task about every 15 minutes (the system decides when, and may run it less often). The switch is off by default, and while it is off the app does not register the background task. The ongoing alert for critical alerts (see below) keeps the background task on by itself while it can show. Each widget shows when its data was updated. If the phone was revoked, the widgets ask you to open the app and sign in again. The widgets show their data whether or not the app lock is on; see [What a notification shows](#what-a-notification-shows) for what Generic hides. The widget names in the system's widget gallery are in English only.
 
 While a critical alert fires on the selected server and push works for that server, the iPhone app shows a Live Activity on the lock screen with the elapsed time, and the Android app shows an ongoing notification. Both end when the alert resolves. The app starts them itself when it refreshes; the relay does not start them. You can switch this off under **Settings → Notifications → Alerts on this phone**: the switch is **Live Activity for critical alerts** on iPhone and **Ongoing notification for critical alerts** on Android. It is shown only while push is turned on.
 
@@ -162,6 +164,10 @@ In networks where GitHub is slow, set a **Download mirror** on the About page. I
 Builds of the `store` channel have no update check and never contact GitHub. Only `direct` builds are published.
 
 The APK download, the signature check and the installer are **not verified** on a device. What the update check sends is in the [privacy policy](../privacy#update-checks).
+
+## Troubleshooting
+
+- **"The server redirected the app to another address".** The app refuses every redirect, so that a token is never sent to another address. A hub behind a proxy that redirects (for example from `http` to `https`, from a bare host name to `www`, or to a sign-in page) shows this error. Enter the hub's exact final address: scheme, host and port, as the proxy serves it, or change the proxy so that it forwards the request instead of redirecting it. The widgets treat a redirect as a network error and keep their last data. Not verified on a device.
 
 ## Known limitations
 

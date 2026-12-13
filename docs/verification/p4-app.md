@@ -477,15 +477,15 @@ iOS 各行需要 Mac。iOS 模拟器访问本机服务端用 `localhost`：服�
 - 设备小组件区分三种状态（服务端摘要的 `status`，与总览相同）：在线显示数字，离线显示「离线」，从未连接过的显示「未连接」。
 - 小组件的共享存储文件 `expo.modules.widgets.xml` 不进入安卓云备份和设备间迁移（与安全存储一样被排除）。
 - 摘要请求以 `redirect: 'error'` 发出。Jest 只核对了这个选项确实传给了请求；真机上遇到重定向是否直接失败、令牌是否不会跟着发往别处，见 25.13（未验证）。
-- 刷新节流：同样的内容 30 秒内最多请求一次，期间的请求在 30 秒后补一次；显示的服务端、设备、语言或隐私设置变化时立即刷新。后台任务每 15 分钟最多一次（系统决定实际间隔）。
+- 刷新节流：同样的内容 30 秒内最多请求一次，期间的请求在 30 秒后补一次；显示的服务端、设备、语言或隐私设置变化时立即刷新。后台任务只在需要时注册（`widgetRefreshWanted`）：设置里的「Update widgets in the background」（中文「在后台更新小组件」，默认关闭）打开，或严重告警常驻能显示（推送开着、常驻开关开着、已登录的服务端 `push_available` 为真）。两者都不满足时不注册，旧版本留下的注册也会被注销；开关或这些条件变化时立即注册或注销。注册后大约每 15 分钟一次（系统决定实际间隔）。
 
-下面各行需要 p4-04 Task 9（小组件和实时活动的布局、平台注册）与 Task 10（在 App 生命周期里调用刷新、注册后台任务、启动 `watchWidgets`，见第 28 节）。严重告警常驻还需要推送中继（`push_available` 为真且本机已注册推送），v0.6.0 不准备（用户决定 3、P4-c）。不要把令牌贴进本文件或截图。
+下面各行需要 p4-04 Task 9（小组件和实时活动的布局、平台注册）与 Task 10（在 App 生命周期里调用刷新、按需注册后台任务、启动 `watchWidgets`，见第 28 节）。严重告警常驻还需要推送中继（`push_available` 为真且本机已注册推送），v0.6.0 不准备（用户决定 3、P4-c）。不要把令牌贴进本文件或截图。
 
 | # | 检查 | 做法 | 期望 | 结果 |
 |---|---|---|---|---|
 | 25.1 | 三个小组件显示数据 | 第 1.2 行的开发构建，添加一个服务端，在「通知」设置里选两台设备；回到桌面添加「状态」「设备」「告警」三个小组件（小、中尺寸各一次） | 数字与总览页一致（从未连接过的设备不算在线也不算离线）；设备小组件显示所选设备的 CPU、内存、磁盘；告警小组件显示最高级别的进行中告警；都显示「更新于 HH:mm」；文字跟随 App 语言。另选一台从未连接过的设备（在面板新建设备但不装采集端）：设备小组件里它显示「未连接」，不是「离线」，状态小组件的离线数不含它 | 未验证 |
 | 25.2 | 前台刷新 | 在网页面板让一台设备离线，回到 App 再回桌面 | 小组件在回到 App 后更新为新的离线数 | 未验证 |
-| 25.3 | 后台刷新 | App 不打开，等 15 分钟以上（安卓可用 `adb shell cmd jobscheduler run -f com.tsix2019.omniviewplus <job id>` 或 Android Studio 的 Background Task Inspector 立即触发；iOS 需要 Mac，在 Xcode 里模拟 BGTask） | 小组件的数据时间前进，数据与面板一致；手机锁屏（解锁过一次之后）时也能刷新 | 未验证 |
+| 25.3 | 后台刷新 | 先在「通知」设置最下面的「Home screen widgets」页打开「Update widgets in the background」（默认关闭，不打开就没有后台刷新，见 33.3）；App 不打开，等 15 分钟以上（安卓可用 `adb shell cmd jobscheduler run -f com.tsix2019.omniviewplus <job id>` 或 Android Studio 的 Background Task Inspector 立即触发；iOS 需要 Mac，在 Xcode 里模拟 BGTask） | 小组件的数据时间前进，数据与面板一致；手机锁屏（解锁过一次之后）时也能刷新 | 未验证 |
 | 25.4 | 吊销后要求重新登录 | 在网页面板吊销这台手机，等后台刷新或回到 App 一次 | 三个小组件都显示「请打开 App 重新登录」，不再显示任何数字或设备 | 未验证 |
 | 25.5 | 移除、退出、换用户后立即清空 | 分别做：按 18.5 移除小组件显示的服务端（只有这一个服务端）；退出它；在同一地址用另一个用户重新配对。每次做完立刻回到桌面看，再开飞行模式重做一次 | 移除后显示「请打开 App 添加服务端」，退出后显示「请打开 App 重新登录」，换用户后先显示「正在等待数据」再显示新用户的数据；飞行模式下也不会再出现旧服务端或旧用户的数据；换用户后设备小组件要求重新选择设备 | 未验证 |
 | 25.6 | 共享存储里没有令牌 | 安卓：25.1 之后 `adb shell run-as com.tsix2019.omniviewplus cat shared_prefs/expo.modules.widgets.xml`。iOS 需要 Mac：在 Xcode 的 Devices 窗口下载 App 容器，看 App Group 的 `Library/Preferences/group.com.tsix2019.omniviewplus.plist` | 只有显示用的文字和数字；没有 `ovp_mob_`、`ovp_wgt_`、服务端地址、IP 地址 | 未验证 |
@@ -559,7 +559,7 @@ iOS 各行需要 Mac。iOS 模拟器访问本机服务端用 `localhost`：服�
 
 本机已经验证过的（Jest，通知、后台任务、路由和网络都是替身，不必重做）：
 - 通知处理器和小组件后台任务在模块加载时注册：App 的入口改为 `mobile/index.ts`（`package.json` 的 `main`），它先导入 `src/services/register.ts`，再导入 `expo-router/entry`；根布局也导入一次。没有界面的后台启动只加载代码、不渲染任何页面，所以根布局不会执行；TaskManager 遇到没有定义的任务会把它注销。用 `expo export --platform android --no-bytecode` 打包后核对过：入口模块先执行注册，再执行 Expo Router 的入口。
-- 根布局在服务端列表、偏好和 App 锁镜像读完之前不挂载服务组件 `AppServices`（它不画任何东西），之后才：注册推送（不弹权限框）、注册后台任务、刷新小组件、启动小组件监视（`watchWidgets`，只启动一次，卸载时停止）、按每天一次的规则检查更新（同时清理上次留下的 APK）。每个调用都带 `.catch`，一个失败不影响其他。
+- 根布局在服务端列表、偏好和 App 锁镜像读完之前不挂载服务组件 `AppServices`（它不画任何东西），之后才：注册推送（不弹权限框）、按需注册或注销后台任务（`watchWidgetRefreshTask`，见 33.3）、刷新小组件、启动小组件监视（`watchWidgets`，只启动一次，卸载时停止）、按每天一次的规则检查更新（同时清理上次留下的 APK）。每个调用都带 `.catch`，一个失败不影响其他。
 - 回到前台时刷新小组件（不改动 TanStack 的 `focusManager`）。前台收到推送时，只对本 App 中已登录的服务端：让它的缓存查询失效，并刷新小组件；App 自己的常驻通知（`event=ongoing`）不触发刷新，否则重画常驻通知会再次触发自己。
 - 前台显示规则：App 自己的常驻通知留在通知列表里，但不弹横幅、不响铃。
 - 通知点击：监听器先注册，再读取「最后一次点击」，同一次点击从两条路径各到一次（同一条通知、同一个时间、同一个动作，10 秒内）时只处理一次；同一条路径来的每次点击都处理，所以连续点两次常驻通知会打开两次。处理后清除「最后一次点击」。根导航的状态还没有 key 时点击先排队，有了之后按顺序处理；在 expo-router 58 里根导航在第一次渲染前就已建好，这一步通常不会真的等待，冷启动点击能打开靠的是 `handleNotificationResponse` 本身是异步的（第 28.4 行）。之后的跳转和提示仍由 `handleNotificationResponse` 等 App 锁的遮挡消失后才进行（第 24 节）。
@@ -572,7 +572,7 @@ iOS 各行需要 Mac。iOS 模拟器访问本机服务端用 `localhost`：服�
 | # | 检查 | 做法 | 期望 | 结果 |
 |---|---|---|---|---|
 | 28.1 | 安卓后台任务在无界面启动时已定义 | 添加服务端并打开一次 App，然后从最近任务里划掉；`adb shell dumpsys jobscheduler \| grep -A3 com.tsix2019.omniviewplus` 找到 WorkManager 的任务，用 `adb shell cmd jobscheduler run -f com.tsix2019.omniviewplus <job id>` 立即运行；运行前后 `adb logcat -d \| grep -i -e TaskManager -e ovp-widget-refresh` | 日志里没有 `was requested but looks like it is not defined` 或 `defined after the JavaScript bundle finished loading`；小组件的数据时间前进；再次 `dumpsys jobscheduler` 时任务仍在（没有被注销） | 未验证 |
-| 28.2 | 启动后注册了后台任务 | 新装 App，添加服务端后正常打开一次，不做别的；`adb shell dumpsys jobscheduler \| grep -c com.tsix2019.omniviewplus` | 至少有一个本 App 的任务；`adb logcat -d` 里没有 `Task 'ovp-widget-refresh' is not defined` 或红屏错误 | 未验证 |
+| 28.2 | 打开开关后注册了后台任务 | 新装 App，添加服务端，在「Home screen widgets」页打开「Update widgets in the background」，回到 App 正常使用一次；`adb shell dumpsys jobscheduler \| grep -c com.tsix2019.omniviewplus` | 至少有一个本 App 的任务；`adb logcat -d` 里没有 `Task 'ovp-widget-refresh' is not defined` 或红屏错误 | 未验证 |
 | 28.3 | iOS 后台任务 | 需要 Mac：按 1.7 运行，打开一次后切到后台；在 Xcode 调试器里暂停，执行 `e -l objc -- (void)[[BGTaskScheduler sharedScheduler] _simulateLaunchForTaskWithIdentifier:@"com.expo.modules.backgroundtask.processing"]`（标识以 prebuild 生成的 `Info.plist` 里的 `BGTaskSchedulerPermittedIdentifiers` 为准）后继续 | 控制台没有任务未定义的警告；小组件的数据时间前进 | 未验证（无 Mac） |
 | 28.4 | 冷启动点通知只打开一次 | 关闭 App 锁；从最近任务里划掉 App 后点一条告警通知；在告警页点返回 | 打开该告警一次；返回后回到总览，不会再出现同一告警的第二页 | 未验证（无 Firebase、无中继） |
 | 28.5 | 改语言后渠道名称跟着变 | 不需要推送：打开 App 一次，看「设置 → 应用 → OmniViewPlus → 通知」；回到 App 把语言从中文改为英文（或反过来），再看一次 | 第一次就有三个渠道（中文系统下为「告警」「严重告警」「持续中的严重告警」），没有弹出通知权限框；改语言后名称变为 `Alerts`、`Critical alerts`、`Ongoing critical alert` | 未验证 |
@@ -677,3 +677,16 @@ bash mobile/scripts/e2e-hub.sh --run "$RUNNER_TEMP/ovp-e2e" -- \
 | 32.6 | 没有手机开推送时的测试 | 管理员在 32.4 的渠道上点「发送测试」（curl-phone 没有注册推送） | 测试失败，提示包含 `no paired phone has push notifications turned on`，不显示成功（终审修正，见规格 4.5 第 4 条）；不会向 `relay.example.com` 发出请求 | 未验证 |
 | 32.7 | 吊销 | 回到账户 → 手机设备，吊销 curl-phone 并确认 | 显示「Phone revoked.」（中文「已吊销。」），列表里没有它；用 32.2 的手机令牌请求 `GET /api/v1/me` 返回 `401` | 未验证 |
 | 32.8 | 中文界面 | 把账户语言切到中文，重看 32.1、32.4 | 卡片标题「手机设备」、按钮「添加手机」、表格列名和渠道表单都是中文，没有漏翻的英文 | 未验证 |
+
+## 33. 第 4 期终审后修正的设备项
+
+下面各行对应终审后的修正（FA、FB 报告）。代码层面的行为已经由 Jest 核对，设备上的表现都没有验证过。不要把令牌贴进本文件或截图。
+
+| # | 检查 | 做法 | 期望 | 结果 |
+|---|---|---|---|---|
+| 33.1 | 重定向被拒绝时的报错 | 在开发服务端前放一个反向代理，把所有请求以 301 或 302 重定向到服务端的另一个地址（例如 Caddy 的 `redir`），App 的「Enter the address manually」填代理地址并配对；已配对后再让代理开始重定向，回到 App 刷新总览；iOS 和安卓各做一次 | 配对时显示「The server redirected the app to another address…」（中文「服务端把请求重定向到了另一个地址…」），不显示「不是 OmniViewPlus 服务端」；已配对时的请求同样提示，不退出登录，令牌不会出现在重定向目标的访问日志里；这个报错在 Hermes 的 `fetch`（RN 的 `fetch`、expo/fetch）里如何表现，以真机为准，记下原始错误文字 | 未验证 |
+| 33.2 | 关闭推送时注销 FCM 或 APNs | 需要第 22.4 行的条件（带 `google-services.json` 的安卓构建；iOS 需要付费账号）：打开推送并确认令牌已注册，再在通知设置页关闭推送；看 22.5 的接口和 `adb logcat -d \| grep -i -e FirebaseMessaging -e deleteToken` | 服务端上 `push_enabled: false`；安卓上 FCM 令牌被删除（再打开推送时拿到新令牌），iOS 上调用了 `unregisterForRemoteNotifications`；没有 Firebase 的构建上关闭推送不报错、不卡住 | 未验证（无 Firebase、无中继） |
+| 33.3 | 后台任务的注册与注销 | 新装 App，添加服务端，推送关闭，「Update widgets in the background」保持关闭，打开 App 一次：`adb shell dumpsys jobscheduler \| grep -c com.tsix2019.omniviewplus`（iOS 看 `BGTaskScheduler` 的待处理请求）。再打开开关，等几秒再数一次；关掉开关再数一次；最后只打开推送和「Ongoing notification for critical alerts」（第 22.4 行的条件）再数 | 开关关闭且没有常驻显示时没有本 App 的后台任务（从旧版本升级时旧注册也被移除）；打开开关后出现；关掉开关后消失；开关关闭但常驻显示能显示时任务存在，常驻显示不能显示时消失；日志里没有未定义任务的警告 | 未验证 |
+| 33.4 | 上传 App Store 时不含麦克风字符串 | 需要 Mac 和付费账号：构建 iOS 发布版 `.ipa`（第 21 节），`unzip -p <ipa> 'Payload/*/Info.plist' \| plutil -p -` 看用途字符串，再上传到 App Store Connect（TestFlight） | `Info.plist` 里只有 `NSCameraUsageDescription` 和 `NSFaceIDUsageDescription`，没有 `NSMicrophoneUsageDescription`；上传没有 ITMS-90683（缺少用途字符串）警告，也没有因为 expo-camera 链接音频接口而要求补麦克风说明 | 未验证（无 Mac、无付费账号） |
+| 33.5 | 配对链接要替换另一个用户时先询问 | 1. 在服务端建用户 `alice` 和 `bob`；2. 用 alice 配对这台手机（QR 或 `ovp://pair` 链接）；3. 在网页面板以 bob 登录，生成新的配对码，用 `adb shell am start -a android.intent.action.VIEW -d 'ovp://pair?…'`（或扫码）打开链接；4. 弹出「Replace the account on this server?」时先选「Stay signed in as alice」，看账户 → 手机设备；5. 再重做 3，选「Sign in as bob」 | 第 4 步：显示「Pairing cancelled…」，仍以 alice 登录，bob 的手机设备列表里没有新会话（服务端已吊销）；第 5 步：以 bob 登录，alice 的会话被替换。同一用户重新配对不询问；手动输入配对码和密码登录不询问 | 未验证 |
+| 33.6 | 拒绝替换时服务端连不上 | 重做 33.5 的第 1–3 步；弹出确认框后停掉开发服务端，选「Stay signed in as alice」；再启动服务端，在网页面板看 bob 的账户 → 手机设备 | App 显示「Pairing cancelled…」，仍以 alice 登录；吊销没能送达，所以被拒绝的会话**仍列在 bob 的手机设备里**，要在网页面板手动吊销（官网指南已写明这一情况）；吊销后用那个令牌的请求得到 401 | 未验证 |
