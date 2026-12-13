@@ -455,22 +455,26 @@ jobs:
         with:
           persist-credentials: false
 
+      # Into the runner's temporary directory, not the workspace: the
+      # artifact is untrusted until checked, and nothing it holds can then
+      # land on scripts/mobile-release.sh or the pin files of the checkout.
       - uses: actions/download-artifact@v8
         with:
           name: mobile-android-unsigned
-          path: unsigned
+          path: ${{ runner.temp }}/unsigned
 
       - name: Check the APK against android-release's digest
         run: |
           set -eu
+          unsigned="$RUNNER_TEMP/unsigned"
           printf '%s\n' "$UNSIGNED" | grep -Eqx '[0-9a-f]{64}' || { echo "::error::android-release's unsigned output is not one SHA-256"; exit 1; }
-          if [ -n "$(find unsigned ! -type f ! -type d | head -n 1)" ] ||
-            [ "$(find unsigned -type f | wc -l)" -ne 1 ] || [ ! -f unsigned/app-release-unsigned.apk ]; then
+          if [ -n "$(find "$unsigned" ! -type f ! -type d | head -n 1)" ] ||
+            [ "$(find "$unsigned" -type f | wc -l)" -ne 1 ] || [ ! -f "$unsigned/app-release-unsigned.apk" ]; then
             echo "::error::the mobile-android-unsigned artifact must hold app-release-unsigned.apk and nothing else"
-            find unsigned
+            find "$unsigned"
             exit 1
           fi
-          have=$(sha256sum unsigned/app-release-unsigned.apk | cut -d ' ' -f 1)
+          have=$(sha256sum "$unsigned/app-release-unsigned.apk" | cut -d ' ' -f 1)
           if [ "$have" != "$UNSIGNED" ]; then
             echo "::error::the mobile-android-unsigned artifact is not what android-release built ($have, want $UNSIGNED)"
             exit 1
@@ -515,7 +519,7 @@ jobs:
             fi
           done
           tools="$ANDROID_HOME/build-tools/$BUILD_TOOLS"
-          "$tools/zipalign" -P 16 -f 4 unsigned/app-release-unsigned.apk "$RUNNER_TEMP/aligned.apk"
+          "$tools/zipalign" -P 16 -f 4 "$RUNNER_TEMP/unsigned/app-release-unsigned.apk" "$RUNNER_TEMP/aligned.apk"
           umask 077
           ks="$RUNNER_TEMP/release.keystore"
           trap 'rm -f "$ks"' EXIT
