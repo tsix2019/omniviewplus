@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"github.com/tsix2019/omniviewplus/hub/auth"
+	"github.com/tsix2019/omniviewplus/hub/notify"
 	"github.com/tsix2019/omniviewplus/hub/store"
 )
 
@@ -176,15 +177,46 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) error 
 	if last {
 		return store.ErrLastAdmin
 	}
-	if err := s.d.Store.DeleteUser(r.Context(), id); err != nil {
+	edited, disabled, err := s.d.Store.DeleteUserEditingChannels(r.Context(), id, notify.AppType, s.forgetAppUser(id))
+	if err != nil {
 		return err
 	}
 	if err := s.d.Store.DeleteSetting(r.Context(), "totp_recovery:"+strconv.FormatInt(id, 10)); err != nil {
 		return err
 	}
-	s.Audit(r, "user.delete", userTarget(id), map[string]any{"username": u.Username})
+	detail := map[string]any{"username": u.Username}
+	if len(edited) > 0 {
+		detail["app_channels_edited"] = edited
+	}
+	if len(disabled) > 0 {
+		detail["app_channels_disabled"] = disabled
+	}
+	s.Audit(r, "user.delete", userTarget(id), detail)
 	w.WriteHeader(http.StatusNoContent)
 	return nil
+}
+
+// forgetAppUser removes a deleted user's id from an app channel's user_ids
+// (M7): SQLite gives the id to the next new user, who would otherwise get
+// the channel's pushes. A channel that named only this user is disabled
+// rather than left with an empty list, which means every user. A config
+// that cannot be opened or read is left alone: it cannot be sent either.
+func (s *Server) forgetAppUser(id int64) func(store.Channel) (*store.ChannelEdit, error) {
+	return func(c store.Channel) (*store.ChannelEdit, error) {
+		raw, err := s.d.Secret.Unseal(c.ConfigEnc)
+		if err != nil {
+			return nil, nil
+		}
+		out, changed, empty, err := notify.AppConfigWithoutUser(raw, id)
+		if err != nil || !changed {
+			return nil, nil
+		}
+		enc, err := s.d.Secret.Seal(out)
+		if err != nil {
+			return nil, err
+		}
+		return &store.ChannelEdit{ConfigEnc: enc, Disable: empty}, nil
+	}
 }
 
 // auditJSON is the AuditEntry schema.

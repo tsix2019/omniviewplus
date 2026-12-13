@@ -234,21 +234,82 @@ func (s *Store) UpdateUserAdmin(ctx context.Context, id int64, role *string, dis
 // DeleteUser removes the user; sessions and API tokens go with it (ON DELETE
 // CASCADE). Deleting the only enabled admin returns ErrLastAdmin.
 func (s *Store) DeleteUser(ctx context.Context, id int64) error {
-	return s.Write(ctx, func(tx *sql.Tx) error {
+	_, _, err := s.DeleteUserEditingChannels(ctx, id, "", nil)
+	return err
+}
+
+// ChannelEdit is a change DeleteUserEditingChannels makes to one channel.
+type ChannelEdit struct {
+	ConfigEnc []byte // the new sealed config
+	Disable   bool   // also turn the channel off
+}
+
+// DeleteUserEditingChannels is DeleteUser plus, in the same transaction,
+// edit on every channel of type typ, in id order. A channel config can name
+// users (the app channel's user_ids), and SQLite gives a deleted user's id
+// to the next new user, who would inherit what the config grants. edit
+// returns nil to leave a channel alone; an error rolls everything back. It
+// returns the ids of the channels edited and of those it disabled.
+func (s *Store) DeleteUserEditingChannels(ctx context.Context, id int64, typ string, edit func(Channel) (*ChannelEdit, error)) (edited, disabled []int64, err error) {
+	err = s.Write(ctx, func(tx *sql.Tx) error {
+		edited, disabled = nil, nil
 		var role string
-		var disabled bool
-		err := tx.QueryRowContext(ctx, `SELECT role, disabled FROM users WHERE id = ?`, id).Scan(&role, &disabled)
+		var isDisabled bool
+		err := tx.QueryRowContext(ctx, `SELECT role, disabled FROM users WHERE id = ?`, id).Scan(&role, &isDisabled)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
 		}
 		if err != nil {
 			return err
 		}
-		if err := guardLastAdmin(ctx, tx, id, role, disabled); err != nil {
+		if err := guardLastAdmin(ctx, tx, id, role, isDisabled); err != nil {
 			return err
 		}
-		return affectedOrNotFound(tx.ExecContext(ctx, `DELETE FROM users WHERE id = ?`, id))
+		if err := affectedOrNotFound(tx.ExecContext(ctx, `DELETE FROM users WHERE id = ?`, id)); err != nil {
+			return err
+		}
+		if edit == nil {
+			return nil
+		}
+		rows, err := tx.QueryContext(ctx, `SELECT `+channelCols+` FROM channels WHERE type = ? ORDER BY id`, typ)
+		if err != nil {
+			return err
+		}
+		var channels []Channel
+		for rows.Next() {
+			c, err := scanChannel(rows)
+			if err != nil {
+				rows.Close()
+				return err
+			}
+			channels = append(channels, c)
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			return err
+		}
+		for _, c := range channels {
+			e, err := edit(c)
+			if err != nil {
+				return err
+			}
+			if e == nil {
+				continue
+			}
+			enabled := c.Enabled && !e.Disable
+			if _, err := tx.ExecContext(ctx, `UPDATE channels SET config_enc = ?, enabled = ? WHERE id = ?`, e.ConfigEnc, enabled, c.ID); err != nil {
+				return err
+			}
+			edited = append(edited, c.ID)
+			if e.Disable && c.Enabled {
+				disabled = append(disabled, c.ID)
+			}
+		}
+		return nil
 	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return edited, disabled, nil
 }
 
 // DeleteSetting removes a settings key; a missing key is not an error.

@@ -3,6 +3,7 @@ package alert
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -240,5 +241,98 @@ func TestAppChannelTestMessageReachesThePhone(t *testing.T) {
 	defer mu.Unlock()
 	if !res.OK || len(got) != 1 || got[0]["token"] != "fcm-token" || got[0]["title"] != "[TEST] Test notification" {
 		t.Fatalf("test send ok=%v, relay received %v", res.OK, got)
+	}
+}
+
+// The panel's Test reports an app channel that reaches no phone as a
+// failure, with the reason, instead of OK.
+func TestAppChannelTestWithoutPhonesFails(t *testing.T) {
+	h := newAppAPIEnv(t, "")
+	r := postApp(h, auth.RoleAdmin, `{"user_ids":[],"relay":"https://relay.invalid"}`)
+	if r.Status != http.StatusCreated {
+		t.Fatalf("create: %d %s", r.Status, r.Body)
+	}
+	var res struct {
+		OK    bool   `json:"ok"`
+		Error string `json:"error"`
+	}
+	h.Do(auth.RoleOperator, "POST", "/api/v1/channels/"+strconv.FormatInt(appBody(r).ID, 10)+"/test", nil).JSON(&res)
+	if res.OK || !strings.Contains(res.Error, "no paired phone has push notifications turned on") {
+		t.Fatalf("test of an app channel without phones = %+v", res)
+	}
+}
+
+// Deleting a user removes the id from every app channel's user_ids (M7):
+// SQLite gives the highest deleted id to the next new user, who must not
+// inherit the pushes. A channel that named only that user is disabled, not
+// widened to every user.
+func TestDeletedUserLeavesAppChannels(t *testing.T) {
+	h := newAppAPIEnv(t, "")
+	ctx := context.Background()
+	gone, err := h.Store.CreateUser(ctx, "gone", "x", "viewer", false, hubtest.StartMS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	viewer := h.UserID(auth.RoleViewer)
+	ids := func(ids ...int64) string {
+		raw, _ := json.Marshal(ids)
+		return string(raw)
+	}
+	create := func(name, cfg string) int64 {
+		t.Helper()
+		r := h.Do(auth.RoleAdmin, "POST", "/api/v1/channels", map[string]any{"name": name, "type": "app", "config": json.RawMessage(cfg)})
+		if r.Status != http.StatusCreated {
+			t.Fatalf("create %s: %d %s", name, r.Status, r.Body)
+		}
+		return appBody(r).ID
+	}
+	shared := create("shared", `{"user_ids":`+ids(viewer, gone)+`,"relay":"https://relay.example.com"}`)
+	only := create("only", `{"user_ids":`+ids(gone)+`,"relay":"https://relay.example.com"}`)
+	everyone := create("everyone", `{"user_ids":[],"relay":"https://relay.example.com"}`)
+
+	if r := h.Do(auth.RoleAdmin, "DELETE", "/api/v1/users/"+strconv.FormatInt(gone, 10), nil); r.Status != http.StatusNoContent {
+		t.Fatalf("delete user: %d %s", r.Status, r.Body)
+	}
+	var list struct {
+		Items []struct {
+			ID      int64 `json:"id"`
+			Enabled bool  `json:"enabled"`
+			Config  struct {
+				UserIDs []int64 `json:"user_ids"`
+			} `json:"config"`
+		} `json:"items"`
+	}
+	h.Do(auth.RoleAdmin, "GET", "/api/v1/channels", nil).JSON(&list)
+	got := map[int64]string{}
+	for _, c := range list.Items {
+		got[c.ID] = fmt.Sprintf("%v %v", c.Config.UserIDs, c.Enabled)
+	}
+	want := map[int64]string{shared: fmt.Sprintf("[%d] true", viewer), only: "[] false", everyone: "[] true"}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("channels after the deletion = %v; want %v", got, want)
+	}
+	var detail string
+	if err := h.Store.Reader().QueryRow(`SELECT detail FROM audit_log WHERE action = 'user.delete'`).Scan(&detail); err != nil {
+		t.Fatal(err)
+	}
+	if wantDetail := fmt.Sprintf(`{"app_channels_disabled":[%d],"app_channels_edited":[%d,%d],"username":"gone"}`, only, shared, only); detail != wantDetail {
+		t.Fatalf("audit detail = %s; want %s", detail, wantDetail)
+	}
+
+	// The next user gets the same id, and no channel names them.
+	next, err := h.Store.CreateUser(ctx, "next", "x", "viewer", false, hubtest.StartMS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next != gone {
+		t.Logf("SQLite did not reuse id %d (got %d); the check below still holds", gone, next)
+	}
+	h.Do(auth.RoleAdmin, "GET", "/api/v1/channels", nil).JSON(&list)
+	for _, c := range list.Items {
+		for _, id := range c.Config.UserIDs {
+			if id == next {
+				t.Fatalf("channel %d names the new user %d", c.ID, next)
+			}
+		}
 	}
 }

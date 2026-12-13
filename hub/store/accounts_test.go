@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -305,5 +306,70 @@ func TestLastAdminGuard(t *testing.T) {
 	// Deleting a disabled admin is fine; a2 stays the last enabled one.
 	if err := st.DeleteUser(ctx, a3); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// DeleteUserEditingChannels deletes the user and, in the same transaction,
+// rewrites the channels of one type that the edit function changes.
+func TestDeleteUserEditingChannels(t *testing.T) {
+	st, _ := openP4Store(t)
+	ctx := context.Background()
+	if _, err := st.CreateFirstAdmin(ctx, "root", "h", "", 1); err != nil {
+		t.Fatal(err)
+	}
+	uid, err := st.CreateUser(ctx, "bob", "h", "viewer", false, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	add := func(name, typ, cfg string) int64 {
+		t.Helper()
+		id, err := st.CreateChannel(ctx, &Channel{Name: name, Type: typ, ConfigEnc: []byte(cfg), Enabled: true, MinSeverity: "info", CreatedAt: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	keep := add("keep", "app", "keep")
+	shrink := add("shrink", "app", "shrink")
+	off := add("off", "app", "off")
+	other := add("other", "ntfy", "shrink")
+	var seen []string
+	edited, disabled, err := st.DeleteUserEditingChannels(ctx, uid, "app", func(c Channel) (*ChannelEdit, error) {
+		seen = append(seen, c.Name)
+		switch string(c.ConfigEnc) {
+		case "shrink":
+			return &ChannelEdit{ConfigEnc: []byte("shrunk")}, nil
+		case "off":
+			return &ChannelEdit{ConfigEnc: []byte("emptied"), Disable: true}, nil
+		}
+		return nil, nil
+	})
+	if err != nil || fmt.Sprint(edited) != fmt.Sprint([]int64{shrink, off}) || fmt.Sprint(disabled) != fmt.Sprint([]int64{off}) {
+		t.Fatalf("edited %v, disabled %v, err %v", edited, disabled, err)
+	}
+	if fmt.Sprint(seen) != "[keep shrink off]" {
+		t.Fatalf("edit saw %v; want the app channels only", seen)
+	}
+	for id, want := range map[int64]string{keep: "keep true", shrink: "shrunk true", off: "emptied false", other: "shrink true"} {
+		c, err := st.GetChannel(ctx, id)
+		if err != nil || fmt.Sprintf("%s %v", c.ConfigEnc, c.Enabled) != want {
+			t.Errorf("channel %d = %+v, %v; want %s", id, c, err, want)
+		}
+	}
+	if _, err := st.UserByID(ctx, uid); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("user still there: %v", err)
+	}
+
+	// A failing edit rolls the deletion back.
+	uid2, _ := st.CreateUser(ctx, "carol", "h", "viewer", false, 1)
+	boom := errors.New("boom")
+	if _, _, err := st.DeleteUserEditingChannels(ctx, uid2, "app", func(Channel) (*ChannelEdit, error) { return nil, boom }); !errors.Is(err, boom) {
+		t.Fatalf("err = %v; want boom", err)
+	}
+	if _, err := st.UserByID(ctx, uid2); err != nil {
+		t.Fatalf("user deleted despite the failed edit: %v", err)
+	}
+	if _, _, err := st.DeleteUserEditingChannels(ctx, 999, "app", nil); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing user: %v", err)
 	}
 }
