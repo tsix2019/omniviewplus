@@ -12,7 +12,7 @@ outline: false
 
 - 所有路径都以服务端上的 `/api/v1` 开头，例如 `https://mon.example.com/api/v1/overview`。唯一的例外是存活检查 `/healthz`。
 - 请求和响应均为 JSON。
-- 使用 API 令牌认证：在面板的**账户**页创建令牌，以 `Authorization: Bearer ovp_pat_…` 请求头发送。`read` 范围的令牌只能发 `GET` 请求；`write` 范围的令牌可以执行其所属用户的角色允许的全部操作。
+- 使用 API 令牌认证：在面板的**账户**页创建令牌，以 `Authorization: Bearer ovp_pat_…` 请求头发送。手机 App 使用手机令牌 `ovp_mob_…`，权限等同所属用户；小组件令牌 `ovp_wgt_…` 只能用于 `GET /api/v1/mobile/summary`。`read` 范围的令牌只能发 `GET` 请求；`write` 范围的令牌可以执行其所属用户的角色允许的全部操作。
 - 错误格式为 `{"error": {"code": "not_found", "message": "…"}}`。
 - 列表接口接受 `?limit=`（默认 50，最大 200）和 `?cursor=`，返回 `{"items": [...], "next_cursor": "…"}`。
 - 路径中的数字 id 写成普通的十进制数：`/api/v1/devices/5`。同一个数的其他写法，例如 `+5`、`05` 或 `007`，都不是 id，所有路由都对它们返回 `404`；状态页徽章的文件名也是如此（`7.svg`，而不是 `07.svg`）。

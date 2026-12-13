@@ -168,6 +168,11 @@ func seedOneOfEach(t *testing.T, dir string) {
 	one("status incident", id, err)
 }
 
+// notServedYet lists documented {id} paths whose handlers a later task of the
+// phone-app plan registers. That task (p4-01 Task 6) removes its entry here and
+// adds a mobile_devices row to seedOneOfEach.
+var notServedYet = map[string]bool{"/api/v1/me/mobile-devices/{id}": true}
+
 // openapiIDOperations lists "METHOD /path" for every operation of
 // proto/openapi.yaml whose path has an {id} parameter, sorted.
 func openapiIDOperations(t *testing.T) []string {
@@ -178,7 +183,7 @@ func openapiIDOperations(t *testing.T) []string {
 	}
 	var out []string
 	for path, item := range doc.Paths.Map() {
-		if !strings.Contains(path, "{id}") {
+		if !strings.Contains(path, "{id}") || notServedYet[path] {
 			continue
 		}
 		for method := range item.Operations() {

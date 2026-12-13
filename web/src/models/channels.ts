@@ -19,6 +19,7 @@ interface ConfigMap {
   gotify: Schemas['ChannelConfigGotify']
   serverchan: Schemas['ChannelConfigServerchan']
   pushplus: Schemas['ChannelConfigPushplus']
+  app: Schemas['ChannelConfigApp']
 }
 
 export type FieldKind = 'text' | 'url' | 'secret' | 'number' | 'list' | 'select'
@@ -87,6 +88,8 @@ export const CHANNEL_FIELDS: { [T in ChannelType]: ReadonlyArray<FieldSpec<Confi
     { key: 'token', kind: 'secret', required: true },
     { key: 'topic', kind: 'text', required: false, maxChars: 64 },
   ],
+  // The user_ids field and the type's entry in CHANNEL_TYPES come with the app channel dialog.
+  app: [{ key: 'relay', kind: 'url', required: false, placeholder: 'https://relay.example.com' }],
 }
 
 export type ChannelForm = Record<string, string>

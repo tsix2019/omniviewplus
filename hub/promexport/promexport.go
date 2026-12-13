@@ -88,7 +88,7 @@ func (e *Exporter) handle(w http.ResponseWriter, r *http.Request) error {
 	p, ok := auth.FromContext(r.Context())
 	if !ok || !p.ViaToken {
 		return api.Error(http.StatusForbidden, "token_required",
-			"GET /metrics needs an API token: Authorization: Bearer ovp_pat_...")
+			"GET /metrics needs a token: Authorization: Bearer ovp_pat_... (or a phone token, ovp_mob_...)")
 	}
 	body, err := e.shared(r.Context())
 	if err != nil {

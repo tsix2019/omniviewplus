@@ -12,7 +12,7 @@ Everything the web panel does goes through the hub's REST API, and you can use t
 
 - All paths start with `/api/v1` on your hub, for example `https://mon.example.com/api/v1/overview`. The liveness check `/healthz` is the one exception.
 - Requests and responses are JSON.
-- Authenticate with an API token: create one under **Account** in the panel and send it as `Authorization: Bearer ovp_pat_…`. A token with the `read` scope can only make `GET` requests; a `write` token can do whatever its owner's role allows.
+- Authenticate with an API token: create one under **Account** in the panel and send it as `Authorization: Bearer ovp_pat_…`. The phone app uses a phone token, `ovp_mob_…`, which has the rights of its user; a widget token, `ovp_wgt_…`, only opens `GET /api/v1/mobile/summary`. A token with the `read` scope can only make `GET` requests; a `write` token can do whatever its owner's role allows.
 - Errors have the form `{"error": {"code": "not_found", "message": "…"}}`.
 - List endpoints accept `?limit=` (default 50, maximum 200) and `?cursor=`, and return `{"items": [...], "next_cursor": "…"}`.
 - Numeric ids in paths are written as plain decimal numbers: `/api/v1/devices/5`. Other spellings of the same number, such as `+5`, `05` or `007`, are not ids, and every route answers them with `404`; the same holds for the badge file names of status pages (`7.svg`, not `07.svg`).

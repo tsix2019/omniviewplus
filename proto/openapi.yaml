@@ -11,6 +11,8 @@ info:
     - List responses are `{"items": [...], "next_cursor": "..."}`; `next_cursor` is null on the last page.
       Paged lists accept `limit` (default 50, max 200) and `cursor`.
     - Authenticate with the `ovp_session` cookie (set by login) or `Authorization: Bearer ovp_pat_...`.
+      A phone app signs in with `Authorization: Bearer ovp_mob_...` (a phone token, with the same rights as its user).
+      `ovp_wgt_...` widget tokens only open `GET /api/v1/mobile/summary`.
       Cookie-authenticated requests that change state must send `Content-Type: application/json`
       and an `Origin` (or `Referer`) header matching the request host.
     - `x-min-role` on an operation is the lowest role allowed to call it (`viewer` < `operator` < `admin`);
@@ -43,6 +45,8 @@ tags:
   - name: status-pages
   - name: public-status
   - name: integrations
+  - name: mobile
+    description: Phone app pairing, sign-in, push registration and widget summary.
 
 paths:
   /healthz:
@@ -815,6 +819,26 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/AlertList' }
+        default:
+          description: Error.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /api/v1/alerts/{id}:
+    get:
+      tags: [alerts]
+      operationId: getAlert
+      summary: Get one alert
+      description: Firing or resolved. 404 `not_found` for an unknown id.
+      x-min-role: viewer
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }
+      responses:
+        '200':
+          description: The alert.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Alert' }
         default:
           description: Error.
           content:
@@ -2102,7 +2126,7 @@ paths:
       summary: Prometheus text exposition of the latest value of every series
       x-min-role: viewer
       description: >-
-        Requires an API token (read scope is enough); a cookie session gets 403 token_required.
+        Requires a token: an API token (read scope is enough) or a phone token (`ovp_mob_`); a cookie session gets 403 token_required.
         Series lines look like ovp_cpu_usage{device="name",device_id="12",label=""} 42.5 1790000000000
         (timestamp in Unix milliseconds); only series updated in the last 24 hours are included.
         Also ovp_device_up{device,device_id}, ovp_probe_up and
@@ -2116,6 +2140,168 @@ paths:
                 type: string
         default: { $ref: "#/components/responses/Error" }
 
+  /api/v1/mobile/pair/start:
+    post:
+      tags: [mobile]
+      operationId: startMobilePairing
+      summary: Start pairing a phone
+      description: |
+        Returns a one-time pairing code and the payload of the QR code the panel shows.
+        The code has 8 digits, is valid for 5 minutes, is kept in memory only and works once;
+        starting again replaces the caller's previous code.
+        Needs a cookie session: API tokens and phone tokens get 403 `session_required`.
+        Send `Content-Type: application/json` (an empty object as body is fine).
+      x-min-role: viewer
+      responses:
+        "200":
+          description: A new pairing code.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MobilePairStart" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/v1/mobile/pair/complete:
+    post:
+      tags: [mobile]
+      operationId: completeMobilePairing
+      summary: Exchange a pairing code for the phone's tokens
+      description: |
+        Public. At most 10 requests per minute per client address, otherwise 429 `rate_limited`
+        with `Retry-After` (seconds).
+        Errors: 400 `bad_request`; 401 `invalid_pair_code` (wrong, expired, already used, or voided
+        because 5 wrong codes without the QR key were tried while it was open); 403 `password_change_required`;
+        409 `too_many_devices` (the user already has 20 phones).
+        The tokens appear only in this response (`Cache-Control: no-store`).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MobilePairCompleteRequest" }
+      responses:
+        "200":
+          description: The phone is paired.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MobileSession" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/v1/mobile/login:
+    post:
+      tags: [mobile]
+      operationId: mobileLogin
+      summary: Sign a phone in with user name and password
+      description: |
+        Public. Uses the same failure counter and lockout as `POST /api/v1/auth/login` and creates
+        no cookie session. Errors: 400 `bad_request`; 401 `invalid_credentials`, `totp_required`,
+        `invalid_totp`; 429 `locked` with `Retry-After` (seconds); 403 `password_login_disabled`
+        (password sign-in is limited to administrators; pair with a QR code instead) and
+        `password_change_required`; 409 `too_many_devices`.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MobileLoginRequest" }
+      responses:
+        "200":
+          description: The phone is signed in.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MobileSession" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/v1/mobile/push:
+    put:
+      tags: [mobile]
+      operationId: setMobilePush
+      summary: Register or unregister the phone for push notifications
+      description: |
+        Only with the phone token (`Authorization: Bearer ovp_mob_…`); other credentials get
+        403 `mobile_token_required`. An empty `token` unregisters and keeps the preferences.
+        Registering a push token that another phone row holds moves it to this phone.
+      x-min-role: viewer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MobilePushRequest" }
+      responses:
+        "200":
+          description: The stored registration.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MobilePushStatus" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/v1/mobile/summary:
+    get:
+      tags: [mobile]
+      operationId: getMobileSummary
+      summary: Compact status for widgets
+      description: |
+        Send `Authorization: Bearer ovp_mob_…` or `Bearer ovp_wgt_…`. The route checks the token
+        itself, so it carries no generic security requirement here; any other credential (API
+        token, cookie session, none) gets 401 `unauthorized`. 403 `password_change_required` when
+        the user must change the password first. The body is at most 4 KiB; the hub caches it
+        for 10 seconds.
+      security: []
+      parameters:
+        - name: devices
+          in: query
+          required: false
+          description: Up to 4 comma-separated device ids whose CPU, memory and disk to include, e.g. `1,2`.
+          schema: { type: string, pattern: "^[0-9]+(,[0-9]+){0,3}$" }
+      responses:
+        "200":
+          description: The summary.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MobileSummary" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/v1/mobile/self:
+    delete:
+      tags: [mobile]
+      operationId: signOutMobile
+      summary: Sign this phone out (revokes its phone and widget tokens)
+      description: Only with the phone token; other credentials get 403 `mobile_token_required`.
+      x-min-role: viewer
+      responses:
+        "204":
+          description: The phone is removed.
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/v1/me/mobile-devices:
+    get:
+      tags: [mobile]
+      operationId: listMyMobileDevices
+      summary: The caller's paired phones
+      x-min-role: viewer
+      responses:
+        "200":
+          description: Every phone of the caller, oldest first. Not paginated; next_cursor is always null.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MobileDeviceList" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/v1/me/mobile-devices/{id}:
+    delete:
+      tags: [mobile]
+      operationId: revokeMyMobileDevice
+      summary: Revoke one of the caller's phones
+      description: |
+        Both tokens of the phone stop working at once. Needs a cookie session (403
+        `session_required` with a token). A phone of another user answers 404 `not_found`.
+      x-min-role: viewer
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "204":
+          description: Revoked.
+        default: { $ref: "#/components/responses/Error" }
+
 components:
   securitySchemes:
     cookieAuth:
@@ -2125,7 +2311,7 @@ components:
     bearerAuth:
       type: http
       scheme: bearer
-      description: "Personal API token: `ovp_pat_` followed by 43 characters. `read` tokens may only send GET requests."
+      description: "Personal API token: `ovp_pat_` followed by 43 characters. `read` tokens may only send GET requests. A phone token (`ovp_mob_` followed by 43 characters, issued by the pairing and sign-in routes under /api/v1/mobile) is accepted as well and has the rights of its user. A widget token (`ovp_wgt_`) is not a bearer credential for anything except `GET /api/v1/mobile/summary`."
 
   parameters:
     Id:
@@ -2929,7 +3115,7 @@ components:
       properties:
         id: { type: integer, format: int64 }
         name: { type: string }
-        type: { type: string, enum: [feishu, wecom, dingtalk, bark, telegram, ntfy, webhook, email, discord, slack, gotify, serverchan, pushplus] }
+        type: { type: string, enum: [feishu, wecom, dingtalk, bark, telegram, ntfy, webhook, email, discord, slack, gotify, serverchan, pushplus, app] }
         config:
           type: object
           additionalProperties: true
@@ -2943,7 +3129,7 @@ components:
       additionalProperties: false
       properties:
         name: { type: string, minLength: 1, maxLength: 64 }
-        type: { type: string, enum: [feishu, wecom, dingtalk, bark, telegram, ntfy, webhook, email, discord, slack, gotify, serverchan, pushplus], description: 'Required when creating. Optional when updating, where it must equal the current type.' }
+        type: { type: string, enum: [feishu, wecom, dingtalk, bark, telegram, ntfy, webhook, email, discord, slack, gotify, serverchan, pushplus, app], description: 'Required when creating. Optional when updating, where it must equal the current type.' }
         config:
           type: object
           additionalProperties: true
@@ -4044,3 +4230,165 @@ components:
         last_error:
           type: string
           description: 'Text of the most recent failure (upload, or "prune: ..."), with credentials and the endpoint removed; empty after a success.'
+    MobilePairStart:
+      type: object
+      required: [code, expires_at, qr, hub_url]
+      properties:
+        code: { type: string, pattern: "^[0-9]{8}$", description: The pairing code; show it as two groups of four. }
+        expires_at: { type: integer, format: int64 }
+        qr:
+          type: string
+          description: "Text of the QR code: ovp://pair?u=<url-encoded hub address>&c=<code>&k=<key>. The key is 128 random bits (22 base64url characters) that belongs to this code alone."
+        hub_url: { type: string, description: "The hub address in the QR code (public_url, or the address the panel was opened with)." }
+
+    MobilePairCompleteRequest:
+      type: object
+      additionalProperties: false
+      required: [code, name, platform]
+      properties:
+        code: { type: string, description: The 8-digit code; spaces and dashes are ignored. }
+        key: { type: string, pattern: "^[A-Za-z0-9_-]{22}$", description: "The k value of the scanned QR code. A request with the matching key is never counted toward voiding the pairing code; leave it out when the user typed the code by hand." }
+        name: { type: string, minLength: 1, maxLength: 64, description: "Shown in the panel, e.g. \"iPhone 17\"." }
+        platform: { type: string, enum: [ios, android] }
+        app_version: { type: string, maxLength: 32 }
+
+    MobileLoginRequest:
+      type: object
+      additionalProperties: false
+      required: [username, password, name, platform]
+      properties:
+        username: { type: string }
+        password: { type: string }
+        totp: { type: string, description: TOTP or recovery code; required when the user has two-step verification. }
+        name: { type: string, minLength: 1, maxLength: 64 }
+        platform: { type: string, enum: [ios, android] }
+        app_version: { type: string, maxLength: 32 }
+
+    MobileSession:
+      type: object
+      required: [token, widget_token, device_id, user, hub]
+      properties:
+        token: { type: string, pattern: "^ovp_mob_[A-Za-z0-9_-]{43}$", description: Acts as the user. Store it in secure storage. }
+        widget_token: { type: string, pattern: "^ovp_wgt_[A-Za-z0-9_-]{43}$", description: Only opens GET /api/v1/mobile/summary. }
+        device_id: { type: integer, format: int64 }
+        user: { $ref: "#/components/schemas/MobileUser" }
+        hub: { $ref: "#/components/schemas/MobileHubInfo" }
+
+    MobileUser:
+      type: object
+      required: [id, username, role]
+      properties:
+        id: { type: integer, format: int64 }
+        username: { type: string }
+        role: { $ref: "#/components/schemas/Role" }
+
+    MobileHubInfo:
+      type: object
+      required: [id, name, version, push_available]
+      properties:
+        id: { type: string, description: Random instance id of this hub (32 hex digits). Pushes carry it as data.hub. }
+        name: { type: string, description: "Host name of public_url, else the host name of the hub machine." }
+        version: { type: string }
+        push_available: { type: boolean, description: True while an enabled notification channel of type app exists. }
+
+    MobilePushRequest:
+      type: object
+      additionalProperties: false
+      required: [provider, token, min_severity, privacy]
+      properties:
+        provider: { type: string, enum: ["", apns, fcm], description: Ignored when token is empty. }
+        token: { type: string, maxLength: 4096, description: "Native push token: APNs device token in hex, or FCM registration token. Empty unregisters." }
+        env: { type: string, enum: ["", production, sandbox], description: Required for apns; ignored for fcm. }
+        min_severity: { type: string, enum: [info, warning, critical] }
+        privacy: { type: string, enum: [full, generic], description: "generic: pushes say only \"OmniViewPlus\" / a fixed text and carry the alert id." }
+
+    MobilePushStatus:
+      type: object
+      required: [registered, push_available]
+      properties:
+        registered: { type: boolean }
+        push_available: { type: boolean, description: Same as MobileHubInfo.push_available. }
+
+    MobileSummary:
+      type: object
+      required: [at, hub_name, counts, devices, top_alert]
+      properties:
+        at: { type: integer, format: int64, description: When the hub built this summary. }
+        hub_name: { type: string }
+        counts: { $ref: "#/components/schemas/MobileSummaryCounts" }
+        devices:
+          type: array
+          maxItems: 4
+          description: The requested devices that exist, in the requested order; empty without ?devices=.
+          items: { $ref: "#/components/schemas/MobileSummaryDevice" }
+        top_alert: { $ref: "#/components/schemas/MobileSummaryAlert" }
+
+    MobileSummaryCounts:
+      type: object
+      required: [online, offline, firing, probes_down]
+      properties:
+        online: { type: integer }
+        offline: { type: integer }
+        firing: { type: integer }
+        probes_down: { type: integer, description: Enabled probes whose last check failed. }
+
+    MobileSummaryDevice:
+      type: object
+      required: [id, name, online, cpu, mem, disk_max]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        online: { type: boolean }
+        cpu: { type: number, nullable: true, description: "cpu.usage in %; null when offline or unknown." }
+        mem: { type: number, nullable: true, description: "mem.usage in %; null when offline or unknown." }
+        disk_max: { type: number, nullable: true, description: "Highest disk.usage of all mount points in %; null when offline or unknown." }
+
+    MobileSummaryAlert:
+      type: object
+      nullable: true
+      description: The firing alert with the highest severity, newest first; null when nothing fires.
+      required: [id, severity, title, fired_at]
+      properties:
+        id: { type: integer, format: int64 }
+        severity: { type: string, enum: [info, warning, critical] }
+        title: { type: string }
+        fired_at: { type: integer, format: int64 }
+
+    MobileDevice:
+      type: object
+      required: [id, name, platform, app_version, last_seen, created_at, push_enabled, push_provider, push_min_severity, push_privacy, current]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        platform: { type: string, enum: [ios, android] }
+        app_version: { type: string }
+        last_seen: { type: integer, format: int64 }
+        created_at: { type: integer, format: int64 }
+        push_enabled: { type: boolean }
+        push_provider: { type: string, enum: ["", apns, fcm] }
+        push_min_severity: { type: string, enum: [info, warning, critical] }
+        push_privacy: { type: string, enum: [full, generic] }
+        current: { type: boolean, description: True for the phone whose token made this request. }
+
+    MobileDeviceList:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/MobileDevice" }
+        next_cursor: { type: string, nullable: true }
+
+    ChannelConfigApp:
+      type: object
+      additionalProperties: false
+      description: |
+        config of a channel of type app. user_ids empty means every user. relay empty means the
+        relay built into this hub; when the hub has none, saving the channel fails with 400
+        bad_request ("push relay is not configured").
+      properties:
+        user_ids:
+          type: array
+          maxItems: 100
+          items: { type: integer, format: int64, minimum: 1 }
+        relay: { type: string, description: "Base URL of a push relay, e.g. https://relay.example.com: http(s)://host[:port][/path] without user info, query or fragment. It is not masked in responses, so never put credentials in it. Only an administrator may set it." }

@@ -658,6 +658,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/alerts/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get one alert
+         * @description Firing or resolved. 404 `not_found` for an unknown id.
+         */
+        get: operations["getAlert"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/alerts/{id}/ack": {
         parameters: {
             query?: never;
@@ -1386,12 +1406,189 @@ export interface paths {
         };
         /**
          * Prometheus text exposition of the latest value of every series
-         * @description Requires an API token (read scope is enough); a cookie session gets 403 token_required. Series lines look like ovp_cpu_usage{device="name",device_id="12",label=""} 42.5 1790000000000 (timestamp in Unix milliseconds); only series updated in the last 24 hours are included. Also ovp_device_up{device,device_id}, ovp_probe_up and ovp_probe_latency_ms{probe,probe_id,kind,device,device_id}, ovp_alerts_firing{severity}.
+         * @description Requires a token: an API token (read scope is enough) or a phone token (`ovp_mob_`); a cookie session gets 403 token_required. Series lines look like ovp_cpu_usage{device="name",device_id="12",label=""} 42.5 1790000000000 (timestamp in Unix milliseconds); only series updated in the last 24 hours are included. Also ovp_device_up{device,device_id}, ovp_probe_up and ovp_probe_latency_ms{probe,probe_id,kind,device,device_id}, ovp_alerts_firing{severity}.
          */
         get: operations["getPrometheusMetrics"];
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mobile/pair/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start pairing a phone
+         * @description Returns a one-time pairing code and the payload of the QR code the panel shows.
+         *     The code has 8 digits, is valid for 5 minutes, is kept in memory only and works once;
+         *     starting again replaces the caller's previous code.
+         *     Needs a cookie session: API tokens and phone tokens get 403 `session_required`.
+         *     Send `Content-Type: application/json` (an empty object as body is fine).
+         */
+        post: operations["startMobilePairing"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mobile/pair/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Exchange a pairing code for the phone's tokens
+         * @description Public. At most 10 requests per minute per client address, otherwise 429 `rate_limited`
+         *     with `Retry-After` (seconds).
+         *     Errors: 400 `bad_request`; 401 `invalid_pair_code` (wrong, expired, already used, or voided
+         *     because 5 wrong codes without the QR key were tried while it was open); 403 `password_change_required`;
+         *     409 `too_many_devices` (the user already has 20 phones).
+         *     The tokens appear only in this response (`Cache-Control: no-store`).
+         */
+        post: operations["completeMobilePairing"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mobile/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sign a phone in with user name and password
+         * @description Public. Uses the same failure counter and lockout as `POST /api/v1/auth/login` and creates
+         *     no cookie session. Errors: 400 `bad_request`; 401 `invalid_credentials`, `totp_required`,
+         *     `invalid_totp`; 429 `locked` with `Retry-After` (seconds); 403 `password_login_disabled`
+         *     (password sign-in is limited to administrators; pair with a QR code instead) and
+         *     `password_change_required`; 409 `too_many_devices`.
+         */
+        post: operations["mobileLogin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mobile/push": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Register or unregister the phone for push notifications
+         * @description Only with the phone token (`Authorization: Bearer ovp_mob_…`); other credentials get
+         *     403 `mobile_token_required`. An empty `token` unregisters and keeps the preferences.
+         *     Registering a push token that another phone row holds moves it to this phone.
+         */
+        put: operations["setMobilePush"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mobile/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Compact status for widgets
+         * @description Send `Authorization: Bearer ovp_mob_…` or `Bearer ovp_wgt_…`. The route checks the token
+         *     itself, so it carries no generic security requirement here; any other credential (API
+         *     token, cookie session, none) gets 401 `unauthorized`. 403 `password_change_required` when
+         *     the user must change the password first. The body is at most 4 KiB; the hub caches it
+         *     for 10 seconds.
+         */
+        get: operations["getMobileSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mobile/self": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Sign this phone out (revokes its phone and widget tokens)
+         * @description Only with the phone token; other credentials get 403 `mobile_token_required`.
+         */
+        delete: operations["signOutMobile"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/mobile-devices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The caller's paired phones */
+        get: operations["listMyMobileDevices"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/mobile-devices/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke one of the caller's phones
+         * @description Both tokens of the phone stop working at once. Needs a cookie session (403
+         *     `session_required` with a token). A phone of another user answers 404 `not_found`.
+         */
+        delete: operations["revokeMyMobileDevice"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2120,7 +2317,7 @@ export interface components {
             id: number;
             name: string;
             /** @enum {string} */
-            type: "feishu" | "wecom" | "dingtalk" | "bark" | "telegram" | "ntfy" | "webhook" | "email" | "discord" | "slack" | "gotify" | "serverchan" | "pushplus";
+            type: "feishu" | "wecom" | "dingtalk" | "bark" | "telegram" | "ntfy" | "webhook" | "email" | "discord" | "slack" | "gotify" | "serverchan" | "pushplus" | "app";
             /** @description The settings of this channel type, see the ChannelConfig* schemas. Secrets are shown as "********". In webhook, url, server and api_base fields the userinfo, the query string, the fragment and the last path segment are each shown as "********", for example ".../bot/v2/hook/********" or ".../robot/********?********". */
             config: {
                 [key: string]: unknown;
@@ -2140,7 +2337,7 @@ export interface components {
              * @description Required when creating. Optional when updating, where it must equal the current type.
              * @enum {string}
              */
-            type?: "feishu" | "wecom" | "dingtalk" | "bark" | "telegram" | "ntfy" | "webhook" | "email" | "discord" | "slack" | "gotify" | "serverchan" | "pushplus";
+            type?: "feishu" | "wecom" | "dingtalk" | "bark" | "telegram" | "ntfy" | "webhook" | "email" | "discord" | "slack" | "gotify" | "serverchan" | "pushplus" | "app";
             /** @description See the ChannelConfig* schema of the type. Keys must be spelled exactly as listed there. When updating, a masked value sent back exactly as it was returned keeps the stored value; a URL field that still contains a mask but differs from the returned form is rejected, and so is keeping a masked secret while changing where the channel sends (webhook, url, server, api_base, host, port or username). Masked values are rejected when creating. */
             config: {
                 [key: string]: unknown;
@@ -3047,6 +3244,164 @@ export interface components {
             last_object: string;
             /** @description Text of the most recent failure (upload, or "prune: ..."), with credentials and the endpoint removed; empty after a success. */
             last_error: string;
+        };
+        MobilePairStart: {
+            /** @description The pairing code; show it as two groups of four. */
+            code: string;
+            /** Format: int64 */
+            expires_at: number;
+            /** @description Text of the QR code: ovp://pair?u=<url-encoded hub address>&c=<code>&k=<key>. The key is 128 random bits (22 base64url characters) that belongs to this code alone. */
+            qr: string;
+            /** @description The hub address in the QR code (public_url, or the address the panel was opened with). */
+            hub_url: string;
+        };
+        MobilePairCompleteRequest: {
+            /** @description The 8-digit code; spaces and dashes are ignored. */
+            code: string;
+            /** @description The k value of the scanned QR code. A request with the matching key is never counted toward voiding the pairing code; leave it out when the user typed the code by hand. */
+            key?: string;
+            /** @description Shown in the panel, e.g. "iPhone 17". */
+            name: string;
+            /** @enum {string} */
+            platform: "ios" | "android";
+            app_version?: string;
+        };
+        MobileLoginRequest: {
+            username: string;
+            password: string;
+            /** @description TOTP or recovery code; required when the user has two-step verification. */
+            totp?: string;
+            name: string;
+            /** @enum {string} */
+            platform: "ios" | "android";
+            app_version?: string;
+        };
+        MobileSession: {
+            /** @description Acts as the user. Store it in secure storage. */
+            token: string;
+            /** @description Only opens GET /api/v1/mobile/summary. */
+            widget_token: string;
+            /** Format: int64 */
+            device_id: number;
+            user: components["schemas"]["MobileUser"];
+            hub: components["schemas"]["MobileHubInfo"];
+        };
+        MobileUser: {
+            /** Format: int64 */
+            id: number;
+            username: string;
+            role: components["schemas"]["Role"];
+        };
+        MobileHubInfo: {
+            /** @description Random instance id of this hub (32 hex digits). Pushes carry it as data.hub. */
+            id: string;
+            /** @description Host name of public_url, else the host name of the hub machine. */
+            name: string;
+            version: string;
+            /** @description True while an enabled notification channel of type app exists. */
+            push_available: boolean;
+        };
+        MobilePushRequest: {
+            /**
+             * @description Ignored when token is empty.
+             * @enum {string}
+             */
+            provider: "" | "apns" | "fcm";
+            /** @description Native push token: APNs device token in hex, or FCM registration token. Empty unregisters. */
+            token: string;
+            /**
+             * @description Required for apns; ignored for fcm.
+             * @enum {string}
+             */
+            env?: "" | "production" | "sandbox";
+            /** @enum {string} */
+            min_severity: "info" | "warning" | "critical";
+            /**
+             * @description generic: pushes say only "OmniViewPlus" / a fixed text and carry the alert id.
+             * @enum {string}
+             */
+            privacy: "full" | "generic";
+        };
+        MobilePushStatus: {
+            registered: boolean;
+            /** @description Same as MobileHubInfo.push_available. */
+            push_available: boolean;
+        };
+        MobileSummary: {
+            /**
+             * Format: int64
+             * @description When the hub built this summary.
+             */
+            at: number;
+            hub_name: string;
+            counts: components["schemas"]["MobileSummaryCounts"];
+            /** @description The requested devices that exist, in the requested order; empty without ?devices=. */
+            devices: components["schemas"]["MobileSummaryDevice"][];
+            top_alert: components["schemas"]["MobileSummaryAlert"];
+        };
+        MobileSummaryCounts: {
+            online: number;
+            offline: number;
+            firing: number;
+            /** @description Enabled probes whose last check failed. */
+            probes_down: number;
+        };
+        MobileSummaryDevice: {
+            /** Format: int64 */
+            id: number;
+            name: string;
+            online: boolean;
+            /** @description cpu.usage in %; null when offline or unknown. */
+            cpu: number | null;
+            /** @description mem.usage in %; null when offline or unknown. */
+            mem: number | null;
+            /** @description Highest disk.usage of all mount points in %; null when offline or unknown. */
+            disk_max: number | null;
+        };
+        /** @description The firing alert with the highest severity, newest first; null when nothing fires. */
+        MobileSummaryAlert: {
+            /** Format: int64 */
+            id: number;
+            /** @enum {string} */
+            severity: "info" | "warning" | "critical";
+            title: string;
+            /** Format: int64 */
+            fired_at: number;
+        } | null;
+        MobileDevice: {
+            /** Format: int64 */
+            id: number;
+            name: string;
+            /** @enum {string} */
+            platform: "ios" | "android";
+            app_version: string;
+            /** Format: int64 */
+            last_seen: number;
+            /** Format: int64 */
+            created_at: number;
+            push_enabled: boolean;
+            /** @enum {string} */
+            push_provider: "" | "apns" | "fcm";
+            /** @enum {string} */
+            push_min_severity: "info" | "warning" | "critical";
+            /** @enum {string} */
+            push_privacy: "full" | "generic";
+            /** @description True for the phone whose token made this request. */
+            current: boolean;
+        };
+        MobileDeviceList: {
+            items: components["schemas"]["MobileDevice"][];
+            next_cursor: string | null;
+        };
+        /**
+         * @description config of a channel of type app. user_ids empty means every user. relay empty means the
+         *     relay built into this hub; when the hub has none, saving the channel fails with 400
+         *     bad_request ("push relay is not configured").
+         */
+        ChannelConfigApp: {
+            user_ids?: number[];
+            /** @description Base URL of a push relay, e.g. https://relay.example.com: http(s)://host[:port][/path] without user info, query or fragment. It is not masked in responses, so never put credentials in it. Only an administrator may set it. */
+            relay?: string;
         };
     };
     responses: {
@@ -4118,6 +4473,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AlertList"];
+                };
+            };
+            /** @description Error. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getAlert: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The alert. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Alert"];
                 };
             };
             /** @description Error. */
@@ -5744,6 +6130,187 @@ export interface operations {
                 content: {
                     "text/plain": string;
                 };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    startMobilePairing: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A new pairing code. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MobilePairStart"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    completeMobilePairing: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MobilePairCompleteRequest"];
+            };
+        };
+        responses: {
+            /** @description The phone is paired. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MobileSession"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    mobileLogin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MobileLoginRequest"];
+            };
+        };
+        responses: {
+            /** @description The phone is signed in. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MobileSession"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    setMobilePush: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MobilePushRequest"];
+            };
+        };
+        responses: {
+            /** @description The stored registration. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MobilePushStatus"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getMobileSummary: {
+        parameters: {
+            query?: {
+                /** @description Up to 4 comma-separated device ids whose CPU, memory and disk to include, e.g. `1,2`. */
+                devices?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The summary. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MobileSummary"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    signOutMobile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The phone is removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listMyMobileDevices: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every phone of the caller, oldest first. Not paginated; next_cursor is always null. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MobileDeviceList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    revokeMyMobileDevice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Revoked. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Error"];
         };
