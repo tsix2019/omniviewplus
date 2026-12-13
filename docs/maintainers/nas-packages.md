@@ -189,15 +189,37 @@ Unlike the OpenWrt feed, the store has no integrity anchor. It is not in
 the signed `SHA256SUMS`, and a third-party action builds it. So the
 `store-check` job checks it before the `upload` job may attach it. That job
 runs only this repository's code. It checks the archive against the `casaos`
-job's hash, then runs `packaging/casaos/storecheck`, which:
+job's hash, then runs `packaging/casaos/storecheck`. storecheck compares the
+store with `packaging/casaos` of the release's commit after `set-version.sh`,
+so the store must do exactly what the pinned source does:
 
-- allows only regular files and directories with clean names below
-  `casaos/`;
-- parses every JSON and YAML file;
-- requires every `image` key (in any quoting style, and through escapes,
-  aliases and merge keys) to be
-  `ghcr.io/tsix2019/omniviewplus-{hub,agent}:<version>`;
-- refuses any other file type than pictures.
+- Only regular files and directories with clean names below `casaos/` are
+  allowed.
+- Every `.yml`/`.yaml` file must equal one of the source's app files, compared
+  as parsed YAML. The only differences allowed are the release version and
+  the service-level `x-casaos` blocks, which the v2 build strips and Compose
+  ignores. So a store with a remote `build:`, `privileged: true`, another
+  `entrypoint`, an extra mount or an extra service is refused.
+- In the generated `.json` files:
+  - an embedded Compose file must match a source Compose file;
+  - keys that change what a container does (`build`, `privileged`,
+    `entrypoint`, `command`, `devices`, ...) are refused anywhere else.
+- Every `image` key (in any quoting style, and through escapes, aliases and
+  merge keys) must be `ghcr.io/tsix2019/omniviewplus-{hub,agent}:<version>`.
+- Every URL must be below `STORE_BASE_URL/` or appear verbatim in the
+  source. `javascript:` and `data:` URLs are refused.
+- Pictures must be PNG files (checked by their magic bytes) that are
+  byte-identical to the source's. SVG and every other file type are refused.
+
+`site.yml` runs the same check again before it serves a store. It builds
+storecheck from the deployed commit, before any npm code runs, and compares
+the store with `packaging/casaos` of the release's tag. A store attached
+outside `nas.yml` is therefore not served unchecked.
+
+If the real builder output trips one of these rules (another file type, a
+re-encoded icon, a reshaped Compose file), the store is not attached. The
+packages are still attached. Look at the output, then decide whether to
+relax the rule.
 
 A release with OpenWrt packages starts `site.yml` twice, once from
 `release.yml` and once from `nas.yml`; the second deploy carries both.

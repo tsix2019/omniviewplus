@@ -41,6 +41,20 @@ jobs:
         with:
           fetch-depth: 0 # VitePress reads git history for "last updated"
 
+      # packaging/casaos/storecheck checks the CasaOS / ZimaOS store before it
+      # is served (see "Add the CasaOS / ZimaOS app store"). Built from this
+      # commit before any npm code runs, without a cache.
+      - name: Set up Go (storecheck)
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Build storecheck
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        run: go build -o "$RUNNER_TEMP/storecheck" ./packaging/casaos/storecheck
+
       - name: Set up pnpm
         uses: pnpm/action-setup@v6
         with:
@@ -107,9 +121,12 @@ jobs:
       # workflow afterwards; the site serves the store of the newest release
       # that has one under /casaos/, so users add .../casaos/store.json. The
       # archive is an unsigned convenience file (decision P3-h, not in
-      # SHA256SUMS), so its shape is checked before it is unpacked. Added
-      # after the link check, like the OpenWrt feed; only the deploying run
-      # needs it.
+      # SHA256SUMS), so its shape is checked before it is unpacked, and
+      # storecheck checks its content against packaging/casaos of the
+      # release's tag (after set-version.sh), with the same rules as nas.yml's
+      # store-check job, so an asset attached outside nas.yml is not served
+      # unchecked. Added after the link check, like the OpenWrt feed; only the
+      # deploying run needs it.
       - name: Add the CasaOS / ZimaOS app store
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         env:
@@ -133,8 +150,18 @@ jobs:
             echo "::warning::no release has casaos-store.tar.gz yet; the site is deployed without /casaos/"
             exit 0
           fi
+          if ! printf '%s\n' "$found" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+'; then
+            echo "::error::release $found is not vMAJOR.MINOR.PATCH; its store is not served"
+            exit 1
+          fi
           gh release download "$found" --repo "$GITHUB_REPOSITORY" --pattern casaos-store.tar.gz --dir "$work"
           archive="$work/casaos-store.tar.gz"
+          # The pinned app files of that release (the checkout has every tag).
+          mkdir "$work/src"
+          git archive "refs/tags/$found" packaging/casaos | tar -x -C "$work/src"
+          sh "$work/src/packaging/casaos/set-version.sh" "${found#v}" "$work/src/packaging/casaos"
+          "$RUNNER_TEMP/storecheck" -version "${found#v}" -source "$work/src/packaging/casaos" \
+            -base-url https://tsix2019.github.io/omniviewplus/casaos "$archive"
           # Only regular files and directories ('-' or 'd' in the verbose
           # listing), all below casaos/, no absolute path, no '..'.
           tar -tzf "$archive" >"$work/names"

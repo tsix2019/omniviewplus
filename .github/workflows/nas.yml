@@ -35,8 +35,9 @@ name: nas
 #   which other jobs cannot change, and the upload job attaches nothing that
 #   does not match them, each artifact checked in its own directory against
 #   its own job's output. Artifacts are uploaded with overwrite: false. The
-#   store, built by a third-party action, is also parsed and checked by
-#   packaging/casaos/storecheck in a job of its own (store-check).
+#   store, built by a third-party action, is also compared with the pinned
+#   source by packaging/casaos/storecheck in a job of its own (store-check),
+#   and site.yml runs storecheck again before it serves the store.
 # - Vendor tools (QDK's qbuild, fnpack, the TrueNAS catalog's ci.py) run only
 #   in jobs without secrets and with a read-only token. qbuild and fnpack run
 #   in containers without network. Every checkout keeps no credentials
@@ -101,6 +102,9 @@ env:
   # ubuntu:24.04, the same digest as packaging/qnap/Dockerfile.qdk. fnpack
   # runs in it without network.
   BUILD_IMAGE: ubuntu@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
+  # Where the site serves the CasaOS / ZimaOS store (site.yml); every URL in
+  # the built store must be below it (packaging/casaos/storecheck).
+  STORE_BASE_URL: https://tsix2019.github.io/omniviewplus/casaos
 
 jobs:
   # Decides the mode. Release mode needs a vMAJOR.MINOR.PATCH tag that is
@@ -485,7 +489,7 @@ jobs:
         with:
           source: _store
           output: _store-dist
-          base-url: https://tsix2019.github.io/omniviewplus/casaos
+          base-url: ${{ env.STORE_BASE_URL }}
 
       # Every path in the archive starts with casaos/, which the site's step
       # requires; only regular files and directories.
@@ -517,14 +521,20 @@ jobs:
   # Release mode only. Checks the store the third-party builder made, in a
   # fresh job that runs only this repository's code (no third-party action,
   # no cache): the archive must match the casaos job's hash output and pass
-  # packaging/casaos/storecheck, which parses every JSON and YAML file and
-  # requires every image to be one of this release's two images. The upload
-  # job attaches the store only if this job succeeded, and only the file with
-  # the same hash.
+  # packaging/casaos/storecheck against this commit's packaging/casaos after
+  # set-version.sh: every app file must equal the pinned source (only the
+  # version differs), every image must be one of this release's two images,
+  # every URL must be below the store's base URL or come from the source, and
+  # pictures must be the source's PNGs. The upload job attaches the store
+  # only if this job succeeded, and only the file with the same hash.
+  # "!cancelled()" and the casaos result: otherwise a failed packages job,
+  # which casaos waits for, would skip this job through casaos.
   store-check:
     name: Check the app store
     needs: [mode, casaos]
-    if: needs.mode.outputs.mode == 'release'
+    if: >-
+      !cancelled() && needs.mode.outputs.mode == 'release' &&
+      needs.casaos.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -568,7 +578,11 @@ jobs:
             echo "::error::casaos-store.tar.gz does not match the casaos job's hash"
             exit 1
           fi
-          go run ./packaging/casaos/storecheck -version "$VERSION" store/casaos-store.tar.gz
+          src="$RUNNER_TEMP/casaos-source"
+          cp -R packaging/casaos "$src"
+          sh packaging/casaos/set-version.sh "$VERSION" "$src"
+          go run ./packaging/casaos/storecheck -version "$VERSION" -source "$src" \
+            -base-url "$STORE_BASE_URL" store/casaos-store.tar.gz
 
   # Release mode only: the one job that can write to the release. It checks
   # out nothing and runs no repository or vendor code, only gh. It attaches
