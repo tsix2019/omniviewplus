@@ -11,7 +11,7 @@ import SettingsLayout from '../../../app/(tabs)/settings/_layout';
 import TabsLayout from '../../../app/(tabs)/_layout';
 import AlertsPlaceholder from '@/screens/tabs/AlertsPlaceholder';
 import AttentionPlaceholder from '@/screens/tabs/AttentionPlaceholder';
-import OverviewPlaceholder from '@/screens/tabs/OverviewPlaceholder';
+import OverviewScreen from '@/screens/overview/OverviewScreen';
 import SettingsPlaceholder from '@/screens/tabs/SettingsPlaceholder';
 import { useHubs } from '@/stores/hubs';
 import { hubRecord, resetStores } from '@/test/fixtures';
@@ -159,8 +159,8 @@ describe('TabStack', () => {
 });
 
 describe('tab routes', () => {
-  it('only re-export the screens from src/screens/tabs', () => {
-    expect(OverviewRoute).toBe(OverviewPlaceholder);
+  it('only re-export the screens from src/screens', () => {
+    expect(OverviewRoute).toBe(OverviewScreen);
     expect(AlertsRoute).toBe(AlertsPlaceholder);
     expect(AttentionRoute).toBe(AttentionPlaceholder);
     expect(SettingsRoute).toBe(SettingsPlaceholder);

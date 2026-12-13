@@ -1,1 +1,1 @@
-export { default } from '@/screens/tabs/OverviewPlaceholder';
+export { default } from '@/screens/overview/OverviewScreen';
