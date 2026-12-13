@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -118,48 +117,5 @@ func TestHelloBuilderReevaluatesOnEveryCall(t *testing.T) {
 	}
 	if !slices.Equal(caps, []string{"not a capability!", "probe.dns"}) || !slices.Equal(unsupported, []string{"gpu.util", "gpu.util"}) {
 		t.Fatalf("the builder changed its inputs: %v %v", caps, unsupported)
-	}
-}
-
-// fakeDenied is a collector that lacks rights.
-type fakeDenied struct {
-	name   string
-	denied bool
-}
-
-func (f fakeDenied) Name() string              { return f.name }
-func (f fakeDenied) Unsupported() []string     { return []string{f.name + ".x"} }
-func (f fakeDenied) UnsupportedReason() string { return "permission denied" }
-func (f fakeDenied) AccessDenied() bool        { return f.denied }
-func (f fakeDenied) Collect(_ context.Context, _ time.Duration, out []collector.Sample) ([]collector.Sample, error) {
-	return out, nil
-}
-
-// diagnose suggests a grant only where one exists (a systemd service) and
-// only for a permission problem.
-func TestCollectorStatusGrantHints(t *testing.T) {
-	orig := systemdService
-	t.Cleanup(func() { systemdService = orig })
-	cases := []struct {
-		name    string
-		systemd bool
-		c       collector.Collector
-		cfg     config.Config
-		want    string
-		notWant string
-	}{
-		{"smart, systemd, no grant", true, fakeDenied{"smart", true}, config.Config{}, "--enable-smart", ""},
-		{"smart, systemd, granted", true, fakeDenied{"smart", true}, config.Config{EnableSmart: true}, "NVMe", "with --enable"},
-		{"docker, systemd, no grant", true, fakeDenied{"containers", true}, config.Config{}, "--enable-docker", ""},
-		{"docker, systemd, granted", true, fakeDenied{"containers", true}, config.Config{EnableDocker: true}, "docker group", "with --enable"},
-		{"smart, other service manager", false, fakeDenied{"smart", true}, config.Config{}, "permission denied", "--enable"},
-		{"not a permission problem", true, fakeDenied{"smart", false}, config.Config{}, "permission denied", "--enable"},
-	}
-	for _, tc := range cases {
-		systemdService = func() bool { return tc.systemd }
-		got := collectorStatus(tc.c, &tc.cfg)
-		if !strings.Contains(got, tc.want) || tc.notWant != "" && strings.Contains(got, tc.notWant) {
-			t.Errorf("%s: status = %q, want %q and not %q", tc.name, got, tc.want, tc.notWant)
-		}
 	}
 }

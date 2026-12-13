@@ -21,7 +21,6 @@ import (
 	"github.com/tsix2019/omniviewplus/agent/inventory"
 	"github.com/tsix2019/omniviewplus/agent/probe"
 	"github.com/tsix2019/omniviewplus/internal/clock"
-	"github.com/tsix2019/omniviewplus/internal/installtype"
 	"github.com/tsix2019/omniviewplus/proto/meta"
 )
 
@@ -157,41 +156,6 @@ func collectorStatus(c collector.Collector, cfg *config.Config) string {
 		}
 	}
 	return fmt.Sprintf("unsupported %s: %s", strings.Join(unsup, ", "), why)
-}
-
-// systemdService reports whether the agent's service would be a systemd
-// unit, the only kind --enable-docker and --enable-smart change: Linux booted
-// with systemd, not the Docker install. Tests replace it. Only
-// config.InstallType can say docker, so installType's package-manager lookup
-// is skipped.
-var systemdService = func() bool {
-	if runtime.GOOS != "linux" || config.InstallType(os.Getenv) == installtype.Docker {
-		return false
-	}
-	_, err := os.Stat("/run/systemd/system")
-	return err == nil
-}
-
-// grantHint says what would give the service the rights a collector lacks.
-// The grants exist only for systemd units; elsewhere (OpenRC, procd and
-// launchd, which run the agent as root, Windows, Docker) it says nothing.
-func grantHint(name string, cfg *config.Config) string {
-	if !systemdService() {
-		return ""
-	}
-	switch name {
-	case "smart":
-		if cfg.EnableSmart {
-			return "the service has --enable-smart already; check that the disk devices (for NVMe the namespace devices, /dev/nvme*n*) belong to the disk group"
-		}
-		return "for the service, re-run the install script with --enable-smart (makes the agent root-equivalent)"
-	case "containers":
-		if cfg.EnableDocker {
-			return "the service has --enable-docker already; check that the socket belongs to the docker group, and re-run the install script if Docker was installed after the agent"
-		}
-		return "for the service, re-run the install script with --enable-docker (makes the agent root-equivalent)"
-	}
-	return ""
 }
 
 func orNone(items []string) string {
