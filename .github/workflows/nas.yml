@@ -29,6 +29,11 @@ name: nas
 # - Top-level permissions are empty; each job grants itself only what it
 #   needs. Only the upload job can write to the release, and it runs no
 #   repository or vendor code; only the site job can start workflows.
+# - Artifacts are writable by every job of the run (any action, and any code
+#   that reaches the runner's ACTIONS_RUNTIME_TOKEN). So the packages and
+#   casaos jobs pass the SHA-256 of every file they built as job outputs,
+#   which other jobs cannot change, and the upload job attaches nothing that
+#   does not match them. Artifacts are uploaded with overwrite: false.
 # - Vendor tools (QDK's qbuild, fnpack, the TrueNAS catalog's ci.py) run only
 #   in jobs without secrets and with a read-only token. qbuild and fnpack run
 #   in containers without network. Every checkout keeps no credentials
@@ -198,13 +203,18 @@ jobs:
             echo "ok packaging/fnos/$a"
           done
 
-  # Check mode only: the catalog files are not release files. The catalog's
-  # own tooling (ci.py, its Python packages and the images it runs) is
-  # third-party code, so this job has no secrets and a read-only token.
+  # Pull requests only: the catalog files are not release files, and the
+  # catalog's own tooling (ci.py, its Python packages and the images it runs)
+  # is third-party code. So this job has no secrets and a read-only token, and
+  # it never runs on main, where it could plant caches that main's own jobs
+  # restore. It runs after the packages job, so it cannot touch that job's
+  # outputs (the check-mode artifact is a test build, attached nowhere).
   truenas:
     name: Render the TrueNAS catalog apps
-    needs: mode
-    if: needs.mode.outputs.mode == 'check'
+    needs: [mode, packages]
+    if: >-
+      !cancelled() && needs.mode.outputs.mode == 'check' &&
+      github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -220,14 +230,34 @@ jobs:
           path: _truenas-apps
           persist-credentials: false
 
-      # The runner's Python 3; the catalog's packages come from the pinned
-      # commit's own project file.
-      - name: Render with ci.py
+      # The catalog's Python packages come only from
+      # packaging/truenas/ci-requirements.txt: every package pinned by version
+      # and SHA-256 (--require-hashes), wheels only, so no package's build code
+      # runs. Then the pinned checkout itself, without dependencies and without
+      # any index. The file is written by a maintainer with
+      # packaging/truenas/lock-ci-requirements.sh; until it exists the render
+      # is skipped with a warning (docs/maintainers/nas-packages.md).
+      - name: Install the catalog's Python packages (hash-pinned)
+        id: pip
         run: |
           set -eu
+          lock=packaging/truenas/ci-requirements.txt
+          if [ ! -f "$lock" ]; then
+            echo "::warning::TrueNAS render skipped: $lock does not exist yet. A maintainer must write it with packaging/truenas/lock-ci-requirements.sh (docs/maintainers/nas-packages.md)."
+            echo "ready=false" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
           python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet --require-hashes --no-deps --only-binary :all: -r "$lock"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet --no-deps --no-build-isolation --no-index -e ./_truenas-apps
+          echo "ready=true" >>"$GITHUB_OUTPUT"
+
+      # ci.py may pull the catalog's own images, so this step keeps network.
+      - name: Render with ci.py
+        if: steps.pip.outputs.ready == 'true'
+        run: |
+          set -eu
           . "$RUNNER_TEMP/venv/bin/activate"
-          pip install --quiet -e "./_truenas-apps[test]"
           sh packaging/truenas/render.sh _truenas-apps
 
   packages:
@@ -240,7 +270,7 @@ jobs:
     permissions:
       contents: read
     outputs:
-      fnos: ${{ steps.fnpack.outputs.fnos }}
+      manifest: ${{ steps.list.outputs.manifest }}
     env:
       MODE: ${{ needs.mode.outputs.mode }}
       VERSION: ${{ needs.mode.outputs.version }}
@@ -322,7 +352,9 @@ jobs:
       # While packaging/fnos/fnpack.sha256 is the all-zero placeholder, nothing
       # is downloaded and the fnOS packages are skipped (maintainer TODO:
       # docs/maintainers/nas-packages.md). Any other value that is not 64 hex
-      # digits, or a download that does not match it, fails the job.
+      # digits, or a download that does not match it, fails the job. A failed
+      # download (fnOS's server is down) only skips the fnOS packages with a
+      # warning, so that it does not hold back the spk and qpkg files.
       - name: Download and check fnpack
         id: fnpack
         run: |
@@ -339,8 +371,12 @@ jobs:
             exit 1
           fi
           mkdir "$RUNNER_TEMP/fnpack"
-          curl -fsSL --proto '=https' --tlsv1.2 -o "$RUNNER_TEMP/fnpack/fnpack" \
-            "https://static2.fnnas.com/fnpack/fnpack-${FNPACK_VERSION}-linux-amd64"
+          if ! curl -fsSL --proto '=https' --tlsv1.2 -o "$RUNNER_TEMP/fnpack/fnpack" \
+            "https://static2.fnnas.com/fnpack/fnpack-${FNPACK_VERSION}-linux-amd64"; then
+            echo "::warning::fnOS packages skipped: fnpack $FNPACK_VERSION could not be downloaded; run the nas workflow again later"
+            echo "fnos=false" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
           have=$(sha256sum "$RUNNER_TEMP/fnpack/fnpack" | cut -d ' ' -f 1)
           if [ "$have" != "$want" ]; then
             echo "::error::fnpack $FNPACK_VERSION has SHA-256 $have, but packaging/fnos/fnpack.sha256 says $want"
@@ -369,8 +405,12 @@ jobs:
             "$BUILD_IMAGE" sh /src/fnos/build.sh "$VERSION" /out
           mv _out-fnos/*.fpk _out/
 
-      # Exactly the expected files, by name.
+      # Exactly the expected files, by name. This is the one list of the
+      # package files: the manifest output ("<sha256>  <name>" per line) is
+      # what the upload job attaches, and only with these hashes. It is made
+      # after every vendor tool of this job has exited.
       - name: List the packages
+        id: list
         env:
           FNOS: ${{ steps.fnpack.outputs.fnos }}
         run: |
@@ -386,27 +426,42 @@ jobs:
           find _out -mindepth 1 -maxdepth 1 -type f -size +0 -printf '%f\n' | LC_ALL=C sort >"$RUNNER_TEMP/have"
           test "$(find _out -mindepth 1 | wc -l)" -eq "$(wc -l <"$RUNNER_TEMP/have")"
           diff "$RUNNER_TEMP/want" "$RUNNER_TEMP/have"
+          (cd _out && sha256sum -- *) | LC_ALL=C sort -k 2 >"$RUNNER_TEMP/manifest"
+          cat "$RUNNER_TEMP/manifest"
+          {
+            echo "manifest<<NAS_MANIFEST_END"
+            cat "$RUNNER_TEMP/manifest"
+            echo "NAS_MANIFEST_END"
+          } >>"$GITHUB_OUTPUT"
 
       # Check mode: the packages to try on a NAS. Release mode: what the
-      # upload job attaches.
+      # upload job attaches, after checking it against the manifest.
       - uses: actions/upload-artifact@v7
         with:
           name: nas-packages
           path: _out
           if-no-files-found: error
           retention-days: 7
+          overwrite: false
 
   # Release mode only. The store builder checks that the release's images
   # exist (release.yml pushed them before publishing). It is a third-party
   # action, so this job has no secrets and a read-only token; the store goes
-  # to the upload job as an artifact.
+  # to the upload job as an artifact, with its SHA-256 as a job output. It
+  # starts only after the packages job has finished (whatever its result),
+  # so the action never runs while that job builds and records its hashes;
+  # the hashes, not the ordering, are what protects the packages.
   casaos:
     name: Build the CasaOS / ZimaOS app store
-    needs: [mode, check]
-    if: needs.mode.outputs.mode == 'release'
+    needs: [mode, check, packages]
+    if: >-
+      !cancelled() && needs.mode.outputs.mode == 'release' &&
+      needs.check.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    outputs:
+      sha256: ${{ steps.pack.outputs.sha256 }}
     env:
       VERSION: ${{ needs.mode.outputs.version }}
     steps:
@@ -430,6 +485,7 @@ jobs:
       # Every path in the archive starts with casaos/, which the site's step
       # requires; only regular files and directories.
       - name: Pack the store
+        id: pack
         run: |
           set -eu
           test -s _store-dist/store.json
@@ -443,6 +499,7 @@ jobs:
           tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$(git log -1 --format=%ct)" \
             -czf casaos-store.tar.gz -C _pack casaos
           tar -tzf casaos-store.tar.gz
+          echo "sha256=$(sha256sum casaos-store.tar.gz | cut -d ' ' -f 1)" >>"$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v7
         with:
@@ -450,6 +507,7 @@ jobs:
           path: casaos-store.tar.gz
           if-no-files-found: error
           retention-days: 7
+          overwrite: false
 
   # Release mode only: the one job that can write to the release. It checks
   # out nothing and runs no repository or vendor code, only gh. It attaches
@@ -473,8 +531,9 @@ jobs:
     env:
       VERSION: ${{ needs.mode.outputs.version }}
       PACKAGES: ${{ needs.packages.result }}
-      FNOS: ${{ needs.packages.outputs.fnos }}
+      MANIFEST: ${{ needs.packages.outputs.manifest }}
       STORE: ${{ needs.casaos.result }}
+      STORE_SHA256: ${{ needs.casaos.outputs.sha256 }}
     steps:
       - uses: actions/download-artifact@v8
         if: needs.packages.result == 'success'
@@ -488,7 +547,7 @@ jobs:
           name: casaos-store
           path: files
 
-      - name: Check the release and the files
+      - name: Check the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -515,23 +574,81 @@ jobs:
             echo "::error::the tag $TAG does not point at this run's commit $GITHUB_SHA ($obj)"
             exit 1
           fi
-          {
-            if [ "$PACKAGES" = success ]; then
-              for a in x86_64 aarch64 armv7; do echo "omniviewplus-agent_${VERSION}_synology_$a.spk"; done
-              for a in x86_64 arm_64; do echo "omniviewplus-agent_${VERSION}_qnap_$a.qpkg"; done
-              if [ "$FNOS" = true ]; then
-                for a in hub agent; do echo "omniviewplus-${a}_${VERSION}_fnos_unsigned.fpk"; done
-              fi
-            fi
-            if [ "$STORE" = success ]; then echo casaos-store.tar.gz; fi
-          } | LC_ALL=C sort >"$RUNNER_TEMP/want"
+
+      # The downloaded artifacts must be exactly the files of the job
+      # outputs, byte for byte: the packages job's manifest and the casaos
+      # job's hash. Only the release's NAS file names are allowed, so
+      # SHA256SUMS and SHA256SUMS.sig can never be among them.
+      - name: Check the files against the hashes of the jobs that built them
+        run: |
+          set -eu
+          m="$RUNNER_TEMP/manifest"
+          : >"$m"
+          if [ "$PACKAGES" = success ]; then printf '%s\n' "$MANIFEST" >>"$m"; fi
+          if [ "$STORE" = success ]; then printf '%s  casaos-store.tar.gz\n' "$STORE_SHA256" >>"$m"; fi
+          v=$(printf '%s' "$VERSION" | sed 's/\./\\./g')
+          names="omniviewplus-agent_${v}_synology_(x86_64|aarch64|armv7)\.spk|omniviewplus-agent_${v}_qnap_(x86_64|arm_64)\.qpkg"
+          names="$names|omniviewplus-(hub|agent)_${v}_fnos_unsigned\.fpk|casaos-store\.tar\.gz"
+          if [ "$(grep -c -v -E -x "[0-9a-f]{64}  ($names)" "$m" || true)" -ne 0 ]; then
+            echo "::error::the job outputs list a file name or hash this workflow does not attach:"
+            cat "$m"
+            exit 1
+          fi
+          cut -c 67- "$m" | LC_ALL=C sort >"$RUNNER_TEMP/want"
+          if [ -n "$(uniq -d "$RUNNER_TEMP/want")" ]; then
+            echo "::error::the job outputs list a file twice"
+            exit 1
+          fi
           find files -mindepth 1 -maxdepth 1 -type f -size +0 -printf '%f\n' | LC_ALL=C sort >"$RUNNER_TEMP/have"
           test "$(find files -mindepth 1 | wc -l)" -eq "$(wc -l <"$RUNNER_TEMP/have")"
           diff "$RUNNER_TEMP/want" "$RUNNER_TEMP/have"
-          if grep -q '^SHA256SUMS' "$RUNNER_TEMP/have"; then
-            echo "::error::SHA256SUMS is never uploaded by this workflow"
+          (cd files && sha256sum --check --strict --quiet "$m")
+          echo "every file matches the hash its job recorded:"
+          cat "$m"
+
+      # Defence in depth for the store, which the third-party builder made
+      # and which has no signature: the archive holds only regular files and
+      # directories below casaos/, and every image it names is one of this
+      # release's two images (also in JSON or flow-style YAML).
+      - name: Check the app store content
+        if: env.STORE == 'success'
+        run: |
+          set -eu
+          a=files/casaos-store.tar.gz
+          work=$(mktemp -d)
+          tar -tzf "$a" >"$work/names"
+          tar -tvzf "$a" | cut -c1 >"$work/types"
+          test -s "$work/names"
+          test "$(wc -l <"$work/names")" -eq "$(wc -l <"$work/types")"
+          if grep -qvE '^[-d]$' "$work/types"; then
+            echo "::error::casaos-store.tar.gz has entries that are not regular files or directories"
             exit 1
           fi
+          while IFS= read -r name; do
+            case "$name" in
+              /* | ../* | */../* | */.. | .. | *\\*)
+                echo "::error::casaos-store.tar.gz has an unsafe path"
+                exit 1
+                ;;
+              casaos | casaos/*) ;;
+              *)
+                echo "::error::casaos-store.tar.gz has paths outside casaos/"
+                exit 1
+                ;;
+            esac
+          done <"$work/names"
+          mkdir "$work/x"
+          tar -xzf "$a" -C "$work/x" --no-same-owner --no-same-permissions
+          test -s "$work/x/casaos/store.json"
+          grep -rahoE "\"?image\"?[[:space:]]*:[[:space:]]*[\"']?[^\"',}[:space:]]*" "$work/x" |
+            sed -E "s/^\"?image\"?[[:space:]]*:[[:space:]]*[\"']?//" >"$work/images" || true
+          test -s "$work/images"
+          v=$(printf '%s' "$VERSION" | sed 's/\./\\./g')
+          if grep -v -E -x "ghcr\.io/tsix2019/omniviewplus-(hub|agent):$v" "$work/images"; then
+            echo "::error::the app store names images other than ghcr.io/tsix2019/omniviewplus-{hub,agent}:$VERSION (above)"
+            exit 1
+          fi
+          echo "images in the store: $(sort -u "$work/images" | tr '\n' ' ')"
 
       - name: Attach
         id: attach

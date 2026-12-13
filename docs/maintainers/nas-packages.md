@@ -3,9 +3,9 @@
 `.github/workflows/nas.yml` builds the NAS packages (phase 3 plan 3).
 
 - **Check mode.** Pull requests and pushes to `main` that touch the NAS files
-  under `packaging/` run it. It tests and lints every NAS file, renders the
-  TrueNAS catalog apps with the catalog's `ci.py`, and builds all packages
-  from the commit with version `0.0.0`. The packages are kept as the workflow
+  under `packaging/` run it. It tests and lints every NAS file and builds all
+  packages from the commit with version `0.0.0`. On pull requests only, it
+  also renders the TrueNAS catalog apps with the catalog's `ci.py`. The packages are kept as the workflow
   artifact `nas-packages` for 7 days. Check mode uses no secrets and a
   read-only token.
 - **Release mode.** `release.yml` calls it (job `nas`) after the `publish`
@@ -59,6 +59,18 @@ These rules match `release.yml` and the "Rules for the workflow" in
   read-only root file system, as the runner's user, and with the fnOS sources
   mounted read-only. Building the QDK image needs network: the pinned Ubuntu
   image, apt, and the QDK `.deb`, which is checked against its SHA-256.
+- **Artifacts are writable by every job of the run.** Any action, and any
+  code that reaches the runner's `ACTIONS_RUNTIME_TOKEN`, can replace an
+  artifact of the run. So the `packages` job passes the SHA-256 of every
+  package as a job output (`manifest`), and the `casaos` job does the same
+  for the store (`sha256`). Other jobs cannot change job outputs. The
+  `upload` job attaches only files whose names and hashes match exactly.
+  Artifacts are uploaded with `overwrite: false`. The `casaos` job, which
+  runs a third-party action, starts only after `packages` has finished.
+  The TrueNAS job, which runs third-party Python code, does the same.
+- The TrueNAS catalog's Python packages are installed only from
+  `packaging/truenas/ci-requirements.txt`, with `--require-hashes` and
+  wheels only. That job runs on pull requests only, never on `main`.
 - Every checkout uses `persist-credentials: false`. No job restores a cache
   (`setup-go` with `cache: false`). No step uses `set -x`.
 - The `upload` job attaches files only to the release of the run's own tag,
@@ -90,6 +102,26 @@ To enable the fnOS packages:
    `packaging/fnos/fnpack.sha256` and commit it.
 3. The next pull request that touches `packaging/` builds both fpk files in
    check mode. Check the `nas-packages` artifact before a release.
+
+If the fnpack download fails (the fnOS server is down), only the fnOS packages
+are skipped, with a warning. Run the workflow again from the tag later.
+
+## TrueNAS render dependencies (maintainer TODO)
+
+`packaging/truenas/ci-requirements.txt` does not exist yet. Until it does,
+the `truenas` job skips the render with a warning. To create it, and again
+whenever `TRUENAS_APPS_REF` changes:
+
+1. Check out `https://github.com/truenas/apps` at `TRUENAS_APPS_REF`.
+2. Run `sh packaging/truenas/lock-ci-requirements.sh <checkout>`. This
+   needs Docker and network. It resolves the catalog project with its
+   `test` extra and its build backend in the Ubuntu 24.04 image of
+   `BUILD_IMAGE`, using pip-tools 7.4.1. It writes every package with its
+   SHA-256.
+3. Review the diff and commit the file.
+
+If a package has no wheel, the install fails (`--only-binary :all:`). Decide
+then whether to allow that package's sdist.
 
 ## Signing fnOS packages (not implemented)
 
@@ -126,6 +158,10 @@ redeploys the site.
 To re-run a failed `nas` job of a release, use "Re-run failed jobs" on the
 release run. That counts as a re-run, so existing files are replaced.
 
+Never move a release tag. A run from a moved tag cannot detect the move: it
+builds the new commit's scripts around the original signed binaries. If a
+tag was moved, do not package that release again.
+
 ## The CasaOS / ZimaOS store on the site
 
 The `casaos` job pins both apps to the release (`packaging/casaos/set-version.sh`),
@@ -135,6 +171,14 @@ builds the store and packs it as `casaos-store.tar.gz`, with every path below
 that it holds only regular files and directories below `casaos/`, and serves
 it under `/casaos/`. Users add
 `https://tsix2019.github.io/omniviewplus/casaos/store.json`.
+
+Unlike the OpenWrt feed, the store has no integrity anchor. It is not in
+the signed `SHA256SUMS`, and a third-party action builds it. Before the
+`upload` job attaches the store, it:
+
+- checks the archive's shape;
+- requires every image the store names to be
+  `ghcr.io/tsix2019/omniviewplus-{hub,agent}:<version>`.
 
 A release with OpenWrt packages starts `site.yml` twice, once from
 `release.yml` and once from `nas.yml`; the second deploy carries both.
@@ -162,7 +206,9 @@ test of:
 
 - the QDK image build and qbuild;
 - the fnpack download URL, its flags, and whether it works without network;
-- the TrueNAS `ci.py` render (its Python packages and images);
+- the TrueNAS lock file (`lock-ci-requirements.sh`), the wheels-only
+  hashed install, and the `ci.py` render;
+- whether the store's image check accepts the builder's real output;
 - the store builder action's inputs and output;
 - whether the GitHub API calls behave as written;
 - `relsign verify`, which can pass only after the real release key replaced

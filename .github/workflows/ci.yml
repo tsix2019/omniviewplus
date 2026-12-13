@@ -180,7 +180,7 @@ jobs:
           # scripts/common, so -x; QDK sources package_routines and defines
           # the CMD_* and QPKG_* variables it uses.
           shellcheck -x -s sh packaging/synology/spk/build.sh packaging/synology/spk/scripts/*
-          shellcheck -s sh packaging/qnap/build.sh packaging/qnap/qpkg/shared/OmniViewPlusAgent.sh packaging/fnos/build.sh packaging/fnos/hub/cmd/* packaging/fnos/agent/cmd/* packaging/casaos/set-version.sh packaging/truenas/render.sh packaging/icons/make-icons.sh
+          shellcheck -s sh packaging/qnap/build.sh packaging/qnap/qpkg/shared/OmniViewPlusAgent.sh packaging/fnos/build.sh packaging/fnos/hub/cmd/* packaging/fnos/agent/cmd/* packaging/casaos/set-version.sh packaging/truenas/render.sh packaging/truenas/lock-ci-requirements.sh packaging/icons/make-icons.sh
           shellcheck -s sh -e SC2034,SC2154 packaging/qnap/qpkg/package_routines
       - name: Syntax check with dash and busybox ash
         run: |
