@@ -1,5 +1,5 @@
 // Package installtype tells how this binary was installed. Managed installs
-// (Docker images, OS packages) never replace themselves.
+// (Docker images, platform packages, package managers) never replace themselves.
 package installtype
 
 import (
@@ -24,7 +24,16 @@ func FromEnv(v string) string {
 	return Binary
 }
 
-// Detect returns the install type of the running process.
+// Detect returns the install type of the running process. OVP_INSTALL_TYPE
+// wins (Docker images and platform packages set it). Package managers that
+// cannot set an environment variable are recognised by where the binary
+// lives; see DetectManager.
 func Detect() string {
-	return FromEnv(os.Getenv("OVP_INSTALL_TYPE"))
+	if t := FromEnv(os.Getenv("OVP_INSTALL_TYPE")); t != Binary {
+		return t
+	}
+	if DetectManager() != "" {
+		return Package
+	}
+	return Binary
 }

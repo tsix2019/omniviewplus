@@ -261,11 +261,25 @@ func runUninstall(args []string) int {
 	return 0
 }
 
+// detectManager is installtype.DetectManager; tests replace it.
+var detectManager = installtype.DetectManager
+
 // installType is how this agent was installed, as reported to the hub in
-// Hello.install_type and used by "ovp-agent update". Every agent code path
-// that needs the install type asks here, so that they all agree.
+// Hello.install_type and used by "ovp-agent update": OVP_INSTALL_TYPE or the
+// OpenWrt package's marker file (config.InstallType), else "package" when a
+// package manager owns the executable (a Homebrew, Scoop or WinGet path, or
+// on Windows the marker next to the service's copy), else "binary".
+//
+// install and uninstall ask config.InstallType instead (packageOwned): a
+// package manager's binary may still register a service, which runs a copy.
 func installType() string {
-	return config.InstallType(os.Getenv)
+	if t := config.InstallType(os.Getenv); t != installtype.Binary {
+		return t
+	}
+	if detectManager() != "" {
+		return installtype.Package
+	}
+	return installtype.Binary
 }
 
 // packageOwned reports, after saying so, that a package manager installed
