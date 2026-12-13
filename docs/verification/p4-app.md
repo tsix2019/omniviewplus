@@ -24,7 +24,7 @@
   - 标签栏颜色取自主题，`minimizeBehavior` 为 `onScrollDown`；
   - 当前服务端被移除或被退出时，标签布局立即跳回 `/connect`；
   - 每个标签里的栈只有 `index` 一页，开启原生大标题，标题随语言变化；
-  - 四个占位页。总览占位页订阅 `overview` 和 `alerts` 两个主题，显示连接状态、收到的事件数和最新一条告警的标题（含中文和表情的标题原样显示）。p4-03 Task 7 把总览标签换成了真正的总览页（第 13 节），「Latest alert」一行和事件数随占位页一起去掉，中文解码的检查改到告警页（6.2）。
+  - 四个占位页。p4-03 把四个标签都换成了真正的页面（总览第 13 节、告警第 14 节、需要关注第 19 节、设置第 18 节），p4-03 Task 16 删掉了占位页和它们的文案；总览占位页上的事件数和「Latest alert」一行随之去掉，流里中文的检查改到告警页（6.2）。
 
 以上都只在替身上验证过：原生标签栏、原生栈和实时连接在测试里都是替身。
 
@@ -38,7 +38,7 @@
   - 服务端停止时，打开的流立即断开；重启后同一个令牌能重新连上；
   - 服务端日志里没有任何令牌。
 
-编写时的代码：p4-02 Task 14–15（`phase-4`，78475a8 起；修正轮 1 至 2fdc2b8）与 Task 16（d15ef7a、febfa19）
+编写时的代码：p4-02 Task 14–15（`phase-4`，78475a8 起；修正轮 1 至 2fdc2b8）与 Task 16（d15ef7a、febfa19）；p4-03 各任务在第 11–18 节追加，p4-03 Task 16–17 加了第 19–20 节并按当时的代码核对了全文
 
 编写日期：2026-12-13
 
@@ -116,7 +116,7 @@
 
 ## 6. 实时推送（SSE）
 
-先让一台采集端在线，并造一条名字含中文和表情的告警。总览页订阅 `overview` 和 `alerts` 两个主题，但只用它们更新数字：`overview` 事件只带设备 ID 和数字，告警事件只让总览重新读一次（标题经普通请求取得）。流里的中文要在告警页上看：告警页把 `alert.fired` 事件里的告警直接放进进行中列表（需要 p4-03 Task 11）。
+先让一台采集端在线，并造一条名字含中文和表情的告警。总览页订阅 `overview` 和 `alerts` 两个主题，只用它们更新数字：`overview` 事件只带设备 ID 和数字，告警事件只让总览重新读一次数字，总览上不显示告警标题。流里的中文要在告警页上看：告警页把 `alert.fired` 事件里的告警直接放进进行中列表（需要 p4-03 Task 11）。
 
 | # | 检查 | 做法 | 期望 | 结果 |
 |---|---|---|---|---|
@@ -213,7 +213,7 @@ iOS 各行需要 Mac。iOS 模拟器访问本机服务端用 `localhost`：服�
 |---|---|---|---|---|
 | 14.1 | 左滑确认 | 以 `admin` 登录，打开 Alerts 标签；在进行中的告警上向左滑，点露出的「Acknowledge」（中文为「确认」） | 左滑时行跟手移动，右侧露出确认按钮；点下后按钮收回，行上立即出现「Acknowledged by admin」，确认按钮不再出现；网页面板的告警页同一条告警显示已由 admin 确认。滑到一半松手，行会弹回，不会确认 | 未验证 |
 | 14.2 | 读屏确认 | 打开 TalkBack（iOS 为 VoiceOver），在 Alerts 上聚焦这条告警，打开操作菜单（TalkBack：三指点按或上下滑选择「操作」；VoiceOver：转子选「操作」） | 整行读出级别、标题、说明文字、设备和时间；操作里有「Acknowledge」（中文「确认」），选它后效果与 14.1 相同，并朗读「Acknowledged by admin」；读屏焦点仍停在这一行上，不跳到别的元素或页面顶部；再读这一行时，内容末尾多了「Acknowledged by admin」。不用左滑也能确认。TalkBack 可能在朗读「Acknowledged by admin」之外，再把焦点所在行变化后的整行标签读一遍，这是已接受的重复；记下实际听到的内容。VoiceOver 只应听到一次「Acknowledged by admin」 | 未验证 |
-| 14.3 | 查看者不能确认 | 在面板建一个查看者账户，用它登录网页面板并生成配对二维码，按 3 节为这台手机再配对一次（查看者不能用密码登录 App），打开 Alerts | 进行中的告警左滑没有按钮，读屏操作里没有「Acknowledge」；点开详情只显示「Only operators and administrators can acknowledge alerts.」 | 未验证 |
+| 14.3 | 查看者不能确认 | 在面板「Users」里建一个查看者（viewer）账户，在网页用它登录一次并改好密码；在 App 的手动输入页选「Use a password」，地址 `http://10.0.2.2:4399`，用这个账户登录（同一地址的 `admin` 记录被替换；也可以用它在网页生成二维码按第 3 节配对），打开 Alerts。做完再用 `admin` 登录回来 | 进行中的告警左滑没有按钮，读屏操作里没有「Acknowledge」；点开详情只显示「Only operators and administrators can acknowledge alerts.」 | 未验证 |
 | 14.4 | 角色被降级后确认 | 以运维账户登录 App 并停在 Alerts；在面板把这个账户改成查看者；回到 App，不切换页面，直接左滑确认一条进行中的告警 | 先短暂显示已确认，随后撤回为未确认，出现红色横幅「Could not acknowledge the alert」和「Your account is not allowed to do this.」；几秒内这条告警的确认按钮消失（App 重新读了角色） | 未验证 |
 | 14.5 | 告警详情 | 点一条进行中的告警；再切到「History」，点一条已恢复的告警；在中文系统下各看一遍 | 打开详情不用等待（先显示列表里的那一份），标题、级别、说明文字（中文系统下为中文，如「cpu.usage 当前为 …（阈值 > -1）」）、设备、状态、触发时间、持续时长、触发值都显示；点设备一行打开设备详情（需要 Task 10）；已恢复的告警多一行恢复时间；下拉能刷新 | 未验证 |
 | 14.6 | 用链接打开不在列表里的告警 | 先完全关掉 App（从最近任务里划掉）；取一条最早的告警 ID：`curl -s -b "$DEV/cookies" "http://localhost:4399/api/v1/alerts?state=all&limit=200"`，用输出里最后一条的 `id`；再运行 `adb shell am start -W -a android.intent.action.VIEW -d "ovp://alert/<ID>" com.tsix2019.omniviewplus`（iOS 不做） | 直接打开这条告警的详情，内容来自单条告警接口（P4-f，推送打开告警走同一个页面），不出现「This alert does not exist on the server.」 | 未验证 |
@@ -222,7 +222,7 @@ iOS 各行需要 Mac。iOS 模拟器访问本机服务端用 `localhost`：服�
 
 ## 15. 探测（p4-03 Task 13）
 
-本机已经验证过的（Jest，不必重做）：探测列表一次读取服务端的全部探测（`GET /api/v1/probes?runner=all`，含服务端自己执行的探测），失败的在前，其后依次是尚无结果、正常、已停用，同级按名称；每行写执行方（设备名，或服务端探测写「Server」，总览里没有的设备写「#<ID>」）、种类（10 种都走语言包，App 不认识的种类原样显示）和目标；名称和目标去掉控制和方向字符；点服务端探测打开 `/probe/<ID>`，点设备的探测打开 `/probe/<ID>?device=<设备 ID>`；没有探测时显示「No probes」；读取失败时显示「Try again」，没有旧服务端的「按设备列出」回退（预检 A1）；已有数据时刷新失败保留列表并显示新鲜度横幅；列表在前台时每 60 秒重新读一次（服务端探测没有实时事件，预检 A9），被详情页盖住时既不轮询、也不在 App 回到前台时读，回到列表时立即读一次；只有下拉才显示刷新圈。探测详情：从设备进入时只读这台设备的探测列表、只订阅 `device:<ID>`，`probe` 事件立即更新状态和「Last checked」，不发请求，回到前台时由重连的实时流补数据，不另外再读；不带设备时从全部探测里找，每 60 秒重新读一次，不连实时流；24 小时历史每 5 分钟重新读一次；被别的页面盖住时都不轮询；显示状态、上次检查时间、证书和域名的剩余天数（向下取整，与面板相同；不足一天和已过期分别写「Less than a day left」「Already expired」）、Ping 的丢包率、24 小时可用率（两位小数）、种类、目标、间隔、执行方；心跳（push）和域名到期不画延迟曲线（预检 A12）；采集端不执行的探测（`agent_supported` 为假）按面板的 `probeStatus` 说明原因：列表和详情的状态写「⚠︎ Agent upgrade needed」或「⚠︎ Not available on the device」，排在失败的之后；详情页按设备的能力判断（发布了 `probe.dns` 的第 2 期采集端缺的能力算「设备上不可用」，什么都没发布的旧采集端算「需要升级」），只有这种探测才读设备信息；列表没有设备能力，按种类猜（ICMP 和容器算「设备上不可用」，其余算「需要升级」），与面板相同；探测已被删除或链接里的 ID 不合法时显示「This probe no longer exists.」（ID 不合法时不发请求）。写入磁盘缓存时，探测列表里每个探测的 `params` 一律清空：运维和管理员的令牌拿到的多步探测请求头和请求体没有打码，App 又从不显示它们（内存里保留，下次读取时补回）。测试里实时流和网络都是替身。
+本机已经验证过的（Jest，不必重做）：探测列表一次读取服务端的全部探测（`GET /api/v1/probes?runner=all`，含服务端自己执行的探测），失败的在前，其后依次是尚无结果、正常、已停用，同级按名称；每行写执行方（设备名，或服务端探测写「Server」，总览里没有的设备写「#<ID>」）、种类（10 种都走语言包，App 不认识的种类原样显示）和目标；名称和目标去掉控制和方向字符；点服务端探测打开 `/probe/<ID>`，点设备的探测打开 `/probe/<ID>?device=<设备 ID>`；没有探测时显示「No probes」；读取失败时显示「Try again」，没有旧服务端的「按设备列出」回退（预检 A1）；已有数据时刷新失败保留列表并显示新鲜度横幅；列表在前台时每 60 秒重新读一次（服务端探测没有实时事件，预检 A9），被详情页盖住时既不轮询、也不在 App 回到前台时读，回到列表时立即读一次；只有下拉才显示刷新圈。探测详情：从设备进入时只读这台设备的探测列表、只订阅 `device:<ID>`，`probe` 事件立即更新状态和「Last checked」，不发请求，回到前台时由重连的实时流补数据，不另外再读；不带设备时从全部探测里找，每 60 秒重新读一次，不连实时流；24 小时历史每 5 分钟重新读一次；被别的页面盖住时都不轮询；显示状态、上次检查时间、证书和域名的剩余天数（向下取整，与面板相同；不足一天和已过期分别写「Less than a day left」「Already expired」）、Ping 的丢包率、24 小时可用率（两位小数）、种类、目标、间隔、执行方；心跳（push）和域名到期不画延迟曲线（预检 A12）；采集端不执行的探测（`agent_supported` 为假）按面板的 `probeStatus` 说明原因：列表和详情的状态写「⚠︎ Agent upgrade needed」或「⚠︎ Not available on the device」，排在失败的之后；详情页按设备的能力判断（发布了 `probe.dns` 的第 2 期采集端缺的能力算「设备上不可用」，什么都没发布的旧采集端算「需要升级」），只有这种探测才读设备信息，并且下拉、实时流重连补数据时（不带设备、没有实时流时则在回到前台时）重新读一次，采集端升级后原因随之更新，不用重新打开页面（p4-03 Task 16）；「Runs on」一行写设备名：读了设备信息时取其中的名称，否则取总览缓存里的名称（不为此发请求），都没有时写「Device」；列表没有设备能力，按种类猜（ICMP 和容器算「设备上不可用」，其余算「需要升级」），与面板相同；探测已被删除或链接里的 ID 不合法时显示「This probe no longer exists.」（ID 不合法时不发请求）。写入磁盘缓存时，探测列表里每个探测的 `params` 一律清空：运维和管理员的令牌拿到的多步探测请求头和请求体没有打码，App 又从不显示它们（内存里保留，下次读取时补回）。测试里实时流和网络都是替身。
 
 先做 6.1，让采集端在线。再在一个新的 Git Bash 终端里起一个本机 TCP 监听，供下面的探测连接（这个终端一直开着）：`node -e "require('net').createServer((c)=>c.end()).listen(8765,'127.0.0.1')"`。在面板建三个探测：
 - 给 6.1 的设备加 TCP 探测「本机端口」，目标 `127.0.0.1:8765`，间隔 10 秒；
@@ -232,7 +232,7 @@ iOS 各行需要 Mac。iOS 模拟器访问本机服务端用 `localhost`：服�
 | # | 检查 | 做法 | 期望 | 结果 |
 |---|---|---|---|---|
 | 15.1 | 探测列表 | 在 Overview 点「Failing probes」格；再在中文系统下看一遍 | 在总览标签内打开「Probes」（中文「探测」），左上角返回到 Overview。列出三个探测和 13.2 的失败探测：失败的在最上面，「心跳」写「– No result yet」；「本机端口」一行的副标题是「客厅电脑 🖥️ · TCP port · 127.0.0.1:8765」，服务端的两行写「Server · …」（中文「服务端 · TCP 端口 · …」「服务端 · 心跳（推送）」）。表情和中文名原样显示。读屏逐行读出名称、副标题和状态 | 未验证 |
-| 15.2 | 设备的探测：实时状态 | 点「本机端口」，停在详情页；在 TCP 监听的终端按 Ctrl+C，等 20 秒；再重新运行同一条 `node -e …`，等 20 秒 | 头部标题是「本机端口」，有返回按钮。先显示「✓ OK」、「Last checked just now」或「… min ago」、「Availability (24 h)」和「Latency (24 h)」曲线（曲线有文字替代，见第 12 节）。停掉监听后 10 秒左右（不用下拉）变为「✕ Failing」，重新监听后变回「✓ OK」，「Last checked」随之更新（来自 `device:<ID>` 的 `probe` 事件）。点「Runs on · Device」打开这台设备的详情（需要 Task 10） | 未验证 |
+| 15.2 | 设备的探测：实时状态 | 点「本机端口」，停在详情页；在 TCP 监听的终端按 Ctrl+C，等 20 秒；再重新运行同一条 `node -e …`，等 20 秒 | 头部标题是「本机端口」，有返回按钮。先显示「✓ OK」、「Last checked just now」或「… min ago」、「Availability (24 h)」和「Latency (24 h)」曲线（曲线有文字替代，见第 12 节）。停掉监听后 10 秒左右（不用下拉）变为「✕ Failing」，重新监听后变回「✓ OK」，「Last checked」随之更新（来自 `device:<ID>` 的 `probe` 事件）。「Runs on」一行写设备名「客厅电脑 🖥️」，点它打开这台设备的详情 | 未验证 |
 | 15.3 | 服务端探测：每分钟刷新 | 返回列表，点「服务端端口」，停在详情页；在 TCP 监听的终端按 Ctrl+C，等 70 秒；再重新运行监听，等 70 秒 | 「Runs on」一行写「Server」，点它没有反应。停掉监听后最多约 70 秒（探测间隔加 60 秒刷新）变为「✕ Failing」，恢复后同样最多约 70 秒变回「✓ OK」，都不用下拉。下拉时出现刷新圈，松手后消失 | 未验证 |
 | 15.4 | 心跳与种类 | 返回列表，点「心跳」 | 显示「– No result yet」、「Last checked never」、「Availability (24 h)」为「—」；没有延迟曲线（心跳没有延迟）；种类写「Heartbeat (push)」（中文「心跳（推送）」），没有「Target」一行 | 未验证 |
 | 15.5 | 从「需要关注」进入 | 需要一个证书或域名快到期的 TLS / 域名探测，本机不容易造出来（需要可访问的、证书 30 天内到期的 HTTPS 站点）；有条件时在面板加这样一个服务端 TLS 探测，等它检查一次，打开 Attention 标签，点这一条 | 切到 Overview 标签并打开「Probes」列表；这个探测的详情写「N days left」（向下取整，与面板一致），不足一天写「Less than a day left」，已过期写「Already expired」。没有条件时写「未验证：本机没有快到期的证书」 | 未验证 |
@@ -321,3 +321,35 @@ iOS 各行需要 Mac。iOS 模拟器访问本机服务端用 `localhost`：服�
 | 18.9 | 状态页 | 1. 在服务端 A 的网页面板建三个状态页：一个发布、一个不发布（草稿）、一个发布并填上自定义域名（如 `status.example.org`，不必真的解析）；<br>2. App 里 Settings →「Status pages」；<br>3. 点已发布的那个，再回到 App 点草稿；<br>4. 在面板「Users」里建一个查看者（viewer）账户，在网页用它登录一次并改好密码；再在 App 里 Settings →「Manage servers」→「Add a server」→「Enter the address manually」，地址 `http://10.0.2.2:4399`，选「Use a password」用这个账户登录（同一地址的 `admin` 记录被替换）；看 Settings。做完再用 `admin` 登录回来 | 列表写出三个页面：标题、`/status/<slug>` 和「Published」/「Draft」；有自定义域名的那行写「/status/<slug> · Custom domain status.example.org」。点已发布的（包括有自定义域名的）都用系统浏览器打开 `http://10.0.2.2:4399/status/<slug>`，与面板状态页列表里的链接相同，内容与面板的公开页一致；点草稿没有反应。查看者登录后看不到「Status pages」一行。App 里不能编辑状态页 | 未验证 |
 | 18.10 | 通知占位 | 点 Notifications 下的「Alerts on this phone」 | 打开标题「Notifications」的页面，只有一段说明：告警经网页面板配置的通知渠道发送，运维或管理员可以在那里添加 ntfy、Bark 或 Telegram 渠道把告警发到这台手机（查看者不能管理渠道，所以不叫用户自己去加）。没有推送开关、没有请求通知权限的系统弹窗。发布前必须被计划 4 替换（见本节开头） | 未验证 |
 | 18.11 | 读屏 | 打开 TalkBack（iOS VoiceOver），在 Settings 和服务端列表里左右滑动 | Appearance、Language 的每个选项读作单选按钮并读出是否选中；服务端行读出名称、地址和「Current」或「Signed out」，当前服务端的提示是「Opens the overview of this server」，其他的是「Switches to this server」；移除按钮读作「Remove <服务端名>」，确认后那一行读作「Removing <服务端名>…」，移除完成时念出「Removed <服务端名>」；生物识别开关读作开关 | 未验证 |
+
+## 19. 需要关注（p4-03 Task 12）
+
+本机已经验证过的（Jest，不必重做）：「Attention」标签读 `GET /api/v1/attention`，按级别分成「Critical (N)」「Warning (N)」「Info (N)」三组（空组不显示），组内按面板的种类顺序、再按标题排列；每行先写种类（如「Alert」「Offline」「Certificate」），再写标题和 App 语言的说明文字，说明按 `kind` 和 `value` 生成：剩余天数向下取整，不足一天写「Less than a day left」，已过期写「Already expired」，单复数分开（预检 B2）；App 不认识的种类显示服务端的英文说明；告警和磁盘健康两种另外附上服务端的原文；读屏先读级别；点「进行中且未确认的告警」切到 Alerts 标签，点带设备的条目打开设备详情，点证书和域名到期打开探测列表；在前台时每 60 秒重新读一次；没有条目时显示「All clear」；读取失败时显示「Try again」。服务端都有这个接口（用户决定 1、预检 A1），所以没有「服务端不支持时隐藏标签」的逻辑。测试里网络是替身。
+
+先做 6.1，让采集端在线，并让 6.1 的告警处于进行中、未确认。
+
+| # | 检查 | 做法 | 期望 | 结果 |
+|---|---|---|---|---|
+| 19.1 | 与面板一致 | 并排打开网页面板的「需要关注」页（`http://localhost:4399/attention`）和 App 的 Attention 标签 | 两边的条目相同、顺序相同（先按级别，再按种类和标题）。6.1 的告警在「Warning (1)」组里（规则是别的级别时在对应的组里），种类写「Alert」，说明写「Firing and not acknowledged」，下面附服务端的原文。中文系统下组名、种类和说明都是中文（如「警告（1）」「告警」「进行中且未确认」） | 未验证 |
+| 19.2 | 点条目 | 点 6.1 告警那一行 | 切到 Alerts 标签，进行中列表里有这条告警 | 未验证 |
+| 19.3 | 采集端离线 | 在采集端的终端按 Ctrl+C，等 6 分钟（服务端 5 分钟后才列为离线）；停在 Attention 上，不下拉；再点新出现的那一行 | 最多再过 60 秒（每分钟刷新）「Critical」组里出现这台设备，种类「Offline」，说明「Offline for N minutes」（N 为整分钟）；点它打开这台设备的详情。重新运行采集端后，下一次刷新时这一行消失 | 未验证 |
+| 19.4 | 读屏 | 打开 TalkBack（iOS VoiceOver），在 Attention 上逐行滑动 | 组名作为「标题」读出；每行读出级别、种类、标题和说明，例如「Warning, Alert, 中文规则 🚀: 客厅电脑 🖥️, Firing and not acknowledged, …」 | 未验证 |
+
+## 20. 端到端走查（p4-03 Task 17，计划的模拟器步骤）
+
+计划的 Task 17 要在安卓模拟器上把整个 App 走一遍，并把结果写进一个空提交。按用户决定 2，本机没有模拟器，所以改为本节，由用户以后实测（预检 B4）。每行对应计划的一步，已有专门检查的地方写明行号，那些行的「做法」照做；本节只补计划里有、前面各节没有的期望。计划的 Step 5 后半（只有第 1 期接口的旧服务端隐藏「关注」标签）按用户决定 1 和预检 A1 删除：App 只连接 v0.6.0 及以上的服务端，它们都有 `GET /api/v1/attention`。Step 11（把结果写进提交说明）由本清单的「结果」列代替。
+
+先做第 1 节的准备和 6.1（至少一台在线的采集端；没有采集端时 20.2–20.4 做不了，写「未验证：没有采集端」）。
+
+| # | 检查 | 做法 | 期望 | 结果 |
+|---|---|---|---|---|
+| 20.1 | Step 1：构建并配对 | 按 1.2 构建；按 1.5 取配对链接，按 1.6 用 `adb shell am start` 发送深链；在确认页勾选明文 http 后点「Pair」 | 进入 Overview（同 5.1） | 未验证 |
+| 20.2 | Step 2：总览 | 6.1 的采集端在线时停在 Overview：<br>1. 看顶部服务端卡片和四个数字，并排打开网页面板总览；<br>2. 盯住设备卡片 30 秒；<br>3. 在搜索框输入设备名的一部分，再清空；<br>4. 有分组时点一个分组，再点「All groups」；<br>5. 排序切到「Name」；<br>6. 下拉；<br>7. 点「Failing probes」，返回；点「Firing alerts」。 | 1. 卡片写服务端名、「Signed in as admin」和「Connected」；四个数字与面板相同（13.1）。<br>2. CPU、内存、磁盘的数字和用量条随实时事件变化（每台设备最多每 5 秒一次），不用下拉。<br>3–5. 列表只剩匹配的设备、按分组筛选、按名称排序（13.3）。<br>6. 出现系统的刷新圈，松手后消失。<br>7. 打开探测列表「Probes」；切到 Alerts 标签（13.4） | 未验证 |
+| 20.3 | Step 3：设备详情 | 在 Overview 点一台在线设备，依次做 16.1、16.2、16.5、12.4、12.5、16.6、16.7；有条件时做 16.9（装了 Docker 的 Linux 采集端） | 原生头部标题是设备名；实时数字约每秒变化；四张曲线有数据，切到「7 d」「30 d」时重新加载；TalkBack 聚焦 CPU 曲线时读出「CPU usage, last 24 hours. CPU: lowest …, average …, highest …, latest …, steady.」之类（中文系统下为中文）；「Show data」展开文字统计；分盘、网卡、探测、最近告警、硬件各节有内容；Windows 采集端的「Load」写「Not supported」；Linux 加 Docker 的采集端有「Containers」一节；「Open in the web panel」用浏览器打开 `http://10.0.2.2:4399/devices/<ID>` | 未验证 |
+| 20.4 | Step 4：告警 | 1. 以 `admin` 登录，停在 Alerts 标签的「Firing」；<br>2. 在面板按 6.1 第 4 步再建一条规则（名称换成「中文规则 3」，条件 `cpu.usage` `>` `1` 也可以），等它触发；<br>3. 左滑这条告警点「Acknowledge」；<br>4. 点开它，点「Device」一行，返回；<br>5. 切到「History」，再切回「Firing」；在面板把这条规则的阈值改成 `1000`（或删除规则），等告警恢复，再切到「History」；<br>6. 按 14.3 以查看者登录，看 Alerts。 | 2. 不用下拉，告警出现在进行中列表顶部；行的左边是级别色条，行内有「Warning」或「Critical」徽章（与规则级别一致）。<br>3. 行上立即出现「Acknowledged by admin」（14.1）。<br>4. 详情页打开设备详情（14.5）。<br>5. 告警恢复后从「Firing」消失，不用下拉；「History」里出现这条告警，写「Resolved · …」。<br>6. 左滑没有按钮，详情页写「Only operators and administrators can acknowledge alerts.」（14.3） | 未验证 |
+| 20.5 | Step 5：需要关注 | 做 19.1、19.2 | 底部有「Attention」标签，列表与面板 `/attention` 一致（旧服务端的部分已删除，见本节开头） | 未验证 |
+| 20.6 | Step 6：离线与缓存 | 1. 打开 Overview 和一台设备的详情，等数据加载完；<br>2. 停在设备详情上打开飞行模式，等 30 秒；返回 Overview 再看；<br>3. 从最近任务里划掉 App，仍在飞行模式下重新打开；<br>4. 关闭飞行模式。 | 2. 两页都出现黄色横幅「You are offline」和「Showing data from N min ago.」（中文「当前离线」「显示的是 N 分钟前的数据。」），数据仍在；实时状态变为「Reconnecting…」。<br>3. 总览直接显示缓存的设备和数字，带离线横幅，没有空白的加载页（同 11.1）。<br>4. 几秒内横幅消失，数据刷新，实时状态回到「Connected」 | 未验证 |
+| 20.7 | Step 7：前后台 | 服务端不记录实时流的连接，所以用一个只记录流开关的代理看：<br>1. 把下面的代码存为 `$DEV/stream-log.mjs`，`node "$DEV/stream-log.mjs"` 启动（一直开着）；<br>2. 在 App 的 Settings →「Manage servers」→「Add a server」→「Enter the address manually」，地址 `http://10.0.2.2:4401`，勾选明文警告，选「Use a password」用 `admin` 登录（这是一个新地址，列表里会多一个服务端）；<br>3. 停在 Overview，按 Home 键，在面板按 6.1 第 4 步再建一条规则（名称「后台规则」），等它在面板触发；10 秒后回到 App，切到 Alerts；<br>4. 做完在「Manage servers」里移除 `10.0.2.2:4401` 这一条，按 Ctrl+C 停掉代理，在面板删除「后台规则」。<br>代理代码：<br>`import http from 'node:http'; http.createServer((req, res) => { const stream = req.url.startsWith('/api/v1/stream'); const up = http.request({ host: '127.0.0.1', port: 4399, path: req.url, method: req.method, headers: req.headers }, (r) => { if (stream) console.log(new Date().toISOString(), 'stream open', r.statusCode); res.writeHead(r.statusCode, r.headers); r.pipe(res); }); up.on('error', () => { res.writeHead(502); res.end(); }); res.on('close', () => { if (stream) console.log(new Date().toISOString(), 'stream closed'); up.destroy(); }); req.pipe(up); }).listen(4401, '0.0.0.0');` | 按 Home 键后几秒内代理打印「stream closed」；回到 App 时打印「stream open 200」，实时状态短暂「Connecting…」后回到「Connected」（5.4）。在后台时触发的「后台规则」告警在切到 Alerts 后已在进行中列表里，不用下拉（重新连上后自动补数据） | 未验证 |
+| 20.8 | Step 8：生物识别 | 按第 17 节开头录入指纹，做 17.1、17.3、17.9 | 冷启动出现「OmniViewPlus is locked」并弹出系统验证，`adb -e emu finger touch 1` 后进入；后台 6 分钟回来再次锁定，不足 5 分钟回来不锁 | 未验证 |
+| 20.9 | Step 9：外观、语言、多服务端 | 1. 做 18.2，再在「Appearance」依次选「Dark」「Light」「System」（8.6）；<br>2. 按第 18 节开头加服务端 B，做 18.4；<br>3. 在 B 的 Overview 停一会儿，切回 A，按 18.5 移除 B；再按第 18 节开头把 B 加回来，看它的 Overview。 | 1. 立即生效，各页面没有英文或中文残留（规格 14.9）。<br>2. 切换后底部标签回到 Overview，数据换成另一个服务端的，没有一帧旧服务端的数据。<br>3. 移除前有确认框；加回 B 后先显示加载占位，再显示 B 的数据，不会先闪一下移除前缓存的设备列表（移除时缓存一起删掉了） | 未验证 |
+| 20.10 | Step 10：iOS | 需要 Mac，不需要 Apple 开发者账号：按 1.7 在 iOS 26 或更新的模拟器上运行，重做 20.2、20.3、20.4、20.9；再做 8.3 和 17.16 | 卡片和数字块是液态玻璃（8.1）；曲线正常绘制；左滑确认跟手；打开「降低透明度」后卡片变为不透明（8.3）；面容 ID 用 `Features → Face ID → Enrolled` 与 `Matching Face` 按 20.8 验证（17.16） | 未验证（无 Mac） |
