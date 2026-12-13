@@ -8,7 +8,7 @@ import { isApiError } from '@/api/errors';
 import { hubQueryKey } from '@/api/query';
 import type { RangeKey } from '@/charts/ranges';
 import { FreshnessBanner } from '@/components/FreshnessBanner';
-import { useDevice, useDeviceLive } from '@/data/device';
+import { useDevice, useDeviceAlerts, useDeviceLive, useDeviceProbes, useInventory } from '@/data/device';
 import { indexLatest } from '@/data/deviceModel';
 import { useActiveHubId } from '@/data/useHubQuery';
 import { panelDeviceUrl, parseIdParam } from '@/navigation/links';
@@ -16,9 +16,14 @@ import { useStackScreenOptions } from '@/navigation/stackColors';
 import { useActiveHub } from '@/stores/hubs';
 import { EmptyState, ErrorState, Screen, SkeletonList } from '@/ui';
 
+import { ProbesSection, RecentAlertsSection } from './ActivitySections';
 import { DeviceCharts } from './DeviceCharts';
 import { DeviceHeader } from './DeviceHeader';
+import { HardwareSection } from './HardwareSection';
 import { LiveCards } from './LiveCards';
+import { ResourceSections } from './ResourceSections';
+import { RouterSection } from './RouterSection';
+import { SnapshotSections } from './SnapshotSections';
 
 /**
  * One device (/device/<id>), pushed over the tab bar on the root stack, with
@@ -33,6 +38,9 @@ export default function DeviceScreen() {
   const hubId = useActiveHubId();
   const client = useQueryClient();
   const detail = useDevice(id);
+  const probes = useDeviceProbes(id);
+  const alerts = useDeviceAlerts(id);
+  const inventory = useInventory(id);
   const live = useDeviceLive(id);
   const [range, setRange] = useState<RangeKey>('1h');
   // Only a pull shows the refresh spinner, not the refetches live events cause.
@@ -45,8 +53,15 @@ export default function DeviceScreen() {
   const refresh = () => {
     if (id === null) return;
     setPulling(true);
-    const charts = client.refetchQueries({ queryKey: hubQueryKey(hubId ?? 'none', 'metrics', id), type: 'active' });
-    void Promise.allSettled([detail.refetch(), charts]).finally(() => setPulling(false));
+    const active = (kind: string) => client.refetchQueries({ queryKey: hubQueryKey(hubId ?? 'none', kind, id), type: 'active' });
+    void Promise.allSettled([
+      detail.refetch(),
+      probes.refetch(),
+      alerts.refetch(),
+      inventory.refetch(),
+      active('metrics'),
+      active('snapshot'),
+    ]).finally(() => setPulling(false));
   };
 
   let content: ReactNode;
@@ -69,7 +84,13 @@ export default function DeviceScreen() {
           onOpenPanel={hub ? () => void Linking.openURL(panelDeviceUrl(hub.baseUrl, data.device.id)) : undefined}
         />
         <LiveCards device={data.device} index={index} />
+        <RouterSection latest={data.latest} />
         <DeviceCharts device={data.device} range={range} onRangeChange={setRange} />
+        <ResourceSections index={index} />
+        <ProbesSection deviceId={data.device.id} query={probes} />
+        <RecentAlertsSection query={alerts} />
+        <HardwareSection query={inventory} />
+        <SnapshotSections deviceId={data.device.id} capabilities={data.device.capabilities} />
       </>
     );
   }

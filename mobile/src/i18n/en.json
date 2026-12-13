@@ -334,6 +334,7 @@
     "noProbes": "No probes on this device.",
     "recentAlerts": "Recent alerts",
     "noAlerts": "No alerts for this device.",
+    "alertA11y": "{{severity}}: {{title}}, {{when}}",
     "hardware": "Hardware",
     "noHardware": "The agent has not reported its hardware yet.",
     "hwCpu": "Processor",
@@ -382,6 +383,7 @@
     "routerLatency": "WAN latency",
     "routerLoss": "WAN packet loss",
     "routerConnections": "Connections",
+    "routerLastReported": "Last reported {{ago}}",
     "routerWifiClients": "Wi-Fi clients"
   },
   "probe": {

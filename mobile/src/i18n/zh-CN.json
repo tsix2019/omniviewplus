@@ -334,6 +334,7 @@
     "noProbes": "这台设备没有探测。",
     "recentAlerts": "最近告警",
     "noAlerts": "这台设备没有告警。",
+    "alertA11y": "{{severity}}：{{title}}，{{when}}",
     "hardware": "硬件清单",
     "noHardware": "采集端尚未上报硬件清单。",
     "hwCpu": "处理器",
@@ -382,6 +383,7 @@
     "routerLatency": "WAN 延迟",
     "routerLoss": "WAN 丢包率",
     "routerConnections": "连接数",
+    "routerLastReported": "最后上报于 {{ago}}",
     "routerWifiClients": "Wi-Fi 客户端"
   },
   "probe": {

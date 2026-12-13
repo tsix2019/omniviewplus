@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
 import { Linking } from 'react-native';
 
-import type { DeviceDetail, MetricSeries } from '@/api/types';
+import type { Alert, DeviceDetail, MetricSeries, Probe } from '@/api/types';
 import { renderWithProviders } from '@/test/render';
 import { queryParams, resetTestState, seedHub, testQueryClient, type FakeRequest, type FakeRoutes } from '@/test/fakeHub';
 
@@ -267,5 +267,275 @@ describe('DeviceScreen without a device', () => {
     fake.setRoute('GET /api/v1/devices/4', { body: detail() });
     await fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
     expect(await screen.findByText('nas.lan · 192.168.1.10')).toBeOnTheScreen();
+  });
+});
+
+const { router } = jest.requireMock('expo-router') as { router: Record<'push', jest.Mock> };
+
+const PROBE: Probe = {
+  id: 3,
+  device_id: 4,
+  runner: 'agent',
+  name: 'web check',
+  kind: 'http',
+  target: 'https://nas.lan',
+  interval_sec: 60,
+  timeout_sec: 10,
+  expect: '',
+  expect_status: 0,
+  severity: 'warning',
+  enabled: true,
+  params: {},
+  last_ok: false,
+  last_checked_at: NOW,
+  last_value: null,
+  agent_supported: true,
+  created_at: 1,
+};
+
+const ALERT: Alert = {
+  id: 9,
+  rule_id: 1,
+  device_id: 4,
+  device_name: 'nas',
+  key: 'k',
+  kind: 'metric',
+  severity: 'critical',
+  title: 'Disk almost full',
+  detail: '',
+  value: 97,
+  fired_at: NOW - 2 * MINUTE - 10_000,
+  resolved_at: null,
+  last_notified_at: 0,
+  acked_by: '',
+  acked_at: null,
+  facts: null,
+};
+
+/** The brief's device: a failing probe, a firing alert, hardware and a containers snapshot. */
+function fullRoutes(body: DeviceDetail = detail()): FakeRoutes {
+  return {
+    ...routes(body),
+    'GET /api/v1/devices/4/probes': {
+      body: {
+        items: [
+          { ...PROBE, id: 7, name: 'ping', kind: 'icmp', target: '1.1.1.1', last_ok: true },
+          PROBE,
+          { ...PROBE, id: 8, name: 'beat', kind: 'push', target: '', enabled: false },
+        ],
+        next_cursor: null,
+      },
+    },
+    'GET /api/v1/alerts': {
+      body: { items: [ALERT, { ...ALERT, id: 10, severity: 'warning', title: 'Offline', resolved_at: NOW - 3 * 3_600_000 }], next_cursor: null },
+    },
+    'GET /api/v1/devices/4/inventory': {
+      body: {
+        hardware: {
+          cpu: { model: 'Intel N100', cores: 4, threads: 4 },
+          memory: { total: 17_179_869_184, swap_total: 0 },
+          disks: [{ name: 'nvme0n1', model: 'WD SN770', size: 1_000_204_886_016, rotational: false }],
+        },
+        hardware_updated_at: 1,
+        netinfo: { private_ips: ['192.168.1.10'], public_ip: '203.0.113.7' },
+        netinfo_updated_at: 1,
+      },
+    },
+    'GET /api/v1/devices/4/snapshots/containers': {
+      body: {
+        kind: 'containers',
+        updated_at: NOW,
+        data: {
+          total: 1,
+          truncated: false,
+          containers: [
+            { id: 'abc', name: 'nginx', image: 'nginx:1.27', state: 'running', health: '', created_at: 1, ports: [], restarts: 0 },
+          ],
+        },
+      },
+    },
+  };
+}
+
+async function openFull(table: FakeRoutes = fullRoutes()) {
+  const fake = await open(table);
+  await screen.findByText('Intel N100');
+  return fake;
+}
+
+describe('DeviceScreen resources and activity', () => {
+  it('shows disks, interfaces, probes, alerts and hardware', async () => {
+    await openFull();
+    expect(screen.getByRole('header', { name: 'Disks' })).toBeOnTheScreen();
+    expect(screen.getByLabelText('/, 40%')).toBeOnTheScreen();
+    expect(screen.getByText('eth0')).toBeOnTheScreen();
+    expect(screen.getByText('web check')).toBeOnTheScreen();
+    expect(screen.getByText('✕ Failing')).toBeOnTheScreen();
+    expect(screen.getByText('Disk almost full')).toBeOnTheScreen();
+    expect(screen.getByText('16.0 GiB')).toBeOnTheScreen();
+
+    await fireEvent.press(screen.getByText('web check'));
+    expect(router.push).toHaveBeenLastCalledWith('/probe/3?device=4');
+    await fireEvent.press(screen.getByText('Disk almost full'));
+    expect(router.push).toHaveBeenLastCalledWith('/alert/9');
+  });
+
+  it('lists failing probes first and names their kind in the reader language', async () => {
+    await openFull();
+    const names = screen.getAllByRole('button').map((b) => b.props.accessibilityLabel as string);
+    const probes = names.filter((n) => /^(web check|ping|beat),/.test(n));
+    expect(probes).toEqual([
+      'web check, HTTP · https://nas.lan, ✕ Failing',
+      'ping, Ping (ICMP) · 1.1.1.1, ✓ OK',
+      'beat, Heartbeat (push), Paused',
+    ]);
+  });
+
+  it('reads out the severity and state of each recent alert', async () => {
+    await openFull();
+    expect(screen.getByRole('button', { name: 'Critical: Disk almost full, Firing · 2 min ago' })).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: 'Warning: Offline, Resolved · 3 h ago' })).toBeOnTheScreen();
+  });
+
+  it('shows the hardware rows the agent reported, addresses only in memory', async () => {
+    await openFull();
+    expect(screen.getByText('4 cores, 4 threads')).toBeOnTheScreen();
+    expect(screen.getByText('Disk nvme0n1')).toBeOnTheScreen();
+    expect(screen.getByText('WD SN770 · Solid-state')).toBeOnTheScreen();
+    expect(screen.getByText('203.0.113.7')).toBeOnTheScreen();
+    // No swap: no swap line.
+    expect(screen.queryByText(/^Swap/)).toBeNull();
+  });
+
+  it('says when nothing is there yet', async () => {
+    await open();
+    expect(await screen.findByText('The agent has not reported its hardware yet.')).toBeOnTheScreen();
+    expect(screen.getByText('No probes on this device.')).toBeOnTheScreen();
+    expect(screen.getByText('No alerts for this device.')).toBeOnTheScreen();
+    expect(await screen.findByText('The agent has not reported this yet.')).toBeOnTheScreen();
+  });
+
+  it('shows sensors and GPUs only when they are reported', async () => {
+    await open();
+    expect(screen.queryByRole('header', { name: 'Sensors' })).toBeNull();
+    expect(screen.queryByRole('header', { name: 'GPUs' })).toBeNull();
+    await resetTestState();
+    const latest = [
+      ...detail().latest,
+      { metric: 'temp.celsius', label: 'cpu', ts: NOW, value: 51.4 },
+      { metric: 'fan.rpm', label: 'fan1', ts: NOW, value: 1200 },
+      { metric: 'gpu.usage', label: 'GPU 0', ts: NOW, value: 30 },
+      { metric: 'gpu.mem_used', label: 'GPU 0', ts: NOW, value: 1024 ** 3 },
+      { metric: 'gpu.mem_total', label: 'GPU 0', ts: NOW, value: 4 * 1024 ** 3 },
+      { metric: 'diskio.read_bps', label: 'sda', ts: NOW, value: 4096 },
+      { metric: 'diskio.write_bps', label: 'sda', ts: NOW, value: 0 },
+    ];
+    screen.unmount();
+    await open(routes(detail({}, latest)));
+    expect(screen.getByRole('header', { name: 'Sensors' })).toBeOnTheScreen();
+    expect(screen.getByText('51 °C')).toBeOnTheScreen();
+    expect(screen.getByText('1200 rpm')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Usage, 30%')).toBeOnTheScreen();
+    expect(screen.getByText('Video memory 1.0 GiB of 4.0 GiB')).toBeOnTheScreen();
+    expect(screen.getByText('Read 4.0 KiB/s · Write 0 B/s')).toBeOnTheScreen();
+  });
+
+  it('refetches probes, alerts, hardware and snapshots on a pull', async () => {
+    const fake = await openFull();
+    await screen.findByText('nginx');
+    const count = (path: string) => fake.requests.filter((r) => r.path === path).length;
+    const paths = ['/api/v1/devices/4/probes', '/api/v1/alerts', '/api/v1/devices/4/inventory', '/api/v1/devices/4/snapshots/containers'];
+    const before = paths.map(count);
+    await act(async () => {
+      screen.getByTestId('device-screen').props.refreshControl.props.onRefresh();
+    });
+    await waitFor(() => expect(paths.map(count)).toEqual(before.map((n) => n + 1)));
+  });
+});
+
+describe('DeviceScreen snapshots', () => {
+  it('shows snapshot sections for announced capabilities only', async () => {
+    await openFull();
+    expect(await screen.findByRole('header', { name: 'Containers' })).toBeOnTheScreen();
+    expect(await screen.findByText('nginx')).toBeOnTheScreen();
+    expect(screen.getByText('1 container')).toBeOnTheScreen();
+    expect(screen.getByText('Running')).toBeOnTheScreen();
+    expect(screen.queryByRole('header', { name: 'Disk health' })).toBeNull();
+  });
+
+  it('survives snapshot documents with missing or null lists', async () => {
+    const table = fullRoutes(detail({ capabilities: ['snapshot.containers', 'snapshot.smart', 'snapshot.pools', 'snapshot.services'] }));
+    table['GET /api/v1/devices/4/snapshots/containers'] = {
+      body: { kind: 'containers', updated_at: NOW, data: { total: 0, truncated: false, containers: null } },
+    };
+    table['GET /api/v1/devices/4/snapshots/smart'] = { body: { kind: 'smart', updated_at: NOW, data: { disks: null } } };
+    table['GET /api/v1/devices/4/snapshots/pools'] = {
+      body: {
+        kind: 'pools',
+        updated_at: NOW,
+        data: { pools: [{ type: 'zfs', name: 'tank', health: 'resilvering', state: '', used: 0, total: 0, members: [] }] },
+      },
+    };
+    table['GET /api/v1/devices/4/snapshots/services'] = {
+      body: { kind: 'services', updated_at: NOW, data: { failed_units: null, pkg_manager: 'apt', pkg_updates: -1 } },
+    };
+    await openFull(table);
+    expect(await screen.findByText('0 containers')).toBeOnTheScreen();
+    expect(await screen.findByText('tank')).toBeOnTheScreen();
+    expect(screen.getByText('resilvering')).toBeOnTheScreen();
+    expect(await screen.findByText('No failed services')).toBeOnTheScreen();
+    expect(screen.getByText('Package updates (apt)')).toBeOnTheScreen();
+    expect(screen.getByText('Unknown')).toBeOnTheScreen();
+    expect(screen.getByRole('header', { name: 'Disk health' })).toBeOnTheScreen();
+  });
+});
+
+describe('DeviceScreen router section (P4-g)', () => {
+  const ROUTER: DeviceDetail['latest'] = [
+    { metric: 'cpu.usage', label: '', ts: NOW, value: 5 },
+    { metric: 'wan.up', label: 'wan', ts: NOW, value: 1 },
+    { metric: 'wan.latency_ms', label: 'wan:1.1.1.1', ts: NOW, value: 12.4 },
+    { metric: 'wan.loss_pct', label: 'wan:1.1.1.1', ts: NOW, value: 0 },
+    // A second WAN that was disabled ten minutes ago: its last value stays on the hub.
+    { metric: 'wan.up', label: 'wanb', ts: NOW - 10 * MINUTE, value: 1 },
+    { metric: 'conntrack.count', label: '', ts: NOW, value: 1500 },
+    { metric: 'conntrack.max', label: '', ts: NOW, value: 16384 },
+    { metric: 'wifi.clients', label: 'radio0:home', ts: NOW, value: 3 },
+    { metric: 'wifi.clients', label: 'radio1:home-5g', ts: NOW, value: 2 },
+  ];
+
+  it('is hidden on a device without router metrics', async () => {
+    await open();
+    expect(screen.queryByRole('header', { name: 'Router' })).toBeNull();
+  });
+
+  it('shows WAN state, latency, loss, connections and Wi-Fi clients', async () => {
+    await open(routes(detail({}, ROUTER)));
+    expect(screen.getByRole('header', { name: 'Router' })).toBeOnTheScreen();
+    expect(screen.getByLabelText('WAN wan, ✓ Up')).toBeOnTheScreen();
+    expect(screen.getByLabelText('WAN latency, wan · 1.1.1.1, 12 ms')).toBeOnTheScreen();
+    expect(screen.getByLabelText('WAN packet loss, wan · 1.1.1.1, 0%')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Connections, 1500 of 16384')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Wi-Fi clients, 5')).toBeOnTheScreen();
+    expect(screen.getByLabelText('home-5g, radio1, 2')).toBeOnTheScreen();
+  });
+
+  it('says when a router value stopped coming', async () => {
+    await open(routes(detail({}, ROUTER)));
+    expect(screen.getByLabelText('WAN wanb, Last reported 10 min ago, ✓ Up')).toBeOnTheScreen();
+    expect(screen.queryByText(/Last reported/, { exact: false })).toBeOnTheScreen();
+    expect(screen.getAllByText(/Last reported/)).toHaveLength(1);
+  });
+
+  it('marks nothing on an offline router whose values are all equally old', async () => {
+    const old = ROUTER.filter((v) => v.label !== 'wanb').map((v) => ({ ...v, ts: NOW - 60 * MINUTE }));
+    await open(routes(detail({ online: false, status: 'offline', last_seen: NOW - 60 * MINUTE }, old)));
+    expect(screen.getByLabelText('WAN wan, ✓ Up')).toBeOnTheScreen();
+    expect(screen.queryByText(/Last reported/)).toBeNull();
+  });
+
+  it('says so when the router reports no WAN', async () => {
+    await open(routes(detail({}, [{ metric: 'dhcp.leases', label: '', ts: NOW, value: 4 }])));
+    expect(screen.getByText('No WAN interface reported.')).toBeOnTheScreen();
   });
 });
