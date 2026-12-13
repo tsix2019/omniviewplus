@@ -267,6 +267,30 @@
 - **只读绑定挂载的递归性（2026-12-13 核实，Docker 官方文档）**：只读绑定挂载对其下的子挂载也只读（递归只读）需要 Linux 5.12 及更新内核；更旧的内核上「submounts are automatically mounted as read-write by default」（docs.docker.com/engine/storage/bind-mounts）。Docker Engine 25.0.0 起才支持递归只读，并把只读绑定挂载默认改为递归只读（docs.docker.com/engine/release-notes/25.0）。所以在内核早于 5.12 或引擎早于 25.0 的 NAS 上，`/:/host/root:ro,rslave` 下已挂载的数据卷从一开始就在采集端容器里可写（只要权限或 ACL 允许 UID 10001）；DSM 7.x 常见 4.4 或 5.10 内核，许多 QTS 5 机型也早于 5.12（按机型未核实）。第 3 期计划 3 任务 12 的逐台清单须加入：`uname -r`；`docker version`（服务端引擎版本）；在采集端容器里以 UID 10001 做写入测试，例如 `docker exec ovp-agent touch /host/root/volume1/ovp-write-test`（群晖；威联通用 `/host/root/share/CACHEDEV1_DATA`，unRAID 用 `/host/root/mnt/user`，飞牛与 CasaOS 换成各自的数据卷与容器名 `omniviewplus-agent`），记录结果后在宿主机上删除测试文件。另加：群晖 `.env` 所在共享文件夹的 ACL 是否让其他用户能读到该文件；飞牛停止并启动应用是否会新建容器（`env_file` 只在创建时读取）。
 - **官网平台页的写法（2026-12-13，第 3 期计划 3 任务 10）**：六个 NAS 页面一律标「未验证」。群晖页提醒用「停止」而不是「清理」（清理是否删除命名卷未核实），采集端容器的 `.env` 以 0600 权限写入且令牌不出现在命令行上；Container Manager 是否读取 `.env`、DSM 上的 `rslave`、`docker.sock` 的属组列为待核实。面板文字统一为：「添加设备」给出一次性的设备令牌，「新建注册令牌」是另一个按钮。
 
+### Proxmox、Helm 与包管理器核实记录（第 3 期计划 4）
+
+- **Proxmox VE（2026-12-13，第 3 期计划 4 任务 1；没有连接真实节点，也没有访问社区仓库）**：
+  - 按决定 P3-m 分成两份。本仓库的 `packaging/proxmox/omniviewplus-lxc.sh` 不依赖社区引擎，也不下载或运行其他脚本：先用 OpenSSL 校验 `SHA256SUMS.sig`（Ed25519，公钥和自检向量与 `install-hub.sh` 相同，拒绝全零占位公钥，没有回退），再核对压缩包的 SHA-256，之后才执行 `pct create`。脚本只从标签地址下载运行（如 `…/v0.5.0/packaging/proxmox/omniviewplus-lxc.sh`），不用 `main`。
+  - 容器是非特权的 Debian 13，带 `nesting=1`（服务单元的 systemd 沙箱需要），默认 1 核、512 MB 内存、4 GB 磁盘，目录布局与 `install-hub.sh` 相同。按决定 P3-z，容器中的服务端是二进制安装，不设 `OVP_INSTALL_TYPE`，用签名自升级。
+  - `packaging/proxmox/community/` 是准备提交给 community-scripts 的副本，遵循社区引擎的约定：`fetch_and_deploy_gh_release`、不校验签名、引擎取自 `main`、安装类型为 `package`、用 `update` 升级。脚本第 2 行指向 `community-scripts/DevScripts/main`（开发仓库原名 `ProxmoxVED`）。两份的差异见 `packaging/proxmox/SUBMITTING.md`。
+  - 未核实：与社区现行模板的比对（预检 D1）没有做，列为 `SUBMITTING.md` 中提交前的第一步。计划中关于社区引擎的说法（支持 PVE 8.0–8.9 与 9.0–9.2、收录门槛、容器内 `update` 先查询 community-scripts.org）都没有核实；本仓库的脚本不用该引擎，所以平台页没有写这个版本范围。`pct`、`pveam`、`pvesm` 的命令形式与输出列，PVE 8 和 arm64 移植版上是否提供 `debian-13-standard` 模板，以及加固的 `ovp-hub.service` 能否在带 `nesting=1` 的非特权容器中启动，都要在真机上确认。
+- **Helm chart（2026-12-13，任务 2、3；在 Docker 中用固定版本的 helm 4.3.3、3.19.0 和 kubeconform v0.8.0 实测渲染，没有在集群上安装）**：
+  - `helm lint --strict` 与 `helm template` 在 Helm 4.3.3 和 3.19.0 下都通过，kubeconform 校验无错误。chart 以 OCI 制品发布到 `ghcr.io/tsix2019/charts/omniviewplus`（规格第 5 节），打包用 `helm package --version X --app-version X`。平台页要求 Helm 3.8 或更新版本，因为 chart 以 OCI 制品分发。
+  - 采集端 DaemonSet 要用 hostNetwork、hostPID 和 hostPath，所以命名空间须允许 Pod 安全标准的 `privileged` 级别，但没有一个容器是特权容器。kubelet 以 root、0755 创建 hostPath 目录，`fsGroup` 对 hostPath 不生效，所以由一个只带 `CHOWN` 能力的 init 容器接管这个空目录。状态目录按决定 P3-n 用 `/var/lib/ovp-agent-k8s`，避免与节点上的原生安装共用设备身份。
+  - ICMP 探测能否工作取决于节点的 `net.ipv4.ping_group_range`；chart 不添加 `NET_RAW`。
+  - StatefulSet 的 `volumeClaimTemplates` 不能修改，`helm upgrade` 改卷大小、StorageClass 或已有卷会失败。`--reuse-values` 重放已安装版本的取值、忽略新 chart 的默认值，所以文档改用 `-f ovp-values.yaml`。
+  - `kubectl create secret generic --from-env-file` 写入的令牌不带结尾换行（kubectl v1.36.1 `--dry-run=client` 实测）；`--from-file=…=/dev/stdin` 在 Windows 上失败。
+  - 未核实（需要集群）：只读根文件系统下的服务端、kubelet 创建的 hostPath 上的 chown、经 `HostToContainer` 传播挂载时 `HOST_ROOT` 下的指标、`ClusterFirstWithHostNet` 能否解析服务端的 Service。
+- **包管理器（2026-12-13，任务 6；用按摘要固定的 GoReleaser v2.20.6 镜像离线跑快照构建实测）**：
+  - 按决定 P3-l，`homebrew_casks`、`scoops`、`winget` 三段都设 `skip_upload: true`，只在 `dist/` 中生成清单，任何模板都不读取令牌；推送由正式发布之后单独的 `packages` 作业完成，跳过预发布。
+  - `goreleaser jsonschema`：用到的键都存在，各段都是 `additionalProperties: false`；`winget` 必须填 `publisher`、`repository`、`short_description`、`license`，不上传也要填 `repository`。弃用项：`hooks.*.install` 改为 `install_steps`（v2.19 起），`binary` 改为 `binaries`。Homebrew cask 没有许可证字段。
+  - 生成的 cask 有 4 个 `sha256`（macOS 与 Linux 各 arm、intel）。去隔离属性的钩子按 GoReleaser 文档写作 `{{ .StagedPath }}` 加 `run`，渲染为 `postflight_steps` 中的 `"{{staged_path}}/ovp-agent"`。Scoop 清单含 Windows `64bit` 与 `arm64` 两个 zip。WinGet 生成 3 个文件（清单版本 1.28.0），`InstallerType: zip`、`NestedInstallerType: portable`、`PortableCommandAlias: ovp-agent`。
+  - 清单不是发布附件，也不进 `SHA256SUMS`：GoReleaser v2.20.6 源码中，上传和校验和都只取 `ReleaseUploadableTypes()`，其中没有 cask、Scoop 和 WinGet 类型。实测 `SHA256SUMS` 仍为 28 行，11 个未压缩的采集端二进制与改动前逐字节一致。
+  - 压缩包不能逐字节复现（文件 mtime 和 gzip、zip 头每次都不同），重跑发布作业会得到哈希不同的压缩包，所以 `packages` 作业推送前用验签后的 `SHA256SUMS` 核对清单中的哈希。
+  - Homebrew 的 Caskroom 属于普通用户，root 预检会拒绝用它注册服务。按决定 P3-k，Homebrew 只提供命令行工具，服务用 `install.sh` 安装；只有 Windows（Scoop、WinGet）写包管理器标记。计划中「`zap :not_required` 需要 Homebrew 7.0.11」的说法可疑（预检 D3），已从文档中删去。
+  - 未核实（需要真机或账号）：Homebrew 是否替换 `{{staged_path}}`，`postflight_steps` 与 `zap :not_required` 在现行 Homebrew 上是否可用，Linux 上能否安装 cask；WinGet 清单能否通过 `winget-pkgs` 的校验，`--scope machine` 时便携包的路径；Scoop `--global` 是否装到 `%ProgramData%\scoop\apps`。
+- **官网平台页的写法（2026-12-13，第 3 期计划 4 任务 8–10）**：Proxmox VE、Kubernetes、包管理器三个页面一律标「未验证」，写明「自 v0.5.0 起提供」。安装总览页的支持矩阵链接全部安装页面，并照抄各页的验证状态；`check-docs` 第 7 项检查保证每个平台页都在两种语言的总览页和侧边栏「安装」分组中出现。
+
 ## 10. 来源
 
 **多节点监控**
