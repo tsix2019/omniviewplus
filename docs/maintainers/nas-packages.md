@@ -195,29 +195,48 @@ so the store must do exactly what the pinned source does:
 
 - Only regular files and directories with clean names below `casaos/` are
   allowed.
-- Every `.yml`/`.yaml` file must equal one of the source's app files, compared
-  as parsed YAML. The only differences allowed are the release version and
-  the service-level `x-casaos` blocks, which the v2 build strips and Compose
-  ignores. So a store with a remote `build:`, `privileged: true`, another
-  `entrypoint`, an extra mount or an extra service is refused.
+- Every `.yml`/`.yaml` file must sit at the path of a source app file and
+  equal that file, compared as parsed YAML. The only differences allowed are
+  the release version, and the removal of the service-level `x-casaos`
+  blocks (the v2 build strips them; Compose ignores them). Changing those
+  blocks is refused. So a store with a remote `build:`, `privileged: true`,
+  another `entrypoint`, an extra mount, an extra service, or one app's file
+  at the other app's path is refused.
 - In the generated `.json` files:
-  - an embedded Compose file must match a source Compose file;
+  - a mapping with a `services` key, in any spelling, must equal a source
+    Compose document in full, including the app-level `x-casaos` (hostname,
+    scheme, index, port_map and every `*-cmd` field);
+  - an `x-casaos` block must equal one of the source's;
   - keys that change what a container does (`build`, `privileged`,
-    `entrypoint`, `command`, `devices`, ...) are refused anywhere else.
-- Every `image` key (in any quoting style, and through escapes, aliases and
-  merge keys) must be `ghcr.io/tsix2019/omniviewplus-{hub,agent}:<version>`.
-- Every URL must be below `STORE_BASE_URL/` or appear verbatim in the
-  source. `javascript:` and `data:` URLs are refused.
-- Pictures must be PNG files (checked by their magic bytes) that are
-  byte-identical to the source's. SVG and every other file type are refused.
+    `entrypoint`, `command`, `volumes`, `devices`, ...) are refused anywhere
+    else, in any spelling;
+  - `hostname`, `scheme`, `index`, `port_map` and `*-cmd` keys elsewhere
+    must carry the source's value.
+- In every file:
+  - no two keys of a mapping may differ only by case;
+  - only the YAML core tags are allowed, so `!reset`, `!override` and other
+    tags that Compose acts on are refused;
+  - every `image` key (in any quoting style, and through escapes, aliases and
+    merge keys; other spellings refused) must be
+    `ghcr.io/tsix2019/omniviewplus-{hub,agent}:<version>`.
+- Every URL must appear verbatim in the source, or start with
+  `STORE_BASE_URL/` and stay below it after percent-decoding, with no dot
+  segments. Protocol-relative (`//host`), `javascript:` and `data:` URLs are
+  refused.
+- Pictures must be PNG files (checked by their magic bytes) at the path of a
+  source PNG, and byte-identical to it. SVG and every other file type are
+  refused.
 
 `site.yml` runs the same check again before it serves a store. It builds
 storecheck from the deployed commit, before any npm code runs, and compares
 the store with `packaging/casaos` of the release's tag. A store attached
-outside `nas.yml` is therefore not served unchecked.
+outside `nas.yml` is therefore not served unchecked. If a store fails a
+check, the site deploys without `/casaos/` and the run shows a warning. The
+step removes `/casaos/` from the build first, so a rejected store is never
+served, not even from an earlier build.
 
 If the real builder output trips one of these rules (another file type, a
-re-encoded icon, a reshaped Compose file), the store is not attached. The
+re-encoded icon, a reshaped Compose file, a different file layout), the store is not attached. The
 packages are still attached. Look at the output, then decide whether to
 relax the rule.
 

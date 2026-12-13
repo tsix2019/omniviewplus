@@ -121,20 +121,33 @@ jobs:
       # workflow afterwards; the site serves the store of the newest release
       # that has one under /casaos/, so users add .../casaos/store.json. The
       # archive is an unsigned convenience file (decision P3-h, not in
-      # SHA256SUMS), so its shape is checked before it is unpacked, and
-      # storecheck checks its content against packaging/casaos of the
-      # release's tag (after set-version.sh), with the same rules as nas.yml's
-      # store-check job, so an asset attached outside nas.yml is not served
-      # unchecked. Added after the link check, like the OpenWrt feed; only the
-      # deploying run needs it.
+      # SHA256SUMS), so storecheck checks its content against packaging/casaos
+      # of the release's tag (after set-version.sh), with the same rules as
+      # nas.yml's store-check job, and its shape is checked again before it
+      # is unpacked; an asset attached outside nas.yml is not served
+      # unchecked. A store that fails any check is not served: the step warns
+      # and the rest of the site still deploys, without /casaos/. /casaos/ is
+      # removed from the build first, so nothing from an earlier build or
+      # from site/public can be served instead (each Pages deploy replaces
+      # the whole site). Errors of gh or git still fail the step. Added after
+      # the link check, like the OpenWrt feed; only the deploying run needs
+      # it. The base URL is nas.yml's STORE_BASE_URL; keep the two equal.
       - name: Add the CasaOS / ZimaOS app store
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
+          STORE_BASE_URL: https://tsix2019.github.io/omniviewplus/casaos
         run: |
           set -eu
           dist=site/.vitepress/dist
+          rm -rf "$dist/casaos"
           work=$(mktemp -d)
+          # reject REASON: serve no store, keep deploying the rest.
+          reject() {
+            rm -rf "$dist/casaos"
+            echo "::warning::the app store of ${found:-no release} is not served: $1. The site is deployed without /casaos/."
+            exit 0
+          }
           # The newest release may still be waiting for its store.
           tags=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 10 --exclude-drafts --exclude-pre-releases \
             --json tagName --jq '.[].tagName')
@@ -151,8 +164,7 @@ jobs:
             exit 0
           fi
           if ! printf '%s\n' "$found" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+'; then
-            echo "::error::release $found is not vMAJOR.MINOR.PATCH; its store is not served"
-            exit 1
+            reject "the release tag is not vMAJOR.MINOR.PATCH"
           fi
           gh release download "$found" --repo "$GITHUB_REPOSITORY" --pattern casaos-store.tar.gz --dir "$work"
           archive="$work/casaos-store.tar.gz"
@@ -160,39 +172,32 @@ jobs:
           mkdir "$work/src"
           git archive "refs/tags/$found" packaging/casaos | tar -x -C "$work/src"
           sh "$work/src/packaging/casaos/set-version.sh" "${found#v}" "$work/src/packaging/casaos"
-          "$RUNNER_TEMP/storecheck" -version "${found#v}" -source "$work/src/packaging/casaos" \
-            -base-url https://tsix2019.github.io/omniviewplus/casaos "$archive"
+          if ! "$RUNNER_TEMP/storecheck" -version "${found#v}" -source "$work/src/packaging/casaos" \
+            -base-url "$STORE_BASE_URL" "$archive"; then
+            reject "storecheck refused it (see above)"
+          fi
           # Only regular files and directories ('-' or 'd' in the verbose
           # listing), all below casaos/, no absolute path, no '..'.
-          tar -tzf "$archive" >"$work/names"
+          tar -tzf "$archive" >"$work/names" || reject "it is not a tar.gz archive"
           tar -tvzf "$archive" | cut -c1 >"$work/types"
-          test -s "$work/names"
-          test "$(wc -l <"$work/names")" -eq "$(wc -l <"$work/types")"
+          [ -s "$work/names" ] || reject "it is empty"
+          [ "$(wc -l <"$work/names")" -eq "$(wc -l <"$work/types")" ] || reject "an entry name cannot be checked"
           if grep -qvE '^[-d]$' "$work/types"; then
-            echo "::error::casaos-store.tar.gz of $found has entries that are not regular files or directories"
-            exit 1
+            reject "it has entries that are not regular files or directories"
           fi
           while IFS= read -r name; do
             case "$name" in
-              /* | ../* | */../* | */.. | .. | *\\*)
-                echo "::error::casaos-store.tar.gz of $found has an unsafe path"
-                exit 1
-                ;;
+              /* | ../* | */../* | */.. | .. | *\\*) reject "it has an unsafe path" ;;
               casaos | casaos/*) ;;
-              *)
-                echo "::error::casaos-store.tar.gz of $found has paths outside casaos/"
-                exit 1
-                ;;
+              *) reject "it has paths outside casaos/" ;;
             esac
           done <"$work/names"
           mkdir "$work/x"
-          tar -xzf "$archive" -C "$work/x" --no-same-owner --no-same-permissions
+          tar -xzf "$archive" -C "$work/x" --no-same-owner --no-same-permissions || reject "it does not unpack"
           if [ -n "$(find "$work/x" \( ! -type f ! -type d \) -o \( -type f -links +1 \) | head -n 1)" ]; then
-            echo "::error::casaos-store.tar.gz of $found unpacked to links or special files"
-            exit 1
+            reject "it unpacked to links or special files"
           fi
-          test -s "$work/x/casaos/store.json"
-          rm -rf "$dist/casaos"
+          [ -s "$work/x/casaos/store.json" ] || reject "it has no casaos/store.json"
           mv "$work/x/casaos" "$dist/casaos"
           echo "added the app store of $found ($(find "$dist/casaos" -type f | wc -l) files)"
 
