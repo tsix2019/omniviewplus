@@ -368,3 +368,30 @@ iOS 各行需要 Mac。iOS 模拟器访问本机服务端用 `localhost`：服�
 |---|---|---|---|---|
 | 21.1 | store 渠道合并后的权限 | 按本节做法，`<渠道>` 为 `store` | 有：`INTERNET`、`CAMERA`、`USE_BIOMETRIC`、`USE_FINGERPRINT`、`ACCESS_NETWORK_STATE`、`ACCESS_WIFI_STATE`、`DETECT_SCREEN_CAPTURE`、`VIBRATE`、`POST_NOTIFICATIONS`、`RECEIVE_BOOT_COMPLETED`（expo-notifications、expo-task-manager、WorkManager）、`WAKE_LOCK`（firebase-messaging、WorkManager）、`com.google.android.c2dm.permission.RECEIVE`（firebase-messaging）、`FOREGROUND_SERVICE`（WorkManager）、`com.tsix2019.omniviewplus.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`（androidx.core）。<br>没有：`REQUEST_INSTALL_PACKAGES`、`SYSTEM_ALERT_WINDOW`、`com.google.android.gms.permission.AD_ID`、`READ_EXTERNAL_STORAGE`、`WRITE_EXTERNAL_STORAGE`、`READ_MEDIA_IMAGES`。<br>列表之外的权限原样抄进「结果」栏，由维护者判断是加进 `scripts/check-manifest.mjs` 的允许列表（写明原因）还是在 `app.config.ts` 里屏蔽 | 未验证 |
 | 21.2 | direct 渠道合并后的权限 | 按本节做法，`<渠道>` 为 `direct` | 与 21.1 相同，另外多一个 `REQUEST_INSTALL_PACKAGES`（只有 direct 渠道能安装下载的更新）；同样没有 `SYSTEM_ALERT_WINDOW`、`AD_ID` 和三个存储与媒体权限 | 未验证 |
+
+## 22. 推送能力与注册（p4-04 Task 6）
+
+本机已经验证过的（Jest，不必重做）：
+- 能否收原生推送：安卓要求构建时带了 `google-services.json`（`extra.fcm`），否则为「noFcm」；iOS 要求以 `OVP_IOS_PUSH=1` 构建（`extra.iosPush`，决定 P4-r）**并且**内嵌描述文件有 `aps-environment`，否则为「noApns」。默认的 iOS 构建根本不去读描述文件；读描述文件出错时按「noApns」处理，不会崩溃。
+- 只上报原生令牌：APNs 令牌是 32–200 位十六进制（转成小写），FCM 令牌是 1–4096 个可打印 ASCII 字符，规则与服务端相同；`ExponentPushToken[…]` 一律拒绝。错误信息里不带令牌。令牌不写日志、不进查询键、不写磁盘：磁盘上只存每个服务端的回答（`ovp.pushStatus.v1`：是否已注册、有没有可用中继、上次的错误键和时间）。
+- 没有可用中继时（所有已登录的服务端都报告 `push_available: false`），开启推送直接返回「unavailable」：不建渠道、不弹权限框、不取令牌（用户决定 3、P4-c）。服务端是否有中继，配对或登录时从会话的 `hub.push_available` 记下，之后每次 `PUT /api/v1/mobile/push` 的回答都会更新。
+- 开启顺序：先建三个安卓渠道（`ovp_alerts`、`ovp_critical`、`ovp_ongoing`），再等 App 锁的遮挡消失，才请求通知权限；权限被拒或取不到令牌时推送保持关闭。重新注册（启动、偏好改变、新会话）从不弹权限框。
+- 服务端暂时连不上时，保留它上一次的回答（是否已注册、有没有中继），只记错误（P4-k：中继或服务端暂时不可用，令牌保留）。关闭推送时注销失败的服务端，下次启动重试注销。
+- 新会话（新服务端、同地址重新配对、换用户登录）保存后立即记录 `push_available`；推送开着时立即向所有服务端重新注册，新会话不用等下次启动。移除服务端时 App 调用 `DELETE /api/v1/mobile/self`，服务端连同这台手机的推送令牌一起删除；被服务端退出（401）时会话本来就已失效。
+
+下面各行需要通知设置页（p4-04 Task 11）和真实的推送条件：Firebase 项目、Apple 付费开发者账号和推送中继，v0.6.0 都不准备（用户决定 3、P4-c）。没有这些条件的行写「未验证」和原因。不要把推送令牌贴进本文件，也不要贴进 issue 或截图。
+
+| # | 检查 | 做法 | 期望 | 结果 |
+|---|---|---|---|---|
+| 22.1 | 没有 FCM 的安卓构建 | 用第 1.2 行的开发构建（没有 `google-services.json`），打开通知设置页 | 没有推送开关，没有系统的通知权限弹窗，只有改用 ntfy、Bark 等自托管渠道的说明；App 不崩溃 | 未验证 |
+| 22.2 | 默认的 iOS 构建（没有 `OVP_IOS_PUSH`） | 需要 Mac：按 1.7 运行，打开通知设置页 | 同 22.1，没有推送开关、没有权限弹窗、不崩溃（P4-r） | 未验证（无 Mac） |
+| 22.3 | 服务端没有中继 | 用带 FCM 的构建（需要 Firebase 项目）连接第 1.3 行的服务端（没有启用的 App 渠道），打开通知设置页 | 推送入口隐藏，从不弹通知权限框；页面引导改用自托管渠道 | 未验证（无 Firebase） |
+| 22.4 | 安卓 13+ 首次开启推送 | 带 FCM 的构建；服务端在面板里加一个 App 渠道（需要推送中继）；在通知设置页打开推送 | 系统权限框之前，「设置 → 应用 → OmniViewPlus → 通知」里已有「Alerts」「Critical alerts」「Ongoing critical alert」三个渠道（中文系统下为「告警」「严重告警」「持续中的严重告警」）；同意后开关保持打开 | 未验证（无 Firebase、无中继） |
+| 22.5 | 上报的是原生令牌 | 22.4 之后在电脑上 `curl -s -b "$DEV/cookies" http://localhost:4399/api/v1/me/mobile-devices` | 这台手机 `push_enabled` 为 `true`、`push_provider` 为 `fcm`（iPhone 为 `apns`）；响应里没有令牌本身。`adb logcat -d` 和服务端日志里搜不到令牌 | 未验证（无 Firebase、无中继） |
+| 22.6 | 真实推送送达 | 让一个告警触发：App 在前台、在后台、被从最近任务里划掉各做一次 | 30 秒内收到推送（ROADMAP 第 4 期验收标准）；严重告警走「Critical alerts」渠道 | 未验证（无 Firebase、无中继，用户决定 3） |
+| 22.7 | iOS 真实推送 | 需要 Mac 和 Apple 付费开发者账号：以 `OVP_IOS_PUSH=1` 构建并用带推送的描述文件签名，重复 22.4–22.6 | 上报 `apns`，`env` 与描述文件一致（开发描述文件为 `sandbox`）；严重告警为时效通知 | 未验证（无 Mac、无付费账号） |
+| 22.8 | App 锁住时不弹权限框 | 开启第 17 节的 App 锁；在通知设置页点开启后立即按电源键锁屏，再回到 App | 解锁 App 之前不出现系统权限框；解锁后才出现 | 未验证（无 Firebase、无中继） |
+| 22.9 | 新令牌后重新注册 | 令牌轮换无法手动触发，用卸载重装代替：22.5 之后卸载 App、重装、重新配对并打开推送，再看 22.5 的接口 | 新的手机行 `push_enabled` 为 `true`。旧的手机行还在（卸载不会通知服务端），在网页上吊销它 | 未验证（无 Firebase、无中继） |
+| 22.10 | 换用户或重新配对后立即注册 | 推送开着时，在同一地址用另一个用户重新配对（第 18 节），不重启 App，看 22.5 的接口（用新用户的 Cookie） | 新用户名下这台手机立即是 `push_enabled: true`，不用等下次启动 | 未验证（无 Firebase、无中继） |
+| 22.11 | 移除或退出后不再收到推送 | 按 18.5 移除服务端；另做一次：在网页面板吊销这台手机。之后再触发告警 | 两种情况都不再收到这个服务端的推送；移除时吊销失败（离线）的提示照第 18 节处理，用户在网页吊销后同样不再收到 | 未验证（无 Firebase、无中继） |
+| 22.12 | 关闭推送 | 在通知设置页关闭推送，看 22.5 的接口；再在飞行模式下关闭一次，恢复网络后重启 App | 第一次立即变为 `push_enabled: false`；飞行模式下关闭的那次在重启后变为 `false` | 未验证（无 Firebase、无中继） |

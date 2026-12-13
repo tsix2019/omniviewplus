@@ -29,13 +29,32 @@ describe('parseMobileSession', () => {
       token: SESSION.token,
       widgetToken: SESSION.widget_token,
       user: { id: 7, username: 'admin', role: 'admin' },
-      hub: { instanceId: 'f'.repeat(32), name: 'Home', version: '0.6.0' },
+      hub: { instanceId: 'f'.repeat(32), name: 'Home', version: '0.6.0', pushAvailable: false },
     });
   });
 
+  it('reads whether the hub has a push relay (decision 3)', () => {
+    const withRelay = { ...SESSION, hub: { ...SESSION.hub, push_available: true } };
+    expect(parseMobileSession(withRelay).hub.pushAvailable).toBe(true);
+    // Anything but the literal true hides push: the app never asks for permission without a relay.
+    expect(parseMobileSession({ ...SESSION, hub: { ...SESSION.hub, push_available: 'true' } }).hub.pushAvailable).toBe(
+      false,
+    );
+  });
+
   it('tolerates a missing or partial hub object', () => {
-    expect(parseMobileSession({ ...SESSION, hub: undefined }).hub).toEqual({ instanceId: null, name: null, version: null });
-    expect(parseMobileSession({ ...SESSION, hub: { id: 42 } }).hub).toEqual({ instanceId: '42', name: null, version: null });
+    expect(parseMobileSession({ ...SESSION, hub: undefined }).hub).toEqual({
+      instanceId: null,
+      name: null,
+      version: null,
+      pushAvailable: false,
+    });
+    expect(parseMobileSession({ ...SESSION, hub: { id: 42 } }).hub).toEqual({
+      instanceId: '42',
+      name: null,
+      version: null,
+      pushAvailable: false,
+    });
   });
 
   it('rejects anything else', () => {

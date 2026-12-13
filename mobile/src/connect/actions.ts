@@ -1,6 +1,7 @@
 import type { ApiClient } from '@/api/client';
 import { mobileLogin, pairComplete, type MobileDeviceInfo, type MobileSession } from '@/api/mobileAuth';
 import { addHubSession, publicApi, type RevokeResult } from '@/api/session';
+import { notePushSession } from '@/push/register';
 import { useHubs, type HubRecord, type NewHub } from '@/stores/hubs';
 import { whenStoreLoaded } from '@/stores/persistSafety';
 
@@ -19,6 +20,12 @@ export interface ConnectDeps {
   device(): MobileDeviceInfo;
   /** Resolves once the stored hub list is loaded; awaited before any request so a used code is never lost. */
   ready(): Promise<void>;
+  /**
+   * A session was stored for `hubId`; `pushAvailable` is the hub's
+   * push_available. The hub holds no push token for the new session yet.
+   * Must not throw; the connect result does not wait for it.
+   */
+  sessionAdded?(hubId: string, pushAvailable: boolean): void;
 }
 
 /**
@@ -36,7 +43,17 @@ export const defaultConnectDeps: ConnectDeps = {
   addHub: (input) => addHubSession(input),
   device: deviceInfo,
   ready: whenHubsHydrated,
+  sessionAdded: (hubId, pushAvailable) => {
+    // Never rejects in practice; a failure only means the next refresh registers.
+    notePushSession(hubId, pushAvailable).catch(() => undefined);
+  },
 };
+
+async function storeSession(baseUrl: string, session: MobileSession, deps: ConnectDeps): Promise<ConnectResult> {
+  const result = await deps.addHub(sessionToNewHub(baseUrl, session));
+  deps.sessionAdded?.(result.hub.id, session.hub.pushAvailable);
+  return result;
+}
 
 export function sessionToNewHub(baseUrl: string, session: MobileSession): NewHub {
   return {
@@ -63,7 +80,7 @@ export async function connectWithCode(
     ...deps.device(),
     code,
   });
-  return deps.addHub(sessionToNewHub(baseUrl, session));
+  return storeSession(baseUrl, session, deps);
 }
 
 /**
@@ -82,7 +99,7 @@ export async function connectWithScan(
     code: target.code,
     key: target.key,
   });
-  return deps.addHub(sessionToNewHub(target.baseUrl, session));
+  return storeSession(target.baseUrl, session, deps);
 }
 
 export interface PasswordCredentials {
@@ -105,5 +122,5 @@ export async function connectWithPassword(
     password: credentials.password,
     ...(totp ? { totp } : {}),
   });
-  return deps.addHub(sessionToNewHub(baseUrl, session));
+  return storeSession(baseUrl, session, deps);
 }

@@ -464,5 +464,15 @@
     "viewer": "只读",
     "operator": "运维",
     "admin": "管理员"
+  },
+  "push": {
+    "channelAlerts": "告警",
+    "channelCritical": "严重告警",
+    "channelOngoing": "持续中的严重告警",
+    "ackAction": "确认",
+    "ackDone": "已确认告警。",
+    "ackFailed": "确认告警失败：{{reason}}",
+    "hubMissing": "这条通知来自一个未在本 App 中添加的服务端。",
+    "ongoingBody": "{{hub}} 上有严重告警"
   }
 }

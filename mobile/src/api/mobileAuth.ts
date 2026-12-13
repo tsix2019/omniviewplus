@@ -31,7 +31,13 @@ export interface MobileSession {
   token: string;
   widgetToken: string;
   user: { id: number; username: string; role: Role };
-  hub: { instanceId: string | null; name: string | null; version: string | null };
+  hub: {
+    instanceId: string | null;
+    name: string | null;
+    version: string | null;
+    /** The hub has a push relay (an enabled "app" channel); anything but true counts as no relay. */
+    pushAvailable: boolean;
+  };
 }
 
 const ROLES: readonly Role[] = ['viewer', 'operator', 'admin'];
@@ -91,6 +97,7 @@ export function parseMobileSession(raw: unknown): MobileSession {
       instanceId: typeof hubId === 'string' || typeof hubId === 'number' ? String(hubId) : null,
       name: typeof hubInfo.name === 'string' && hubInfo.name !== '' ? hubInfo.name : null,
       version: typeof hubInfo.version === 'string' && hubInfo.version !== '' ? hubInfo.version : null,
+      pushAvailable: hubInfo.push_available === true,
     },
   };
 }

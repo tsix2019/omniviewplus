@@ -51,6 +51,24 @@ export function isAppObscured(): boolean {
 }
 
 /**
+ * Resolves once nothing covers the app (isAppObscured is false). A system
+ * dialog such as the notification permission prompt stays above the lock
+ * overlay, so code outside React waits on this before opening one.
+ */
+export function whenUnobscured(): Promise<void> {
+  if (!isAppObscured()) return Promise.resolve();
+  return new Promise((resolve) => {
+    const offs: (() => void)[] = [];
+    const check = () => {
+      if (isAppObscured()) return;
+      for (const off of offs) off();
+      resolve();
+    };
+    offs.push(useLock.subscribe(check), usePrefs.subscribe(check), useLockMirror.subscribe(check));
+  });
+}
+
+/**
  * Screen-reader announcement from a screen, dropped while the app is
  * obscured: a screen behind the lock must not read out what it shows.
  */

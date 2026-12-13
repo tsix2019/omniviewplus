@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import { createApiClient, type FetchLike, type HttpRequestInit } from '@/api/client';
 import { ApiError } from '@/api/errors';
+import { usePushStatus } from '@/push/store';
 import { __resetHubsForTests, getHubTokens, useHubs } from '@/stores/hubs';
 
 import {
@@ -53,6 +54,7 @@ function fakeHub(status: number, body: unknown, deviceName = 'Test Phone') {
 
 beforeEach(async () => {
   __resetHubsForTests();
+  usePushStatus.setState({ hubs: {} });
   await AsyncStorage.clear();
   (jest.requireMock('expo-secure-store') as { __reset(): void }).__reset();
 });
@@ -241,5 +243,41 @@ describe('connectWithPassword', () => {
       code: 'totp_required',
     });
     expect(useHubs.getState().hubs).toEqual([]);
+  });
+});
+
+describe('push after a new session', () => {
+  it('records whether the hub has a push relay; the new session is not registered yet', async () => {
+    const { deps } = fakeHub(200, { ...SESSION, hub: { ...SESSION.hub, push_available: true } });
+    const { hub } = await connectWithCode('https://hub.example.com', '12345678', deps);
+    expect(usePushStatus.getState().hubs[hub.id]).toMatchObject({ registered: false, pushAvailable: true, error: null });
+
+    const again = fakeHub(200, SESSION);
+    await connectWithPassword('https://hub.example.com', { username: 'admin', password: 'pw' }, again.deps);
+    expect(usePushStatus.getState().hubs[hub.id]).toMatchObject({ registered: false, pushAvailable: false });
+  });
+
+  it('tells the push code about every kind of new session', async () => {
+    const sessionAdded = jest.fn();
+    const { deps } = fakeHub(200, { ...SESSION, hub: { ...SESSION.hub, push_available: true } });
+    const withHook = { ...deps, sessionAdded };
+    const first = await connectWithCode('https://hub.example.com', '12345678', withHook);
+    const target = parsePairingUri(`ovp://pair?u=https%3A%2F%2Fhub.example.com&c=12345678&k=${KEY}`);
+    await connectWithScan(target!, withHook);
+    await connectWithPassword('https://hub.example.com', { username: 'admin', password: 'pw' }, withHook);
+    expect(sessionAdded.mock.calls).toEqual([
+      [first.hub.id, true],
+      [first.hub.id, true],
+      [first.hub.id, true],
+    ]);
+  });
+
+  it('is not told about a session that was never stored', async () => {
+    const sessionAdded = jest.fn();
+    const { deps } = fakeHub(401, { error: { code: 'invalid_pair_code', message: 'no' } });
+    await expect(connectWithCode('https://hub.example.com', '12345678', { ...deps, sessionAdded })).rejects.toBeInstanceOf(
+      ApiError,
+    );
+    expect(sessionAdded).not.toHaveBeenCalled();
   });
 });

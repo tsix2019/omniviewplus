@@ -464,5 +464,15 @@
     "viewer": "Viewer",
     "operator": "Operator",
     "admin": "Administrator"
+  },
+  "push": {
+    "channelAlerts": "Alerts",
+    "channelCritical": "Critical alerts",
+    "channelOngoing": "Ongoing critical alert",
+    "ackAction": "Acknowledge",
+    "ackDone": "Alert acknowledged.",
+    "ackFailed": "Could not acknowledge the alert: {{reason}}",
+    "hubMissing": "This notification is from a server that is not added in this app.",
+    "ongoingBody": "Critical alert on {{hub}}"
   }
 }
