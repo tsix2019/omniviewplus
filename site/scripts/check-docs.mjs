@@ -17,6 +17,13 @@ const siteDir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const PLATFORM_PAGES = [
   // Phase 3, plan 2.
   'guide/install-openwrt.md',
+  // Phase 3, plan 3: NAS.
+  'guide/install-synology.md',
+  'guide/install-qnap.md',
+  'guide/install-fnos.md',
+  'guide/install-unraid.md',
+  'guide/install-casaos.md',
+  'guide/install-truenas.md',
   // Phase 3, plan 4.
   'guide/install-proxmox.md',
   'guide/install-kubernetes.md',
