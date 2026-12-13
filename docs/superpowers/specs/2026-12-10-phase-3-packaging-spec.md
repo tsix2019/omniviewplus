@@ -20,7 +20,7 @@
 | Kubernetes | Helm chart |
 | 包管理器 | Homebrew、Scoop、WinGet |
 
-所有封装只做三件事：放置二进制或镜像、把平台配置转成 `OVP_*` 环境变量、注册服务。任何业务逻辑都不放在封装里。所有平台包设置 `OVP_INSTALL_TYPE=package`（Docker 类为 `docker`），不自升级，只提示新版本。例外（决定 P3-z）：本仓库的 Proxmox VE 脚本只是新建容器并在其中做标准的服务端安装（与 `install-hub.sh` 相同的布局），容器里的服务端是二进制安装，不设置 `OVP_INSTALL_TYPE`，保留带签名校验的自升级（D31–D33），见第 5 节。在登录 shell 中手动运行的命令看不到服务环境，所以群晖 spk、威联通 QPKG 和 Proxmox community-scripts 副本还在可执行文件旁安装标记文件 `<可执行文件目录>/.install-type`（归 root 所有，内容 `package`；决定 P3-ac）。它的读取方式与 `.managed-by` 相同（lstat、非阻塞打开、fstat、大小上限，且只认归 root 所有的目录），因此手动运行的命令同样识别包安装，`update` 拒绝替换二进制本身。
+所有封装只做三件事：放置二进制或镜像、把平台配置转成 `OVP_*` 环境变量、注册服务。任何业务逻辑都不放在封装里。所有平台包设置 `OVP_INSTALL_TYPE=package`（Docker 类为 `docker`），不自升级，只提示新版本。例外（决定 P3-z）：本仓库的 Proxmox VE 脚本只是新建容器并在其中做标准的服务端安装（与 `install-hub.sh` 相同的布局），容器里的服务端是二进制安装，不设置 `OVP_INSTALL_TYPE`，保留带签名校验的自升级（D31–D33），见第 5 节。在登录 shell 中手动运行的命令看不到服务环境，所以群晖 spk、威联通 QPKG 和 Proxmox community-scripts 副本还在可执行文件旁安装标记文件 `<可执行文件目录>/.install-type`（内容 `package`；决定 P3-ac，按 5f9988f 的实现修订）。它的读取方式与 `.managed-by` 相同（lstat、不跟随符号链接、非阻塞打开、fstat、大小上限）；只在所在目录归 root 或可执行文件的所有者所有、且其他用户不可写，并且标记文件本身归 root 或该目录的所有者所有时才算数。放宽到「可执行文件的所有者」是因为 DSM 7 上套件文件归套件用户所有；可执行文件的所有者本来就能替换二进制，而标记只会增加限制。威联通 QPKG 与 Proxmox 副本仍全部归 root 所有。因此手动运行的命令同样识别包安装，`update` 拒绝替换二进制本身。
 
 ## 2. 采集端增量
 
@@ -178,14 +178,14 @@ NAS 包在正式发布之后作为未签名的便利文件附加到 release，�
 ### 4.1 群晖 DSM 7
 
 - `packaging/synology/compose/`：`hub.yaml`、`agent.yaml`（Container Manager「项目」可直接导入），文档逐步说明。
-- 采集端 spk（`packaging/synology/spk/`）：用脚本直接组装 spk（`INFO`、`package.tgz`、`scripts/`、`conf/privilege`、`conf/resource`、图标），不依赖群晖工具链。`conf/privilege` 使用 `"run-as": "package"`。提供 `x86_64`、`aarch64`、`armv7` 三个架构包。安装向导（`WIZARD_UIFILES/install_uifile`）询问服务端地址和令牌，写入 `/var/packages/OmniViewPlusAgent/var/config.yaml`。服务环境设置 `OVP_INSTALL_TYPE=package`，可执行文件旁另有 `.install-type` 标记（决定 P3-ac）。
+- 采集端 spk（`packaging/synology/spk/`）：用脚本直接组装 spk（`INFO`、`package.tgz`、`scripts/`、`conf/privilege`、`conf/resource`、图标），不依赖群晖工具链。`conf/privilege` 使用 `"run-as": "package"`。提供 `x86_64`、`aarch64`、`armv7` 三个架构包。安装向导（`WIZARD_UIFILES/install_uifile`）询问服务端地址和令牌，写入 `/var/packages/OmniViewPlusAgent/var/config.yaml`。服务环境设置 `OVP_INSTALL_TYPE=package`，可执行文件旁另有 `.install-type` 标记（决定 P3-ac；DSM 7 上它与二进制一样归套件用户所有，按第 1 节的规则仍然有效）。
 - **必须实测并写入文档**：非 root 下哪些指标可采集（预期主机、磁盘用量、网络可用；SMART 和容器不可用）。不可用的指标按「不支持」上报。需要完整指标的用户使用 Docker 方式（特权容器）。
 - 未签名包需要用户在套件中心允许「任何发行者」，文档中说明。
 
 ### 4.2 威联通
 
 - Container Station 的 compose 文件与文档（主）。
-- 采集端 qpkg（`packaging/qnap/`）：用官方 QDK 的 Docker 镜像执行 `qbuild`；`x86_64` 与 `arm_64`。配置文件在 qpkg 安装目录下的 `config.yaml`，安装后在应用中心点开显示一个静态说明页（如何填写配置并重启）。服务环境设置 `OVP_INSTALL_TYPE=package`，可执行文件旁另有 `.install-type` 标记（决定 P3-ac）。
+- 采集端 qpkg（`packaging/qnap/`）：用官方 QDK 的 Docker 镜像执行 `qbuild`；`x86_64` 与 `arm_64`。配置文件在 qpkg 安装目录下的 `config.yaml`，安装后在应用中心点开显示一个静态说明页（如何填写配置并重启）。服务环境设置 `OVP_INSTALL_TYPE=package`，可执行文件旁另有 `.install-type` 标记（决定 P3-ac；与安装目录一样归 root 所有，权限 0644）。
 - 安装目录的所有权（决定 P3-x）：安装时把安装目录 chown 为 0:0 并去掉组和其他用户的写权限；服务脚本在安装目录或二进制不归 root 所有、或其他用户可写时拒绝启动；构建时在 `--network none` 容器中以 root 运行 `qbuild`，再把产物 chown 回构建用户。
 
 ### 4.3 飞牛 fnOS
@@ -246,7 +246,7 @@ NAS 包在正式发布之后作为未签名的便利文件附加到 release，�
 1. 在真实的 OpenWrt 24.10 和 25.12 设备上通过软件源安装两个包，在 LuCI 页面填入地址和令牌后，设备在面板上线，「路由器」标签页显示 WAN 状态与延迟。
 2. 采集端在路由器上运行 24 小时，闪存写入量不增长（首次登记的一次写入除外）。
 3. MIPS 或 ARMv7 设备上采集端常驻内存不超过约 15MB。
-4. 路由器系统升级（保留配置）后重新安装本包（或用 attended sysupgrade / Firmware Selector 刷入已包含 `omniviewplus-agent` 的固件；它们目前只取官方软件源中的包，本包进入它们使用的软件源之前，这条路只能改用自建的 Image Builder 固件，尚未验证），采集端以原来的身份恢复连接，不产生重复设备；配置与设备令牌由 conffiles 与 keep.d 保留。普通 sysupgrade 只换固件，会删除第三方软件包（决定 P3-aa，改写原标准「升级后自动恢复连接」）。
+4. 路由器系统升级（保留配置）后重新安装本包（或刷入已包含 `omniviewplus-agent` 的固件；attended sysupgrade（ASU）与 Firmware Selector 只取官方软件源中的包，本包进入它们使用的软件源之前，唯一的办法是自建的 Image Builder 固件，尚未验证；通常的做法仍是升级后重新安装本包），采集端以原来的身份恢复连接，不产生重复设备；配置与设备令牌由 conffiles 与 keep.d 保留。普通 sysupgrade 只换固件，会删除第三方软件包（决定 P3-aa，改写原标准「升级后自动恢复连接」）。
 5. 每个平台的安装文档在真实设备或官方镜像上走通，并标注验证状态；未能验证的平台明确标为「未验证」。
 6. 调研报告第 9 节与打包相关的未核实事项全部有结论。
 7. 群晖 spk 文档列出非 root 下实测可用与不可用的指标。

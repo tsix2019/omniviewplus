@@ -331,7 +331,7 @@ apk update && apk add luci-app-omniviewplus luci-i18n-omniviewplus-zh-cn
 /etc/init.d/omniviewplus enable && /etc/init.d/omniviewplus restart
 ```
 
-- Firmware made with the online firmware selector or with attended sysupgrade contains packages from the official feeds only, so install the OmniViewPlus packages again after such an upgrade as well. Only firmware that already contains `omniviewplus-agent` comes back without a reinstall; that has not been tested.
+- Firmware made with the online firmware selector or with attended sysupgrade contains packages from the official feeds only, so install the OmniViewPlus packages again after such an upgrade as well. Until the package is in a feed they use, the only way to get firmware that already contains `omniviewplus-agent`, and so needs no reinstall, is to build it yourself with the Image Builder; that has not been tested.
 - On iStoreOS, check after an upgrade whether the package is still there (`ls /etc/init.d/omniviewplus`), and install it again if not.
 - An upgrade from a 24.10-based release to a 25.12-based one replaces opkg with apk. Run the install command again afterwards, so that it sets up the apk feed. If the upgrade kept `/etc/omniviewplus`, the router stays the same device; otherwise give a token and delete the old device in the panel.
 

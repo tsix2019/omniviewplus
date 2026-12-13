@@ -93,7 +93,7 @@
 
 ### 安装方式
 
-`OVP_INSTALL_TYPE` 取值为 `docker`、`package`，或者不设置（表示直接使用二进制）。Docker 镜像会把它设为 `docker`。取值为 `docker` 或 `package` 时，服务端不会替换自身的二进制，因为二进制归镜像或包管理器管理，面板的**关于**页会提示通过它们升级。`docker` 方式还会把 `data_dir` 的默认值设为 `/data`。通常不需要自己设置它。未设置时，如果服务端二进制位于包管理器的目录中（Homebrew 的 `Caskroom` 或 `Cellar`，Scoop 的 `scoop\apps`，WinGet 的 `WinGet\Packages` 或 `WinGet\Links`），或者在 Windows 上它旁边有记录 Scoop 或 WinGet 的文件 `ovp-hub.exe.managed-by`，也算作 `package`。服务端没有发布到这些包管理器，所以只有你自己把它放在那里时才有影响。未设置时，服务端还读取可执行文件旁的标记文件 `.install-type`（归 root 所有，内容为 `package`；只有当它是归 root 所有的目录中的普通文件时才算数）：为 community-scripts 准备的 Proxmox VE 脚本副本会安装它，因此那里的 `ovp-hub update` 不替换程序。本仓库的 [Proxmox VE 脚本](/zh/guide/install-proxmox)安装的服务端是普通的二进制安装。
+`OVP_INSTALL_TYPE` 取值为 `docker`、`package`，或者不设置（表示直接使用二进制）。Docker 镜像会把它设为 `docker`。取值为 `docker` 或 `package` 时，服务端不会替换自身的二进制，因为二进制归镜像或包管理器管理，面板的**关于**页会提示通过它们升级。`docker` 方式还会把 `data_dir` 的默认值设为 `/data`。通常不需要自己设置它。未设置时，如果服务端二进制位于包管理器的目录中（Homebrew 的 `Caskroom` 或 `Cellar`，Scoop 的 `scoop\apps`，WinGet 的 `WinGet\Packages` 或 `WinGet\Links`），或者在 Windows 上它旁边有记录 Scoop 或 WinGet 的文件 `ovp-hub.exe.managed-by`，也算作 `package`。服务端没有发布到这些包管理器，所以只有你自己把它放在那里时才有影响。未设置时，服务端还读取可执行文件旁的标记文件 `.install-type`（内容为 `package`；只有当它是普通文件、归 root 或所在目录的所有者所有，且所在目录归 root 或可执行文件的所有者所有、其他用户不可写时才算数）：为 community-scripts 准备的 Proxmox VE 脚本副本会安装它，因此那里的 `ovp-hub update` 不替换程序。本仓库的 [Proxmox VE 脚本](/zh/guide/install-proxmox)安装的服务端是普通的二进制安装。
 
 ## 配置文件示例
 

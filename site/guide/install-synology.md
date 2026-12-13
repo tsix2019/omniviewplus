@@ -82,7 +82,7 @@ To stop a project, use **Stop**, not **Clean**. Container Manager's help says th
 
 ## Upgrade
 
-The panel shows when a new version is out. Neither the package nor the containers replace themselves (`OVP_INSTALL_TYPE` is `package` and `docker`). The package also installs a marker file `.install-type` next to the agent binary, owned by root and containing `package`, so `ovp-agent` commands run by hand over SSH know it is a package install too, and `ovp-agent update` does not replace the binary.
+The panel shows when a new version is out. Neither the package nor the containers replace themselves (`OVP_INSTALL_TYPE` is `package` and `docker`). The package also installs a marker file `.install-type` next to the agent binary, containing `package` and, like the binary, owned by the package user, so `ovp-agent` commands run by hand over SSH know it is a package install too, and `ovp-agent update` does not replace the binary.
 
 - **Package:** download the new `.spk` and install it with **Manual Install** again. There is no wizard on an upgrade; `config.yaml` and the device token are kept.
 - **Containers:** in the project's YAML change the image tag, for example `ghcr.io/tsix2019/omniviewplus-hub:latest` to `ghcr.io/tsix2019/omniviewplus-hub:0.5.0`, and build the project again. Over SSH, the following pulls a newer `latest`; whether DSM's Container Manager provides the `docker compose` command and accepts a project updated outside its interface has not been verified:

@@ -324,7 +324,7 @@ apk update && apk add luci-app-omniviewplus luci-i18n-omniviewplus-zh-cn
 /etc/init.d/omniviewplus enable && /etc/init.d/omniviewplus restart
 ```
 
-- 用在线固件选择器或 attended sysupgrade 生成的固件只包含官方软件源中的软件包，所以这类升级之后同样要重新安装 OmniViewPlus 的软件包。只有已经包含 `omniviewplus-agent` 的固件升级后不需要重装；这一点尚未测试。
+- 用在线固件选择器或 attended sysupgrade 生成的固件只包含官方软件源中的软件包，所以这类升级之后同样要重新安装 OmniViewPlus 的软件包。在本包进入它们使用的软件源之前，要得到已经包含 `omniviewplus-agent`、升级后不需要重装的固件，唯一的办法是用 Image Builder 自己构建；这一点尚未测试。
 - 在 iStoreOS 上，升级后检查软件包是否还在（`ls /etc/init.d/omniviewplus`），不在就重新安装。
 - 从基于 24.10 的版本升级到基于 25.12 的版本时，opkg 会被 apk 取代。升级后再运行一次安装命令，让它设置 apk 软件源。如果升级保留了 `/etc/omniviewplus`，路由器仍是原来的设备；否则请提供令牌，并在面板中删除旧设备。
 

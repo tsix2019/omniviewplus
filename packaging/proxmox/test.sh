@@ -95,9 +95,11 @@ has "$CT" 'CLEAN_INSTALL=1 CLEAN_INSTALL_KEEP="data .env" fetch_and_deploy_gh_re
 has "$CT" 'var_unprivileged="${var_unprivileged:-1}"'
 has "$CT" 'var_os="${var_os:-debian}"'
 has "$CT" 'http://${IP}:4399'
+has "$CT" 'echo "package" >/opt/ovp-hub/.install-type'
 [[ "$(grep -cE '^(function [a-z_]+|[a-z_]+)\(\) \{' "$INSTALL")" -eq 0 ]] || fail "$INSTALL: no functions are allowed"
 has "$INSTALL" 'fetch_and_deploy_gh_release '"$ASSET"
 has "$INSTALL" 'OVP_INSTALL_TYPE=package'
+has "$INSTALL" 'echo "package" >/opt/ovp-hub/.install-type'
 has "$INSTALL" 'OVP_DATA_DIR=/opt/ovp-hub/data'
 has "$INSTALL" 'OVP_LISTEN=:4399'
 has "$INSTALL" 'ExecStart=/opt/ovp-hub/ovp-hub serve'
