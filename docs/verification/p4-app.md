@@ -2,7 +2,7 @@
 
 手机 App（`mobile/`）只在以下环境中验证过：Jest（React Native Testing Library，相机、路由与原生模块都是替身）、TypeScript 类型检查、ESLint 和 `expo prebuild`。它没有在任何安卓模拟器、真机或 iOS 模拟器上运行过（用户决定 2：暂不做原生构建；本机没有 Android SDK、模拟器和 Mac）。
 
-本清单列出只有在真实运行时里才能确认的项，来自 p4-02 计划各任务中需要模拟器或真机的步骤。后续任务继续往里追加。
+本清单列出只有在真实运行时里才能确认的项，来自 p4-02 计划各任务中需要模拟器、真机、Gradle 或 Xcode 的步骤（包括 Task 16 Step 9–10）。后续任务继续往里追加。
 
 本机已经验证过的（不必重做）：
 - 根布局在偏好与服务端列表读完之前不画任何东西，读完后才按保存的主题和语言渲染。存储的值读不出、不是合法 JSON、形状不对或迁移失败时，按默认值启动，不会一直白屏。
@@ -19,16 +19,32 @@
   - 首次使用时直接弹出系统请求，请求期间不显示拒绝说明；
   - 拒绝后可以再请求；永久拒绝后可以打开系统设置；
   - 每次回到 App 都重新读取权限。
+- 标签外壳（Task 16）：
+  - 四个标签的顺序、中英文标签名和图标名；
+  - 标签栏颜色取自主题，`minimizeBehavior` 为 `onScrollDown`；
+  - 当前服务端被移除或被退出时，标签布局立即跳回 `/connect`；
+  - 每个标签里的栈只有 `index` 一页，开启原生大标题，标题随语言变化；
+  - 四个占位页。总览占位页订阅 `overview` 和 `alerts` 两个主题，显示连接状态、收到的事件数和最新一条告警的标题（含中文和表情的标题原样显示）。
 
-以上都只在替身上验证过。
+以上都只在替身上验证过：原生标签栏、原生栈和实时连接在测试里都是替身。
 
-编写时的代码：p4-02 Task 14–15（`phase-4`，78475a8 起；修正轮 1 至 2fdc2b8）
+另外在本机做过的构建与接口检查（不是 App 本身在运行）：
+- `expo prebuild --platform android`（`pnpm check:manifest`）通过；`expo export --platform android` 能把含标签页的整个 App 打成 Hermes 包。
+- iOS 的 `Info.plist` 这次没有重新生成：Task 16 没有改 `app.config.ts`，沿用 Task 0 在 Linux 容器里的核对结果（见规格 2.1）。
+- 用 curl 对开发服务端（`-tags nowebui`，数据在仓库外的临时目录）检查：
+  - 扫码方式配对（`code` 加 `key`）成功，名称「客厅的手机 📱」原样出现在手机设备列表里；同一个码和密钥再用一次返回 `401 invalid_pair_code`；
+  - 手机令牌能打开 `/api/v1/stream`：响应类型 `text/event-stream`，先收到 `: ok`，20 秒后收到 `: keep-alive`；
+  - 在网页侧吊销这台手机后，已打开的流在下一次保活时正常结束（约 21 秒），再连得到 `401 unauthorized`；
+  - 服务端停止时，打开的流立即断开；重启后同一个令牌能重新连上；
+  - 服务端日志里没有任何令牌。
+
+编写时的代码：p4-02 Task 14–15（`phase-4`，78475a8 起；修正轮 1 至 2fdc2b8）与 Task 16（d15ef7a、febfa19）
 
 编写日期：2026-12-13
 
 > **本清单中没有任何一项做过。** 由用户逐项填写：「结果」列写「通过」「不通过」或「未验证」，不通过时写看到的现象；不做的行写「未验证」和原因，不要留空。
 >
-> 不要把手机令牌、配对链接（`ovp://pair?…`）或其中的 `k=` 密钥贴进本文件；截图里也要遮住二维码。第 5 节会锁定一个账户 15 分钟，放到最后做。
+> 不要把手机令牌、配对链接（`ovp://pair?…`）或其中的 `k=` 密钥贴进本文件；截图里也要遮住二维码。第 10 节会锁定一个账户 15 分钟，放到最后做。
 
 ## 1. 准备
 
@@ -39,20 +55,20 @@
 | 1.1 | 安卓环境 | 二选一：<br>- 装 Android Studio（Android SDK 与一个 API 34 或 35 的模拟器，需要 Windows 的虚拟化平台/WHPX）；<br>- 准备一台打开了 USB 调试的安卓手机。 | `adb devices` 列出模拟器或手机 | 未验证 |
 | 1.2 | 开发构建 | 在 `mobile/` 下：<br>1. `pnpm install --frozen-lockfile`；<br>2. `EXPO_NO_TELEMETRY=1 pnpm android`（即 `expo run:android`，首次会先 prebuild 再用 Gradle 构建）。<br>生成的 `android/` 不要提交。本步骤只用 RN 模板自带的调试密钥库，不要生成任何发布签名密钥 | App 装好后自动打开并连上 Metro | 未验证 |
 | 1.3 | 带网页面板的开发服务端 | 1. `export PATH="/c/Program Files/Go/bin:$HOME/go/bin:$PATH"`；<br>2. `sh scripts/embed-web.sh` 构建网页面板，并复制到 `hub/webui/dist`（该目录已被忽略，不会提交）；<br>3. 在仓库外建临时目录 `DEV=$(mktemp -d)`；<br>4. 不带 `-tags nowebui` 启动：`go run ./hub/cmd/ovp-hub serve --listen 0.0.0.0:4399 --data-dir "$DEV/data" --public-url http://10.0.2.2:4399`。真机把 `--public-url` 换成电脑的局域网地址，例如 `http://192.168.1.20:4399`。二维码和配对链接里的 `u` 就是这个地址。 | 浏览器打开 `http://localhost:4399` 是完整的网页面板，不是占位页 | 未验证 |
-| 1.4 | 管理员与测试用户 | 1. 初始化码在 `$DEV/data/setup-code`。在浏览器里按面板提示用它建管理员 `admin`，密码自定（下文记作 `<密码>`）。<br>2. 在面板「用户」里再建一个管理员 `locktest`，留给第 5 节锁定用。 | 两个账户都能在网页登录 | 未验证 |
+| 1.4 | 管理员与测试用户 | 1. 初始化码在 `$DEV/data/setup-code`。在浏览器里按面板提示用它建管理员 `admin`，密码自定（下文记作 `<密码>`）。<br>2. 在面板「用户」里再建两个账户：<br>- 管理员 `locktest`，留给第 10 节锁定用；<br>- 查看者（viewer）`totptest`，留给 3.13 开两步验证用。这样 `admin` 始终不开两步验证，第 1.5 行的 curl 登录和后面各行用 `admin` 的步骤都不需要验证码。<br>3. 新建的账户第一次在网页登录时必须改密码。分别用 `locktest`、`totptest` 在网页登录一次，把密码改好（下文记作 `<locktest 密码>`、`<totptest 密码>`），再退出，最后用 `admin` 登录回来。 | 三个账户都能在网页登录；`locktest`、`totptest` 不再要求改密码 | 未验证 |
 | 1.5 | 取一条配对链接（第 3.12 行和第 4 节用） | 先用 curl 登录。命令前加一个空格，并先 `export HISTCONTROL=ignorespace`，密码就不进 Shell 历史：<br>` curl -s -c "$DEV/cookies" -H 'Content-Type: application/json' -H 'Origin: http://localhost:4399' -d '{"username":"admin","password":"<密码>"}' http://localhost:4399/api/v1/auth/login`<br>每次需要新链接时运行下面这行，链接只放在变量 `QR` 里，不显示也不进历史：<br>`QR=$(curl -s -b "$DEV/cookies" -X POST -H 'Content-Type: application/json' -H 'Origin: http://localhost:4399' -d '{}' http://localhost:4399/api/v1/mobile/pair/start \| node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).qr))')` | `echo "${QR:0:12}"` 输出 `ovp://pair?u`。链接 5 分钟内有效，只能用一次；再取一次会作废上一条 | 未验证 |
 | 1.6 | 发送深链 | 安卓：`adb shell "am start -a android.intent.action.VIEW -d '$QR'"`。<br>- 外层双引号由本机 Shell 展开 `$QR`；<br>- 内层单引号让手机上的 Shell 把整条链接当作一个参数，`&` 不会被当成分隔符。<br>iOS 模拟器（需要 Mac）：`xcrun simctl openurl booted "$QR"` | 手机收到完整链接；参数被截断时 App 会显示「Invalid pairing link」 | 未验证 |
 | 1.7 | iOS（需要 Mac） | 有 Mac 时运行 `EXPO_NO_TELEMETRY=1 pnpm ios`，在 iOS 模拟器上重复第 2–4 节。不需要 Apple 开发者账号 | 与安卓相同 | 未验证（无 Mac） |
-| 1.8 | 收尾 | 全部做完后：<br>1. 停掉服务端和第 3.15 行的代理；<br>2. `rm -rf "$DEV"`；<br>3. `unset QR`。 | 仓库里没有新文件（`git status` 干净） | 未验证 |
+| 1.8 | 收尾 | 全部做完后：<br>1. 停掉服务端、第 3.15 行的代理和第 6.1 行的采集端（各自的终端里按 Ctrl+C）；<br>2. `rm -rf "$DEV"`；<br>3. `unset QR`。 | 仓库里没有新文件（`git status` 干净） | 未验证 |
 
 ## 2. 启动与添加服务端首页（p4-02 Task 14 Step 10）
 
 | # | 检查 | 做法 | 期望 | 结果 |
 |---|---|---|---|---|
 | 2.1 | 首页 | 全新安装后打开 App | 显示大标题「OmniViewPlus」、说明文字、「Scan the pairing QR code」与「Enter the address manually」两个按钮，以及单点登录提示。系统语言为中文时显示中文 | 未验证 |
-| 2.2 | 启动不闪 | 1. 在任务 16 的设置页选深色，系统设为浅色；<br>2. 彻底关闭 App 再打开；<br>3. 反过来再试一次。 | 从第一帧起就是所选主题，没有先闪一下另一种主题；状态栏文字颜色与主题相反 | 未验证 |
+| 2.2 | 启动不闪 | 1. 在 App 的外观设置里选深色，系统设为浅色；<br>2. 彻底关闭 App 再打开；<br>3. 反过来再试一次。<br>Task 16 的设置页只是占位，没有外观设置；外观设置由 p4-03 提供，在那之前本行无法做。 | 从第一帧起就是所选主题，没有先闪一下另一种主题；状态栏文字颜色与主题相反 | 未验证（需 p4-03 的外观设置） |
 | 2.3 | 启动不卡 | 冷启动十次 | 每次都在 1 秒内出现首页。根布局在存储读完前不画任何东西，这一行就是确认不会一直白屏。日志里没有「Attempted to navigate before mounting the Root Layout」 | 未验证 |
-| 2.4 | 未建页面 | 在任务 16 之前完成一次配对，看跳转后的 `/overview` | 显示 Expo Router 的「Unmatched Route」页面，这是预期的；任务 16 之后改为标签页 | 未验证 |
+| 2.4 | 配对后的页面 | 完成一次配对（3.10） | 进入「Overview」标签页，不出现 Expo Router 的「Unmatched Route」页面。标签页本身的检查见第 5 节 | 未验证 |
 
 ## 3. 扫码、手动输入与配对确认（p4-02 Task 15 Step 12）
 
@@ -69,8 +85,8 @@
 | 3.9 | 非配对二维码 | 扫一个普通网址的二维码 | 提示条变为「This is not an OmniViewPlus pairing code.」，不跳转；开着 TalkBack/VoiceOver 时会读出这句提示 | 未验证 |
 | 3.10 | 配对二维码 | 1. 在浏览器打开 `http://localhost:4399`，进入网页面板「账户 → 手机设备 → 添加手机」显示二维码；<br>2. 用 App 扫描。 | 只跳到「Pair this phone」确认页一次，显示服务端地址（1.3 的 `--public-url`）和 8 位配对码。不显示密钥，也不自动提交。先确认明文 http，再点「Pair」，配对成功（跳转见 2.4）；网页面板的手机设备列表里出现这台手机 | 未验证 |
 | 3.11 | 扫码配对不受错码次数影响 | 1. 在网页面板新建一个二维码，记下 8 位码；<br>2. 在手动输入页对这个服务端输错 5 次配对码，使手动输入作废；<br>3. 再扫描同一个二维码并点「Pair」。 | 扫码配对仍然成功（决定 P4-e：带密钥的扫码不计入错码次数） | 未验证 |
-| 3.12 | 扫码与深链不写日志 | 做 3.10 和 4.1 的同时运行 `adb logcat -c`，做完后运行 `adb logcat -d \| grep -ci "ovp://pair"`。再在 Shell 里运行 `adb logcat -d \| grep -c "${QR##*k=}"`，按最后一次用过的链接查它的密钥 | 两次计数都是 `0` | 未验证 |
-| 3.13 | 两步验证 | 在网页面板给 `admin` 开启 TOTP，然后在手动输入页用密码登录 | 先出现「Two-step verification code」输入框和提示，填对后登录成功 | 未验证 |
+| 3.12 | 扫码与深链不写日志 | 安卓系统自己的进程（如 `ActivityManager`）会在系统日志里记下收到的深链，那不是本 App 写的，所以只数本 App 的日志行：<br>1. 做 3.10 和 4.1 之前运行 `adb logcat -c`；<br>2. 做完后取本 App 的 UID：`APP_UID=$(adb shell pm list packages -U com.tsix2019.omniviewplus \| sed -E 's/.*uid:([0-9]+).*/\1/' \| tr -d '\r')`；<br>3. `adb logcat -d --uid="$APP_UID" \| grep -c -i -F -- "ovp://pair"`；<br>4. 按最后一次用过的链接查它的密钥：`KEY="${QR##*k=}"; adb logcat -d --uid="$APP_UID" \| grep -c -F -- "$KEY"; unset KEY`。<br>`-F --` 让以 `-` 开头的密钥也当作普通文本查。`--uid` 需要安卓 9 以上；更旧的系统改用 `--pid=$(adb shell pidof -s com.tsix2019.omniviewplus)`，但它只覆盖当前这个进程，查不到 4.1 冷启动之前的进程 | 两次计数都是 `0` | 未验证 |
+| 3.13 | 两步验证 | 1. 在网页面板退出 `admin`，用 1.4 的 `totptest` 登录，在「账户」里开启两步验证（TOTP），保存好恢复码，然后退出，再用 `admin` 登录回来；<br>2. 在 App 的手动输入页选「Use a password」，地址 `http://10.0.2.2:4399`，用 `totptest` / `<totptest 密码>` 登录。<br>`admin` 不开两步验证，后面各行照常用 `admin` | 先出现「Two-step verification code」输入框和提示，填对后登录成功。App 对每个地址只保存一条记录，这次登录替换了同一地址上 `admin` 的记录；后面需要以 `admin` 登录的行（如 5.1）会先重新配对 | 未验证 |
 | 3.14 | 中文 | 系统语言改为简体中文，重复 3.1、3.4、3.10 | 全部文字为中文，没有英文残留 | 未验证 |
 | 3.15 | 重新配对时吊销失败 | 吊销请求要经过一个能单独拦下它的代理，而且两次配对必须用**同一个地址**（App 按地址认出是同一个服务端）。做法：<br>1. 把下面的代码存为 `$DEV/proxy.mjs`；<br>2. `node "$DEV/proxy.mjs"` 启动；<br>3. 在网页面板新建配对码，在 App 的手动输入页用地址 `http://10.0.2.2:4400` 和这个码配对，成功；<br>4. 停掉代理，用 `BLOCK=1 node "$DEV/proxy.mjs"` 重启，此后 `DELETE /api/v1/mobile/self` 返回 502；<br>5. 再新建一个配对码，在 App 里对**同一个** `http://10.0.2.2:4400` 再配对一次。<br>代理代码：<br>`import http from 'node:http'; const block = process.env.BLOCK === '1'; http.createServer((req, res) => { if (block && req.method === 'DELETE' && req.url === '/api/v1/mobile/self') { res.writeHead(502); res.end(); return; } const up = http.request({ host: '127.0.0.1', port: 4399, path: req.url, method: req.method, headers: req.headers }, (r) => { res.writeHead(r.statusCode, r.headers); r.pipe(res); }); up.on('error', () => { res.writeHead(502); res.end(); }); req.pipe(up); }).listen(4400, '0.0.0.0');` | 第二次配对成功后：<br>- 先显示「The previous pairing is still active」和去网页面板吊销旧记录的说明，点「Continue」才离开；<br>- 网页面板的手机设备列表里这台手机有两条；<br>- 手动吊销较早的那条后，App 仍保持登录。 | 未验证 |
 | 3.16 | 无障碍 | 打开 TalkBack，走一遍 3.1、3.4、3.10 | 勾选行读作「复选框」并读出选中状态；按钮、输入框都有名称；错误横幅出现时会被朗读；配对码按单个数字读出 | 未验证 |
@@ -84,11 +100,67 @@
 | 4.1 | 冷启动 | 彻底关闭 App（从最近任务里划掉），再发送链接 | App 启动后直接显示「Pair this phone」确认页，带链接里的地址；不出现「Invalid pairing link」或「Unmatched Route」；日志里没有「Attempted to navigate before mounting the Root Layout」。这一行同时检查根布局等存储读完的那段时间 | 未验证 |
 | 4.2 | 手动输入页填到一半 | 在手动输入页输入地址和几位配对码，再发送链接 | 打开确认页，显示链接里的地址，不自动提交；按返回键回到手动输入页，刚才填的内容还在 | 未验证 |
 | 4.3 | 确认页已在显示另一个服务端 | 1. 发送一条链接，在确认页勾选「I understand, continue without encryption」，不要点「Pair」；<br>2. 再取一条新链接并发送。 | 确认页换成新链接的配对码，勾选被清除，「Pair」按钮变灰。按返回键时，栈里最多只有一个旧确认页；旧页上点「Pair」会提示配对码错误或已过期 | 未验证 |
-| 4.4 | 在标签页上 | 任务 16 之后，在已登录的标签页上发送链接 | 确认页盖在标签页上；配对成功后回到标签页，按返回键不会再回到确认页 | 未验证（需任务 16） |
+| 4.4 | 在标签页上 | 在已登录的标签页上发送链接 | 确认页盖在标签页上；配对成功后回到标签页，按返回键不会再回到确认页 | 未验证 |
 | 4.5 | 成功后的返回栈 | 4.3 里在新确认页点「Pair」并成功后，连续按返回键 | 先回到之前的页面或退出 App；不会回到一个还能配对的旧确认页 | 未验证 |
 
-## 5. 锁定时间（最后做）
+## 5. 标签外壳与总览（p4-02 Task 16 Step 9）
 
 | # | 检查 | 做法 | 期望 | 结果 |
 |---|---|---|---|---|
-| 5.1 | 登录锁定 | 手动输入页选「Use a password」，用 1.4 的 `locktest` 连续输错密码 5 次（`hub/auth/limiter.go`：`LoginMaxFailures = 5`，锁 15 分钟）。<br>模拟器经 `10.0.2.2` 访问时，服务端看到的来源地址和电脑上的浏览器相同，所以锁定期间网页面板也可能登录不了；这就是本节放在最后的原因。 | 第 5 次之后显示「Too many failed sign-in attempts. Try again in 15 minutes.」之类的剩余分钟数，「Sign in」按钮变灰。切到「Use a pairing code」时，这条提示不显示，「Pair」可以点；切回来提示仍在。到时间后「Sign in」恢复 | 未验证 |
+| 5.1 | 配对后进入标签页 | 按 1.5、1.6 用 `admin` 的新链接配对：确认明文 http 后点「Pair」 | 底部有四个标签：Overview、Alerts、Attention、Settings。<br>- 安卓是 Material 底部导航，图标依次为 dashboard、notifications、warning、settings；<br>- iOS 是系统标签栏，图标为 SF Symbols，选中的标签图标是实心的。<br>总览页大标题「Overview」；卡片里「Live updates」为「Connected」，前面是绿色实心点，下面一行是「0 live events received」；卡片下方是「Connected to <服务端名>」和「Signed in as admin. Devices will be listed here.」。网页面板的手机设备列表里出现这台手机，名称是手机型号 | 未验证 |
+| 5.2 | 各个标签 | 依次点 Alerts、Attention、Settings，再回到 Overview | 每个标签都有自己的原生大标题（Alerts、Attention、Settings）和一句说明；切换时不闪白，也不出现「Unmatched Route」。安卓上在别的标签按返回键时的行为记下来（回到 Overview 还是退出 App） | 未验证 |
+| 5.3 | 从设置添加服务端 | Settings 标签点「Add a server」，再按返回键 | 添加服务端首页盖在标签页上；返回后回到 Settings 标签，仍是登录状态 | 未验证 |
+| 5.4 | 前后台 | 停在 Overview，按 Home 键，等 10 秒再回到 App | 状态短暂显示「Connecting…」后回到「Connected」（在后台时连接已断开） | 未验证 |
+| 5.5 | 冷启动直接连接 | 从最近任务里划掉 App，再从桌面图标打开 | 直接进入 Overview，几秒内「Live updates」变为「Connected」，不需要先切到后台再回来。App 刚启动时系统可能还没报告前后台状态，这时也要连接 | 未验证 |
+| 5.6 | 地址不写协议 | Settings →「Add a server」→「Enter the address manually」，地址填 `10.0.2.2:4399`（不写协议），选「Use a password」，填 `admin` / `<密码>`，点「Sign in」；然后把地址改成 `http://10.0.2.2:4399`，勾选明文警告后再点「Sign in」 | 第一次：不写协议时按 https 连接，显示红色横幅「Cannot reach the server. Check the address and your network. If the server does not use HTTPS, enter the full address starting with http://.」。第二次：登录成功并回到 Overview。同一地址的记录被替换，不会出现两条（服务端管理页由 p4-03 提供，这里只看到登录成功、没有报错）；网页面板的手机设备列表里多一台本次登录的手机，旧的那条已被 App 吊销 | 未验证 |
+
+## 6. 实时推送（SSE）
+
+先让一台采集端在线，并造一条名字含中文和表情的告警。总览的 `overview` 事件只带设备 ID 和数字，只有告警事件带文字，所以中文检查看「Latest alert」那一行。
+
+| # | 检查 | 做法 | 期望 | 结果 |
+|---|---|---|---|---|
+| 6.1 | 准备采集端和中文告警 | 下面 1、2 步都在一个新的 Git Bash 终端里做（采集端要一直开着）：先 `cd` 到仓库根目录，`export PATH="/c/Program Files/Go/bin:$HOME/go/bin:$PATH"`，再把 `DEV` 设成 1.3 里的同一个目录（在原终端里 `echo "$DEV"` 查看，然后 `DEV=<那个目录>`）。<br>1. 建注册令牌，只放在变量里：<br>`ENR=$(curl -s -b "$DEV/cookies" -X POST -H 'Content-Type: application/json' -H 'Origin: http://localhost:4399' -d '{"name":"phone-test"}' http://localhost:4399/api/v1/enroll-tokens \| node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).token))')`<br>2. 写一个只给这次用的采集端配置，并在这个终端里前台运行采集端（用明确的配置文件，不会读到本机已安装的采集端配置）：<br>`mkdir -p "$DEV/agent" && printf 'hub: http://localhost:4399\nstate_dir: %s\nupdate_check: false\n' "$DEV/agent" > "$DEV/agent/config.yaml"`<br>`go run ./agent/cmd/ovp-agent run --config "$DEV/agent/config.yaml" --enroll-token "$ENR"; unset ENR`<br>3. 在网页面板把这台新设备改名为「客厅电脑 🖥️」；<br>4. 在面板新建告警规则：名称「中文规则 🚀」，范围全局，类型指标，指标 `cpu.usage`，条件 `>` `-1`，持续 0 秒（CPU 使用率总是大于 -1，所以规则马上触发）。 | 设备在线；一分钟内网页面板出现一条进行中的告警，标题为「中文规则 🚀: 客厅电脑 🖥️」 | 未验证 |
+| 6.2 | 中文和表情的事件 | 做 6.1 第 4 步时，App 停在 Overview。告警出现后，在面板把规则的阈值改成 `1000`，等告警恢复 | 「live events received」随采集端上报增加（每台设备最多每 5 秒一条）。告警触发时卡片里出现「Latest alert」一行，内容与网页面板的告警标题逐字相同：汉字和两个表情都正确，没有 `�`、问号或乱码。告警恢复时这一行仍是同一标题（`alert.resolved` 也带标题）。这一行检查的是 `expo/fetch` 流式读取与自带的 UTF-8 增量解码器在真机上的效果（预检 C3、D10、D11） | 未验证 |
+| 6.3 | 连接保持超过保活周期 | 在采集端的终端按 Ctrl+C 停掉它，让 App 停在 Overview 至少 2 分钟，期间不碰手机（打开开发者选项「保持唤醒状态」并连着电源，免得锁屏） | 一直是「Connected」，不出现「Reconnecting…」。服务端每 20 秒发一次保活；App 45 秒收不到任何数据就会重连，所以如果保活没能及时到达 App，大约 45 秒时会看到「Reconnecting…」 | 未验证 |
+| 6.4 | 服务端重启后重连 | 在服务端的终端按 Ctrl+C，等 10 秒，再用 1.3 第 4 步的命令启动 | 停掉后几秒内变为「Reconnecting…」，仍是登录状态，不回到添加服务端首页；服务端起来后最多 30 秒（退避上限）回到「Connected」，不用切到后台 | 未验证 |
+| 6.5 | 吊销即退出 | 1. 列出手机设备：`curl -s -b "$DEV/cookies" http://localhost:4399/api/v1/me/mobile-devices`；<br>2. 取这台手机的 `id`，吊销：`curl -s -b "$DEV/cookies" -X DELETE -H 'Content-Type: application/json' -H 'Origin: http://localhost:4399' http://localhost:4399/api/v1/me/mobile-devices/<ID>`；<br>3. App 留在前台看 30 秒；再按 5.1 重新配对，做一遍 1、2 步，这次吊销后马上按 Home 键再回来 | 留在前台时，最迟一个保活周期（20 秒）加上一次重连等待（约 1 秒）后，回到添加服务端首页，顶部显示「Signed out」和「This phone was signed out of <服务端名>. Add the server again to continue.」。切到后台再回来时立即如此。服务端吊销时不会主动发 401，而是在下一次保活时正常结束流，重连时才得到 401（预检 A6） | 未验证 |
+
+## 7. 令牌丢失后的恢复
+
+服务端记录还在、安全存储里的令牌却没了（例如换机恢复时钥匙串没有一起恢复）。这时 App 不能一直以「已登录」状态反复请求，应当把这个服务端标为已退出。
+
+| # | 检查 | 做法 | 期望 | 结果 |
+|---|---|---|---|---|
+| 7.1 | 安卓 | App 已登录并停在 Overview：<br>1. `adb shell am force-stop com.tsix2019.omniviewplus`；<br>2. `adb shell run-as com.tsix2019.omniviewplus rm shared_prefs/SecureStore.xml`（开发构建可调试，`run-as` 不需要 root；只删安全存储，服务端列表在另一个数据库里，不受影响）；<br>3. 从桌面图标打开 App。 | 短暂进入 Overview 后立即回到添加服务端首页，显示「Signed out」横幅；不会停在「Reconnecting…」，也不会反复重试。网页面板里这台手机的记录仍在，因为令牌没有被吊销；手动吊销它。重新配对后一切正常 | 未验证 |
+| 7.2 | iOS（需要 Mac） | App 已登录：<br>1. 在模拟器里关掉 App；<br>2. `xcrun simctl keychain booted reset` 清空模拟器的钥匙串；<br>3. 再打开 App。 | 与 7.1 相同 | 未验证（无 Mac） |
+
+## 8. 外观：玻璃、降低透明度、深浅色（p4-02 Task 9–10、Task 16 Step 10）
+
+iOS 各行需要 Mac。iOS 模拟器访问本机服务端用 `localhost`：服务端的 `--public-url` 改为 `http://localhost:4399`（按 1.3 第 4 步改好参数后重启服务端），配对链接用 `xcrun simctl openurl booted "$QR"` 发送（1.6）。
+
+| # | 检查 | 做法 | 期望 | 结果 |
+|---|---|---|---|---|
+| 8.1 | iOS 26 液态玻璃 | 在 iOS 26 或更新的模拟器上运行 `EXPO_NO_TELEMETRY=1 pnpm ios` 并配对。总览内容太短、滚不动时，把「设置 → 辅助功能 → 显示与文字大小 → 更大字体」调到最大，或者把模拟器转成横屏 | 标签栏是液态玻璃（`backgroundColor` 在 iOS 26 上不起作用），选中标签是主题色；总览卡片是玻璃效果；向下滚动时标签栏收缩，向上滚动时恢复 | 未验证（无 Mac） |
+| 8.2 | iOS 18 回退 | 在 iOS 18 的模拟器运行时上重复 8.1 | 卡片是系统材质模糊（`blur` 模式，圆角处没有溢出）；标签栏是 iOS 18 的系统样式，背景为主题的表面色；不会崩溃 | 未验证（无 Mac） |
+| 8.3 | 降低透明度（iOS） | App 停在 Overview 时，打开「设置 → 辅助功能 → 显示与文字大小 → 降低透明度」，回到 App；再关掉它 | 打开后卡片立即变为不透明表面，不需要重启 App；关掉后恢复玻璃。安卓无法检测这个设置，安卓上卡片保持半透明是预期行为 | 未验证（无 Mac） |
+| 8.4 | 安卓的表面 | 在安卓 12 或以上看 Overview 卡片和底部导航；有条件时再在安卓 11 或以下（API 30 及以下的模拟器）看一次 | 安卓 12 以上：卡片是半透明表面加 1 像素高光描边（没有真模糊，这是预期的，见计划 2 规格澄清 9）；底部导航背景为主题表面色，选中标签为主题色。安卓 11 及以下：卡片不透明 | 未验证 |
+| 8.5 | 跟随系统深浅色 | 系统切到深色，回到 App；再切回浅色。安卓和 iOS 各做一次 | 背景变黑、文字变白；状态栏文字变浅色；原生大标题头部和标签栏也一起变深色，没有浅色残留。切回浅色时全部恢复 | 未验证 |
+| 8.6 | App 内覆盖系统深浅色 | 系统为浅色时在 App 的外观设置里选深色（反过来再做一次） | 除了 App 自己的配色，原生头部、标签栏和系统弹窗也跟随 App 的选择（`Appearance.setColorScheme`）；选「跟随系统」后恢复系统设置 | 未验证（需 p4-03 的外观设置） |
+
+## 9. 无障碍与布局
+
+| # | 检查 | 做法 | 期望 | 结果 |
+|---|---|---|---|---|
+| 9.1 | 读屏：标签栏 | 打开 TalkBack（iOS 为 VoiceOver），在标签栏上逐个滑动 | 每个标签读出名称和「标签」角色，以及第几个、共 4 个；读出当前选中的标签 | 未验证 |
+| 9.2 | 读屏：总览 | 在 Overview 上逐项滑动 | 依次读出大标题、「Live updates」和连接状态、事件数、「Latest alert」与标题（6.2 之后）、卡片下方的标题与说明；连接状态除了颜色还有文字 | 未验证 |
+| 9.3 | 最大字体 | 安卓「设置 → 显示 → 字体大小」和「显示大小」都调到最大；iOS 用 8.1 的最大字体 | 标签名、大标题、卡片各行都完整显示，换行而不是截断或重叠；页面可以滚动，最后一行能滚到标签栏上方，不被标签栏挡住；标签栏仍可点 | 未验证 |
+| 9.4 | 横屏与小屏 | 把手机转成横屏；有条件时在小屏设备（如 iPhone SE 或 5 英寸 720p 的安卓）上看一次 | 内容不被刘海、挖孔、Home 指示条或手势条挡住；向上滚动时大标题收成普通标题 | 未验证 |
+| 9.5 | 触控区域与对比度 | 安卓上用 Accessibility Scanner 扫描四个标签页（深色、浅色各一次） | 没有触控区域过小或对比度不足的报告；「Add a server」按钮至少 48dp 高 | 未验证 |
+| 9.6 | 中文 | 系统语言改为简体中文（安卓「设置 → 系统 → 语言」把「中文（简体）」移到第一位），回到 App | 全部文字为中文：标签为「总览、告警、关注、设置」，大标题、「实时更新」「已连接」「已收到 N 条实时事件」「最新告警」都是中文，没有英文残留 | 未验证 |
+
+## 10. 锁定时间（最后做）
+
+| # | 检查 | 做法 | 期望 | 结果 |
+|---|---|---|---|---|
+| 10.1 | 登录锁定 | 手动输入页选「Use a password」，用 1.4 的 `locktest` 连续输错密码 5 次（`hub/auth/limiter.go`：`LoginMaxFailures = 5`，锁 15 分钟）。<br>模拟器经 `10.0.2.2` 访问时，服务端看到的来源地址和电脑上的浏览器相同，所以锁定期间网页面板也可能登录不了；这就是本节放在最后的原因。 | 第 5 次之后显示「Too many failed sign-in attempts. Try again in 15 minutes.」之类的剩余分钟数，「Sign in」按钮变灰。切到「Use a pairing code」时，这条提示不显示，「Pair」可以点；切回来提示仍在。到时间后「Sign in」恢复 | 未验证 |

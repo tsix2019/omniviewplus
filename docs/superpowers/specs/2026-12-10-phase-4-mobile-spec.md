@@ -53,7 +53,11 @@
   - `expo-router@58.1.0` 仍保留 `expo-router/unstable-native-tabs` 作为别名。
   - 组件：`NativeTabs.Trigger` 及其 `.Icon`（`sf`、`md`，接受字符串或 `{default, selected}`）、`.Label`、`.Badge`。
   - `NativeTabs` 的属性：`tintColor`、`backgroundColor`、`minimizeBehavior`（`automatic`/`never`/`onScrollDown`/`onScrollUp`）。`Trigger` 的属性：`name`、`hidden`。
-  - 未验证（无模拟器、无 Mac）：外观、iOS 26 的收缩行为、安卓最多 5 个标签的限制、动态 `hidden` 时导航器重挂。
+  - 计划 2 Task 16 的标签布局用到 `tintColor`、`backgroundColor`、`minimizeBehavior="onScrollDown"`，以及下列图标名，都通过了类型检查（类型）：
+    - `sf`：`square.grid.2x2`、`bell`、`exclamationmark.triangle`、`gearshape`，选中时用对应的 `.fill`；
+    - `md`：`dashboard`、`notifications`、`warning`、`settings`。
+  - `expo export --platform android` 能把含标签页的 App 打成 Hermes 包（本机），说明 Metro 能解析 `expo-router/native-tabs` 和 `app/(tabs)` 的路由。
+  - 未验证（无模拟器、无 Mac）：外观、图标在设备上的显示、iOS 26 的收缩行为、安卓最多 5 个标签的限制、动态 `hidden` 时导航器重挂。
 - **玻璃效果**：`expo-glass-effect` 提供以下 API（类型）：
   - `GlassView`：`glassEffectStyle` 取 `regular`/`clear`/`none`，另有 `isInteractive`、`tintColor`、`colorScheme`。
   - `GlassContainer`：`spacing`。
@@ -69,6 +73,11 @@
   - 同一文件还安装 `TextDecoderStream`；`ReadableStream` 由 Metro 注入。`TextDecoder` 本身依赖 Hermes，Expo 不补。
   - 所以 SSE 客户端自带增量 UTF-8 解码器（计划 2 预检 C3）。
   - Hermes 上的流式解码与长连接行为：未验证（无模拟器）。
+  - 服务端一侧用本机开发服务端 curl 实测（本机，不是 App 在运行）：
+    - 手机令牌能打开 `/api/v1/stream`，响应类型 `text/event-stream`，先发 `: ok`，20 秒后发 `: keep-alive`；
+    - 吊销手机后，已打开的流在下一次保活时正常结束（约 21 秒），重连得到 `401`，所以 App 最迟一个保活周期加一次重连等待后退出（计划 2 预检 A6）；
+    - 服务端停止时流立即断开，重启后同一令牌能重新连上。
+  - `overview` 主题的事件只带设备 ID 和数字，只有 `alerts` 主题的告警事件带文字（标题含规则名和设备名）。所以计划 2 的总览占位页同时订阅 `alerts` 并显示最新一条告警标题，用来在真机上检查中文与表情（未验证）。
 - **安全存储**：`expo-secure-store` 的 `keychainAccessible: AFTER_FIRST_UNLOCK`、`requireAuthentication`，以及 `get/set/deleteItemAsync(key, options?)`（类型）。钥匙串的可访问级别与 `requireAuthentication` 的实际行为：未验证（无模拟器、无 Mac）。
 - **相机**：`CameraView` 的 `barcodeScannerSettings`、`onBarcodeScanned`（结果含 `data`、`type`），以及 `useCameraPermissions()` 返回的三元组（类型）。扫码：未验证。
 - **本地化**：`getLocales()` 返回的元素含 `languageTag`、`languageCode`，其中 `languageCode` 可能为 `null`（类型）。设备上的实际返回值和插件生成的语言资源在真机上的效果：未验证。
@@ -81,9 +90,10 @@
   - 部署目标为 iOS 16.4。
   - `expo-secure-store` 的配置插件会自动加入默认的 `NSFaceIDUsageDescription`（英文的「访问 Face ID 生物识别数据」说明）。计划 3 的生物识别锁屏若要自己的说明文字，需在插件选项 `faceIDPermission` 里设置。
   - `xcodebuild` 与模拟器：未验证（无 Mac）。
+  - 计划 2 Task 16 没有改 `app.config.ts`，所以没有重新生成 `Info.plist`，沿用上面的结果。
 - **打包**：`/mobile` 是独立的 pnpm 工程，用 `node-linker=hoisted` 与 `packageManager: pnpm@10.34.9`，不需要 pnpm workspace。
   - `expo export --platform android` 能打出 Hermes 字节码包（本机），说明 Metro 和自动链接在这种布局下可用。
-- **路由**：总览位于 `/overview`（`app/(tabs)/overview/`），因为 `app/index.tsx` 与 `app/(tabs)/index.tsx` 会争用同一路径 `/`。每个标签是一个目录，内含自己的栈，以获得原生大标题头部。（计划的设计决定，不是核对结果；实际路由在计划 2 的 Task 14–16 实现，运行效果：未验证。）
+- **路由**：总览位于 `/overview`（`app/(tabs)/overview/`），因为 `app/index.tsx` 与 `app/(tabs)/index.tsx` 会争用同一路径 `/`。每个标签是一个目录，内含自己的栈，以获得原生大标题头部。（计划的设计决定，不是核对结果；实际路由在计划 2 的 Task 14–16 实现。Jest 用替身验证了：四个标签的顺序与标签名；每个标签的栈只有 `index`，开启大标题；当前服务端缺失或已退出时，标签布局重定向到 `/connect`。运行效果：未验证。真机与模拟器上的检查步骤见 `docs/verification/p4-app.md`。）
 - **接口类型**：与网页共用 `web/scripts/gen-api.mjs`。为它加一个输出路径参数，复用网页锁定的 `openapi-typescript` 7.13.0。不另写生成器，也不用 `pnpm dlx`。（预检 A4/B2 的决定，计划 2 的 Task 3 实现；`check:api` 本机通过。）
 - **服务端手机接口**（核对 `proto/openapi.yaml`，并用本机开发服务端 curl 实测）：
   - 配对请求 `MobilePairCompleteRequest`：`{code, key?, name (1–64), platform: ios|android, app_version? (≤32)}`，`additionalProperties: false`。
