@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"os"
 	"strings"
@@ -149,85 +150,37 @@ func TestEmbeddedPlaceholderKeyFailsClosed(t *testing.T) {
 	}
 }
 
-func TestParseSums(t *testing.T) {
-	h1 := strings.Repeat("a", 64)
-	h2 := strings.Repeat("0123456789abcdef", 4)
-	got := ParseSums([]byte(h1 + "  ovp-agent_0.2.0_linux_amd64.tar.gz\n" +
-		h2 + "  ovp-hub_0.2.0_windows_amd64.zip\n" +
-		"garbage line\n" +
-		"short  name\n\n"))
-	if len(got) != 2 {
-		t.Fatalf("got %d entries: %v", len(got), got)
+// testdata/sums-vectors.json is shared with the mobile app's SHA256SUMS
+// parser, so both implementations are held to the same cases.
+func TestParseSumsSharedVectors(t *testing.T) {
+	raw, err := os.ReadFile("testdata/sums-vectors.json")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got["ovp-agent_0.2.0_linux_amd64.tar.gz"] != h1 {
-		t.Errorf("agent hash = %q", got["ovp-agent_0.2.0_linux_amd64.tar.gz"])
+	var f struct {
+		Parse []struct {
+			Name string            `json:"name"`
+			Sums string            `json:"sums"`
+			Want map[string]string `json:"want"`
+		} `json:"parse"`
 	}
-	if got["ovp-hub_0.2.0_windows_amd64.zip"] != h2 {
-		t.Errorf("hub hash = %q", got["ovp-hub_0.2.0_windows_amd64.zip"])
+	if err := json.Unmarshal(raw, &f); err != nil {
+		t.Fatal(err)
 	}
-}
-
-func TestParseSumsAcceptsFinalLineWithoutNewline(t *testing.T) {
-	h := strings.Repeat("c", 64)
-	got := ParseSums([]byte(h + "  SHA256SUMS.sig"))
-	if got["SHA256SUMS.sig"] != h || len(got) != 1 {
-		t.Fatalf("got %v", got)
+	if len(f.Parse) == 0 {
+		t.Fatal("sums-vectors.json has no cases")
 	}
-}
-
-func TestParseSumsIsStrict(t *testing.T) {
-	h := strings.Repeat("a", 64)
-	for name, line := range map[string]string{
-		"uppercase hex":       strings.Repeat("A", 64) + "  file",
-		"mixed case hex":      strings.Repeat("aB", 32) + "  file",
-		"non-hex":             strings.Repeat("g", 64) + "  file",
-		"short hash":          h[:63] + "  file",
-		"long hash":           h + "a  file",
-		"one space":           h + " file",
-		"binary marker":       h + " *file",
-		"three spaces":        h + "   file",
-		"tab separator":       h + "\tfile",
-		"leading space":       " " + h + "  file",
-		"trailing space":      h + "  file ",
-		"crlf":                h + "  file\r",
-		"empty name":          h + "  ",
-		"name with space":     h + "  my file",
-		"slash":               h + "  dir/file",
-		"absolute":            h + "  /etc/passwd",
-		"backslash":           h + "  dir\\file",
-		"dot-dot":             h + "  ..",
-		"dot":                 h + "  .",
-		"dot-dot prefix":      h + "  ../file",
-		"dot-dot inside":      h + "  a..b",
-		"hidden file":         h + "  .bashrc",
-		"leading dash":        h + "  -rf",
-		"windows drive":       h + "  C:file",
-		"windows stream":      h + "  file:stream",
-		"nul byte":            h + "  file\x00",
-		"non-ascii":           h + "  filé",
-		"over-long file name": h + "  " + strings.Repeat("x", 256),
-	} {
-		if got := ParseSums([]byte(line + "\n")); len(got) != 0 {
-			t.Errorf("%s: %q accepted as %v", name, line, got)
+	for _, c := range f.Parse {
+		got := ParseSums([]byte(c.Sums))
+		if len(got) != len(c.Want) {
+			t.Errorf("%s: got %v, want %v", c.Name, got, c.Want)
+			continue
 		}
-	}
-}
-
-func TestParseSumsDropsDuplicateNames(t *testing.T) {
-	h1 := strings.Repeat("a", 64)
-	h2 := strings.Repeat("b", 64)
-	h3 := strings.Repeat("c", 64)
-	for name, sums := range map[string]string{
-		"different hashes": h1 + "  dup.bin\n" + h2 + "  dup.bin\n" + h3 + "  other.bin\n",
-		"same hash":        h1 + "  dup.bin\n" + h3 + "  other.bin\n" + h1 + "  dup.bin\n",
-		"three times":      h1 + "  dup.bin\n" + h2 + "  dup.bin\n" + h1 + "  dup.bin\n" + h3 + "  other.bin\n",
-	} {
-		got := ParseSums([]byte(sums))
-		if _, ok := got["dup.bin"]; ok {
-			t.Errorf("%s: duplicated name must not be listed: %v", name, got)
-		}
-		if got["other.bin"] != h3 || len(got) != 1 {
-			t.Errorf("%s: got %v", name, got)
+		for k, v := range c.Want {
+			if got[k] != v {
+				t.Errorf("%s: got %v, want %v", c.Name, got, c.Want)
+				break
+			}
 		}
 	}
 }

@@ -1,0 +1,194 @@
+{
+  "parse": [
+    {
+      "name": "two entries, junk lines skipped",
+      "sums": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  ovp-agent_0.2.0_linux_amd64.tar.gz\n0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  ovp-hub_0.2.0_windows_amd64.zip\ngarbage line\nshort  name\n\n",
+      "want": {
+        "ovp-agent_0.2.0_linux_amd64.tar.gz": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "ovp-hub_0.2.0_windows_amd64.zip": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+      }
+    },
+    {
+      "name": "final line without newline",
+      "sums": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc  SHA256SUMS.sig",
+      "want": {
+        "SHA256SUMS.sig": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      }
+    },
+    {
+      "name": "duplicate name with different hashes is dropped",
+      "sums": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  dup.bin\nbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb  dup.bin\ncccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc  other.bin\n",
+      "want": {
+        "other.bin": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      }
+    },
+    {
+      "name": "duplicate name with the same hash is dropped",
+      "sums": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  dup.bin\ncccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc  other.bin\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  dup.bin\n",
+      "want": {
+        "other.bin": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      }
+    },
+    {
+      "name": "name listed three times is dropped",
+      "sums": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  dup.bin\nbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb  dup.bin\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  dup.bin\ncccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc  other.bin\n",
+      "want": {
+        "other.bin": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      }
+    },
+    {
+      "name": "rejected: uppercase hex",
+      "sums": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA  file\n",
+      "want": {}
+    },
+    {
+      "name": "rejected: mixed case hex",
+      "sums": "aBaBaBaBaBaBaBaBaBaBaBaBaBaBaBaBaBaBaBaBaBaBaBaBaBaBaBaBaBaBaBaB  file\n",
+      "want": {}
+    },
+    {
+      "name": "rejected: non-hex",
+      "sums": "gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg  file\n",
+      "want": {}
+    },
+    {
+      "name": "rejected: short hash",
+      "sums": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  file\n",
+      "want": {}
+    },
+    {
+      "name": "rejected: long hash",
+      "sums": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  file\n",
+      "want": {}
+    },
+    {
+      "name": "rejected: one space",
+      "sums": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa file\n",
+      "want": {}
+    },
+    {
+      "name": "rejected: binary marker",
+      "sums": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa *file\n",
+      "want": {}
+    },
+    {
+      "name": "rejected: three spaces",
+      "sums": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa   file\n",
+      "want": {}
+    },
+    {
+      "name": "rejected: tab separator",
+      "sums": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\tfile\n",
+      "want": {}
+    },
+    {
+      "name": "rejected: leading space",
+      "sums": " aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  file\n",
+      "want": {}
+    },
+    {
+      "name": "rejected: trailing space",
+      "sums": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  file \n",
+      "want": {}
+    },
+    {
+      "name": "rejected: crlf",
+      "sums": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  file\r\n",
+      "want": {}
+    },
+    {
+      "name": "rejected: empty name",
+      "sums": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  \n",
+      "want": {}
+    },
+    {
+      "name": "rejected: name with space",
+      "sums": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  my file\n",
+      "want": {}
+    },
+    {
+      "name": "rejected: slash",
+      "sums": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  dir/file\n",
+      "want": {}
+    },
+    {
+      "name": "rejected: absolute",
+      "sums": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  /etc/passwd\n",
+      "want": {}
+    },
+    {
+      "name": "rejected: backslash",
+      "sums": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  dir\\file\n",
+      "want": {}
+    },
+    {
+      "name": "rejected: dot-dot",
+      "sums": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  ..\n",
+      "want": {}
+    },
+    {
+      "name": "rejected: dot",
+      "sums": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  .\n",
+      "want": {}
+    },
+    {
+      "name": "rejected: dot-dot prefix",
+      "sums": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  ../file\n",
+      "want": {}
+    },
+    {
+      "name": "rejected: dot-dot inside",
+      "sums": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  a..b\n",
+      "want": {}
+    },
+    {
+      "name": "rejected: hidden file",
+      "sums": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  .bashrc\n",
+      "want": {}
+    },
+    {
+      "name": "rejected: leading dash",
+      "sums": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  -rf\n",
+      "want": {}
+    },
+    {
+      "name": "rejected: windows drive",
+      "sums": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  C:file\n",
+      "want": {}
+    },
+    {
+      "name": "rejected: windows stream",
+      "sums": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  file:stream\n",
+      "want": {}
+    },
+    {
+      "name": "rejected: nul byte",
+      "sums": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  file\u0000\n",
+      "want": {}
+    },
+    {
+      "name": "rejected: non-ascii",
+      "sums": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  filé\n",
+      "want": {}
+    },
+    {
+      "name": "rejected: over-long file name",
+      "sums": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n",
+      "want": {}
+    },
+    {
+      "name": "accepted: name at the 255-byte limit",
+      "sums": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n",
+      "want": {
+        "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "accepted: letters digits . _ - +",
+      "sums": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  a1._-+b\n",
+      "want": {
+        "a1._-+b": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    }
+  ]
+}
