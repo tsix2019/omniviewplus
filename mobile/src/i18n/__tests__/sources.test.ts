@@ -23,13 +23,18 @@ function sourceFiles(dir: string, out: string[] = []): string[] {
 
 const files = [...sourceFiles(join(ROOT, 'app')), ...sourceFiles(join(ROOT, 'src'))];
 
-function has(key: string): boolean {
+function lookup(key: string): unknown {
   let node: unknown = en;
   for (const part of key.split('.')) {
-    if (typeof node !== 'object' || node === null || !(part in node)) return false;
+    if (typeof node !== 'object' || node === null || !(part in node)) return undefined;
     node = (node as Record<string, unknown>)[part];
   }
-  return typeof node === 'string';
+  return node;
+}
+
+// A plural key is stored as <key>_one / <key>_other and called as t('<key>', { count }).
+function has(key: string): boolean {
+  return typeof lookup(key) === 'string' || typeof lookup(`${key}_other`) === 'string';
 }
 
 describe('source files', () => {

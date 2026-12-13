@@ -1,5 +1,6 @@
 {
   "ios": {
-    "NSFaceIDUsageDescription": "Allow OmniViewPlus to use Face ID to unlock the app."
+    "NSFaceIDUsageDescription": "Allow OmniViewPlus to use Face ID to unlock the app.",
+    "NSCameraUsageDescription": "OmniViewPlus uses the camera only to scan the pairing QR code shown in the web panel."
   }
 }

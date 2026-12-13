@@ -1,5 +1,6 @@
 {
   "ios": {
-    "NSFaceIDUsageDescription": "允许 OmniViewPlus 使用面容 ID 解锁 App。"
+    "NSFaceIDUsageDescription": "允许 OmniViewPlus 使用面容 ID 解锁 App。",
+    "NSCameraUsageDescription": "OmniViewPlus 仅使用相机扫描网页面板中显示的配对二维码。"
   }
 }
