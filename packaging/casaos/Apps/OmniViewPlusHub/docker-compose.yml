@@ -1,0 +1,93 @@
+# OmniViewPlus hub for the OmniViewPlus app store source (CasaOS / ZimaOS,
+# store protocol v2). The release workflow pins the image tag and
+# x-casaos.version to the release (packaging/casaos/set-version.sh). The
+# file also works with "Custom Install > Import" (replace "latest" with a
+# release, for example 0.5.0).
+# Documentation: https://tsix2019.github.io/omniviewplus/guide/install-casaos
+name: omniviewplus-hub
+services:
+  hub:
+    image: ghcr.io/tsix2019/omniviewplus-hub:latest
+    container_name: omniviewplus-hub
+    restart: unless-stopped
+    # The image's own user; the hub never runs as root.
+    user: "10001:10001"
+    ports:
+      - "4399:4399"
+    environment:
+      # The image already sets this; repeated so the file says what it is.
+      OVP_INSTALL_TYPE: docker
+      # Address users and agents reach the hub at, for example
+      # https://mon.example.com. Set it when the hub is behind a reverse proxy.
+      OVP_PUBLIC_URL: ""
+      # Comma-separated CIDRs of reverse proxies whose X-Forwarded-* headers
+      # are trusted.
+      OVP_TRUSTED_PROXIES: ""
+      # Set to "false" to never contact GitHub for update checks.
+      OVP_UPDATE_CHECK: "true"
+    volumes:
+      # A named volume: the hub runs as user 10001 and Docker gives a new
+      # volume the owner of the image's /data. A folder under /DATA/AppData
+      # would belong to root and need chown 10001 first.
+      - data:/data
+    x-casaos:
+      envs:
+        - container: OVP_PUBLIC_URL
+          description:
+            en_US: Address users and agents reach the hub at, for example https://mon.example.com
+            zh_CN: 用户与采集端访问服务端的地址，例如 https://mon.example.com
+        - container: OVP_TRUSTED_PROXIES
+          description:
+            en_US: Comma-separated CIDRs of trusted reverse proxies
+            zh_CN: 受信任的反向代理网段，逗号分隔
+        - container: OVP_UPDATE_CHECK
+          description:
+            en_US: Set to false to never contact GitHub for update checks
+            zh_CN: 设为 false 则不向 GitHub 检查更新
+      ports:
+        - container: "4399"
+          description:
+            en_US: Web panel, API and agent connections
+            zh_CN: 网页面板、API 与采集端连接
+      volumes:
+        - container: /data
+          description:
+            en_US: Database, master key and backups
+            zh_CN: 数据库、主密钥与备份
+
+volumes:
+  data:
+
+x-casaos:
+  id: io.github.tsix2019.omniviewplus.hub
+  main: hub
+  index: /
+  port_map: "4399"
+  scheme: http
+  icon: https://raw.githubusercontent.com/tsix2019/omniviewplus/main/packaging/casaos/Apps/OmniViewPlusHub/icon.png
+  title:
+    en_US: OmniViewPlus Hub
+    zh_CN: OmniViewPlus 服务端
+  tagline:
+    en_US: Lightweight self-hosted server monitoring
+    zh_CN: 轻量的自托管服务器监控
+  description:
+    en_US: The hub of OmniViewPlus. It shows live and historical metrics of your servers, routers and NAS devices, checks them against alert rules and sends notifications. Install the OmniViewPlus Agent on every machine you want to monitor.
+    zh_CN: OmniViewPlus 的服务端。显示服务器、路由器和 NAS 的实时与历史指标，按告警规则检查并发送通知。在每台要监控的机器上安装 OmniViewPlus 采集端。
+  screenshot_link:
+    - screenshot-1.png
+  tips:
+    before_install:
+      en_US: After the first start, open the app and create the administrator account. The database lives in a Docker volume; back up its snapshots in /data/backups and /data/master.key.
+      zh_CN: 首次启动后打开应用，创建管理员账号。数据库保存在 Docker 卷中；请备份 /data/backups 中的快照和 /data/master.key。
+  author: tsix2019
+  developer: tsix2019
+  category: Productivity
+  architectures:
+    - amd64
+    - arm64
+  version: "0.0.0"
+  website: https://tsix2019.github.io/omniviewplus/
+  repo: https://github.com/tsix2019/omniviewplus
+  support: https://github.com/tsix2019/omniviewplus/issues
+  docs: https://tsix2019.github.io/omniviewplus/guide/install-casaos

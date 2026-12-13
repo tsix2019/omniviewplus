@@ -1,0 +1,14 @@
+{
+  "version": 2,
+  "store_id": "omniviewplus",
+  "name": {
+    "en_US": "OmniViewPlus",
+    "zh_CN": "OmniViewPlus"
+  },
+  "description": {
+    "en_US": "The hub and the agent of OmniViewPlus, a lightweight self-hosted server monitor.",
+    "zh_CN": "OmniViewPlus（轻量的自托管服务器监控）的服务端与采集端。"
+  },
+  "maintainer": "tsix2019",
+  "url": "https://github.com/tsix2019/omniviewplus"
+}

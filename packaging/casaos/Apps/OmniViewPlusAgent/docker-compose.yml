@@ -1,0 +1,108 @@
+# OmniViewPlus agent for the OmniViewPlus app store source (CasaOS / ZimaOS,
+# store protocol v2). It has no web page of its own, so x-casaos has no
+# index or port_map. The release workflow pins the image tag and
+# x-casaos.version to the release (packaging/casaos/set-version.sh).
+#
+# The same container as the agent service in deploy/docker-compose.yml: it
+# runs as user 10001, not privileged, and reads the device through the
+# read-only mounts below. In the container SMART data, ZFS and btrfs pools and
+# services are reported as not supported (the image has no smartctl, zpool or
+# btrfs), and the device's containers only with the Docker socket, see below.
+# Documentation: https://tsix2019.github.io/omniviewplus/guide/install-casaos
+name: omniviewplus-agent
+services:
+  agent:
+    image: ghcr.io/tsix2019/omniviewplus-agent:latest
+    container_name: omniviewplus-agent
+    restart: unless-stopped
+    # The image's own user; the agent needs no root to read the mounts below.
+    user: "10001:10001"
+    network_mode: host
+    # pid: host lets the agent see every process on the device, and the
+    # read-only bind mounts below expose the device's file systems to it.
+    pid: host
+    environment:
+      # The image already sets this; repeated so the file says what it is.
+      OVP_INSTALL_TYPE: docker
+      # Fill in after installing (app settings): the hub address and one of
+      # the two tokens. Anyone who can run "docker inspect" can read them.
+      OVP_HUB: ""
+      OVP_TOKEN: ""
+      OVP_ENROLL_TOKEN: ""
+      OVP_NAME: ""
+      # Where the device's /proc, /sys and root file system are mounted below.
+      HOST_PROC: /host/proc
+      HOST_SYS: /host/sys
+      HOST_ETC: /host/root/etc
+      HOST_ROOT: /host/root  # disk usage of the device's file systems, not the container's
+    # Container metrics and logs of this device (optional): uncomment the
+    # docker.sock line below and group_add, or add the same volume and group
+    # in the app settings. WARNING: whoever can use the Docker socket controls
+    # the host, so this makes the agent container root-equivalent on the host.
+    # ":ro" does not limit the Docker API. The agent runs as UID 10001 and
+    # needs the socket's group: replace "${DOCKER_GID}" with the output of
+    #   stat -c %g /var/run/docker.sock
+    # group_add:
+    #   - "${DOCKER_GID}"
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/host/root:ro,rslave  # rslave: disks mounted later show up too
+      # Keeps the device token, so a recreated container stays the same device.
+      - state:/var/lib/ovp-agent
+      # - /var/run/docker.sock:/var/run/docker.sock:ro
+    x-casaos:
+      envs:
+        - container: OVP_HUB
+          description:
+            en_US: Hub address, for example https://mon.example.com or http://192.168.1.10:4399
+            zh_CN: 服务端地址，例如 https://mon.example.com 或 http://192.168.1.10:4399
+        - container: OVP_TOKEN
+          description:
+            en_US: Device token from Settings, Devices, Add device in the panel
+            zh_CN: 设备令牌，在面板「设置 → 设备 → 添加设备」中获得
+        - container: OVP_ENROLL_TOKEN
+          description:
+            en_US: Or an enrollment token from Settings, Devices, New enrollment token
+            zh_CN: 或注册令牌，在面板「设置 → 设备 → 新建注册令牌」中获得
+        - container: OVP_NAME
+          description:
+            en_US: Name shown in the panel; empty means the host name
+            zh_CN: 面板中显示的名称；留空则用主机名
+      volumes:
+        - container: /var/lib/ovp-agent
+          description:
+            en_US: Keeps the device token
+            zh_CN: 保存设备令牌
+
+volumes:
+  state:
+
+x-casaos:
+  id: io.github.tsix2019.omniviewplus.agent
+  main: agent
+  icon: https://raw.githubusercontent.com/tsix2019/omniviewplus/main/packaging/casaos/Apps/OmniViewPlusAgent/icon.png
+  title:
+    en_US: OmniViewPlus Agent
+    zh_CN: OmniViewPlus 采集端
+  tagline:
+    en_US: Sends this device's metrics to an OmniViewPlus hub
+    zh_CN: 把本机指标上报给 OmniViewPlus 服务端
+  description:
+    en_US: The agent of OmniViewPlus. It reads CPU, memory, disk, network and sensor metrics of this device and sends them to your OmniViewPlus hub. It runs as an unprivileged container (user 10001) with read-only access to the host's /proc, /sys and file systems. Container metrics need the Docker socket, which is off by default.
+    zh_CN: OmniViewPlus 的采集端。读取本机的 CPU、内存、磁盘、网络与传感器指标并发送到你的 OmniViewPlus 服务端。以非特权容器（用户 10001）运行，只读访问宿主机的 /proc、/sys 与文件系统。容器指标需要 Docker 套接字，默认不挂载。
+  tips:
+    before_install:
+      en_US: After installing, open the app settings and set OVP_HUB (the hub address) and one token. In the panel, Settings, Devices, Add device gives a device token (OVP_TOKEN); New enrollment token gives an enrollment token for several machines (OVP_ENROLL_TOKEN). Until then the container keeps restarting. Container metrics are optional - add the volume /var/run/docker.sock (read-only) and the socket's group; WARNING - whoever can use the Docker socket controls the host, so this gives the agent container root-equivalent control of the host.
+      zh_CN: 安装后打开应用设置，填写 OVP_HUB（服务端地址）和一个令牌。面板中「设置 → 设备 → 添加设备」给出设备令牌（OVP_TOKEN）；「新建注册令牌」给出可用于多台机器的注册令牌（OVP_ENROLL_TOKEN）。填写之前容器会不断重启。容器指标为可选：添加卷 /var/run/docker.sock（只读）和套接字所属的组；警告：能使用 Docker 套接字的人可以控制宿主机，所以这会让采集端容器拥有等同宿主机 root 的权限。
+  author: tsix2019
+  developer: tsix2019
+  category: Productivity
+  architectures:
+    - amd64
+    - arm64
+  version: "0.0.0"
+  website: https://tsix2019.github.io/omniviewplus/
+  repo: https://github.com/tsix2019/omniviewplus
+  support: https://github.com/tsix2019/omniviewplus/issues
+  docs: https://tsix2019.github.io/omniviewplus/guide/install-casaos
