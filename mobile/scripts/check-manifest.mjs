@@ -1,15 +1,46 @@
 // Prebuilds the Android project once per channel and checks that
-// REQUEST_INSTALL_PACKAGES is declared for "direct" and absent for "store".
+// REQUEST_INSTALL_PACKAGES is declared for "direct" and absent for "store",
+// and that the app's backup and device-transfer rules are in place
+// (plugins/withAndroidDataRules.js, p4-03 Task 3).
 // The direct channel runs last so the generated android/ directory is left
 // in the default state.
 import { execSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const manifest = join(root, 'android', 'app', 'src', 'main', 'AndroidManifest.xml');
 const PERMISSION = 'android.permission.REQUEST_INSTALL_PACKAGES';
+const xmlDir = join(root, 'android', 'app', 'src', 'main', 'res', 'xml');
+const BACKUP_ATTRIBUTES = {
+  'android:allowBackup': 'false',
+  'android:fullBackupContent': '@xml/ovp_backup_rules',
+  'android:dataExtractionRules': '@xml/ovp_data_extraction_rules',
+};
+
+// Problems with the <application> backup attributes and the rule files.
+function backupProblems(xml) {
+  const problems = [];
+  const application = /<application\b[^>]*>/.exec(xml)?.[0] ?? '';
+  for (const [name, value] of Object.entries(BACKUP_ATTRIBUTES)) {
+    if (!application.includes(`${name}="${value}"`)) problems.push(`<application> lacks ${name}="${value}"`);
+  }
+  for (const file of ['ovp_backup_rules.xml', 'ovp_data_extraction_rules.xml']) {
+    const path = join(xmlDir, file);
+    if (!existsSync(path)) {
+      problems.push(`res/xml/${file} is missing`);
+      continue;
+    }
+    const rules = readFileSync(path, 'utf8');
+    if (!rules.includes('<exclude domain="sharedpref" path="SecureStore"/>')) problems.push(`${file} does not exclude SecureStore`);
+    if (/domain="(database|root|file|external)"/.test(rules)) problems.push(`${file} names a domain other than sharedpref`);
+    if (file === 'ovp_data_extraction_rules.xml' && !rules.includes('<device-transfer>')) {
+      problems.push(`${file} has no <device-transfer> section`);
+    }
+  }
+  return problems;
+}
 
 // Permissions the manifest really declares. A <uses-permission> carrying
 // tools:node="remove" is a removal marker, not a declaration.
@@ -42,7 +73,7 @@ function prebuild(channel) {
     env: { ...process.env, OVP_CHANNEL: channel, CI: '1', EXPO_NO_GIT_STATUS: '1', EXPO_NO_TELEMETRY: '1' },
   });
   const xml = readFileSync(manifest, 'utf8');
-  return { declared: declaredPermissions(xml), removed: removedPermissions(xml) };
+  return { declared: declaredPermissions(xml), removed: removedPermissions(xml), backup: backupProblems(xml) };
 }
 
 let failed = false;
@@ -64,6 +95,15 @@ if (direct.declared.includes(PERMISSION)) {
 } else {
   console.error(`FAIL direct: the manifest does not declare ${PERMISSION}`);
   failed = true;
+}
+
+for (const [channel, result] of [['store', store], ['direct', direct]]) {
+  if (result.backup.length === 0) {
+    console.log(`ok ${channel}: backup and device-transfer rules are in place`);
+  } else {
+    for (const problem of result.backup) console.error(`FAIL ${channel}: ${problem}`);
+    failed = true;
+  }
 }
 
 process.exit(failed ? 1 : 0);

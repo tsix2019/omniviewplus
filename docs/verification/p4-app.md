@@ -167,7 +167,7 @@ iOS 各行需要 Mac。iOS 模拟器访问本机服务端用 `localhost`：服�
 
 ## 11. 离线缓存与安卓备份（p4-03 Task 3，可在第 10 节之前做）
 
-本机已经验证过的（Jest 与 prebuild，不必重做）：缓存只写成功的、轻量的查询（不写硬件清单、指标曲线、探测历史和状态页）；每条缓存记着取数时的服务端用户，写盘和恢复时都核对，服务端被退出、移除或换了用户登录时立即从磁盘删掉它的缓存；损坏的缓存和别的 App 版本写的缓存直接丢弃，不写日志；缓存里没有令牌。`expo prebuild --platform android` 生成的清单为 `android:allowBackup="false"`、`android:dataExtractionRules="@xml/ovp_data_extraction_rules"`、`android:fullBackupContent="@xml/ovp_backup_rules"`，两份规则只包含除 `SecureStore` 之外的共享偏好，不包含 AsyncStorage 所在的数据库 `RKStorage`。
+本机已经验证过的（Jest 与 prebuild，不必重做）：缓存只写成功的、轻量的查询（不写硬件清单、指标曲线、探测历史和状态页）；每条缓存记着取数时的服务端用户，写盘和恢复时都核对，服务端被退出、移除、换了用户登录或在同一地址重新安装（实例 ID 变化）时，立即从内存和磁盘删掉它的缓存；每条缓存最多保留 7 天；损坏的缓存和别的 App 版本写的缓存直接丢弃，不写日志；缓存里没有令牌。`expo prebuild --platform android` 生成的清单为 `android:allowBackup="false"`、`android:dataExtractionRules="@xml/ovp_data_extraction_rules"`、`android:fullBackupContent="@xml/ovp_backup_rules"`，两份规则只包含除 `SecureStore` 之外的共享偏好，不包含 AsyncStorage 所在的数据库 `RKStorage`。
 
 | # | 检查 | 做法 | 期望 | 结果 |
 |---|---|---|---|---|
