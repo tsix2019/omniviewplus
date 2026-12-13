@@ -1,4 +1,5 @@
 import { flushPromises, mount } from '@vue/test-utils'
+import { nextTick } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/api/client', async (importOriginal) => ({ ...(await importOriginal<typeof import('@/api/client')>()), apiFetch: vi.fn() }))
@@ -75,6 +76,8 @@ describe('MobileDevicesCard', () => {
     expect(apiFetch).toHaveBeenCalledWith('GET', '/api/v1/me/mobile-devices')
     const text = w.text()
     for (const s of ['Phones', 'Name', 'Platform', 'App version', 'Last seen', 'Push', 'Pixel 9', 'iPhone 17', 'Android', 'iOS', '0.6.0', 'On', 'Off', 'Never']) expect(text).toContain(s)
+    const iphone = w.findAll('tbody tr').find((r) => r.text().includes('iPhone 17'))!
+    expect(iphone.findAll('td')[2]!.text()).toBe('—') // no app version
   })
 
   it('lists the phones in Chinese', async () => {
@@ -167,6 +170,8 @@ describe('MobileDevicesCard', () => {
     vi.advanceTimersByTime(300_000)
     await flushPromises()
     expect(w.text()).toContain('This code has expired.')
+    // Announced through a live region that stays mounted while the dialog is open.
+    expect(w.get('[aria-live="polite"]').text()).toBe('This code has expired.')
     expect(w.text()).not.toContain('1234 5678')
     expect(w.find('svg[role="img"]').exists()).toBe(false)
     expect((w.vm as unknown as State).pairing).toBeNull()
@@ -270,5 +275,66 @@ describe('MobileDevicesCard', () => {
     await flushPromises()
     expect(pushToast).toHaveBeenCalledWith({ kind: 'error', message: 'Could not start pairing: This action needs a signed-in browser session.' })
     expect(w.find('[role="dialog"]').exists()).toBe(false)
+  })
+
+  it('drops a new code that arrives after the dialog was closed', async () => {
+    const KEY2 = 'c2Vjb25kc2VjcmV0a2V5MDA'
+    serve({ items: [] })
+    const w = mount(MobileDevicesCard, mountOptions())
+    await flushPromises()
+    await buttonByText(w, 'Add phone').trigger('click')
+    await flushPromises()
+    vi.advanceTimersByTime(300_000)
+    await flushPromises()
+    let answer: (v: PairStart) => void = () => {}
+    vi.mocked(apiFetch).mockImplementationOnce(() => new Promise((resolve) => (answer = resolve as (v: PairStart) => void)))
+    await buttonByText(w, 'New code').trigger('click') // the start request is pending
+    await buttonByText(w, 'Close').trigger('click')
+    answer({ ...pairStart(), qr: `ovp://pair?u=http%3A%2F%2Fhub.test&c=87654321&k=${KEY2}`, code: '87654321' })
+    await flushPromises()
+    expect(w.find('[role="dialog"]').exists()).toBe(false)
+    expect((w.vm as unknown as State).pairing).toBeNull()
+    expect(w.html()).not.toContain(KEY2)
+    expect(w.text()).not.toContain('8765 4321')
+    const before = gets()
+    vi.advanceTimersByTime(9000)
+    await flushPromises()
+    expect(gets()).toBe(before) // no timers were started
+    expect(w.find('[role="dialog"]').exists()).toBe(false)
+  })
+
+  it('refreshes the list once when the code expires', async () => {
+    const list = { items: [] as MobileDevice[] }
+    serve(list)
+    const w = mount(MobileDevicesCard, mountOptions())
+    await flushPromises()
+    await buttonByText(w, 'Add phone').trigger('click')
+    await flushPromises()
+    vi.advanceTimersByTime(299_000)
+    await flushPromises()
+    list.items = [phone(3, 'Late phone', { created_at: T0 + 299_500 })]
+    vi.advanceTimersByTime(1000)
+    await flushPromises()
+    // A poll due at the same moment is dropped (its pairing ended), so the
+    // phone can only come from the refresh on expiry.
+    expect(w.text()).toContain('This code has expired.')
+    expect(w.text()).toContain('Late phone')
+  })
+
+  it('moves focus to Close after a new code replaces the expired one', async () => {
+    serve({ items: [] })
+    const w = mount(MobileDevicesCard, { ...mountOptions(), attachTo: document.body })
+    await flushPromises()
+    await buttonByText(w, 'Add phone').trigger('click')
+    await flushPromises()
+    vi.advanceTimersByTime(300_000)
+    await flushPromises()
+    const renew = buttonByText(w, 'New code')
+    ;(renew.element as HTMLButtonElement).focus()
+    await renew.trigger('click')
+    await flushPromises()
+    await nextTick()
+    expect((document.activeElement as HTMLElement | null)?.textContent?.trim()).toBe('Close')
+    w.unmount()
   })
 })

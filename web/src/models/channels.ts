@@ -147,13 +147,26 @@ function listItems(v: string): string[] {
     .filter((s) => s !== '')
 }
 
+// userIdsConfig is the user_ids of a userIds form value. An empty list means
+// every user to the hub, so only ALL_USERS may become one: a value that
+// validation would refuse throws instead of widening the recipients.
+function userIdsConfig(key: string, raw: string): number[] {
+  if (raw === ALL_USERS) return []
+  const ids = parseUserIds(raw)
+  if (ids === null || ids.length === 0) throw new Error(`${key}: choose at least one valid user id`)
+  return ids
+}
+
 export function formToConfig(type: ChannelType, form: ChannelForm): Record<string, unknown> {
   const config: Record<string, unknown> = {}
   for (const f of fields(type)) {
     const raw = (form[f.key] ?? '').trim()
+    if (f.kind === 'userIds') {
+      config[f.key] = userIdsConfig(f.key, raw)
+      continue
+    }
     if (raw === '' && !f.required) continue
     if (f.kind === 'number') config[f.key] = Number(raw)
-    else if (f.kind === 'userIds') config[f.key] = raw === ALL_USERS ? [] : (parseUserIds(raw) ?? [])
     else if (f.kind === 'list') config[f.key] = listItems(raw)
     else config[f.key] = raw
   }

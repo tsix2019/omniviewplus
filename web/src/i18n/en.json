@@ -1598,9 +1598,10 @@
     "someUsers": "The phones of these users",
     "userIds": "User IDs, separated by commas",
     "userIdsHint": "Only an administrator can list users. Your own user ID is {id}.",
+    "usersLoadFailed": "Could not load the user list. Your own user ID is {id}.",
     "userIdsInvalid": "Enter user IDs as numbers separated by commas.",
     "userIdsRequired": "Choose at least one user, or send to every user.",
     "userIdsTooMany": "Choose at most {max} users.",
-    "relayHint": "Only an administrator can set this. Leave it empty to use the relay configured for this hub, if any. Official builds come without one, so then the channel cannot be saved (\"push relay is not configured\"): run your own relay (see deploy/RELAY.md) or use ntfy or Bark instead."
+    "relayHint": "Only an administrator can set this. Leave it empty to use the relay configured for this hub. If the hub has none, the channel cannot be saved (\"push relay is not configured\"): run your own relay (see deploy/RELAY.md) or use ntfy or Bark instead."
   }
 }

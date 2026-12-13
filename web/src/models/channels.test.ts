@@ -70,6 +70,12 @@ describe('channel forms', () => {
     expect(formToConfig('app', { user_ids: ' 4, 2 ', relay: ' https://relay.example.com ' })).toEqual({ user_ids: [2, 4], relay: 'https://relay.example.com' })
   })
 
+  it('never turns bad recipients into every user', () => {
+    // Validation refuses these first; formToConfig refuses them too.
+    for (const user_ids of ['', ' ', '1, x', ',']) expect(() => formToConfig('app', { user_ids, relay: '' })).toThrow(/user_ids/)
+    expect(() => formToConfig('app', { relay: '' })).toThrow(/user_ids/)
+  })
+
   it('validates the app recipients', () => {
     expect(validateChannelForm('app', 'Phones', emptyChannelForm('app'))).toEqual({})
     expect(validateChannelForm('app', 'Phones', { user_ids: '1, 3', relay: '' })).toEqual({})

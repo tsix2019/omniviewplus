@@ -77,6 +77,8 @@ describe('AppRecipientsField', () => {
     await flushPromises()
     expect(w.find('input[type="checkbox"]').exists()).toBe(false)
     expect((w.get('input[type="text"]').element as HTMLInputElement).value).toBe('3')
+    expect(w.text()).toContain('Could not load the user list. Your own user ID is 7.')
+    expect(w.text()).not.toContain('Only an administrator can list users.')
   })
 
   it('shows the error the form found', async () => {
@@ -95,5 +97,13 @@ describe('AppRecipientsField', () => {
     await w.setProps({ modelValue: ALL_USERS })
     expect((w.get('input[type="radio"][value="all"]').element as HTMLInputElement).checked).toBe(true)
     expect(w.find('input[type="text"]').exists()).toBe(false)
+  })
+
+  it('follows any value set from outside', async () => {
+    const w = render('operator', ALL_USERS)
+    await flushPromises()
+    await w.setProps({ modelValue: '5, 6' })
+    expect((w.get('input[type="radio"][value="some"]').element as HTMLInputElement).checked).toBe(true)
+    expect((w.get('input[type="text"]').element as HTMLInputElement).value).toBe('5, 6')
   })
 })

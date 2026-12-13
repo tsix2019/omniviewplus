@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n'
 import type { Channel, ChannelType, Severity } from '@/api/types'
 import { errorText } from '@/composables/useErrorText'
 import { useFieldErrors } from '@/composables/useFieldErrors'
-import { CHANNEL_FIELDS, CHANNEL_TYPES, configToForm, emptyChannelForm, formToConfig, isMasked, validateChannelForm, type ChannelForm } from '@/models/channels'
+import { CHANNEL_FIELDS, CHANNEL_TYPES, configToForm, emptyChannelForm, formToConfig, isMasked, validateChannelForm, type ChannelForm, type FieldSpec } from '@/models/channels'
 import { hasErrors } from '@/models/validation'
 import { useAuthStore } from '@/stores/auth'
 import { useSettingsStore } from '@/stores/settings'
@@ -26,21 +26,10 @@ const config = ref<ChannelForm>(emptyChannelForm('feishu'))
 const tried = ref(false)
 const busy = ref(false)
 const error = ref('')
-const specs = computed(
-  () =>
-    CHANNEL_FIELDS[state.type] as ReadonlyArray<{
-      key: string
-      kind: string
-      required: boolean
-      options?: readonly string[]
-      placeholder?: string
-      adminOnly?: boolean
-      hintKey?: string
-    }>,
-)
+const specs = computed(() => CHANNEL_FIELDS[state.type] as ReadonlyArray<FieldSpec<Record<string, unknown>>>)
 // A field only an administrator may change (the app channel's relay, P4-d)
 // is read-only for everyone else; its saved value is sent back unchanged.
-const readOnly = (spec: { adminOnly?: boolean }) => spec.adminOnly === true && !auth.atLeast('admin')
+const readOnly = (spec: FieldSpec<Record<string, unknown>>) => spec.adminOnly === true && !auth.atLeast('admin')
 const errors = computed(() => (tried.value ? validateChannelForm(state.type, state.name, config.value) : {}))
 
 watch(
@@ -131,7 +120,7 @@ function hint(key: string, kind: string, hintKey?: string): string {
           :error="fe(errors[spec.key])"
           :required="spec.required"
         >
-          <select v-if="spec.kind === 'select'" :id="f.id" v-model="config[spec.key]" class="select" :aria-describedby="f.describedby">
+          <select v-if="spec.kind === 'select'" :id="f.id" v-model="config[spec.key]" class="select" :disabled="readOnly(spec)" :aria-describedby="f.describedby">
             <option v-for="o in spec.options" :key="o" :value="o">{{ o }}</option>
           </select>
           <textarea
@@ -139,6 +128,7 @@ function hint(key: string, kind: string, hintKey?: string): string {
             :id="f.id"
             v-model="config[spec.key]"
             class="textarea"
+            :disabled="readOnly(spec)"
             rows="3"
             :aria-describedby="f.describedby"
             :aria-invalid="f.invalid"

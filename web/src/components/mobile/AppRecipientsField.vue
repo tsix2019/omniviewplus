@@ -31,9 +31,8 @@ const describedby = computed(() => [auth.user ? hintId : '', props.error ? error
 watch(
   () => props.modelValue,
   (v) => {
-    if (v !== ALL_USERS) return
-    mode.value = 'all'
-    text.value = ''
+    mode.value = v === ALL_USERS ? 'all' : 'some'
+    text.value = v === ALL_USERS ? '' : v
   },
 )
 
@@ -102,7 +101,9 @@ function onText(v: string): void {
           :aria-invalid="error !== ''"
           @input="onText(($event.target as HTMLInputElement).value)"
         />
-        <p v-if="auth.user" :id="hintId" class="recipients__hint">{{ t('appChannel.userIdsHint', { id: auth.user.id }) }}</p>
+        <p v-if="auth.user" :id="hintId" class="recipients__hint">
+          {{ t(auth.atLeast('admin') ? 'appChannel.usersLoadFailed' : 'appChannel.userIdsHint', { id: auth.user.id }) }}
+        </p>
       </div>
     </template>
     <p v-if="error" :id="errorId" class="recipients__error" role="alert">{{ error }}</p>

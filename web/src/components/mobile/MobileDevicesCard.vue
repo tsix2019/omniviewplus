@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { apiFetch } from '@/api/client'
 import DataTable from '@/components/DataTable.vue'
@@ -35,6 +35,7 @@ const pairing = ref<PairStart | null>(null)
 const dialogOpen = ref(false)
 const expired = ref(false)
 const starting = ref(false)
+const closeButton = useTemplateRef<HTMLButtonElement>('closeButton')
 // Local times: when the pairing response arrived, and now (ticks each second).
 const receivedAt = ref(0)
 const now = ref(0)
@@ -102,6 +103,10 @@ async function checkPaired(s: number): Promise<void> {
 async function startPairing(): Promise<void> {
   if (starting.value) return
   endPairing()
+  // Closing the dialog (or leaving the page) while the request is out bumps
+  // session: the code that comes back is then dropped, never shown.
+  const s = session
+  const renewing = expired.value
   starting.value = true
   let start: PairStart
   try {
@@ -113,8 +118,7 @@ async function startPairing(): Promise<void> {
   } finally {
     starting.value = false
   }
-  if (!alive) return
-  const s = session
+  if (!alive || s !== session) return
   pairing.value = start
   since = start.expires_at - PAIR_TTL_MS
   before = devices.value.slice()
@@ -126,8 +130,15 @@ async function startPairing(): Promise<void> {
     if (remaining.value > 0) return
     endPairing()
     expired.value = true
+    // A phone paired in the last seconds was not seen by a poll yet.
+    void refresh()
   }, 1000)
   poll = setInterval(() => void checkPaired(s), PAIR_POLL_MS)
+  if (renewing) {
+    // The focused "New code" button is gone now.
+    await nextTick()
+    closeButton.value?.focus()
+  }
 }
 
 async function revoke(d: MobileDevice): Promise<void> {
@@ -151,6 +162,7 @@ async function revoke(d: MobileDevice): Promise<void> {
 const columns = computed<Column<MobileDevice>[]>(() => [
   { key: 'name', label: t('mobileDevices.columns.name') },
   { key: 'platform', label: t('mobileDevices.columns.platform'), text: (d) => t(`mobileDevices.platform.${d.platform}`) },
+  // DataTable shows an empty version as a dash.
   { key: 'app_version', label: t('mobileDevices.columns.appVersion') },
   {
     key: 'last_seen',
@@ -201,10 +213,12 @@ onBeforeUnmount(() => {
         </dl>
         <p class="muted">{{ t('mobileDevices.pair.expiresIn', { time: formatCountdown(remaining) }) }} {{ t('mobileDevices.pair.waiting') }}</p>
       </div>
-      <p v-else-if="expired" class="notice notice--warn" role="status">{{ t('mobileDevices.pair.expired') }}</p>
+      <p v-else-if="expired" class="notice notice--warn" aria-hidden="true">{{ t('mobileDevices.pair.expired') }}</p>
+      <!-- Mounted while the dialog is open, so screen readers announce the expiry. -->
+      <p class="sr-only" aria-live="polite">{{ expired ? t('mobileDevices.pair.expired') : '' }}</p>
       <template #footer>
         <button v-if="expired" type="button" class="btn btn--primary" :disabled="starting" @click="startPairing">{{ t('mobileDevices.pair.renew') }}</button>
-        <button type="button" class="btn" @click="closeDialog">{{ t('mobileDevices.pair.close') }}</button>
+        <button ref="closeButton" type="button" class="btn" @click="closeDialog">{{ t('mobileDevices.pair.close') }}</button>
       </template>
     </Dialog>
   </GlassCard>

@@ -1598,9 +1598,10 @@
     "someUsers": "以下用户的手机",
     "userIds": "用户 ID，用逗号分隔",
     "userIdsHint": "只有管理员能查看用户列表。你自己的用户 ID 是 {id}。",
+    "usersLoadFailed": "无法加载用户列表。你自己的用户 ID 是 {id}。",
     "userIdsInvalid": "请填写用逗号分隔的数字用户 ID。",
     "userIdsRequired": "请至少选择一个用户，或改为发送给所有用户。",
     "userIdsTooMany": "最多选择 {max} 个用户。",
-    "relayHint": "只有管理员可以设置。留空则使用本服务端配置的中继（如果有）；官方构建不带中继，此时渠道无法保存（服务端提示「push relay is not configured」）：请自建中继（见 deploy/RELAY.md），或改用 ntfy、Bark 等渠道。"
+    "relayHint": "只有管理员可以设置。留空则使用本服务端配置的中继；服务端没有配置中继时，渠道无法保存（服务端提示「push relay is not configured」）：请自建中继（见 deploy/RELAY.md），或改用 ntfy、Bark 等渠道。"
   }
 }
