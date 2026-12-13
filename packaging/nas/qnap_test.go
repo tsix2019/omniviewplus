@@ -219,7 +219,7 @@ esac
 `
 
 func TestQPKGServiceScript(t *testing.T) {
-	needShell(t, "nohup", "du", "tee", "ln", "grep", "tr", "cut")
+	needShell(t, "nohup", "du", "tee", "ln", "grep", "tr", "cut", "sleep")
 	dir, qpkgRoot := t.TempDir(), t.TempDir()
 	writeExecutable(t, filepath.Join(dir, "getcfg"), qnapFakeGetcfg)
 	writeExecutable(t, filepath.Join(qpkgRoot, "ovp-agent"), fakeAgent)
