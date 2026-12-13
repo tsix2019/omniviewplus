@@ -17,8 +17,8 @@
 // usesCleartextTraffic as well, so debug builds follow the same rule.
 //
 // Neither the Expo template nor any library the app links declares a
-// networkSecurityConfig (checked for SDK 58 with `expo prebuild`), so nothing
-// is replaced. The file is written during prebuild like the backup rules
+// networkSecurityConfig (checked for SDK 58 with `expo prebuild`). If one ever
+// does, the prebuild fails with a message instead of replacing it. The file is written during prebuild like the backup rules
 // (plugins/withAndroidDataRules.js).
 const fs = require('node:fs');
 const path = require('node:path');
@@ -44,7 +44,17 @@ function networkSecurityConfigXml(cleartextTrafficPermitted) {
 
 /** Points <application> at the config above. `attributes` is the element's `$` object. */
 function applyNetworkSecurityAttribute(attributes) {
-  attributes['android:networkSecurityConfig'] = `@xml/${NETWORK_SECURITY_RESOURCE}`;
+  const ours = `@xml/${NETWORK_SECURITY_RESOURCE}`;
+  const existing = attributes['android:networkSecurityConfig'];
+  // Another plugin or the template already set one: replacing it would drop
+  // its rules without anyone noticing, so stop the prebuild instead.
+  if (existing !== undefined && existing !== ours) {
+    throw new Error(
+      `withAndroidNetworkSecurity: <application> already has android:networkSecurityConfig="${existing}". ` +
+        `Merge its rules into ${NETWORK_SECURITY_RESOURCE}.xml (plugins/withAndroidNetworkSecurity.js) or remove the other one.`,
+    );
+  }
+  attributes['android:networkSecurityConfig'] = ours;
 }
 
 /** The cleartext rule must be passed explicitly, so it cannot drift from the manifest by omission. */

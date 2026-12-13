@@ -24,7 +24,7 @@ decisions (`.superpowers/sdd/p4-decisions.md`).
 | [Android keystore](#setting-up-android-signing-once) and its pinned certificate `mobile/release-cert.sha256` (P4-a) | Only if the release is to have an app | The pin stays all zeros: the release has no APK and no IPA (`::warning::Mobile app skipped`); the hub and the agents are released as usual. |
 | The four `OVP_ANDROID_*` secrets of the environment `release` ([release-secrets.md](release-secrets.md)) | With the pin | A tag whose pin is set but whose secrets are missing stays a draft. |
 | [Pins for the Android build tools](#pinning-the-android-build-tools-after-the-first-release) `mobile/android-build-tools.sha256` (P4-v) | After the first release with an app | The signing job prints the hashes and a warning but does not check them. |
-| The release signing key `OVP_RELEASE_SIGNING_KEY` and its public key in the app (`mobile/src/config/meta.ts`, generated from `internal/ghrelease/pubkey.go`) | For in-app updates | While it is the all-zeros placeholder, the app offers no install, only the link to the release page. |
+| The release signing key `OVP_RELEASE_SIGNING_KEY` ([CONTRIBUTING.md, "The release signing key"](../../CONTRIBUTING.md)) and its public key, which goes into `internal/ghrelease/pubkey.go`; `pnpm gen:meta` then writes it to `mobile/src/config/meta.ts` (`releasePublicKey`, currently the all-zeros placeholder) | For in-app updates | While it is the all-zeros placeholder, the app offers no install, only the link to the release page. |
 | [Firebase](#firebase-optional) (P4-c, P4-u) | No | Android has no native push and the app hides the push switch. |
 | [A push relay](#push-relay-optional) (`deploy/RELAY.md`) | No | The `app` notification channel is unavailable; ntfy, Bark and Telegram work as before. **The project runs no public relay.** |
 | An Apple developer account and `OVP_IOS_PUSH=1` ([iOS push builds](#ios-push-builds-ovp_ios_push1), P4-r) | No | The IPA has no push and no Live Activity; it is sideloaded with a free Apple ID. |
@@ -63,7 +63,9 @@ When the pin is set, the release workflow:
    of the Android build tools with the runner's `sdkmanager` (which checks
    the package against Google's repository), checks those files against the
    SHA-256 pinned in `mobile/android-build-tools.sha256` before any of them
-   runs (decision P4-v, below), and runs only `zipalign` and `apksigner`. The passwords reach `apksigner` through the environment
+   runs (decision P4-v, "Pinning the Android build tools" below), and
+   runs only `zipalign` and `apksigner`. The passwords reach `apksigner`
+   through the environment
    (`--ks-pass env:...`), and the keystore is a file only during that one
    step. `apksigner verify --print-certs` must then show exactly one signer
    whose certificate SHA-256 is the pin (`scripts/mobile-release.sh
@@ -104,18 +106,19 @@ in the environment").
 
    ```sh
    keytool -genkeypair -v -storetype PKCS12 -keystore omniviewplus-release.keystore \
-     -alias omniviewplus -keyalg RSA -keysize 4096 -validity 36500
+     -alias ovp-release-key -keyalg RSA -keysize 4096 -validity 36500
    ```
 
    With PKCS12 the key password is the store password. Use a long random
    password (for example `openssl rand -base64 24`) and the alias
-   `omniviewplus`. GitHub hides every secret's value in the logs, and drops
+   `ovp-release-key`. GitHub hides every secret's value in the logs, and drops
    a job output that contains one: if the alias or a password were part of
    the line `<sha256>  OmniViewPlus_<version>_android.apk` (a short password
    can be a run of hex digits), the APK's line would never reach the publish
    job and every release would stay a draft. That fails safe, but it is
    avoided by a password nobody would find in that line, and an alias that is
-   not `OmniViewPlus`, `android` or a version.
+   not part of that line (not `omniviewplus` in any case, `android` or a
+   version).
 
 2. Store the keystore and its passwords as the four `OVP_ANDROID_*` secrets
    of the environment `release`, with the commands in
@@ -128,7 +131,7 @@ in the environment").
    writes:
 
    ```sh
-   keytool -exportcert -keystore omniviewplus-release.keystore -alias omniviewplus |
+   keytool -exportcert -keystore omniviewplus-release.keystore -alias ovp-release-key |
      sha256sum | cut -d ' ' -f 1 >mobile/release-cert.sha256
    ```
 
@@ -138,31 +141,6 @@ in the environment").
    public (anyone can read it from the APK), so the pin is not a secret.
 
 From the next tag on, every release has the APK and the IPA.
-
-### Pinning the build tools (after the first release with the app)
-
-The signing job runs `zipalign` and `apksigner` with the keystore in its
-environment, so those files are pinned by SHA-256 like any other tool the
-release downloads (decision P4-v). `mobile/android-build-tools.sha256` lists,
-in `sha256sum -c` form, every file of `build-tools/36.0.0` the signing
-step executes or loads: the `apksigner` wrapper script, `lib/apksigner.jar`
-(run with the runner's Java), `zipalign` and the `lib64/libc++.so` it
-loads. It starts as all zeros, because the hashes come from the runner's
-`sdkmanager` and nobody downloaded the 60 MB package to compute them in
-advance.
-
-- While it is all zeros, the step "Check the build tools against their
-  pinned hashes" prints `::warning::The Android build tools are not
-  pinned` followed by the four lines to pin, and signing goes on.
-- After that first release, compare the four hashes with a second source if
-  you can (the same package installed with `sdkmanager "build-tools;36.0.0"`
-  on your own machine), then commit them, exactly as printed, as
-  `mobile/android-build-tools.sha256`. Partly zero, a missing line or an
-  extra line fails the `gate` job of the pull request.
-- From then on the step runs `sha256sum -c` before signing; a changed or
-  missing file fails the job and the release stays a draft.
-- Changing `BUILD_TOOLS` in `mobile.yml` needs new pins: set the file back
-  to zeros in the same pull request and pin again after the next release.
 
 ### Replacing the keystore
 
@@ -265,10 +243,14 @@ hashes in advance, so the file starts with 64 zeros on every line.
      only if that run's APK is the one you then install and test (the tools
      come from Google through `sdkmanager`, which checks the package, but the
      pin is only as good as that first run).
-  2. Paste the four lines into `mobile/android-build-tools.sha256` and
-     commit them in a pull request.
-- **Set:** the job runs the equivalent of `sha256sum -c` before it signs and
-  fails if any file differs.
+  2. If you can, compare the four hashes with a second source: the same
+     package installed with `sdkmanager "build-tools;36.0.0"` on your own
+     machine.
+  3. Commit them, exactly as printed, as `mobile/android-build-tools.sha256`.
+     A file that is partly zero, or has a missing or an extra line, fails
+     the `gate` job of the pull request.
+- **Set:** the job runs the equivalent of `sha256sum -c` before it signs; a
+  changed or missing file fails the job and the release stays a draft.
 - **Changing the build-tools version** (`BUILD_TOOLS` in `mobile.yml`) changes
   every hash: put the zeros back in the same pull request, release once, and
   paste the new hashes as above.
@@ -308,11 +290,10 @@ the tokens in it. That includes hubs whose certificate comes from a public
 CA. Users should install only CAs they control. (Before v0.6.0 on Android 7
 and later, the app did not trust user CAs at all.)
 
-`pnpm check:manifest` checks the generated manifest and the file. The plugin
-writes the attribute without looking for a `networkSecurityConfig` another
-plugin or the template already set, so if one is ever added, check the merged
-manifest (`docs/verification/p4-app.md`, section 29) rather than trust the
-build.
+`pnpm check:manifest` checks the generated manifest and the file. If the
+manifest already has a `networkSecurityConfig` that is not ours (another
+plugin or a future template set it), the plugin fails `expo prebuild` with a
+message naming it instead of replacing it: merge the two configs by hand.
 
 ## Donation and store links
 

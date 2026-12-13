@@ -363,7 +363,7 @@ App 不提供设备、规则、渠道、用户的配置界面（在网页面板�
 - 证书：不提供「忽略证书错误」开关。自签或内部 CA 签发证书的服务端，需要用户在系统层安装 CA（文档说明）。iOS 另需在「证书信任设置」里为它打开完全信任。
   - 安卓 7 起，App 只有在网络安全配置里声明才信任用户安装的 CA。原规格写「只信任系统证书库」，这样自托管的服务端在安卓上用不了自己的 CA，所以改为信任用户安装的 CA（决定 P4-t，d2b6985）：`mobile/plugins/withAndroidNetworkSecurity.js` 生成 `res/xml/ovp_network_security_config.xml`，只有一个 `<base-config>`，信任锚是 `system` 和 `user`，没有按域名的规则、证书固定或 `debug-overrides`；是否允许明文 HTTP 仍只由原来的 `usesCleartextTraffic` 决定，没有放宽。`pnpm check:manifest` 核对生成的清单和这个文件。
   - 风险（文档要写明）：这是整部手机的设置，不是按服务端的设置。手机上装的任何 CA，包括企业设备管理装的，都能解密 App 的全部 HTTPS 流量，令牌也在其中；服务端用公共 CA 签发的证书（例如 Let's Encrypt）也一样，因为信任列表对所有服务端都生效。用户只应安装自己掌控的 CA。
-  - 插件不覆盖项目里已有的 `networkSecurityConfig`：这是实现上的要求（遇到已有的配置应报错而不是悄悄替换），当前实现是否已守住见发布前核对（`docs/verification/v0.6.0-release-notes.md`）。
+  - 插件不覆盖项目里已有的 `networkSecurityConfig`：清单里已有不是本插件写入的值时，`expo prebuild` 报错并给出说明，不悄悄替换（有单元测试）。
   - 在设备上的效果（自签证书能连、明文 HTTP 行为不变）未验证，见 `docs/verification/p4-app.md` 第 29 节。
 - FCM 自动初始化（决定 P4-u）：安卓构建把 `firebase_messaging_auto_init_enabled` 设为 `false`（`mobile/plugins/withFcmAutoInitOff.js`）。只有用户在 App 里打开推送，才显式读取 FCM 令牌并向 Google 服务注册；没打开推送的用户，App 不会因为带了 Firebase 而连上 Google 服务。没有 `google-services.json` 的构建（v0.6.0 就是这样，决定 P4-c）根本不含 FCM。
 - 无障碍：所有可点击元素有无障碍标签；支持动态字体；颜色之外另有图标或文字区分级别。

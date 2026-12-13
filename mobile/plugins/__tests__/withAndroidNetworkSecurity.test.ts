@@ -38,6 +38,20 @@ describe('applyNetworkSecurityAttribute', () => {
   });
 });
 
+describe('applyNetworkSecurityAttribute with an existing config', () => {
+  it('accepts its own value again', () => {
+    const attributes = { 'android:networkSecurityConfig': '@xml/ovp_network_security_config' };
+    plugin.applyNetworkSecurityAttribute(attributes);
+    expect(attributes['android:networkSecurityConfig']).toBe('@xml/ovp_network_security_config');
+  });
+
+  it('refuses to replace a config that is not ours', () => {
+    const attributes = { 'android:networkSecurityConfig': '@xml/other_config' };
+    expect(() => plugin.applyNetworkSecurityAttribute(attributes)).toThrow(/already has android:networkSecurityConfig="@xml\/other_config"/);
+    expect(attributes['android:networkSecurityConfig']).toBe('@xml/other_config');
+  });
+});
+
 describe('cleartextOption', () => {
   it('requires the cleartext setting to be passed explicitly', () => {
     expect(plugin.cleartextOption({ cleartextTrafficPermitted: true })).toBe(true);
