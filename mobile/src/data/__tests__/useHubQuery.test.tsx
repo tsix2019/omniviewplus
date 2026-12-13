@@ -58,6 +58,22 @@ describe('useHubQuery', () => {
     expect(fake.fetch).not.toHaveBeenCalled();
   });
 
+  // The client's default (10 s in src/api/query.ts) applies unless a query
+  // sets its own; an explicit undefined used to make every query stale at once.
+  it("keeps the client's default staleTime unless the query sets one", async () => {
+    await seedHub({ 'GET /api/v1/overview': { body: OVERVIEW } });
+    const client = testQueryClient();
+    client.setDefaultOptions({ queries: { ...client.getDefaultOptions().queries, staleTime: 10_000 } });
+    const { wrapper } = wrapperFor(client);
+    const byDefault = await renderHook(() => useHubQuery(keys.overview(), fetchOverview), { wrapper });
+    await waitFor(() => expect(byDefault.result.current.isSuccess).toBe(true));
+    expect(byDefault.result.current.isStale).toBe(false);
+
+    const own = await renderHook(() => useHubQuery(['own'], fetchOverview, { staleTime: 0 }), { wrapper });
+    await waitFor(() => expect(own.result.current.isSuccess).toBe(true));
+    expect(own.result.current.isStale).toBe(true);
+  });
+
   it('respects enabled: false', async () => {
     const fake = await seedHub({ 'GET /api/v1/overview': { body: OVERVIEW } });
     const { wrapper } = wrapperFor();

@@ -10,6 +10,7 @@ import { cacheMetaFor, cacheOwner, currentOwner, stampOwner } from './owner';
 export interface HubQueryOptions<T> {
   enabled?: boolean;
   refetchInterval?: number | false;
+  /** How long fetched data counts as fresh; the client default (10 s, src/api/query.ts) when unset. */
   staleTime?: number;
   /**
    * false: no refetch when the app returns to the foreground. For screens that
@@ -55,8 +56,10 @@ export function useHubQuery<T>(
     meta: usable ? cacheMetaFor(hashKey(queryKey), usable.id) : undefined,
     enabled: usable !== null && (options.enabled ?? true),
     refetchInterval: options.refetchInterval,
-    staleTime: options.staleTime,
-    // Only when set: an explicit undefined would override the client's default.
+    // Only when set: an explicit undefined would override the client's default
+    // (TanStack spreads these options over it), and a staleTime of undefined
+    // made every hub query stale at once instead of fresh for 10 s.
+    ...(options.staleTime === undefined ? {} : { staleTime: options.staleTime }),
     ...(options.refetchOnWindowFocus === undefined ? {} : { refetchOnWindowFocus: options.refetchOnWindowFocus }),
     // TanStack guards against data that is a function, which a generic T cannot
     // be checked against; query data is always JSON here.
