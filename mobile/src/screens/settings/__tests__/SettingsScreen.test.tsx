@@ -97,6 +97,12 @@ describe('NotificationsScreen (placeholder until p4-04)', () => {
     await seedHub();
     await renderWithProviders(<NotificationsScreen />);
     expect(screen.getByText('Get alerts through the server channels')).toBeOnTheScreen();
+    // Channels are managed by operators and admins (POST /api/v1/channels), not by every reader.
+    expect(
+      screen.getByText(
+        'The server sends alerts through the notification channels set up in the web panel. An operator or administrator can add an ntfy, Bark or Telegram channel there to send alerts to this phone.',
+      ),
+    ).toBeOnTheScreen();
     expect(screen.queryByText(/push/i)).toBeNull();
     expect(screen.queryAllByRole('switch')).toEqual([]);
   });

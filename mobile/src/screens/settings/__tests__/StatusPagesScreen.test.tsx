@@ -1,4 +1,4 @@
-import { fireEvent, screen } from '@testing-library/react-native';
+import { fireEvent, screen, waitFor } from '@testing-library/react-native';
 import { Linking } from 'react-native';
 
 import type { StatusPage } from '@/api/types';
@@ -44,12 +44,26 @@ describe('StatusPagesScreen', () => {
     });
     await renderWithProviders(<StatusPagesScreen />, { queryClient: testQueryClient() });
     expect(await screen.findByLabelText('Draft page, /status/draft, Draft')).toBeOnTheScreen();
-    expect(screen.getByLabelText('Lab, status.example.org, Published')).toBeOnTheScreen();
+    // Like the web panel, the row opens (and shows) the hub's /status/<slug>; the custom domain is extra information.
+    expect(screen.getByLabelText('Lab, /status/lab · Custom domain status.example.org, Published')).toBeOnTheScreen();
 
     await fireEvent.press(screen.getByText('Home services'));
-    expect(openURL).toHaveBeenCalledWith('https://mon.example.com/status/home');
+    expect(openURL).toHaveBeenLastCalledWith('https://mon.example.com/status/home');
+    await fireEvent.press(screen.getByText('Lab'));
+    expect(openURL).toHaveBeenLastCalledWith('https://mon.example.com/status/lab');
     await fireEvent.press(screen.getByText('Draft page'));
-    expect(openURL).toHaveBeenCalledTimes(1);
+    expect(openURL).toHaveBeenCalledTimes(2);
+  });
+
+  it('says so when the browser cannot be opened, and clears it after a later open', async () => {
+    const openURL = jest.spyOn(Linking, 'openURL').mockRejectedValueOnce(new Error('no browser'));
+    await seedHub({ 'GET /api/v1/status-pages': list([PAGE]) });
+    await renderWithProviders(<StatusPagesScreen />, { queryClient: testQueryClient() });
+    await fireEvent.press(await screen.findByText('Home services'));
+    expect(await screen.findByText('The browser could not be opened.')).toBeOnTheScreen();
+    openURL.mockResolvedValueOnce(undefined);
+    await fireEvent.press(screen.getByText('Home services'));
+    await waitFor(() => expect(screen.queryByText('The browser could not be opened.')).toBeNull());
   });
 
   it('says when there are no pages', async () => {
@@ -65,6 +79,18 @@ describe('StatusPagesScreen', () => {
     );
     await renderWithProviders(<StatusPagesScreen />, { queryClient: testQueryClient() });
     expect(await screen.findByText('Only operators and administrators can see status pages.')).toBeOnTheScreen();
+  });
+
+  it('shows the hub reason for a 403 that is not about the role', async () => {
+    await seedHub({
+      'GET /api/v1/status-pages': {
+        status: 403,
+        body: { error: { code: 'password_change_required', message: 'x' } },
+      },
+    });
+    await renderWithProviders(<StatusPagesScreen />, { queryClient: testQueryClient() });
+    expect(await screen.findByText('Change your password in the web panel before signing in here.')).toBeOnTheScreen();
+    expect(screen.queryByText('Only operators and administrators can see status pages.')).toBeNull();
   });
 
   it('offers a retry for other errors', async () => {

@@ -1,5 +1,5 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react-native';
-import { Alert, type AlertButton } from 'react-native';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
+import { AccessibilityInfo, Alert, type AlertButton } from 'react-native';
 
 import * as session from '@/api/session';
 import { __resetLockForTests, useLock } from '@/security/lockStore';
@@ -106,11 +106,16 @@ describe('HubsScreen', () => {
     await fireEvent.press(screen.getByLabelText('Remove Beta'));
     const [, , buttons] = dialogs.mock.calls[0] as AlertCall;
 
+    const forget = jest.spyOn(session, 'forgetHub');
     usePrefs.getState().setBiometricLock(true);
     useLock.getState().lock();
-    buttons?.find((b) => b.style === 'destructive')?.onPress?.();
-    await waitFor(() => expect(fake.requests).toEqual([]));
+    await act(async () => {
+      buttons?.find((b) => b.style === 'destructive')?.onPress?.();
+    });
+    expect(forget).not.toHaveBeenCalled();
+    expect(fake.requests).toEqual([]);
     expect(names()).toEqual(['Alpha', 'Beta']);
+    expect(screen.queryByText('Removing…')).toBeNull();
   });
 
   it('tells the user to revoke the phone in the web panel when the hub could not be told', async () => {
@@ -142,6 +147,83 @@ describe('HubsScreen', () => {
       '请在网页面板中吊销这台手机',
       '已从这台手机移除该服务端，但未能通知服务端结束这台手机的会话。请在网页面板「账户 → 手机设备」中吊销这台手机，使其无法再登录。',
     ]);
+  });
+
+  it('hints gently at the Phones list when the phone held no token for a signed-in hub', async () => {
+    await twoHubs();
+    jest.spyOn(session, 'forgetHub').mockImplementation(async (id) => {
+      await useHubs.getState().removeHub(id);
+      return { outcome: 'no_session', error: null };
+    });
+    const dialogs = answerDialogs('destructive');
+    await renderWithProviders(<HubsScreen />);
+    await fireEvent.press(screen.getByLabelText('Remove Beta'));
+    await waitFor(() => expect(dialogs).toHaveBeenCalledTimes(2));
+    expect(dialogs.mock.calls[1].slice(0, 2)).toEqual([
+      'Server removed',
+      'This phone had no saved sign-in for that server, so it could not sign out there. If the phone still appears in the web panel under Account → Phones, revoke it there.',
+    ]);
+  });
+
+  it('gives the same hint in Chinese', async () => {
+    await twoHubs();
+    jest.spyOn(session, 'forgetHub').mockImplementation(async (id) => {
+      await useHubs.getState().removeHub(id);
+      return { outcome: 'no_session', error: null };
+    });
+    const dialogs = answerDialogs('destructive');
+    await renderWithProviders(<HubsScreen />, { language: 'zh-CN' });
+    await fireEvent.press(screen.getByLabelText('移除 Beta'));
+    await waitFor(() => expect(dialogs).toHaveBeenCalledTimes(2));
+    expect(dialogs.mock.calls[1].slice(0, 2)).toEqual([
+      '已移除服务端',
+      '这台手机没有保存该服务端的登录信息，因此无法在服务端退出。如果网页面板「账户 → 手机设备」中仍有这台手机，请在那里吊销。',
+    ]);
+  });
+
+  it('removes a signed-out hub without any further dialog: the hub already ended the session', async () => {
+    const fake = await twoHubs();
+    await useHubs.getState().signOutHub(fake.hub.id);
+    const dialogs = answerDialogs('destructive');
+    await renderWithProviders(<HubsScreen />);
+    await fireEvent.press(screen.getByLabelText('Remove Beta'));
+    await waitFor(() => expect(names()).toEqual(['Alpha']));
+    expect(dialogs).toHaveBeenCalledTimes(1);
+    expect(fake.requests).toEqual([]);
+  });
+
+  it('names the hub while removing it and announces the removal', async () => {
+    const fake = await twoHubs();
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation(() => undefined);
+    let answer: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    const realFetch = fake.fetch.getMockImplementation()!;
+    fake.fetch.mockImplementation(async (...args: Parameters<typeof realFetch>) => {
+      await gate;
+      return realFetch(...args);
+    });
+    answerDialogs('destructive');
+    await renderWithProviders(<HubsScreen />);
+    await fireEvent.press(screen.getByLabelText('Remove Beta'));
+    expect(await screen.findByLabelText('Removing Beta…')).toBeOnTheScreen();
+    expect(announce).not.toHaveBeenCalled();
+    answer();
+    await waitFor(() => expect(announce).toHaveBeenCalledWith('Removed Beta'));
+  });
+
+  it('describes the current hub as opening its overview, the others as switching', async () => {
+    await twoHubs();
+    await renderWithProviders(<HubsScreen />);
+    expect(screen.getByLabelText('Beta, https://b.example.com, Current')).toHaveProp(
+      'accessibilityHint',
+      'Opens the overview of this server',
+    );
+    expect(screen.getByLabelText('Alpha, https://a.example.com')).toHaveProp(
+      'accessibilityHint',
+      'Switches to this server',
+    );
   });
 
   it('removes a hub only once while the hub is being asked', async () => {

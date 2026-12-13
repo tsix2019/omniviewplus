@@ -237,7 +237,7 @@
     "notifications": "在这台手机上接收告警",
     "notificationsHint": "通过在网页面板配置的 ntfy、Bark 或 Telegram",
     "notificationsInfoTitle": "通过服务端的通知渠道接收告警",
-    "notificationsInfoMessage": "服务端通过网页面板中配置的通知渠道发送告警。在那里添加 ntfy、Bark 或 Telegram 渠道，即可在这台手机上收到告警。",
+    "notificationsInfoMessage": "服务端通过网页面板中配置的通知渠道发送告警。运维或管理员可以在那里添加 ntfy、Bark 或 Telegram 渠道，把告警发到这台手机。",
     "appearanceSection": "外观",
     "themeSystem": "跟随系统",
     "themeLight": "浅色",
@@ -437,15 +437,20 @@
     "current": "当前",
     "signedOut": "已退出",
     "switchHint": "切换到该服务端",
+    "currentHint": "打开该服务端的总览",
     "addAgainHint": "打开添加服务端页面重新登录",
     "remove": "移除",
     "removeA11y": "移除 {{name}}",
     "removeTitle": "移除这个服务端？",
     "removing": "正在移除…",
+    "removingA11y": "正在移除 {{name}}…",
+    "removed": "已移除 {{name}}",
     "removeMessage": "这台手机将从该服务端退出登录，并删除缓存的数据。",
     "add": "添加服务端",
     "revokeFailedTitle": "请在网页面板中吊销这台手机",
-    "revokeFailedMessage": "已从这台手机移除该服务端，但未能通知服务端结束这台手机的会话。请在网页面板「账户 → 手机设备」中吊销这台手机，使其无法再登录。"
+    "revokeFailedMessage": "已从这台手机移除该服务端，但未能通知服务端结束这台手机的会话。请在网页面板「账户 → 手机设备」中吊销这台手机，使其无法再登录。",
+    "noSessionTitle": "已移除服务端",
+    "noSessionMessage": "这台手机没有保存该服务端的登录信息，因此无法在服务端退出。如果网页面板「账户 → 手机设备」中仍有这台手机，请在那里吊销。"
   },
   "lock": {
     "title": "OmniViewPlus 已锁定",
@@ -470,7 +475,9 @@
     "draft": "草稿",
     "empty": "还没有状态页",
     "forbidden": "只有运维和管理员可以查看状态页。",
-    "openHint": "在浏览器中打开公开页面"
+    "openHint": "在浏览器中打开公开页面",
+    "customDomain": "自定义域名 {{domain}}",
+    "openFailed": "无法打开浏览器。"
   },
   "role": {
     "viewer": "只读",

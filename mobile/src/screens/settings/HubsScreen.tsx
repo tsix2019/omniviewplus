@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Alert } from 'react-native';
 
 import { routes } from '@/navigation/routes';
+import { announceUnlessLocked } from '@/security/lockState';
 import { useHubs, type HubRecord } from '@/stores/hubs';
 import { Button, Card, ListRow, Screen } from '@/ui';
 
@@ -27,10 +28,20 @@ export default function HubsScreen() {
 
   const remove = async (hub: HubRecord) => {
     setRemoving((ids) => [...ids, hub.id]);
+    // Read now: the record (and its signed-out flag) is gone once forgetHub returns.
+    const signedIn = useHubs.getState().hubs.some((h) => h.id === hub.id && !h.signedOut);
     try {
       const result = await removeHubEverywhere(hub);
-      // The hub still accepts this phone's tokens; error may be null (token unreadable).
-      if (result.outcome === 'failed') Alert.alert(t('hubs.revokeFailedTitle'), t('hubs.revokeFailedMessage'));
+      if (result.outcome === 'failed') {
+        // The hub still accepts this phone's tokens; error may be null (token unreadable).
+        Alert.alert(t('hubs.revokeFailedTitle'), t('hubs.revokeFailedMessage'));
+      } else if (result.outcome === 'no_session' && signedIn) {
+        // Signed in but no token stored (secure storage lost it): the hub was
+        // never asked, so the phone may still be listed there.
+        Alert.alert(t('hubs.noSessionTitle'), t('hubs.noSessionMessage'));
+      } else {
+        announceUnlessLocked(t('hubs.removed', { name: hub.name }));
+      }
     } finally {
       setRemoving((ids) => ids.filter((id) => id !== hub.id));
     }
@@ -65,10 +76,12 @@ export default function HubsScreen() {
               subtitle={hub.baseUrl}
               value={state}
               onPress={busy ? undefined : () => select(hub)}
-              accessibilityHint={hub.signedOut ? t('hubs.addAgainHint') : t('hubs.switchHint')}
+              accessibilityHint={
+                hub.signedOut ? t('hubs.addAgainHint') : hub.id === activeId ? t('hubs.currentHint') : t('hubs.switchHint')
+              }
             />
             {busy ? (
-              <ListRow title={t('hubs.removing')} />
+              <ListRow title={t('hubs.removing')} accessibilityLabel={t('hubs.removingA11y', { name: hub.name })} />
             ) : (
               <ListRow
                 title={t('hubs.remove')}

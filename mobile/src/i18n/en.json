@@ -237,7 +237,7 @@
     "notifications": "Alerts on this phone",
     "notificationsHint": "Through ntfy, Bark or Telegram, set up in the web panel",
     "notificationsInfoTitle": "Get alerts through the server channels",
-    "notificationsInfoMessage": "The server sends alerts through the notification channels set up in the web panel. Add an ntfy, Bark or Telegram channel there to get alerts on this phone.",
+    "notificationsInfoMessage": "The server sends alerts through the notification channels set up in the web panel. An operator or administrator can add an ntfy, Bark or Telegram channel there to send alerts to this phone.",
     "appearanceSection": "Appearance",
     "themeSystem": "System",
     "themeLight": "Light",
@@ -437,15 +437,20 @@
     "current": "Current",
     "signedOut": "Signed out",
     "switchHint": "Switches to this server",
+    "currentHint": "Opens the overview of this server",
     "addAgainHint": "Opens the add-server screen to sign in again",
     "remove": "Remove",
     "removeA11y": "Remove {{name}}",
     "removeTitle": "Remove this server?",
     "removing": "Removing…",
+    "removingA11y": "Removing {{name}}…",
+    "removed": "Removed {{name}}",
     "removeMessage": "This phone is signed out of the server and its cached data is deleted.",
     "add": "Add a server",
     "revokeFailedTitle": "Revoke this phone in the web panel",
-    "revokeFailedMessage": "The server was removed from this phone, but it could not be told to sign this phone out. Revoke this phone in the web panel (Account → Phones) so it can no longer sign in."
+    "revokeFailedMessage": "The server was removed from this phone, but it could not be told to sign this phone out. Revoke this phone in the web panel (Account → Phones) so it can no longer sign in.",
+    "noSessionTitle": "Server removed",
+    "noSessionMessage": "This phone had no saved sign-in for that server, so it could not sign out there. If the phone still appears in the web panel under Account → Phones, revoke it there."
   },
   "lock": {
     "title": "OmniViewPlus is locked",
@@ -470,7 +475,9 @@
     "draft": "Draft",
     "empty": "No status pages",
     "forbidden": "Only operators and administrators can see status pages.",
-    "openHint": "Opens the public page in the browser"
+    "openHint": "Opens the public page in the browser",
+    "customDomain": "Custom domain {{domain}}",
+    "openFailed": "The browser could not be opened."
   },
   "role": {
     "viewer": "Viewer",
