@@ -16,8 +16,10 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/tsix2019/omniviewplus/hub/secret"
 	"github.com/tsix2019/omniviewplus/hub/store"
 	"github.com/tsix2019/omniviewplus/internal/clock"
+	"github.com/tsix2019/omniviewplus/relay"
 )
 
 type appFixture struct {
@@ -549,5 +551,204 @@ func TestAppBatchesStayUnderTheRelayBodyLimit(t *testing.T) {
 		if s <= 0 || s > 256<<10 || batches[i] > 100 {
 			t.Fatalf("request %d: %d bytes, %d messages", i, s, batches[i])
 		}
+	}
+}
+
+// An app channel that reaches no phone must not report success: a test
+// send says why, and a real alert falls back to the other channels. Phones
+// that the users' own filters skip are a choice, not a failure.
+func TestAppWithoutRegisteredPhonesFails(t *testing.T) {
+	f := newAppFixture(t)
+	noPhones := func(name string, cfg json.RawMessage, m Message) {
+		t.Helper()
+		err := f.ch.Send(f.ctx, cfg, m)
+		if !errors.Is(err, errPermanent) || !strings.Contains(err.Error(), "no paired phone has push notifications turned on") {
+			t.Errorf("%s: err = %v; want the permanent no-phone error", name, err)
+		}
+		if batches, _ := f.take(); len(batches) != 0 {
+			t.Errorf("%s: requests %v", name, batches)
+		}
+	}
+	test := Message{Event: EventTest, Severity: "info", Title: "Test notification"}
+	noPhones("no phone at all", f.config(), test)
+	alice := f.user("alice", "viewer", "")
+	if _, err := f.st.CreateMobileDevice(f.ctx, alice, "phone", "android", "", "h-off", "w-off", 1); err != nil {
+		t.Fatal(err)
+	}
+	noPhones("a phone without push", f.config(), firedMsg)
+	bob := f.user("bob", "viewer", "")
+	f.phone(bob, "fcm", "bob-tok", "", "critical", "full")
+	noPhones("only another user has push", f.config(alice), test)
+
+	// Bob's phone exists but wants critical only: nothing to send, no error.
+	if err := f.ch.Send(f.ctx, f.config(bob), Message{Event: EventFired, Severity: "warning", Title: "t"}); err != nil {
+		t.Fatalf("filtered by severity: err = %v; want nil", err)
+	}
+	// A security event reaches administrators only: bob is a viewer.
+	if err := f.ch.Send(f.ctx, f.config(), Message{Event: EventSecurity, Severity: "critical", Title: "Login locked"}); err != nil {
+		t.Fatalf("security event to a viewer's phone: err = %v; want nil", err)
+	}
+	if batches, _ := f.take(); len(batches) != 0 {
+		t.Fatalf("requests without targets: %v", batches)
+	}
+}
+
+// The relay refuses a malformed or oversized request whatever the retry:
+// 400 and 413 are permanent.
+func TestAppRelayRefusalsArePermanent(t *testing.T) {
+	f := newAppFixture(t)
+	f.phone(f.user("u", "viewer", ""), "fcm", "tok", "", "info", "full")
+	for _, status := range []int{http.StatusBadRequest, http.StatusRequestEntityTooLarge} {
+		f.reply = func(relayRequest) (int, any) { return status, map[string]string{"error": "bad_request"} }
+		if err := f.ch.Send(f.ctx, f.config(), firedMsg); !errors.Is(err, errPermanent) {
+			t.Errorf("http %d: err = %v; want errPermanent", status, err)
+		}
+	}
+	for _, status := range []int{http.StatusTooManyRequests, http.StatusBadGateway} {
+		f.reply = func(relayRequest) (int, any) { return status, map[string]string{"error": "x"} }
+		if err := f.ch.Send(f.ctx, f.config(), firedMsg); err == nil || errors.Is(err, errPermanent) {
+			t.Errorf("http %d: err = %v; want a retryable error", status, err)
+		}
+	}
+}
+
+// The generic text follows the account's language. An account that follows
+// the browser (locale "") gets English: the web panel's own default when
+// the browser asks for neither language, and the hub cannot see the browser.
+func TestAppGenericTextLanguage(t *testing.T) {
+	f := newAppFixture(t)
+	for _, c := range []struct{ name, locale, token string }{
+		{"follows", "", "t-default"}, {"english", "en", "t-en"}, {"chinese", "zh-CN", "t-zh"},
+	} {
+		f.phone(f.user(c.name, "viewer", c.locale), "fcm", c.token, "", "info", "generic")
+	}
+	if err := f.ch.Send(f.ctx, f.config(), firedMsg); err != nil {
+		t.Fatal(err)
+	}
+	_, msgs := f.take()
+	got := map[string]string{}
+	for _, m := range msgs {
+		got[m.Token] = m.Body
+	}
+	want := map[string]string{"t-default": "You have a new alert", "t-en": "You have a new alert", "t-zh": "有新的告警"}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("generic bodies = %v; want %v", got, want)
+	}
+}
+
+// Each request to the relay may take longer than the relay's own budget
+// for it (relay.DefaultSendTimeout): the hub must not give up while the
+// relay is still delivering, or a retry would push to the reached phones
+// again. The channel's whole budget covers more than one such request.
+func TestAppWaitsLongerThanTheRelay(t *testing.T) {
+	if appPostTimeout <= relay.DefaultSendTimeout {
+		t.Fatalf("appPostTimeout %v must exceed the relay's %v", appPostTimeout, relay.DefaultSendTimeout)
+	}
+	ch := NewAppChannel(nil, "")
+	if ch.SendTimeout() < 2*appPostTimeout {
+		t.Fatalf("SendTimeout %v leaves room for fewer than two requests of %v", ch.SendTimeout(), appPostTimeout)
+	}
+	d := NewDispatcher(nil, nil, clock.Real())
+	defer d.Close()
+	if ch.SendTimeout() <= d.sendTimeout {
+		t.Fatalf("SendTimeout %v is not longer than the dispatcher's %v", ch.SendTimeout(), d.sendTimeout)
+	}
+}
+
+// A batch that could not get appPostTimeout before the channel's deadline
+// is not sent: the hub would give up on it while the relay delivers.
+func TestAppSkipsBatchesItCannotWaitFor(t *testing.T) {
+	f := newAppFixture(t)
+	f.phone(f.user("u", "viewer", ""), "fcm", "tok", "", "info", "full")
+	ctx, cancel := context.WithTimeout(f.ctx, appPostTimeout/2)
+	defer cancel()
+	err := f.ch.Send(ctx, f.config(), firedMsg)
+	if err == nil || errors.Is(err, errPermanent) {
+		t.Fatalf("err = %v; want a retryable error", err)
+	}
+	if batches, _ := f.take(); len(batches) != 0 {
+		t.Fatalf("sent %v with too little time left", batches)
+	}
+}
+
+// push_available is per user: true only when an enabled app channel with a
+// usable relay would push to that user.
+func TestPushAvailableIsPerUser(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	clk := clock.NewFake(time.UnixMilli(1_790_000_000_000))
+	st, err := store.Open(ctx, filepath.Join(dir, "ovp.db"), clk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	box, err := secret.Open(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	add := func(name, cfg string, enabled bool) int64 {
+		t.Helper()
+		enc, err := box.Seal(json.RawMessage(cfg))
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, err := st.CreateChannel(ctx, &store.Channel{Name: name, Type: AppType, ConfigEnc: enc, Enabled: enabled, MinSeverity: "info", CreatedAt: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	check := func(d *Dispatcher, uid int64, want bool) {
+		t.Helper()
+		if got, err := d.PushAvailable(ctx, uid); err != nil || got != want {
+			t.Fatalf("PushAvailable(%d) = %v, %v; want %v", uid, got, err, want)
+		}
+	}
+
+	without := NewDispatcher(st, box, clk) // no app channel type at all
+	defer without.Close()
+	d := NewDispatcher(st, box, clk)
+	defer d.Close()
+	d.Use(NewAppChannel(st, ""))
+
+	check(d, 1, false) // no channel
+	add("off", `{"user_ids":[],"relay":"https://r.example.com"}`, false)
+	check(d, 1, false) // disabled
+	add("no relay", `{"user_ids":[]}`, true)
+	check(d, 1, false) // no relay and none built in
+	add("two", `{"user_ids":[2],"relay":"https://r.example.com"}`, true)
+	check(d, 1, false)
+	check(d, 2, true)
+	check(without, 2, false)
+	add("all", `{"user_ids":[],"relay":"https://r.example.com"}`, true)
+	check(d, 1, true)
+
+	// The built-in relay makes the channel without one usable.
+	builtIn := NewDispatcher(st, box, clk)
+	defer builtIn.Close()
+	builtIn.Use(NewAppChannel(st, "https://built-in.example.com"))
+	check(builtIn, 3, true)
+}
+
+// A deleted user's id leaves every app channel, so that a new user who gets
+// the same SQLite id does not inherit the pushes. A list that empties would
+// mean "every user", so the caller disables that channel instead.
+func TestAppConfigWithoutUser(t *testing.T) {
+	for _, c := range []struct {
+		in, out        string
+		changed, empty bool
+	}{
+		{`{"user_ids":[1,2,3],"relay":" https://r.example.com/ "}`, `{"user_ids":[1,3],"relay":" https://r.example.com/ "}`, true, false},
+		{`{"user_ids":[1,3],"relay":"https://r.example.com"}`, ``, false, false},
+		{`{"user_ids":[],"relay":"https://r.example.com"}`, ``, false, false},
+		{`{"user_ids":[2]}`, `{"user_ids":[],"relay":""}`, true, true},
+	} {
+		out, changed, empty, err := AppConfigWithoutUser(json.RawMessage(c.in), 2)
+		if err != nil || changed != c.changed || empty != c.empty || (changed && string(out) != c.out) {
+			t.Errorf("%s: %s, changed %v, empty %v, err %v", c.in, out, changed, empty, err)
+		}
+	}
+	if _, _, _, err := AppConfigWithoutUser(json.RawMessage(`not json`), 2); err == nil {
+		t.Error("a broken config was accepted")
 	}
 }

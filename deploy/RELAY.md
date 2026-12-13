@@ -19,6 +19,7 @@ iOS 的推送只能由持有 App 推送密钥的服务发往 APNs，安卓的推
 ### 接口
 
 - `POST /v1/push`：`{"messages":[{"provider","token","env","title","body","severity","data","collapse_key"}]}`，每次 1–100 条，请求体不超过 256KiB；返回 `{"results":[{"ok":true} | {"ok":false,"error":"invalid_token"|"rate_limited"|"provider_error"}]}`，与 `messages` 一一对应。请求体不合格回 400 `bad_request`，超过 256KiB 回 413 `too_large`。
+- 时限：中继投递一个请求里的消息最多用 15 秒（`relay` 包的 `DefaultSendTimeout`），服务端每个请求最多等 20 秒（`hub/notify` 的 `appPostTimeout`），一次发送总共最多 2 分钟。服务端等得比中继久，所以不会在中继还在投递时放弃、再重试，让已经收到的手机又收一次；剩下的时间不够等完一个请求时，服务端不再发出它。改动任何一边时，服务端的时限都要保持大于中继的。服务端把 400 和 413 当作永久失败、不重试：同一个请求中继会再拒绝一次（只会发生在比服务端更旧或更严的中继上）。
 - `GET /healthz`：`{"status":"ok","version":"…","providers":{"apns":true,"fcm":false}}`。匿名请求也能看到版本号和配置了哪些提供方（代码本来就是公开的）。
 
 三种错误的含义：
@@ -139,6 +140,7 @@ The relay keeps nothing: no disk, no database.
 ### API
 
 - `POST /v1/push`: `{"messages":[{"provider","token","env","title","body","severity","data","collapse_key"}]}`, 1 to 100 messages and at most 256 KiB per request. Answers `{"results":[{"ok":true} | {"ok":false,"error":"invalid_token"|"rate_limited"|"provider_error"}]}` in request order. A malformed body gets 400 `bad_request`, one over 256 KiB gets 413 `too_large`.
+- Time limits: the relay spends at most 15 s delivering the messages of one request (`DefaultSendTimeout` in package `relay`); the hub waits up to 20 s for each request (`appPostTimeout` in `hub/notify`) and up to 2 minutes for one send in all. The hub waits longer than the relay, so it never gives up while the relay is still delivering and then retries, which would push to the phones already reached a second time; when too little time is left to wait out a request, the hub does not send it. Whichever side changes, keep the hub's limit above the relay's. The hub treats 400 and 413 as permanent and does not retry them: the relay would refuse the same request again (this happens only with a relay older or stricter than the hub).
 - `GET /healthz`: `{"status":"ok","version":"…","providers":{"apns":true,"fcm":false}}`. Anonymous callers see the version and which providers are configured (the code is public anyway).
 
 What the three errors mean:

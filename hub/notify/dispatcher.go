@@ -50,6 +50,13 @@ type Dispatcher struct {
 	own   map[string]Channel
 }
 
+// sendTimeouter is a channel type that needs a longer budget for one send
+// than the dispatcher's default (the app channel waits for the relay). A
+// shorter one is ignored.
+type sendTimeouter interface {
+	SendTimeout() time.Duration
+}
+
 // delivery tracks one message across its target channels so that the fallback
 // runs only when every target has failed.
 type delivery struct {
@@ -283,7 +290,11 @@ func (d *Dispatcher) sendOnce(ctx context.Context, channelID int64, msg Message,
 	if err != nil {
 		return fmt.Errorf("%w: cannot decrypt channel config", errPermanent)
 	}
-	ctx, cancel := context.WithTimeout(ctx, d.sendTimeout)
+	timeout := d.sendTimeout
+	if t, ok := impl.(sendTimeouter); ok && t.SendTimeout() > timeout {
+		timeout = t.SendTimeout()
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	msg.attemptAt = d.clk.Now() // signatures use the time of this attempt
 	return impl.Send(ctx, cfg, msg)

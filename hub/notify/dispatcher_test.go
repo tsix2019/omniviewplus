@@ -637,3 +637,80 @@ func TestConfigEditBetweenRetries(t *testing.T) {
 		t.Fatalf("notify.failed audited %d times for a delivered message", n)
 	}
 }
+
+// deadlineChannel reports how much time Send was given; it asks for an hour.
+type deadlineChannel struct{ left chan time.Duration }
+
+func (deadlineChannel) Type() string                   { return "deadline" }
+func (deadlineChannel) Validate(json.RawMessage) error { return nil }
+func (deadlineChannel) SendTimeout() time.Duration     { return time.Hour }
+func (c deadlineChannel) Send(ctx context.Context, _ json.RawMessage, _ Message) error {
+	dl, ok := ctx.Deadline()
+	if !ok {
+		c.left <- -1
+		return nil
+	}
+	c.left <- time.Until(dl)
+	return nil
+}
+
+// A channel type may ask for a longer send budget than the dispatcher's
+// default (the app channel waits for the relay); a shorter one is ignored.
+func TestChannelSendTimeoutExtendsTheDefault(t *testing.T) {
+	e := newDispEnv(t)
+	ch := deadlineChannel{left: make(chan time.Duration, 1)}
+	e.d.Use(ch)
+	enc, err := e.d.SealConfig(json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := e.st.CreateChannel(context.Background(), &store.Channel{Name: "slow", Type: "deadline", ConfigEnc: enc, Enabled: true, MinSeverity: "info", CreatedAt: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.d.Test(context.Background(), id); err != nil {
+		t.Fatal(err)
+	}
+	if left := <-ch.left; left < 30*time.Minute {
+		t.Fatalf("send budget %v; want the channel's hour", left)
+	}
+	// The fake type has no SendTimeout: it keeps the default.
+	a := e.addChannel("a", true, "info")
+	e.fake.block["a"] = true
+	e.d.sendTimeout = 20 * time.Millisecond
+	if err := e.d.Test(context.Background(), a); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("got %v, want deadline exceeded", err)
+	}
+}
+
+// An app channel that reaches no phone fails permanently: the panel's Test
+// says why, and a real alert is audited as notify.failed and falls back at
+// once, without retries.
+func TestAppChannelWithoutPhonesFailsOver(t *testing.T) {
+	e := newDispEnv(t)
+	e.d.Use(NewAppChannel(e.st, ""))
+	enc, err := e.d.SealConfig(json.RawMessage(`{"user_ids":[],"relay":"https://relay.invalid"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := e.st.CreateChannel(context.Background(), &store.Channel{Name: "phones", Type: AppType, ConfigEnc: enc, Enabled: true, MinSeverity: "info", CreatedAt: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.addChannel("b", true, "info")
+
+	if err := e.d.Test(context.Background(), app); err == nil || !strings.Contains(err.Error(), "no paired phone has push notifications turned on") {
+		t.Fatalf("Test = %v; want the no-phone error", err)
+	}
+	e.d.Send([]int64{app}, Message{Event: EventFired, Severity: "warning", Title: "disk"})
+	if call := recv(t, e.fake.calls); call.Name != "b" || call.Msg.Title != "disk" {
+		t.Fatalf("fallback call: %+v", call)
+	}
+	e.d.Close()
+	if len(e.clk.afters) != 0 {
+		t.Fatalf("the app channel was retried: %d backoffs", len(e.clk.afters))
+	}
+	if n := e.auditCount("notify.failed"); n != 1 {
+		t.Fatalf("notify.failed audited %d times, want 1", n)
+	}
+}

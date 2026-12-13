@@ -30,6 +30,12 @@ var (
 // one by one.
 const limitedLogEvery = time.Second
 
+// DefaultSendTimeout bounds the delivery of one request's messages. The
+// hub's app channel waits longer than this for each request
+// (hub/notify appPostTimeout), so it does not give up, and later retry,
+// while the relay is still delivering.
+const DefaultSendTimeout = 15 * time.Second
+
 // Options configures a Server.
 type Options struct {
 	Senders        map[string]Sender // by provider; a missing provider answers provider_error
@@ -39,7 +45,7 @@ type Options struct {
 	IPPerMinute    int            // per client address (IPv6: per /64), default 600
 	TrustedProxies []netip.Prefix // peers whose X-Forwarded-For is believed
 	Workers        int            // concurrent sends per request, default 8
-	SendTimeout    time.Duration  // per request, default 15 s
+	SendTimeout    time.Duration  // per request, default DefaultSendTimeout; keep it below the hub's 20 s
 }
 
 // Server is the relay's HTTP API. It is unauthenticated and stateless
@@ -73,7 +79,7 @@ func NewServer(o Options) *Server {
 		o.Workers = 8
 	}
 	if o.SendTimeout <= 0 {
-		o.SendTimeout = 15 * time.Second
+		o.SendTimeout = DefaultSendTimeout
 	}
 	return &Server{opt: o, tokens: NewLimiter(o.Clock, o.TokenPerMinute), ips: NewLimiter(o.Clock, o.IPPerMinute)}
 }

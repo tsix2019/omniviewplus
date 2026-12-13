@@ -280,11 +280,14 @@ func TestRelayDoc(t *testing.T) {
 		// The fail-closed limiter table and its log summary.
 		"10,000", "push_limited", "X-Forwarded-For",
 		"docs/verification/p4-relay.md",
+		// The hub waits longer for a request than the relay spends on it.
+		"`DefaultSendTimeout`", "`appPostTimeout`",
 	}
 	wantAll(t, "RELAY.md (中文)", zh, append(shared, "未验证", "不运行公共中继", "管理员",
-		"不是仓库变量", "只注入 `ovp-hub`", "没有一台手机送达时")...)
+		"不是仓库变量", "只注入 `ovp-hub`", "没有一台手机送达时", "15 秒", "20 秒", "400 和 413")...)
 	wantAll(t, "RELAY.md (English)", en, append(shared, "not verified", "does not run a public relay", "administrator",
-		"not a repository variable", "injected into `ovp-hub` only", "when no phone in the batch was reached")...)
+		"not a repository variable", "injected into `ovp-hub` only", "when no phone in the batch was reached",
+		"15 s", "20 s", "400 and 413")...)
 	for _, wrong := range []string{
 		// The caller's shell expands a glob: after the directory is 0500
 		// and owned by 10001 it can no longer list it (review I1).
