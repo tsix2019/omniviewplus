@@ -131,7 +131,7 @@ func (s *Service) handlePush(w http.ResponseWriter, r *http.Request) error {
 	s.srv.Audit(r, "mobile.push", deviceTarget(dev.ID), map[string]any{
 		"registered": p.Token != "", "provider": p.Provider, "min_severity": p.MinSeverity, "privacy": p.Privacy,
 	})
-	hub, err := s.hubInfo(r.Context())
+	hub, err := s.hubInfo(r.Context(), dev.UserID)
 	if err != nil {
 		return err
 	}

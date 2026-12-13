@@ -13,6 +13,7 @@ import (
 
 	"github.com/tsix2019/omniviewplus/hub/config"
 	"github.com/tsix2019/omniviewplus/hub/hubtest"
+	"github.com/tsix2019/omniviewplus/hub/notify"
 	"github.com/tsix2019/omniviewplus/hub/store"
 )
 
@@ -23,13 +24,30 @@ import (
 // the same way Do does.
 type testEnv struct {
 	*hubtest.Env
-	svc *Service
-	t   *testing.T
+	svc  *Service
+	t    *testing.T
+	disp *notify.Dispatcher
+}
+
+// addAppChannel stores an app channel with the given config, sealed as
+// the channel routes would.
+func (e *testEnv) addAppChannel(name, config string, enabled bool) int64 {
+	e.t.Helper()
+	enc, err := e.disp.SealConfig(json.RawMessage(config))
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	id, err := e.Store.CreateChannel(context.Background(), &store.Channel{Name: name, Type: notify.AppType, ConfigEnc: enc, Enabled: enabled, MinSeverity: "info", CreatedAt: 1})
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return id
 }
 
 type envOpts struct {
-	tweak  []func(*config.Config)
-	online OnlineChecker
+	tweak     []func(*config.Config)
+	online    OnlineChecker
+	pushAvail func(context.Context, int64) (bool, error)
 }
 
 type envOption func(*envOpts)
@@ -40,6 +58,11 @@ func withConfig(f func(*config.Config)) envOption {
 
 func withOnline(c OnlineChecker) envOption {
 	return func(o *envOpts) { o.online = c }
+}
+
+// withPushAvailable replaces the dispatcher's per-user push check.
+func withPushAvailable(f func(context.Context, int64) (bool, error)) envOption {
+	return func(o *envOpts) { o.pushAvail = f }
 }
 
 func newTestEnv(t *testing.T, opts ...envOption) *testEnv {
@@ -53,9 +76,18 @@ func newTestEnv(t *testing.T, opts ...envOption) *testEnv {
 	if o.online != nil {
 		online = o.online
 	}
-	svc := New(Options{Store: e.Store, Ingest: online, Clock: e.Clock, PublicURL: e.Config.PublicURL})
+	// push_available comes from a dispatcher with the app channel, as
+	// ovp-hub wires it.
+	disp := notify.NewDispatcher(e.Store, e.Secret, e.Clock)
+	t.Cleanup(disp.Close)
+	disp.Use(notify.NewAppChannel(e.Store, ""))
+	pushAvail := disp.PushAvailable
+	if o.pushAvail != nil {
+		pushAvail = o.pushAvail
+	}
+	svc := New(Options{Store: e.Store, Ingest: online, Clock: e.Clock, PublicURL: e.Config.PublicURL, PushAvailable: pushAvail})
 	svc.RegisterRoutes(e.Server)
-	return &testEnv{Env: e, svc: svc, t: t}
+	return &testEnv{Env: e, svc: svc, t: t, disp: disp}
 }
 
 // resp is a hubtest.Response with a status assertion.

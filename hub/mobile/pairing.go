@@ -101,11 +101,20 @@ func (p *pairing) start(userID int64) (code, key string, expires time.Time, err 
 // complete consumes a code entered by hand and returns its user. Pass the
 // code through normalizeCode first. A miss counts as one failed attempt
 // against every open code; see pairing.
-func (p *pairing) complete(code string) (int64, error) {
+//
+// check, when not nil, runs for a matching code before it is consumed (the
+// account checks). When it fails, complete returns its error and the code
+// stays open, uncharged: the user can fix the account and use it again.
+func (p *pairing) complete(code string, check func(userID int64) error) (int64, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.sweep(p.clk.Now())
 	if e, ok := p.codes[code]; ok && code != "" && e.failures < pairMaxFailures {
+		if check != nil {
+			if err := check(e.userID); err != nil {
+				return 0, err
+			}
+		}
 		delete(p.codes, code)
 		return e.userID, nil
 	}
@@ -122,8 +131,8 @@ func (p *pairing) complete(code string) (int64, error) {
 // is compared in constant time, and a miss of any kind gives the same error
 // after the same work, so the reply does not tell whether the code exists.
 // Failed manual entries do not affect this path, and a miss here does not
-// count against any code.
-func (p *pairing) completeQR(code, key string) (int64, error) {
+// count against any code. check works as for complete.
+func (p *pairing) completeQR(code, key string, check func(userID int64) error) (int64, error) {
 	got := sha256.Sum256([]byte(key))
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -136,6 +145,11 @@ func (p *pairing) completeQR(code, key string) (int64, error) {
 	match := subtle.ConstantTimeCompare(got[:], want[:]) == 1
 	if !ok || !match || code == "" || key == "" {
 		return 0, errPairCode
+	}
+	if check != nil {
+		if err := check(e.userID); err != nil {
+			return 0, err
+		}
 	}
 	delete(p.codes, code)
 	return e.userID, nil

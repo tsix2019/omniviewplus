@@ -2,6 +2,7 @@ package mobile
 
 import (
 	"net/http"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -116,5 +117,27 @@ func TestMobileRoutesAndTokenScopes(t *testing.T) {
 	}
 	if r := e.Do(auth.RoleAdmin, "GET", users, nil); r.Status != http.StatusOK {
 		t.Errorf("admin: GET %s = %d", users, r.Status)
+	}
+}
+
+// The openapi pattern of ?devices= accepts exactly what the summary route
+// accepts: no 0 and no leading zeros, which api.ParseID refuses.
+func TestSummaryDevicesPatternMatchesTheServer(t *testing.T) {
+	doc, err := openapi3.NewLoader().LoadFromFile(hubtest.SpecPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	op := doc.Paths.Value("/api/v1/mobile/summary").Get
+	param := op.Parameters.GetByInAndName("query", "devices")
+	if param == nil {
+		t.Fatal("no devices parameter")
+	}
+	re := regexp.MustCompile(param.Schema.Value.Pattern)
+	f := newSummaryFixture(t)
+	for _, q := range []string{"1", "1,2", "10,20,30,40", "0", "01", "1,02", "1,0", "007", "1,2,3,4,5", "1,"} {
+		r := f.bearer(f.phone.WidgetToken, "GET", "/api/v1/mobile/summary?devices="+q, nil)
+		if accepted := r.Status == http.StatusOK; accepted != re.MatchString(q) {
+			t.Errorf("devices=%s: server status %d, pattern match %v", q, r.Status, re.MatchString(q))
+		}
 	}
 }

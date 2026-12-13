@@ -2,6 +2,7 @@ package mobile
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -370,6 +371,12 @@ func TestPairCompleteNeedsAPasswordChange(t *testing.T) {
 	if devs, err := e.Store.ListMobileDevices(context.Background(), u.ID); err != nil || len(devs) != 0 {
 		t.Fatalf("phones = %+v, %v; want none", devs, err)
 	}
+	// The refusal did not use up the code: after the password change the
+	// same code works, by hand as well.
+	if err := e.Store.SetUserPassword(context.Background(), u.ID, u.PasswordHash, false); err != nil {
+		t.Fatal(err)
+	}
+	e.anon("POST", "/api/v1/mobile/pair/complete", completeBody(start.Code)).mustStatus(http.StatusOK)
 }
 
 func loginBody(username, password string) map[string]string {
@@ -495,6 +502,37 @@ func TestTooManyPhones(t *testing.T) {
 	start := e.startPairing("viewer")
 	if r := e.anon("POST", "/api/v1/mobile/pair/complete", scanBody(start.Code, start.key(t))); r.Status != 409 || r.ErrorCode() != "too_many_devices" {
 		t.Fatalf("21st phone by QR: %d %q", r.Status, r.ErrorCode())
+	}
+	if r := e.anon("POST", "/api/v1/mobile/pair/complete", completeBody(start.Code)); r.Status != 409 || r.ErrorCode() != "too_many_devices" {
+		t.Fatalf("21st phone by hand: %d %q", r.Status, r.ErrorCode())
+	}
+	// The refusals did not use up the code: after one phone is revoked the
+	// same code pairs the 20th.
+	ctx := context.Background()
+	devs, err := e.Store.ListMobileDevices(ctx, e.UserID(auth.RoleViewer))
+	if err != nil || len(devs) != 20 {
+		t.Fatalf("phones = %d, %v", len(devs), err)
+	}
+	if err := e.Store.DeleteMobileDevice(ctx, e.UserID(auth.RoleViewer), devs[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	e.anon("POST", "/api/v1/mobile/pair/complete", scanBody(start.Code, start.key(t))).mustStatus(http.StatusOK)
+}
+
+// When the hub cannot describe itself, pairing and sign-in fail before the
+// phone is created: no phone row is left that nobody holds the tokens of.
+func TestIssueFailureLeavesNoPhone(t *testing.T) {
+	broken := errors.New("store unavailable")
+	e := newTestEnv(t, withPushAvailable(func(context.Context, int64) (bool, error) { return false, broken }))
+	start := e.startPairing("viewer")
+	if r := e.anon("POST", "/api/v1/mobile/pair/complete", scanBody(start.Code, start.key(t))); r.Status != 500 {
+		t.Fatalf("pairing: %d %s", r.Status, r.Body)
+	}
+	if r := e.anon("POST", "/api/v1/mobile/login", loginBody("viewer", hubtest.Password)); r.Status != 500 {
+		t.Fatalf("login: %d %s", r.Status, r.Body)
+	}
+	if devs, err := e.Store.ListMobileDevices(context.Background(), e.UserID(auth.RoleViewer)); err != nil || len(devs) != 0 {
+		t.Fatalf("phones = %+v, %v; want none", devs, err)
 	}
 }
 

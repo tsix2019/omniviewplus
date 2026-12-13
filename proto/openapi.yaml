@@ -2251,7 +2251,7 @@ paths:
           in: query
           required: false
           description: Up to 4 comma-separated device ids whose CPU, memory and disk to include, e.g. `1,2`.
-          schema: { type: string, pattern: "^[0-9]+(,[0-9]+){0,3}$" }
+          schema: { type: string, pattern: "^[1-9][0-9]*(,[1-9][0-9]*){0,3}$" }
       responses:
         "200":
           description: The summary.
@@ -4327,7 +4327,12 @@ components:
         id: { type: string, description: Random instance id of this hub (32 hex digits). Pushes carry it as data.hub. }
         name: { type: string, description: "Host name of public_url, else the host name of the hub machine." }
         version: { type: string }
-        push_available: { type: boolean, description: True while an enabled notification channel of type app exists. }
+        push_available:
+          type: boolean
+          description: |
+            True when an enabled notification channel of type app would push to this user: its
+            user_ids is empty (every user) or names the user, and it has a usable relay (its own,
+            or the one built into the hub).
 
     MobilePushRequest:
       type: object

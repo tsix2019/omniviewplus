@@ -38,6 +38,9 @@ type Options struct {
 	Ingest    OnlineChecker // nil counts every device as offline
 	Clock     clock.Clock
 	PublicURL string // config public_url; "" derives the address from the request
+	// PushAvailable reports whether an enabled app channel would push to
+	// the user (notify.Dispatcher.PushAvailable in ovp-hub). nil: never.
+	PushAvailable func(ctx context.Context, userID int64) (bool, error)
 }
 
 // Service holds the phone routes and their in-memory state.
@@ -46,6 +49,7 @@ type Service struct {
 	online    OnlineChecker
 	clk       clock.Clock
 	publicURL string
+	pushAvail func(ctx context.Context, userID int64) (bool, error)
 
 	pair          *pairing
 	completeLimit *windowLimiter
@@ -73,6 +77,7 @@ func New(o Options) *Service {
 		online:        o.Ingest,
 		clk:           o.Clock,
 		publicURL:     strings.TrimRight(strings.TrimSpace(o.PublicURL), "/"),
+		pushAvail:     o.PushAvailable,
 		pair:          newPairing(o.Clock),
 		completeLimit: newWindowLimiter(o.Clock, completeLimitPerMinute, time.Minute),
 		cache:         map[string]cachedSummary{},
@@ -167,14 +172,18 @@ type hubJSON struct {
 	PushAvailable bool   `json:"push_available"`
 }
 
-func (s *Service) hubInfo(ctx context.Context) (hubJSON, error) {
+// hubInfo describes this hub to the phone of userID. push_available is
+// true only when an enabled app channel would push to that user.
+func (s *Service) hubInfo(ctx context.Context, userID int64) (hubJSON, error) {
 	id, err := s.st.HubInstanceID(ctx)
 	if err != nil {
 		return hubJSON{}, err
 	}
-	push, err := s.st.HasEnabledChannelType(ctx, "app")
-	if err != nil {
-		return hubJSON{}, err
+	push := false
+	if s.pushAvail != nil {
+		if push, err = s.pushAvail(ctx, userID); err != nil {
+			return hubJSON{}, err
+		}
 	}
 	return hubJSON{ID: id, Name: s.hubName(), Version: meta.Version, PushAvailable: push}, nil
 }

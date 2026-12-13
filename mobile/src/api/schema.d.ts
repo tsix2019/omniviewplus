@@ -3340,7 +3340,11 @@ export interface components {
             /** @description Host name of public_url, else the host name of the hub machine. */
             name: string;
             version: string;
-            /** @description True while an enabled notification channel of type app exists. */
+            /**
+             * @description True when an enabled notification channel of type app would push to this user: its
+             *     user_ids is empty (every user) or names the user, and it has a usable relay (its own,
+             *     or the one built into the hub).
+             */
             push_available: boolean;
         };
         MobilePushRequest: {

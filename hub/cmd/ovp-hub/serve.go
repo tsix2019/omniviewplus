@@ -313,7 +313,10 @@ func (a *app) serve(ctx context.Context) (err error) {
 
 	// Phase 4: the phone app's routes (pairing, sign-in, push registration,
 	// the list of paired phones). The app channel is on disp above.
-	mobile.New(mobile.Options{Store: a.st, Ingest: a.ing, Clock: a.clk, PublicURL: a.cfg.PublicURL}).RegisterRoutes(a.api)
+	// push_available is per user: disp knows the app channels and opens
+	// their configs.
+	mobile.New(mobile.Options{Store: a.st, Ingest: a.ing, Clock: a.clk, PublicURL: a.cfg.PublicURL,
+		PushAvailable: disp.PushAvailable}).RegisterRoutes(a.api)
 
 	// Probes the hub runs itself (runner=hub), and the heartbeat endpoint
 	// of push probes. A bad OVP_HUB_PROBE_ALLOW was already refused by

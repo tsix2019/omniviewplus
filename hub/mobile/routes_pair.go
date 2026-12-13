@@ -46,6 +46,15 @@ func errPasswordChange() error {
 	return api.Error(http.StatusForbidden, "password_change_required", "change your password in the web panel first")
 }
 
+func errTooManyDevices() error {
+	return api.Error(http.StatusConflict, "too_many_devices",
+		fmt.Sprintf("a user can have at most %d phones; revoke one in the web panel", store.MaxMobileDevicesPerUser))
+}
+
+// errPairUser is the account check's verdict on a missing or disabled
+// user; the route answers it like a wrong code.
+var errPairUser = errors.New("mobile: pairing user missing or disabled")
+
 // handlePairStart issues a pairing code for the signed-in user. The QR text
 // carries the code and its 128-bit key (P4-e); the key appears nowhere else,
 // in no audit entry and in no log.
@@ -97,26 +106,45 @@ func (s *Service) handlePairComplete(w http.ResponseWriter, r *http.Request) err
 		return err
 	}
 	invalid := api.Error(http.StatusUnauthorized, "invalid_pair_code", "the pairing code is wrong or has expired; create a new one in the web panel")
-	var uid int64
-	if in.Key != "" {
-		uid, err = s.pair.completeQR(normalizeCode(in.Code), in.Key)
-	} else {
-		uid, err = s.pair.complete(normalizeCode(in.Code))
+	// The account checks run before the code is consumed, so a refusal
+	// (password change needed, too many phones) does not use it up.
+	var u *store.User
+	check := func(uid int64) error {
+		var err error
+		u, err = s.st.UserByID(r.Context(), uid)
+		if errors.Is(err, store.ErrNotFound) || (err == nil && u.Disabled) {
+			u = &store.User{ID: uid}
+			return errPairUser
+		}
+		if err != nil {
+			return err
+		}
+		if u.MustChangePassword {
+			return errPasswordChange()
+		}
+		devs, err := s.st.ListMobileDevices(r.Context(), uid)
+		if err != nil {
+			return err
+		}
+		if len(devs) >= store.MaxMobileDevicesPerUser {
+			return errTooManyDevices()
+		}
+		return nil
 	}
-	if err != nil {
+	if in.Key != "" {
+		_, err = s.pair.completeQR(normalizeCode(in.Code), in.Key, check)
+	} else {
+		_, err = s.pair.complete(normalizeCode(in.Code), check)
+	}
+	switch {
+	case errors.Is(err, errPairCode):
 		s.srv.Audit(r, "mobile.pair_fail", "mobile", map[string]any{"reason": "code"})
 		return invalid
-	}
-	u, err := s.st.UserByID(r.Context(), uid)
-	if errors.Is(err, store.ErrNotFound) || (err == nil && u.Disabled) {
-		s.srv.Audit(r, "mobile.pair_fail", "user:"+strconv.FormatInt(uid, 10), map[string]any{"reason": "user"})
+	case errors.Is(err, errPairUser):
+		s.srv.Audit(r, "mobile.pair_fail", "user:"+strconv.FormatInt(u.ID, 10), map[string]any{"reason": "user"})
 		return invalid
-	}
-	if err != nil {
+	case err != nil:
 		return err
-	}
-	if u.MustChangePassword {
-		return errPasswordChange()
 	}
 	return s.issue(w, r, u, d, "mobile.pair")
 }
@@ -151,16 +179,17 @@ func (s *Service) handleLogin(w http.ResponseWriter, r *http.Request) error {
 }
 
 // issue creates the phone, audits it and writes the session response.
+// Everything that can fail runs before the phone is created, so a failure
+// leaves no phone whose tokens nobody holds.
 func (s *Service) issue(w http.ResponseWriter, r *http.Request, u *store.User, d deviceInfo, action string) error {
-	toks, err := s.auth.IssueMobile(r.Context(), u.ID, d.name, d.platform, d.appVersion)
-	if errors.Is(err, store.ErrMobileDeviceLimit) {
-		return api.Error(http.StatusConflict, "too_many_devices",
-			fmt.Sprintf("a user can have at most %d phones; revoke one in the web panel", store.MaxMobileDevicesPerUser))
-	}
+	hub, err := s.hubInfo(r.Context(), u.ID)
 	if err != nil {
 		return err
 	}
-	hub, err := s.hubInfo(r.Context())
+	toks, err := s.auth.IssueMobile(r.Context(), u.ID, d.name, d.platform, d.appVersion)
+	if errors.Is(err, store.ErrMobileDeviceLimit) {
+		return errTooManyDevices()
+	}
 	if err != nil {
 		return err
 	}

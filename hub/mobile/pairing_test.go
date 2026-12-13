@@ -42,10 +42,10 @@ func TestPairCodeIsEightDigitsAndOneTime(t *testing.T) {
 	if !exp.Equal(clk.Now().Add(5 * time.Minute)) {
 		t.Fatalf("expires = %v", exp)
 	}
-	if uid, err := p.complete(code); err != nil || uid != 7 {
+	if uid, err := p.complete(code, nil); err != nil || uid != 7 {
 		t.Fatalf("complete = %d, %v", uid, err)
 	}
-	if _, err := p.complete(code); !errors.Is(err, errPairCode) {
+	if _, err := p.complete(code, nil); !errors.Is(err, errPairCode) {
 		t.Fatalf("second use err = %v; want errPairCode", err)
 	}
 }
@@ -55,16 +55,16 @@ func TestPairStartReplacesTheUsersPreviousCode(t *testing.T) {
 	first, firstKey := mustStart(t, p, 7)
 	other, _ := mustStart(t, p, 8)
 	second, _ := mustStart(t, p, 7)
-	if _, err := p.complete(first); !errors.Is(err, errPairCode) {
+	if _, err := p.complete(first, nil); !errors.Is(err, errPairCode) {
 		t.Fatalf("replaced code still works: %v", err)
 	}
-	if _, err := p.completeQR(first, firstKey); !errors.Is(err, errPairCode) {
+	if _, err := p.completeQR(first, firstKey, nil); !errors.Is(err, errPairCode) {
 		t.Fatalf("replaced QR key still works: %v", err)
 	}
-	if uid, err := p.complete(second); err != nil || uid != 7 {
+	if uid, err := p.complete(second, nil); err != nil || uid != 7 {
 		t.Fatalf("new code = %d, %v", uid, err)
 	}
-	if uid, err := p.complete(other); err != nil || uid != 8 {
+	if uid, err := p.complete(other, nil); err != nil || uid != 8 {
 		t.Fatalf("another user's code was touched: %d, %v", uid, err)
 	}
 }
@@ -73,12 +73,12 @@ func TestPairCodeExpires(t *testing.T) {
 	p, clk := newTestPairing()
 	early, _ := mustStart(t, p, 1)
 	clk.Advance(5*time.Minute - time.Millisecond)
-	if _, err := p.complete(early); err != nil {
+	if _, err := p.complete(early, nil); err != nil {
 		t.Fatalf("code refused just before expiry: %v", err)
 	}
 	late, _ := mustStart(t, p, 1)
 	clk.Advance(5 * time.Minute)
-	if _, err := p.complete(late); !errors.Is(err, errPairCode) {
+	if _, err := p.complete(late, nil); !errors.Is(err, errPairCode) {
 		t.Fatalf("expired code err = %v; want errPairCode", err)
 	}
 }
@@ -94,18 +94,18 @@ func TestFiveFailuresVoidManualEntryOfEveryOpenCode(t *testing.T) {
 		wrong = "11111111"
 	}
 	for i := 0; i < pairMaxFailures-1; i++ {
-		if _, err := p.complete(wrong); !errors.Is(err, errPairCode) {
+		if _, err := p.complete(wrong, nil); !errors.Is(err, errPairCode) {
 			t.Fatalf("wrong code accepted: %v", err)
 		}
 	}
 	survivor, _ := mustStart(t, p, 2) // opened after four failures: it has a clean record
-	if _, err := p.complete(""); !errors.Is(err, errPairCode) {
+	if _, err := p.complete("", nil); !errors.Is(err, errPairCode) {
 		t.Fatal("an empty code was accepted")
 	}
-	if _, err := p.complete(code); !errors.Is(err, errPairCode) {
+	if _, err := p.complete(code, nil); !errors.Is(err, errPairCode) {
 		t.Fatalf("code survived %d failures: %v", pairMaxFailures, err)
 	}
-	if uid, err := p.complete(survivor); err != nil || uid != 2 {
+	if uid, err := p.complete(survivor, nil); err != nil || uid != 2 {
 		t.Fatalf("younger code = %d, %v", uid, err)
 	}
 }
@@ -241,20 +241,20 @@ func TestScanPairingIgnoresFailedGuesses(t *testing.T) {
 		wrong = "11111111"
 	}
 	for i := 0; i < 2*pairMaxFailures; i++ {
-		if _, err := p.complete(wrong); !errors.Is(err, errPairCode) {
+		if _, err := p.complete(wrong, nil); !errors.Is(err, errPairCode) {
 			t.Fatalf("wrong code accepted: %v", err)
 		}
 	}
-	if _, err := p.complete(code); !errors.Is(err, errPairCode) {
+	if _, err := p.complete(code, nil); !errors.Is(err, errPairCode) {
 		t.Fatalf("manual entry survived %d failures: %v", 2*pairMaxFailures, err)
 	}
-	if uid, err := p.completeQR(code, key); err != nil || uid != 1 {
+	if uid, err := p.completeQR(code, key, nil); err != nil || uid != 1 {
 		t.Fatalf("scan after failed guesses = %d, %v; want 1, nil", uid, err)
 	}
-	if _, err := p.completeQR(code, key); !errors.Is(err, errPairCode) {
+	if _, err := p.completeQR(code, key, nil); !errors.Is(err, errPairCode) {
 		t.Fatalf("second scan err = %v; want errPairCode", err)
 	}
-	if _, err := p.complete(code); !errors.Is(err, errPairCode) {
+	if _, err := p.complete(code, nil); !errors.Is(err, errPairCode) {
 		t.Fatalf("code still works by hand after the scan: %v", err)
 	}
 }
@@ -281,16 +281,16 @@ func TestScanPairingNeedsTheRightKey(t *testing.T) {
 			if b.code == code && b.key == key {
 				continue // strings.ToUpper left a key without lower-case letters unchanged
 			}
-			if uid, err := p.completeQR(b.code, b.key); !errors.Is(err, errPairCode) {
+			if uid, err := p.completeQR(b.code, b.key, nil); !errors.Is(err, errPairCode) {
 				t.Fatalf("completeQR(%q, %q) = %d, %v; want errPairCode", b.code, b.key, uid, err)
 			}
 		}
 	}
 	// Neither code was consumed or voided for manual entry.
-	if uid, err := p.complete(otherCode); err != nil || uid != 2 {
+	if uid, err := p.complete(otherCode, nil); err != nil || uid != 2 {
 		t.Fatalf("manual entry after wrong keys = %d, %v; want 2, nil", uid, err)
 	}
-	if uid, err := p.completeQR(code, key); err != nil || uid != 1 {
+	if uid, err := p.completeQR(code, key, nil); err != nil || uid != 1 {
 		t.Fatalf("right key after wrong ones = %d, %v; want 1, nil", uid, err)
 	}
 }
@@ -301,22 +301,22 @@ func TestScanKeyExpiresAndIsSingleUseWithTheCode(t *testing.T) {
 	p, clk := newTestPairing()
 
 	code, key := mustStart(t, p, 1)
-	if _, err := p.complete(code); err != nil {
+	if _, err := p.complete(code, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := p.completeQR(code, key); !errors.Is(err, errPairCode) {
+	if _, err := p.completeQR(code, key, nil); !errors.Is(err, errPairCode) {
 		t.Fatalf("key works after the code was entered by hand: %v", err)
 	}
 
 	code, key = mustStart(t, p, 1)
 	clk.Advance(pairCodeTTL - time.Millisecond)
-	if uid, err := p.completeQR(code, key); err != nil || uid != 1 {
+	if uid, err := p.completeQR(code, key, nil); err != nil || uid != 1 {
 		t.Fatalf("scan just before expiry = %d, %v", uid, err)
 	}
 
 	code, key = mustStart(t, p, 1)
 	clk.Advance(pairCodeTTL)
-	if _, err := p.completeQR(code, key); !errors.Is(err, errPairCode) {
+	if _, err := p.completeQR(code, key, nil); !errors.Is(err, errPairCode) {
 		t.Fatalf("expired key err = %v; want errPairCode", err)
 	}
 	if n := len(p.codes); n != 0 {
@@ -345,9 +345,9 @@ func TestPairingConcurrent(t *testing.T) {
 				var uid int64
 				var err error
 				if r%2 == 0 {
-					uid, err = p.completeQR(codes[u], keys[u])
+					uid, err = p.completeQR(codes[u], keys[u], nil)
 				} else {
-					uid, err = p.complete(codes[u])
+					uid, err = p.complete(codes[u], nil)
 				}
 				if err == nil {
 					if uid != int64(u+1) {
@@ -372,5 +372,37 @@ func TestPairingConcurrent(t *testing.T) {
 		if n != 1 {
 			t.Errorf("code of user %d was used %d times; want exactly once", u+1, n)
 		}
+	}
+}
+
+// A failed account check leaves the code open: neither consumed nor charged
+// with a failure, so the user can fix the account and use the same code.
+func TestPairCheckFailureKeepsTheCode(t *testing.T) {
+	p := newPairing(clock.NewFake(time.UnixMilli(1_790_000_000_000)))
+	code, key, _, err := p.start(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refuse := errors.New("account not ready")
+	var seen int64
+	check := func(uid int64) error { seen = uid; return refuse }
+	for i := 0; i < pairMaxFailures+1; i++ {
+		if _, err := p.complete(code, check); !errors.Is(err, refuse) || seen != 1 {
+			t.Fatalf("manual entry %d: err = %v, user %d; want the check's error for user 1", i, err, seen)
+		}
+		if _, err := p.completeQR(code, key, check); !errors.Is(err, refuse) {
+			t.Fatalf("scan %d: err = %v; want the check's error", i, err)
+		}
+	}
+	if uid, err := p.complete(code, func(int64) error { return nil }); err != nil || uid != 1 {
+		t.Fatalf("after the account was fixed: %d, %v", uid, err)
+	}
+	if _, err := p.completeQR(code, key, nil); !errors.Is(err, errPairCode) {
+		t.Fatalf("the code was not consumed: %v", err)
+	}
+	// A wrong code never reaches the check.
+	called := false
+	if _, err := p.complete(otherCode(code), func(int64) error { called = true; return nil }); !errors.Is(err, errPairCode) || called {
+		t.Fatalf("wrong code: err = %v, check called %v", err, called)
 	}
 }

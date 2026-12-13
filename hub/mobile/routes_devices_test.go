@@ -2,7 +2,6 @@ package mobile
 
 import (
 	"context"
-	"database/sql"
 	"net/http"
 	"strings"
 	"testing"
@@ -45,14 +44,8 @@ func TestPushRegistration(t *testing.T) {
 		t.Fatalf("audit entry = %+v", a)
 	}
 
-	// FCM ignores env; an enabled app channel makes push available.
-	err = e.Store.Write(ctx, func(tx *sql.Tx) error {
-		_, err := tx.Exec(`INSERT INTO channels(name, type, config_enc, enabled, created_at) VALUES('phones', 'app', x'01', 1, 1)`)
-		return err
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	// FCM ignores env; an enabled app channel for every user makes push available.
+	e.addAppChannel("phones", `{"user_ids":[],"relay":"https://relay.example.com"}`, true)
 	fcm := "dQw4w9WgXcQ:APA91bH-example_token-123"
 	e.bearer(phone.Token, "PUT", "/api/v1/mobile/push", pushBody("fcm", fcm, "sandbox", "info", "full")).
 		mustStatus(http.StatusOK).JSON(&st)
@@ -361,5 +354,34 @@ func TestAdminListsAndRevokesAUsersPhones(t *testing.T) {
 	}
 	if r := e.withCookie(adminCookie, "DELETE", path, nil); r.Status != 404 || r.ErrorCode() != "not_found" {
 		t.Fatalf("second revoke: %d %q", r.Status, r.ErrorCode())
+	}
+}
+
+// push_available is per user: only an enabled app channel with a usable
+// relay whose user_ids is empty or names the phone's user counts.
+func TestPushAvailableFollowsTheChannelsUsers(t *testing.T) {
+	e := newTestEnv(t)
+	phone := e.pair("viewer", "Pixel", "android")
+	status := func() bool {
+		t.Helper()
+		var st pushStatus
+		e.bearer(phone.Token, "PUT", "/api/v1/mobile/push", pushBody("fcm", "tok", "", "info", "full")).
+			mustStatus(http.StatusOK).JSON(&st)
+		return st.PushAvailable
+	}
+	e.addAppChannel("admins", `{"user_ids":[`+itoa(e.UserID(auth.RoleAdmin))+`],"relay":"https://relay.example.com"}`, true)
+	e.addAppChannel("off", `{"user_ids":[],"relay":"https://relay.example.com"}`, false)
+	e.addAppChannel("no relay", `{"user_ids":[]}`, true)
+	if status() {
+		t.Fatal("push_available although no usable enabled channel names the viewer")
+	}
+	var login session
+	e.anon("POST", "/api/v1/mobile/login", loginBody("admin", hubtest.Password)).mustStatus(http.StatusOK).JSON(&login)
+	if !login.Hub.PushAvailable {
+		t.Fatal("the admin named by a channel was told push is off")
+	}
+	e.addAppChannel("viewer", `{"user_ids":[`+itoa(e.UserID(auth.RoleViewer))+`],"relay":"https://relay.example.com"}`, true)
+	if !status() {
+		t.Fatal("push_available false although a channel names the viewer")
 	}
 }
