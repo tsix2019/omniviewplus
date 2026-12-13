@@ -10,6 +10,9 @@
 // Fix round 1 (P4-r): SYSTEM_ALERT_WINDOW and AD_ID are blocked, and the iOS
 // entitlements are checked with `expo config --type introspect` (which runs
 // on Windows too): no push or time-sensitive entitlement unless OVP_IOS_PUSH=1.
+// P4-t / P4-u (p4-04): the network security config trusts the system and the
+// user CA stores and keeps the manifest's cleartext rule, and Firebase
+// Messaging auto-init is off.
 // The direct channel runs last so the generated android/ directory is left
 // in the default state.
 import { execFileSync, execSync } from 'node:child_process';
@@ -60,6 +63,62 @@ const BACKUP_ATTRIBUTES = {
   'android:fullBackupContent': '@xml/ovp_backup_rules',
   'android:dataExtractionRules': '@xml/ovp_data_extraction_rules',
 };
+
+// P4-t: only CA trust is widened. Cleartext stays what phases 2 and 3 had
+// (android:usesCleartextTraffic="true"), and the network security config,
+// which Android 7+ follows instead of that flag, must say the same.
+const USES_CLEARTEXT_TRAFFIC = 'true';
+const NETWORK_SECURITY_CONFIG = '@xml/ovp_network_security_config';
+const TRUST_ANCHORS = ['system', 'user'];
+// P4-u: Firebase Messaging registers only when the user turns push on.
+const FCM_AUTO_INIT = 'firebase_messaging_auto_init_enabled';
+
+// Problems with the network security config and the cleartext rule.
+function networkSecurityProblems(xml) {
+  const problems = [];
+  const application = /<application\b[^>]*>/.exec(xml)?.[0] ?? '';
+  const cleartext = /android:usesCleartextTraffic="([^"]*)"/.exec(application)?.[1];
+  if (cleartext !== USES_CLEARTEXT_TRAFFIC) {
+    problems.push(`<application> has android:usesCleartextTraffic="${cleartext ?? ''}", expected "${USES_CLEARTEXT_TRAFFIC}" (unchanged)`);
+  }
+  if (!application.includes(`android:networkSecurityConfig="${NETWORK_SECURITY_CONFIG}"`)) {
+    problems.push(`<application> lacks android:networkSecurityConfig="${NETWORK_SECURITY_CONFIG}"`);
+  }
+  // The template's debug manifests must not bring a config of their own.
+  for (const variant of ['debug', 'debugOptimized']) {
+    const path = join(root, 'android', 'app', 'src', variant, 'AndroidManifest.xml');
+    if (existsSync(path) && readFileSync(path, 'utf8').includes('networkSecurityConfig')) {
+      problems.push(`the ${variant} manifest declares a networkSecurityConfig`);
+    }
+  }
+  const path = join(xmlDir, 'ovp_network_security_config.xml');
+  if (!existsSync(path)) return [...problems, 'res/xml/ovp_network_security_config.xml is missing'];
+  const config = readFileSync(path, 'utf8').replace(/<!--[\s\S]*?-->/g, '');
+  const bases = [...config.matchAll(/<base-config\b([^>]*)>([\s\S]*?)<\/base-config>/g)];
+  if (bases.length !== 1) return [...problems, `the network security config has ${bases.length} <base-config> elements, expected 1`];
+  const permitted = /cleartextTrafficPermitted="([^"]*)"/.exec(bases[0][1])?.[1];
+  if (permitted !== cleartext) {
+    problems.push(`<base-config> cleartextTrafficPermitted="${permitted ?? ''}" differs from android:usesCleartextTraffic="${cleartext ?? ''}"`);
+  }
+  const anchors = [...(/<trust-anchors>([\s\S]*?)<\/trust-anchors>/.exec(bases[0][2])?.[1] ?? '').matchAll(/<certificates\b[^>]*src="([^"]+)"[^>]*\/>/g)].map(
+    (m) => m[1],
+  );
+  if (JSON.stringify(anchors) !== JSON.stringify(TRUST_ANCHORS)) {
+    problems.push(`the base-config trust anchors are [${anchors.join(', ')}], expected [${TRUST_ANCHORS.join(', ')}]`);
+  }
+  if (/<(domain-config|pin-set|debug-overrides)\b|overridePins/.test(config)) {
+    problems.push('the network security config has domain rules, pins or debug overrides (only CA trust may change)');
+  }
+  return problems;
+}
+
+// Problems with the Firebase Messaging auto-init flag.
+function fcmProblems(xml) {
+  const tags = [...xml.matchAll(/<meta-data\b[^>]*>/g)].map((m) => m[0]).filter((tag) => tag.includes(`android:name="${FCM_AUTO_INIT}"`));
+  if (tags.length !== 1) return [`expected one <meta-data> ${FCM_AUTO_INIT}, found ${tags.length}`];
+  if (!tags[0].includes('android:value="false"')) return [`<meta-data> ${FCM_AUTO_INIT} is not "false"`];
+  return [];
+}
 
 // Problems with the <application> backup attributes and the rule files.
 function backupProblems(xml) {
@@ -169,6 +228,7 @@ function prebuild(channel, version) {
     declared: declaredPermissions(xml),
     removed: removedPermissions(xml),
     backup: backupProblems(xml),
+    network: [...networkSecurityProblems(xml), ...fcmProblems(xml)],
     build: buildProblems(xml, readFileSync(buildGradle, 'utf8'), version === undefined ? 1 : 600),
   };
 }
@@ -216,6 +276,17 @@ for (const [channel, result] of [['store', store], ['direct', direct]]) {
     console.log(`ok ${channel}: backup and device-transfer rules are in place`);
   } else {
     for (const problem of result.backup) console.error(`FAIL ${channel}: ${problem}`);
+    failed = true;
+  }
+}
+
+for (const [channel, result] of [['store', store], ['direct', direct]]) {
+  if (result.network.length === 0) {
+    console.log(
+      `ok ${channel}: system and user CAs are trusted, cleartext is unchanged, Firebase Messaging auto-init is off`,
+    );
+  } else {
+    for (const problem of result.network) console.error(`FAIL ${channel}: ${problem}`);
     failed = true;
   }
 }

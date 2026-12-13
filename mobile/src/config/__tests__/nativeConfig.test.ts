@@ -85,6 +85,28 @@ describe('native configuration', () => {
     );
   });
 
+  // P4-t: the network security config only widens CA trust. Android 7+ ignores
+  // android:usesCleartextTraffic once the config exists, so the plugin gets the
+  // very value expo-build-properties writes into the manifest.
+  it('trusts user CAs on Android with the cleartext setting the manifest already has', () => {
+    for (const channel of ['direct', 'store']) {
+      const config = load({ OVP_CHANNEL: channel });
+      const buildProperties = plugin(config, 'expo-build-properties') as { android: { usesCleartextTraffic: boolean } };
+      expect(plugin(config, './plugins/withAndroidNetworkSecurity')).toEqual({
+        cleartextTrafficPermitted: buildProperties.android.usesCleartextTraffic,
+      });
+    }
+    // Unchanged from phases 2 and 3: self-hosted hubs on a LAN often use http.
+    expect((plugin(load(), 'expo-build-properties') as { android: { usesCleartextTraffic: boolean } }).android).toEqual({
+      usesCleartextTraffic: true,
+    });
+  });
+
+  // P4-u: Firebase Messaging registers only when the user turns push on.
+  it('turns off Firebase Messaging auto-init on Android, with or without google-services.json', () => {
+    expect(pluginNames(load())).toContain('./plugins/withFcmAutoInitOff');
+  });
+
   it('rejects an unknown OVP_APS_ENV instead of guessing', () => {
     expect(() => load({ OVP_APS_ENV: 'prod' })).toThrow('OVP_APS_ENV must be "development" or "production"');
   });
@@ -142,7 +164,14 @@ describe('native configuration', () => {
     const names = pluginNames(load());
     const earlier = names.indexOf('./plugins/withAndroidDataRules');
     expect(earlier).toBeGreaterThanOrEqual(0);
-    for (const name of ['expo-notifications', 'expo-widgets', 'expo-background-task', './plugins/withReleaseSigning']) {
+    for (const name of [
+      'expo-notifications',
+      'expo-widgets',
+      'expo-background-task',
+      './plugins/withReleaseSigning',
+      './plugins/withAndroidNetworkSecurity',
+      './plugins/withFcmAutoInitOff',
+    ]) {
       expect(names.indexOf(name)).toBeGreaterThan(earlier);
     }
   });

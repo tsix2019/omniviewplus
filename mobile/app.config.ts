@@ -17,6 +17,11 @@ const UNUSED_STORAGE_PERMISSIONS = ['android.permission.WRITE_EXTERNAL_STORAGE']
 // The app uses neither, in release or in development builds.
 const UNUSED_SPECIAL_PERMISSIONS = ['android.permission.SYSTEM_ALERT_WINDOW', 'com.google.android.gms.permission.AD_ID'];
 const TIME_SENSITIVE = 'com.apple.developer.usernotifications.time-sensitive';
+// Self-hosted hubs are often reached over plain http on a LAN. The app warns
+// and asks for confirmation before using such an address. The same value goes
+// to the manifest (expo-build-properties) and to the network security config
+// (P4-t), which Android 7+ follows instead of the manifest flag.
+const USES_CLEARTEXT_TRAFFIC = true;
 
 type Channel = 'direct' | 'store';
 
@@ -183,7 +188,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
         },
       ],
       ['expo-localization', { supportedLocales: { ios: ['en', 'zh-Hans'], android: ['en', 'zh-CN'] } }],
-      ['expo-build-properties', { android: { usesCleartextTraffic: true } }],
+      ['expo-build-properties', { android: { usesCleartextTraffic: USES_CLEARTEXT_TRAFFIC } }],
       // Overrides the default Face ID text that expo-secure-store adds.
       ['expo-local-authentication', { faceIDPermission: 'Allow $(PRODUCT_NAME) to use Face ID to unlock the app.' }],
       // Keeps AsyncStorage (hub list, preferences, query cache) and secure-store
@@ -214,6 +219,11 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       'expo-background-task',
       // Unsigned, own-keystore or debug-key release builds; see the plugin.
       './plugins/withReleaseSigning',
+      // P4-t: trust the CA certificates the user installed (Android 7+ trusts
+      // only the system store unless the app opts in). Cleartext is unchanged.
+      ['./plugins/withAndroidNetworkSecurity', { cleartextTrafficPermitted: USES_CLEARTEXT_TRAFFIC }],
+      // P4-u: Firebase Messaging registers only when the user turns push on.
+      './plugins/withFcmAutoInitOff',
     ],
     extra: { channel, fcm: googleServices !== null, iosPush },
   };
