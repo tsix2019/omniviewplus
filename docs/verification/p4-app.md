@@ -24,7 +24,7 @@
   - 标签栏颜色取自主题，`minimizeBehavior` 为 `onScrollDown`；
   - 当前服务端被移除或被退出时，标签布局立即跳回 `/connect`；
   - 每个标签里的栈只有 `index` 一页，开启原生大标题，标题随语言变化；
-  - 四个占位页。总览占位页订阅 `overview` 和 `alerts` 两个主题，显示连接状态、收到的事件数和最新一条告警的标题（含中文和表情的标题原样显示）。
+  - 四个占位页。总览占位页订阅 `overview` 和 `alerts` 两个主题，显示连接状态、收到的事件数和最新一条告警的标题（含中文和表情的标题原样显示）。p4-03 Task 7 把总览标签换成了真正的总览页（第 13 节），「Latest alert」一行和事件数随占位页一起去掉，中文解码的检查改到告警页（6.2）。
 
 以上都只在替身上验证过：原生标签栏、原生栈和实时连接在测试里都是替身。
 
@@ -107,7 +107,7 @@
 
 | # | 检查 | 做法 | 期望 | 结果 |
 |---|---|---|---|---|
-| 5.1 | 配对后进入标签页 | 按 1.5、1.6 用 `admin` 的新链接配对：确认明文 http 后点「Pair」 | 底部有四个标签：Overview、Alerts、Attention、Settings。<br>- 安卓是 Material 底部导航，图标依次为 dashboard、notifications、warning、settings；<br>- iOS 是系统标签栏，图标为 SF Symbols，选中的标签图标是实心的。<br>总览页大标题「Overview」；卡片里「Live updates」为「Connected」，前面是绿色实心点，下面一行是「0 live events received」；卡片下方是「Connected to <服务端名>」和「Signed in as admin. Devices will be listed here.」。网页面板的手机设备列表里出现这台手机，名称是手机型号 | 未验证 |
+| 5.1 | 配对后进入标签页 | 按 1.5、1.6 用 `admin` 的新链接配对：确认明文 http 后点「Pair」 | 底部有四个标签：Overview、Alerts、Attention、Settings。<br>- 安卓是 Material 底部导航，图标依次为 dashboard、notifications、warning、settings；<br>- iOS 是系统标签栏，图标为 SF Symbols，选中的标签图标是实心的。<br>总览页大标题「Overview」；最上面的服务端卡片写着服务端名、「Signed in as admin」和「Connected」（前面是绿色实心点）；下面是四个汇总数字、搜索框、排序和设备列表（总览页的逐项检查见第 13 节）。网页面板的手机设备列表里出现这台手机，名称是手机型号 | 未验证 |
 | 5.2 | 各个标签 | 依次点 Alerts、Attention、Settings，再回到 Overview | 每个标签都有自己的原生大标题（Alerts、Attention、Settings）和一句说明；切换时不闪白，也不出现「Unmatched Route」。安卓上在别的标签按返回键时的行为记下来（回到 Overview 还是退出 App） | 未验证 |
 | 5.3 | 从设置添加服务端 | Settings 标签点「Add a server」，再按返回键 | 添加服务端首页盖在标签页上；返回后回到 Settings 标签，仍是登录状态 | 未验证 |
 | 5.4 | 前后台 | 停在 Overview，按 Home 键，等 10 秒再回到 App | 状态短暂显示「Connecting…」后回到「Connected」（在后台时连接已断开） | 未验证 |
@@ -116,12 +116,12 @@
 
 ## 6. 实时推送（SSE）
 
-先让一台采集端在线，并造一条名字含中文和表情的告警。总览占位页订阅 `overview` 和 `alerts` 两个主题；这两个主题里只有告警事件带文字（`overview` 事件只带设备 ID 和数字），所以中文检查看「Latest alert」那一行。
+先让一台采集端在线，并造一条名字含中文和表情的告警。总览页订阅 `overview` 和 `alerts` 两个主题，但只用它们更新数字：`overview` 事件只带设备 ID 和数字，告警事件只让总览重新读一次（标题经普通请求取得）。流里的中文要在告警页上看：告警页把 `alert.fired` 事件里的告警直接放进进行中列表（需要 p4-03 Task 11）。
 
 | # | 检查 | 做法 | 期望 | 结果 |
 |---|---|---|---|---|
 | 6.1 | 准备采集端和中文告警 | 下面 1、2 步都在一个新的 Git Bash 终端里做（采集端要一直开着）：先 `cd` 到仓库根目录，`export PATH="/c/Program Files/Go/bin:$HOME/go/bin:$PATH"`，再把 `DEV` 设成 1.3 里的同一个目录（在原终端里 `echo "$DEV"` 查看，然后 `DEV=<那个目录>`）。<br>1. 建注册令牌，只放在变量里：<br>`ENR=$(curl -s -b "$DEV/cookies" -X POST -H 'Content-Type: application/json' -H 'Origin: http://localhost:4399' -d '{"name":"phone-test"}' http://localhost:4399/api/v1/enroll-tokens \| node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).token))')`<br>2. 写一个只给这次用的采集端配置，并在这个终端里前台运行采集端。配置文件和状态目录都用明确的路径，不会读到或写进本机已安装的采集端：<br>`mkdir -p "$DEV/agent" && printf 'hub: http://localhost:4399\nupdate_check: false\n' > "$DEV/agent/config.yaml"`<br>`OVP_ENROLL_TOKEN="$ENR" go run ./agent/cmd/ovp-agent run --config "$DEV/agent/config.yaml" --state-dir "$DEV/agent"; unset ENR`<br>状态目录用命令行参数 `--state-dir` 而不写进 `config.yaml`：Git Bash 只在命令行参数里把 `/tmp/…` 换成 Windows 路径，文件内容里的 `/tmp/…` 会被 Windows 版采集端当成当前盘根目录下的 `\tmp\…`，登记后的设备令牌就落到 `$DEV` 之外，第 1.8 行删不掉。注册令牌经环境变量 `OVP_ENROLL_TOKEN` 传入，不出现在进程列表的命令行里。<br>3. 在网页面板把这台新设备改名为「客厅电脑 🖥️」；<br>4. 在面板新建告警规则：名称「中文规则 🚀」，范围全局，类型指标，指标 `cpu.usage`，条件 `>` `-1`，持续 0 秒（CPU 使用率总是大于 -1，所以规则马上触发）。 | 设备在线；一分钟内网页面板出现一条进行中的告警，标题为「中文规则 🚀: 客厅电脑 🖥️」 | 未验证 |
-| 6.2 | 中文和表情的事件 | 做 6.1 第 4 步时，App 停在 Overview。告警出现后，在面板把规则的阈值改成 `1000`，等告警恢复 | 「live events received」随采集端上报增加（每台设备最多每 5 秒一条）。告警触发时卡片里出现「Latest alert」一行，内容与网页面板的告警标题逐字相同：汉字和两个表情都正确，没有 `�`、问号或乱码。告警恢复时这一行仍是同一标题（`alert.resolved` 也带标题）。这一行检查的是 `expo/fetch` 流式读取与自带的 UTF-8 增量解码器在真机上的效果（预检 C3、D10、D11） | 未验证 |
+| 6.2 | 中文和表情的事件 | 需要 p4-03 Task 11 的告警页。先在 Overview 停一会儿，再切到 Alerts 标签并停在那里做 6.1 第 4 步（告警要在页面打开之后才触发，否则标题来自打开页面时的普通请求，而不是流）。告警出现后，在面板把规则的阈值改成 `1000`，等告警恢复 | 在 Overview 上，设备卡片的 CPU、内存数字随采集端上报变化（每台设备最多每 5 秒一次）。在 Alerts 上，告警触发时不用下拉刷新，进行中列表里就出现这条告警，标题与网页面板逐字相同：汉字和两个表情都正确，没有 `�`、问号或乱码；告警恢复时它从进行中列表消失。这一行检查的是 `expo/fetch` 流式读取与自带的 UTF-8 增量解码器在真机上的效果（预检 C3、D10、D11） | 未验证 |
 | 6.3 | 连接保持超过保活周期 | 在采集端的终端按 Ctrl+C 停掉它，让 App 停在 Overview 至少 2 分钟，期间不碰手机（打开开发者选项「保持唤醒状态」并连着电源，免得锁屏） | 一直是「Connected」，不出现「Reconnecting…」。服务端每 20 秒发一次保活；App 45 秒收不到任何数据就会重连，所以如果保活没能及时到达 App，大约 45 秒时会看到「Reconnecting…」 | 未验证 |
 | 6.4 | 服务端重启后重连 | 在服务端的终端按 Ctrl+C，等 10 秒，再用 1.3 第 4 步的命令启动 | 停掉后几秒内变为「Reconnecting…」，仍是登录状态，不回到添加服务端首页；服务端起来后最多 30 秒（退避上限）回到「Connected」，不用切到后台 | 未验证 |
 | 6.5 | 吊销即退出 | 1. 列出手机设备：`curl -s -b "$DEV/cookies" http://localhost:4399/api/v1/me/mobile-devices`；<br>2. 取这台手机的 `id`，吊销：`curl -s -b "$DEV/cookies" -X DELETE -H 'Content-Type: application/json' -H 'Origin: http://localhost:4399' http://localhost:4399/api/v1/me/mobile-devices/<ID>`；<br>3. App 留在前台看 30 秒；再按 5.1 重新配对，做一遍 1、2 步，这次吊销后马上按 Home 键再回来 | 留在前台时，最迟一个保活周期（20 秒）加上一次重连等待（约 1 秒）后，回到添加服务端首页，顶部显示「Signed out」和「This phone was signed out of <服务端名>. Add the server again to continue.」。切到后台再回来时立即如此。服务端吊销时不会主动发 401，而是在下一次保活时正常结束流，重连时才得到 401（预检 A6） | 未验证 |
@@ -153,11 +153,11 @@ iOS 各行需要 Mac。iOS 模拟器访问本机服务端用 `localhost`：服�
 | # | 检查 | 做法 | 期望 | 结果 |
 |---|---|---|---|---|
 | 9.1 | 读屏：标签栏 | 打开 TalkBack（iOS 为 VoiceOver），在标签栏上逐个滑动 | 每个标签读出名称和「标签」角色，以及第几个、共 4 个；读出当前选中的标签 | 未验证 |
-| 9.2 | 读屏：总览 | 在 Overview 上逐项滑动 | 依次读出大标题、「Live updates」和连接状态、事件数、「Latest alert」与标题（6.2 之后）、卡片下方的标题与说明；连接状态除了颜色还有文字 | 未验证 |
+| 9.2 | 读屏：总览 | 在 Overview 上逐项滑动 | 依次读出：大标题；服务端卡片作为一个按钮读出「Server <服务端名>, Signed in as admin, Live updates: Connected」和提示「Opens the server list to switch servers」；四个汇总数字各读一次名称和数字（如「Online, 2, of 3 devices」，可点的两个还读出按钮角色和提示）；搜索框；分组和排序的各个选项（读出选中状态）；每张设备卡片作为一个按钮读出名称、状态和 CPU、内存、磁盘的百分比。连接状态和设备状态除了颜色还有文字 | 未验证 |
 | 9.3 | 最大字体 | 安卓「设置 → 显示 → 字体大小」和「显示大小」都调到最大；iOS 用 8.1 的最大字体 | 标签名、大标题、卡片各行都完整显示，换行而不是截断或重叠；页面可以滚动，最后一行能滚到标签栏上方，不被标签栏挡住；标签栏仍可点 | 未验证 |
 | 9.4 | 横屏与小屏 | 把手机转成横屏；有条件时在小屏设备（如 iPhone SE 或 5 英寸 720p 的安卓）上看一次 | 内容不被刘海、挖孔、Home 指示条或手势条挡住；向上滚动时大标题收成普通标题 | 未验证 |
 | 9.5 | 触控区域与对比度 | 安卓上用 Accessibility Scanner 扫描四个标签页（深色、浅色各一次） | 没有触控区域过小或对比度不足的报告；「Add a server」按钮至少 48dp 高 | 未验证 |
-| 9.6 | 中文 | 系统语言改为简体中文（安卓「设置 → 系统 → 语言」把「中文（简体）」移到第一位），回到 App | 全部文字为中文：标签为「总览、告警、关注、设置」，大标题、「实时更新」「已连接」「已收到 N 条实时事件」「最新告警」都是中文，没有英文残留 | 未验证 |
+| 9.6 | 中文 | 系统语言改为简体中文（安卓「设置 → 系统 → 语言」把「中文（简体）」移到第一位），回到 App | 全部文字为中文：标签为「总览、告警、关注、设置」，大标题、「已连接」、总览页的汇总数字名称、搜索框、分组的「全部分组」、排序选项和设备卡片上的状态（如「离线 · 最后在线 5 分钟前」「从未连接」）都是中文，没有英文残留 | 未验证 |
 
 ## 10. 锁定时间（最后做）
 
@@ -171,7 +171,7 @@ iOS 各行需要 Mac。iOS 模拟器访问本机服务端用 `localhost`：服�
 
 | # | 检查 | 做法 | 期望 | 结果 |
 |---|---|---|---|---|
-| 11.1 | 离线打开 | 需要 p4-03 的总览页。App 已登录、总览已显示设备时：<br>1. 打开飞行模式；<br>2. 从最近任务里划掉 App，再打开。 | 直接显示上次的设备列表（带「数据来自 N 分钟前」之类的提示），不白屏、不一直转圈；关掉飞行模式后几秒内刷新 | 未验证 |
+| 11.1 | 离线打开 | App 已登录、总览已显示设备时：<br>1. 打开飞行模式；<br>2. 从最近任务里划掉 App，再打开。 | 直接显示上次的设备列表和汇总数字，上方有黄色横幅「You are offline」和「Showing data from N min ago.」，不白屏、不一直转圈；关掉飞行模式后几秒内刷新，横幅消失 | 未验证 |
 | 11.2 | 换用户不串数据 | 1. 以 `admin` 登录，看一眼总览；<br>2. 按 3.13 对同一地址用 `totptest` 登录；<br>3. 马上打开飞行模式，划掉 App 再打开。 | 不出现 `admin` 看到的数据（总览为空或显示需要联网），只可能出现 `totptest` 自己取过的数据 | 未验证 |
 | 11.3 | 安卓 12+ 设备间迁移不带走服务端列表与缓存 | 在安卓 12 或以上，App 已登录并看过总览：<br>1. `adb shell bmgr enabled`，若为 false 则 `adb shell bmgr enable true`；<br>2. `adb shell bmgr transport com.android.localtransport/.LocalTransport`；<br>3. 模拟设备间迁移：`adb shell settings put secure backup_local_transport_parameters 'is_encrypted=true,is_device_transfer=true'`；<br>4. `adb shell bmgr backupnow com.tsix2019.omniviewplus`；<br>5. 卸载后从同一个 APK 重新安装（`adb uninstall com.tsix2019.omniviewplus`，再 `adb install <APK>`），安装时系统会从本地传输恢复；<br>6. 打开 App；<br>7. 收尾：`adb shell settings delete secure backup_local_transport_parameters`。 | 重新安装后是全新状态：添加服务端首页，没有服务端记录，离线也看不到之前的设备列表。第 4 步若提示「Backup is not allowed」也算通过（没有数据离开手机），把原文记下来 | 未验证 |
 
@@ -188,3 +188,16 @@ iOS 各行需要 Mac。iOS 模拟器访问本机服务端用 `localhost`：服�
 | 12.5 | 显示数据 | 在 12.4 的图下面点「Show data」（中文为「显示数据」），再点「Hide data」（中文为「隐藏数据」） | 展开后每条序列一行文字，数字与读屏摘要相同；按钮文字切换为「Hide data」（中文为「隐藏数据」）；收起后文字消失。读屏能聚焦到每一行 | 未验证 |
 | 12.6 | 每秒上报时的 1 小时曲线 | 设备详情停在前台（服务端让采集端每秒上报），选 1 小时，停留 5 分钟以上并来回滚动页面 | 滚动不卡顿；短时间的 CPU 尖峰在图上仍能看到；读屏摘要里的最高值与网页面板同一时段的最高值一致 | 未验证 |
 | 12.7 | 最大字体 | 按 9.3 把字体调到最大，回到 12.2 | 标题、图例、「Show data」和展开的文字都完整显示并换行；坐标轴文字是 Skia 绘制的，默认 11 号，随系统字体放大但最多放大到 1.3 倍（约 14 号），刻度文字不重叠；更大的字号不再放大是预期的，读屏摘要与「Show data」提供同样的数值 | 未验证 |
+
+## 13. 总览（p4-03 Task 7）
+
+本机已经验证过的（Jest，不必重做）：汇总数字直接用服务端的 `summary`，与网页面板相同；从未连接的设备既不算在线也不算离线，只在「Offline」格下注明「N never connected」，设备卡片写「Never connected」而不是上次在线时间，排在最后；「Problems」排序依次为有告警、离线、探测失败、正常、从未连接，同级按名称（名称里的数字按数值比较，与面板相同）；搜索不分大小写，查名称、主机名、分组、地址和备注，多个词须全部命中；所选分组消失后回到「All groups」；实时事件更新设备的状态和数字并重算在线、离线数字，格式不对的事件被忽略、不发请求；告警事件和列表里没有的设备的事件在约 1 秒后让总览重新读一次，连续多个事件只读一次，重连补数据时取消这次等待；打开页面时只发一个请求；页面在前台、总览标签被选中时每 60 秒重新读一次（失败探测的数字没有实时事件，面板也是每分钟刷新），切到别的标签时既不刷新也不连实时流；只有下拉才显示刷新圈。测试里实时流和网络都是替身。
+
+| # | 检查 | 做法 | 期望 | 结果 |
+|---|---|---|---|---|
+| 13.1 | 数字与面板一致 | 6.1 的采集端在线时，并排打开网页面板的总览和 App 的 Overview；再在采集端的终端按 Ctrl+C 停掉它 | 两边的在线、离线、从未连接、进行中告警和失败探测数字相同（App 把从未连接写在「Offline」格下面）。停掉采集端后几秒内，App 上这台设备变为「Offline · last seen …」，CPU 等数字消失，在线、离线数字随之改变，不用下拉；重新启动采集端后变回在线 | 未验证 |
+| 13.2 | 告警和探测数字 | 1. 按 6.1 第 4 步造一条告警，App 停在 Overview；<br>2. 在面板给这台设备加一个必然失败的探测（如 TCP 连 `127.0.0.1:1`），等它第一次检查 | 告警出现后 2 秒左右「Firing alerts」加 1，设备卡片出现「1 alert firing」；探测失败后最多 60 秒「Failing probes」加 1，设备卡片出现「1 probe failing」（探测没有总览事件，靠每分钟的刷新） | 未验证 |
+| 13.3 | 搜索、分组、排序 | 在面板给设备设好分组，回到 App 下拉刷新；输入名称的一部分、IP 的一部分；点各个分组；切换四种排序 | 列表即时过滤和排序；没有匹配时显示「No device matches」；下拉刷新时出现刷新圈，松手后数据更新、刷新圈消失；实时更新时不会自己冒出刷新圈 | 未验证 |
+| 13.4 | 跳转 | 点设备卡片、「Firing alerts」格、「Failing probes」格、服务端卡片 | 分别打开设备详情（需要 p4-03 Task 10）、切到 Alerts 标签、打开探测列表（需要 Task 13）、打开服务端列表（需要 Task 15）。对应页面完成之前点它们会出现 Expo Router 的「Unmatched Route」，这是预期的 | 未验证 |
+| 13.5 | 滚动与标签栏 | 设备多到一屏放不下时（可在面板多登记几台，或用最大字体），在 Overview 上向下滚动，再点一次底部的 Overview 标签 | iOS 26 上标签栏随下滑收缩；点当前标签时列表回到顶部（列表放在 `ScrollView` 里正是为了这两点）。安卓上滚动流畅、最后一张卡片不被底部导航挡住 | 未验证 |
+| 13.6 | 回到总览时补上变化 | 停在 Overview，切到 Settings 标签；在采集端的终端按 Ctrl+C 停掉它，等 10 秒，再切回 Overview | 切回后立即（不用下拉）显示这台设备为「Offline」，在线、离线数字已更新，「Connected」在几秒内恢复。切走期间 App 不连实时流，回来时重新读一次总览补上错过的变化 | 未验证 |
