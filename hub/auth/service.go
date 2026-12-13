@@ -245,8 +245,14 @@ func (s *Service) CreateAPIToken(ctx context.Context, userID int64, name, scope 
 	return plain, &store.APIToken{ID: id, UserID: userID, Name: name, Scope: scope, ExpiresAt: expiresAt, CreatedAt: now}, nil
 }
 
-// AuthenticateToken resolves a personal API token.
+// AuthenticateToken resolves a personal API token (ovp_pat_) or the token
+// of a paired phone (ovp_mob_). Widget tokens (ovp_wgt_) are rejected here:
+// only the mobile summary route accepts them, through AuthenticateMobile.
 func (s *Service) AuthenticateToken(ctx context.Context, plain string) (*Authenticated, error) {
+	if strings.HasPrefix(plain, MobileTokenPrefix) {
+		a, _, err := s.AuthenticateMobile(ctx, plain)
+		return a, err
+	}
 	if !strings.HasPrefix(plain, APITokenPrefix) {
 		return nil, ErrUnauthenticated
 	}

@@ -12,6 +12,8 @@ const (
 	PrefixDevice = "ovp_dev_"
 	PrefixEnroll = "ovp_enr_"
 	PrefixAPI    = "ovp_pat_"
+	PrefixMobile = "ovp_mob_" // a paired phone: acts as its user
+	PrefixWidget = "ovp_wgt_" // a phone's widgets: GET /api/v1/mobile/summary only
 
 	tokenBodyLen = 43 // 32 random bytes in unpadded base64url
 )
