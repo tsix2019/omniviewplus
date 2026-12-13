@@ -487,3 +487,43 @@ func TestMirrorCredentialsAreNotPrinted(t *testing.T) {
 		}
 	}
 }
+
+func TestPackageInstallPrintsTheUpgradeCommand(t *testing.T) {
+	e := newEnv(t, "0.1.0")
+	e.opts.Binary = "ovp-agent"
+	e.opts.InstallType = "package"
+	e.opts.UpgradeHint = "scoop update ovp-agent"
+	if code := e.run(); code != 0 {
+		t.Errorf("exit %d, want 0", code)
+	}
+	e.wantOutput(t, "Latest version:  0.2.0",
+		"This ovp-agent was installed by a package manager. Upgrade it with:\n  scoop update ovp-agent\n")
+	if len(e.replaced) != 0 || len(e.gh.Requests()) != 1 {
+		t.Error("a package-managed install must not download or replace anything")
+	}
+}
+
+// "update --check" on a managed install must not suggest "ovp-agent update",
+// which would only print the guidance again.
+func TestManagedInstallCheckOnlyPrintsTheGuidance(t *testing.T) {
+	for typ, want := range map[string]string{
+		"docker":  "docker pull ghcr.io/tsix2019/omniviewplus-agent:0.2.0",
+		"package": "Upgrade it with:\n  scoop update ovp-agent\n",
+	} {
+		e := newEnv(t, "0.1.0")
+		e.opts.Binary = "ovp-agent"
+		e.opts.CheckOnly = true
+		e.opts.InstallType = typ
+		e.opts.UpgradeHint = "scoop update ovp-agent"
+		if code := e.run(); code != 0 {
+			t.Errorf("%s: exit %d, want 0", typ, code)
+		}
+		e.wantOutput(t, "Latest version:  0.2.0", want)
+		if strings.Contains(e.out.String(), "Run `ovp-agent update`") {
+			t.Errorf("%s: --check must not suggest the self-upgrade:\n%s", typ, e.out.String())
+		}
+		if len(e.replaced) != 0 || len(e.gh.Requests()) != 1 {
+			t.Errorf("%s: --check must not download or replace anything", typ)
+		}
+	}
+}

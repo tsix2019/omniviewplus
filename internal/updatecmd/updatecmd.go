@@ -36,6 +36,7 @@ type Options struct {
 	CheckOnly   bool   // --check
 	Enabled     bool   // OVP_UPDATE_CHECK
 	InstallType string // installtype.Detect()
+	UpgradeHint string // command that upgrades a package-managed install; may be empty
 	GitHub      *ghrelease.Client
 	ExePath     string // resolved path of the running executable
 	GOOS        string // runtime.GOOS
@@ -78,7 +79,9 @@ func Run(ctx context.Context, o Options) int {
 	switch {
 	case o.CheckOnly && !released:
 		return 0
-	case o.CheckOnly:
+	// Docker and package-managed installs go on to their own guidance, which
+	// neither downloads nor replaces anything.
+	case o.CheckOnly && o.InstallType != installtype.Docker && o.InstallType != installtype.Package:
 		fmt.Fprintf(o.Out, "Run `%s update` to upgrade.\n", o.Binary)
 		return 0
 	case !released:
@@ -89,7 +92,11 @@ func Run(ctx context.Context, o Options) int {
 		fmt.Fprintf(o.Out, "This is a Docker install. Upgrade with:\n  docker pull %s:%s\nthen recreate the container.\n", image, rel.Version)
 		return 0
 	case o.InstallType == installtype.Package:
-		fmt.Fprintf(o.Out, "This %s was installed by a package manager. Upgrade it with that package manager.\n", o.Binary)
+		if o.UpgradeHint != "" {
+			fmt.Fprintf(o.Out, "This %s was installed by a package manager. Upgrade it with:\n  %s\n", o.Binary, o.UpgradeHint)
+		} else {
+			fmt.Fprintf(o.Out, "This %s was installed by a package manager. Upgrade it with that package manager.\n", o.Binary)
+		}
 		return 0
 	}
 

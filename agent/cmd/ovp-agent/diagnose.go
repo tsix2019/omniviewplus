@@ -163,7 +163,7 @@ func collectorStatus(c collector.Collector, cfg *config.Config) string {
 // unit, the only kind --enable-docker and --enable-smart change: Linux booted
 // with systemd, not the Docker install. Tests replace it.
 var systemdService = func() bool {
-	if runtime.GOOS != "linux" || config.InstallType(os.Getenv) == installtype.Docker {
+	if runtime.GOOS != "linux" || installType() == installtype.Docker {
 		return false
 	}
 	_, err := os.Stat("/run/systemd/system")

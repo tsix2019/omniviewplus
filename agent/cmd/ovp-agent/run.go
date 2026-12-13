@@ -361,7 +361,7 @@ func buildHello(ctx context.Context, cfg *config.Config, unsupported, capabiliti
 	h := &ovpv1.Hello{
 		Protocol:           ovpv1.ProtocolVersion,
 		AgentVersion:       meta.Version,
-		InstallType:        config.InstallType(os.Getenv),
+		InstallType:        installType(),
 		Hostname:           hostname,
 		Os:                 runtime.GOOS,
 		Arch:               runtime.GOARCH,

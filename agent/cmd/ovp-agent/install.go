@@ -261,6 +261,13 @@ func runUninstall(args []string) int {
 	return 0
 }
 
+// installType is how this agent was installed, as reported to the hub in
+// Hello.install_type and used by "ovp-agent update". Every agent code path
+// that needs the install type asks here, so that they all agree.
+func installType() string {
+	return config.InstallType(os.Getenv)
+}
+
 // packageOwned reports, after saying so, that a package manager installed
 // this agent (OVP_INSTALL_TYPE or the package's marker file): its service and
 // binary belong to the package, so install and uninstall leave them alone.

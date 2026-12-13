@@ -9,7 +9,6 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/tsix2019/omniviewplus/agent/config"
 	"github.com/tsix2019/omniviewplus/internal/ghrelease"
 	"github.com/tsix2019/omniviewplus/internal/selfupdate"
 	"github.com/tsix2019/omniviewplus/internal/updatecmd"
@@ -48,7 +47,7 @@ func runUpdate(args []string) int {
 		Current:     meta.Version,
 		CheckOnly:   *check,
 		Enabled:     updatecmd.EnabledFromEnv(os.Getenv("OVP_UPDATE_CHECK")),
-		InstallType: config.InstallType(os.Getenv),
+		InstallType: installType(),
 		GitHub:      &ghrelease.Client{Repo: meta.Repo, Mirror: *mirror, HTTP: &http.Client{Timeout: 15 * time.Minute}},
 		ExePath:     exe,
 		GOOS:        runtime.GOOS,
