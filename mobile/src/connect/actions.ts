@@ -1,15 +1,10 @@
-import type { ApiClient } from "@/api/client";
-import {
-  mobileLogin,
-  pairComplete,
-  type MobileDeviceInfo,
-  type MobileSession,
-} from "@/api/mobileAuth";
-import { addHubSession, publicApi, type RevokeResult } from "@/api/session";
-import { useHubs, type HubRecord, type NewHub } from "@/stores/hubs";
+import type { ApiClient } from '@/api/client';
+import { mobileLogin, pairComplete, type MobileDeviceInfo, type MobileSession } from '@/api/mobileAuth';
+import { addHubSession, publicApi, type RevokeResult } from '@/api/session';
+import { useHubs, type HubRecord, type NewHub } from '@/stores/hubs';
 
-import { deviceInfo } from "./device";
-import type { PairingTarget } from "./pairingUri";
+import { deviceInfo } from './device';
+import type { PairingTarget } from './pairingUri';
 
 export interface ConnectResult {
   hub: HubRecord;
@@ -47,10 +42,7 @@ export const defaultConnectDeps: ConnectDeps = {
   ready: whenHubsHydrated,
 };
 
-export function sessionToNewHub(
-  baseUrl: string,
-  session: MobileSession,
-): NewHub {
+export function sessionToNewHub(baseUrl: string, session: MobileSession): NewHub {
   return {
     baseUrl,
     name: session.hub.name,
@@ -87,8 +79,7 @@ export async function connectWithScan(
   target: PairingTarget,
   deps: ConnectDeps = defaultConnectDeps,
 ): Promise<ConnectResult> {
-  if (target.key.trim() === "")
-    throw new Error("a scanned pairing code needs its key");
+  if (target.key.trim() === '') throw new Error('a scanned pairing code needs its key');
   await deps.ready();
   const session = await pairComplete(deps.api(target.baseUrl), {
     ...deps.device(),
