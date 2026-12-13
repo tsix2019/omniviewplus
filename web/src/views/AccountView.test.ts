@@ -33,9 +33,10 @@ describe('AccountView', () => {
     const opts = mountOptions()
     useAuthStore().replaceUser({ id: 1, username: 'u', role: 'viewer', locale: '', totp_enabled: false, must_change_password: false, disabled: false, created_at: 1 })
     api.mockResolvedValueOnce({ items: [], next_cursor: null }) // GET /api/v1/me/tokens
-    const w = mount(AccountView, { global: { ...opts.global, plugins: [...opts.global.plugins, router], stubs: { ...opts.global.stubs, OidcLinkCard: true } } })
+    const w = mount(AccountView, { global: { ...opts.global, plugins: [...opts.global.plugins, router], stubs: { ...opts.global.stubs, OidcLinkCard: true, MobileDevicesCard: true } } })
     await flushPromises()
     expect(w.find(QR).exists()).toBe(false)
+    expect(w.find('mobile-devices-card-stub').exists()).toBe(true)
 
     api.mockResolvedValueOnce({ secret: SECRET, otpauth_uri: URI })
     await w.findAll('button').find((b) => b.text() === 'Turn on')!.trigger('click')
@@ -65,7 +66,7 @@ describe('AccountView: turning off two-step verification', () => {
       if (path === '/api/v1/me' && method === 'GET') return { user: { ...enabled, totp_enabled: false } }
       return undefined
     })
-    const w = mount(AccountView, { global: { ...opts.global, plugins: [...opts.global.plugins, router], stubs: { ...opts.global.stubs, OidcLinkCard: true } } })
+    const w = mount(AccountView, { global: { ...opts.global, plugins: [...opts.global.plugins, router], stubs: { ...opts.global.stubs, OidcLinkCard: true, MobileDevicesCard: true } } })
     await flushPromises()
     await w.findAll('button').find((b) => b.text() === 'Turn off')!.trigger('click')
     await flushPromises()
@@ -134,7 +135,7 @@ describe('AccountView: a failed user reload after a change that worked', () => {
       if (p === '/api/v1/me/totp/confirm') return { recovery_codes: ['aaaaa-bbbbb'] }
       return undefined
     })
-    const w = mount(AccountView, { global: { ...opts.global, plugins: [...opts.global.plugins, router], stubs: { ...opts.global.stubs, OidcLinkCard: true } } })
+    const w = mount(AccountView, { global: { ...opts.global, plugins: [...opts.global.plugins, router], stubs: { ...opts.global.stubs, OidcLinkCard: true, MobileDevicesCard: true } } })
     await flushPromises()
     return { w, router }
   }
@@ -192,7 +193,7 @@ describe('AccountView: the result of linking a single sign-on identity', () => {
     api.mockReset()
     api.mockImplementation(async () => ({ items: [], next_cursor: null }))
     const Card = { name: 'OidcLinkCard', props: ['oidcError', 'linked'], render: () => null }
-    const w = mount(AccountView, { global: { ...opts.global, plugins: [...opts.global.plugins, router], stubs: { ...opts.global.stubs, OidcLinkCard: Card } } })
+    const w = mount(AccountView, { global: { ...opts.global, plugins: [...opts.global.plugins, router], stubs: { ...opts.global.stubs, OidcLinkCard: Card, MobileDevicesCard: true } } })
     await flushPromises()
     const card = w.findComponent({ name: 'OidcLinkCard' })
     expect(card.props('oidcError')).toBe('subject_in_use')

@@ -1,9 +1,17 @@
 import type { ChannelType, Schemas } from '@/api/types'
+import { formatUserIds, parseUserIds, userIdsOf } from './mobilePairing'
 import { intInRange, maxLength, required, type FieldError, type FormErrors } from './validation'
 
 export const MASK = '********'
 
-export const CHANNEL_TYPES: readonly ChannelType[] = ['feishu', 'wecom', 'dingtalk', 'bark', 'telegram', 'ntfy', 'webhook', 'email', 'discord', 'slack', 'gotify', 'serverchan', 'pushplus']
+// The form value of a userIds field that sends to every user (user_ids: []).
+// An empty value instead means "these users" with none chosen yet, which the
+// form refuses rather than silently sending to everyone.
+export const ALL_USERS = '*'
+// The hub accepts at most this many user_ids.
+export const MAX_USER_IDS = 100
+
+export const CHANNEL_TYPES: readonly ChannelType[] = ['feishu', 'wecom', 'dingtalk', 'bark', 'telegram', 'ntfy', 'webhook', 'email', 'discord', 'slack', 'gotify', 'serverchan', 'pushplus', 'app']
 
 interface ConfigMap {
   feishu: Schemas['ChannelConfigFeishu']
@@ -22,7 +30,8 @@ interface ConfigMap {
   app: Schemas['ChannelConfigApp']
 }
 
-export type FieldKind = 'text' | 'url' | 'secret' | 'number' | 'list' | 'select'
+// userIds: comma-separated user ids, or ALL_USERS (AppRecipientsField).
+export type FieldKind = 'text' | 'url' | 'secret' | 'number' | 'list' | 'select' | 'userIds'
 
 export interface FieldSpec<C> {
   key: keyof C & string
@@ -36,6 +45,10 @@ export interface FieldSpec<C> {
   // Most characters (code points, as the hub counts them) of a text or
   // secret field; 1024 when omitted.
   maxChars?: number
+  // Only an administrator may change the value (P4-d); others see it read-only.
+  adminOnly?: boolean
+  // i18n key of the hint shown under the field.
+  hintKey?: string
 }
 
 // Field names and required flags follow the ChannelConfig* schemas of plan 5.
@@ -88,8 +101,10 @@ export const CHANNEL_FIELDS: { [T in ChannelType]: ReadonlyArray<FieldSpec<Confi
     { key: 'token', kind: 'secret', required: true },
     { key: 'topic', kind: 'text', required: false, maxChars: 64 },
   ],
-  // The user_ids field and the type's entry in CHANNEL_TYPES come with the app channel dialog.
-  app: [{ key: 'relay', kind: 'url', required: false, placeholder: 'https://relay.example.com' }],
+  app: [
+    { key: 'user_ids', kind: 'userIds', required: false },
+    { key: 'relay', kind: 'url', required: false, placeholder: 'https://relay.example.com', adminOnly: true, hintKey: 'appChannel.relayHint' },
+  ],
 }
 
 export type ChannelForm = Record<string, string>
@@ -104,7 +119,7 @@ export function isMasked(v: string): boolean {
 
 export function emptyChannelForm(type: ChannelType): ChannelForm {
   const form: ChannelForm = {}
-  for (const f of fields(type)) form[f.key] = ''
+  for (const f of fields(type)) form[f.key] = f.kind === 'userIds' ? ALL_USERS : ''
   if (type === 'email') {
     form.port = '587'
     form.tls = 'starttls'
@@ -117,7 +132,10 @@ export function configToForm(type: ChannelType, config: Record<string, unknown>)
   for (const f of fields(type)) {
     const v = config[f.key]
     if (v === undefined || v === null) continue
-    form[f.key] = Array.isArray(v) ? v.map(String).join('\n') : String(v)
+    if (f.kind === 'userIds') {
+      const ids = userIdsOf(v)
+      form[f.key] = ids.length > 0 ? formatUserIds(ids) : ALL_USERS
+    } else form[f.key] = Array.isArray(v) ? v.map(String).join('\n') : String(v)
   }
   return form
 }
@@ -135,14 +153,25 @@ export function formToConfig(type: ChannelType, form: ChannelForm): Record<strin
     const raw = (form[f.key] ?? '').trim()
     if (raw === '' && !f.required) continue
     if (f.kind === 'number') config[f.key] = Number(raw)
+    else if (f.kind === 'userIds') config[f.key] = raw === ALL_USERS ? [] : (parseUserIds(raw) ?? [])
     else if (f.kind === 'list') config[f.key] = listItems(raw)
     else config[f.key] = raw
   }
   return config
 }
 
+function userIdsError(v: string): FieldError | null {
+  if (v === ALL_USERS) return null
+  if (v === '') return { key: 'appChannel.userIdsRequired' }
+  const ids = parseUserIds(v)
+  if (ids === null) return { key: 'appChannel.userIdsInvalid' }
+  if (ids.length === 0) return { key: 'appChannel.userIdsRequired' }
+  return ids.length > MAX_USER_IDS ? { key: 'appChannel.userIdsTooMany', params: { max: MAX_USER_IDS } } : null
+}
+
 function fieldError(f: FieldSpec<Record<string, unknown>>, value: string): FieldError | null {
   const v = value.trim()
+  if (f.kind === 'userIds') return userIdsError(v)
   if (v === '') return f.required ? { key: 'validation.required' } : null
   switch (f.kind) {
     case 'url':

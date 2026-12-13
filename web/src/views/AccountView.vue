@@ -9,6 +9,7 @@ import DataTable from '@/components/DataTable.vue'
 import Dialog from '@/components/Dialog.vue'
 import FormField from '@/components/FormField.vue'
 import GlassCard from '@/components/GlassCard.vue'
+import MobileDevicesCard from '@/components/mobile/MobileDevicesCard.vue'
 import OneTimeSecretDialog from '@/components/OneTimeSecretDialog.vue'
 import QrCode from '@/components/QrCode.vue'
 import OidcLinkCard from '@/components/sso/OidcLinkCard.vue'
@@ -320,6 +321,8 @@ onMounted(() => {
         </template>
       </DataTable>
     </GlassCard>
+
+    <MobileDevicesCard />
 
     <Dialog v-model:open="disable.open" :title="t('account.totpDisable')">
       <form id="totp-disable-form" class="stack" novalidate @submit.prevent="disableTotp">

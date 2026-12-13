@@ -527,7 +527,8 @@
       "slack": "Slack",
       "gotify": "Gotify",
       "serverchan": "ServerChan",
-      "pushplus": "PushPlus"
+      "pushplus": "PushPlus",
+      "app": "Phone app"
     },
     "help": {
       "feishu": "Custom bot of a Feishu group. Add the signing secret if signature verification is on.",
@@ -542,7 +543,8 @@
       "slack": "Incoming webhook of a Slack app.",
       "gotify": "Application token on your Gotify server. Without a priority it follows the severity.",
       "serverchan": "SendKey of ServerChan Turbo (SCT…) or ServerChan³ (sctp…t…).",
-      "pushplus": "Token of your PushPlus account. Add a topic code to send to a group."
+      "pushplus": "Token of your PushPlus account. Add a topic code to send to a group.",
+      "app": "Push notifications to the OmniViewPlus phone app, sent through a push relay. Each phone picks its own minimum severity and whether pushes show alert details, in the notification settings of the app."
     },
     "field": {
       "webhook": "Webhook address",
@@ -563,7 +565,9 @@
       "from": "Sender",
       "to": "Recipients",
       "sendkey": "SendKey",
-      "priority": "Priority"
+      "priority": "Priority",
+      "user_ids": "Send to",
+      "relay": "Push relay address"
     }
   },
   "silences": {
@@ -1590,15 +1594,13 @@
     }
   },
   "appChannel": {
-    "typeName": "Phone app",
-    "recipients": "Send to",
     "allUsers": "The phones of every user",
     "someUsers": "The phones of these users",
     "userIds": "User IDs, separated by commas",
+    "userIdsHint": "Only an administrator can list users. Your own user ID is {id}.",
     "userIdsInvalid": "Enter user IDs as numbers separated by commas.",
-    "relay": "Push relay address",
-    "relayPlaceholder": "https://relay.example.com",
-    "relayHint": "Only an administrator can set this. Leave empty to use the relay built into this hub. When the hub has none, saving fails with \"push relay is not configured\": run a relay (see deploy/RELAY.md) or use ntfy or Bark instead.",
-    "phoneSettings": "Each phone picks its own minimum severity and whether pushes show alert details, in the notification settings of the app."
+    "userIdsRequired": "Choose at least one user, or send to every user.",
+    "userIdsTooMany": "Choose at most {max} users.",
+    "relayHint": "Only an administrator can set this. Leave it empty to use the relay configured for this hub, if any. Official builds come without one, so then the channel cannot be saved (\"push relay is not configured\"): run your own relay (see deploy/RELAY.md) or use ntfy or Bark instead."
   }
 }

@@ -7,6 +7,7 @@ import { CHANNEL_FIELDS, CHANNEL_TYPES } from '@/models/channels'
 import { WIDGET_TYPES } from '@/models/dashboards'
 import { END_REASONS, FAIL_CODES } from '@/models/logStream'
 import { WINDOW_SCOPES } from '@/models/maintenance'
+import { MOBILE_PLATFORMS } from '@/models/mobilePairing'
 import { SORT_KEYS } from '@/models/overview'
 import { KINDS, PROBE_STATUSES } from '@/models/probeWizard'
 import { INCIDENT_STATUSES, ITEM_TYPES, THEMES } from '@/models/statusPages'
@@ -66,6 +67,8 @@ describe('keys built at run time', () => {
       ...SETTINGS_ERRORS.map((e) => `sso.settings.errors.${e}`),
       ...['no_password', 'oidc_disabled', 'oidc_provider_unreachable', 'public_url_required', 'password_login_disabled'].map((c) => `errors.${c}`),
       ...CHANNEL_TYPES.flatMap((c) => [`channels.type.${c}`, `channels.help.${c}`, ...CHANNEL_FIELDS[c].map((f) => `channels.field.${f.key}`)]),
+      ...CHANNEL_TYPES.flatMap((c) => CHANNEL_FIELDS[c].flatMap((f) => (f.hintKey ? [f.hintKey] : []))),
+      ...MOBILE_PLATFORMS.map((p) => `mobileDevices.platform.${p}`),
     ]
     expect(need.filter((k) => !EN.has(k))).toEqual([])
   })

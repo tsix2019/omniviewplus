@@ -6,9 +6,11 @@ import { errorText } from '@/composables/useErrorText'
 import { useFieldErrors } from '@/composables/useFieldErrors'
 import { CHANNEL_FIELDS, CHANNEL_TYPES, configToForm, emptyChannelForm, formToConfig, isMasked, validateChannelForm, type ChannelForm } from '@/models/channels'
 import { hasErrors } from '@/models/validation'
+import { useAuthStore } from '@/stores/auth'
 import { useSettingsStore } from '@/stores/settings'
 import Dialog from '../Dialog.vue'
 import FormField from '../FormField.vue'
+import AppRecipientsField from '../mobile/AppRecipientsField.vue'
 import { pushToast } from '../toast'
 
 const props = defineProps<{ open: boolean; channel: Channel | null }>()
@@ -16,6 +18,7 @@ const emit = defineEmits<{ 'update:open': [value: boolean] }>()
 const { t } = useI18n()
 const fe = useFieldErrors()
 const store = useSettingsStore()
+const auth = useAuthStore()
 const SEVERITIES: Severity[] = ['info', 'warning', 'critical']
 
 const state = reactive({ name: '', type: 'feishu' as ChannelType, enabled: true, minSeverity: 'info' as Severity })
@@ -23,7 +26,21 @@ const config = ref<ChannelForm>(emptyChannelForm('feishu'))
 const tried = ref(false)
 const busy = ref(false)
 const error = ref('')
-const specs = computed(() => CHANNEL_FIELDS[state.type] as ReadonlyArray<{ key: string; kind: string; required: boolean; options?: readonly string[]; placeholder?: string }>)
+const specs = computed(
+  () =>
+    CHANNEL_FIELDS[state.type] as ReadonlyArray<{
+      key: string
+      kind: string
+      required: boolean
+      options?: readonly string[]
+      placeholder?: string
+      adminOnly?: boolean
+      hintKey?: string
+    }>,
+)
+// A field only an administrator may change (the app channel's relay, P4-d)
+// is read-only for everyone else; its saved value is sent back unchanged.
+const readOnly = (spec: { adminOnly?: boolean }) => spec.adminOnly === true && !auth.atLeast('admin')
 const errors = computed(() => (tried.value ? validateChannelForm(state.type, state.name, config.value) : {}))
 
 watch(
@@ -71,11 +88,11 @@ async function submit(): Promise<void> {
   }
 }
 
-function hint(key: string, kind: string): string {
+function hint(key: string, kind: string, hintKey?: string): string {
   const v = config.value[key] ?? ''
   if (props.channel && isMasked(v)) return kind === 'secret' ? t('channels.secretKept') : t('channels.urlMasked')
   if (kind === 'list') return t('channels.listHint')
-  return ''
+  return hintKey ? t(hintKey) : ''
 }
 </script>
 
@@ -99,41 +116,49 @@ function hint(key: string, kind: string): string {
       </div>
       <label class="check"><input v-model="state.enabled" type="checkbox" /> {{ t('common.enabled') }}</label>
       <p class="notice notice--info">{{ t(`channels.help.${state.type}`) }}</p>
-      <FormField
-        v-for="spec in specs"
-        :key="`${state.type}-${spec.key}`"
-        v-slot="f"
-        :label="t(`channels.field.${spec.key}`)"
-        :hint="hint(spec.key, spec.kind)"
-        :error="fe(errors[spec.key])"
-        :required="spec.required"
-      >
-        <select v-if="spec.kind === 'select'" :id="f.id" v-model="config[spec.key]" class="select" :aria-describedby="f.describedby">
-          <option v-for="o in spec.options" :key="o" :value="o">{{ o }}</option>
-        </select>
-        <textarea
-          v-else-if="spec.kind === 'list'"
-          :id="f.id"
+      <template v-for="spec in specs" :key="`${state.type}-${spec.key}`">
+        <AppRecipientsField
+          v-if="spec.kind === 'userIds'"
           v-model="config[spec.key]"
-          class="textarea"
-          rows="3"
-          :aria-describedby="f.describedby"
-          :aria-invalid="f.invalid"
+          :label="t(`channels.field.${spec.key}`)"
+          :error="fe(errors[spec.key])"
         />
-        <input
+        <FormField
           v-else
-          :id="f.id"
-          v-model="config[spec.key]"
-          class="input"
-          :class="{ mono: spec.kind !== 'text' }"
-          :type="spec.kind === 'secret' ? 'password' : 'text'"
-          :inputmode="spec.kind === 'number' ? 'numeric' : undefined"
-          :autocomplete="spec.kind === 'secret' ? 'new-password' : 'off'"
-          :placeholder="spec.placeholder"
-          :aria-describedby="f.describedby"
-          :aria-invalid="f.invalid"
-        />
-      </FormField>
+          v-slot="f"
+          :label="t(`channels.field.${spec.key}`)"
+          :hint="hint(spec.key, spec.kind, spec.hintKey)"
+          :error="fe(errors[spec.key])"
+          :required="spec.required"
+        >
+          <select v-if="spec.kind === 'select'" :id="f.id" v-model="config[spec.key]" class="select" :aria-describedby="f.describedby">
+            <option v-for="o in spec.options" :key="o" :value="o">{{ o }}</option>
+          </select>
+          <textarea
+            v-else-if="spec.kind === 'list'"
+            :id="f.id"
+            v-model="config[spec.key]"
+            class="textarea"
+            rows="3"
+            :aria-describedby="f.describedby"
+            :aria-invalid="f.invalid"
+          />
+          <input
+            v-else
+            :id="f.id"
+            v-model="config[spec.key]"
+            class="input"
+            :class="{ mono: spec.kind !== 'text' }"
+            :type="spec.kind === 'secret' ? 'password' : 'text'"
+            :inputmode="spec.kind === 'number' ? 'numeric' : undefined"
+            :autocomplete="spec.kind === 'secret' ? 'new-password' : 'off'"
+            :placeholder="spec.placeholder"
+            :disabled="readOnly(spec)"
+            :aria-describedby="f.describedby"
+            :aria-invalid="f.invalid"
+          />
+        </FormField>
+      </template>
       <p v-if="error" class="notice notice--crit" role="alert">{{ error }}</p>
     </form>
     <template #footer>

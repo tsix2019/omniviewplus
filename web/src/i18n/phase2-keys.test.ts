@@ -4,7 +4,8 @@ import zh from './zh-CN.json'
 
 // Top-level keys added by the phase 2 web plan. The plan's channelTypes block
 // was never added: phase 2 keeps the channel types under channels.* (A15-1).
-const PREFIXES = ['p2common', 'deep', 'containerLogs', 'probeHub', 'traffic', 'maintenance', 'escalation', 'attention', 'dashboards', 'statusPages', 'sso', 's3']
+// Phase 4 adds mobileDevices and appChannel (p4-01 preflight A16).
+const PREFIXES = ['p2common', 'deep', 'containerLogs', 'probeHub', 'traffic', 'maintenance', 'escalation', 'attention', 'dashboards', 'statusPages', 'sso', 's3', 'mobileDevices', 'appChannel']
 const KEY = `(?:${PREFIXES.join('|')})\\.[A-Za-z0-9_.]+`
 // A key a model hands to a view: any depth, ending in an errors, detail or
 // status segment and one more (sso.settings.errors.x included).

@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { CHANNEL_FIELDS, CHANNEL_TYPES, configToForm, emptyChannelForm, formToConfig, isMasked, MASK, validateChannelForm } from './channels'
+import { ALL_USERS, CHANNEL_FIELDS, CHANNEL_TYPES, configToForm, emptyChannelForm, formToConfig, isMasked, MASK, validateChannelForm } from './channels'
 
 describe('channel forms', () => {
-  it('covers the thirteen channel types', () => {
-    expect(CHANNEL_TYPES).toEqual(['feishu', 'wecom', 'dingtalk', 'bark', 'telegram', 'ntfy', 'webhook', 'email', 'discord', 'slack', 'gotify', 'serverchan', 'pushplus'])
+  it('covers the fourteen channel types', () => {
+    expect(CHANNEL_TYPES).toEqual(['feishu', 'wecom', 'dingtalk', 'bark', 'telegram', 'ntfy', 'webhook', 'email', 'discord', 'slack', 'gotify', 'serverchan', 'pushplus', 'app'])
     expect(CHANNEL_FIELDS.gotify.map((f) => f.key)).toEqual(['server', 'token', 'priority'])
     expect(CHANNEL_FIELDS.email.map((f) => f.key)).toEqual(['host', 'port', 'tls', 'username', 'password', 'from', 'to'])
   })
@@ -52,5 +52,31 @@ describe('channel forms', () => {
     expect(validateChannelForm('pushplus', 'p', form)).toEqual({})
     expect(validateChannelForm('pushplus', 'p', { ...form, topic: '😀'.repeat(64) })).toEqual({})
     expect(validateChannelForm('pushplus', 'p', { ...form, topic: 'a'.repeat(65) }).topic).toEqual({ key: 'validation.maxLength', params: { max: 64 } })
+  })
+
+  it('describes the app channel: recipients, then a relay only an administrator sets', () => {
+    expect(CHANNEL_FIELDS.app).toEqual([
+      { key: 'user_ids', kind: 'userIds', required: false },
+      { key: 'relay', kind: 'url', required: false, placeholder: 'https://relay.example.com', adminOnly: true, hintKey: 'appChannel.relayHint' },
+    ])
+  })
+
+  it('converts app settings both ways', () => {
+    expect(emptyChannelForm('app')).toEqual({ user_ids: ALL_USERS, relay: '' })
+    expect(configToForm('app', { user_ids: [], relay: '' })).toEqual({ user_ids: ALL_USERS, relay: '' })
+    expect(configToForm('app', { relay: 'https://relay.example.com' })).toEqual({ user_ids: ALL_USERS, relay: 'https://relay.example.com' })
+    expect(configToForm('app', { user_ids: [4, 2, 2, -1, 'x'], relay: '' })).toEqual({ user_ids: '2, 4', relay: '' })
+    expect(formToConfig('app', { user_ids: ALL_USERS, relay: '' })).toEqual({ user_ids: [] })
+    expect(formToConfig('app', { user_ids: ' 4, 2 ', relay: ' https://relay.example.com ' })).toEqual({ user_ids: [2, 4], relay: 'https://relay.example.com' })
+  })
+
+  it('validates the app recipients', () => {
+    expect(validateChannelForm('app', 'Phones', emptyChannelForm('app'))).toEqual({})
+    expect(validateChannelForm('app', 'Phones', { user_ids: '1, 3', relay: '' })).toEqual({})
+    expect(validateChannelForm('app', 'Phones', { user_ids: '', relay: '' }).user_ids).toEqual({ key: 'appChannel.userIdsRequired' })
+    expect(validateChannelForm('app', 'Phones', { user_ids: '1, x', relay: '' }).user_ids).toEqual({ key: 'appChannel.userIdsInvalid' })
+    const many = Array.from({ length: 101 }, (_, i) => i + 1).join(',')
+    expect(validateChannelForm('app', 'Phones', { user_ids: many, relay: '' }).user_ids).toEqual({ key: 'appChannel.userIdsTooMany', params: { max: 100 } })
+    expect(validateChannelForm('app', 'Phones', { user_ids: ALL_USERS, relay: 'relay.example.com' }).relay).toEqual({ key: 'validation.url' })
   })
 })
