@@ -7,6 +7,9 @@ interface Script {
   chunks?: (string | Uint8Array)[];
   /** After the chunks: 'close' ends the body, 'hang' waits until aborted. */
   end?: 'close' | 'hang';
+  /** With end 'close': the body ends this long after the chunks instead of at once. */
+  closeAfterMs?: number;
+  /** A 200 gets Content-Type text/event-stream unless these headers set one. */
   headers?: Record<string, string>;
   /** The transport promise never settles and ignores the abort signal. */
   stall?: boolean;
@@ -25,6 +28,7 @@ function scripted(scripts: Script[]) {
     for (const [key, value] of Object.entries(script.headers ?? {})) lower[key.toLowerCase()] = value;
     const headers = { get: (name: string) => lower[name.toLowerCase()] ?? null };
     if (script.status !== 200) return { status: script.status, headers, body: null };
+    lower['content-type'] ??= 'text/event-stream';
     const queue = [...(script.chunks ?? [])];
     return {
       status: 200,
@@ -39,6 +43,15 @@ function scripted(scripts: Script[]) {
             if (script.end === 'hang') {
               return new Promise<{ done: boolean; value?: Uint8Array }>((_resolve, reject) => {
                 init.signal.addEventListener('abort', () => reject(new Error('aborted')));
+              });
+            }
+            if (script.closeAfterMs !== undefined) {
+              return new Promise<{ done: boolean; value?: Uint8Array }>((resolve, reject) => {
+                const timer = setTimeout(() => resolve({ done: true }), script.closeAfterMs);
+                init.signal.addEventListener('abort', () => {
+                  clearTimeout(timer);
+                  reject(new Error('aborted'));
+                });
               });
             }
             return Promise.resolve({ done: true });
@@ -293,6 +306,7 @@ describe('openHubStream', () => {
       calls.push(1);
       return {
         status: 200,
+        headers: { get: (name: string) => (name.toLowerCase() === 'content-type' ? 'text/event-stream' : null) },
         body: {
           getReader: () => ({
             read: () =>
@@ -324,6 +338,103 @@ describe('openHubStream', () => {
     await flush();
     expect(states).toEqual(['connecting', 'open', 'closed']);
     expect(jest.getTimerCount()).toBe(0);
+  });
+
+  // Controller decision P4-l: a 200 that is not an event stream is a failure,
+  // and the backoff only starts over after a connection stayed open maxMs.
+  it('backs off on a 200 that is not an event stream, such as a login page', async () => {
+    const s = open([
+      { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' }, chunks: ['data: no\n\n'], end: 'close' },
+    ]);
+    await flush();
+    expect(s.calls).toHaveLength(1);
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(s.calls).toHaveLength(2);
+    await jest.advanceTimersByTimeAsync(1999);
+    expect(s.calls).toHaveLength(2);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(s.calls).toHaveLength(3);
+    await jest.advanceTimersByTimeAsync(4000);
+    expect(s.calls).toHaveLength(4);
+    expect(s.events).toEqual([]);
+    expect(s.states).toEqual(['connecting', 'reconnecting']);
+    s.stream.close();
+    await flush();
+  });
+
+  it('backs off on a 200 without a Content-Type', async () => {
+    const s = open([{ status: 200, headers: { 'Content-Type': '' }, end: 'hang' }]);
+    await flush();
+    expect(s.states).toEqual(['connecting', 'reconnecting']);
+    s.stream.close();
+    await flush();
+  });
+
+  it('accepts the event-stream type in any case and with parameters', async () => {
+    const s = open([{ status: 200, headers: { 'Content-Type': 'Text/Event-Stream ; charset=utf-8' }, chunks: ['data: 1\n\n'], end: 'hang' }]);
+    await flush();
+    expect(s.states).toEqual(['connecting', 'open']);
+    expect(s.events).toEqual([{ event: 'message', data: 1 }]);
+    s.stream.close();
+    await flush();
+  });
+
+  it('keeps backing off when event streams close right after opening', async () => {
+    const s = open([{ status: 200, chunks: [': ok\n\n'], end: 'close' }]);
+    await flush();
+    expect(s.calls).toHaveLength(1);
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(s.calls).toHaveLength(2);
+    await jest.advanceTimersByTimeAsync(1999);
+    expect(s.calls).toHaveLength(2);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(s.calls).toHaveLength(3);
+    await jest.advanceTimersByTimeAsync(3999);
+    expect(s.calls).toHaveLength(3);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(s.calls).toHaveLength(4);
+    s.stream.close();
+    await flush();
+  });
+
+  it('starts the backoff over after a stream stayed open for maxMs', async () => {
+    const s = open([
+      { status: 200, end: 'close' },
+      { status: 200, end: 'close' },
+      // Open for exactly the 30 s ceiling, then dropped.
+      { status: 200, chunks: [': ok\n\n'], end: 'close', closeAfterMs: 30000 },
+      { status: 200, end: 'hang' },
+    ]);
+    await flush();
+    await jest.advanceTimersByTimeAsync(1000); // second call
+    await jest.advanceTimersByTimeAsync(2000); // third call, opens at t = 3000
+    expect(s.calls).toHaveLength(3);
+    await jest.advanceTimersByTimeAsync(30000); // dropped at t = 33000
+    expect(s.calls).toHaveLength(3);
+    await jest.advanceTimersByTimeAsync(999);
+    expect(s.calls).toHaveLength(3);
+    await jest.advanceTimersByTimeAsync(1); // the first delay again, not 4000
+    expect(s.calls).toHaveLength(4);
+    s.stream.close();
+    await flush();
+  });
+
+  it('does not start the backoff over when a stream drops before maxMs', async () => {
+    const s = open([
+      { status: 200, end: 'close' },
+      { status: 200, chunks: [': ok\n\n'], end: 'close', closeAfterMs: 29999 },
+      { status: 200, end: 'hang' },
+    ]);
+    await flush();
+    await jest.advanceTimersByTimeAsync(1000); // second call, opens at t = 1000
+    await jest.advanceTimersByTimeAsync(29999); // dropped
+    expect(s.calls).toHaveLength(2);
+    await jest.advanceTimersByTimeAsync(1999);
+    expect(s.calls).toHaveLength(2);
+    await jest.advanceTimersByTimeAsync(1); // attempt 2: 2000
+    expect(s.calls).toHaveLength(3);
+    s.stream.close();
+    await flush();
   });
 
   it('stops on 401 and reports the token that failed', async () => {

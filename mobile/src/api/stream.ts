@@ -39,7 +39,7 @@ export interface HubStreamOptions {
    */
   onUnauthorized?: (sentToken: string) => void;
   transport?: StreamTransport;
-  /** Default { baseMs: 1000, maxMs: 30000 }. */
+  /** Default { baseMs: 1000, maxMs: 30000 }. The attempt count starts over only after a stream stayed open for maxMs (P4-l). */
   backoff?: { baseMs: number; maxMs: number };
   /** The hub sends a keep-alive comment every 20 s. Default 45000. */
   idleTimeoutMs?: number;
@@ -73,6 +73,13 @@ function discard(response: StreamResponse): void {
   } catch {
     // Ignore: the connection is gone either way.
   }
+}
+
+// True for text/event-stream, in any case and with any parameters. A 200 of
+// another type (a captive portal's or a proxy's login page) is not the hub.
+function isEventStream(response: StreamResponse): boolean {
+  const type = response.headers?.get('Content-Type') ?? '';
+  return type.split(';')[0].trim().toLowerCase() === 'text/event-stream';
 }
 
 // A promise that rejects once the signal aborts, so an await raced against
@@ -192,13 +199,21 @@ export function openHubStream(options: HubStreamOptions): HubStream {
         } else if (FATAL_STATUS.has(response.status)) {
           fatal = true;
           discard(response);
-        } else if (response.status === 200 && response.body) {
-          attempt = 0;
+        } else if (response.status === 200 && response.body && isEventStream(response)) {
           setState('open');
-          await pump(response.body.getReader(), aborted.promise, arm);
+          // Controller decision P4-l: the backoff starts over only after the
+          // stream stayed open for the backoff ceiling, so a server or proxy
+          // that accepts and drops at once still backs off.
+          const openedAt = Date.now();
+          try {
+            await pump(response.body.getReader(), aborted.promise, arm);
+          } finally {
+            if (Date.now() - openedAt >= maxMs) attempt = 0;
+          }
         } else {
-          // 429 (too_many_streams, rate_limited), 5xx: wait at least as long
-          // as the hub asks (preflight B7).
+          // 429 (too_many_streams, rate_limited), 5xx, or a 200 that is not
+          // an event stream (P4-l): wait at least as long as the server asks
+          // (preflight B7).
           retryAfterMs = Math.min((readRetryAfter(response.headers ?? undefined) ?? 0) * 1000, MAX_RETRY_AFTER_MS);
           discard(response);
         }
