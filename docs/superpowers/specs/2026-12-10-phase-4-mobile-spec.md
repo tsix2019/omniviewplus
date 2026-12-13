@@ -77,7 +77,7 @@
     - 手机令牌能打开 `/api/v1/stream`，响应类型 `text/event-stream`，先发 `: ok`，20 秒后发 `: keep-alive`；
     - 吊销手机后，已打开的流在下一次保活时正常结束（约 21 秒），重连得到 `401`，所以 App 最迟一个保活周期加一次重连等待后退出（计划 2 预检 A6）；
     - 服务端停止时流立即断开，重启后同一令牌能重新连上。
-  - `overview` 主题的事件只带设备 ID 和数字，只有 `alerts` 主题的告警事件带文字（标题含规则名和设备名）。所以计划 2 的总览占位页同时订阅 `alerts` 并显示最新一条告警标题，用来在真机上检查中文与表情（未验证）。
+  - 在 `overview` 和 `alerts` 两个主题里，只有告警事件带文字（标题含规则名和设备名），`overview` 事件只带设备 ID 和数字。（`device:<id>` 主题的 `metrics`、`probe` 事件也带文字，占位页不订阅它。）所以计划 2 的总览占位页同时订阅 `alerts` 并显示最新一条告警标题，用来在真机上检查中文与表情（未验证）。
 - **安全存储**：`expo-secure-store` 的 `keychainAccessible: AFTER_FIRST_UNLOCK`、`requireAuthentication`，以及 `get/set/deleteItemAsync(key, options?)`（类型）。钥匙串的可访问级别与 `requireAuthentication` 的实际行为：未验证（无模拟器、无 Mac）。
 - **相机**：`CameraView` 的 `barcodeScannerSettings`、`onBarcodeScanned`（结果含 `data`、`type`），以及 `useCameraPermissions()` 返回的三元组（类型）。扫码：未验证。
 - **本地化**：`getLocales()` 返回的元素含 `languageTag`、`languageCode`，其中 `languageCode` 可能为 `null`（类型）。设备上的实际返回值和插件生成的语言资源在真机上的效果：未验证。
@@ -90,7 +90,7 @@
   - 部署目标为 iOS 16.4。
   - `expo-secure-store` 的配置插件会自动加入默认的 `NSFaceIDUsageDescription`（英文的「访问 Face ID 生物识别数据」说明）。计划 3 的生物识别锁屏若要自己的说明文字，需在插件选项 `faceIDPermission` 里设置。
   - `xcodebuild` 与模拟器：未验证（无 Mac）。
-  - 计划 2 Task 16 没有改 `app.config.ts`，所以没有重新生成 `Info.plist`，沿用上面的结果。
+  - 上面的 `Info.plist` 结果之后，`app.config.ts` 只改过一次（计划 2 Task 2，`796aa66`）：加了安卓的 `permissions`/`blockedPermissions` 和 `extra.channel`，`ios` 区块与插件列表没有变化（忽略空白的 diff 可核对）。计划 2 Task 16 没有改 `app.config.ts`。所以没有重新生成 `Info.plist`，沿用上面的结果。
 - **打包**：`/mobile` 是独立的 pnpm 工程，用 `node-linker=hoisted` 与 `packageManager: pnpm@10.34.9`，不需要 pnpm workspace。
   - `expo export --platform android` 能打出 Hermes 字节码包（本机），说明 Metro 和自动链接在这种布局下可用。
 - **路由**：总览位于 `/overview`（`app/(tabs)/overview/`），因为 `app/index.tsx` 与 `app/(tabs)/index.tsx` 会争用同一路径 `/`。每个标签是一个目录，内含自己的栈，以获得原生大标题头部。（计划的设计决定，不是核对结果；实际路由在计划 2 的 Task 14–16 实现。Jest 用替身验证了：四个标签的顺序与标签名；每个标签的栈只有 `index`，开启大标题；当前服务端缺失或已退出时，标签布局重定向到 `/connect`。运行效果：未验证。真机与模拟器上的检查步骤见 `docs/verification/p4-app.md`。）

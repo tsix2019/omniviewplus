@@ -6,8 +6,9 @@ import { useHubStream } from '@/api/useHubStream';
 import { useActiveHub } from '@/stores/hubs';
 import { Card, EmptyState, ListRow, Screen, StatusDot, type DeviceStatus } from '@/ui';
 
-// alerts as well: only alert events carry text (titles with rule and device
-// names), so the latest title shows whether non-ASCII text arrives intact.
+// alerts as well: of these two topics only alert events carry text (titles
+// with rule and device names; overview events have ids and numbers), so the
+// latest title shows whether non-ASCII text arrives intact.
 const TOPICS = ['overview', 'alerts'] as const;
 
 const LIVE_KEYS: Record<StreamState, string> = {
