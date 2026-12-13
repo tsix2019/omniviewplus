@@ -9,6 +9,9 @@ export default function ConnectLayout() {
   return (
     <Stack screenOptions={screenOptions}>
       <Stack.Screen name="index" options={{ title: t('common.appName'), headerLargeTitleEnabled: true }} />
+      <Stack.Screen name="scan" options={{ title: t('connect.scanTitle') }} />
+      <Stack.Screen name="manual" options={{ title: t('connect.manualTitle') }} />
+      <Stack.Screen name="pair" options={{ title: t('connect.pairTitle') }} />
     </Stack>
   );
 }

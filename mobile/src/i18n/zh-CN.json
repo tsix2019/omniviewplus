@@ -93,7 +93,10 @@
     "pairTitle": "配对这台手机",
     "pairServer": "服务端",
     "pairInvalidTitle": "配对链接无效",
-    "pairInvalidMessage": "链接不完整。请重新扫描二维码，或手动输入地址。"
+    "pairInvalidMessage": "链接不完整。请重新扫描二维码，或手动输入地址。",
+    "revokeFailedTitle": "之前的配对仍然有效",
+    "revokeFailedMessage": "这台手机已重新配对，但未能通知服务端移除之前的配对。请在网页面板「账户 → 手机设备」中吊销这台手机较早的那一条记录。",
+    "continue": "继续"
   },
   "overview": {
     "placeholderTitle": "已连接到 {{hub}}",

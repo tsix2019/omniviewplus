@@ -1,0 +1,153 @@
+import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
+
+import { connectWithCode, connectWithPassword } from '@/connect/actions';
+import { needsTotp } from '@/connect/errors';
+import { InsecureConfirm } from '@/connect/InsecureConfirm';
+import { normalizePairCode } from '@/connect/pairingUri';
+import { RevokeFailedNotice } from '@/connect/RevokeFailedNotice';
+import { normalizeHubUrl } from '@/connect/url';
+import { useConnectAttempt } from '@/connect/useConnectAttempt';
+import { Banner, Button, Screen, SegmentedControl, TextField } from '@/ui';
+
+type Mode = 'code' | 'password';
+type Field = 'address' | 'code' | 'username' | 'password' | 'totp';
+
+const URL_ERRORS = { empty: 'connect.urlRequired', invalid: 'connect.urlInvalid' } as const;
+
+/** Adds a hub by typed address plus a pairing code (never a key) or user name and password. */
+export default function ManualScreen() {
+  const { t } = useTranslation();
+  const attempt = useConnectAttempt();
+  const [address, setAddress] = useState('');
+  const [mode, setMode] = useState<Mode>('code');
+  const [code, setCode] = useState('');
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [totp, setTotp] = useState('');
+  const [showTotp, setShowTotp] = useState(false);
+  const [acknowledged, setAcknowledged] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState<Partial<Record<Field, string>>>({});
+
+  const checked = normalizeHubUrl(address);
+  const insecure = checked.ok && checked.insecure;
+
+  async function submit() {
+    const errors: Partial<Record<Field, string>> = {};
+    if (!checked.ok) errors.address = t(URL_ERRORS[checked.reason]);
+    const pairCode = mode === 'code' ? normalizePairCode(code) : null;
+    if (mode === 'code' && pairCode === null) errors.code = t('connect.codeInvalid');
+    if (mode === 'password') {
+      if (username.trim() === '') errors.username = t('connect.required');
+      if (password === '') errors.password = t('connect.required');
+      if (showTotp && totp.trim() === '') errors.totp = t('connect.required');
+    }
+    setFieldErrors(errors);
+    attempt.clearError();
+    if (!checked.ok || Object.keys(errors).length > 0) return;
+
+    const url = checked.url;
+    if (pairCode !== null) {
+      await attempt.run('pair', () => connectWithCode(url, pairCode));
+      return;
+    }
+    const err = await attempt.run('login', () =>
+      connectWithPassword(url, {
+        username: username.trim(),
+        password,
+        ...(showTotp ? { totp: totp.trim() } : {}),
+      }),
+    );
+    if (needsTotp(err)) setShowTotp(true);
+  }
+
+  if (attempt.revokeFailed) return <RevokeFailedNotice onContinue={attempt.finish} />;
+
+  return (
+    <Screen>
+      <TextField
+        label={t('connect.urlLabel')}
+        helper={t('connect.urlHelper')}
+        error={fieldErrors.address}
+        value={address}
+        onChangeText={(text) => {
+          setAddress(text);
+          setAcknowledged(false);
+        }}
+        autoCapitalize="none"
+        autoCorrect={false}
+        keyboardType="url"
+        textContentType="URL"
+      />
+      {insecure ? <InsecureConfirm value={acknowledged} onChange={setAcknowledged} /> : null}
+      <SegmentedControl
+        accessibilityLabel={t('connect.modeLabel')}
+        value={mode}
+        onChange={(next) => {
+          setMode(next);
+          setFieldErrors({});
+          attempt.clearError();
+        }}
+        options={[
+          { value: 'code', label: t('connect.modeCode') },
+          { value: 'password', label: t('connect.modePassword') },
+        ]}
+      />
+      {mode === 'code' ? (
+        <TextField
+          label={t('connect.codeLabel')}
+          helper={t('connect.codeHelper')}
+          error={fieldErrors.code}
+          value={code}
+          onChangeText={setCode}
+          keyboardType="number-pad"
+          autoCorrect={false}
+          maxLength={9}
+        />
+      ) : (
+        <>
+          <TextField
+            label={t('connect.usernameLabel')}
+            error={fieldErrors.username}
+            value={username}
+            onChangeText={setUsername}
+            autoCapitalize="none"
+            autoCorrect={false}
+            autoComplete="username"
+            textContentType="username"
+          />
+          <TextField
+            label={t('connect.passwordLabel')}
+            error={fieldErrors.password}
+            value={password}
+            onChangeText={setPassword}
+            secureTextEntry
+            autoComplete="current-password"
+            textContentType="password"
+          />
+          {showTotp ? (
+            <TextField
+              label={t('connect.totpLabel')}
+              error={fieldErrors.totp}
+              value={totp}
+              onChangeText={setTotp}
+              keyboardType="number-pad"
+              autoComplete="one-time-code"
+              textContentType="oneTimeCode"
+              maxLength={8}
+            />
+          ) : null}
+        </>
+      )}
+      {attempt.error ? (
+        <Banner tone="danger" title={t('common.errorTitle')} message={t(attempt.error.key, attempt.error.params)} />
+      ) : null}
+      <Button
+        label={mode === 'code' ? t('connect.submitPair') : t('connect.submitLogin')}
+        onPress={() => void submit()}
+        loading={attempt.busy}
+        disabled={(insecure && !acknowledged) || attempt.waiting}
+      />
+    </Screen>
+  );
+}

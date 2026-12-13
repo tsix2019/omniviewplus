@@ -93,7 +93,10 @@
     "pairTitle": "Pair this phone",
     "pairServer": "Server",
     "pairInvalidTitle": "Invalid pairing link",
-    "pairInvalidMessage": "The link is incomplete. Scan the QR code again or enter the address manually."
+    "pairInvalidMessage": "The link is incomplete. Scan the QR code again or enter the address manually.",
+    "revokeFailedTitle": "The previous pairing is still active",
+    "revokeFailedMessage": "This phone is paired again, but the server could not be told to remove its previous pairing. In the web panel open Account → Mobile devices and revoke the older entry for this phone.",
+    "continue": "Continue"
   },
   "overview": {
     "placeholderTitle": "Connected to {{hub}}",
