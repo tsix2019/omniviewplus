@@ -5,7 +5,8 @@
 //
 // An Env is a complete API server on a temporary database with a fake clock
 // and one user plus one API token per role. Do sends a request as a role and
-// checks the response against proto/openapi.yaml; DoRaw skips the check.
+// checks the response against proto/openapi.yaml; DoRaw skips the check;
+// DoRequest checks a request the test built itself.
 package hubtest
 
 import (
@@ -174,6 +175,22 @@ func (e *Env) Do(role auth.Role, method, path string, body any) *Response {
 	req, resp := e.roundTrip(role, method, path, body)
 	if err := validate(req, resp); err != nil {
 		e.t.Errorf("hubtest: %s %s answered %d: %v\nbody: %s", method, path, resp.Status, err, resp.Body)
+	}
+	return resp
+}
+
+// DoRequest serves a request the caller built and checks the response
+// against proto/openapi.yaml like Do. It is for requests Do cannot make:
+// with a cookie session, a phone token or other headers. The request is
+// sent as it is: no role token is added, and RemoteAddr is what the caller
+// set (httptest.NewRequest's default unless changed; Do uses RemoteAddr).
+func (e *Env) DoRequest(req *http.Request) *Response {
+	e.t.Helper()
+	rec := httptest.NewRecorder()
+	e.Handler.ServeHTTP(rec, req)
+	resp := &Response{Status: rec.Code, Header: rec.Header(), Body: rec.Body.Bytes(), t: e.t}
+	if err := validate(req, resp); err != nil {
+		e.t.Errorf("hubtest: %s %s answered %d: %v\nbody: %s", req.Method, req.URL.Path, resp.Status, err, resp.Body)
 	}
 	return resp
 }

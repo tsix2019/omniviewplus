@@ -184,8 +184,36 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) error {
 	if err := DecodeJSON(r, &req); err != nil {
 		return err
 	}
-	name := cleanLoginName(req.Username)
-	u, err := s.auth.CheckLogin(r.Context(), name, req.Password, req.TOTP, clientIP(r))
+	u, err := s.CheckPasswordSignIn(r, req.Username, req.Password, req.TOTP)
+	if err != nil {
+		return err
+	}
+	if err := s.StartSession(w, r, u.ID); err != nil {
+		return err
+	}
+	WriteJSON(w, http.StatusOK, toUserJSON(u))
+	return nil
+}
+
+// CheckPasswordSignIn is the password check of every sign-in route: the web
+// login, and the phone app's login (hub/mobile). It cleans the user name
+// (cleanLoginName) and runs CheckLogin with the client address of r, so all
+// routes share one failure counter and lockout. A lockout that this attempt
+// has just triggered is audited ("login.locked") and raised as a security
+// event once; a wrong password or code is audited as "login.fail" with the
+// reason. Then the OIDC policy applies: while password sign-in is limited
+// to administrators (only with public_url set, A6-2), anyone else is
+// refused with 403 password_login_disabled and the refusal is audited.
+//
+// It returns the user on success and records nothing: the caller starts
+// whatever the sign-in grants (a session, a phone token) and audits it.
+// Errors are ready for Handle or WriteError: 401 invalid_credentials,
+// totp_required or invalid_totp, *auth.LockedError (429 locked with
+// Retry-After), 403 password_login_disabled. No detail ever holds the
+// password or the code.
+func (s *Server) CheckPasswordSignIn(r *http.Request, username, password, totp string) (*store.User, error) {
+	name := cleanLoginName(username)
+	u, err := s.auth.CheckLogin(r.Context(), name, password, totp, clientIP(r))
 
 	var locked *auth.LockedError
 	switch {
@@ -193,17 +221,17 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) error {
 		if locked.JustLocked {
 			s.noteFreshLock(r, nil, name)
 		}
-		return err // writeError answers 429 locked with Retry-After
+		return nil, err // writeError answers 429 locked with Retry-After
 	case errors.Is(err, auth.ErrInvalidCredentials):
 		s.auditAs(r, nil, name, "login.fail", "user:"+name, map[string]any{"reason": "credentials"})
-		return Error(http.StatusUnauthorized, "invalid_credentials", "wrong user name or password")
+		return nil, Error(http.StatusUnauthorized, "invalid_credentials", "wrong user name or password")
 	case errors.Is(err, auth.ErrTOTPRequired):
-		return Error(http.StatusUnauthorized, "totp_required", "enter the code from your authenticator app")
+		return nil, Error(http.StatusUnauthorized, "totp_required", "enter the code from your authenticator app")
 	case errors.Is(err, auth.ErrInvalidTOTP):
 		s.auditAs(r, nil, name, "login.fail", "user:"+name, map[string]any{"reason": "totp"})
-		return Error(http.StatusUnauthorized, "invalid_totp", "wrong verification code")
+		return nil, Error(http.StatusUnauthorized, "invalid_totp", "wrong verification code")
 	case err != nil:
-		return err
+		return nil, err
 	}
 
 	// OIDC policy (phase-2 spec 8.4): when password login is disabled, only admins
@@ -214,20 +242,15 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) error {
 	if u.Role != string(auth.RoleAdmin) && s.publicURL() != "" {
 		restricted, err := s.d.Store.PasswordLoginRestricted(r.Context())
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if restricted {
 			s.auditAs(r, &u.ID, u.Username, "login.fail", "user:"+name, map[string]any{"reason": "password_login_disabled"})
-			return Error(http.StatusForbidden, "password_login_disabled",
+			return nil, Error(http.StatusForbidden, "password_login_disabled",
 				"password sign-in is limited to administrators; use single sign-on")
 		}
 	}
-
-	if err := s.StartSession(w, r, u.ID); err != nil {
-		return err
-	}
-	WriteJSON(w, http.StatusOK, toUserJSON(u))
-	return nil
+	return u, nil
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) error {
