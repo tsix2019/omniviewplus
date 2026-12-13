@@ -13,7 +13,8 @@
     "ios": "expo run:ios",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
-    "test": "jest"
+    "test": "jest",
+    "check:manifest": "node scripts/check-manifest.mjs"
   },
   "dependencies": {
     "@react-native-async-storage/async-storage": "2.2.0",
