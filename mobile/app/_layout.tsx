@@ -1,12 +1,17 @@
-import { QueryClientProvider } from '@tanstack/react-query';
+import { PersistQueryClientProvider } from '@tanstack/react-query-persist-client';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import { queryClient } from '@/api/query';
 // Importing @/api/session also registers its store listener: forget clients and
 // cached data of removed or signed-out hubs.
 import { useHubUserSync } from '@/api/session';
+import { installNetworkManagers } from '@/data/network';
+// Importing @/data/persist also registers its store listener: drop a hub's
+// data from disk when it is signed out, removed or signed in as another user.
+import { persistOptions } from '@/data/persist';
 import { applyLanguage, initI18n } from '@/i18n';
 import { useStoresHydrated } from '@/stores/hydration';
 import { usePrefs } from '@/stores/prefs';
@@ -19,6 +24,8 @@ initI18n(usePrefs.getState().language);
 usePrefs.persist.onFinishHydration(() => {
   void applyLanguage(usePrefs.getState().language);
 });
+// Offline pauses queries; returning to the foreground refetches stale ones.
+installNetworkManagers();
 
 function RootStack() {
   const { colors, scheme } = useTheme();
@@ -52,11 +59,15 @@ export default function RootLayout() {
   // switching to the user's choice. AsyncStorage answers within milliseconds.
   if (!hydrated) return null;
 
+  // The persisted cache is restored only now, after the hub list is read:
+  // each cached query is checked against the user signed in to its hub.
   return (
-    <QueryClientProvider client={queryClient}>
-      <ThemeProvider>
-        <RootStack />
-      </ThemeProvider>
-    </QueryClientProvider>
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <PersistQueryClientProvider client={queryClient} persistOptions={persistOptions}>
+        <ThemeProvider>
+          <RootStack />
+        </ThemeProvider>
+      </PersistQueryClientProvider>
+    </GestureHandlerRootView>
   );
 }
