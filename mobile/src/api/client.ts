@@ -17,13 +17,17 @@ export interface HttpRequestInit {
    * any cookie a hub (or a proxy in front of it) sets and sending it back.
    */
   credentials: 'omit';
-  /** Left out (the platform follows redirects) unless a request sets RequestOptions.redirect. */
-  redirect?: RequestRedirectMode;
+  /** 'error' unless a request sets RequestOptions.redirect. */
+  redirect: RequestRedirectMode;
 }
 
 /**
- * 'error' fails the request on any redirect, so a bearer token never
- * follows one to another URL (the widget summary uses it, review M3).
+ * 'error' (the default) fails the request on any redirect, so a bearer token
+ * or a password never follows one to another URL, or from https to http
+ * (review M3 for the widget token, final review I2 for every request). The
+ * hub never redirects /api/v1, so only a wrong address or a proxy in front of
+ * the hub is refused; the error is ApiError bad_response with code
+ * 'redirected'.
  */
 export type RequestRedirectMode = 'follow' | 'error';
 
@@ -70,6 +74,62 @@ export interface ApiClient {
 
 const DEFAULT_TIMEOUT_MS = 15000;
 
+/**
+ * How long reading the token (secure storage) may take, within the request's
+ * own timeout. A Keychain or Keystore read that never settles would otherwise
+ * hold the request, and every fetch TanStack deduplicates onto it, forever
+ * (final review I3). It fails as a timeout, never as a sign-out.
+ */
+export const TOKEN_READ_TIMEOUT_MS = 5000;
+
+/** The error of a refused (or a returned) redirect. */
+function redirected(status = 0): ApiError {
+  return new ApiError({ kind: 'bad_response', status, code: 'redirected', message: 'the server answered with a redirect' });
+}
+
+// expo/fetch on Android and iOS: "Redirect is not allowed when redirect mode is 'error'".
+const REDIRECT_REFUSED = /redirect/i;
+
+/**
+ * Resolves with the token, or rejects with an ApiError when the read takes
+ * longer than `ms` (timeout) or the caller aborts (aborted). The late answer
+ * is ignored.
+ */
+function readTokenBounded(
+  getToken: () => string | null | Promise<string | null>,
+  ms: number,
+  signal: AbortSignal | undefined,
+): Promise<string | null> {
+  if (signal?.aborted) return Promise.reject(new ApiError({ kind: 'aborted' }));
+  return new Promise<string | null>((resolve, reject) => {
+    const done = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+    };
+    const onAbort = () => {
+      done();
+      reject(new ApiError({ kind: 'aborted' }));
+    };
+    const timer = setTimeout(() => {
+      done();
+      reject(new ApiError({ kind: 'timeout', message: 'the token could not be read in time' }));
+    }, ms);
+    signal?.addEventListener('abort', onAbort);
+    Promise.resolve()
+      .then(getToken)
+      .then(
+        (token) => {
+          done();
+          resolve(token);
+        },
+        (error: unknown) => {
+          done();
+          reject(error);
+        },
+      );
+  });
+}
+
 export function trimBaseUrl(url: string): string {
   return url.replace(/\/+$/, '');
 }
@@ -113,8 +173,9 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
   async function request<T>(method: string, path: string, opts: RequestOptions = {}): Promise<T> {
     const headers: Record<string, string> = { Accept: 'application/json' };
     let sentToken: string | null = null;
+    const timeoutMs = opts.timeoutMs ?? options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     if (opts.auth !== false && options.getToken) {
-      const token = await options.getToken();
+      const token = await readTokenBounded(options.getToken, Math.min(TOKEN_READ_TIMEOUT_MS, timeoutMs), opts.signal);
       if (token) {
         headers.Authorization = `Bearer ${token}`;
         sentToken = token;
@@ -131,7 +192,7 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     const timer = setTimeout(() => {
       timedOut = true;
       controller.abort();
-    }, opts.timeoutMs ?? options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+    }, timeoutMs);
     const onCallerAbort = () => controller.abort();
     if (opts.signal?.aborted) controller.abort();
     else opts.signal?.addEventListener('abort', onCallerAbort);
@@ -140,8 +201,14 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     let retryAfter: number | null;
     let text: string;
     try {
-      const init: HttpRequestInit = { method, headers, body, signal: controller.signal, credentials: 'omit' };
-      if (opts.redirect) init.redirect = opts.redirect;
+      const init: HttpRequestInit = {
+        method,
+        headers,
+        body,
+        signal: controller.signal,
+        credentials: 'omit',
+        redirect: opts.redirect ?? 'error',
+      };
       const response = await fetchImpl(buildUrl(baseUrl, path, opts.query), init);
       status = response.status;
       retryAfter = readRetryAfter(response.headers);
@@ -149,11 +216,15 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     } catch (cause) {
       if (timedOut) throw new ApiError({ kind: 'timeout' });
       if (opts.signal?.aborted) throw new ApiError({ kind: 'aborted' });
+      if (cause instanceof Error && REDIRECT_REFUSED.test(cause.message)) throw redirected();
       throw new ApiError({ kind: 'network', message: cause instanceof Error ? cause.message : String(cause) });
     } finally {
       clearTimeout(timer);
       opts.signal?.removeEventListener('abort', onCallerAbort);
     }
+
+    // A platform that hands the redirect back instead of failing it.
+    if (status >= 300 && status < 400) throw redirected(status);
 
     let data: unknown;
     let parsed = true;

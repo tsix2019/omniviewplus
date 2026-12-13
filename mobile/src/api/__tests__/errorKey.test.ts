@@ -11,6 +11,11 @@ describe('apiErrorKey', () => {
     expect(apiErrorKey(new ApiError({ kind: 'bad_response' }))).toBe('errors.bad_response');
   });
 
+  it('explains a refused redirect (review I2)', () => {
+    expect(apiErrorKey(new ApiError({ kind: 'bad_response', code: 'redirected' }))).toBe('errors.redirected');
+    expect(API_ERROR_KEYS).toContain('errors.redirected');
+  });
+
   it('maps known server codes to errors.<code>', () => {
     const cases: [number, string][] = [
       [401, 'invalid_credentials'],

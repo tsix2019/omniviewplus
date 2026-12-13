@@ -1,6 +1,6 @@
 import * as Notifications from 'expo-notifications';
 
-import type { ApiClient } from '@/api/client';
+import { createApiClient, TOKEN_READ_TIMEOUT_MS, type ApiClient, type FetchLike } from '@/api/client';
 import { ApiError } from '@/api/errors';
 import { __resetLockForTests, useLock } from '@/security/lockStore';
 import { useHubs, type HubRecord } from '@/stores/hubs';
@@ -632,6 +632,26 @@ describe('native reads that never answer (review I3)', () => {
     await jest.advanceTimersByTimeAsync(NATIVE_TIMEOUT_MS);
     await expect(enabling).resolves.toBe('failed');
     expect(usePrefs.getState().pushEnabled).toBe(false);
+  });
+
+  it('a phone-token read that stalls fails only that hub, as a timeout, and the sync carries on (final review I3)', async () => {
+    jest.useFakeTimers();
+    const fetchImpl = jest.fn<ReturnType<FetchLike>, Parameters<FetchLike>>(async () => ({
+      status: 200,
+      headers: { get: () => null },
+      text: async () => JSON.stringify({ registered: false, push_available: true }),
+    }));
+    const stalled = createApiClient({ baseUrl: 'https://a.example.com', getToken: () => never<string>(), fetchImpl });
+    const fine = createApiClient({ baseUrl: 'https://b.example.com', getToken: () => 'ovp_mob_b', fetchImpl });
+    const saved: Record<string, HubPushState> = {};
+    const d = { ...syncDeps(stalled, [hub('a'), hub('b')], saved), api: (h: HubRecord) => (h.id === 'a' ? stalled : fine) };
+    const unregistering = syncHubs(null, { minSeverity: 'warning', privacy: 'full' }, d);
+    await jest.advanceTimersByTimeAsync(TOKEN_READ_TIMEOUT_MS);
+    await unregistering;
+    expect(saved.a.error).toBe('errors.timeout');
+    expect(saved.b).toEqual({ registered: false, pushAvailable: true, error: null, at: 9 });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(fetchImpl.mock.calls[0]![0]).toBe('https://b.example.com/api/v1/mobile/push');
   });
 
   it('waits as long as the user needs for the permission prompt', async () => {

@@ -11,6 +11,8 @@ export type ConnectMode = 'pair' | 'login';
  */
 export function connectErrorKey(err: unknown, _mode: ConnectMode): string {
   if (!isApiError(err)) return 'errors.unknown';
+  // A redirect: the address (scheme, host or path) needs fixing.
+  if (err.code === 'redirected') return 'errors.redirected';
   // A success status that is not JSON: the address is some other website.
   if (err.kind === 'bad_response') return 'errors.not_hub';
   // The hub has no such route: it predates the mobile API.

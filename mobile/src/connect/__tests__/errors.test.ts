@@ -12,6 +12,8 @@ describe('connectErrorKey', () => {
     expect(connectErrorKey(new ApiError({ kind: 'network' }), 'login')).toBe('errors.network');
     expect(connectErrorKey(new ApiError({ kind: 'timeout' }), 'pair')).toBe('errors.timeout');
     expect(connectErrorKey(new ApiError({ kind: 'bad_response', status: 200 }), 'pair')).toBe('errors.not_hub');
+    // A redirect says more than "not a hub": the address needs fixing (review I2).
+    expect(connectErrorKey(new ApiError({ kind: 'bad_response', code: 'redirected' }), 'login')).toBe('errors.redirected');
   });
 
   it('recognizes hubs without the mobile API', () => {

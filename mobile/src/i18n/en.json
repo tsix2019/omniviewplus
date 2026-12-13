@@ -37,6 +37,7 @@
     "timeout": "The server took too long to respond.",
     "aborted": "The request was cancelled.",
     "bad_response": "The server sent a response the app does not understand.",
+    "redirected": "The server redirected the app to another address. Check the hub address: use the exact address of the hub (http or https, host, port), not one a proxy forwards.",
     "internal": "The server reported an error. Try again later.",
     "unauthorized": "You are signed out of this server. Add it again to continue.",
     "forbidden": "Your account is not allowed to do this.",

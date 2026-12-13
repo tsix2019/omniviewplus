@@ -5,6 +5,7 @@ import { getHubToken, useHubs } from '@/stores/hubs';
 import { loadTokens } from '@/stores/secureTokens';
 import { fakeResponse, hubRecord, mobileToken, newHub, resetStores } from '@/test/fixtures';
 
+import { TOKEN_READ_TIMEOUT_MS } from '../client';
 import { ApiError } from '../errors';
 import { hubQueryKey, queryClient } from '../query';
 import { addHubSession, apiForHub, forgetHub, publicApi, refreshHubUser, useApi, useHubUserSync } from '../session';
@@ -34,6 +35,11 @@ function secureStore() {
     setItemAsync: jest.Mock;
     deleteItemAsync: jest.Mock;
   };
+}
+
+/** The next secure-storage read never settles (a stalled Keychain or Keystore, review I3). */
+function stallNextRead() {
+  secureStore().getItemAsync.mockImplementationOnce(() => new Promise<never>(() => undefined));
 }
 
 function record(id: string) {
@@ -67,6 +73,8 @@ describe('queryClient', () => {
     expect(retry(0, new ApiError({ kind: 'http', status: 503 }))).toBe(true);
     expect(retry(1, new ApiError({ kind: 'network' }))).toBe(true);
     expect(retry(2, new ApiError({ kind: 'timeout' }))).toBe(false);
+    // A redirect will not go away by asking again.
+    expect(retry(0, new ApiError({ kind: 'bad_response', code: 'redirected' }))).toBe(false);
   });
 });
 
@@ -149,6 +157,19 @@ describe('apiForHub', () => {
     }
     expect(unhandled).not.toHaveBeenCalled();
     expect(record(hub.id)?.signedOut).toBe(true);
+  });
+
+  it('fails a request whose token read stalls as a timeout, without signing out (review I3)', async () => {
+    jest.useFakeTimers();
+    useHubs.setState({ hubs: [hubRecord('h1')], activeHubId: 'h1' });
+    stallNextRead();
+    const outcome = apiForHub(record('h1')!)
+      .get('/api/v1/me')
+      .catch((e: unknown) => e);
+    await jest.advanceTimersByTimeAsync(TOKEN_READ_TIMEOUT_MS);
+    expect(await outcome).toMatchObject({ kind: 'timeout' });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(record('h1')?.signedOut).toBe(false);
   });
 
   it('drops cached data when a hub is removed', async () => {
@@ -275,6 +296,21 @@ describe('forgetHub', () => {
     expect(useHubs.getState().hubs).toEqual([]);
   });
 
+  it('removes the hub and reports a failed revoke when the token read stalls (review I3)', async () => {
+    jest.useFakeTimers();
+    useHubs.setState({ hubs: [hubRecord('h1')], activeHubId: 'h1' });
+    stallNextRead();
+
+    const pending = forgetHub('h1');
+    await jest.advanceTimersByTimeAsync(TOKEN_READ_TIMEOUT_MS - 1);
+    expect(record('h1')).toBeDefined();
+    await jest.advanceTimersByTimeAsync(1);
+
+    await expect(pending).resolves.toEqual({ outcome: 'failed', error: null });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(useHubs.getState().hubs).toEqual([]);
+  });
+
   it('keeps the revoke outcome when deleting the tokens fails', async () => {
     const hub = await useHubs.getState().addHub(newHub('https://mon.example.com'));
     fetchMock.mockResolvedValue(fakeResponse(503, { error: { code: 'internal', message: 'down' } }));
@@ -375,6 +411,21 @@ describe('addHubSession', () => {
     expect(fetchMock).not.toHaveBeenCalled();
     expect(hub.id).toBe('h1');
     expect(record('h1')?.signedOut).toBe(false);
+    expect(await loadTokens('h1')).toEqual(newHub('x', 'b').tokens);
+  });
+
+  it('saves the new session when the old token read stalls (review I3)', async () => {
+    jest.useFakeTimers();
+    useHubs.setState({ hubs: [hubRecord('h1')], activeHubId: 'h1' });
+    stallNextRead();
+
+    const pending = addHubSession(newHub('https://h1.example.com', 'b'));
+    await jest.advanceTimersByTimeAsync(TOKEN_READ_TIMEOUT_MS);
+    const { hub, revoke } = await pending;
+
+    expect(revoke).toEqual({ outcome: 'failed', error: null });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(hub.id).toBe('h1');
     expect(await loadTokens('h1')).toEqual(newHub('x', 'b').tokens);
   });
 

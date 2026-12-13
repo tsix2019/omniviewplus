@@ -12,7 +12,7 @@ import {
   type NewHub,
 } from '@/stores/hubs';
 
-import { createApiClient, type ApiClient, type RequestOptions } from './client';
+import { createApiClient, TOKEN_READ_TIMEOUT_MS, type ApiClient, type RequestOptions } from './client';
 import { ApiError, isApiError } from './errors';
 import { mobileSignOut } from './mobileAuth';
 import { queryClient } from './query';
@@ -122,13 +122,25 @@ export interface RevokeResult {
 
 const UNREADABLE = Symbol('unreadable token');
 
-/** The hub's token, or UNREADABLE when secure storage fails. */
-async function readToken(id: string): Promise<string | null | typeof UNREADABLE> {
-  try {
-    return await getHubToken(id);
-  } catch {
-    return UNREADABLE;
-  }
+/**
+ * The hub's token, or UNREADABLE when secure storage fails or does not answer
+ * within TOKEN_READ_TIMEOUT_MS (review I3): a stalled read must not leave
+ * "Remove hub" or a new pairing waiting forever. The late answer is ignored.
+ */
+function readToken(id: string): Promise<string | null | typeof UNREADABLE> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(UNREADABLE), TOKEN_READ_TIMEOUT_MS);
+    getHubToken(id).then(
+      (token) => {
+        clearTimeout(timer);
+        resolve(token);
+      },
+      () => {
+        clearTimeout(timer);
+        resolve(UNREADABLE);
+      },
+    );
+  });
 }
 
 function notAsked(): RevokeResult {

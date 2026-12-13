@@ -32,6 +32,7 @@ const LOCAL_KEYS = [
   'errors.timeout',
   'errors.aborted',
   'errors.bad_response',
+  'errors.redirected',
 ];
 
 /** Every language-pack key apiErrorKey can return. */
@@ -55,7 +56,8 @@ export function apiErrorKey(err: unknown): string {
     case 'aborted':
       return 'errors.aborted';
     case 'bad_response':
-      return 'errors.bad_response';
+      // The client refuses redirects (createApiClient): the address is wrong.
+      return err.code === 'redirected' ? 'errors.redirected' : 'errors.bad_response';
     case 'http':
       break;
   }

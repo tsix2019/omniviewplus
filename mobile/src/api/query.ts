@@ -15,6 +15,8 @@ export const queryClient = new QueryClient({
       // A 4xx answer will not change by asking again.
       retry: (failureCount, error) => {
         if (isApiError(error) && error.kind === 'http' && error.status < 500) return false;
+        // Nor will a redirect, which the client refuses.
+        if (isApiError(error) && error.code === 'redirected') return false;
         return failureCount < 2;
       },
     },

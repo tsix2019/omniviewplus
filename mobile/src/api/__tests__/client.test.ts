@@ -1,4 +1,12 @@
-import { buildUrl, createApiClient, trimBaseUrl, type FetchLike, type HttpRequestInit, type HttpResponse } from '../client';
+import {
+  buildUrl,
+  createApiClient,
+  TOKEN_READ_TIMEOUT_MS,
+  trimBaseUrl,
+  type FetchLike,
+  type HttpRequestInit,
+  type HttpResponse,
+} from '../client';
 import { ApiError } from '../errors';
 
 function fakeResponse(status: number, body?: unknown, headers: Record<string, string> = {}): HttpResponse {
@@ -74,13 +82,110 @@ describe('createApiClient', () => {
     }
   });
 
-  it('follows redirects unless a request asks for another redirect mode', async () => {
+  it('refuses redirects by default, so a token or password never follows one (review I2)', async () => {
     const { calls, fetchImpl } = recorder(fakeResponse(200, {}));
     const api = createApiClient({ baseUrl: 'https://hub.example.com', getToken: () => 'ovp_mob_abc', fetchImpl });
     await api.get('/a');
-    await api.get('/b', { redirect: 'error' });
-    expect('redirect' in calls[0].init).toBe(false);
-    expect(calls[1].init.redirect).toBe('error');
+    await api.post('/api/v1/mobile/login', { username: 'u', password: 'p' }, { auth: false });
+    await api.put('/api/v1/mobile/push', {});
+    await api.delete('/api/v1/mobile/self');
+    await api.get('/b', { redirect: 'follow' });
+    expect(calls.map((c) => c.init.redirect)).toEqual(['error', 'error', 'error', 'error', 'follow']);
+  });
+
+  it('passes redirect: error to the platform fetch by default', async () => {
+    const realFetch = global.fetch;
+    const spy = jest.fn(async () => fakeResponse(200, {}));
+    global.fetch = spy as unknown as typeof fetch;
+    try {
+      await createApiClient({ baseUrl: 'https://hub.example.com' }).get('/a');
+      expect(spy).toHaveBeenCalledWith('https://hub.example.com/a', expect.objectContaining({ redirect: 'error' }));
+    } finally {
+      global.fetch = realFetch;
+    }
+  });
+
+  it('reports a refused redirect as redirected, not as a network failure', async () => {
+    // expo/fetch's message when redirect is 'error' (FetchRedirectException).
+    const fetchImpl: FetchLike = async () => {
+      throw new Error("fetch failed: Redirect is not allowed when redirect mode is 'error'");
+    };
+    const api = createApiClient({ baseUrl: 'https://hub.example.com', fetchImpl });
+    await expect(api.get('/x')).rejects.toMatchObject({ kind: 'bad_response', code: 'redirected' });
+  });
+
+  it('treats a 3xx answer handed back by the platform as a redirect', async () => {
+    const onUnauthorized = jest.fn();
+    for (const status of [301, 302, 307, 308]) {
+      const { fetchImpl } = recorder(fakeResponse(status, '', { Location: 'http://elsewhere.example/' }));
+      const api = createApiClient({ baseUrl: 'https://hub.example.com', getToken: () => 'ovp_mob_abc', onUnauthorized, fetchImpl });
+      await expect(api.get('/x')).rejects.toMatchObject({ kind: 'bad_response', code: 'redirected', status });
+    }
+    expect(onUnauthorized).not.toHaveBeenCalled();
+  });
+
+  describe('reading the token (review I3)', () => {
+    it('gives up on a token read that never settles: a timeout, no request and no sign-out', async () => {
+      jest.useFakeTimers();
+      const { calls, fetchImpl } = recorder(fakeResponse(200, {}));
+      const onUnauthorized = jest.fn();
+      const api = createApiClient({
+        baseUrl: 'http://h',
+        getToken: () => new Promise<string | null>(() => undefined),
+        onUnauthorized,
+        fetchImpl,
+      });
+      const outcome = api.get('/x').catch((e: unknown) => e);
+      await jest.advanceTimersByTimeAsync(TOKEN_READ_TIMEOUT_MS - 1);
+      let settled = false;
+      void outcome.then(() => {
+        settled = true;
+      });
+      await Promise.resolve();
+      expect(settled).toBe(false);
+      await jest.advanceTimersByTimeAsync(1);
+      const error = await outcome;
+      expect(error).toBeInstanceOf(ApiError);
+      expect(error).toMatchObject({ kind: 'timeout', code: 'timeout' });
+      expect(calls).toHaveLength(0);
+      expect(onUnauthorized).not.toHaveBeenCalled();
+      expect(jest.getTimerCount()).toBe(0);
+    });
+
+    it('is bounded by a shorter request timeout too', async () => {
+      jest.useFakeTimers();
+      const { fetchImpl } = recorder(fakeResponse(200, {}));
+      const api = createApiClient({ baseUrl: 'http://h', getToken: () => new Promise<string>(() => undefined), fetchImpl });
+      const outcome = api.get('/x', { timeoutMs: 1000 }).catch((e: unknown) => e);
+      await jest.advanceTimersByTimeAsync(1000);
+      expect(await outcome).toMatchObject({ kind: 'timeout' });
+    });
+
+    it('stops waiting for the token when the caller aborts', async () => {
+      const { calls, fetchImpl } = recorder(fakeResponse(200, {}));
+      const api = createApiClient({ baseUrl: 'http://h', getToken: () => new Promise<string>(() => undefined), fetchImpl });
+      const controller = new AbortController();
+      const outcome = api.get('/x', { signal: controller.signal }).catch((e: unknown) => e);
+      await Promise.resolve();
+      controller.abort();
+      expect(await outcome).toMatchObject({ kind: 'aborted' });
+      expect(calls).toHaveLength(0);
+    });
+
+    it('sends the token when the read settles in time', async () => {
+      jest.useFakeTimers();
+      const { calls, fetchImpl } = recorder(fakeResponse(200, {}));
+      const api = createApiClient({
+        baseUrl: 'http://h',
+        getToken: () => new Promise<string>((resolve) => setTimeout(() => resolve('ovp_mob_abc'), 4000)),
+        fetchImpl,
+      });
+      const outcome = api.get('/x');
+      await jest.advanceTimersByTimeAsync(4000);
+      await outcome;
+      expect(calls[0].init.headers.Authorization).toBe('Bearer ovp_mob_abc');
+      expect(jest.getTimerCount()).toBe(0);
+    });
   });
 
   it('sends no Authorization header without a token or with auth: false', async () => {
