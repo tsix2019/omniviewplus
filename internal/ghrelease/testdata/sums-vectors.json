@@ -189,6 +189,13 @@
       "want": {
         "a1._-+b": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
       }
+    },
+    {
+      "name": "rejected: a UTF-8 byte order mark before the first line (only that line)",
+      "sums": "\ufeffaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  first.bin\ncccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc  second.bin\n",
+      "want": {
+        "second.bin": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      }
     }
   ],
   "signature_note": "signature cases use the public RFC 8032 section 7.1 test keys; the S + L, small-order R and key-decoding signatures were derived from the published test 1 seed, and every want is the result of Go's VerifySums",
@@ -430,6 +437,13 @@
       "sums": "560d7e456bf26693ff108e431c11bae29f8a6a65116ff22d5c9d9223d0a7fb4a  OmniViewPlus_0.6.0_android.apk\n11e1319d50ce81f3fcdd5b98aca530de93a163d17fa863a0c8dcde71bc7b86b6  ovp-hub_0.6.0_linux_amd64.tar.gz\n",
       "sig": "nb5q26aXUaNtczAmMoiZ/YECzTT+d/h/+l1vsM4HJSCvkIm2IvRChei4y48ybJvs/7+OGQkcEwLY9DWch8oNBQ==\n",
       "want": "no_key"
+    },
+    {
+      "name": "rejected: a UTF-8 byte order mark before the signature",
+      "key": "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=",
+      "sums": "560d7e456bf26693ff108e431c11bae29f8a6a65116ff22d5c9d9223d0a7fb4a  OmniViewPlus_0.6.0_android.apk\n11e1319d50ce81f3fcdd5b98aca530de93a163d17fa863a0c8dcde71bc7b86b6  ovp-hub_0.6.0_linux_amd64.tar.gz\n",
+      "sig": "\ufeffnb5q26aXUaNtczAmMoiZ/YECzTT+d/h/+l1vsM4HJSCvkIm2IvRChei4y48ybJvs/7+OGQkcEwLY9DWch8oNBQ==\n",
+      "want": "bad_signature"
     }
   ]
 }

@@ -7,6 +7,7 @@ import { meta } from '@/config/meta';
 import { decodeBase64, toHex } from '../base64';
 import {
   assertSha256,
+  decodeReleaseText,
   expectedSha256,
   isValidAssetName,
   parseSums,
@@ -83,8 +84,10 @@ describe('verifySumsSignature (shared vectors with internal/ghrelease.VerifySums
     expect(vectors.signature.length).toBeGreaterThan(0);
   });
 
+  // The files arrive as bytes; they are decoded the way check.ts decodes them.
   it.each(vectors.signature.map((c) => [c.name, c] as const))('%s', (_name, c) => {
-    const got = reasonOf(() => verifySumsSignature(new TextEncoder().encode(c.sums), c.sig, c.key));
+    const sig = decodeReleaseText(new TextEncoder().encode(c.sig));
+    const got = reasonOf(() => verifySumsSignature(new TextEncoder().encode(c.sums), sig, c.key));
     expect(got).toBe(c.want === 'ok' ? null : c.want);
   });
 
@@ -149,8 +152,15 @@ describe('SHA256SUMS (shared vectors with internal/ghrelease.ParseSums)', () => 
     expect(vectors.parse.length).toBeGreaterThan(0);
   });
 
+  // Decoded from bytes the way check.ts decodes the downloaded file.
   it.each(vectors.parse.map((c) => [c.name, c] as const))('%s', (_name, c) => {
-    expect(Object.fromEntries(parseSums(c.sums))).toEqual(c.want);
+    expect(Object.fromEntries(parseSums(decodeReleaseText(new TextEncoder().encode(c.sums))))).toEqual(c.want);
+  });
+
+  it('keeps a byte order mark, like Go, instead of dropping it', () => {
+    const text = decodeReleaseText(Uint8Array.of(0xef, 0xbb, 0xbf, 0x61));
+    expect(text).toHaveLength(4);
+    expect(text.endsWith('a')).toBe(true);
   });
 
   it('finds a listed file', () => {

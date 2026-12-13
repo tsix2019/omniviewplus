@@ -122,6 +122,23 @@ export function verifySumsSignature(sums: Uint8Array, signatureFile: string, pub
   if (!ok) throw new UpdateVerifyError('bad_signature');
 }
 
+/**
+ * The text of a downloaded SHA256SUMS or SHA256SUMS.sig, one character per
+ * byte. Go's ParseSums and VerifySums work on the raw bytes, so nothing may be
+ * dropped or merged here: a UTF-8 decoder would strip a leading byte order
+ * mark (TextDecoder does by default) and turn multi-byte sequences into one
+ * character, making a file Go refuses pass the length and line checks (review
+ * M3). Every byte outside ASCII stays a character that no rule accepts.
+ */
+export function decodeReleaseText(bytes: Uint8Array): string {
+  let out = '';
+  // The files are small (MAX_SUMS_BYTES); chunks keep the argument lists short.
+  for (let i = 0; i < bytes.length; i += 4096) {
+    out += String.fromCharCode(...bytes.subarray(i, i + 4096));
+  }
+  return out;
+}
+
 const MAX_NAME_LENGTH = 255;
 const HEX_LENGTH = 64;
 const LOWER_HEX = /^[0-9a-f]{64}$/;

@@ -23,7 +23,14 @@ import {
 } from './release';
 import { compare, isPrerelease } from './semver';
 import { autoCheckDue, isValidMirror, useUpdateStatus } from './store';
-import { expectedSha256, parseSums, UpdateVerifyError, verifySumsSignature, type VerifyFailure } from './verify';
+import {
+  decodeReleaseText,
+  expectedSha256,
+  parseSums,
+  UpdateVerifyError,
+  verifySumsSignature,
+  type VerifyFailure,
+} from './verify';
 
 export type CheckFailure = 'network' | 'bad_response' | VerifyFailure;
 
@@ -139,8 +146,9 @@ export async function checkForUpdate(current: string, deps: CheckDeps): Promise<
   try {
     const sumsBytes = await deps.fetchBytes(mirrored(sums.url, deps.mirror), MAX_SUMS_BYTES);
     const sigBytes = await deps.fetchBytes(mirrored(sig.url, deps.mirror), MAX_SIG_BYTES);
-    verifySumsSignature(sumsBytes, new TextDecoder().decode(sigBytes), deps.publicKey);
-    const sha256 = expectedSha256(parseSums(new TextDecoder().decode(sumsBytes)), apkName);
+    // Decoded byte for byte, like Go reads them (a byte order mark is kept, review M3).
+    verifySumsSignature(sumsBytes, decodeReleaseText(sigBytes), deps.publicKey);
+    const sha256 = expectedSha256(parseSums(decodeReleaseText(sumsBytes)), apkName);
     return {
       status: 'available',
       offer: { ...page, kind: 'apk', apkName, apkUrl: mirrored(apk.url, deps.mirror), apkSize: apk.size, sha256 },
