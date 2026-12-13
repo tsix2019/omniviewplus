@@ -11,6 +11,7 @@ on:
       - "lychee.toml"
       - "scripts/site-add-openwrt-feed.sh"
       - "scripts/test-site-add-openwrt-feed.sh"
+      - "scripts/release-version.sh"
       - ".github/workflows/site.yml"
   pull_request:
     paths:
@@ -21,11 +22,12 @@ on:
       - "lychee.toml"
       - "scripts/site-add-openwrt-feed.sh"
       - "scripts/test-site-add-openwrt-feed.sh"
+      - "scripts/release-version.sh"
       - ".github/workflows/site.yml"
   workflow_dispatch:
 
-permissions:
-  contents: read
+# Every job grants itself only what it needs.
+permissions: {}
 
 concurrency:
   group: site-${{ github.ref }}
@@ -35,15 +37,24 @@ jobs:
   build:
     name: Build and check
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
+      # No git credentials are kept: npm code runs in this job.
       - name: Check out
         uses: actions/checkout@v7
         with:
           fetch-depth: 0 # VitePress reads git history for "last updated"
+          persist-credentials: false
 
       # packaging/casaos/storecheck checks the CasaOS / ZimaOS store before it
       # is served (see "Add the CasaOS / ZimaOS app store"). Built from this
-      # commit before any npm code runs, without a cache.
+      # commit before any npm code runs, without a cache. This is not a
+      # boundary against the npm code of this job: that code could replace
+      # the binary or shadow gh, tar or git through $GITHUB_PATH before the
+      # feed and store steps run. It already controls every page this job
+      # deploys, so the checks guard against a bad release asset, not against
+      # this job's own dependencies.
       - name: Set up Go (storecheck)
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: actions/setup-go@v7
@@ -56,7 +67,7 @@ jobs:
         run: go build -o "$RUNNER_TEMP/storecheck" ./packaging/casaos/storecheck
 
       - name: Set up pnpm
-        uses: pnpm/action-setup@v6
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           package_json_file: site/package.json
 
@@ -96,7 +107,7 @@ jobs:
           cp -r site/.vitepress/dist _linkcheck/omniviewplus
 
       - name: Check links
-        uses: lycheeverse/lychee-action@v2
+        uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
         with:
           args: >-
             --config lychee.toml
@@ -118,8 +129,9 @@ jobs:
 
       # nas.yml attaches the CasaOS / ZimaOS app store to every full release
       # as casaos-store.tar.gz (every path below casaos/), and starts this
-      # workflow afterwards; the site serves the store of the newest release
-      # that has one under /casaos/, so users add .../casaos/store.json. The
+      # workflow afterwards; the site serves the store of the release with the
+      # highest version that has one under /casaos/, so users add
+      # .../casaos/store.json. The
       # archive is an unsigned convenience file (decision P3-h, not in
       # SHA256SUMS), so storecheck checks its content against packaging/casaos
       # of the release's tag (after set-version.sh), with the same rules as
@@ -148,9 +160,12 @@ jobs:
             echo "::warning::the app store of ${found:-no release} is not served: $1. The site is deployed without /casaos/."
             exit 0
           }
-          # The newest release may still be waiting for its store.
-          tags=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 10 --exclude-drafts --exclude-pre-releases \
+          # The newest release may still be waiting for its store. Highest
+          # version first (scripts/release-version.sh), not creation order: a
+          # backport such as v0.4.9 after v0.5.0 never replaces v0.5.0's store.
+          tags=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 30 --exclude-drafts --exclude-pre-releases \
             --json tagName --jq '.[].tagName')
+          tags=$(printf '%s\n' "$tags" | sh scripts/release-version.sh sort)
           found=''
           for tag in $tags; do
             names=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')

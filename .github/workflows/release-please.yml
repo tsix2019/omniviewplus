@@ -18,7 +18,7 @@ jobs:
       contents: write
       pull-requests: write
     steps:
-      - uses: googleapis/release-please-action@v5
+      - uses: googleapis/release-please-action@668c1de704f17c706ec89857d41bc761a4835d9a # v5.0.2
         with:
           # A personal access token, so that the tag it creates triggers release.yml.
           token: ${{ secrets.RELEASE_PLEASE_TOKEN }}

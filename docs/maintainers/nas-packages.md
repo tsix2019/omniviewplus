@@ -40,6 +40,12 @@ macOS; the tests that run the build scripts skip outside Linux.
   `release.yml` checks (`GORELEASER_SUMS`) does not change.
 - A failure in `nas.yml` never holds back a release: the release is
   already published when it runs.
+- **Prerequisite: release immutability stays off.** GitHub's immutable
+  releases (repository Settings, General, Releases) forbid adding assets to a
+  published release, so with it on the `upload` job fails and no NAS file or
+  app store is attached. Leave it off as long as the NAS files are attached
+  after publication (the first-run checklist, docs/verification/p3-first-run.md,
+  checks this before the first release).
 
 ## How the workflow is locked down
 
@@ -177,10 +183,13 @@ tag was moved, do not package that release again.
 
 ## The CasaOS / ZimaOS store on the site
 
-The `casaos` job pins both apps to the release (`packaging/casaos/set-version.sh`),
-builds the store and packs it as `casaos-store.tar.gz`, with every path below
+The `casaos` job copies only the store files of `packaging/casaos` (`Apps/`,
+`store-config.json`, `supported-languages.json`; not `storecheck/`, the
+README or `set-version.sh`), pins both apps to the release
+(`packaging/casaos/set-version.sh`), builds the store and packs it as `casaos-store.tar.gz`, with every path below
 `casaos/`. After the upload, the `site` job starts `site.yml` on `main`.
-`site.yml` takes the archive of the newest full release that has one, checks
+`site.yml` takes the archive of the full release with the highest version
+that has one, checks
 that it holds only regular files and directories below `casaos/`, and serves
 it under `/casaos/`. Users add
 `https://tsix2019.github.io/omniviewplus/casaos/store.json`.
@@ -190,7 +199,8 @@ the signed `SHA256SUMS`, and a third-party action builds it. So the
 `store-check` job checks it before the `upload` job may attach it. That job
 runs only this repository's code. It checks the archive against the `casaos`
 job's hash, then runs `packaging/casaos/storecheck`. storecheck compares the
-store with `packaging/casaos` of the release's commit after `set-version.sh`,
+store with `packaging/casaos` of the release's commit after `set-version.sh`
+(its app files only: storecheck trusts nothing else in that directory),
 so the store must do exactly what the pinned source does:
 
 - Only regular files and directories with clean names below `casaos/` are
@@ -227,9 +237,13 @@ so the store must do exactly what the pinned source does:
   source PNG, and byte-identical to it. SVG and every other file type are
   refused.
 
-`site.yml` runs the same check again before it serves a store. It builds
-storecheck from the deployed commit, before any npm code runs, and compares
-the store with `packaging/casaos` of the release's tag. A store attached
+`site.yml` runs the same check again before it serves a store, the store of
+the release with the highest version that has one (so a backport release
+never replaces a newer store). It builds storecheck from the deployed
+commit, before any npm code runs, and compares the store with
+`packaging/casaos` of the release's tag. That guards against a bad release
+asset; it is no boundary against the site's own npm dependencies, which run
+in the same job and control every page it deploys anyway. A store attached
 outside `nas.yml` is therefore not served unchecked. If a store fails a
 check, the site deploys without `/casaos/` and the run shows a warning. The
 step removes `/casaos/` from the build first, so a rejected store is never

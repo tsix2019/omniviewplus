@@ -54,6 +54,23 @@ jobs:
           CGO_ENABLED: "1"
           OVP_TEST_OPENSSL: ed25519
         run: go test -race -tags nowebui ./...
+      # Two P3-x refusal cases of the QPKG service script chown files to
+      # another user, so they need root and skip as the runner user. Build
+      # the test binary as the runner (no root-owned files in the Go caches),
+      # run only that test as root, and fail if a case skipped (final review
+      # nas M2).
+      - name: Test the QPKG service script's root-only refusals
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          go test -c -o "$RUNNER_TEMP/nas.test" ./packaging/nas/
+          cd packaging/nas
+          sudo CI=true "$RUNNER_TEMP/nas.test" -test.count=1 \
+            -test.run '^TestQPKGServiceScriptRefusesForeignFiles$' -test.v | tee "$RUNNER_TEMP/qpkg-root.log"
+          if grep -q -- '--- SKIP' "$RUNNER_TEMP/qpkg-root.log"; then
+            echo "::error::a root-only QPKG test skipped"
+            exit 1
+          fi
 
   generated:
     name: generated code and formatting
@@ -159,7 +176,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 10
       - uses: actions/setup-node@v7
@@ -213,6 +230,9 @@ jobs:
           shellcheck -s sh -e SC2034,SC2154 packaging/qnap/qpkg/package_routines
           # The release workflow's check of the package manager manifests.
           shellcheck -s sh scripts/check-pkg-manifests.sh scripts/test-check-pkg-manifests.sh
+          # The release workflow's helpers and the publish job's steps.
+          shellcheck -s sh scripts/release-version.sh scripts/tree-digest.sh scripts/check-action-pins.sh \
+            scripts/check-openwrt-assets.sh scripts/release-publish.sh scripts/test-release-helpers.sh scripts/test-release-publish.sh
       - name: Syntax check with dash and busybox ash
         run: |
           set -eu
@@ -237,6 +257,15 @@ jobs:
           dash packaging/istore/check.sh
       - name: Package manager manifest check tests (dash)
         run: dash scripts/test-check-pkg-manifests.sh
+      # Third-party actions by commit SHA (scripts/check-action-pins.sh).
+      - name: Every third-party action is pinned by commit SHA
+        run: sh scripts/check-action-pins.sh
+      # dash: the workflow steps run these scripts with sh on ubuntu-latest.
+      - name: Release workflow helper and publish step tests (dash)
+        run: |
+          set -eu
+          dash scripts/test-release-helpers.sh
+          dash scripts/test-release-publish.sh
       - name: Dry run under busybox ash
         run: |
           set -eu
@@ -282,7 +311,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 10
       - uses: actions/setup-node@v7
@@ -290,8 +319,8 @@ jobs:
           node-version: 22
       - name: Build and embed the web panel
         run: sh scripts/embed-web.sh
-      - uses: docker/setup-qemu-action@v4
-      - uses: docker/setup-buildx-action@v4
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Validate .goreleaser.yaml
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
@@ -310,8 +339,11 @@ jobs:
           test "$(find dist -maxdepth 1 -name 'ovp-agent_*' \( -name '*.tar.gz' -o -name '*.zip' \) | wc -l)" -eq 11
           test "$(find dist -maxdepth 1 -name 'ovp-hub_*' \( -name '*.tar.gz' -o -name '*.zip' \) | wc -l)" -eq 6
           # 11 agent and 6 hub archives, plus the 11 uncompressed agents the
-          # hub bundles (checksum.extra_files, plan p2-07 D31).
-          test "$(wc -l < dist/SHA256SUMS)" -eq 28
+          # hub bundles (checksum.extra_files, plan p2-07 D31): the one
+          # number, GORELEASER_SUMS at the top of release.yml.
+          sums=$(sed -n 's/^  GORELEASER_SUMS: \([0-9][0-9]*\)$/\1/p' .github/workflows/release.yml)
+          test "$(printf '%s\n' "$sums" | grep -c .)" -eq 1
+          test "$(wc -l < dist/SHA256SUMS)" -eq "$sums"
           grep -E '^[0-9a-f]{64}  ovp-agent_[^ /]+_linux_amd64$' dist/SHA256SUMS
           grep -E '^[0-9a-f]{64}  ovp-agent_[^ /]+_windows_amd64\.exe$' dist/SHA256SUMS
           test "$(find build/agents -maxdepth 1 -name 'ovp-agent_*' -type f | wc -l)" -eq 11
@@ -326,7 +358,7 @@ jobs:
       # checked the way release.yml checks them before they are kept and
       # pushed: every download is an agent archive of the snapshot's tag
       # with its hash in dist/SHA256SUMS. They add nothing to SHA256SUMS
-      # (28 lines, checked above).
+      # (GORELEASER_SUMS lines, checked above).
       - name: Check the package manager manifests
         run: |
           set -eu

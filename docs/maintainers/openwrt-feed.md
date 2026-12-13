@@ -7,9 +7,14 @@ whose install.sh pins the feed keys (see "One-time setup"; pre-releases get
 no OpenWrt packages), while the release is still a draft:
 the feed is tested in OpenWrt rootfs containers, and `openwrt-feed.tar.gz` and
 the single packages are added to the draft and to the signed `SHA256SUMS`
-before the release is published. `.github/workflows/openwrt.yml` builds and
-tests the x86_64 packages for pull requests, with throwaway keys and no
-secrets.
+before the release is published. The site serves the feed of the release
+with the highest version that has one, so a backport release never replaces
+a newer feed. `.github/workflows/openwrt.yml` builds and tests the x86_64
+packages for pull requests, with throwaway keys and no secrets.
+
+Both private keys are secrets of the GitHub Environment `release`, which
+admits only `v*` tags (decision P3-ab). docs/maintainers/release-secrets.md
+lists every secret of the project and how to set up the environment.
 
 | Feed | Package manager | Signature | Private key (secret) | Public key |
 |---|---|---|---|---|
@@ -142,18 +147,26 @@ outside the repository; `gen-keys.sh` refuses anything else.
    `pins.sh: install.sh pins the keys in packaging/openwrt/keys` and
    `ok   pins.sh`; `go test` prints `ok`.
 
-4. Store the private keys as secrets of the main repository (Settings, Secrets
-   and variables, Actions). With the GitHub CLI, name the repository, so that
-   a checkout whose default remote is a fork does not send the keys there:
+4. Store the private keys as secrets of the `release` environment (Settings,
+   Environments, `release`, Environment secrets), never as repository
+   secrets: a repository secret can be read by a workflow pushed to any
+   branch, an environment secret only by the release jobs of a `v*` tag. If
+   the environment does not exist yet, create it first as described in
+   docs/maintainers/release-secrets.md. With the GitHub CLI, name the
+   repository, so that a checkout whose default remote is a fork does not
+   send the keys there:
 
    ```bash
-   gh secret set OVP_OPENWRT_USIGN_KEY --repo tsix2019/omniviewplus < ~/ovp-feed-keys/key-build
-   gh secret set OVP_OPENWRT_APK_KEY --repo tsix2019/omniviewplus < ~/ovp-feed-keys/private-key.pem
-   gh secret list --repo tsix2019/omniviewplus
+   gh secret set OVP_OPENWRT_USIGN_KEY --env release --repo tsix2019/omniviewplus < ~/ovp-feed-keys/key-build
+   gh secret set OVP_OPENWRT_APK_KEY --env release --repo tsix2019/omniviewplus < ~/ovp-feed-keys/private-key.pem
+   gh secret list --env release --repo tsix2019/omniviewplus
    ```
 
    `gh secret list` must show both names. GitHub never shows a secret again,
-   so the backup in step 6 is the only copy you can read.
+   so the backup in step 6 is the only copy you can read. If an older setup
+   stored them as repository secrets, delete those
+   (`gh secret delete OVP_OPENWRT_USIGN_KEY --repo tsix2019/omniviewplus`, the
+   same for `OVP_OPENWRT_APK_KEY`).
 
 5. Commit only the public parts:
 
@@ -179,6 +192,12 @@ These rules hold for `.github/workflows/release.yml`,
 keys. Anyone who edits those workflows must keep them.
 
 - Top-level `permissions: {}`; each job grants itself only what it needs.
+- The keys are secrets of the `release` environment. Every job that
+  references one declares `environment: release` (in `release.yml`:
+  `openwrt-prepare` and `openwrt-build`).
+- Every third-party action is pinned by its full commit SHA, with the version
+  in a comment; `scripts/check-action-pins.sh` (run by `ci.yml`) fails
+  otherwise. GitHub's own `actions/*` are pinned by tag.
 - The secrets `OVP_OPENWRT_USIGN_KEY` and `OVP_OPENWRT_APK_KEY` appear only in
   the step-level `env:` of exactly two kinds of step:
   - the step that runs `check-keys.sh`;
@@ -199,9 +218,22 @@ keys. Anyone who edits those workflows must keep them.
 - Jobs that hold a key use these settings:
   - `actions/checkout` with `persist-credentials: false`;
   - `actions/setup-go` (and any other setup action) with `cache: false`;
-  - they restore no caches and run no npm or other third-party package code.
+  - they restore no caches and run no npm code;
+  - no third-party code runs in the same process tree or container as a key.
+    The SDK build step does build third-party feed code, but only in the
+    build container, which never gets a key (see `sdk-build.sh` below).
 
   This follows the hardening of `release.yml`.
+- No job trusts an artifact by its name: artifacts are writable by every job
+  of the run, job outputs are not. `openwrt-prepare` publishes the
+  `scripts/tree-digest.sh` digests of `openwrt-feed-src`, `openwrt-feed-dl`
+  and `openwrt-feed-keys` as job outputs, and the jobs that download them
+  compare before use. The `openwrt-feed` job publishes `<sha256>  <name>` of
+  `openwrt-feed.tar.gz` and of every single package as its output; the
+  rootfs tests check the archive against it, and the `publish` job signs
+  exactly these lines into `SHA256SUMS`, after checking that the artifact
+  holds exactly these files with these hashes
+  (`scripts/release-publish.sh`).
 - While a secret is in scope, nothing may print or trace it:
   - no `set -x`;
   - no `echo`, `printf` or `cat` of a key;
@@ -245,7 +277,13 @@ keys. Anyone who edits those workflows must keep them.
   keys: `usign -V` for each 24.10 `Packages` and `Packages.sig`, `apk verify`
   for each 25.12 `packages.adb`, both from the pinned SDK images in
   containers without network, and that each `Packages.gz` decompresses to
-  its signed `Packages`. Any failure stops the release.
+  its signed `Packages`. Then `scripts/check-openwrt-assets.sh` checks that
+  the single packages, which the release key signs into `SHA256SUMS`, are
+  the packages those indexes list: one file per package name and nothing
+  else, each byte for byte a file of the feed, with the SHA-256 that the
+  24.10 `Packages` lists, or (25.12) with the hashes and sizes `apk mkndx`
+  computes for it in the pinned SDK image, compared with `packages.adb`. Any
+  failure stops the release.
 - The workflows do not use `openwrt/gh-action-sdk`: it downloads the agent
   archive from the release URL, which does not work while the release is a
   draft, and it restores a GitHub Actions cache (its image build) in the job
@@ -266,8 +304,8 @@ install.sh your hub serves (`pins.sh print` shows both values):
 ## Rotating the keys
 
 1. Make a new pair as in the one-time setup, replace the files in
-   `packaging/openwrt/keys/`, update the pins in install.sh and both secrets,
-   and release.
+   `packaging/openwrt/keys/`, update the pins in install.sh and both secrets
+   of the `release` environment, and release.
 2. Routers that installed from the feed still trust only the old key, and a
    hub that has not been upgraded still serves install.sh with the old pins,
    which stops at the re-signed feed with "does not match the key pinned in
@@ -290,9 +328,9 @@ urgent.
 Maintainer steps:
 
 1. Rotate at once. Generate new keys, replace the public keys and the pins,
-   replace both repository secrets, and delete any other copy of the leaked
-   secret. Then make a hub release with the new pins and rebuild and republish
-   the feed with the new key.
+   replace both secrets of the `release` environment, and delete any other
+   copy of the leaked secret. Then make a hub release with the new pins and
+   rebuild and republish the feed with the new key.
 2. Find out how the key leaked, for example through workflow logs, a fork, a
    backup or a workstation, and close that path. If a workflow leaked it,
    review the rules above before the next release.

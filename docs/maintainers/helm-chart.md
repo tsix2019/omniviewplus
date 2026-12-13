@@ -11,7 +11,8 @@ oci://ghcr.io/tsix2019/charts/omniviewplus
 
 The `chart` job of `.github/workflows/release.yml` runs after the `publish`
 job, so the release has passed every check and both images exist with their
-version tag (and `latest` has moved). It packages the chart with the version of
+version tag (the `images` job moves `latest` separately, and only for the
+release that is Latest by version). It packages the chart with the version of
 the tag (without the leading `v`) as both the chart version and the app
 version, so chart `0.5.0` installs the images tagged `0.5.0`:
 
@@ -24,7 +25,8 @@ never published.
 
 - **Pre-releases are not published.** A tag with a `-` or `+` part
   (`v1.0.0-rc.1`, `v1.0.0+x`) gets no chart, the same rule as the package
-  managers and the NAS packages.
+  managers and the NAS packages: the `release` job classifies the tag once
+  (`scripts/release-version.sh`), and these jobs run only for class `full`.
 - **No extra secret.** The job signs in to ghcr.io with the workflow's own
   `GITHUB_TOKEN`, which has `packages: write` in this job (as in the jobs that
   push the images). Its push step passes the token to helm on standard input,
@@ -79,9 +81,10 @@ helm show chart oci://ghcr.io/tsix2019/charts/omniviewplus --version <version>
   structurally. CI runs both on every pull request (job `packaging` of
   `ci.yml`, with `OVP_TEST_HELM=1`, so a missing helm fails instead of
   skipping), and packages the chart the way the release does.
-- The tools are pinned in `ci.yml` and `release.yml`: Helm 4.3.3 (installed by
-  `azure/setup-helm`, pinned by commit, with checksum verification required,
-  then checked against `HELM_SHA256`) and kubeconform 0.8.0. To update Helm,
+- The tools are pinned: Helm 4.3.3 in `ci.yml` and `release.yml` (installed
+  by `azure/setup-helm`, pinned by commit, with checksum verification
+  required, then checked against `HELM_SHA256`), and kubeconform 0.8.0 in
+  `ci.yml` only (the release does not run it). To update Helm,
   change `version` and `HELM_SHA256` in both workflows together; take the
   digest of `linux-amd64/helm` from the release tarball and compare it with
   the binary in the matching `alpine/helm` image.

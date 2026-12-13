@@ -1,0 +1,204 @@
+#!/bin/sh
+# Tests the release workflow helpers: release-version.sh, tree-digest.sh,
+# check-action-pins.sh and check-openwrt-assets.sh (with a fake docker; the
+# apk comparison itself needs the real SDK image, see the script).
+# Run: sh scripts/test-release-helpers.sh
+set -eu
+
+here=$(cd "$(dirname "$0")" && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+fail() {
+  echo "test-release-helpers: FAIL: $*" >&2
+  exit 1
+}
+
+# --- release-version.sh -----------------------------------------------------
+v() {
+  sh "$here/release-version.sh" "$@"
+}
+for t in v0.5.0 v1.0.0 v10.20.30 v0.0.0 v999999999.0.1; do
+  [ "$(v class "$t")" = full ] || fail "class $t is not full"
+done
+for t in v1.0.0-rc.1 v1.0.0-alpha v1.0.0+build.5 v1.0.0-rc.1+x v1.0.0-0.3.7 v1.0.0-x-y; do
+  [ "$(v class "$t")" = pre ] || fail "class $t is not pre"
+done
+for t in v1.2 v01.2.3 v1.02.3 1.2.3 v1.2.3.4 v1.2.3- v1.2.3+ v1.2.3-rc..1 'v1.2.3 ' V1.2.3 v1000000000.0.0 ''; do
+  if v class "$t" >/dev/null 2>&1; then fail "class accepted '$t'"; fi
+done
+if v class "$(printf 'v1.2.3\nv1.2.4')" >/dev/null 2>&1; then fail "class accepted two lines"; fi
+echo "ok   release-version.sh class"
+
+v newer v0.10.0 v0.9.9 || fail "0.10.0 > 0.9.9"
+v newer 1.0.0 v0.99.99 || fail "1.0.0 > 0.99.99"
+v newer v0.5.1 v0.5.0 || fail "0.5.1 > 0.5.0"
+if v newer v0.5.0 v0.5.0; then fail "0.5.0 > 0.5.0"; fi
+if v newer v0.4.9 v0.5.0; then fail "0.4.9 > 0.5.0"; fi
+set +e
+v newer v0.5 v0.4.0 2>/dev/null
+rc=$?
+set -e
+[ "$rc" -eq 2 ] || fail "newer of a malformed version exited $rc, want 2"
+echo "ok   release-version.sh newer"
+
+got=$(printf '%s\n' v0.4.9 v0.5.0 v0.10.0 v0.5.0-rc.1 v0.9.2 junk v01.0.0 v0.5.0 | v sort | tr '\n' ' ')
+[ "$got" = "v0.10.0 v0.9.2 v0.5.0 v0.4.9 " ] || fail "sort: $got"
+[ -z "$(printf '' | v sort)" ] || fail "sort of nothing"
+[ -z "$(printf 'v1.0.0-rc.1\n' | v sort)" ] || fail "sort kept a pre-release"
+echo "ok   release-version.sh sort"
+
+# --- tree-digest.sh ---------------------------------------------------------
+d() {
+  sh "$here/tree-digest.sh" "$@"
+}
+mkdir -p "$work/t1/sub" "$work/t2/sub"
+echo a >"$work/t1/a"
+echo b >"$work/t1/sub/b c"
+cp "$work/t1/a" "$work/t2/a"
+cp "$work/t1/sub/b c" "$work/t2/sub/b c"
+mkdir "$work/t2/empty"
+d1=$(d "$work/t1")
+printf '%s\n' "$d1" | grep -Eqx '[0-9a-f]{64}' || fail "not a SHA-256: $d1"
+[ "$(d "$work/t2")" = "$d1" ] || fail "the same files gave another digest"
+echo x >>"$work/t2/a"
+[ "$(d "$work/t2")" != "$d1" ] || fail "changed content kept the digest"
+cp "$work/t1/a" "$work/t2/a"
+echo extra >"$work/t2/extra"
+[ "$(d "$work/t2")" != "$d1" ] || fail "an extra file kept the digest"
+rm "$work/t2/extra"
+mv "$work/t2/sub/b c" "$work/t2/sub/b d"
+[ "$(d "$work/t2")" != "$d1" ] || fail "a renamed file kept the digest"
+mv "$work/t2/sub/b d" "$work/t2/sub/b c"
+[ "$(d "$work/t2")" = "$d1" ] || fail "the restored tree has another digest"
+echo "ok   tree-digest.sh binds names and content"
+# refused DIR REASON
+refused() {
+  if d "$1" >"$work/out" 2>&1; then fail "tree-digest accepted $2"; fi
+  grep -q "$3" "$work/out" || fail "tree-digest refused $2 for another reason: $(cat "$work/out")"
+}
+mkdir "$work/t3"
+refused "$work/t3" "an empty directory" "no files"
+echo h >"$work/t3/.hidden"
+refused "$work/t3" "a hidden file" "hidden"
+rm "$work/t3/.hidden"
+echo a >"$work/t3/a"
+if ln -s a "$work/t3/link" 2>/dev/null && [ -L "$work/t3/link" ]; then
+  refused "$work/t3" "a symlink" "links or special"
+  rm "$work/t3/link"
+fi
+refused "$work/missing" "a missing directory" "not a directory"
+echo "ok   tree-digest.sh refuses what it cannot bind"
+
+# --- check-action-pins.sh ---------------------------------------------------
+cat >"$work/good.yml" <<'EOF'
+jobs:
+  a:
+    uses: ./.github/workflows/nas.yml
+  b:
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+      - name: x
+        uses: "azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e" # v5.1.0
+      - uses: docker://alpine@sha256:4bcff63911fcb4448bd4fdacec207030997caf25e9bea4045fa6c8c44de311d1
+EOF
+sh "$here/check-action-pins.sh" "$work/good.yml" >/dev/null || fail "check-action-pins refused pinned uses"
+# pin_refused LINE
+pin_refused() {
+  printf 'steps:\n  - uses: actions/checkout@v7\n  %s\n' "$1" >"$work/bad.yml"
+  if sh "$here/check-action-pins.sh" "$work/bad.yml" >"$work/out" 2>&1; then
+    fail "check-action-pins accepted: $1"
+  fi
+  grep -q 'not pinned' "$work/out" || fail "check-action-pins refused for another reason: $(cat "$work/out")"
+}
+pin_refused '- uses: docker/login-action@v4'
+pin_refused '- uses: docker/login-action@v4.8.0 # v4.8.0'
+pin_refused '- uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550'
+pin_refused '- uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # latest'
+pin_refused '- uses: docker/login-action@8aa5831 # v4.8.0'
+pin_refused '- uses: docker/login-action@main # v4.8.0'
+pin_refused '- uses: docker://alpine:3'
+pin_refused '- uses: "pnpm/action-setup@v6"'
+pin_refused '  uses: lycheeverse/lychee-action@v2'
+echo "ok   check-action-pins.sh"
+
+# --- check-openwrt-assets.sh (fake docker) ---------------------------------
+mkdir -p "$work/bin"
+cat >"$work/bin/docker" <<'EOF'
+#!/bin/sh
+echo "$*" >>"$FAKE_DOCKER_LOG"
+exit "${FAKE_DOCKER_RC:-0}"
+EOF
+chmod 755 "$work/bin/docker"
+FAKE_DOCKER_LOG="$work/docker.log"
+export FAKE_DOCKER_LOG
+
+# feed OUT: two 24.10 and one 25.12 architecture, as assemble-feed.sh lays
+# them out; the luci package of 24.10 differs between architectures.
+feed() {
+  o=$1
+  rm -rf "$o"
+  for a in x86_64 mipsel_24kc; do
+    f="$o/openwrt/24.10/$a"
+    mkdir -p "$f"
+    echo "agent $a" >"$f/omniviewplus-agent_0.5.0-r1_$a.ipk"
+    echo "luci $a" >"$f/luci-app-omniviewplus_0.5.0-r1_all.ipk"
+    for p in "$f"/*.ipk; do
+      printf 'Package: %s\nVersion: 0.5.0-r1\nFilename: %s\nSize: 1\nSHA256sum: %s\nDescription: x\n\n' \
+        "$(basename "$p" | cut -d _ -f 1)" "$(basename "$p")" "$(sha256sum "$p" | cut -d ' ' -f 1)"
+    done >"$f/Packages"
+  done
+  f="$o/openwrt/25.12/x86_64"
+  mkdir -p "$f" "$o/assets"
+  echo adb >"$f/packages.adb"
+  echo "agent apk" >"$f/omniviewplus-agent-0.5.0-r1.apk"
+  echo "luci apk" >"$f/luci-app-omniviewplus-0.5.0-r1.apk"
+  cp "$o/openwrt/24.10/x86_64/omniviewplus-agent_0.5.0-r1_x86_64.ipk" "$o/assets/openwrt-24.10_x86_64_omniviewplus-agent_0.5.0-r1_x86_64.ipk"
+  cp "$o/openwrt/24.10/mipsel_24kc/omniviewplus-agent_0.5.0-r1_mipsel_24kc.ipk" "$o/assets/openwrt-24.10_mipsel_24kc_omniviewplus-agent_0.5.0-r1_mipsel_24kc.ipk"
+  cp "$o/openwrt/24.10/mipsel_24kc/luci-app-omniviewplus_0.5.0-r1_all.ipk" "$o/assets/openwrt-24.10_luci-app-omniviewplus_0.5.0-r1_all.ipk"
+  cp "$f/omniviewplus-agent-0.5.0-r1.apk" "$o/assets/openwrt-25.12_x86_64_omniviewplus-agent-0.5.0-r1.apk"
+  cp "$f/luci-app-omniviewplus-0.5.0-r1.apk" "$o/assets/openwrt-25.12_luci-app-omniviewplus-0.5.0-r1.apk"
+}
+ca() {
+  PATH="$work/bin:$PATH" sh "$here/check-openwrt-assets.sh" "$@"
+}
+# assets_refused WHAT REASON
+assets_refused() {
+  if ca "$work/out1" >"$work/out" 2>&1; then fail "check-openwrt-assets accepted $1"; fi
+  grep -q -- "$2" "$work/out" || fail "check-openwrt-assets refused $1 for another reason: $(cat "$work/out")"
+  echo "ok   check-openwrt-assets.sh refuses $1"
+}
+feed "$work/out1"
+: >"$FAKE_DOCKER_LOG"
+ca "$work/out1" >"$work/out" 2>&1 || fail "check-openwrt-assets refused a good feed: $(cat "$work/out")"
+grep -q '5 single packages match' "$work/out" || fail "check-openwrt-assets: $(cat "$work/out")"
+grep -q -- '--network none' "$FAKE_DOCKER_LOG" || fail "the apk check does not run without network"
+grep -q 'openwrt/sdk:x86_64-v25.12.6@sha256:' "$FAKE_DOCKER_LOG" || fail "the apk check does not use the pinned image: $(cat "$FAKE_DOCKER_LOG")"
+echo "ok   check-openwrt-assets.sh accepts a good feed"
+
+echo tampered >>"$work/out1/assets/openwrt-24.10_x86_64_omniviewplus-agent_0.5.0-r1_x86_64.ipk"
+assets_refused "an asset that is not the feed's file" "is not a package file of the feed"
+feed "$work/out1"
+echo x >"$work/out1/assets/openwrt-24.10_extra.ipk"
+assets_refused "an extra asset" "not hold exactly one file per package"
+feed "$work/out1"
+rm "$work/out1/assets/openwrt-25.12_luci-app-omniviewplus-0.5.0-r1.apk"
+assets_refused "a missing asset" "not hold exactly one file per package"
+feed "$work/out1"
+# Feed file and asset swapped together: only the signed index tells.
+echo evil >"$work/out1/openwrt/24.10/x86_64/omniviewplus-agent_0.5.0-r1_x86_64.ipk"
+cp "$work/out1/openwrt/24.10/x86_64/omniviewplus-agent_0.5.0-r1_x86_64.ipk" "$work/out1/assets/openwrt-24.10_x86_64_omniviewplus-agent_0.5.0-r1_x86_64.ipk"
+assets_refused "a 24.10 package that its Packages does not list with its hash" "does not have the SHA-256"
+feed "$work/out1"
+sed -i '/^Filename: luci/d' "$work/out1/openwrt/24.10/x86_64/Packages"
+assets_refused "a 24.10 package missing from Packages" "does not list"
+feed "$work/out1"
+FAKE_DOCKER_RC=1 assets_refused "a 25.12 package that packages.adb does not list" "packages.adb lists"
+feed "$work/out1"
+ln -s x "$work/out1/assets/link" 2>/dev/null || true
+if [ -L "$work/out1/assets/link" ]; then
+  assets_refused "a symlink" "links or special files"
+fi
+
+echo "test-release-helpers: PASS"

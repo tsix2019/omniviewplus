@@ -91,6 +91,16 @@ grep -q 'added the feed of v0.5.0' "$work/out" || fail "wrong release: $(cat "$w
 [ "$(cat "$work/dist/openwrt/24.10/x86_64/Packages")" = pkg ] || fail "the feed was not unpacked"
 echo "ok   uses the newest release that has a feed"
 
+# A backport (v0.4.9, created after v0.5.0, so listed first) never replaces
+# the feed of a higher version.
+mkrel v0.4.9 "$work/good.tar.gz"
+rm -rf "$work/dist/openwrt"
+FAKE_TAGS='v0.4.9 v0.5.1 v0.5.0' sh "$here/site-add-openwrt-feed.sh" "$work/dist" >"$work/out" || fail "the script failed: $(cat "$work/out")"
+grep -q 'added the feed of v0.5.0' "$work/out" || fail "picked a backport: $(cat "$work/out")"
+FAKE_TAGS='v0.4.9 v0.10.0-rc.1 junk' sh "$here/site-add-openwrt-feed.sh" "$work/dist" >"$work/out" || fail "the script failed: $(cat "$work/out")"
+grep -q 'added the feed of v0.4.9' "$work/out" || fail "did not skip tags that are not full releases: $(cat "$work/out")"
+echo "ok   uses the highest version, not the newest release"
+
 # No release has a feed: warn and leave the site as it is.
 rm -rf "$work/dist/openwrt"
 FAKE_TAGS='v0.5.1' sh "$here/site-add-openwrt-feed.sh" "$work/dist" >"$work/out" || fail "must not fail without a feed"

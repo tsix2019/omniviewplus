@@ -178,8 +178,8 @@ jobs:
       # The same tests also run in ci.yml (go test ./...), on Linux, Windows
       # and macOS; the script tests skip outside Linux. ci.yml also runs
       # shellcheck on every NAS script.
-      - name: Go tests (packaging/nas, packaging/icons)
-        run: go test -count=1 ./packaging/nas/... ./packaging/icons/...
+      - name: Go tests (packaging/nas, packaging/icons, packaging/casaos)
+        run: go test -count=1 ./packaging/nas/... ./packaging/icons/... ./packaging/casaos/...
 
       - name: Install xmllint
         run: |
@@ -481,7 +481,11 @@ jobs:
       - name: Pin the apps to the release
         run: |
           set -eu
-          cp -R packaging/casaos _store
+          # Only the store files, not storecheck/, README.md or set-version.sh,
+          # which the builder would copy into the store (final review nas M3).
+          mkdir _store
+          cp -R packaging/casaos/Apps packaging/casaos/store-config.json \
+            packaging/casaos/supported-languages.json _store/
           sh packaging/casaos/set-version.sh "$VERSION" _store
 
       - name: Build the store
@@ -579,7 +583,9 @@ jobs:
             exit 1
           fi
           src="$RUNNER_TEMP/casaos-source"
-          cp -R packaging/casaos "$src"
+          mkdir "$src"
+          cp -R packaging/casaos/Apps packaging/casaos/store-config.json \
+            packaging/casaos/supported-languages.json "$src"/
           sh packaging/casaos/set-version.sh "$VERSION" "$src"
           go run ./packaging/casaos/storecheck -version "$VERSION" -source "$src" \
             -base-url "$STORE_BASE_URL" store/casaos-store.tar.gz

@@ -1,6 +1,8 @@
 #!/bin/sh
 # Adds the OpenWrt package feed to the built site: downloads
-# openwrt-feed.tar.gz from the newest published release that has one, checks
+# openwrt-feed.tar.gz from the published full release with the highest
+# version that has one (scripts/release-version.sh: a backport such as
+# v0.4.9, made after v0.5.0, never replaces v0.5.0's feed), checks
 # it against that release's SHA256SUMS, and unpacks it to DIST/openwrt/
 # (phase 3 spec, section 3.3). Used by .github/workflows/site.yml.
 # Needs gh (with GH_TOKEN), sha256sum, tar and GITHUB_REPOSITORY.
@@ -27,8 +29,11 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 # The newest release may still be waiting for its feed, so look further back.
-tags=$(gh release list --repo "$repo" --limit 10 --exclude-drafts --exclude-pre-releases --json tagName --jq '.[].tagName') ||
+# The list is in creation order; release-version.sh sorts it by version and
+# drops every tag that is not a full release.
+tags=$(gh release list --repo "$repo" --limit 30 --exclude-drafts --exclude-pre-releases --json tagName --jq '.[].tagName') ||
   fail "cannot list the releases of $repo"
+tags=$(printf '%s\n' "$tags" | sh "$(dirname "$0")/release-version.sh" sort)
 found=''
 for tag in $tags; do
   names=$(gh release view "$tag" --repo "$repo" --json assets --jq '.assets[].name') ||

@@ -116,7 +116,9 @@ Store it as a secret of the `release` environment, not as a repository secret.
 The `packages` and `chart` jobs run in that environment, and its deployment
 rule admits only `v*` tags. A repository secret could be read by any workflow
 that a person with write access pushes to any branch; an environment secret
-only by jobs that run for a release tag.
+only by jobs that run for a release tag. The release signing key and the
+OpenWrt feed keys live in the same environment, for the same reason
+(decision P3-ab); docs/maintainers/release-secrets.md lists every secret.
 
 The default `GITHUB_TOKEN` of a workflow cannot push to another repository,
 which is why a separate token is needed. Never add it to `.goreleaser.yaml`, to
@@ -142,9 +144,10 @@ publisher.
    environment, name `release`. Under "Deployment branches and tags", choose
    "Selected branches and tags", and add a rule of type Tag with the pattern
    `v*`. Add no branch rule. (The first release would also create the
-   environment by itself, but without this rule.) Required reviewers are
-   optional: with them, every release waits for an approval before it pushes
-   the manifests and the chart.
+   environment by itself, but without this rule.) Leave required reviewers
+   off: the release, OpenWrt and publish jobs run in this environment too,
+   and with reviewers each of them, every OpenWrt build included, would wait
+   for its own approval (docs/maintainers/release-secrets.md).
 4. Store the token as the secret `OVP_PKG_REPO_TOKEN` of that environment (the
    command prompts for the value, so it does not end up in your shell
    history):
