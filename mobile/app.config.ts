@@ -1,3 +1,6 @@
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
+
 import type { ConfigContext, ExpoConfig } from 'expo/config';
 
 const APP_ID = 'com.tsix2019.omniviewplus';
@@ -6,6 +9,10 @@ const INSTALL_PERMISSION = 'android.permission.REQUEST_INSTALL_PACKAGES';
 // the app does not use; it only sets FLAG_SECURE. DETECT_SCREEN_CAPTURE stays:
 // the module registers its Android 14 callback with it.
 const UNUSED_MEDIA_PERMISSIONS = ['android.permission.READ_EXTERNAL_STORAGE', 'android.permission.READ_MEDIA_IMAGES'];
+// expo-file-system declares this (Android 12 and lower) for shared storage.
+// The app only downloads into its own cache directory, which needs no permission.
+const UNUSED_STORAGE_PERMISSIONS = ['android.permission.WRITE_EXTERNAL_STORAGE'];
+const TIME_SENSITIVE = 'com.apple.developer.usernotifications.time-sensitive';
 
 type Channel = 'direct' | 'store';
 
@@ -17,20 +24,113 @@ export function resolveChannel(raw: string | undefined): Channel {
   throw new Error(`OVP_CHANNEL must be "direct" or "store", got "${raw}"`);
 }
 
+// Android versionCode = major*10000 + minor*100 + patch (at least 1), so
+// 0.6.0 is 600. iOS uses the same number as its build number.
+export function versionCodeFor(version: string): number {
+  const match = /^(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/.exec(version);
+  if (!match) throw new Error(`OVP_VERSION must look like 1.2.3, got "${version}"`);
+  const [major, minor, patch] = [Number(match[1]), Number(match[2]), Number(match[3])];
+  if (minor > 99 || patch > 99) {
+    throw new Error(`OVP_VERSION ${version}: minor and patch must be below 100 to fit the versionCode`);
+  }
+  return Math.max(major * 10000 + minor * 100 + patch, 1);
+}
+
+// FCM is compiled in only when a google-services.json is available. Without
+// it the Android app has no native push and hides the push settings.
+export function googleServicesFile(env: Record<string, string | undefined> = process.env): string | null {
+  const explicit = env.OVP_GOOGLE_SERVICES_FILE;
+  if (explicit) {
+    if (!existsSync(explicit)) throw new Error(`OVP_GOOGLE_SERVICES_FILE points to a missing file: ${explicit}`);
+    return explicit;
+  }
+  const fallback = resolve(__dirname, 'google-services.json');
+  return existsSync(fallback) ? fallback : null;
+}
+
+// OVP_IOS_PERSONAL_TEAM=1 builds for a free Apple "Personal Team", which
+// cannot sign push or time-sensitive entitlements (decision P4-b: the
+// published unsigned IPA is built this way). Anything other than "1", "0" or
+// empty is a typo and fails, rather than quietly adding the entitlements.
+function resolvePersonalTeam(raw: string | undefined): boolean {
+  if (raw === undefined || raw === '' || raw === '0') return false;
+  if (raw === '1') return true;
+  throw new Error(`OVP_IOS_PERSONAL_TEAM must be "1", "0" or empty, got "${raw}"`);
+}
+
+// The APNs environment written into aps-environment (ignored for a personal team).
+function resolveApsMode(raw: string | undefined): 'development' | 'production' {
+  if (raw === undefined || raw === '' || raw === 'development') return 'development';
+  if (raw === 'production') return 'production';
+  throw new Error(`OVP_APS_ENV must be "development" or "production", got "${raw}"`);
+}
+
+export const WIDGET_NAMES = ['OvpStatus', 'OvpDevices', 'OvpAlert'] as const;
+
+const WIDGET_FILES: Record<
+  (typeof WIDGET_NAMES)[number],
+  { file: string; displayName: string; description: string; cells: number }
+> = {
+  OvpStatus: {
+    file: 'StatusWidget',
+    displayName: 'OmniViewPlus status',
+    description: 'Devices online and offline, and firing alerts.',
+    cells: 2,
+  },
+  OvpDevices: {
+    file: 'DevicesWidget',
+    displayName: 'OmniViewPlus devices',
+    description: 'CPU, memory and disk of the devices you choose.',
+    cells: 4,
+  },
+  OvpAlert: {
+    file: 'AlertWidget',
+    displayName: 'OmniViewPlus alerts',
+    description: 'The most severe firing alert.',
+    cells: 2,
+  },
+};
+
+const widgets = WIDGET_NAMES.map((name) => {
+  const w = WIDGET_FILES[name];
+  return {
+    name,
+    displayName: w.displayName,
+    description: w.description,
+    ios: {
+      supportedFamilies: ['systemSmall', 'systemMedium'],
+      initialLayout: `src/widgets/ios/${w.file}.tsx`,
+    },
+    android: {
+      targetCellWidth: w.cells,
+      targetCellHeight: 2,
+      initialLayout: `src/widgets/android/${w.file}.tsx`,
+    },
+  };
+});
+
 export default ({ config }: ConfigContext): ExpoConfig => {
   const channel = resolveChannel(process.env.OVP_CHANNEL);
+  const version = process.env.OVP_VERSION ?? '0.0.0';
+  const buildNumber = versionCodeFor(version);
+  const googleServices = googleServicesFile();
+  const personalTeam = resolvePersonalTeam(process.env.OVP_IOS_PERSONAL_TEAM);
+  const apsMode = resolveApsMode(process.env.OVP_APS_ENV);
   return {
     ...config,
     name: 'OmniViewPlus',
     slug: 'omniviewplus',
-    version: process.env.OVP_VERSION ?? '0.0.0',
+    version,
     scheme: 'ovp',
     orientation: 'default',
     userInterfaceStyle: 'automatic',
     platforms: ['ios', 'android'],
     ios: {
       bundleIdentifier: APP_ID,
+      buildNumber: String(buildNumber),
       supportsTablet: true,
+      // Critical alerts use time-sensitive notifications, not Critical Alerts.
+      entitlements: personalTeam ? {} : { [TIME_SENSITIVE]: true },
       infoPlist: {
         // Self-hosted hubs are often reached over plain http on a LAN. The app
         // warns and asks for confirmation before using such an address.
@@ -40,10 +140,16 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     },
     android: {
       package: APP_ID,
+      versionCode: buildNumber,
+      ...(googleServices ? { googleServicesFile: googleServices } : {}),
       // Only the direct channel can install a downloaded APK. The store
       // channel also blocks the permission so no library can merge it in.
       permissions: channel === 'direct' ? [INSTALL_PERMISSION] : [],
-      blockedPermissions: [...(channel === 'store' ? [INSTALL_PERMISSION] : []), ...UNUSED_MEDIA_PERMISSIONS],
+      blockedPermissions: [
+        ...(channel === 'store' ? [INSTALL_PERMISSION] : []),
+        ...UNUSED_MEDIA_PERMISSIONS,
+        ...UNUSED_STORAGE_PERMISSIONS,
+      ],
       // The query cache (phase 4 plan 3) is plain AsyncStorage on disk. Keep it,
       // and the hub list, out of Android auto backup (p4-03 preflight C3).
       // Android 12+ device transfer ignores this; plugins/withAndroidDataRules.js covers it.
@@ -71,7 +177,32 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       // Keeps AsyncStorage (hub list, preferences, query cache) and secure-store
       // data out of Android cloud backup and device-to-device transfer.
       './plugins/withAndroidDataRules',
+      [
+        'expo-notifications',
+        {
+          color: '#2563EB',
+          // Must match the channel ids the relay puts into FCM messages.
+          defaultChannel: 'ovp_alerts',
+          // false leaves aps-environment out (free personal team, P4-b).
+          enableRemoteNotifications: !personalTeam,
+          mode: apsMode,
+        },
+      ],
+      [
+        'expo-widgets',
+        {
+          groupIdentifier: `group.${APP_ID}`,
+          enableAndroid: true,
+          // Live Activities are started by the app itself; the relay sends no
+          // liveactivity pushes, so the widget extension needs no aps-environment.
+          enablePushNotifications: false,
+          widgets,
+        },
+      ],
+      'expo-background-task',
+      // Unsigned, own-keystore or debug-key release builds; see the plugin.
+      './plugins/withReleaseSigning',
     ],
-    extra: { channel },
+    extra: { channel, fcm: googleServices !== null, personalTeam },
   };
 };

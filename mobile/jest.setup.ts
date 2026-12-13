@@ -24,7 +24,12 @@ jest.mock('expo-secure-store', () => {
 jest.mock('expo-constants', () => ({
   __esModule: true,
   default: {
-    expoConfig: { name: 'OmniViewPlus', version: '0.0.0-test', extra: { channel: 'direct' } },
+    // The same extra keys app.config.ts writes (plan 4 adds fcm and personalTeam).
+    expoConfig: {
+      name: 'OmniViewPlus',
+      version: '0.0.0-test',
+      extra: { channel: 'direct', fcm: false, personalTeam: false },
+    },
   },
 }));
 
@@ -180,6 +185,122 @@ jest.mock('expo-local-authentication', () => ({
   hasHardwareAsync: jest.fn(async () => true),
   isEnrolledAsync: jest.fn(async () => true),
   authenticateAsync: jest.fn(async () => ({ success: true })),
+}));
+
+// ---- Plan 4 (p4-04 Task 1): push, widgets, background work, updates ----
+
+jest.mock('expo-notifications', () => ({
+  DEFAULT_ACTION_IDENTIFIER: 'expo.modules.notifications.actions.DEFAULT',
+  AndroidImportance: { UNKNOWN: 0, UNSPECIFIED: 1, NONE: 2, MIN: 3, LOW: 4, DEFAULT: 5, HIGH: 6, MAX: 7 },
+  getPermissionsAsync: jest.fn(async () => ({ status: 'granted', granted: true, canAskAgain: true, expires: 'never' })),
+  requestPermissionsAsync: jest.fn(async () => ({
+    status: 'granted',
+    granted: true,
+    canAskAgain: true,
+    expires: 'never',
+  })),
+  getDevicePushTokenAsync: jest.fn(async () => ({ type: 'ios', data: 'ab'.repeat(32) })),
+  addPushTokenListener: jest.fn(() => ({ remove: jest.fn() })),
+  addNotificationReceivedListener: jest.fn(() => ({ remove: jest.fn() })),
+  addNotificationResponseReceivedListener: jest.fn(() => ({ remove: jest.fn() })),
+  getLastNotificationResponseAsync: jest.fn(async () => null),
+  clearLastNotificationResponseAsync: jest.fn(async () => undefined),
+  setNotificationHandler: jest.fn(),
+  setNotificationChannelAsync: jest.fn(async () => null),
+  setNotificationCategoryAsync: jest.fn(async () => null),
+  scheduleNotificationAsync: jest.fn(async () => 'local-id'),
+  dismissNotificationAsync: jest.fn(async () => undefined),
+}));
+
+jest.mock('expo-application', () => ({
+  nativeApplicationVersion: '0.0.0-test',
+  getIosPushNotificationServiceEnvironmentAsync: jest.fn(async () => 'production'),
+}));
+
+jest.mock('expo-widgets', () => ({
+  createWidget: jest.fn((name: string) => ({
+    name,
+    updateSnapshot: jest.fn(),
+    updateTimeline: jest.fn(),
+    reload: jest.fn(),
+  })),
+  createLiveActivity: jest.fn((name: string) => ({
+    name,
+    start: jest.fn(() => ({
+      getId: () => 'activity-1',
+      update: jest.fn(async () => undefined),
+      end: jest.fn(async () => undefined),
+    })),
+    getInstances: jest.fn(() => []),
+  })),
+  after: jest.fn((date: Date) => ({ after: date })),
+  addUserInteractionListener: jest.fn(() => ({ remove: jest.fn() })),
+}));
+
+// Expo UI renders native views only; in tests every export is an empty
+// component or a no-op modifier. (The "mock" prefix lets jest.mock use it.)
+function mockEmptyNativeModule() {
+  return new Proxy(
+    { __esModule: true },
+    { get: (target, key) => (key in target ? (target as Record<string | symbol, unknown>)[key] : () => null) },
+  );
+}
+jest.mock('@expo/ui/swift-ui', () => mockEmptyNativeModule());
+jest.mock('@expo/ui/swift-ui/modifiers', () => mockEmptyNativeModule());
+jest.mock('@expo/ui/jetpack-compose', () => mockEmptyNativeModule());
+jest.mock('@expo/ui/jetpack-compose/modifiers', () => mockEmptyNativeModule());
+
+jest.mock('expo-task-manager', () => ({
+  defineTask: jest.fn(),
+  isTaskDefined: jest.fn(() => true),
+  isTaskRegisteredAsync: jest.fn(async () => false),
+}));
+
+jest.mock('expo-background-task', () => ({
+  BackgroundTaskResult: { Success: 1, Failed: 2 },
+  BackgroundTaskStatus: { Restricted: 1, Available: 2 },
+  getStatusAsync: jest.fn(async () => 2),
+  registerTaskAsync: jest.fn(async () => undefined),
+  unregisterTaskAsync: jest.fn(async () => undefined),
+}));
+
+jest.mock('expo-crypto', () => ({
+  CryptoDigestAlgorithm: { SHA256: 'SHA-256' },
+  digest: jest.fn(async (_algorithm: string, data: Uint8Array) => {
+    const { createHash } = require('node:crypto');
+    const out: Buffer = createHash('sha256').update(Buffer.from(data)).digest();
+    return out.buffer.slice(out.byteOffset, out.byteOffset + out.byteLength);
+  }),
+}));
+
+jest.mock('expo-file-system', () => {
+  class File {
+    uri: string;
+    constructor(...parts: (string | { uri: string })[]) {
+      this.uri = parts.map((p) => (typeof p === 'string' ? p : p.uri)).join('/');
+    }
+    get exists() {
+      return false;
+    }
+    get contentUri() {
+      return `content://test/${this.uri}`;
+    }
+    delete() {}
+    async bytes() {
+      return new Uint8Array();
+    }
+    static downloadFileAsync = jest.fn(async (_url: string, destination: unknown) => destination);
+  }
+  return { File, Paths: { cache: { uri: 'file:///cache' }, document: { uri: 'file:///document' } } };
+});
+
+jest.mock('expo-intent-launcher', () => ({
+  ActivityAction: { MANAGE_UNKNOWN_APP_SOURCES: 'android.settings.MANAGE_UNKNOWN_APP_SOURCES' },
+  startActivityAsync: jest.fn(async () => ({ resultCode: -1 })),
+}));
+
+jest.mock('expo-clipboard', () => ({
+  setStringAsync: jest.fn(async () => true),
 }));
 
 // Task 16: one timeout for every test. With an empty transform cache the

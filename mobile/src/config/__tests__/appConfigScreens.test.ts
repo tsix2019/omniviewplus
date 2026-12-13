@@ -29,7 +29,8 @@ describe('app.config for the data screens', () => {
 
   it('keeps the plugins of plan 2', () => {
     const names = (load().plugins ?? []).map((p) => (Array.isArray(p) ? p[0] : p));
-    expect(names).toEqual([
+    // Plan 4 appends its plugins (push, widgets, background task, signing) after these.
+    expect(names.slice(0, 7)).toEqual([
       'expo-router',
       'expo-secure-store',
       'expo-camera',
