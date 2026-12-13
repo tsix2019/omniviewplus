@@ -12,6 +12,10 @@ const UNUSED_MEDIA_PERMISSIONS = ['android.permission.READ_EXTERNAL_STORAGE', 'a
 // expo-file-system declares this (Android 12 and lower) for shared storage.
 // The app only downloads into its own cache directory, which needs no permission.
 const UNUSED_STORAGE_PERMISSIONS = ['android.permission.WRITE_EXTERNAL_STORAGE'];
+// Decision P4-r: the Expo template's SYSTEM_ALERT_WINDOW ("display over other
+// apps") and the advertising id, which a Play-services library could merge in.
+// The app uses neither, in release or in development builds.
+const UNUSED_SPECIAL_PERMISSIONS = ['android.permission.SYSTEM_ALERT_WINDOW', 'com.google.android.gms.permission.AD_ID'];
 const TIME_SENSITIVE = 'com.apple.developer.usernotifications.time-sensitive';
 
 type Channel = 'direct' | 'store';
@@ -37,28 +41,35 @@ export function versionCodeFor(version: string): number {
 }
 
 // FCM is compiled in only when a google-services.json is available. Without
-// it the Android app has no native push and hides the push settings.
-export function googleServicesFile(env: Record<string, string | undefined> = process.env): string | null {
+// it the Android app has no native push and hides the push settings. A
+// relative OVP_GOOGLE_SERVICES_FILE is taken from the project directory, as
+// Expo does for android.googleServicesFile.
+export function googleServicesFile(
+  env: Record<string, string | undefined> = process.env,
+  projectDir: string = __dirname,
+): string | null {
   const explicit = env.OVP_GOOGLE_SERVICES_FILE;
   if (explicit) {
-    if (!existsSync(explicit)) throw new Error(`OVP_GOOGLE_SERVICES_FILE points to a missing file: ${explicit}`);
-    return explicit;
+    const path = resolve(projectDir, explicit);
+    if (!existsSync(path)) throw new Error(`OVP_GOOGLE_SERVICES_FILE points to a missing file: ${explicit}`);
+    return path;
   }
-  const fallback = resolve(__dirname, 'google-services.json');
+  const fallback = resolve(projectDir, 'google-services.json');
   return existsSync(fallback) ? fallback : null;
 }
 
-// OVP_IOS_PERSONAL_TEAM=1 builds for a free Apple "Personal Team", which
-// cannot sign push or time-sensitive entitlements (decision P4-b: the
-// published unsigned IPA is built this way). Anything other than "1", "0" or
-// empty is a typo and fails, rather than quietly adding the entitlements.
-function resolvePersonalTeam(raw: string | undefined): boolean {
+// iOS builds default to what a free Apple "Personal Team" can sign: no push
+// (aps-environment) and no time-sensitive entitlement. The published unsigned
+// IPA is built this way (P4-b), and a build that forgets a flag stays safe
+// (P4-r). OVP_IOS_PUSH=1 adds both, for a paid developer team. Anything other
+// than "1", "0" or empty is a typo and fails.
+function resolveIosPush(raw: string | undefined): boolean {
   if (raw === undefined || raw === '' || raw === '0') return false;
   if (raw === '1') return true;
-  throw new Error(`OVP_IOS_PERSONAL_TEAM must be "1", "0" or empty, got "${raw}"`);
+  throw new Error(`OVP_IOS_PUSH must be "1", "0" or empty, got "${raw}"`);
 }
 
-// The APNs environment written into aps-environment (ignored for a personal team).
+// The APNs environment written into aps-environment (used only with OVP_IOS_PUSH=1).
 function resolveApsMode(raw: string | undefined): 'development' | 'production' {
   if (raw === undefined || raw === '' || raw === 'development') return 'development';
   if (raw === 'production') return 'production';
@@ -114,7 +125,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
   const version = process.env.OVP_VERSION ?? '0.0.0';
   const buildNumber = versionCodeFor(version);
   const googleServices = googleServicesFile();
-  const personalTeam = resolvePersonalTeam(process.env.OVP_IOS_PERSONAL_TEAM);
+  const iosPush = resolveIosPush(process.env.OVP_IOS_PUSH);
   const apsMode = resolveApsMode(process.env.OVP_APS_ENV);
   return {
     ...config,
@@ -130,7 +141,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       buildNumber: String(buildNumber),
       supportsTablet: true,
       // Critical alerts use time-sensitive notifications, not Critical Alerts.
-      entitlements: personalTeam ? {} : { [TIME_SENSITIVE]: true },
+      entitlements: iosPush ? { [TIME_SENSITIVE]: true } : {},
       infoPlist: {
         // Self-hosted hubs are often reached over plain http on a LAN. The app
         // warns and asks for confirmation before using such an address.
@@ -149,6 +160,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
         ...(channel === 'store' ? [INSTALL_PERMISSION] : []),
         ...UNUSED_MEDIA_PERMISSIONS,
         ...UNUSED_STORAGE_PERMISSIONS,
+        ...UNUSED_SPECIAL_PERMISSIONS,
       ],
       // The query cache (phase 4 plan 3) is plain AsyncStorage on disk. Keep it,
       // and the hub list, out of Android auto backup (p4-03 preflight C3).
@@ -183,8 +195,8 @@ export default ({ config }: ConfigContext): ExpoConfig => {
           color: '#2563EB',
           // Must match the channel ids the relay puts into FCM messages.
           defaultChannel: 'ovp_alerts',
-          // false leaves aps-environment out (free personal team, P4-b).
-          enableRemoteNotifications: !personalTeam,
+          // false leaves aps-environment out (the default, P4-b / P4-r).
+          enableRemoteNotifications: iosPush,
           mode: apsMode,
         },
       ],
@@ -203,6 +215,6 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       // Unsigned, own-keystore or debug-key release builds; see the plugin.
       './plugins/withReleaseSigning',
     ],
-    extra: { channel, fcm: googleServices !== null, personalTeam },
+    extra: { channel, fcm: googleServices !== null, iosPush },
   };
 };

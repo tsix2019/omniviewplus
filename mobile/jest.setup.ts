@@ -24,11 +24,11 @@ jest.mock('expo-secure-store', () => {
 jest.mock('expo-constants', () => ({
   __esModule: true,
   default: {
-    // The same extra keys app.config.ts writes (plan 4 adds fcm and personalTeam).
+    // The same extra keys app.config.ts writes (plan 4 adds fcm and iosPush).
     expoConfig: {
       name: 'OmniViewPlus',
       version: '0.0.0-test',
-      extra: { channel: 'direct', fcm: false, personalTeam: false },
+      extra: { channel: 'direct', fcm: false, iosPush: false },
     },
   },
 }));

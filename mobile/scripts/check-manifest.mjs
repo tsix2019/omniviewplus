@@ -7,6 +7,9 @@
 // with is on the PERMISSIONS list below with its reason; the widgets are
 // registered; build.gradle carries the release-signing hook and the
 // versionCode derived from OVP_VERSION.
+// Fix round 1 (P4-r): SYSTEM_ALERT_WINDOW and AD_ID are blocked, and the iOS
+// entitlements are checked with `expo config --type introspect` (which runs
+// on Windows too): no push or time-sensitive entitlement unless OVP_IOS_PUSH=1.
 // The direct channel runs last so the generated android/ directory is left
 // in the default state.
 import { execFileSync, execSync } from 'node:child_process';
@@ -37,7 +40,6 @@ const PERMISSIONS = {
   'android.permission.ACCESS_WIFI_STATE': 'declared by expo-network (plan 3)',
   'android.permission.DETECT_SCREEN_CAPTURE': 'expo-screen-capture registers its Android 14 callback (P4-p)',
   'android.permission.VIBRATE': 'Expo template default; notification vibration',
-  'android.permission.SYSTEM_ALERT_WINDOW': 'Expo template default (development overlays)',
   'android.permission.POST_NOTIFICATIONS': 'show alert notifications on Android 13+ (expo-notifications, plan 4)',
   'android.permission.RECEIVE_BOOT_COMPLETED':
     'keep notification channels and the widget refresh task after a reboot (expo-notifications, expo-task-manager, plan 4)',
@@ -48,6 +50,9 @@ const BLOCKED = [
   'android.permission.READ_EXTERNAL_STORAGE',
   'android.permission.READ_MEDIA_IMAGES',
   'android.permission.WRITE_EXTERNAL_STORAGE',
+  // P4-r: the template's "display over other apps", and the advertising id.
+  'android.permission.SYSTEM_ALERT_WINDOW',
+  'com.google.android.gms.permission.AD_ID',
 ];
 const WIDGETS = ['OvpStatus', 'OvpDevices', 'OvpAlert'];
 const BACKUP_ATTRIBUTES = {
@@ -192,13 +197,14 @@ if (direct.declared.includes(PERMISSION)) {
 
 // expo-screen-capture (P4-p) brings media-read permissions the app never uses;
 // app.config.ts blocks them in both channels.
-// expo-file-system's WRITE_EXTERNAL_STORAGE (plan 4) is blocked the same way.
+// expo-file-system's WRITE_EXTERNAL_STORAGE, SYSTEM_ALERT_WINDOW and AD_ID
+// (plan 4, P4-r) are blocked the same way.
 for (const [channel, result] of [['store', store], ['direct', direct]]) {
   // The library's permissions merge in at Gradle time, so the app manifest
   // must carry tools:node="remove" markers for them, not merely omit them.
   const leaked = BLOCKED.filter((name) => result.declared.includes(name) || !result.removed.includes(name));
   if (leaked.length === 0) {
-    console.log(`ok ${channel}: media and storage permissions are marked for removal`);
+    console.log(`ok ${channel}: unused permissions (media, storage, overlay, advertising id) are marked for removal`);
   } else {
     for (const name of leaked) console.error(`FAIL ${channel}: ${name} is declared or not marked for removal`);
     failed = true;
@@ -221,6 +227,31 @@ for (const [channel, result] of [['store', store], ['direct', direct]]) {
     console.log(`ok ${channel}: every permission is on the list, the widgets and release signing are in place`);
   } else {
     for (const problem of problems) console.error(`FAIL ${channel}: ${problem}`);
+    failed = true;
+  }
+}
+
+// iOS entitlements after every config plugin has run (P4-b, P4-r). The
+// default is the free-signing configuration the published IPA uses.
+const APP_GROUP = 'com.apple.security.application-groups';
+const TIME_SENSITIVE = 'com.apple.developer.usernotifications.time-sensitive';
+function iosEntitlements(iosPush) {
+  const env = { ...process.env, CI: '1', EXPO_NO_TELEMETRY: '1' };
+  delete env.OVP_APS_ENV;
+  if (iosPush) env.OVP_IOS_PUSH = '1';
+  else delete env.OVP_IOS_PUSH;
+  const out = execSync('npx expo config --type introspect --json', { cwd: root, env, encoding: 'utf8' });
+  return JSON.parse(out).ios?.entitlements ?? {};
+}
+for (const [label, iosPush, expected] of [
+  ['default', false, [APP_GROUP]],
+  ['OVP_IOS_PUSH=1', true, [APP_GROUP, 'aps-environment', TIME_SENSITIVE]],
+]) {
+  const keys = Object.keys(iosEntitlements(iosPush)).sort();
+  if (JSON.stringify(keys) === JSON.stringify([...expected].sort())) {
+    console.log(`ok ios ${label}: entitlements are ${keys.join(', ')}`);
+  } else {
+    console.error(`FAIL ios ${label}: entitlements are [${keys.join(', ')}], expected [${expected.join(', ')}]`);
     failed = true;
   }
 }

@@ -1,7 +1,8 @@
 // Config plugin: chooses how Android release builds are signed. Gradle reads
 // the environment when it runs, so one prebuild serves every case:
 //
-// - OVP_ANDROID_UNSIGNED_RELEASE=1: the release APK is left unsigned. The
+// - OVP_ANDROID_UNSIGNED_RELEASE=1: the release APK is left unsigned
+//   (app-release-unsigned.apk; any value other than 1, 0 or empty stops the build). The
 //   release workflow builds this way in a job that holds no secrets; a
 //   separate job signs the APK with apksigner and never runs npm or Gradle
 //   (decision P4-a, p4-04 preflight B2).
@@ -23,6 +24,11 @@ const RELEASE_LINE = /(\/\/ see https:\/\/reactnative\.dev\/docs\/signed-apk-and
 const RELEASE_CONFIG = [
   '    signingConfigs {',
   `        ${MARKER}`,
+  // A typo such as "true" must fail, not quietly sign with the debug key.
+  "        def ovpUnsigned = System.getenv('OVP_ANDROID_UNSIGNED_RELEASE') ?: ''",
+  "        if (!(ovpUnsigned in ['', '0', '1'])) {",
+  '            throw new GradleException("OVP_ANDROID_UNSIGNED_RELEASE must be 1, 0 or empty, got \'${ovpUnsigned}\'")',
+  '        }',
   "        if (System.getenv('OVP_ANDROID_KEYSTORE')) {",
   '            release {',
   "                storeFile file(System.getenv('OVP_ANDROID_KEYSTORE'))",

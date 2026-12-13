@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -10,7 +10,7 @@ const KEYS = [
   'OVP_VERSION',
   'OVP_CHANNEL',
   'OVP_GOOGLE_SERVICES_FILE',
-  'OVP_IOS_PERSONAL_TEAM',
+  'OVP_IOS_PUSH',
   'OVP_APS_ENV',
 ] as const;
 
@@ -77,41 +77,43 @@ describe('native configuration', () => {
     expect(plugin(config, 'expo-notifications')).toEqual({
       color: '#2563EB',
       defaultChannel: 'ovp_alerts',
-      enableRemoteNotifications: true,
+      enableRemoteNotifications: false,
       mode: 'development',
     });
-    expect(plugin(load({ OVP_APS_ENV: 'production' }), 'expo-notifications')?.mode).toBe('production');
+    expect(plugin(load({ OVP_IOS_PUSH: '1', OVP_APS_ENV: 'production' }), 'expo-notifications')?.mode).toBe(
+      'production',
+    );
   });
 
   it('rejects an unknown OVP_APS_ENV instead of guessing', () => {
     expect(() => load({ OVP_APS_ENV: 'prod' })).toThrow('OVP_APS_ENV must be "development" or "production"');
   });
 
-  it('asks for time-sensitive notifications unless built for a free personal team', () => {
-    expect(load().ios?.entitlements).toEqual({ [TIME_SENSITIVE]: true });
-    const free = load({ OVP_IOS_PERSONAL_TEAM: '1' });
-    expect(free.ios?.entitlements).toEqual({});
-    expect(plugin(free, 'expo-notifications')?.enableRemoteNotifications).toBe(false);
-    expect(free.extra?.personalTeam).toBe(true);
-    expect(load().extra?.personalTeam).toBe(false);
+  // P4-r: the default is the free-signing (personal team) configuration, so a
+  // build that forgets a flag is the safe one. The published unsigned IPA is
+  // built this way (P4-b): nothing may ask for push (aps-environment) or
+  // time-sensitive notifications, whatever OVP_APS_ENV says.
+  it('leaves every push entitlement out by default', () => {
+    for (const config of [load(), load({ OVP_APS_ENV: 'production' }), load({ OVP_IOS_PUSH: '0' })]) {
+      expect(config.ios?.entitlements).toEqual({});
+      expect(plugin(config, 'expo-notifications')?.enableRemoteNotifications).toBe(false);
+      expect(plugin(config, 'expo-notifications')).not.toHaveProperty('enableBackgroundRemoteNotifications');
+      expect(plugin(config, 'expo-widgets')?.enablePushNotifications).toBe(false);
+      expect(config.extra?.iosPush).toBe(false);
+    }
   });
 
-  // P4-b: the published unsigned IPA is built for free signing. Nothing in
-  // that configuration may ask for push (aps-environment) or time-sensitive
-  // notifications, whatever OVP_APS_ENV says.
-  it('leaves every push entitlement out of the free-signing build', () => {
-    const free = load({ OVP_IOS_PERSONAL_TEAM: '1', OVP_APS_ENV: 'production' });
-    expect(free.ios?.entitlements).toEqual({});
-    expect(plugin(free, 'expo-notifications')?.enableRemoteNotifications).toBe(false);
-    expect(plugin(free, 'expo-notifications')).not.toHaveProperty('enableBackgroundRemoteNotifications');
-    expect(plugin(free, 'expo-widgets')?.enablePushNotifications).toBe(false);
-    expect(JSON.stringify(free)).not.toContain(TIME_SENSITIVE);
-    expect(JSON.stringify(free)).not.toContain('aps-environment');
+  it('adds push and time-sensitive notifications only with OVP_IOS_PUSH=1', () => {
+    const push = load({ OVP_IOS_PUSH: '1' });
+    expect(push.ios?.entitlements).toEqual({ [TIME_SENSITIVE]: true });
+    expect(plugin(push, 'expo-notifications')?.enableRemoteNotifications).toBe(true);
+    expect(push.extra?.iosPush).toBe(true);
+    // Live Activities still get no push of their own.
+    expect(plugin(push, 'expo-widgets')?.enablePushNotifications).toBe(false);
   });
 
-  it('rejects an unknown OVP_IOS_PERSONAL_TEAM instead of adding push entitlements', () => {
-    expect(load({ OVP_IOS_PERSONAL_TEAM: '0' }).extra?.personalTeam).toBe(false);
-    expect(() => load({ OVP_IOS_PERSONAL_TEAM: 'true' })).toThrow('OVP_IOS_PERSONAL_TEAM must be "1", "0" or empty');
+  it('rejects an unknown OVP_IOS_PUSH instead of guessing', () => {
+    expect(() => load({ OVP_IOS_PUSH: 'true' })).toThrow('OVP_IOS_PUSH must be "1", "0" or empty');
   });
 
   it('declares three widgets on both platforms and no live-activity push', () => {
@@ -136,33 +138,67 @@ describe('native configuration', () => {
     }
   });
 
-  it('adds the background task and release signing plugins after the earlier ones', () => {
+  it('adds the plan-4 plugins after the earlier ones', () => {
     const names = pluginNames(load());
-    expect(names).toEqual(expect.arrayContaining(['expo-background-task', './plugins/withReleaseSigning']));
-    expect(names.indexOf('./plugins/withAndroidDataRules')).toBeGreaterThanOrEqual(0);
+    const earlier = names.indexOf('./plugins/withAndroidDataRules');
+    expect(earlier).toBeGreaterThanOrEqual(0);
+    for (const name of ['expo-notifications', 'expo-widgets', 'expo-background-task', './plugins/withReleaseSigning']) {
+      expect(names.indexOf(name)).toBeGreaterThan(earlier);
+    }
   });
 
-  // expo-file-system declares WRITE_EXTERNAL_STORAGE (Android 12 and lower).
-  // The app only writes to its own cache, which needs no permission.
-  it('blocks the external-storage write permission expo-file-system brings, in both channels', () => {
+  // expo-file-system declares WRITE_EXTERNAL_STORAGE (Android 12 and lower);
+  // the app only writes to its own cache, which needs no permission. P4-r:
+  // SYSTEM_ALERT_WINDOW (an Expo template default, "display over other apps")
+  // and AD_ID (in case a Play-services library merges it) are never used.
+  it('blocks permissions the app never uses, in both channels', () => {
     for (const channel of ['direct', 'store']) {
-      expect(load({ OVP_CHANNEL: channel }).android?.blockedPermissions).toContain(
-        'android.permission.WRITE_EXTERNAL_STORAGE',
+      expect(load({ OVP_CHANNEL: channel }).android?.blockedPermissions).toEqual(
+        expect.arrayContaining([
+          'android.permission.WRITE_EXTERNAL_STORAGE',
+          'android.permission.SYSTEM_ALERT_WINDOW',
+          'com.google.android.gms.permission.AD_ID',
+        ]),
+      );
+      expect(load({ OVP_CHANNEL: channel }).android?.permissions ?? []).not.toContain(
+        'android.permission.SYSTEM_ALERT_WINDOW',
       );
     }
   });
 
-  it('enables FCM only when google-services.json exists', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'ovp-gs-'));
-    const file = join(dir, 'google-services.json');
-    writeFileSync(file, '{}');
-    const withFcm = load({ OVP_GOOGLE_SERVICES_FILE: file });
-    expect(withFcm.android?.googleServicesFile).toBe(file);
-    expect(withFcm.extra?.fcm).toBe(true);
+  describe('google-services.json', () => {
+    let dir: string;
+    beforeEach(() => {
+      dir = mkdtempSync(join(tmpdir(), 'ovp-gs-'));
+    });
+    afterEach(() => {
+      rmSync(dir, { recursive: true, force: true });
+    });
 
-    const without = load();
-    expect(without.android?.googleServicesFile).toBeUndefined();
-    expect(without.extra?.fcm).toBe(false);
+    it('enables FCM only when the file exists', () => {
+      const file = join(dir, 'google-services.json');
+      writeFileSync(file, '{}');
+      const withFcm = load({ OVP_GOOGLE_SERVICES_FILE: file });
+      expect(withFcm.android?.googleServicesFile).toBe(file);
+      expect(withFcm.extra?.fcm).toBe(true);
+
+      // The default build follows whatever mobile/google-services.json is there.
+      const fallback = googleServicesFile({});
+      const without = load();
+      expect(without.android?.googleServicesFile).toBe(fallback ?? undefined);
+      expect(without.extra?.fcm).toBe(fallback !== null);
+    });
+
+    it('falls back to google-services.json in the project directory', () => {
+      expect(googleServicesFile({}, dir)).toBeNull();
+      writeFileSync(join(dir, 'google-services.json'), '{}');
+      expect(googleServicesFile({}, dir)).toBe(join(dir, 'google-services.json'));
+    });
+
+    it('resolves a relative OVP_GOOGLE_SERVICES_FILE against the project, not the working directory', () => {
+      writeFileSync(join(dir, 'firebase.json'), '{}');
+      expect(googleServicesFile({ OVP_GOOGLE_SERVICES_FILE: 'firebase.json' }, dir)).toBe(join(dir, 'firebase.json'));
+    });
   });
 
   it('fails loudly when an explicit google-services.json path is missing', () => {

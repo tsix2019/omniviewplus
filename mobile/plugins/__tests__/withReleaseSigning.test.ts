@@ -68,6 +68,14 @@ describe('applyReleaseSigning', () => {
     expect(out.match(/signingConfig signingConfigs\.debug$/gm)).toHaveLength(1);
   });
 
+  // Review M1: a value such as "true" must not quietly fall back to the debug key.
+  it('stops the Gradle build on an unknown OVP_ANDROID_UNSIGNED_RELEASE', () => {
+    const out = applyReleaseSigning(TEMPLATE);
+    expect(out).toContain("def ovpUnsigned = System.getenv('OVP_ANDROID_UNSIGNED_RELEASE') ?: ''");
+    expect(out).toContain("if (!(ovpUnsigned in ['', '0', '1'])) {");
+    expect(out).toContain('throw new GradleException(');
+  });
+
   it('keeps debug builds on the debug key', () => {
     const out = applyReleaseSigning(TEMPLATE);
     expect(out).toContain('        debug {\n            signingConfig signingConfigs.debug\n        }');
