@@ -1,0 +1,12 @@
+#!/bin/sh
+# Stops an installation whose wizard answers are unusable, before DSM
+# installs anything: when preinst fails, DSM aborts and leaves no broken
+# package behind (a failing postinst would mark the package as broken).
+# Upgrades show no wizard and keep the existing settings.
+# shellcheck source-path=SCRIPTDIR source=common
+. "$(dirname "$0")/common"
+
+if [ -n "${wizard_hub:-}" ] || [ "${SYNOPKG_PKG_STATUS:-}" = INSTALL ]; then
+  check_wizard || exit 1
+fi
+exit 0

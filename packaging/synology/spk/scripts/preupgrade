@@ -1,0 +1,4 @@
+#!/bin/sh
+# Nothing to do: the package keeps no state outside its own directories.
+# DSM expects this script to exist.
+exit 0

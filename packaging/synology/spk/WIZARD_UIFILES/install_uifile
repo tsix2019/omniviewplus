@@ -1,0 +1,69 @@
+[
+  {
+    "step_title": "Connect to your OmniViewPlus hub",
+    "invalid_next_disabled": true,
+    "items": [
+      {
+        "desc": "Enter the address of your hub and one token. In the panel, Settings > Devices > Add device gives a device token for this NAS; New enrollment token gives an enrollment token that several devices can use. The package runs as an unprivileged user, so SMART data, container metrics and btrfs pool details are not available (see the documentation)."
+      },
+      {
+        "type": "textfield",
+        "subitems": [
+          {
+            "key": "wizard_hub",
+            "desc": "Hub address",
+            "defaultValue": "https://",
+            "validator": {
+              "allowBlank": false,
+              "regex": {
+                "expr": "/^https?:\\/\\/[^\\s@\"'\\\\`]+$/",
+                "errorText": "Enter an address that starts with http:// or https://, without spaces, quotes or a user name"
+              }
+            }
+          },
+          {
+            "key": "wizard_name",
+            "desc": "Display name (optional; default: the host name)",
+            "defaultValue": "",
+            "validator": {
+              "allowBlank": true,
+              "regex": {
+                "expr": "/^[^\\u0000-\\u001f\\u007f]*$/",
+                "errorText": "Line breaks and tabs are not allowed"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "type": "password",
+        "subitems": [
+          {
+            "key": "wizard_enroll_token",
+            "desc": "Enrollment token",
+            "defaultValue": "",
+            "validator": {
+              "allowBlank": true,
+              "regex": {
+                "expr": "/^[A-Za-z0-9_-]*$/",
+                "errorText": "Letters, digits, _ and - only"
+              }
+            }
+          },
+          {
+            "key": "wizard_token",
+            "desc": "Or a device token",
+            "defaultValue": "",
+            "validator": {
+              "allowBlank": true,
+              "regex": {
+                "expr": "/^[A-Za-z0-9_-]*$/",
+                "errorText": "Letters, digits, _ and - only"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  }
+]

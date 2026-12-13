@@ -1,0 +1,23 @@
+[
+  {
+    "step_title": "Remove OmniViewPlus Agent",
+    "items": [
+      {
+        "type": "singleselect",
+        "desc": "Keeping the settings lets a reinstalled package report as the same device, as long as the hub address stays the same.",
+        "subitems": [
+          {
+            "key": "wizard_keep_data",
+            "desc": "Keep the settings and the device token",
+            "defaultValue": true
+          },
+          {
+            "key": "wizard_delete_data",
+            "desc": "Delete the settings and the device token",
+            "defaultValue": false
+          }
+        ]
+      }
+    ]
+  }
+]

@@ -1,0 +1,69 @@
+[
+  {
+    "step_title": "连接到 OmniViewPlus 服务端",
+    "invalid_next_disabled": true,
+    "items": [
+      {
+        "desc": "填写服务端地址和一个令牌。在面板的「设置 → 设备」中，「添加设备」给出这台 NAS 专用的设备令牌；「新建注册令牌」给出可供多台设备使用的注册令牌。本套件以无特权用户运行，读不到 SMART 数据、容器指标和 btrfs 存储池详情（见文档）。"
+      },
+      {
+        "type": "textfield",
+        "subitems": [
+          {
+            "key": "wizard_hub",
+            "desc": "服务端地址",
+            "defaultValue": "https://",
+            "validator": {
+              "allowBlank": false,
+              "regex": {
+                "expr": "/^https?:\\/\\/[^\\s@\"'\\\\`]+$/",
+                "errorText": "请填写以 http:// 或 https:// 开头的地址，不能含空格、引号或用户名"
+              }
+            }
+          },
+          {
+            "key": "wizard_name",
+            "desc": "显示名（可选，默认为主机名）",
+            "defaultValue": "",
+            "validator": {
+              "allowBlank": true,
+              "regex": {
+                "expr": "/^[^\\u0000-\\u001f\\u007f]*$/",
+                "errorText": "不能包含换行符或制表符"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "type": "password",
+        "subitems": [
+          {
+            "key": "wizard_enroll_token",
+            "desc": "注册令牌",
+            "defaultValue": "",
+            "validator": {
+              "allowBlank": true,
+              "regex": {
+                "expr": "/^[A-Za-z0-9_-]*$/",
+                "errorText": "只能包含字母、数字、_ 和 -"
+              }
+            }
+          },
+          {
+            "key": "wizard_token",
+            "desc": "或设备令牌",
+            "defaultValue": "",
+            "validator": {
+              "allowBlank": true,
+              "regex": {
+                "expr": "/^[A-Za-z0-9_-]*$/",
+                "errorText": "只能包含字母、数字、_ 和 -"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  }
+]

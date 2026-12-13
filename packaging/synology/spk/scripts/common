@@ -1,0 +1,86 @@
+# shellcheck shell=sh
+# Functions shared by the package scripts, which source this file (DSM runs
+# every script as the package user, see conf/privilege; SynoCommunity's
+# packages keep shared code in scripts/ the same way).
+#
+# The installation wizard's answers arrive as the environment variables
+# wizard_hub, wizard_enroll_token, wizard_token and wizard_name. check_wizard
+# checks them before anything is written:
+#   - the hub address starts with http:// or https://, has no user name or
+#     password (decision P3-r) and holds only printable ASCII without quotes,
+#     backslashes or backquotes;
+#   - the tokens use the hub's alphabet: letters, digits, "_" and "-";
+#   - the display name has no line break or other control character.
+# Messages never repeat a value: the address may carry a password and the
+# tokens are secrets.
+
+LC_ALL=C
+export LC_ALL
+
+# tell MESSAGE shows MESSAGE in Package Center and on standard error.
+tell() {
+  if [ -n "${SYNOPKG_TEMP_LOGFILE:-}" ]; then
+    printf '%s\n' "$1" >"$SYNOPKG_TEMP_LOGFILE"
+  fi
+  printf '%s\n' "$1" >&2
+}
+
+valid_hub() {
+  case "$1" in
+    http://?* | https://?*) ;;
+    *) return 1 ;;
+  esac
+  case "$1" in
+    *[!!-~]* | *[\"\'\\\`]*) return 1 ;;
+  esac
+  return 0
+}
+
+valid_token() {
+  case "$1" in
+    *[!A-Za-z0-9_-]*) return 1 ;;
+  esac
+  return 0
+}
+
+valid_name() {
+  case "$1" in
+    *[[:cntrl:]]*) return 1 ;;
+  esac
+  return 0
+}
+
+# check_wizard checks the wizard's answers; on a problem it tells the user
+# and returns 1. An installation needs a token, unless the var directory
+# (kept on uninstall) holds the state of an earlier enrollment; whether that
+# saved token belongs to this hub address is for the agent to decide.
+check_wizard() {
+  if [ -z "${wizard_hub:-}" ]; then
+    tell "Enter the hub address."
+    return 1
+  fi
+  case "$wizard_hub" in
+    *@*)
+      tell "The hub address must not contain a user name or password: the agent signs in with its token."
+      return 1
+      ;;
+  esac
+  if ! valid_hub "$wizard_hub"; then
+    tell "The hub address must start with http:// or https:// and must not contain spaces, quotes or other special characters."
+    return 1
+  fi
+  if ! valid_token "${wizard_enroll_token:-}" || ! valid_token "${wizard_token:-}"; then
+    tell "A token may contain only letters, digits, _ and -. Copy it again from the panel."
+    return 1
+  fi
+  if ! valid_name "${wizard_name:-}"; then
+    tell "The display name must not contain line breaks, tabs or other control characters."
+    return 1
+  fi
+  if [ -z "${wizard_token:-}${wizard_enroll_token:-}" ] &&
+    [ ! -s "${SYNOPKG_PKGVAR:-/nonexistent}/state/state.json" ]; then
+    tell "Enter an enrollment token or a device token. In the panel, Settings > Devices > Add device gives a device token for this NAS; New enrollment token gives an enrollment token that several devices can use."
+    return 1
+  fi
+  return 0
+}

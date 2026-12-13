@@ -1,0 +1,23 @@
+[
+  {
+    "step_title": "移除 OmniViewPlus 采集端",
+    "items": [
+      {
+        "type": "singleselect",
+        "desc": "保留设置后，只要服务端地址不变，重新安装的套件会以同一台设备上报。",
+        "subitems": [
+          {
+            "key": "wizard_keep_data",
+            "desc": "保留设置与设备令牌",
+            "defaultValue": true
+          },
+          {
+            "key": "wizard_delete_data",
+            "desc": "删除设置与设备令牌",
+            "defaultValue": false
+          }
+        ]
+      }
+    ]
+  }
+]

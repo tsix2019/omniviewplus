@@ -1,0 +1,87 @@
+#!/bin/sh
+# Starts, stops and reports the OmniViewPlus agent for Synology Package
+# Center. DSM runs this script as the package user (conf/privilege). The
+# package only places the binary and passes its settings; it never updates
+# the agent: OVP_INSTALL_TYPE=package makes the agent report new versions
+# instead of replacing itself. DSM does not restart the agent if it exits.
+# shellcheck source-path=SCRIPTDIR source=common
+. "$(dirname "$0")/common"
+
+PKGVAR="${SYNOPKG_PKGVAR:-/var/packages/OmniViewPlusAgent/var}"
+PKGDEST="${SYNOPKG_PKGDEST:-/var/packages/OmniViewPlusAgent/target}"
+BIN="$PKGDEST/bin/ovp-agent"
+CONFIG="$PKGVAR/config.yaml"
+PID_FILE="$PKGVAR/ovp-agent.pid"
+LOG_FILE="$PKGVAR/ovp-agent.log"
+LOG_MAX_KB=1024
+
+# agent_pid prints the agent's process ID and succeeds when the pid file
+# names a live process running this package's binary. A stale or edited pid
+# file is never acted on: "kill -TERM -1" would end every process of the
+# package user, and a reused ID may belong to another program. An exited
+# agent that has not been reaped has an empty command line.
+agent_pid() {
+  [ -f "$PID_FILE" ] || return 1
+  pid=$(cat "$PID_FILE" 2>/dev/null) || return 1
+  case "$pid" in
+    '' | *[!0-9]*) return 1 ;;
+  esac
+  cmdline=$(tr '\000' ' ' 2>/dev/null <"/proc/$pid/cmdline") || return 1
+  case "$cmdline" in
+    *"$BIN run "*) printf '%s\n' "$pid" ;;
+    *) return 1 ;;
+  esac
+}
+
+start() {
+  if agent_pid >/dev/null; then
+    return 0
+  fi
+  if [ ! -f "$CONFIG" ]; then
+    tell "$CONFIG is missing. Reinstall the package and enter the hub address and a token."
+    return 1
+  fi
+  umask 027
+  [ -d "$PKGVAR/state" ] || mkdir -m 700 "$PKGVAR/state"
+  if [ -f "$LOG_FILE" ] && [ "$(du -k "$LOG_FILE" | cut -f1)" -gt "$LOG_MAX_KB" ]; then
+    mv -f "$LOG_FILE" "$LOG_FILE.1"
+  fi
+  # The token stays in config.yaml (0600); only its path is on the command
+  # line.
+  OVP_INSTALL_TYPE=package OVP_STATE_DIR="$PKGVAR/state" \
+    nohup "$BIN" run --config "$CONFIG" >>"$LOG_FILE" 2>&1 </dev/null &
+  echo $! >"$PID_FILE"
+  sleep 2
+  if ! agent_pid >/dev/null; then
+    rm -f "$PID_FILE"
+    tell "The agent stopped right after starting. See $LOG_FILE: $(tail -n 3 "$LOG_FILE" 2>/dev/null)"
+    return 1
+  fi
+}
+
+stop() {
+  if ! pid=$(agent_pid); then
+    rm -f "$PID_FILE"
+    return 0
+  fi
+  kill -TERM "$pid" 2>/dev/null
+  i=0
+  while agent_pid >/dev/null && [ "$i" -lt 10 ]; do
+    sleep 1
+    i=$((i + 1))
+  done
+  if agent_pid >/dev/null; then
+    kill -KILL "$pid" 2>/dev/null || true
+  fi
+  rm -f "$PID_FILE"
+}
+
+case "${1:-}" in
+  start) start ;;
+  stop) stop ;;
+  status)
+    if agent_pid >/dev/null; then exit 0; else exit 3; fi
+    ;;
+  prestart | prestop) exit 0 ;;
+  *) exit 1 ;;
+esac

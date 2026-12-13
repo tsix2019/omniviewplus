@@ -1,0 +1,19 @@
+#!/bin/sh
+# Removes the configuration and the device token when the user chose so in
+# the uninstall wizard. DSM keeps the var directory otherwise, so that a
+# reinstalled package reports as the same device. Upgrades also run this
+# script, without that choice, and keep everything.
+VAR="${SYNOPKG_PKGVAR:-}"
+
+if [ "${SYNOPKG_PKG_STATUS:-}" != UPGRADE ] && [ "${wizard_delete_data:-}" = true ]; then
+  case "$VAR" in
+    /?*)
+      # The trailing slash follows a var directory that is a link (DSM may
+      # link it to /volumeN/@appdata); find -delete follows no other link.
+      if [ -d "$VAR" ] && [ "$(cd "$VAR" && pwd -P)" != / ]; then
+        find "$VAR/" -mindepth 1 -delete || true
+      fi
+      ;;
+  esac
+fi
+exit 0

@@ -1,0 +1,53 @@
+#!/bin/sh
+# Writes the agent's configuration file from the installation wizard:
+# $SYNOPKG_PKGVAR/config.yaml (/var/packages/OmniViewPlusAgent/var), mode
+# 0600, holding the agent's own keys hub, token, enroll_token and name.
+# Upgrades show no wizard, so the existing file is kept. The answers are
+# checked again (preinst checked them first) and every value is written as a
+# YAML double-quoted string.
+# shellcheck source-path=SCRIPTDIR source=common
+. "$(dirname "$0")/common"
+
+VAR="${SYNOPKG_PKGVAR:?}"
+CONFIG="$VAR/config.yaml"
+
+# quote prints VALUE as a YAML double-quoted string. check_wizard has
+# rejected control characters, so escaping \ and " is enough.
+quote() {
+  printf '"%s"' "$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+}
+
+umask 077
+[ -d "$VAR/state" ] || mkdir -m 700 "$VAR/state" || {
+  tell "Cannot create $VAR/state."
+  exit 1
+}
+
+if [ -z "${wizard_hub:-}" ] && [ "${SYNOPKG_PKG_STATUS:-}" != INSTALL ]; then
+  exit 0
+fi
+check_wizard || exit 1
+
+tmp=$(mktemp "$VAR/.config.yaml.XXXXXX") || {
+  tell "Cannot write the settings to $VAR."
+  exit 1
+}
+if {
+  printf '# Written by the package installer. Restart the package after editing.\n'
+  printf '# Reference: https://tsix2019.github.io/omniviewplus/reference/agent-config\n'
+  printf 'hub: %s\n' "$(quote "$wizard_hub")"
+  if [ -n "${wizard_token:-}" ]; then
+    printf 'token: %s\n' "$(quote "$wizard_token")"
+  fi
+  if [ -n "${wizard_enroll_token:-}" ]; then
+    printf 'enroll_token: %s\n' "$(quote "$wizard_enroll_token")"
+  fi
+  if [ -n "${wizard_name:-}" ]; then
+    printf 'name: %s\n' "$(quote "$wizard_name")"
+  fi
+} >"$tmp" && chmod 600 "$tmp" && mv -f "$tmp" "$CONFIG"; then
+  exit 0
+fi
+rm -f "$tmp"
+tell "Cannot write the settings to $CONFIG."
+exit 1
