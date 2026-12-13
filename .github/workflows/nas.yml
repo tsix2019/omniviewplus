@@ -33,7 +33,10 @@ name: nas
 #   that reaches the runner's ACTIONS_RUNTIME_TOKEN). So the packages and
 #   casaos jobs pass the SHA-256 of every file they built as job outputs,
 #   which other jobs cannot change, and the upload job attaches nothing that
-#   does not match them. Artifacts are uploaded with overwrite: false.
+#   does not match them, each artifact checked in its own directory against
+#   its own job's output. Artifacts are uploaded with overwrite: false. The
+#   store, built by a third-party action, is also parsed and checked by
+#   packaging/casaos/storecheck in a job of its own (store-check).
 # - Vendor tools (QDK's qbuild, fnpack, the TrueNAS catalog's ci.py) run only
 #   in jobs without secrets and with a read-only token. qbuild and fnpack run
 #   in containers without network. Every checkout keeps no credentials
@@ -215,7 +218,9 @@ jobs:
     if: >-
       !cancelled() && needs.mode.outputs.mode == 'check' &&
       github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
+    # The Python of packaging/truenas/ci-requirements.txt (3.12, Ubuntu
+    # 24.04): a newer runner Python would no longer match its wheels.
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
     steps:
@@ -509,9 +514,68 @@ jobs:
           retention-days: 7
           overwrite: false
 
+  # Release mode only. Checks the store the third-party builder made, in a
+  # fresh job that runs only this repository's code (no third-party action,
+  # no cache): the archive must match the casaos job's hash output and pass
+  # packaging/casaos/storecheck, which parses every JSON and YAML file and
+  # requires every image to be one of this release's two images. The upload
+  # job attaches the store only if this job succeeded, and only the file with
+  # the same hash.
+  store-check:
+    name: Check the app store
+    needs: [mode, casaos]
+    if: needs.mode.outputs.mode == 'release'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.mode.outputs.version }}
+      STORE_SHA256: ${{ needs.casaos.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: casaos-store
+          path: store
+
+      - name: Check the store against its hash and its content
+        run: |
+          set -eu
+          case "$STORE_SHA256" in
+            '' | *[!0-9a-f]*)
+              echo "::error::the casaos job's sha256 output is not one SHA-256"
+              exit 1
+              ;;
+          esac
+          if [ "${#STORE_SHA256}" -ne 64 ]; then
+            echo "::error::the casaos job's sha256 output is not one SHA-256"
+            exit 1
+          fi
+          if [ "$(find store -mindepth 1 | wc -l)" -ne 1 ] ||
+            [ -z "$(find store -mindepth 1 -maxdepth 1 -type f -name casaos-store.tar.gz)" ]; then
+            echo "::error::the casaos-store artifact must hold casaos-store.tar.gz and nothing else"
+            exit 1
+          fi
+          if [ "$(sha256sum store/casaos-store.tar.gz | cut -d ' ' -f 1)" != "$STORE_SHA256" ]; then
+            echo "::error::casaos-store.tar.gz does not match the casaos job's hash"
+            exit 1
+          fi
+          go run ./packaging/casaos/storecheck -version "$VERSION" store/casaos-store.tar.gz
+
   # Release mode only: the one job that can write to the release. It checks
   # out nothing and runs no repository or vendor code, only gh. It attaches
-  # what the packages and casaos jobs built (each one if it succeeded), and
+  # what the packages job built if it succeeded, and the store if the
+  # store-check job succeeded (also when packages failed: the store does not
+  # depend on the packages, and it is bound to its own hash and checked on
+  # its own; a QDK or fnpack outage need not hold it back), and
   # only to the published, non-pre-release release of this run's tag whose
   # tag still points at this run's commit. It never touches SHA256SUMS or
   # SHA256SUMS.sig. Files of the same names are replaced (--clobber) only
@@ -519,10 +583,10 @@ jobs:
   # run of this workflow from the tag.
   upload:
     name: Attach to the release
-    needs: [mode, packages, casaos]
+    needs: [mode, packages, casaos, store-check]
     if: >-
       !cancelled() && needs.mode.outputs.mode == 'release' &&
-      (needs.packages.result == 'success' || needs.casaos.result == 'success')
+      (needs.packages.result == 'success' || needs.store-check.result == 'success')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -532,20 +596,22 @@ jobs:
       VERSION: ${{ needs.mode.outputs.version }}
       PACKAGES: ${{ needs.packages.result }}
       MANIFEST: ${{ needs.packages.outputs.manifest }}
-      STORE: ${{ needs.casaos.result }}
+      STORE: ${{ needs.store-check.result }}
       STORE_SHA256: ${{ needs.casaos.outputs.sha256 }}
     steps:
+      # Each artifact in its own directory, and each one only if the job
+      # that recorded its hashes succeeded.
       - uses: actions/download-artifact@v8
         if: needs.packages.result == 'success'
         with:
           name: nas-packages
-          path: files
+          path: pkgs
 
       - uses: actions/download-artifact@v8
-        if: needs.casaos.result == 'success'
+        if: needs.store-check.result == 'success'
         with:
           name: casaos-store
-          path: files
+          path: store
 
       - name: Check the release
         env:
@@ -575,80 +641,74 @@ jobs:
             exit 1
           fi
 
-      # The downloaded artifacts must be exactly the files of the job
-      # outputs, byte for byte: the packages job's manifest and the casaos
-      # job's hash. Only the release's NAS file names are allowed, so
-      # SHA256SUMS and SHA256SUMS.sig can never be among them.
+      # Each directory must be exactly the files of its own job output, byte
+      # for byte. pkgs/: the names and hashes of the packages job's manifest,
+      # which may name only this version's spk, qpkg and fpk files. store/:
+      # casaos-store.tar.gz alone, with the casaos job's hash, which must be
+      # exactly one SHA-256. So neither job can add files to the other's set,
+      # and SHA256SUMS or SHA256SUMS.sig can never be attached. Writes the
+      # paths to attach and their names.
       - name: Check the files against the hashes of the jobs that built them
         run: |
           set -eu
-          m="$RUNNER_TEMP/manifest"
-          : >"$m"
-          if [ "$PACKAGES" = success ]; then printf '%s\n' "$MANIFEST" >>"$m"; fi
-          if [ "$STORE" = success ]; then printf '%s  casaos-store.tar.gz\n' "$STORE_SHA256" >>"$m"; fi
-          v=$(printf '%s' "$VERSION" | sed 's/\./\\./g')
-          names="omniviewplus-agent_${v}_synology_(x86_64|aarch64|armv7)\.spk|omniviewplus-agent_${v}_qnap_(x86_64|arm_64)\.qpkg"
-          names="$names|omniviewplus-(hub|agent)_${v}_fnos_unsigned\.fpk|casaos-store\.tar\.gz"
-          if [ "$(grep -c -v -E -x "[0-9a-f]{64}  ($names)" "$m" || true)" -ne 0 ]; then
-            echo "::error::the job outputs list a file name or hash this workflow does not attach:"
+          : >"$RUNNER_TEMP/attach"
+          : >"$RUNNER_TEMP/have"
+          if [ "$PACKAGES" = success ]; then
+            m="$RUNNER_TEMP/manifest"
+            printf '%s\n' "$MANIFEST" >"$m"
+            v=$(printf '%s' "$VERSION" | sed 's/\./\\./g')
+            names="omniviewplus-agent_${v}_synology_(x86_64|aarch64|armv7)\.spk|omniviewplus-agent_${v}_qnap_(x86_64|arm_64)\.qpkg"
+            names="$names|omniviewplus-(hub|agent)_${v}_fnos_unsigned\.fpk"
+            if [ "$(grep -c -v -E -x "[0-9a-f]{64}  ($names)" "$m" || true)" -ne 0 ]; then
+              echo "::error::the packages job's manifest lists a file name or hash this workflow does not attach:"
+              cat "$m"
+              exit 1
+            fi
+            cut -c 67- "$m" | LC_ALL=C sort >"$RUNNER_TEMP/want"
+            if [ -n "$(uniq -d "$RUNNER_TEMP/want")" ]; then
+              echo "::error::the packages job's manifest lists a file twice"
+              exit 1
+            fi
+            find pkgs -mindepth 1 -maxdepth 1 -type f -size +0 -printf '%f\n' | LC_ALL=C sort >"$RUNNER_TEMP/got"
+            test "$(find pkgs -mindepth 1 | wc -l)" -eq "$(wc -l <"$RUNNER_TEMP/got")"
+            diff "$RUNNER_TEMP/want" "$RUNNER_TEMP/got"
+            (cd pkgs && sha256sum --check --strict --quiet "$m")
+            sed 's#^#pkgs/#' "$RUNNER_TEMP/want" >>"$RUNNER_TEMP/attach"
+            cat "$RUNNER_TEMP/want" >>"$RUNNER_TEMP/have"
+            echo "the packages match the packages job's manifest:"
             cat "$m"
+          elif [ -e pkgs ]; then
+            echo "::error::the packages job did not succeed, so no package file is attached"
             exit 1
           fi
-          cut -c 67- "$m" | LC_ALL=C sort >"$RUNNER_TEMP/want"
-          if [ -n "$(uniq -d "$RUNNER_TEMP/want")" ]; then
-            echo "::error::the job outputs list a file twice"
-            exit 1
-          fi
-          find files -mindepth 1 -maxdepth 1 -type f -size +0 -printf '%f\n' | LC_ALL=C sort >"$RUNNER_TEMP/have"
-          test "$(find files -mindepth 1 | wc -l)" -eq "$(wc -l <"$RUNNER_TEMP/have")"
-          diff "$RUNNER_TEMP/want" "$RUNNER_TEMP/have"
-          (cd files && sha256sum --check --strict --quiet "$m")
-          echo "every file matches the hash its job recorded:"
-          cat "$m"
-
-      # Defence in depth for the store, which the third-party builder made
-      # and which has no signature: the archive holds only regular files and
-      # directories below casaos/, and every image it names is one of this
-      # release's two images (also in JSON or flow-style YAML).
-      - name: Check the app store content
-        if: env.STORE == 'success'
-        run: |
-          set -eu
-          a=files/casaos-store.tar.gz
-          work=$(mktemp -d)
-          tar -tzf "$a" >"$work/names"
-          tar -tvzf "$a" | cut -c1 >"$work/types"
-          test -s "$work/names"
-          test "$(wc -l <"$work/names")" -eq "$(wc -l <"$work/types")"
-          if grep -qvE '^[-d]$' "$work/types"; then
-            echo "::error::casaos-store.tar.gz has entries that are not regular files or directories"
-            exit 1
-          fi
-          while IFS= read -r name; do
-            case "$name" in
-              /* | ../* | */../* | */.. | .. | *\\*)
-                echo "::error::casaos-store.tar.gz has an unsafe path"
-                exit 1
-                ;;
-              casaos | casaos/*) ;;
-              *)
-                echo "::error::casaos-store.tar.gz has paths outside casaos/"
+          if [ "$STORE" = success ]; then
+            case "$STORE_SHA256" in
+              '' | *[!0-9a-f]*)
+                echo "::error::the casaos job's sha256 output is not one SHA-256"
                 exit 1
                 ;;
             esac
-          done <"$work/names"
-          mkdir "$work/x"
-          tar -xzf "$a" -C "$work/x" --no-same-owner --no-same-permissions
-          test -s "$work/x/casaos/store.json"
-          grep -rahoE "\"?image\"?[[:space:]]*:[[:space:]]*[\"']?[^\"',}[:space:]]*" "$work/x" |
-            sed -E "s/^\"?image\"?[[:space:]]*:[[:space:]]*[\"']?//" >"$work/images" || true
-          test -s "$work/images"
-          v=$(printf '%s' "$VERSION" | sed 's/\./\\./g')
-          if grep -v -E -x "ghcr\.io/tsix2019/omniviewplus-(hub|agent):$v" "$work/images"; then
-            echo "::error::the app store names images other than ghcr.io/tsix2019/omniviewplus-{hub,agent}:$VERSION (above)"
+            if [ "${#STORE_SHA256}" -ne 64 ]; then
+              echo "::error::the casaos job's sha256 output is not one SHA-256"
+              exit 1
+            fi
+            if [ "$(find store -mindepth 1 | wc -l)" -ne 1 ] ||
+              [ -z "$(find store -mindepth 1 -maxdepth 1 -type f -name casaos-store.tar.gz)" ]; then
+              echo "::error::the casaos-store artifact must hold casaos-store.tar.gz and nothing else"
+              exit 1
+            fi
+            if [ "$(sha256sum store/casaos-store.tar.gz | cut -d ' ' -f 1)" != "$STORE_SHA256" ]; then
+              echo "::error::casaos-store.tar.gz does not match the casaos job's hash"
+              exit 1
+            fi
+            echo store/casaos-store.tar.gz >>"$RUNNER_TEMP/attach"
+            echo casaos-store.tar.gz >>"$RUNNER_TEMP/have"
+            echo "the store matches the casaos job's hash $STORE_SHA256"
+          elif [ -e store ]; then
+            echo "::error::the store was not checked, so it is not attached"
             exit 1
           fi
-          echo "images in the store: $(sort -u "$work/images" | tr '\n' ' ')"
+          test -s "$RUNNER_TEMP/attach"
 
       - name: Attach
         id: attach
@@ -667,9 +727,9 @@ jobs:
               exit 1
             fi
           fi
-          while IFS= read -r name; do
-            set -- "$@" "files/$name"
-          done <"$RUNNER_TEMP/have"
+          while IFS= read -r file; do
+            set -- "$@" "$file"
+          done <"$RUNNER_TEMP/attach"
           gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" "$@"
           if grep -qx casaos-store.tar.gz "$RUNNER_TEMP/have"; then
             echo "store=true" >>"$GITHUB_OUTPUT"

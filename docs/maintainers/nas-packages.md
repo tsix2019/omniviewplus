@@ -63,14 +63,27 @@ These rules match `release.yml` and the "Rules for the workflow" in
   code that reaches the runner's `ACTIONS_RUNTIME_TOKEN`, can replace an
   artifact of the run. So the `packages` job passes the SHA-256 of every
   package as a job output (`manifest`), and the `casaos` job does the same
-  for the store (`sha256`). Other jobs cannot change job outputs. The
-  `upload` job attaches only files whose names and hashes match exactly.
-  Artifacts are uploaded with `overwrite: false`. The `casaos` job, which
+  for the store (`sha256`). Other jobs cannot change job outputs.
+- The `upload` job downloads each artifact into its own directory. It
+  attaches the packages only if the `packages` job succeeded, and only the
+  manifest's names and hashes. The manifest may name only this version's spk,
+  qpkg and fpk files.
+- It attaches the store only if the `store-check` job succeeded. The store
+  must be `casaos-store.tar.gz` alone, and the `casaos` job's hash must be
+  exactly one SHA-256. So neither job can add files to the other's set.
+- Artifacts are uploaded with `overwrite: false`. The `casaos` job, which
   runs a third-party action, starts only after `packages` has finished.
   The TrueNAS job, which runs third-party Python code, does the same.
+- In check mode, that TrueNAS job can still rewrite the pull request's
+  `nas-packages` test artifact. Treat that artifact as untrusted, for
+  example when testing on a NAS.
+- The store may still be attached when `packages` failed. It does not depend
+  on the packages, and it is bound to its own hash and checked on its own, so
+  a QDK or fnpack outage does not hold it back.
 - The TrueNAS catalog's Python packages are installed only from
   `packaging/truenas/ci-requirements.txt`, with `--require-hashes` and
-  wheels only. That job runs on pull requests only, never on `main`.
+  wheels only. That job runs on pull requests only, never on `main`. It runs
+  on `ubuntu-24.04`, the Python (3.12) the lock is resolved for.
 - Every checkout uses `persist-credentials: false`. No job restores a cache
   (`setup-go` with `cache: false`). No step uses `set -x`.
 - The `upload` job attaches files only to the release of the run's own tag,
@@ -173,12 +186,18 @@ it under `/casaos/`. Users add
 `https://tsix2019.github.io/omniviewplus/casaos/store.json`.
 
 Unlike the OpenWrt feed, the store has no integrity anchor. It is not in
-the signed `SHA256SUMS`, and a third-party action builds it. Before the
-`upload` job attaches the store, it:
+the signed `SHA256SUMS`, and a third-party action builds it. So the
+`store-check` job checks it before the `upload` job may attach it. That job
+runs only this repository's code. It checks the archive against the `casaos`
+job's hash, then runs `packaging/casaos/storecheck`, which:
 
-- checks the archive's shape;
-- requires every image the store names to be
-  `ghcr.io/tsix2019/omniviewplus-{hub,agent}:<version>`.
+- allows only regular files and directories with clean names below
+  `casaos/`;
+- parses every JSON and YAML file;
+- requires every `image` key (in any quoting style, and through escapes,
+  aliases and merge keys) to be
+  `ghcr.io/tsix2019/omniviewplus-{hub,agent}:<version>`;
+- refuses any other file type than pictures.
 
 A release with OpenWrt packages starts `site.yml` twice, once from
 `release.yml` and once from `nas.yml`; the second deploy carries both.
