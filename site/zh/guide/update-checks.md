@@ -31,6 +31,7 @@ OmniViewPlus 通过 GitHub Releases 检查新版本。本页说明会发送什�
 |---|---|
 | 二进制 | 执行 `ovp-hub update`，脚本安装时以服务用户执行（`sudo -u ovp-hub /opt/ovp-hub/ovp-hub update`，要写完整路径，因为 `sudo` 的 `secure_path` 可能不包含 `/usr/local/bin`；以 root 运行时，它会拒绝运行服务用户可能替换过的二进制，除非加上 `--force`）：检查、下载对应系统的压缩包、校验并替换二进制，旧版本保留为 `.bak` 文件。命令本身不重启服务端：完成后请重启服务（systemd 服务执行 `sudo systemctl restart ovp-hub`）。新版本首次启动、迁移数据库之前，会把数据库复制为旁边的 `ovp.db.pre-update-<version>`，这需要能容纳一份同样大小副本的可用磁盘空间；空间不足时启动失败，并换回旧二进制。如果新版本启动失败，会自动换回旧二进制，用这份副本恢复数据库，并以退出码 11 退出。新版本正常运行后，副本会被删除。`ovp-hub update --check` 只报告是否有新版本 |
 | Docker | 拉取新镜像并重建容器。此时 `ovp-hub update` 只打印最新版本和应使用的 `docker pull` 命令 |
+| 软件包（`OVP_INSTALL_TYPE=package`，由平台软件包设置） | 通过软件包升级。此时 `ovp-hub update` 只打印最新版本，并提示使用包管理器 |
 
 压缩包里还带有全部架构的采集端二进制，新版服务端会用它们来响应面板中的采集端升级。
 
@@ -43,6 +44,7 @@ OmniViewPlus 通过 GitHub Releases 检查新版本。本页说明会发送什�
   - systemd，且采用 v0.4 起的 root 布局（见 [systemd 上的升级助手](/zh/guide/install-script#upgrade-helper)）：以 root 身份运行 `sudo /opt/ovp-agent/ovp-agent update`，然后执行 `sudo systemctl restart ovp-agent`。
   - OpenRC，以及 v0.4 之前安装、尚未转换的 systemd 安装：以拥有该二进制的服务用户身份运行 `sudo -u ovp-agent /opt/ovp-agent/ovp-agent update`。以 root 身份运行时，除非加上 `--force`，它会拒绝运行这个二进制，见[以 root 身份运行采集端](/zh/guide/install-script#root-and-force)。
   - Windows：请改为再次运行 `install.ps1`。
+  - 用包管理器（Homebrew、Scoop、WinGet）安装或作为平台软件包安装的：`ovp-agent update` 只打印如何用包管理器升级，见下文。
 
 通过面板升级时，采集端从你的服务端下载新二进制，试运行一次以确认版本号正确，把旧二进制保留为备份，然后以退出码 10 退出，让服务管理器启动新版本。`ovp-agent install` 安装的采集端服务都配置为任何退出后自动重启。在 systemd 上，替换由归 root 所有的升级助手完成，见 [systemd 上的升级助手](/zh/guide/install-script#upgrade-helper)。
 
@@ -52,7 +54,7 @@ OmniViewPlus 通过 GitHub Releases 检查新版本。本页说明会发送什�
 
 采集端不会降级，上一次升级尚未确认时也不会开始新的升级。
 
-用 Docker 安装的采集端不会替换自身，收到推送的升级时会回复 "managed install"，升级方法是拉取新镜像。
+用 Docker 安装的采集端不会替换自身，收到推送的升级时会回复 "managed install"，升级方法是拉取新镜像。作为平台软件包或用包管理器安装的采集端同样不会替换自身，面板也不为它们提供升级：请用包管理器升级。在 Windows 上，`scoop update` 或 `winget upgrade` 之后，请在管理员窗口中再次执行 `ovp-agent install`，让服务运行新版本，见[包管理器](/zh/guide/install-packages#升级)。
 
 ### 推送升级的签名校验 {#signed-push}
 

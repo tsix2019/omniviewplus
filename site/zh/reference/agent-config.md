@@ -43,7 +43,7 @@
 | `OVP_STATUS_FILE` | `--status-file` | `status_file` | 空 | 每 30 秒及状态变化时把采集端的连接状态以 JSON 写入该文件；为空时不写。OpenWrt 包设为 `/var/run/ovp-agent/status.json`。Windows 不支持：在 Windows 上该设置被忽略并记录一条警告。见[运行状态文件](#status-file) |
 | `OVP_WAN_PING_TARGETS` | `--wan-ping-targets` | `wan_ping_targets` | `223.5.5.5,1.1.1.1` | 路由器采集器：每 30 秒经每个 WAN 接口 ping 这些 IP（最多 4 个，每个 3 包）；不接受主机名。只在 Linux 上使用和校验 |
 
-表外还有两个开关。`--config` 只能用命令行参数设置（见上文）。`OVP_INSTALL_TYPE` 只能用环境变量设置：取值 `docker`、`package`，不设置表示直接使用二进制。Docker 镜像会把它设为 `docker`；取值为 `docker` 或 `package` 时，采集端不会替换自身的二进制，因为二进制归镜像或包管理器管理。通常不需要自己设置它。未设置时，采集端读取 `/usr/share/ovp-agent/install-type`：OpenWrt 包安装这个文件，内容为 `package`，因此在登录 shell 中运行的 `ovp-agent update` 也能识别包安装。取值为 `package` 时，`ovp-agent install` 与 `ovp-agent uninstall` 拒绝运行，因为服务与二进制归包管理器管理。
+表外还有两个开关。`--config` 只能用命令行参数设置（见上文）。`OVP_INSTALL_TYPE` 只能用环境变量设置：取值 `docker`、`package`，不设置表示直接使用二进制。Docker 镜像会把它设为 `docker`；取值为 `docker` 或 `package` 时，采集端不会替换自身的二进制，因为二进制归镜像或包管理器管理。通常不需要自己设置它。未设置时，采集端读取 `/usr/share/ovp-agent/install-type`：OpenWrt 包安装这个文件，内容为 `package`，因此在登录 shell 中运行的 `ovp-agent update` 也能识别包安装。由这个变量或该文件得出 `package` 时，`ovp-agent install` 与 `ovp-agent uninstall` 拒绝运行，因为服务与二进制归包管理器管理。除此之外，如果二进制位于包管理器的目录中（Homebrew 的 `Caskroom` 或 `Cellar`，Scoop 的 `scoop\apps`，WinGet 的 `WinGet\Packages` 或 `WinGet\Links`），或者在 Windows 上它旁边有文件 `ovp-agent.exe.managed-by`，采集端也算作 `package`，从不替换自身。从 Scoop 或 WinGet 的安装启动 `ovp-agent install` 时，它会在服务的副本旁边写入这个文件：这种情况下它照常注册服务，服务运行的就是那份副本。Homebrew 的二进制只是命令行工具，`ovp-agent install` 会拒绝它。见[包管理器](/zh/guide/install-packages)。
 
 Docker 镜像读取宿主机指标所用的路径由另外的变量 `HOST_PROC`、`HOST_SYS`、`HOST_ETC` 和 `HOST_ROOT` 指定，见 [Docker 安装](/zh/guide/install-docker#采集端)。
 
