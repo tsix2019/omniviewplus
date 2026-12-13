@@ -189,6 +189,47 @@ describe('the persisted cache', () => {
     });
   });
 
+  it('never writes probe settings to disk: multistep headers and bodies reach operators unmasked', async () => {
+    const { hub } = await seedHub();
+    const before = newClient();
+    const secret = {
+      steps: [{ method: 'POST', url: 'https://shop/login', headers: { Authorization: 'Bearer s3cr3t-hdr' }, body: 'pw=s3cr3t-body' }],
+    };
+    const probes = { items: [{ id: 3, name: 'login flow', kind: 'multistep', params: secret }, { id: 4, name: 'web' }], next_cursor: null };
+    seedQuery(before, hub, ['probes', 'all'], probes);
+    seedQuery(before, hub, ['deviceProbes', 4], { items: [{ id: 5, name: 'api', params: secret }], next_cursor: null });
+    await save(before);
+
+    const raw = (await stored()) ?? '';
+    expect(raw).toContain('login flow');
+    expect(raw).not.toContain('s3cr3t');
+    // Memory keeps them; the app never shows them (preflight B9, D10).
+    expect(before.getQueryData(hubQueryKey(hub.id, 'probes', 'all'))).toEqual(probes);
+
+    const after = newClient();
+    await restore(after);
+    expect(after.getQueryData(hubQueryKey(hub.id, 'probes', 'all'))).toEqual({
+      items: [{ id: 3, name: 'login flow', kind: 'multistep', params: {} }, { id: 4, name: 'web' }],
+      next_cursor: null,
+    });
+    expect(after.getQueryData(hubQueryKey(hub.id, 'deviceProbes', 4))).toEqual({
+      items: [{ id: 5, name: 'api', params: {} }],
+      next_cursor: null,
+    });
+  });
+
+  it('leaves malformed probe lists to the other checks instead of failing the write', async () => {
+    const { hub } = await seedHub();
+    const client = newClient();
+    seedQuery(client, hub, ['probes', 'all'], { items: [null, 3, { id: 1, params: 'x' }] });
+    seedQuery(client, hub, ['deviceProbes', 4], { items: 'none' });
+    await save(client);
+    const after = newClient();
+    await restore(after);
+    expect(after.getQueryData(hubQueryKey(hub.id, 'probes', 'all'))).toEqual({ items: [null, 3, { id: 1, params: {} }] });
+    expect(after.getQueryData(hubQueryKey(hub.id, 'deviceProbes', 4))).toEqual({ items: 'none' });
+  });
+
   it('blanks last_ip in a cache written before P4-m when it is read or rewritten', async () => {
     const { hub } = await seedHub();
     const client = newClient();

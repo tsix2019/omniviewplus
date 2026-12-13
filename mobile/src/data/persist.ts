@@ -21,7 +21,8 @@ import { cacheMetaFor, currentOwner, ownerOf, stampOwner } from './owner';
 // What keeps it safe (p4-03 preflight C3, controller amendments):
 // - Only successful queries of the kinds in PERSISTED_PARTS are written. The
 //   hardware inventory (MAC and public IP addresses) never is, and the
-//   agents' connection addresses (last_ip) are blanked before a write (P4-m).
+//   agents' connection addresses (last_ip) are blanked before a write (P4-m),
+//   as are probe settings (multistep credentials reach operators unmasked).
 // - Every query names the hub user its data was fetched for (./owner.ts),
 //   stamped when the data arrives. A query is written and restored only while
 //   its hub is signed in with that same owner, and the check runs again at
@@ -117,22 +118,38 @@ function blankLastIp(item: unknown): unknown {
 }
 
 /**
+ * A copy of `item` with empty probe settings; `item` itself when they are
+ * already empty. Operators and admins get multistep header values and bodies
+ * unmasked (hub decision D10), and the app never shows them (preflight B9).
+ */
+function blankParams(item: unknown): unknown {
+  if (!isObject(item) || !('params' in item)) return item;
+  const { params } = item;
+  return isObject(params) && Object.keys(params).length === 0 ? item : { ...item, params: {} };
+}
+
+/**
  * The query's data as it may be written to disk (controller decision P4-m):
  * the agents' connection addresses (`last_ip`, which may be a public address)
- * in the overview and device detail are blanked. The in-memory query keeps
- * them; a restored entry shows '' until it is fetched again. Data of an
+ * in the overview and device detail are blanked, and so are the settings of
+ * listed probes (they may hold credentials). The in-memory query keeps them;
+ * a restored entry shows '' or {} until it is fetched again. Data of an
  * unexpected shape is left as it is.
  */
 function withoutAddresses(query: DehydratedQuery): DehydratedQuery {
   const data: unknown = query.state.data;
   if (!isObject(data)) return query;
   let next: Record<string, unknown> = data;
-  if (query.queryKey[2] === 'overview' && Array.isArray(data.devices)) {
+  const kind = query.queryKey[2];
+  if (kind === 'overview' && Array.isArray(data.devices)) {
     const devices = data.devices.map(blankLastIp);
     if (devices.some((d, i) => d !== (data.devices as unknown[])[i])) next = { ...data, devices };
-  } else if (query.queryKey[2] === 'device') {
+  } else if (kind === 'device') {
     const device = blankLastIp(data.device);
     if (device !== data.device) next = { ...data, device };
+  } else if ((kind === 'probes' || kind === 'deviceProbes') && Array.isArray(data.items)) {
+    const items = data.items.map(blankParams);
+    if (items.some((p, i) => p !== (data.items as unknown[])[i])) next = { ...data, items };
   }
   return next === data ? query : { ...query, state: { ...query.state, data: next } };
 }
