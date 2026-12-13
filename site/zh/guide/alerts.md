@@ -284,6 +284,7 @@ curl -fsS "https://mon.example.com/api/v1/push/ovp_hb_xxxxxxxxxxxxxxxxxxxxxxxxxx
 | `gotify` | Gotify | `server`；`token`（应用令牌）；`priority`（可空，0 到 10） |
 | `serverchan` | Server酱 | `sendkey` |
 | `pushplus` | PushPlus（推送加） | `token`；`topic`（可空） |
+| `app` | OmniViewPlus 手机 App，经推送中继 | `user_ids`（可空，空表示所有用户）；`relay`（可空，只有管理员能设置） |
 
 新增类型的说明：
 
@@ -294,6 +295,8 @@ curl -fsS "https://mon.example.com/api/v1/push/ovp_hb_xxxxxxxxxxxxxxxxxxxxxxxxxx
 - `pushplus`：`token` 是你的 PushPlus 令牌。`topic`（可空，最多 64 个字符）是群组编码，不填时只发给令牌所属的用户。消息以纯文本发送。
 
 这五种类型的请求格式按各服务的文档编写，并用模拟的服务做了测试，但还没有用真实的 Discord、Slack、Gotify、Server酱或 PushPlus 账号验证。设置好之后请用**测试发送**确认。
+
+`app` 类型经推送中继（[`deploy/RELAY.md`](https://github.com/tsix2019/omniviewplus/blob/main/deploy/RELAY.md)）把告警以推送通知发到 `user_ids` 中各用户的 OmniViewPlus 手机 App（为空时发给所有用户）。`relay` 是中继的基础地址，格式为 `http(s)://host[:port][/path]`，不能带用户信息、查询串或片段，只有管理员能设置。不填时使用服务端内置的中继，而 v0.6.0 没有内置中继：项目不运行公共中继，所以不填 `relay` 时渠道无法保存（`push relay is not configured`）。请改用 ntfy、Bark 等渠道，或按该文档自建中继。`app` 渠道和中继只在模拟的 APNs、FCM 服务上测试过，真实投递未验证。
 
 ### Webhook 请求体
 
@@ -344,4 +347,4 @@ X-OVP-Signature: sha256=<hex>
 
 ### 密钥
 
-渠道配置用服务端的主密钥加密后才入库。保存之后，面板和 API 都不会再显示密钥：密钥类字段（`secret`、`password`、`key`、`bot_token`、`token`、`sendkey`）显示为 `********`；Webhook 和服务器地址中的凭据、查询串和最后一段路径也同样被遮盖。Discord 和 Slack 地址的最后一段就是令牌，所以保存后的 Discord Webhook 显示为 `https://discord.com/api/webhooks/42/********`。ntfy 和 PushPlus 的 `topic` 不遮盖。保存表单时保留掩码不动，表示不修改已保存的值。如果修改了渠道的发送目的地（地址、主机、端口或用户名），必须重新填写密钥。
+渠道配置用服务端的主密钥加密后才入库。保存之后，面板和 API 都不会再显示密钥：密钥类字段（`secret`、`password`、`key`、`bot_token`、`token`、`sendkey`）显示为 `********`；Webhook 和服务器地址中的凭据、查询串和最后一段路径也同样被遮盖。Discord 和 Slack 地址的最后一段就是令牌，所以保存后的 Discord Webhook 显示为 `https://discord.com/api/webhooks/42/********`。ntfy 和 PushPlus 的 `topic`、`app` 渠道的 `relay` 不遮盖，不要在里面放凭据。保存表单时保留掩码不动，表示不修改已保存的值。如果修改了渠道的发送目的地（地址、主机、端口或用户名），必须重新填写密钥。

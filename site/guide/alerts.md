@@ -284,6 +284,7 @@ Use **Send test** after creating a channel to send a test message. A test also w
 | `gotify` | Gotify | `server`; `token` (application token); `priority` (optional, 0 to 10) |
 | `serverchan` | Server酱 (ServerChan) | `sendkey` |
 | `pushplus` | PushPlus | `token`; `topic` (optional) |
+| `app` | OmniViewPlus phone app, through a push relay | `user_ids` (optional, empty means every user); `relay` (optional, administrators only) |
 
 Notes on the newer types:
 
@@ -294,6 +295,8 @@ Notes on the newer types:
 - `pushplus`: `token` is your PushPlus token. `topic` (optional, at most 64 characters) is a group code: without it the message goes to the token's owner only. Messages are sent as plain text.
 
 The request formats of these five types follow each service's documentation and are covered by tests against simulated services. They have not yet been verified against real Discord, Slack, Gotify, Server酱 or PushPlus accounts; use **Send test** after setting one up.
+
+The `app` type sends alerts as push notifications to the OmniViewPlus phone app of the users in `user_ids` (every user when it is empty), through a push relay ([`deploy/RELAY.md`](https://github.com/tsix2019/omniviewplus/blob/main/deploy/RELAY.md)). `relay` is the relay's base address, `http(s)://host[:port][/path]` without user info, query or fragment, and only an administrator may set it. Left empty, the hub uses its built-in relay, and v0.6.0 has none: the project does not run a public relay, so without a `relay` the channel cannot be saved (`push relay is not configured`). Use ntfy, Bark or another channel instead, or run your own relay as that guide describes. The `app` channel and the relay have only been tested against simulated APNs and FCM services; real delivery is not verified.
 
 ### Webhook request body
 
@@ -344,4 +347,4 @@ Everything else uses the hub's text, which is English: the messages sent to noti
 
 ### Secrets
 
-Channel settings are encrypted with the hub's master key before they are stored. The panel and the API never show secrets again after saving: secret fields (`secret`, `password`, `key`, `bot_token`, `token`, `sendkey`) are displayed as `********`, and in webhook and server addresses the credentials, the query string and the last path segment are masked the same way. For Discord and Slack the last path segment is the token, so `https://discord.com/api/webhooks/42/********` is how a saved Discord webhook looks. The ntfy `topic` and the PushPlus `topic` are not masked. Saving a form with the mask left in place keeps the stored value. If you change where a channel sends to (the address, host, port or user name), you have to enter its secret again.
+Channel settings are encrypted with the hub's master key before they are stored. The panel and the API never show secrets again after saving: secret fields (`secret`, `password`, `key`, `bot_token`, `token`, `sendkey`) are displayed as `********`, and in webhook and server addresses the credentials, the query string and the last path segment are masked the same way. For Discord and Slack the last path segment is the token, so `https://discord.com/api/webhooks/42/********` is how a saved Discord webhook looks. The ntfy `topic`, the PushPlus `topic` and the `app` channel's `relay` are not masked, so never put credentials in them. Saving a form with the mask left in place keeps the stored value. If you change where a channel sends to (the address, host, port or user name), you have to enter its secret again.

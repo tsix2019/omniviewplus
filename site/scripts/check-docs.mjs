@@ -137,10 +137,11 @@ const INSTALL_SCRIPT_FLAGS = [
   '--no-feed', '--purge',
 ]
 
-// Phase 1 spec, section 9.3, and the v0.3 types (phase 2 spec, section 7.5).
+// Phase 1 spec, section 9.3, the v0.3 types (phase 2 spec, section 7.5) and
+// the v0.6 phone app channel (phase 4 spec; p4-01 preflight A22).
 const CHANNEL_TYPES = [
   'feishu', 'wecom', 'dingtalk', 'bark', 'webhook', 'email', 'telegram', 'ntfy',
-  'discord', 'slack', 'gotify', 'serverchan', 'pushplus',
+  'discord', 'slack', 'gotify', 'serverchan', 'pushplus', 'app',
 ]
 
 // v0.4 (phase 2, plan 4): the needs-attention kinds (hub/attention), the
