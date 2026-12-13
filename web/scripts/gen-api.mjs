@@ -20,6 +20,10 @@ export async function generate() {
 }
 
 export function parseArgs(argv) {
+  for (let j = 0; j < argv.length; j++) {
+    if (argv[j] === '--out') j++
+    else if (argv[j] !== '--check') throw new Error(`gen-api: unknown argument ${argv[j]}`)
+  }
   let out = OUTPUT
   const i = argv.indexOf('--out')
   if (i !== -1) {

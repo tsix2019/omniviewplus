@@ -21,6 +21,18 @@ describe('gen-api --out', () => {
     })
   })
 
+  it('rejects unknown flags', () => {
+    expect(() => parseArgs(['--ot', 'x'])).toThrow(/--ot/)
+    expect(() => parseArgs(['--chek'])).toThrow(/--chek/)
+  })
+
+  it('exits non-zero on an unknown flag without touching any file', () => {
+    const before = readFileSync(OUTPUT, 'utf8')
+    const r = spawnSync(process.execPath, [script, '--ot', 'x'], { encoding: 'utf8' })
+    expect(r.status).not.toBe(0)
+    expect(readFileSync(OUTPUT, 'utf8')).toBe(before)
+  })
+
   it('rejects a missing --out value', () => {
     expect(() => parseArgs(['--out'])).toThrow(/--out/)
   })
