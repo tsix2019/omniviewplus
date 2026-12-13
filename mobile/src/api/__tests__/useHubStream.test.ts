@@ -162,6 +162,64 @@ describe('useHubStream', () => {
     expect(useHubs.getState().hubs[0].signedOut).toBe(true);
   });
 
+  // p4-03 Tasks 4-5 review N1: a stream belongs to the session that opened it.
+  it('reopens when the hub is signed in as another user', async () => {
+    const hub = await addHub('a');
+    const onEvent = jest.fn();
+    await renderHook(() => useHubStream(['overview'], onEvent));
+    const first = options(0);
+
+    await act(async () => {
+      await useHubs.getState().addHub({
+        ...newHub('https://mon.example.com', 'b'),
+        user: { id: 2, username: 'ops', role: 'viewer' },
+      });
+    });
+    expect(useHubs.getState().hubs.find((h) => h.id === hub.id)?.user.id).toBe(2);
+    expect(closeMock).toHaveBeenCalledTimes(1);
+    expect(openMock).toHaveBeenCalledTimes(2);
+    expect(await options(1).getToken()).toBe(mobileToken('b'));
+
+    // An event the old session's stream still delivers never reaches the new owner.
+    first.onEvent({ event: 'device.status', data: { id: 1 } });
+    expect(onEvent).not.toHaveBeenCalled();
+    options(1).onEvent({ event: 'device.status', data: { id: 2 } });
+    expect(onEvent).toHaveBeenCalledWith({ event: 'device.status', data: { id: 2 } });
+  });
+
+  it('reopens when the hub at the same address is a new install', async () => {
+    const hub = await addHub('a');
+    const onEvent = jest.fn();
+    await renderHook(() => useHubStream(['overview'], onEvent));
+    const first = options(0);
+
+    await act(async () => useHubs.getState().updateHub(hub.id, { instanceId: 'e'.repeat(32) }));
+    expect(closeMock).toHaveBeenCalledTimes(1);
+    expect(openMock).toHaveBeenCalledTimes(2);
+    first.onEvent({ event: 'device.status', data: { id: 1 } });
+    expect(onEvent).not.toHaveBeenCalled();
+  });
+
+  it('drops events once the owner changed, before the stream is reopened', async () => {
+    const hub = await addHub('a');
+    const onEvent = jest.fn();
+    await renderHook(() => useHubStream(['overview'], onEvent));
+    // Store changed, React has not re-rendered yet.
+    useHubs.setState({
+      hubs: useHubs.getState().hubs.map((h) => (h.id === hub.id ? { ...h, user: { ...h.user, id: 9 } } : h)),
+    });
+    options(0).onEvent({ event: 'device.status', data: { id: 1 } });
+    expect(onEvent).not.toHaveBeenCalled();
+  });
+
+  it('keeps the stream when nothing about the owner changes', async () => {
+    const hub = await addHub('a');
+    await renderHook(() => useHubStream(['overview'], jest.fn()));
+    await act(async () => useHubs.getState().updateHub(hub.id, { name: 'Renamed', version: '0.6.1' }));
+    expect(closeMock).not.toHaveBeenCalled();
+    expect(openMock).toHaveBeenCalledTimes(1);
+  });
+
   it('reports the connection state', async () => {
     await addHub();
     const view = await renderHook(() => useHubStream(['overview'], jest.fn()));

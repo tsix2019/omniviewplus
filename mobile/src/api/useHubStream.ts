@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 
+import { cacheOwner, currentOwner } from '@/data/owner';
 import { getSessionToken, useActiveHub, useHubs } from '@/stores/hubs';
 
 import { buildUrl } from './client';
@@ -13,12 +14,17 @@ export function streamUrl(baseUrl: string, topics: readonly string[]): string {
 /**
  * Subscribes to SSE topics of the active hub. The connection exists only
  * while the app is in the foreground; it is closed when the app goes to the
- * background and reopened when it returns.
+ * background and reopened when it returns. It is also reopened when the
+ * hub's owner changes (another user, or a new install at the same address):
+ * a stream belongs to the session that opened it, and its events never reach
+ * the next owner (p4-03 Tasks 4-5 review N1).
  */
 export function useHubStream(topics: readonly string[], onEvent: (event: StreamEvent) => void): StreamState {
   const hub = useActiveHub();
   const hubId = hub && !hub.signedOut ? hub.id : null;
   const baseUrl = hub?.baseUrl ?? null;
+  // The full owner tag of @/data/owner: base URL, instance id and user id.
+  const owner = hub && !hub.signedOut ? cacheOwner(hub) : null;
   const topicKey = topics.join(',');
   const [state, setState] = useState<StreamState>('closed');
 
@@ -28,7 +34,7 @@ export function useHubStream(topics: readonly string[], onEvent: (event: StreamE
   });
 
   useEffect(() => {
-    if (!hubId || !baseUrl || topicKey === '') return;
+    if (!hubId || !baseUrl || !owner || topicKey === '') return;
 
     let stream: HubStream | null = null;
     let disposed = false;
@@ -42,7 +48,11 @@ export function useHubStream(topics: readonly string[], onEvent: (event: StreamE
         url: streamUrl(baseUrl, topicKey.split(',')),
         // Signs out a signed-in hub that has no token (review I1).
         getToken: () => getSessionToken(hubId),
-        onEvent: (event) => handler.current(event),
+        // Until the effect re-runs after an owner change, the old stream may
+        // still deliver: drop those events.
+        onEvent: (event) => {
+          if (currentOwner(useHubs.getState().hubs, hubId) === owner) handler.current(event);
+        },
         onState: (next) => {
           if (current === generation) setState(next);
         },
@@ -81,7 +91,7 @@ export function useHubStream(topics: readonly string[], onEvent: (event: StreamE
       subscription.remove();
       close();
     };
-  }, [hubId, baseUrl, topicKey]);
+  }, [hubId, baseUrl, owner, topicKey]);
 
   return hubId && topicKey !== '' ? state : 'closed';
 }
