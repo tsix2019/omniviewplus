@@ -47,6 +47,52 @@ updates:
         update-types:
           - "version-update:semver-major"
 
+  # The mobile app (pnpm, so the "npm" ecosystem). Its dependencies ship in
+  # the signed APK and IPA. The Expo SDK fixes the versions of react-native
+  # and the expo modules together, and an SDK upgrade is done by hand (npx
+  # expo install --fix): their majors and minors (0.x minors are
+  # react-native's majors) are ignored here, and React's majors.
+  - package-ecosystem: "npm"
+    directory: "/mobile"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "chore(deps)"
+    open-pull-requests-limit: 5
+    groups:
+      mobile-minor-and-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+    ignore:
+      - dependency-name: "expo"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
+      - dependency-name: "expo-*"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
+      - dependency-name: "react-native"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
+      - dependency-name: "react"
+        update-types:
+          - "version-update:semver-major"
+
+  # The base images of the container images (deploy/Dockerfile.hub,
+  # Dockerfile.agent and Dockerfile.relay), which the release job builds.
+  - package-ecosystem: "docker"
+    directory: "/deploy"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "chore(deps)"
+    open-pull-requests-limit: 5
+
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
