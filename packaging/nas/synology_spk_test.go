@@ -559,6 +559,53 @@ func TestSPKStartStopStatus(t *testing.T) {
 	}
 }
 
+// TestSPKStatusAnySpelling checks that start, status and stop recognise the
+// running agent however SYNOPKG_PKGDEST spells the target directory (DSM's
+// /var/packages/<pkg>/target is a link to the volume), so that a status call
+// with the other spelling neither reports it stopped nor starts a second one.
+func TestSPKStatusAnySpelling(t *testing.T) {
+	needShell(t, "nohup", "du", "tr", "cut", "tail")
+	dest, v := t.TempDir(), t.TempDir()
+	writeExecutable(t, filepath.Join(dest, "bin", "ovp-agent"), fakeAgent)
+	link := filepath.Join(t.TempDir(), "target")
+	if err := os.Symlink(dest, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(v, "config.yaml"), []byte("hub: \"https://mon.example.com\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := func(d string) []string { return []string{"SYNOPKG_PKGDEST=" + d, "SYNOPKG_PKGVAR=" + v} }
+	script := spkDir + "/scripts/start-stop-status"
+	if out, err := runScript(t, env(link), script, "start"); err != nil {
+		t.Fatalf("start: %v\n%s", err, out)
+	}
+	t.Cleanup(func() { runScript(t, env(dest), script, "stop") })
+	pid, _ := os.ReadFile(filepath.Join(v, "ovp-agent.pid"))
+	for _, d := range []string{dest, link, dest + "/../" + filepath.Base(dest)} {
+		if _, err := runScript(t, env(d), script, "status"); err != nil {
+			t.Errorf("status with SYNOPKG_PKGDEST=%s: %v, want exit 0", d, err)
+		}
+	}
+	if out, err := runScript(t, env(dest), script, "start"); err != nil {
+		t.Errorf("start again: %v\n%s", err, out)
+	}
+	if again, _ := os.ReadFile(filepath.Join(v, "ovp-agent.pid")); string(again) != string(pid) {
+		t.Errorf("a start with the other spelling started a second agent (pid %q, then %q)", pid, again)
+	}
+	// Another package's binary of the same name is not this agent.
+	other := t.TempDir()
+	writeExecutable(t, filepath.Join(other, "bin", "ovp-agent"), fakeAgent)
+	if _, err := runScript(t, env(other), script, "status"); err == nil {
+		t.Error("status with another package's directory reports the agent as running")
+	}
+	if out, err := runScript(t, env(dest), script, "stop"); err != nil {
+		t.Fatalf("stop: %v\n%s", err, out)
+	}
+	if _, err := runScript(t, env(link), script, "status"); err == nil {
+		t.Error("status after stop: exit 0")
+	}
+}
+
 // TestSPKStalePidFile checks that a pid file that names another process, or
 // holds something that is not a process ID, is never acted on: "kill -TERM
 // -1" would end every process of the package user.

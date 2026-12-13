@@ -13,6 +13,11 @@
 #   - the display name has no line break or other control character.
 # Messages never repeat a value: the address may carry a password and the
 # tokens are secrets.
+#
+# packaging/fnos/agent/cmd/install_callback has the same validators. They
+# are kept as two copies on purpose: each package installs only its own
+# files, so neither can source the other's (preflight C6). Change both
+# together.
 
 LC_ALL=C
 export LC_ALL

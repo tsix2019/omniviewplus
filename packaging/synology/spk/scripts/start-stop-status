@@ -4,6 +4,11 @@
 # package only places the binary and passes its settings; it never updates
 # the agent: OVP_INSTALL_TYPE=package makes the agent report new versions
 # instead of replacing itself. DSM does not restart the agent if it exits.
+#
+# The start, stop and pid logic is the same as in the QNAP package's
+# OmniViewPlusAgent.sh. It is kept as two copies on purpose: each package
+# installs only its own files, so neither can source the other's script
+# (preflight C6). Change both together.
 # shellcheck source-path=SCRIPTDIR source=common
 . "$(dirname "$0")/common"
 
@@ -15,22 +20,37 @@ PID_FILE="$PKGVAR/ovp-agent.pid"
 LOG_FILE="$PKGVAR/ovp-agent.log"
 LOG_MAX_KB=1024
 
+# canon PATH prints PATH with its directory resolved (symbolic links, "..").
+canon() {
+  d=$(cd -P -- "$(dirname -- "$1")" 2>/dev/null && pwd -P) || return 1
+  printf '%s/%s\n' "$d" "$(basename -- "$1")"
+}
+
 # agent_pid prints the agent's process ID and succeeds when the pid file
-# names a live process running this package's binary. A stale or edited pid
-# file is never acted on: "kill -TERM -1" would end every process of the
-# package user, and a reused ID may belong to another program. An exited
-# agent that has not been reaped has an empty command line.
+# names a live process running this package's binary: its command line
+# holds ".../ovp-agent run", and that path is this package's binary however
+# it is spelt (SYNOPKG_PKGDEST may name /var/packages/.../target or the
+# volume it links to). A stale or edited pid file is never acted on: "kill
+# -TERM -1" would end every process of the package user, and a reused ID may
+# belong to another program. An exited agent that has not been reaped has an
+# empty command line.
 agent_pid() {
   [ -f "$PID_FILE" ] || return 1
   pid=$(cat "$PID_FILE" 2>/dev/null) || return 1
   case "$pid" in
     '' | *[!0-9]*) return 1 ;;
   esac
-  cmdline=$(tr '\000' ' ' 2>/dev/null <"/proc/$pid/cmdline") || return 1
-  case "$cmdline" in
-    *"$BIN run "*) printf '%s\n' "$pid" ;;
-    *) return 1 ;;
-  esac
+  prev='' exe=''
+  while IFS= read -r arg; do
+    case "$prev" in
+      */ovp-agent) if [ "$arg" = run ]; then exe=$prev && break; fi ;;
+    esac
+    prev=$arg
+  done <<EOF
+$(tr '\000' '\n' 2>/dev/null <"/proc/$pid/cmdline")
+EOF
+  [ -n "$exe" ] && [ "$(canon "$exe")" = "$(canon "$BIN")" ] || return 1
+  printf '%s\n' "$pid"
 }
 
 start() {

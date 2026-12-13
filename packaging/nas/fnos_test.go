@@ -1,6 +1,8 @@
 package nas
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
@@ -403,32 +405,76 @@ func TestFnpackChecksumFile(t *testing.T) {
 	if !regexp.MustCompile(`^[0-9a-f]{64}\n$`).MatchString(b) {
 		t.Errorf("fnpack.sha256 = %q, want one line of 64 lower-case hex digits", b)
 	}
+	// All zeros is the placeholder until a maintainer records the checksum
+	// of the pinned fnpack; build.sh refuses it (TestFnOSBuildVerifiesFnpack).
+	if b == strings.Repeat("0", 64)+"\n" {
+		t.Log("fnpack.sha256 is still the all-zero placeholder: fnOS packages cannot be built yet")
+	}
 }
 
 // fnosFakeFnpack writes <appname>.fpk holding its arguments, the file modes
 // of the cmd scripts and the files whose version build.sh must have filled
-// in.
+// in. It also leaves a mark next to itself, so a test can tell it ran.
 const fnosFakeFnpack = `#!/bin/sh
 [ "$1" = build ] || exit 2
+: >"$FAKE_FNPACK_RAN"
 name=$(sed -n 's/^appname=//p' manifest)
 { printf 'args=%s\n' "$*"; ls -l cmd | sed -n 's/^\(-[rwx-]*\).* \([a-z_]*\)$/mode \2 \1/p'; cat manifest app/docker/docker-compose.yaml; } >"$name.fpk"
 `
 
+// fnosCopy copies packaging/fnos into a new directory, with fnpack.sha256
+// holding sum, and returns the path of its build.sh. build.sh refuses to
+// run an fnpack whose checksum does not match that file, and the repository
+// file is a placeholder, so the tests run a copy.
+func fnosCopy(t *testing.T, sum string) string {
+	t.Helper()
+	dst := filepath.Join(t.TempDir(), "fnos")
+	src := repoPath(fnosDir)
+	err := filepath.WalkDir(src, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, p)
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return os.MkdirAll(filepath.Join(dst, rel), 0o755)
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(dst, rel), b, 0o644)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dst, "fnpack.sha256"), []byte(sum+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Join(dst, "build.sh")
+}
+
 func TestFnOSBuildScript(t *testing.T) {
-	needShell(t, "sed", "find", "mktemp")
+	needShell(t, "sed", "find", "mktemp", "sha256sum", "cut")
 	dir := t.TempDir()
 	fnpack := filepath.Join(dir, "fnpack")
 	writeExecutable(t, fnpack, fnosFakeFnpack)
+	sum := sha256.Sum256([]byte(fnosFakeFnpack))
+	build := fnosCopy(t, hex.EncodeToString(sum[:]))
+	ran := filepath.Join(dir, "ran")
+	base := []string{"FNPACK=" + fnpack, "FAKE_FNPACK_RAN=" + ran}
 
 	for _, args := range [][]string{{"1.2", dir}, {"0.5.0-rc.1", dir}, {"1.2.3"}} {
-		out, err := runScript(t, []string{"FNPACK=" + fnpack}, fnosDir+"/build.sh", args...)
+		out, err := runFile(t, base, build, args...)
 		var ee *exec.ExitError
 		if !errors.As(err, &ee) || ee.ExitCode() != 2 {
 			t.Errorf("build.sh %v: %v, want exit status 2:\n%s", args, err, out)
 		}
 	}
 
-	out, err := runScript(t, []string{"FNPACK=" + fnpack, "FNOS_DEVELOPER_KEY=", "FNOS_DEVELOPER_CRT="}, fnosDir+"/build.sh", "1.2.3", filepath.Join(dir, "unsigned"))
+	out, err := runFile(t, append(slices.Clone(base), "FNOS_DEVELOPER_KEY=", "FNOS_DEVELOPER_CRT="), build, "1.2.3", filepath.Join(dir, "unsigned"))
 	if err != nil {
 		t.Fatalf("build.sh: %v\n%s", err, out)
 	}
@@ -454,8 +500,8 @@ func TestFnOSBuildScript(t *testing.T) {
 		}
 	}
 
-	env := []string{"FNPACK=" + fnpack, "FNOS_DEVELOPER_KEY=/k/developer.key", "FNOS_DEVELOPER_CRT=/k/developer.crt"}
-	if out, err := runScript(t, env, fnosDir+"/build.sh", "1.2.3", filepath.Join(dir, "signed")); err != nil {
+	env := append(slices.Clone(base), "FNOS_DEVELOPER_KEY=/k/developer.key", "FNOS_DEVELOPER_CRT=/k/developer.crt")
+	if out, err := runFile(t, env, build, "1.2.3", filepath.Join(dir, "signed")); err != nil {
 		t.Fatalf("build.sh (signed): %v\n%s", err, out)
 	}
 	b, err := os.ReadFile(filepath.Join(dir, "signed", "omniviewplus-hub_1.2.3_fnos.fpk"))
@@ -463,7 +509,43 @@ func TestFnOSBuildScript(t *testing.T) {
 		t.Errorf("signed build: %v\n%s", err, b)
 	}
 	// Only one of the two set: unsigned, never a half-configured signature.
-	if out, err := runScript(t, []string{"FNPACK=" + fnpack, "FNOS_DEVELOPER_KEY=/k/developer.key", "FNOS_DEVELOPER_CRT="}, fnosDir+"/build.sh", "1.2.3", filepath.Join(dir, "half")); err != nil || !strings.Contains(out, "_fnos_unsigned.fpk") {
+	if out, err := runFile(t, append(slices.Clone(base), "FNOS_DEVELOPER_KEY=/k/developer.key", "FNOS_DEVELOPER_CRT="), build, "1.2.3", filepath.Join(dir, "half")); err != nil || !strings.Contains(out, "_fnos_unsigned.fpk") {
 		t.Errorf("build.sh with only a key: %v\n%s", err, out)
+	}
+}
+
+// TestFnOSBuildVerifiesFnpack checks that build.sh runs fnpack only when its
+// SHA-256 equals fnpack.sha256, and never while that file holds the
+// all-zero placeholder (the repository's state until a maintainer records
+// the checksum).
+func TestFnOSBuildVerifiesFnpack(t *testing.T) {
+	needShell(t, "sed", "find", "mktemp", "sha256sum", "cut")
+	dir := t.TempDir()
+	fnpack := filepath.Join(dir, "fnpack")
+	writeExecutable(t, fnpack, fnosFakeFnpack)
+	ran := filepath.Join(dir, "ran")
+	env := []string{"FNPACK=" + fnpack, "FAKE_FNPACK_RAN=" + ran}
+	other := sha256.Sum256([]byte("another fnpack"))
+	for name, build := range map[string]string{
+		"repository placeholder": repoPath(fnosDir + "/build.sh"),
+		"all zeros":              fnosCopy(t, strings.Repeat("0", 64)),
+		"other checksum":         fnosCopy(t, hex.EncodeToString(other[:])),
+		"not a checksum":         fnosCopy(t, "abc"),
+		"upper case":             fnosCopy(t, strings.ToUpper(hex.EncodeToString(other[:]))),
+	} {
+		out, err := runFile(t, env, build, "1.2.3", filepath.Join(dir, "out"))
+		if err == nil {
+			t.Errorf("%s: build.sh succeeded:\n%s", name, out)
+		}
+		if _, err := os.Stat(ran); !os.IsNotExist(err) {
+			t.Errorf("%s: fnpack ran without a matching checksum", name)
+			os.Remove(ran)
+		}
+		if !strings.Contains(out, "fnpack.sha256") {
+			t.Errorf("%s: the message does not name fnpack.sha256:\n%s", name, out)
+		}
+	}
+	if entries, _ := filepath.Glob(filepath.Join(dir, "out", "*.fpk")); len(entries) > 0 {
+		t.Errorf("a refused build wrote %v", entries)
 	}
 }
