@@ -39,20 +39,35 @@ usage() {
   exit 2
 }
 
-# Stops the processes recorded in <work-dir>/*.pid.
+# True when process $1 is running the executable $2: a stale pid file must
+# never make --stop signal an unrelated process. Unknown means no.
+is_ours() {
+  local pid=$1 expected=$2 image=
+  if [ -e "/proc/$pid/exe" ]; then
+    image=$(readlink -f "/proc/$pid/exe" 2>/dev/null || true)
+  else
+    image=$(ps -p "$pid" -o args= 2>/dev/null || true)
+  fi
+  case "$image" in
+    "$expected" | "$expected "* | "$expected.exe" | "$expected.exe "*) return 0 ;;
+  esac
+  return 1
+}
+
+# Stops the processes recorded in <work-dir>/*.pid, if they are still ours.
 stop_processes() {
-  local work=$1 f pid
-  for f in "$work"/agent.pid "$work"/hub.pid; do # the agent first
-    [ -f "$f" ] || continue
-    pid=$(cat "$f")
-    if kill "$pid" 2>/dev/null; then
+  local work=$1 name pid
+  for name in agent hub; do # the agent first
+    [ -f "$work/$name.pid" ] || continue
+    pid=$(cat "$work/$name.pid")
+    if is_ours "$pid" "$work/ovp-$name" && kill "$pid" 2>/dev/null; then
       for _ in 1 2 3 4 5 6 7 8 9 10; do
         kill -0 "$pid" 2>/dev/null || break
         sleep 0.5
       done
       kill -9 "$pid" 2>/dev/null || true
     fi
-    rm -f "$f"
+    rm -f "$work/$name.pid"
   done
 }
 
@@ -64,6 +79,14 @@ cleanup() {
   [ -f "$work/$MARKER" ] || die "refusing to delete $work: it was not made by e2e-hub.sh"
   stop_processes "$work"
   rm -rf "$work"
+}
+
+# EXIT trap: removes what a failed or interrupted start made, keeping the
+# original exit status whatever the cleanup does.
+on_exit() {
+  local rc=$?
+  [ -z "$CLEAN" ] || (cleanup "$CLEAN") || true
+  exit "$rc"
 }
 
 # Resolves <work-dir> to an absolute path and checks it is safe to use.
@@ -187,14 +210,19 @@ case "${1:-}" in
   '' | -h | --help) usage ;;
   --stop)
     [ $# -eq 2 ] || usage
-    cleanup "$(resolve_work "$2")"
-    echo "e2e hub stopped"
+    # Never create the directory: a missing one has nothing to stop.
+    if [ -d "$2" ]; then
+      cleanup "$(resolve_work "$2")"
+      echo "e2e hub stopped"
+    else
+      echo "e2e hub: $2 does not exist, nothing to stop"
+    fi
     ;;
   --run)
     if [ "$#" -lt 4 ] || [ "$3" != -- ]; then usage; fi
     WORK=$(resolve_work "$2")
     shift 3
-    trap '[ -z "$CLEAN" ] || cleanup "$CLEAN"' EXIT
+    trap on_exit EXIT
     trap 'exit 130' INT TERM
     start "$WORK"
     # The command gets the work directory to find maestro.env.
@@ -206,7 +234,7 @@ case "${1:-}" in
   *)
     [ $# -eq 1 ] || usage
     WORK=$(resolve_work "$1")
-    trap '[ -z "$CLEAN" ] || cleanup "$CLEAN"' EXIT
+    trap on_exit EXIT
     trap 'exit 130' INT TERM
     start "$WORK"
     CLEAN= # success: leave the hub running

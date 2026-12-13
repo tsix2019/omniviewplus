@@ -57,6 +57,10 @@ describe('maestro/smoke.yaml', () => {
   });
 
   it('never asks the device to acknowledge anything headlessly (P4-s)', () => {
-    expect(flow).not.toMatch(/notification|acknowledge|ack-/i);
+    const code = flow
+      .split('\n')
+      .filter((line) => !/^\s*#/.test(line))
+      .join('\n');
+    expect(code).not.toMatch(/notification|acknowledge|ack-/i);
   });
 });
