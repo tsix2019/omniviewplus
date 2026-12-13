@@ -1,0 +1,50 @@
+# OmniViewPlus agent as an fnOS Docker app. fnOS starts and stops this
+# project (config/resource). cmd/install_callback writes the hub address and
+# the token from the wizard to ${TRIM_PKGVAR}/agent.env (mode 0600), which
+# Compose reads; @VERSION@ is replaced by packaging/fnos/build.sh.
+#
+# The same container as the agent service in deploy/docker-compose.yml: it
+# runs as user 10001, not privileged, and reads the NAS through the read-only
+# mounts below. In the container SMART data, ZFS and btrfs pools and services
+# are reported as not supported (the image has no smartctl, zpool or btrfs).
+services:
+  agent:
+    image: ghcr.io/tsix2019/omniviewplus-agent:@VERSION@
+    container_name: omniviewplus-agent
+    restart: unless-stopped
+    # The image's own user; the agent needs no root to read the mounts below.
+    user: "10001:10001"
+    network_mode: host
+    # pid: host lets the agent see every process on the NAS, and the
+    # read-only bind mounts below expose the NAS's file systems to it.
+    pid: host
+    # OVP_HUB, OVP_TOKEN or OVP_ENROLL_TOKEN, and OVP_NAME.
+    env_file:
+      - "${TRIM_PKGVAR}/agent.env"
+    environment:
+      # The image already sets this; repeated so the file says what it is.
+      OVP_INSTALL_TYPE: docker
+      # Where the NAS's /proc, /sys and root file system are mounted below.
+      HOST_PROC: /host/proc
+      HOST_SYS: /host/sys
+      HOST_ETC: /host/root/etc
+      HOST_ROOT: /host/root  # disk usage of the NAS's volumes, not the container's
+    # Container metrics and logs of this NAS (optional): uncomment the
+    # docker.sock line below and group_add. WARNING: whoever can use the
+    # Docker socket controls the host, so this makes the agent container
+    # root-equivalent on the host. ":ro" does not limit the Docker API.
+    # The agent runs as UID 10001 and needs the socket's group: replace
+    # ${DOCKER_GID} with the output of: stat -c %g /var/run/docker.sock
+    # An app update replaces this file and undoes the change.
+    # group_add:
+    #   - "${DOCKER_GID}"
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/host/root:ro,rslave  # rslave: volumes mounted later show up too
+      # Keeps the device token, so a recreated container stays the same device.
+      - state:/var/lib/ovp-agent
+      # - /var/run/docker.sock:/var/run/docker.sock:ro
+
+volumes:
+  state:

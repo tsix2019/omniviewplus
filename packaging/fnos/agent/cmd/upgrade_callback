@@ -1,0 +1,4 @@
+#!/bin/sh
+# Same as install_callback: write the wizard's answers to agent.env, or
+# keep the file when there are none (upgrades).
+exec sh "$(dirname "$0")/install_callback"

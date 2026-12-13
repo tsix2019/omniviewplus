@@ -1,0 +1,13 @@
+{
+  ".url": {
+    "omniviewplus-hub.main": {
+      "title": "OmniViewPlus",
+      "icon": "images/icon_{0}.png",
+      "type": "url",
+      "protocol": "http",
+      "port": "4399",
+      "url": "/",
+      "allUsers": true
+    }
+  }
+}

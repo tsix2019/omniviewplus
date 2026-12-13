@@ -1,0 +1,11 @@
+[
+  {
+    "stepTitle": "卸载 OmniViewPlus 服务端（Uninstall）",
+    "items": [
+      {
+        "type": "tips",
+        "helpText": "服务端的数据（数据库、master.key 与备份）在 Docker 卷中。卸载后若要彻底删除数据，请按文档执行 docker volume rm。The hub's data (database, master.key and backups) is in a Docker volume; to delete it after uninstalling, follow the documentation (docker volume rm)."
+      }
+    ]
+  }
+]

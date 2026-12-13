@@ -1,0 +1,32 @@
+# OmniViewPlus hub as an fnOS Docker app. fnOS starts and stops this project
+# (config/resource). ${TRIM_SERVICE_PORT} is service_port from the manifest;
+# @VERSION@ is replaced by packaging/fnos/build.sh, so every package runs
+# the image of its own version.
+services:
+  hub:
+    image: ghcr.io/tsix2019/omniviewplus-hub:@VERSION@
+    container_name: omniviewplus-hub
+    restart: unless-stopped
+    # The image's own user; the hub never runs as root.
+    user: "10001:10001"
+    ports:
+      - "${TRIM_SERVICE_PORT}:4399"
+    environment:
+      # The image already sets this; repeated so the file says what it is.
+      OVP_INSTALL_TYPE: docker
+      # Address users and agents reach the hub at, for example
+      # https://mon.example.com. Used in install commands and notification
+      # links. Set it when the hub is behind a reverse proxy.
+      OVP_PUBLIC_URL: ""
+      # Comma-separated CIDRs of reverse proxies whose X-Forwarded-* headers
+      # are trusted.
+      OVP_TRUSTED_PROXIES: ""
+      # Set to "false" to never contact GitHub for update checks.
+      OVP_UPDATE_CHECK: "true"
+    volumes:
+      # A named volume: the hub runs as user 10001, which owns a new volume.
+      # It holds the database, /data/master.key and /data/backups.
+      - data:/data
+
+volumes:
+  data:

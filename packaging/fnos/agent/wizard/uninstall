@@ -1,0 +1,11 @@
+[
+  {
+    "stepTitle": "卸载 OmniViewPlus 采集端（Uninstall）",
+    "items": [
+      {
+        "type": "tips",
+        "helpText": "设备在面板中保留，可在「设置 → 设备」中删除。The device stays in the panel; delete it under Settings > Devices."
+      }
+    ]
+  }
+]

@@ -1,0 +1,61 @@
+[
+  {
+    "stepTitle": "连接服务端（Connect to your hub）",
+    "items": [
+      {
+        "type": "tips",
+        "helpText": "填写服务端地址和一个令牌。在面板的「设置 → 设备」中，「添加设备」给出这台 NAS 专用的设备令牌；「新建注册令牌」给出可供多台设备使用的注册令牌。采集端以无特权容器运行，只读访问宿主机的 /proc、/sys 和文件系统，不挂载 Docker 套接字。Enter the hub address and one token. In the panel, Settings > Devices > Add device gives a device token for this NAS; New enrollment token gives an enrollment token that several devices can use. The agent runs as an unprivileged container with read-only access to the host's /proc, /sys and file systems, without the Docker socket."
+      },
+      {
+        "type": "text",
+        "field": "wizard_hub",
+        "label": "服务端地址（Hub address）",
+        "initValue": "https://",
+        "rules": [
+          {
+            "required": true,
+            "message": "请填写服务端地址（Enter the hub address）"
+          },
+          {
+            "pattern": "^https?://[^\\s@\\\"'\\\\`]+$",
+            "message": "以 http:// 或 https:// 开头，不能含空格、引号或用户名（Start with http:// or https://, no spaces, quotes or user name）"
+          }
+        ]
+      },
+      {
+        "type": "password",
+        "field": "wizard_enroll_token",
+        "label": "注册令牌（Enrollment token）",
+        "rules": [
+          {
+            "pattern": "^[A-Za-z0-9_-]*$",
+            "message": "只能包含字母、数字、_ 和 -（Letters, digits, _ and - only）"
+          }
+        ]
+      },
+      {
+        "type": "password",
+        "field": "wizard_token",
+        "label": "或设备令牌（Or a device token）",
+        "rules": [
+          {
+            "pattern": "^[A-Za-z0-9_-]*$",
+            "message": "只能包含字母、数字、_ 和 -（Letters, digits, _ and - only）"
+          }
+        ]
+      },
+      {
+        "type": "text",
+        "field": "wizard_name",
+        "label": "显示名，可留空（Display name, optional）",
+        "initValue": "",
+        "rules": [
+          {
+            "pattern": "^[^'\\\\\\x00-\\x1f\\x7f]*$",
+            "message": "不能包含单引号、反斜杠或换行（No single quotes, backslashes or line breaks）"
+          }
+        ]
+      }
+    ]
+  }
+]

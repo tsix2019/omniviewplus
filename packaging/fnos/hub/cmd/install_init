@@ -1,0 +1,3 @@
+#!/bin/sh
+# Nothing to do in this step: fnOS manages the Docker project itself.
+exit 0

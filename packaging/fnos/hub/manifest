@@ -1,0 +1,16 @@
+appname=omniviewplus-hub
+version=@VERSION@
+display_name=OmniViewPlus Hub
+desc=Self-hosted server monitoring: the web panel, history, alerts and notifications for the OmniViewPlus agents on your servers, routers and NAS devices. 轻量的自托管服务器监控：网页面板、历史数据、告警与通知。
+source=thirdparty
+platform=all
+maintainer=tsix2019
+maintainer_url=https://github.com/tsix2019/omniviewplus
+distributor=tsix2019
+distributor_url=https://tsix2019.github.io/omniviewplus/
+desktop_uidir=ui
+desktop_applaunchname=omniviewplus-hub.main
+service_port=4399
+checkport=true
+ctl_stop=true
+disable_authorization_path=true

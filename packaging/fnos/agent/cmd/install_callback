@@ -1,0 +1,98 @@
+#!/bin/sh
+# Writes the wizard's answers to the environment file of the agent container,
+# ${TRIM_PKGVAR}/agent.env (see app/docker/docker-compose.yaml), mode 0600.
+# fnOS runs it after installation; config_callback and upgrade_callback run
+# it too. Without answers (upgrades) the existing file is kept.
+#
+# The answers are checked first, and messages never repeat them (the address
+# may carry a password, the tokens are secrets):
+#   - the hub address starts with http:// or https://, has no user name or
+#     password (decision P3-r) and holds only printable ASCII without
+#     quotes, backslashes or backquotes;
+#   - the tokens use the hub's alphabet: letters, digits, "_" and "-";
+#   - the display name has no single quote, backslash or control character.
+# Every value is written single-quoted, which Compose takes literally: no
+# ${...} interpolation and no "#" comments inside the value.
+set -u
+LC_ALL=C
+export LC_ALL
+ENV_FILE="${TRIM_PKGVAR:?}/agent.env"
+
+fail() {
+  if [ -n "${TRIM_TEMP_LOGFILE:-}" ]; then
+    printf '%s\n' "$1" >"$TRIM_TEMP_LOGFILE"
+  fi
+  printf '%s\n' "$1" >&2
+  exit 1
+}
+
+valid_hub() {
+  case "$1" in
+    http://?* | https://?*) ;;
+    *) return 1 ;;
+  esac
+  case "$1" in
+    *[!!-~]* | *[\"\'\\\`]*) return 1 ;;
+  esac
+  return 0
+}
+
+valid_token() {
+  case "$1" in
+    *[!A-Za-z0-9_-]*) return 1 ;;
+  esac
+  return 0
+}
+
+valid_name() {
+  case "$1" in
+    *[[:cntrl:]]* | *[\'\\]*) return 1 ;;
+  esac
+  return 0
+}
+
+if [ -n "${wizard_hub:-}" ] || [ "${TRIM_APP_STATUS:-}" = INSTALL ]; then
+  if [ -z "${wizard_hub:-}" ]; then
+    fail "Enter the hub address. 请填写服务端地址。"
+  fi
+  case "$wizard_hub" in
+    *@*) fail "The hub address must not contain a user name or password: the agent signs in with its token. 服务端地址不能包含用户名或密码：采集端用令牌登录。" ;;
+  esac
+  valid_hub "$wizard_hub" ||
+    fail "The hub address must start with http:// or https:// and must not contain spaces, quotes or other special characters. 服务端地址须以 http:// 或 https:// 开头，不能含空格、引号等特殊字符。"
+  { valid_token "${wizard_enroll_token:-}" && valid_token "${wizard_token:-}"; } ||
+    fail "A token may contain only letters, digits, _ and -. Copy it again from the panel. 令牌只能包含字母、数字、_ 和 -，请从面板重新复制。"
+  valid_name "${wizard_name:-}" ||
+    fail "The display name must not contain single quotes, backslashes or line breaks. 显示名不能包含单引号、反斜杠或换行。"
+  # A new installation needs a token. A changed configuration may keep the
+  # device token the agent saved in its state volume, which the agent uses
+  # only for the same hub address.
+  if [ "${TRIM_APP_STATUS:-}" = INSTALL ] && [ -z "${wizard_token:-}${wizard_enroll_token:-}" ]; then
+    fail "Enter an enrollment token or a device token. 请填写注册令牌或设备令牌。"
+  fi
+
+  umask 077
+  tmp=$(mktemp "$TRIM_PKGVAR/.agent.env.XXXXXX") || fail "Cannot write $ENV_FILE."
+  if {
+    printf "OVP_HUB='%s'\n" "$wizard_hub"
+    if [ -n "${wizard_enroll_token:-}" ]; then
+      printf "OVP_ENROLL_TOKEN='%s'\n" "$wizard_enroll_token"
+    fi
+    if [ -n "${wizard_token:-}" ]; then
+      printf "OVP_TOKEN='%s'\n" "$wizard_token"
+    fi
+    if [ -n "${wizard_name:-}" ]; then
+      printf "OVP_NAME='%s'\n" "$wizard_name"
+    fi
+  } >"$tmp" && chmod 600 "$tmp" && mv -f "$tmp" "$ENV_FILE"; then
+    :
+  else
+    rm -f "$tmp"
+    fail "Cannot write $ENV_FILE."
+  fi
+fi
+
+if [ ! -f "$ENV_FILE" ]; then
+  fail "The hub address is missing. Open the app settings and enter it. 缺少服务端地址，请在应用设置中填写。"
+fi
+exit 0

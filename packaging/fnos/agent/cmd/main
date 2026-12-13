@@ -1,0 +1,15 @@
+#!/bin/sh
+# fnOS starts and stops the Docker project itself (config/resource); this
+# script only reports whether the agent container is running.
+CONTAINER=omniviewplus-agent
+
+case "${1:-}" in
+  start | stop) exit 0 ;;
+  status)
+    if [ "$(docker inspect --format '{{.State.Running}}' "$CONTAINER" 2>/dev/null)" = true ]; then
+      exit 0
+    fi
+    exit 3
+    ;;
+  *) exit 1 ;;
+esac

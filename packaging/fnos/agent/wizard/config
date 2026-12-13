@@ -1,0 +1,61 @@
+[
+  {
+    "stepTitle": "修改连接设置（Change the connection）",
+    "items": [
+      {
+        "type": "tips",
+        "helpText": "服务端地址不变时可以不填令牌：采集端在自己的状态卷里保存了设备令牌。换成新的服务端地址时需要填写令牌。If you keep the same hub address you may leave the tokens empty: the agent keeps its device token in its state volume. A new hub address needs a token."
+      },
+      {
+        "type": "text",
+        "field": "wizard_hub",
+        "label": "服务端地址（Hub address）",
+        "initValue": "https://",
+        "rules": [
+          {
+            "required": true,
+            "message": "请填写服务端地址（Enter the hub address）"
+          },
+          {
+            "pattern": "^https?://[^\\s@\\\"'\\\\`]+$",
+            "message": "以 http:// 或 https:// 开头，不能含空格、引号或用户名（Start with http:// or https://, no spaces, quotes or user name）"
+          }
+        ]
+      },
+      {
+        "type": "password",
+        "field": "wizard_enroll_token",
+        "label": "注册令牌（Enrollment token）",
+        "rules": [
+          {
+            "pattern": "^[A-Za-z0-9_-]*$",
+            "message": "只能包含字母、数字、_ 和 -（Letters, digits, _ and - only）"
+          }
+        ]
+      },
+      {
+        "type": "password",
+        "field": "wizard_token",
+        "label": "或设备令牌（Or a device token）",
+        "rules": [
+          {
+            "pattern": "^[A-Za-z0-9_-]*$",
+            "message": "只能包含字母、数字、_ 和 -（Letters, digits, _ and - only）"
+          }
+        ]
+      },
+      {
+        "type": "text",
+        "field": "wizard_name",
+        "label": "显示名，可留空（Display name, optional）",
+        "initValue": "",
+        "rules": [
+          {
+            "pattern": "^[^'\\\\\\x00-\\x1f\\x7f]*$",
+            "message": "不能包含单引号、反斜杠或换行（No single quotes, backslashes or line breaks）"
+          }
+        ]
+      }
+    ]
+  }
+]
