@@ -17,5 +17,27 @@
 | 1.2 | `check` 作业 | 看日志 | 先装 `web/`、再装 `mobile/`（都是 `--frozen-lockfile`）；`typecheck`、`lint`、`test --ci`、`test:scripts`、`check:api`、`check:meta`、`check:manifest` 全部通过；`check:manifest` 打印 `ok store`、`ok direct` 与两行 `ok ios` | 未验证 |
 | 1.3 | 安卓 debug 构建 | 看 `Android debug build (direct)` 与 `(store)` | `expo prebuild` 与 `./gradlew assembleDebug` 成功。JDK 17 是否够用（第 4 期计划 4 预检 D12）以 Gradle 是否报 JDK 版本错误为准；报错时把版本号写进结果栏 | 未验证 |
 | 1.4 | 缓存 | 同一个 PR 再推一次 | 第二次运行恢复 pnpm 与 Gradle 缓存（setup-node、setup-java 的日志写 `Cache restored`） | 未验证 |
-| 1.5 | iOS 归档 | 在 Actions 页面手动运行 `mobile`（workflow_dispatch） | `iOS archive without signing` 在 `macos-26`、Xcode 26.6 上成功（`xcodebuild -version` 一行写进结果栏）；`Prebuild` 中 `pod install` 成功 | 未验证 |
+| 1.5 | iOS 归档 | 在 Actions 页面手动运行 `mobile`（workflow_dispatch） | `iOS archive (ad hoc signed, unsigned IPA)` 在 `macos-26`、Xcode 26.6 上成功（`xcodebuild -version` 一行写进结果栏）；`Prebuild` 中 `pod install` 成功；权限检查同 2.10；手动运行不打包 IPA、不上传构件 | 未验证 |
 | 1.6 | 最小权限 | 看任一作业「Set up job」里的「GITHUB_TOKEN Permissions」 | 只有 `Contents: read`；PR 运行中没有任何作业声明 `environment` | 未验证 |
+
+## 2. 发布集成（p4-04 Task 14b，决定 P4-a、P4-b、P4-r）
+
+只能在真正的 `v*` 标签运行中核对（维护者事项）。建议先打一个预发布标签（例如 `v0.6.0-rc.1`），它同样构建 App，但不会成为 Latest。下面的「草稿」指 release-please 建的、尚未发布的 release。
+
+| # | 检查 | 做法 | 期望 | 结果 |
+|---|---|---|---|---|
+| 2.1 | 固定值为全零时跳过 | `mobile/release-cert.sha256` 仍是 64 个 0 时打标签 | `Mobile app / Release certificate pin` 给出 `::warning::Mobile app skipped`；`mobile` 的其他作业都是 skipped；`publish` 照常运行并发布；`SHA256SUMS` 只有 GoReleaser 的 28 行（加上有 OpenWrt 包时的 openwrt- 行），release 上没有 `OmniViewPlus_` 文件 | 未验证 |
+| 2.2 | 固定值格式错误 | 在一个 PR 里把固定值改成大写或少一位 | PR 的 `gate` 作业失败，报 `must hold one line` | 未验证 |
+| 2.3 | 设置固定值后必需 | 按 `docs/maintainers/mobile.md` 设置密钥库机密和固定值，再打标签 | `check`、`Android release build (unsigned)`、`Sign the Android release (apksigner only)`、`iOS archive (ad hoc signed, unsigned IPA)` 都运行；任一失败时 `publish` 被跳过，release 保持草稿 | 未验证 |
+| 2.4 | 不签名的 release 构建 | 看 `Android release build (unsigned)` | Gradle 接受 `signingConfig(null)`，产物是 `app-release-unsigned.apk`（p4-04 Task 0-1 报告的未验证项）；作业日志里没有任何 `OVP_ANDROID_KEY*` 机密 | 未验证 |
+| 2.5 | 签名作业的隔离 | 看 `Sign the Android release` 的步骤列表 | 只有 checkout、下载构件、`sdkmanager` 安装 `build-tools;36.0.0`、`zipalign`、`apksigner`、上传构件；没有 pnpm、npm、node、Gradle；`Install the pinned Android build tools` 打印 apksigner 版本和两个 SHA-256（写进结果栏，供以后固定） | 未验证 |
+| 2.6 | 证书与固定值一致 | 看 `Verify the signature and the certificate` | `the APK is signed with the pinned certificate <固定值>`；`zipalign -c -P 16` 通过 | 未验证 |
+| 2.7 | 证书不一致时失败 | 在一个测试仓库（或临时改固定值的预发布标签）上，用另一份密钥库签名 | 报 `not the pinned`，`publish` 被跳过，release 保持草稿 | 未验证 |
+| 2.8 | 缺少密钥库机密时失败 | 固定值已设置、但环境 `release` 里没有 `OVP_ANDROID_KEYSTORE_BASE64` | `Align and sign` 报 `is not set in the environment "release"`，release 保持草稿（不会悄悄跳过 App） | 未验证 |
+| 2.9 | 环境机密在被调用的工作流中可读 | 看 2.3 的运行 | `android-sign` 显示部署到环境 `release`，能读到四个 `OVP_ANDROID_*` 机密；`release.yml` 没有传任何机密（预检 D16） | 未验证 |
+| 2.10 | iOS 归档与权限 | 看 iOS 作业的 `Sign ad hoc and check the entitlements` | `macos-26` 上 Xcode 26.6 归档成功（预检 D22）；`PlugIns/` 只有 `ExpoWidgetsTarget.appex`；App 与小组件扩展最后的权限都只有 `com.apple.security.application-groups`（`group.com.tsix2019.omniviewplus`），没有 `aps-environment` 和时效通知权限；`codesign --verify --deep --strict` 通过 | 未验证 |
+| 2.11 | 预发布版本号 | 用 `v0.6.0-rc.1` 这样的标签 | APK 的 `versionName` 为 `0.6.0-rc.1`、`versionCode` 为 600；IPA 的 `CFBundleShortVersionString` 带 `-rc.1` 时 Xcode 是否接受、侧载工具是否接受，写进结果栏 | 未验证 |
+| 2.12 | 并入 SHA256SUMS 与重签 | 看 `publish` | `SHA256SUMS` 为 GoReleaser 的 28 行、OpenWrt 行（如有）、最后两行 `OmniViewPlus_<版本>_android.apk` 与 `OmniViewPlus_<版本>_ios_unsigned.ipa`；`verify` 打印 `28 GoReleaser lines, N OpenWrt files and 2 mobile files`；`relsign verify` 通过 | 未验证 |
+| 2.13 | 重跑 | 在 2.3 的运行中让 `publish` 之后的作业失败一次，再「Re-run failed jobs」 | `state` 输出 `published=true`，不修改已发布的 release | 未验证 |
+| 2.14 | App 的检查更新 | 用发布出来的 APK 装上上一个版本，再在 App 里检查更新 | App 用内置公钥验证新的 `SHA256SUMS.sig`，找到 APK 行并通过 SHA-256 核对（与 `docs/verification/p4-app.md` 第 23 节一起做） | 未验证 |
+| 2.15 | 安装与升级 | 在真机上装发布的 APK，再装下一个版本 | 直接覆盖升级，不需要卸载（证书相同） | 未验证 |

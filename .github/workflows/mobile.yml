@@ -11,6 +11,23 @@ name: mobile
 # (workflow_dispatch), it also archives the iOS app without signing, to try
 # the macOS build outside a release.
 #
+# Release mode (called by release.yml with release: true for a v* tag,
+# decisions P4-a and P4-b): mobile/release-cert.sha256 of the tag decides.
+# - All zeros (the placeholder, until the maintainer has a keystore): the
+#   gate job warns and every other job is skipped; the release goes on with
+#   the hub and the agents only.
+# - Set: the checks run, then the direct channel's APK and IPA are built and
+#   both are required (any failure keeps the release a draft). The APK is
+#   built unsigned (OVP_ANDROID_UNSIGNED_RELEASE=1) in a job without secrets,
+#   and signed in the android-sign job, which holds the keystore and runs
+#   only the Android build tools' zipalign and apksigner, never npm or Gradle
+#   (decision P4-a, p4-04 preflight B2, as P3-w isolates signing). Its
+#   certificate must be the pinned one. The IPA is built with no push and no
+#   time-sensitive entitlement (no OVP_IOS_PUSH, P4-b, P4-r), signed ad hoc
+#   so that it carries the App Group the widgets need, and its final
+#   entitlements are checked. The publish job of release.yml adds both to
+#   SHA256SUMS and signs it again (scripts/release-publish.sh).
+#
 # Not verified (user decision 2): nothing here has run yet. The Gradle and
 # Xcode builds were never run on this project, locally or in CI; only the JS
 # checks and expo prebuild ran on the maintainer's machine. See
@@ -18,7 +35,19 @@ name: mobile
 #
 # Rules (the same hardening as release.yml):
 # - Top-level permissions are empty; each job grants itself only what it
-#   needs. Every checkout keeps no credentials. No job gets a secret.
+#   needs. Every checkout keeps no credentials. Only android-sign reads a
+#   secret: the four OVP_ANDROID_* secrets of the GitHub Environment
+#   "release" (decision P3-ab; release.yml passes none, never
+#   "secrets: inherit"), only in its signing step. Pull requests never reach
+#   it.
+# - Release builds restore no Actions cache (pnpm, Gradle): jobs that run
+#   npm on main can save caches a tag run would restore (p4-04 preflight
+#   A18).
+# - Artifacts are writable by every job of the run, so each one is bound to
+#   the job that made it: mobile-android-unsigned to android-release's
+#   "unsigned" output (checked by android-sign before it signs), and
+#   mobile-android and mobile-ios to the "<sha256>  <name>" outputs
+#   android-sign and ios pass to release.yml (checked by its publish job).
 # - The whole repository is checked out (no sparse checkout): the tests read
 #   the shared test vectors in internal/semver/testdata and
 #   internal/ghrelease/testdata, gen-meta reads proto/meta/meta.go,
@@ -43,6 +72,7 @@ on:
       - "web/package.json"
       - "web/pnpm-lock.yaml"
       - "site/scripts/check-meta.mjs"
+      - "scripts/mobile-release.sh"
       - ".github/workflows/mobile.yml"
   push:
     branches: [main]
@@ -57,8 +87,25 @@ on:
       - "web/package.json"
       - "web/pnpm-lock.yaml"
       - "site/scripts/check-meta.mjs"
+      - "scripts/mobile-release.sh"
       - ".github/workflows/mobile.yml"
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      release:
+        description: Build the release APK and IPA of the tag being released, if mobile/release-cert.sha256 is set.
+        type: boolean
+        default: false
+    outputs:
+      enabled:
+        description: '"true" if this release has the app (the pin is set), "false" if it is skipped.'
+        value: ${{ jobs.gate.outputs.enabled }}
+      android:
+        description: '"<sha256>  OmniViewPlus_<version>_android.apk" of the mobile-android artifact.'
+        value: ${{ jobs.android-sign.outputs.line }}
+      ios:
+        description: '"<sha256>  OmniViewPlus_<version>_ios_unsigned.ipa" of the mobile-ios artifact.'
+        value: ${{ jobs.ios.outputs.line }}
 
 permissions: {}
 
@@ -70,8 +117,54 @@ env:
   CI: "1"
 
 jobs:
+  # Checks mobile/release-cert.sha256 in every run, so a malformed pin fails
+  # the pull request that makes it. In release mode it also decides: enabled
+  # is "true" only for a release whose pin is set.
+  gate:
+    name: Release certificate pin
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      enabled: ${{ steps.gate.outputs.enabled }}
+      cert: ${{ steps.gate.outputs.cert }}
+      version: ${{ steps.gate.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Check the pin and decide
+        id: gate
+        env:
+          RELEASE: ${{ inputs.release && 'true' || 'false' }}
+        run: |
+          set -eu
+          if [ "$RELEASE" != true ]; then
+            sh scripts/mobile-release.sh gate mobile/release-cert.sha256 >/dev/null 2>"$RUNNER_TEMP/gate.err" || {
+              cat "$RUNNER_TEMP/gate.err"
+              exit 1
+            }
+            echo "mobile/release-cert.sha256 is well-formed"
+            echo "enabled=false" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$GITHUB_REF_TYPE" != tag ]; then
+            echo "::error::release mode runs only for a tag, not for $GITHUB_REF"
+            exit 1
+          fi
+          sh scripts/release-version.sh class "$GITHUB_REF_NAME" >/dev/null
+          sh scripts/mobile-release.sh gate mobile/release-cert.sha256 >"$RUNNER_TEMP/gate"
+          cat "$RUNNER_TEMP/gate"
+          {
+            cat "$RUNNER_TEMP/gate"
+            echo "version=${GITHUB_REF_NAME#v}"
+          } >>"$GITHUB_OUTPUT"
+
   check:
     name: Types, lint, tests, generated files, manifests
+    needs: gate
+    if: ${{ !inputs.release || needs.gate.outputs.enabled == 'true' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -87,7 +180,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
-          cache: pnpm
+          cache: ${{ !inputs.release && 'pnpm' || '' }}
           cache-dependency-path: |
             mobile/pnpm-lock.yaml
             web/pnpm-lock.yaml
@@ -116,6 +209,7 @@ jobs:
   android:
     name: Android debug build (${{ matrix.channel }})
     needs: check
+    if: ${{ !inputs.release }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -158,10 +252,204 @@ jobs:
         working-directory: mobile/android
         run: ./gradlew assembleDebug --no-daemon
 
+  # The direct channel's release APK, unsigned. No secrets: this job runs
+  # npm and Gradle code. No google-services.json either, so the APK has no
+  # FCM (decision P4-c: no Firebase for v0.6.0; the app hides push).
+  android-release:
+    name: Android release build (unsigned)
+    needs: [gate, check]
+    if: ${{ inputs.release && needs.gate.outputs.enabled == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      # SHA-256 of the unsigned APK; android-sign signs nothing else.
+      unsigned: ${{ steps.collect.outputs.sha256 }}
+    env:
+      OVP_CHANNEL: direct
+      OVP_VERSION: ${{ needs.gate.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10
+
+      # No cache in release builds (A18).
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - run: pnpm --dir mobile install --frozen-lockfile
+
+      - name: Prebuild
+        working-directory: mobile
+        run: node scripts/expo.mjs prebuild --platform android --clean --no-install
+
+      # plugins/withReleaseSigning.js: with OVP_ANDROID_UNSIGNED_RELEASE=1 the
+      # release build type has no signing config, and Gradle writes
+      # app-release-unsigned.apk.
+      - name: Build without signing
+        working-directory: mobile/android
+        env:
+          OVP_ANDROID_UNSIGNED_RELEASE: "1"
+        run: ./gradlew assembleRelease --no-daemon
+
+      - name: Record the unsigned APK's digest
+        id: collect
+        run: |
+          set -eu
+          apk=mobile/android/app/build/outputs/apk/release/app-release-unsigned.apk
+          test -f "$apk"
+          mkdir "$RUNNER_TEMP/unsigned"
+          cp "$apk" "$RUNNER_TEMP/unsigned/app-release-unsigned.apk"
+          sum=$(sha256sum "$RUNNER_TEMP/unsigned/app-release-unsigned.apk" | cut -d ' ' -f 1)
+          echo "app-release-unsigned.apk: $sum"
+          echo "sha256=$sum" >>"$GITHUB_OUTPUT"
+
+      # overwrite: true so that "Re-run failed jobs" does not fail on an
+      # earlier attempt's artifact; android-sign checks it against this
+      # attempt's output anyway.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mobile-android-unsigned
+          path: ${{ runner.temp }}/unsigned/
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
+  # Holds the release keystore (secrets of the environment "release", which
+  # admits only v* tags). Runs no npm, pnpm, Gradle or Expo code and restores
+  # no cache: the repository's checkout is only for scripts/mobile-release.sh,
+  # and the signing tools are zipalign and apksigner of a pinned version of
+  # the Android build tools, installed by the runner's sdkmanager, which
+  # checks the package against Google's repository. The keystore exists as a
+  # file (mode 0600) only during the signing step and its passwords reach
+  # apksigner through the environment (env:NAME), never as arguments.
+  android-sign:
+    name: Sign the Android release (apksigner only)
+    needs: [gate, android-release]
+    if: ${{ inputs.release && needs.gate.outputs.enabled == 'true' }}
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+    outputs:
+      line: ${{ steps.verify.outputs.line }}
+    env:
+      BUILD_TOOLS: 36.0.0
+      UNSIGNED: ${{ needs.android-release.outputs.unsigned }}
+      CERT: ${{ needs.gate.outputs.cert }}
+      VERSION: ${{ needs.gate.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: mobile-android-unsigned
+          path: unsigned
+
+      - name: Check the APK against android-release's digest
+        run: |
+          set -eu
+          printf '%s\n' "$UNSIGNED" | grep -Eqx '[0-9a-f]{64}' || { echo "::error::android-release's unsigned output is not one SHA-256"; exit 1; }
+          if [ -n "$(find unsigned ! -type f ! -type d | head -n 1)" ] ||
+            [ "$(find unsigned -type f | wc -l)" -ne 1 ] || [ ! -f unsigned/app-release-unsigned.apk ]; then
+            echo "::error::the mobile-android-unsigned artifact must hold app-release-unsigned.apk and nothing else"
+            find unsigned
+            exit 1
+          fi
+          have=$(sha256sum unsigned/app-release-unsigned.apk | cut -d ' ' -f 1)
+          if [ "$have" != "$UNSIGNED" ]; then
+            echo "::error::the mobile-android-unsigned artifact is not what android-release built ($have, want $UNSIGNED)"
+            exit 1
+          fi
+
+      - name: Install the pinned Android build tools
+        run: |
+          set -eu
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "build-tools;$BUILD_TOOLS"
+          tools="$ANDROID_HOME/build-tools/$BUILD_TOOLS"
+          test -x "$tools/zipalign"
+          test -x "$tools/apksigner"
+          echo "apksigner $("$tools/apksigner" --version)"
+          sha256sum "$tools/zipalign" "$tools/lib/apksigner.jar"
+
+      # A missing secret fails: the pin is set, so the APK is required.
+      # 16 KiB alignment of uncompressed native libraries (-P 16, Android 15
+      # devices with 16 KiB pages), then v1-v3 signatures; no .idsig (v4)
+      # file, which the release would not carry.
+      - name: Align and sign
+        env:
+          OVP_ANDROID_KEYSTORE_BASE64: ${{ secrets.OVP_ANDROID_KEYSTORE_BASE64 }}
+          OVP_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.OVP_ANDROID_KEYSTORE_PASSWORD }}
+          OVP_ANDROID_KEY_ALIAS: ${{ secrets.OVP_ANDROID_KEY_ALIAS }}
+          OVP_ANDROID_KEY_PASSWORD: ${{ secrets.OVP_ANDROID_KEY_PASSWORD }}
+        run: |
+          set -eu
+          set +x
+          for s in OVP_ANDROID_KEYSTORE_BASE64 OVP_ANDROID_KEYSTORE_PASSWORD OVP_ANDROID_KEY_ALIAS OVP_ANDROID_KEY_PASSWORD; do
+            if [ -z "$(printenv "$s" || true)" ]; then
+              echo "::error::$s is not set in the environment \"release\", but mobile/release-cert.sha256 is: the APK is required (docs/maintainers/mobile.md)"
+              exit 1
+            fi
+          done
+          tools="$ANDROID_HOME/build-tools/$BUILD_TOOLS"
+          "$tools/zipalign" -P 16 -f 4 unsigned/app-release-unsigned.apk "$RUNNER_TEMP/aligned.apk"
+          umask 077
+          ks="$RUNNER_TEMP/release.keystore"
+          trap 'rm -f "$ks"' EXIT
+          printf '%s' "$OVP_ANDROID_KEYSTORE_BASE64" | base64 -d >"$ks"
+          mkdir signed
+          "$tools/apksigner" sign --ks "$ks" --ks-key-alias "$OVP_ANDROID_KEY_ALIAS" \
+            --ks-pass env:OVP_ANDROID_KEYSTORE_PASSWORD --key-pass env:OVP_ANDROID_KEY_PASSWORD \
+            --v4-signing-enabled false \
+            --out "signed/OmniViewPlus_${VERSION}_android.apk" "$RUNNER_TEMP/aligned.apk"
+
+      # The certificate must be the one mobile/release-cert.sha256 pins, so
+      # a wrong keystore (or the debug key) can never be released.
+      - name: Verify the signature and the certificate
+        id: verify
+        run: |
+          set -eu
+          tools="$ANDROID_HOME/build-tools/$BUILD_TOOLS"
+          name="OmniViewPlus_${VERSION}_android.apk"
+          if [ "$(find signed -type f | wc -l)" -ne 1 ] || [ ! -f "signed/$name" ]; then
+            echo "::error::signed/ must hold $name and nothing else"
+            find signed
+            exit 1
+          fi
+          "$tools/zipalign" -c -P 16 4 "signed/$name"
+          "$tools/apksigner" verify --print-certs "signed/$name" >"$RUNNER_TEMP/certs"
+          sh scripts/mobile-release.sh apk-cert "$RUNNER_TEMP/certs" "$CERT"
+          line=$(cd signed && sha256sum "$name")
+          echo "$line"
+          echo "line=$line" >>"$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mobile-android
+          path: signed/
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
+  # Release mode: the IPA (P4-b). By hand: the same build without the IPA.
   ios:
-    name: iOS archive without signing
-    needs: check
-    if: github.event_name == 'workflow_dispatch'
+    name: iOS archive (ad hoc signed, unsigned IPA)
+    needs: [gate, check]
+    if: >-
+      ${{ (inputs.release && needs.gate.outputs.enabled == 'true') ||
+      (!inputs.release && github.event_name == 'workflow_dispatch') }}
     # Xcode 26 on the macOS 26 image (runner-images README, 2026-12): React
     # Native 0.88 needs Xcode 16.1 or later, and the app uses the iOS 26
     # SDK. The "xcode-27" image is not a label actionlint knows, so it is not
@@ -169,6 +457,8 @@ jobs:
     runs-on: macos-26
     permissions:
       contents: read
+    outputs:
+      line: ${{ steps.ipa.outputs.line }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       OVP_CHANNEL: direct
@@ -176,6 +466,7 @@ jobs:
       # entitlement (P4-b, P4-r).
       OVP_IOS_PUSH: ""
       OVP_APS_ENV: ""
+      VERSION: ${{ needs.gate.outputs.version }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -188,10 +479,16 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
-          cache: pnpm
+          cache: ${{ !inputs.release && 'pnpm' || '' }}
           cache-dependency-path: mobile/pnpm-lock.yaml
 
       - run: pnpm --dir mobile install --frozen-lockfile
+
+      # The tag's version in a release (app.config.ts reads OVP_VERSION; an
+      # empty value would be refused, so it is set only when there is one).
+      - name: Release version
+        if: ${{ inputs.release }}
+        run: echo "OVP_VERSION=$VERSION" >>"$GITHUB_ENV"
 
       # Also runs pod install.
       - name: Prebuild
@@ -207,3 +504,63 @@ jobs:
             -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/OmniViewPlus.xcarchive" archive \
             CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO
           test -d "$RUNNER_TEMP/OmniViewPlus.xcarchive/Products/Applications/OmniViewPlus.app"
+
+      # An archive built with CODE_SIGNING_ALLOWED=NO embeds no entitlements,
+      # not even the App Group the widgets need. Sign it ad hoc with the
+      # entitlements prebuild wrote (checked first), nested code before the
+      # code that contains it, then check what the app and the widget
+      # extension finally carry: the App Group, and no aps-environment or
+      # time-sensitive entitlement (P4-r). Users re-sign the IPA with their
+      # own Apple ID (AltStore, Sideloadly); the ad hoc signature only
+      # carries the entitlements.
+      - name: Sign ad hoc and check the entitlements
+        working-directory: mobile
+        run: |
+          set -euo pipefail
+          app="$RUNNER_TEMP/OmniViewPlus.xcarchive/Products/Applications/OmniViewPlus.app"
+          appex="$app/PlugIns/ExpoWidgetsTarget.appex"
+          app_ent=ios/OmniViewPlus/OmniViewPlus.entitlements
+          appex_ent=ios/ExpoWidgetsTarget/ExpoWidgetsTarget.entitlements
+          if [ "$(find "$app/PlugIns" -mindepth 1 -maxdepth 1 | wc -l)" -ne 1 ] || [ ! -d "$appex" ]; then
+            echo "::error::the app must hold exactly one extension, PlugIns/ExpoWidgetsTarget.appex"
+            find "$app/PlugIns" -maxdepth 1
+            exit 1
+          fi
+          for f in "$app_ent" "$appex_ent"; do
+            plutil -convert xml1 -o "$RUNNER_TEMP/prebuild.xml" "$f"
+            sh ../scripts/mobile-release.sh entitlements "$RUNNER_TEMP/prebuild.xml"
+          done
+          find "$app" -depth \( -name '*.framework' -o -name '*.dylib' \) -exec codesign --force --sign - --timestamp=none {} \;
+          codesign --force --sign - --timestamp=none --entitlements "$appex_ent" "$appex"
+          codesign --force --sign - --timestamp=none --entitlements "$app_ent" "$app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          for code in "$app" "$appex"; do
+            codesign -d --entitlements - --xml "$code" >"$RUNNER_TEMP/final.xml"
+            sh ../scripts/mobile-release.sh entitlements "$RUNNER_TEMP/final.xml"
+          done
+
+      - name: Package the IPA
+        id: ipa
+        if: ${{ inputs.release }}
+        run: |
+          set -euo pipefail
+          name="OmniViewPlus_${VERSION}_ios_unsigned.ipa"
+          mkdir -p "$RUNNER_TEMP/ipa/Payload" "$RUNNER_TEMP/out"
+          ditto "$RUNNER_TEMP/OmniViewPlus.xcarchive/Products/Applications/OmniViewPlus.app" "$RUNNER_TEMP/ipa/Payload/OmniViewPlus.app"
+          (cd "$RUNNER_TEMP/ipa" && zip -qry "$RUNNER_TEMP/out/$name" Payload)
+          line=$(cd "$RUNNER_TEMP/out" && shasum -a 256 "$name")
+          if [ "${line#*  }" != "$name" ] || ! printf '%s\n' "${line%%  *}" | grep -Eqx '[0-9a-f]{64}'; then
+            echo "::error::unexpected shasum output: $line"
+            exit 1
+          fi
+          echo "$line"
+          echo "line=$line" >>"$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ inputs.release }}
+        with:
+          name: mobile-ios
+          path: ${{ runner.temp }}/out/
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true

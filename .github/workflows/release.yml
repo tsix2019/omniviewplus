@@ -33,12 +33,34 @@ concurrency:
 #   against those indexes (scripts/check-openwrt-assets.sh).
 # - winget-manifests: the hashes in the release job's summary, for the manual
 #   submission.
+# - mobile-android, mobile-ios (mobile.yml, called by the mobile job): its
+#   "android" and "ios" outputs, "<sha256>  <name>" of the APK and the IPA;
+#   the publish job signs exactly those lines, after checking the artifacts
+#   against them. mobile-android-unsigned stays inside mobile.yml, bound to
+#   its android-release job's output.
 #
-# The release signing key and the OpenWrt feed keys are secrets of the
-# "release" environment (decision P3-ab; docs/maintainers/release-secrets.md),
-# which admits only v* tags. Every job that uses one declares
-# "environment: release".
+# The release signing key, the OpenWrt feed keys and the Android keystore
+# are secrets of the "release" environment (decision P3-ab;
+# docs/maintainers/release-secrets.md), which admits only v* tags. Every job
+# that uses one declares "environment: release".
 jobs:
+  # The mobile app (decision P4-a). mobile/release-cert.sha256 of this tag
+  # decides: all zeros (the placeholder) skips the app with a warning; a
+  # pinned certificate makes the APK and the IPA required, so the publish job
+  # (which needs this job to succeed) keeps the release a draft if either
+  # fails, and refuses an APK signed with any other certificate. Runs next
+  # to the web and release jobs. No secrets are passed (never
+  # "secrets: inherit"): mobile.yml's android-sign job declares
+  # "environment: release" itself and reads only the four OVP_ANDROID_*
+  # secrets there. contents: read is the most any job of mobile.yml gets.
+  mobile:
+    name: Mobile app
+    permissions:
+      contents: read
+    uses: ./.github/workflows/mobile.yml
+    with:
+      release: true
+
   # Building the web panel runs code from hundreds of npm packages (pnpm
   # install, vite and its plugins). It happens here, in a job with no secrets
   # and a read-only token, and only the built files reach the release job, as
@@ -722,7 +744,10 @@ jobs:
   # OpenWrt packages that is after the rootfs tests: their files are added to
   # the draft, and SHA256SUMS is extended by their lines and signed again, so
   # the signature covers them; a re-run replaces what an earlier attempt added.
-  # A release without them (a pre-release) is published as GoReleaser left it.
+  # The mobile app's APK and IPA (mobile job, decision P4-a) are added the
+  # same way, after the OpenWrt lines; the APK is not byte-reproducible, so a
+  # re-run replaces them too. A release with neither is published as
+  # GoReleaser left it.
   # The steps that change or check the release are scripts/release-publish.sh
   # (tested by scripts/test-release-publish.sh); this job only signs.
   #
@@ -737,10 +762,11 @@ jobs:
   # so a backport tag (v0.4.9 after v0.5.0) never moves /releases/latest, the
   # images' latest tags, the site's feed or the app store backwards.
   publish:
-    needs: [release, openwrt-prepare, openwrt-feed, openwrt-e2e]
+    needs: [release, openwrt-prepare, openwrt-feed, openwrt-e2e, mobile]
     if: >-
       !cancelled() && needs.release.result == 'success' &&
-      (needs.release.outputs.openwrt != 'true' || needs.openwrt-e2e.result == 'success')
+      (needs.release.outputs.openwrt != 'true' || needs.openwrt-e2e.result == 'success') &&
+      needs.mobile.result == 'success'
     runs-on: ubuntu-latest
     environment: release
     permissions:
@@ -749,6 +775,7 @@ jobs:
       latest: ${{ steps.latest.outputs.latest }}
     env:
       OPENWRT: ${{ needs.release.outputs.openwrt }}
+      MOBILE: ${{ needs.mobile.outputs.enabled }}
       RELSIGN: go run ./internal/ghrelease/cmd/relsign
     steps:
       - uses: actions/checkout@v7
@@ -762,7 +789,7 @@ jobs:
           cache: false
 
       - name: Check that the signing key matches the embedded public key
-        if: env.OPENWRT == 'true'
+        if: env.OPENWRT == 'true' || env.MOBILE == 'true'
         env:
           OVP_RELEASE_SIGNING_KEY: ${{ secrets.OVP_RELEASE_SIGNING_KEY }}
         run: go run ./internal/ghrelease/cmd/relsign check
@@ -772,6 +799,20 @@ jobs:
         with:
           name: openwrt-feed
           path: openwrt
+
+      # Both mobile artifacts into one directory, which must then hold
+      # exactly the two files of the mobile job's outputs.
+      - uses: actions/download-artifact@v8
+        if: env.MOBILE == 'true'
+        with:
+          name: mobile-android
+          path: mobile-files
+
+      - uses: actions/download-artifact@v8
+        if: env.MOBILE == 'true'
+        with:
+          name: mobile-ios
+          path: mobile-files
 
       # The openwrt-feed job's output: what SHA256SUMS must hold besides
       # GoReleaser's lines (nothing for a release without OpenWrt packages).
@@ -787,47 +828,71 @@ jobs:
           fi
           cat "$RUNNER_TEMP/openwrt-files"
 
+      # The mobile job's outputs: the APK and IPA lines SHA256SUMS must hold
+      # (nothing while mobile/release-cert.sha256 is all zeros).
+      # release-publish.sh checks that they are exactly the two files of
+      # this tag.
+      - name: This run's mobile files
+        env:
+          ANDROID: ${{ needs.mobile.outputs.android }}
+          IOS: ${{ needs.mobile.outputs.ios }}
+        run: |
+          set -eu
+          case "$MOBILE" in
+            true) printf '%s\n%s\n' "$ANDROID" "$IOS" | sed '/^$/d' >"$RUNNER_TEMP/mobile-files" ;;
+            false) : >"$RUNNER_TEMP/mobile-files" ;;
+            *)
+              echo "::error::the mobile job's enabled output is neither true nor false: $MOBILE"
+              exit 1
+              ;;
+          esac
+          cat "$RUNNER_TEMP/mobile-files"
+
       - name: Check whether the release is already published
         id: state
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: sh scripts/release-publish.sh state "$RUNNER_TEMP/openwrt-files" >>"$GITHUB_OUTPUT"
+        run: sh scripts/release-publish.sh state "$RUNNER_TEMP/openwrt-files" "$RUNNER_TEMP/mobile-files" >>"$GITHUB_OUTPUT"
 
-      # Only a draft is ever changed. The artifact must hold exactly the files
-      # of the openwrt-feed job's output, with those hashes; SHA256SUMS
-      # becomes GoReleaser's lines (an earlier attempt's openwrt- lines
-      # dropped) and exactly those lines.
-      - name: Add the OpenWrt files to SHA256SUMS
-        if: env.OPENWRT == 'true' && steps.state.outputs.published == 'false'
+      # Only a draft is ever changed. The artifacts must hold exactly the
+      # files of the openwrt-feed job's output and of the mobile job's
+      # outputs, with those hashes; SHA256SUMS becomes GoReleaser's lines (an
+      # earlier attempt's openwrt- and OmniViewPlus_ lines dropped), then
+      # exactly the OpenWrt lines, then exactly the mobile lines.
+      - name: Add the OpenWrt and mobile files to SHA256SUMS
+        if: (env.OPENWRT == 'true' || env.MOBILE == 'true') && steps.state.outputs.published == 'false'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: sh scripts/release-publish.sh sums openwrt "$RUNNER_TEMP/openwrt-files" signed
+        run: |
+          sh scripts/release-publish.sh sums openwrt "$RUNNER_TEMP/openwrt-files" \
+            mobile-files "$RUNNER_TEMP/mobile-files" signed
 
       - name: Sign the new SHA256SUMS
-        if: env.OPENWRT == 'true' && steps.state.outputs.published == 'false'
+        if: (env.OPENWRT == 'true' || env.MOBILE == 'true') && steps.state.outputs.published == 'false'
         env:
           OVP_RELEASE_SIGNING_KEY: ${{ secrets.OVP_RELEASE_SIGNING_KEY }}
         run: go run ./internal/ghrelease/cmd/relsign sign -in signed/SHA256SUMS -out signed/SHA256SUMS.sig
 
-      # The OpenWrt files first, then SHA256SUMS and its signature. openwrt-*
-      # files of an earlier attempt that this one did not make again (the
-      # translation package's version is generated by luci.mk) are deleted
-      # from the draft.
-      - name: Upload the OpenWrt files and the new SHA256SUMS to the draft
-        if: env.OPENWRT == 'true' && steps.state.outputs.published == 'false'
+      # The OpenWrt and mobile files first, then SHA256SUMS and its
+      # signature. openwrt-* and OmniViewPlus_* files of an earlier attempt
+      # that this one did not make again (the translation package's version
+      # is generated by luci.mk) are deleted from the draft.
+      - name: Upload the OpenWrt and mobile files and the new SHA256SUMS to the draft
+        if: (env.OPENWRT == 'true' || env.MOBILE == 'true') && steps.state.outputs.published == 'false'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: sh scripts/release-publish.sh upload openwrt signed
+        run: sh scripts/release-publish.sh upload openwrt mobile-files signed
 
       # verify uses only the embedded public key. Everything is downloaded
       # from the draft, so this checks what will be published: the signature,
-      # GoReleaser's lines plus exactly this run's OpenWrt lines, and that the
-      # OpenWrt files on the draft are exactly those, with matching hashes.
+      # GoReleaser's lines plus exactly this run's OpenWrt and mobile lines,
+      # and that the OpenWrt and mobile files on the draft are exactly those,
+      # with matching hashes.
       - name: Verify the uploaded signature and SHA256SUMS
         if: steps.state.outputs.published == 'false'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: sh scripts/release-publish.sh verify "$RUNNER_TEMP/openwrt-files"
+        run: sh scripts/release-publish.sh verify "$RUNNER_TEMP/openwrt-files" "$RUNNER_TEMP/mobile-files"
 
       # Also on a re-run: the images job moves the latest image tags only for
       # the release that is Latest by version.

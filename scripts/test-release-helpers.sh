@@ -1,7 +1,8 @@
 #!/bin/sh
 # Tests the release workflow helpers: release-version.sh, tree-digest.sh,
-# check-action-pins.sh and check-openwrt-assets.sh (with a fake docker; the
-# apk comparison itself needs the real SDK image, see the script).
+# check-action-pins.sh, check-openwrt-assets.sh (with a fake docker; the
+# apk comparison itself needs the real SDK image, see the script) and
+# mobile-release.sh.
 # Run: sh scripts/test-release-helpers.sh
 set -eu
 
@@ -200,5 +201,93 @@ ln -s x "$work/out1/assets/link" 2>/dev/null || true
 if [ -L "$work/out1/assets/link" ]; then
   assets_refused "a symlink" "links or special files"
 fi
+
+# --- mobile-release.sh (decision P4-a, P4-b, P4-r) --------------------------
+m() {
+  sh "$here/mobile-release.sh" "$@"
+}
+# m_refused WHAT REASON ARGS...
+m_refused() {
+  what=$1 reason=$2
+  shift 2
+  if m "$@" >"$work/out" 2>&1; then fail "mobile-release.sh accepted $what: $(cat "$work/out")"; fi
+  grep -q -- "$reason" "$work/out" || fail "mobile-release.sh refused $what for another reason: $(cat "$work/out")"
+}
+zeros=0000000000000000000000000000000000000000000000000000000000000000
+cert=4f1c1ab0b2e7d3a9c1f00d6e5b8a7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b
+other=5f1c1ab0b2e7d3a9c1f00d6e5b8a7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b
+
+# gate: all zeros skips the app with a warning, a pin makes it required.
+echo "$zeros" >"$work/pin"
+m gate "$work/pin" >"$work/gate" 2>"$work/gate.err" || fail "gate refused the all-zeros placeholder: $(cat "$work/gate.err")"
+[ "$(cat "$work/gate")" = "enabled=false" ] || fail "gate with zeros printed: $(cat "$work/gate")"
+grep -q '^::warning::' "$work/gate.err" || fail "gate with zeros gave no ::warning::"
+echo "$cert" >"$work/pin"
+m gate "$work/pin" >"$work/gate" 2>/dev/null || fail "gate refused a pin"
+[ "$(cat "$work/gate")" = "$(printf 'enabled=true\ncert=%s' "$cert")" ] || fail "gate with a pin printed: $(cat "$work/gate")"
+echo "ok   mobile-release.sh gate: zeros skip with a warning, a pin makes the app required"
+for bad in "$(echo "$cert" | tr a-f A-F)" "${cert%?}" "${cert}0" "$cert $cert" " $cert" "sha256:$cert" ""; do
+  printf '%s\n' "$bad" >"$work/pin"
+  m_refused "the pin '$bad'" "must hold one line" gate "$work/pin"
+done
+printf '%s\n%s\n' "$cert" "$cert" >"$work/pin"
+m_refused "a pin file with two lines" "must hold one line" gate "$work/pin"
+printf '%s\r\n' "$cert" >"$work/pin"
+m_refused "a pin with a CRLF ending" "must hold one line" gate "$work/pin"
+printf '%s' "$cert" >"$work/pin"
+m_refused "a pin without a final newline" "must hold one line" gate "$work/pin"
+m_refused "a missing pin file" "does not exist" gate "$work/missing-pin"
+echo "ok   mobile-release.sh gate refuses a malformed pin"
+
+# apk-cert: the output of "apksigner verify --print-certs" of the signed APK.
+certs() {
+  for c in "$@"; do
+    n=${c%%:*}
+    printf 'Signer #%s certificate DN: CN=OmniViewPlus\n' "$n"
+    printf 'Signer #%s certificate SHA-256 digest: %s\n' "$n" "${c#*:}"
+    printf 'Signer #%s certificate SHA-1 digest: 0123456789abcdef0123456789abcdef01234567\n' "$n"
+  done
+}
+certs "1:$cert" >"$work/certs"
+m apk-cert "$work/certs" "$cert" >/dev/null 2>&1 || fail "apk-cert refused the pinned certificate"
+echo "ok   mobile-release.sh apk-cert accepts the pinned certificate"
+m_refused "another certificate" "not the pinned" apk-cert "$work/certs" "$other"
+certs "1:$other" >"$work/certs"
+m_refused "an APK signed with another key" "not the pinned" apk-cert "$work/certs" "$cert"
+certs "1:$cert" "2:$other" >"$work/certs"
+m_refused "two signers" "exactly one signer" apk-cert "$work/certs" "$cert"
+: >"$work/certs"
+m_refused "an unsigned APK" "exactly one signer" apk-cert "$work/certs" "$cert"
+certs "1:$cert" >"$work/certs"
+m_refused "the all-zeros pin" "is not set" apk-cert "$work/certs" "$zeros"
+m_refused "a malformed pin" "not one SHA-256" apk-cert "$work/certs" "x$cert"
+certs "1:$(echo "$cert" | tr a-f A-F)" >"$work/certs"
+m_refused "an uppercase digest" "not the pinned" apk-cert "$work/certs" "$cert"
+echo "ok   mobile-release.sh apk-cert refuses another key, several signers and no signer"
+
+# entitlements: the final entitlements of the ad-hoc signed app and widget
+# extension (codesign -d --entitlements - --xml), as one line or pretty.
+plist() {
+  printf '<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict>%s</dict></plist>' "$1"
+}
+group='<key>com.apple.security.application-groups</key><array><string>group.com.tsix2019.omniviewplus</string></array>'
+plist "$group" >"$work/ent"
+m entitlements "$work/ent" >/dev/null 2>&1 || fail "entitlements refused the App Group only"
+plist "$group" | sed 's/></>\n</g' >"$work/ent"
+m entitlements "$work/ent" >/dev/null 2>&1 || fail "entitlements refused a pretty-printed plist"
+echo "ok   mobile-release.sh entitlements accepts the App Group without push"
+plist "$group<key>aps-environment</key><string>production</string>" >"$work/ent"
+m_refused "aps-environment" "aps-environment" entitlements "$work/ent"
+plist "$group<key>com.apple.developer.usernotifications.time-sensitive</key><true/>" >"$work/ent"
+m_refused "the time-sensitive entitlement" "time-sensitive" entitlements "$work/ent"
+plist '' >"$work/ent"
+m_refused "no App Group" "App Group" entitlements "$work/ent"
+plist '<key>com.apple.security.application-groups</key><array><string>group.other</string></array>' >"$work/ent"
+m_refused "another App Group" "App Group" entitlements "$work/ent"
+: >"$work/ent"
+m_refused "no entitlements at all" "App Group" entitlements "$work/ent"
+m_refused "a missing file" "does not exist" entitlements "$work/missing-ent"
+echo "ok   mobile-release.sh entitlements refuses push, time-sensitive and a missing App Group"
+m_refused "an unknown command" "usage" frobnicate
 
 echo "test-release-helpers: PASS"

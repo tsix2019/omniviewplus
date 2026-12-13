@@ -230,9 +230,11 @@ jobs:
           shellcheck -s sh -e SC2034,SC2154 packaging/qnap/qpkg/package_routines
           # The release workflow's check of the package manager manifests.
           shellcheck -s sh scripts/check-pkg-manifests.sh scripts/test-check-pkg-manifests.sh
-          # The release workflow's helpers and the publish job's steps.
+          # The release workflow's helpers, the publish job's steps and the
+          # mobile release checks (mobile.yml).
           shellcheck -s sh scripts/release-version.sh scripts/tree-digest.sh scripts/check-action-pins.sh \
-            scripts/check-openwrt-assets.sh scripts/release-publish.sh scripts/test-release-helpers.sh scripts/test-release-publish.sh
+            scripts/check-openwrt-assets.sh scripts/release-publish.sh scripts/test-release-helpers.sh scripts/test-release-publish.sh \
+            scripts/mobile-release.sh
       - name: Syntax check with dash and busybox ash
         run: |
           set -eu

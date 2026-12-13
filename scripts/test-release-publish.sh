@@ -265,4 +265,144 @@ echo "false false" >"$FAKE/v0.8.0/state"
 expect_fail "a release without OpenWrt packages checked against OpenWrt lines" "not this run's OpenWrt files" v0.8.0 verify "$work/lines"
 echo "ok   a release without OpenWrt packages"
 
+# --- The mobile app (decision P4-a): the APK and the IPA of mobile.yml join
+# SHA256SUMS in the publish job like the OpenWrt files. MOBILE is the
+# directory both mobile artifacts are downloaded into; MOBILE_LINES are the
+# mobile jobs' "<sha256>  <name>" outputs (empty while
+# mobile/release-cert.sha256 is all zeros).
+# mobile_files VERSION DIR LINES: the two files and their lines.
+mobile_files() {
+  rm -rf "$2"
+  mkdir -p "$2"
+  echo "apk $1" >"$2/OmniViewPlus_$1_android.apk"
+  echo "ipa $1" >"$2/OmniViewPlus_$1_ios_unsigned.ipa"
+  (cd "$2" && sha256sum "OmniViewPlus_$1_android.apk" "OmniViewPlus_$1_ios_unsigned.ipa") | sed 's/ [ *]/  /' >"$3"
+}
+
+# 7. A draft with OpenWrt packages and the app, with an earlier attempt's
+#    stale mobile file and line on the draft.
+mkrel v0.9.0 "true false"
+mobile_files 0.9.0 "$work/mobile" "$work/mlines"
+echo old >"$FAKE/v0.9.0/assets/OmniViewPlus_0.9.0-old_android.apk"
+printf '%s  OmniViewPlus_0.9.0-old_android.apk\n' "$(hash old)" >>"$FAKE/v0.9.0/assets/SHA256SUMS"
+relsign sign -in "$FAKE/v0.9.0/assets/SHA256SUMS" -out "$FAKE/v0.9.0/assets/SHA256SUMS.sig"
+[ "$(run v0.9.0 state "$work/lines" "$work/mlines" 2>/dev/null)" = published=false ] || fail "a draft with the app is not published=false"
+run v0.9.0 sums "$work/openwrt" "$work/lines" "$work/mobile" "$work/mlines" "$work/m7" 2>/dev/null ||
+  fail "sums with the app failed: $(run v0.9.0 sums "$work/openwrt" "$work/lines" "$work/mobile" "$work/mlines" "$work/m7x" 2>&1)"
+[ "$(wc -l <"$work/m7/SHA256SUMS")" -eq 8 ] || fail "sums with the app: $(cat "$work/m7/SHA256SUMS")"
+grep -q 'old' "$work/m7/SHA256SUMS" && fail "sums kept an earlier attempt's mobile line"
+sed -n '4,6p' "$work/m7/SHA256SUMS" | cmp -s - "$work/lines" || fail "sums did not put the OpenWrt lines after GoReleaser's"
+tail -n 2 "$work/m7/SHA256SUMS" | cmp -s - "$work/mlines" || fail "sums did not append the mobile lines last"
+echo "ok   sums: GoReleaser's lines, the OpenWrt lines, then the APK and the IPA (8 lines)"
+relsign sign -in "$work/m7/SHA256SUMS" -out "$work/m7/SHA256SUMS.sig"
+run v0.9.0 upload "$work/openwrt" "$work/mobile" "$work/m7" 2>"$work/out" || fail "upload with the app: $(cat "$work/out")"
+[ ! -e "$FAKE/v0.9.0/assets/OmniViewPlus_0.9.0-old_android.apk" ] || fail "upload left a stale mobile file"
+cmp -s "$FAKE/v0.9.0/assets/OmniViewPlus_0.9.0_android.apk" "$work/mobile/OmniViewPlus_0.9.0_android.apk" || fail "upload did not upload the APK"
+cmp -s "$FAKE/v0.9.0/assets/OmniViewPlus_0.9.0_ios_unsigned.ipa" "$work/mobile/OmniViewPlus_0.9.0_ios_unsigned.ipa" || fail "upload did not upload the IPA"
+[ -e "$FAKE/v0.9.0/assets/openwrt-feed.tar.gz" ] || fail "upload with the app did not upload the OpenWrt files"
+cmp -s "$FAKE/v0.9.0/assets/SHA256SUMS" "$work/m7/SHA256SUMS" || fail "upload with the app did not replace SHA256SUMS"
+echo "ok   upload: the APK and the IPA, a stale mobile file deleted"
+run v0.9.0 verify "$work/lines" "$work/mlines" 2>/dev/null || fail "verify with the app failed after upload"
+echo "ok   verify with the app"
+expect_fail "a release with the app checked without mobile lines" "not this run's mobile files" v0.9.0 verify "$work/lines" "$work/none"
+expect_fail "a release with the app checked by the old form" "not this run's mobile files" v0.9.0 verify "$work/lines"
+cp "$work/mobile/OmniViewPlus_0.9.0_android.apk" "$work/keep.apk"
+echo tampered >"$FAKE/v0.9.0/assets/OmniViewPlus_0.9.0_android.apk"
+expect_fail "an APK on the release that does not match SHA256SUMS" "does not match SHA256SUMS" v0.9.0 verify "$work/lines" "$work/mlines"
+cp "$work/keep.apk" "$FAKE/v0.9.0/assets/OmniViewPlus_0.9.0_android.apk"
+echo extra >"$FAKE/v0.9.0/assets/OmniViewPlus_0.9.0_extra.apk"
+expect_fail "a mobile file on the release that SHA256SUMS does not name" "not those of SHA256SUMS" v0.9.0 verify "$work/lines" "$work/mlines"
+rm "$FAKE/v0.9.0/assets/OmniViewPlus_0.9.0_extra.apk"
+run v0.9.0 publish true 2>/dev/null
+[ "$(run v0.9.0 state "$work/lines" "$work/mlines" 2>/dev/null)" = published=true ] || fail "a re-run with the app is not published=true"
+echo "ok   state: published with this run's OpenWrt and mobile files"
+mobile_files 0.9.0 "$work/mobile2" "$work/mlines2"
+echo rebuilt >>"$work/mobile2/OmniViewPlus_0.9.0_android.apk"
+(cd "$work/mobile2" && sha256sum OmniViewPlus_0.9.0_android.apk OmniViewPlus_0.9.0_ios_unsigned.ipa) | sed 's/ [ *]/  /' >"$work/mlines2"
+expect_fail "a published release with another attempt's APK" "not this run's mobile files" v0.9.0 state "$work/lines" "$work/mlines2"
+expect_fail "sums with the app on a published release" "not a draft any more" v0.9.0 sums "$work/openwrt" "$work/lines" "$work/mobile" "$work/mlines" "$work/m7b"
+expect_fail "upload with the app on a published release" "not a draft any more" v0.9.0 upload "$work/openwrt" "$work/mobile" "$work/m7"
+
+# 8. The app without OpenWrt packages (a pre-release, or feed pins still
+#    zero): no openwrt-feed artifact is downloaded at all.
+mkrel v0.9.1 "true false"
+mobile_files 0.9.1 "$work/mobile" "$work/mlines"
+[ "$(run v0.9.1 state "$work/none" "$work/mlines" 2>/dev/null)" = published=false ] || fail "state of the app without OpenWrt"
+run v0.9.1 sums "$work/no-openwrt" "$work/none" "$work/mobile" "$work/mlines" "$work/m8" 2>"$work/out" ||
+  fail "sums of the app without OpenWrt: $(cat "$work/out")"
+[ "$(wc -l <"$work/m8/SHA256SUMS")" -eq 5 ] || fail "sums of the app without OpenWrt: $(cat "$work/m8/SHA256SUMS")"
+tail -n 2 "$work/m8/SHA256SUMS" | cmp -s - "$work/mlines" || fail "sums of the app without OpenWrt did not append the mobile lines"
+relsign sign -in "$work/m8/SHA256SUMS" -out "$work/m8/SHA256SUMS.sig"
+run v0.9.1 upload "$work/no-openwrt" "$work/mobile" "$work/m8" 2>"$work/out" || fail "upload of the app without OpenWrt: $(cat "$work/out")"
+if [ -n "$(find "$FAKE/v0.9.1/assets" -name 'openwrt-*')" ]; then fail "upload of the app without OpenWrt uploaded OpenWrt files"; fi
+run v0.9.1 verify "$work/none" "$work/mlines" 2>/dev/null || fail "verify of the app without OpenWrt"
+expect_fail "the app's release checked against OpenWrt lines" "not this run's OpenWrt files" v0.9.1 verify "$work/lines" "$work/mlines"
+echo "ok   the app without OpenWrt packages (5 lines)"
+
+# 9. Skipped app (mobile/release-cert.sha256 all zeros): no mobile lines and
+#    no OmniViewPlus_ file may be on the release.
+mkrel v0.9.2 "true false"
+[ "$(run v0.9.2 state "$work/none" "$work/none" 2>/dev/null)" = published=false ] || fail "state without the app"
+run v0.9.2 verify "$work/none" "$work/none" 2>/dev/null || fail "verify without the app and without OpenWrt"
+expect_fail "sums with neither OpenWrt nor mobile lines" "output is empty" v0.9.2 sums "$work/openwrt" "$work/none" "$work/mobile" "$work/none" "$work/m9"
+echo stray >"$FAKE/v0.9.2/assets/OmniViewPlus_0.9.2_android.apk"
+expect_fail "a skipped app with an APK on the release" "not those of SHA256SUMS" v0.9.2 verify "$work/none" "$work/none"
+rm "$FAKE/v0.9.2/assets/OmniViewPlus_0.9.2_android.apk"
+printf '%s  OmniViewPlus_0.9.2_android.apk\n' "$(hash stray)" >>"$FAKE/v0.9.2/assets/SHA256SUMS"
+relsign sign -in "$FAKE/v0.9.2/assets/SHA256SUMS" -out "$FAKE/v0.9.2/assets/SHA256SUMS.sig"
+expect_fail "a skipped app with a mobile line in SHA256SUMS" "not this run's mobile files" v0.9.2 verify "$work/none" "$work/none"
+echo "ok   a skipped app: no mobile line and no mobile file"
+
+# 10. When the pin is set, both files are required, named for this tag, and
+#     the artifacts must be exactly the mobile jobs' outputs.
+mkrel v0.9.3 "true false"
+mobile_files 0.9.3 "$work/mobile" "$work/mlines"
+m10() {
+  expect_fail "$1" "$2" v0.9.3 sums "$work/openwrt" "$work/lines" "$3" "$4" "$work/m10"
+}
+head -n 1 "$work/mlines" >"$work/apkonly"
+m10 "mobile lines without the IPA" "the APK and the IPA" "$work/mobile" "$work/apkonly"
+tail -n 1 "$work/mlines" >"$work/ipaonly"
+m10 "mobile lines without the APK" "the APK and the IPA" "$work/mobile" "$work/ipaonly"
+sed 's/0\.9\.3/0.9.2/' "$work/mlines" >"$work/otherversion"
+m10 "mobile lines of another version" "the APK and the IPA" "$work/mobile" "$work/otherversion"
+cat "$work/mlines" "$work/mlines" >"$work/mtwice"
+m10 "mobile lines that name a file twice" "the APK and the IPA" "$work/mobile" "$work/mtwice"
+printf '%s  ../OmniViewPlus_0.9.3_android.apk\n' "$(hash x)" >"$work/mbad"
+m10 "malformed mobile lines" "not all" "$work/mobile" "$work/mbad"
+sed '1s/  /   /' "$work/mlines" >"$work/mbad"
+m10 "a mobile line with three spaces" "not all" "$work/mobile" "$work/mbad"
+cp -R "$work/mobile" "$work/mart"
+rm "$work/mart/OmniViewPlus_0.9.3_ios_unsigned.ipa"
+m10 "mobile artifacts without the IPA" "not hold exactly the files" "$work/mart" "$work/mlines"
+cp "$work/mobile/OmniViewPlus_0.9.3_ios_unsigned.ipa" "$work/mart/"
+echo extra >"$work/mart/OmniViewPlus_0.9.3_extra.apk"
+m10 "mobile artifacts with an extra file" "not hold exactly the files" "$work/mart" "$work/mlines"
+rm "$work/mart/OmniViewPlus_0.9.3_extra.apk"
+mkdir "$work/mart/sub"
+echo x >"$work/mart/sub/x"
+m10 "mobile artifacts with a subdirectory" "not hold exactly the files" "$work/mart" "$work/mlines"
+rm -r "$work/mart/sub"
+echo swapped >"$work/mart/OmniViewPlus_0.9.3_android.apk"
+m10 "a mobile artifact file with another hash" "does not match the mobile job's hash" "$work/mart" "$work/mlines"
+m10 "a missing mobile artifact directory" "is not a directory" "$work/missing-mobile" "$work/mlines"
+if ln -s "$work/mobile" "$work/mlink" 2>/dev/null && [ -L "$work/mlink" ]; then
+  m10 "a mobile artifact directory that is a link" "is not a directory" "$work/mlink" "$work/mlines"
+fi
+expect_fail "state with malformed mobile lines" "the APK and the IPA" v0.9.3 state "$work/lines" "$work/apkonly"
+echo "ok   the mobile lines and artifacts are bound to this tag and the mobile jobs' outputs"
+
+# 11. GoReleaser's line count ignores the mobile lines, and still holds.
+GORELEASER_SUMS=4 expect_fail "a draft without GoReleaser's lines (with the app)" "GoReleaser's 4 lines" v0.9.3 sums "$work/openwrt" "$work/lines" "$work/mobile" "$work/mlines" "$work/m11"
+GORELEASER_SUMS=3
+run v0.9.3 sums "$work/openwrt" "$work/lines" "$work/mobile" "$work/mlines" "$work/m11" 2>/dev/null || fail "sums of v0.9.3"
+relsign sign -in "$work/m11/SHA256SUMS" -out "$work/m11/SHA256SUMS.sig"
+run v0.9.3 upload "$work/openwrt" "$work/mobile" "$work/m11" 2>/dev/null || fail "upload of v0.9.3"
+GORELEASER_SUMS=2 expect_fail "a release with one GoReleaser line too many (with the app)" "GoReleaser's 2 lines" v0.9.3 verify "$work/lines" "$work/mlines"
+GORELEASER_SUMS=3
+run v0.9.3 verify "$work/lines" "$work/mlines" 2>"$work/out" || fail "verify of v0.9.3"
+grep -q '3 GoReleaser lines, 3 OpenWrt files and 2 mobile files' "$work/out" || fail "verify does not count the lines: $(cat "$work/out")"
+echo "ok   line counts: 3 GoReleaser + 3 OpenWrt + 2 mobile"
+expect_fail "upload with the old arguments of a SHA256SUMS that names mobile files" "not in" v0.9.3 upload "$work/openwrt" "$work/m11"
+
 echo "test-release-publish: PASS"
