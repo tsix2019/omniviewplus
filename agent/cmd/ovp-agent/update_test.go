@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -138,32 +140,75 @@ func useManager(t *testing.T, manager string) {
 	t.Cleanup(func() { detectManager, config.PackageMarker = orig, origMarker })
 }
 
+// localManager is a package manager of this system, its upgrade command and
+// a path it installs to.
+func localManager() (manager, command, exe string) {
+	if runtime.GOOS == "windows" {
+		return installtype.ManagerScoop, "scoop update ovp-agent", `C:\Users\me\scoop\apps\ovp-agent\current\ovp-agent.exe`
+	}
+	return installtype.ManagerHomebrew, "brew upgrade --cask ovp-agent", "/opt/homebrew/Caskroom/ovp-agent/1.2.3/ovp-agent"
+}
+
 // A binary a package manager installed reports "package" and update names
-// that package manager's upgrade command (p3-04 Task 4).
+// that package manager's upgrade command (p3-04 Task 4). The test binary is
+// not at the package manager's path, so it counts as the service's copy.
 func TestRunUpdateSeesThePackageManager(t *testing.T) {
 	t.Setenv("OVP_UPDATE_CHECK", "")
-	useManager(t, installtype.ManagerScoop)
+	manager, command, _ := localManager()
+	useManager(t, manager)
 	got := captureUpdate(t)
 	if code := runUpdate([]string{"--check"}); code != 0 || len(*got) != 1 {
 		t.Fatalf("exit %d, %d calls", code, len(*got))
 	}
-	if o := (*got)[0]; o.InstallType != "package" || o.UpgradeHint != "scoop update ovp-agent" {
-		t.Errorf("InstallType = %q, UpgradeHint = %q", o.InstallType, o.UpgradeHint)
+	want := command + "\n  then run `ovp-agent install` again as administrator to update the service"
+	if o := (*got)[0]; o.InstallType != "package" || o.UpgradeHint != want {
+		t.Errorf("InstallType = %q, UpgradeHint = %q, want %q", o.InstallType, o.UpgradeHint, want)
+	}
+}
+
+// The package manager upgrades its own copy; the service's copy that
+// "ovp-agent install" made needs install to run again (review M4).
+func TestUpgradeHint(t *testing.T) {
+	manager, command, managed := localManager()
+	service := "/opt/ovp-agent/ovp-agent"
+	if runtime.GOOS == "windows" {
+		service = `C:\Program Files\OmniViewPlus\agent\ovp-agent.exe`
+	}
+	if got := upgradeHint(manager, managed); got != command {
+		t.Errorf("package manager's copy: %q, want %q", got, command)
+	}
+	if got := upgradeHint(manager, service); !strings.HasPrefix(got, command+"\n") || !strings.Contains(got, "ovp-agent install") {
+		t.Errorf("service's copy: %q", got)
+	}
+	if got := upgradeHint("", service); got != "" {
+		t.Errorf("no package manager: %q, want empty", got)
 	}
 }
 
 func TestInstallTypePrecedence(t *testing.T) {
 	useManager(t, installtype.ManagerWinGet)
-	if got := installType(); got != "package" {
-		t.Errorf("package manager: %q, want package", got)
+	if typ, m := installType(); typ != "package" || m != installtype.ManagerWinGet {
+		t.Errorf("package manager: %q, %q, want package, winget", typ, m)
 	}
 	t.Setenv("OVP_INSTALL_TYPE", "docker")
-	if got := installType(); got != "docker" {
-		t.Errorf("OVP_INSTALL_TYPE must win over the package manager: %q", got)
+	if typ, m := installType(); typ != "docker" || m != "" {
+		t.Errorf("OVP_INSTALL_TYPE must win over the package manager: %q, %q", typ, m)
 	}
 	t.Setenv("OVP_INSTALL_TYPE", "")
+	if runtime.GOOS != "windows" {
+		// The OpenWrt marker wins too, and names no package manager (review M7).
+		marker := filepath.Join(t.TempDir(), "install-type")
+		if err := os.WriteFile(marker, []byte("package\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		config.PackageMarker = marker
+		if typ, m := installType(); typ != "package" || m != "" {
+			t.Errorf("OpenWrt marker must win over the package manager: %q, %q", typ, m)
+		}
+		config.PackageMarker = filepath.Join(t.TempDir(), "absent")
+	}
 	detectManager = func() string { return "" }
-	if got := installType(); got != "binary" {
-		t.Errorf("no package manager: %q, want binary", got)
+	if typ, m := installType(); typ != "binary" || m != "" {
+		t.Errorf("no package manager: %q, %q, want binary", typ, m)
 	}
 }

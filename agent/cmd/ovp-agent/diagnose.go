@@ -161,9 +161,11 @@ func collectorStatus(c collector.Collector, cfg *config.Config) string {
 
 // systemdService reports whether the agent's service would be a systemd
 // unit, the only kind --enable-docker and --enable-smart change: Linux booted
-// with systemd, not the Docker install. Tests replace it.
+// with systemd, not the Docker install. Tests replace it. Only
+// config.InstallType can say docker, so installType's package-manager lookup
+// is skipped.
 var systemdService = func() bool {
-	if runtime.GOOS != "linux" || installType() == installtype.Docker {
+	if runtime.GOOS != "linux" || config.InstallType(os.Getenv) == installtype.Docker {
 		return false
 	}
 	_, err := os.Stat("/run/systemd/system")

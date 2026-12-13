@@ -358,10 +358,11 @@ func newMetricsExporter(listen string, hostname func() (string, error), log *slo
 func buildHello(ctx context.Context, cfg *config.Config, unsupported, capabilities []string) (*ovpv1.Hello, error) {
 	hostname, _ := os.Hostname()
 	platform, kernel := inventory.Platform(ctx)
+	typ, _ := installType()
 	h := &ovpv1.Hello{
 		Protocol:           ovpv1.ProtocolVersion,
 		AgentVersion:       meta.Version,
-		InstallType:        installType(),
+		InstallType:        typ,
 		Hostname:           hostname,
 		Os:                 runtime.GOOS,
 		Arch:               runtime.GOARCH,

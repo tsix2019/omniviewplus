@@ -43,13 +43,14 @@ func runUpdate(args []string) int {
 	if !ok {
 		return 1
 	}
+	typ, manager := installType()
 	return updateRun(context.Background(), updatecmd.Options{
 		Binary:      "ovp-agent",
 		Current:     meta.Version,
 		CheckOnly:   *check,
 		Enabled:     updatecmd.EnabledFromEnv(os.Getenv("OVP_UPDATE_CHECK")),
-		InstallType: installType(),
-		UpgradeHint: installtype.UpgradeCommand(detectManager(), "ovp-agent"),
+		InstallType: typ,
+		UpgradeHint: upgradeHint(manager, exe),
 		GitHub:      &ghrelease.Client{Repo: meta.Repo, Mirror: *mirror, HTTP: &http.Client{Timeout: 15 * time.Minute}},
 		ExePath:     exe,
 		GOOS:        runtime.GOOS,
@@ -57,4 +58,17 @@ func runUpdate(args []string) int {
 		Out:         stdout,
 		Replace:     selfupdate.Replace,
 	})
+}
+
+// upgradeHint is the command that upgrades the agent at exe with manager, or
+// "". When exe is not the package manager's copy but the service's copy that
+// "ovp-agent install" made from it (Windows, where the marker names the
+// manager), the package manager does not touch exe: install has to copy the
+// upgraded binary over it again.
+func upgradeHint(manager, exe string) string {
+	hint := installtype.UpgradeCommand(manager, "ovp-agent")
+	if hint != "" && installtype.ManagerFromPath(exe) == "" {
+		hint += "\n  then run `ovp-agent install` again as administrator to update the service"
+	}
+	return hint
 }

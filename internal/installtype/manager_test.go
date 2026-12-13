@@ -15,28 +15,44 @@ func withExecutable(t *testing.T, path string) {
 	t.Cleanup(func() { executable = old })
 }
 
-func TestManagerFromPath(t *testing.T) {
-	for exe, want := range map[string]string{
-		"/opt/homebrew/Caskroom/ovp-agent/1.2.3/ovp-agent":                                                                                   ManagerHomebrew,
-		"/usr/local/Caskroom/ovp-agent/1.2.3/ovp-agent":                                                                                      ManagerHomebrew,
-		"/home/linuxbrew/.linuxbrew/Caskroom/ovp-agent/1.2.3/ovp-agent":                                                                      ManagerHomebrew,
-		"/opt/homebrew/Cellar/ovp-agent/1.2.3/bin/ovp-agent":                                                                                 ManagerHomebrew,
-		`C:\Users\me\scoop\apps\ovp-agent\1.2.3\ovp-agent.exe`:                                                                               ManagerScoop,
-		`C:\ProgramData\scoop\apps\ovp-agent\current\ovp-agent.exe`:                                                                          ManagerScoop,
-		`D:\Scoop\Apps\ovp-agent\current\ovp-agent.exe`:                                                                                      ManagerScoop,
-		`C:\Users\me\AppData\Local\Microsoft\WinGet\Packages\tsix2019.OmniViewPlusAgent_Microsoft.Winget.Source_8wekyb3d8bbwe\ovp-agent.exe`: ManagerWinGet,
-		`C:\Program Files\WinGet\Packages\tsix2019.OmniViewPlusAgent_Microsoft.Winget.Source_8wekyb3d8bbwe\ovp-agent.exe`:                    ManagerWinGet,
-		`C:\Users\me\AppData\Local\Microsoft\WinGet\Links\ovp-agent.exe`:                                                                     ManagerWinGet,
+// managedPath is a path a package manager of this system installs to.
+func managedPath() (exe, manager string) {
+	if runtime.GOOS == "windows" {
+		return `C:\Users\me\scoop\apps\ovp-agent\1.2.3\ovp-agent.exe`, ManagerScoop
+	}
+	return "/opt/homebrew/Caskroom/ovp-agent/1.2.3/ovp-agent", ManagerHomebrew
+}
 
-		"/opt/ovp-agent/ovp-agent":                          "",
-		"/usr/local/bin/ovp-agent":                          "",
-		"/usr/bin/ovp-agent":                                "",
-		`C:\Program Files\OmniViewPlus\agent\ovp-agent.exe`: "",
-		"/home/me/cellar/ovp-agent":                         "", // Homebrew directories are matched case-sensitively
-		"":                                                  "",
+// Homebrew is recognised only outside Windows, Scoop and WinGet only on
+// Windows.
+func TestManagerFromPath(t *testing.T) {
+	for _, c := range []struct{ exe, unix, windows string }{
+		{"/opt/homebrew/Caskroom/ovp-agent/1.2.3/ovp-agent", ManagerHomebrew, ""},
+		{"/usr/local/Caskroom/ovp-agent/1.2.3/ovp-agent", ManagerHomebrew, ""},
+		{"/home/linuxbrew/.linuxbrew/Caskroom/ovp-agent/1.2.3/ovp-agent", ManagerHomebrew, ""},
+		{"/opt/homebrew/Cellar/ovp-agent/1.2.3/bin/ovp-agent", ManagerHomebrewFormula, ""},
+		{`C:\Users\me\Caskroom\ovp-agent\1.2.3\ovp-agent.exe`, "", ""},
+		{`C:\Users\me\scoop\apps\ovp-agent\1.2.3\ovp-agent.exe`, "", ManagerScoop},
+		{`D:\Scoop\Apps\ovp-agent\current\ovp-agent.exe`, "", ManagerScoop},
+		{`C:\ProgramData\scoop\apps\ovp-agent\current\ovp-agent.exe`, "", ManagerScoopGlobal},
+		{`C:\Users\me\AppData\Local\Microsoft\WinGet\Packages\tsix2019.OmniViewPlusAgent_Microsoft.Winget.Source_8wekyb3d8bbwe\ovp-agent.exe`, "", ManagerWinGet},
+		{`C:\Program Files\WinGet\Packages\tsix2019.OmniViewPlusAgent_Microsoft.Winget.Source_8wekyb3d8bbwe\ovp-agent.exe`, "", ManagerWinGet},
+		{`C:\Users\me\AppData\Local\Microsoft\WinGet\Links\ovp-agent.exe`, "", ManagerWinGet},
+		{"/home/me/scoop/apps/ovp-agent/current/ovp-agent", "", ManagerScoop}, // Windows accepts "/" too
+
+		{"/opt/ovp-agent/ovp-agent", "", ""},
+		{"/usr/local/bin/ovp-agent", "", ""},
+		{"/usr/bin/ovp-agent", "", ""},
+		{`C:\Program Files\OmniViewPlus\agent\ovp-agent.exe`, "", ""},
+		{"/home/me/cellar/ovp-agent", "", ""}, // Homebrew directories are matched case-sensitively
+		{"", "", ""},
 	} {
-		if got := ManagerFromPath(exe); got != want {
-			t.Errorf("ManagerFromPath(%q) = %q, want %q", exe, got, want)
+		want := c.unix
+		if runtime.GOOS == "windows" {
+			want = c.windows
+		}
+		if got := ManagerFromPath(c.exe); got != want {
+			t.Errorf("ManagerFromPath(%q) = %q, want %q", c.exe, got, want)
 		}
 	}
 }
@@ -172,17 +188,21 @@ func TestMarkerSymlinksAreNotFollowed(t *testing.T) {
 // path, elsewhere it is ignored and only the path counts.
 func TestManagerOfReadsTheMarkerOnlyOnWindows(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "Caskroom", "ovp-agent", "1.2.3")
+	want := ManagerHomebrew
+	if runtime.GOOS == "windows" {
+		dir = filepath.Join(t.TempDir(), "scoop", "apps", "ovp-agent", "1.2.3")
+		want = ManagerScoop
+	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	exe := filepath.Join(dir, "ovp-agent")
-	if got := ManagerOf(exe); got != ManagerHomebrew {
-		t.Errorf("ManagerOf = %q, want homebrew (the path)", got)
+	if got := ManagerOf(exe); got != want {
+		t.Errorf("ManagerOf = %q, want %s (the path)", got, want)
 	}
 	if err := WriteMarker(exe, ManagerWinGet); err != nil {
 		t.Fatal(err)
 	}
-	want := ManagerHomebrew
 	if runtime.GOOS == "windows" {
 		want = ManagerWinGet
 	}
@@ -194,12 +214,13 @@ func TestManagerOfReadsTheMarkerOnlyOnWindows(t *testing.T) {
 func TestDetectFallsBackToThePackageManager(t *testing.T) {
 	t.Setenv("OVP_INSTALL_TYPE", "")
 
-	withExecutable(t, "/opt/homebrew/Caskroom/ovp-agent/1.2.3/ovp-agent")
+	exe, manager := managedPath()
+	withExecutable(t, exe)
 	if got := Detect(); got != Package {
-		t.Errorf("Detect() = %q for a Homebrew path, want package", got)
+		t.Errorf("Detect() = %q for %s, want package", got, exe)
 	}
-	if got := DetectManager(); got != ManagerHomebrew {
-		t.Errorf("DetectManager() = %q, want homebrew", got)
+	if got := DetectManager(); got != manager {
+		t.Errorf("DetectManager() = %q, want %s", got, manager)
 	}
 
 	plain := filepath.Join(t.TempDir(), "ovp-agent")
@@ -226,7 +247,8 @@ func TestDetectFallsBackToThePackageManager(t *testing.T) {
 }
 
 func TestEnvironmentWinsOverThePackageManager(t *testing.T) {
-	withExecutable(t, "/opt/homebrew/Caskroom/ovp-agent/1.2.3/ovp-agent")
+	exe, _ := managedPath()
+	withExecutable(t, exe)
 	t.Setenv("OVP_INSTALL_TYPE", "docker")
 	if got := Detect(); got != Docker {
 		t.Errorf("Detect() = %q, want docker", got)
@@ -234,16 +256,22 @@ func TestEnvironmentWinsOverThePackageManager(t *testing.T) {
 }
 
 func TestUpgradeCommand(t *testing.T) {
-	for _, c := range []struct{ manager, binary, want string }{
-		{ManagerHomebrew, "ovp-agent", "brew upgrade --cask ovp-agent"},
-		{ManagerScoop, "ovp-agent", "scoop update ovp-agent"},
-		{ManagerWinGet, "ovp-agent", "winget upgrade --id tsix2019.OmniViewPlusAgent"},
-		{ManagerWinGet, "ovp-hub", ""}, // the hub is not published to WinGet
-		{"", "ovp-agent", ""},
-		{"apt", "ovp-agent", ""},
+	for _, c := range []struct{ manager, binary, unix, windows string }{
+		{ManagerHomebrew, "ovp-agent", "brew upgrade --cask ovp-agent", ""},
+		{ManagerHomebrewFormula, "ovp-agent", "", ""}, // not published by this project
+		{ManagerScoop, "ovp-agent", "", "scoop update ovp-agent"},
+		{ManagerScoopGlobal, "ovp-agent", "", "scoop update -g ovp-agent"},
+		{ManagerWinGet, "ovp-agent", "", "winget upgrade --id tsix2019.OmniViewPlusAgent"},
+		{ManagerWinGet, "ovp-hub", "", ""}, // the hub is not published to WinGet
+		{"", "ovp-agent", "", ""},
+		{"apt", "ovp-agent", "", ""},
 	} {
-		if got := UpgradeCommand(c.manager, c.binary); got != c.want {
-			t.Errorf("UpgradeCommand(%q, %q) = %q, want %q", c.manager, c.binary, got, c.want)
+		want := c.unix
+		if runtime.GOOS == "windows" {
+			want = c.windows
+		}
+		if got := UpgradeCommand(c.manager, c.binary); got != want {
+			t.Errorf("UpgradeCommand(%q, %q) = %q, want %q", c.manager, c.binary, got, want)
 		}
 	}
 }

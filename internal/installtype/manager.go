@@ -15,11 +15,17 @@ import (
 )
 
 // Package managers that install the release archives without any place to
-// set OVP_INSTALL_TYPE. They are recognised by where they put the binary.
+// set OVP_INSTALL_TYPE. They are recognised by where they put the binary:
+// Homebrew only outside Windows, Scoop and WinGet only on Windows.
 const (
-	ManagerHomebrew = "homebrew"
-	ManagerScoop    = "scoop"
-	ManagerWinGet   = "winget"
+	ManagerHomebrew = "homebrew" // the cask this project publishes
+	// ManagerHomebrewFormula is a Homebrew formula, which this project does
+	// not publish: the binary is still not replaced, but no command is
+	// suggested.
+	ManagerHomebrewFormula = "homebrew-formula"
+	ManagerScoop           = "scoop"
+	ManagerScoopGlobal     = "scoop-global" // scoop install --global
+	ManagerWinGet          = "winget"
 )
 
 // MarkerSuffix is appended to the path of an executable to name the file
@@ -32,28 +38,40 @@ const MarkerSuffix = ".managed-by"
 // maxMarkerSize bounds how much of a marker file is read.
 const maxMarkerSize = 64
 
-// wingetIDs maps a binary to its WinGet package identifier.
-var wingetIDs = map[string]string{"ovp-agent": "tsix2019.OmniViewPlusAgent"}
+// wingetAgentID is the agent's WinGet package identifier. It must match
+// package_identifier in .goreleaser.yaml. The hub is not published to WinGet.
+const wingetAgentID = "tsix2019.OmniViewPlusAgent"
 
 // executable returns the running binary with symlinks resolved. Tests replace it.
 var executable = selfupdate.Executable
 
+// known reports a manager a marker may record: the managers recognised on
+// Windows, the only system where markers are read (P3-k), plus Homebrew.
 func known(manager string) bool {
-	return manager == ManagerHomebrew || manager == ManagerScoop || manager == ManagerWinGet
+	return manager == ManagerHomebrew || manager == ManagerScoop || manager == ManagerScoopGlobal || manager == ManagerWinGet
 }
 
 // ManagerFromPath recognises the directory layout of a package manager in
 // the path of an executable (with its symlinks resolved). It returns "" for
 // any other path.
 func ManagerFromPath(exe string) string {
-	p := strings.ReplaceAll(exe, `\`, "/")
-	// <prefix>/Caskroom/<cask>/<version>/ and <prefix>/Cellar/<formula>/<version>/bin/
-	if strings.Contains(p, "/Caskroom/") || strings.Contains(p, "/Cellar/") {
-		return ManagerHomebrew
+	if runtime.GOOS != "windows" {
+		switch {
+		// <prefix>/Caskroom/<cask>/<version>/
+		case strings.Contains(exe, "/Caskroom/"):
+			return ManagerHomebrew
+		// <prefix>/Cellar/<formula>/<version>/bin/
+		case strings.Contains(exe, "/Cellar/"):
+			return ManagerHomebrewFormula
+		}
+		return ""
 	}
-	lower := strings.ToLower(p)
+	lower := strings.ToLower(strings.ReplaceAll(exe, `\`, "/"))
 	switch {
-	// <scoop root>\apps\<app>\<version or "current">\
+	// <scoop root>\apps\<app>\<version or "current">\; the global root is
+	// %ProgramData%\scoop. Roots not named "scoop" are not recognised.
+	case strings.Contains(lower, "/programdata/scoop/apps/"):
+		return ManagerScoopGlobal
 	case strings.Contains(lower, "/scoop/apps/"):
 		return ManagerScoop
 	// ...\WinGet\Packages\<id>_<source>\ and the ...\WinGet\Links\ symlinks
@@ -71,7 +89,8 @@ func ManagerFromPath(exe string) string {
 // executable in a shared directory is no record and can neither redirect nor
 // block the read. Lstat rejects them before the open; O_NONBLOCK keeps a
 // FIFO swapped in after the check from blocking the open, and the open file
-// must still be the regular file that was checked.
+// must still be the regular file that was checked (os.SameFile stands in for
+// O_NOFOLLOW, which Windows lacks).
 func ReadMarker(exe string) string {
 	path := exe + MarkerSuffix
 	fi, err := os.Lstat(path)
@@ -160,14 +179,20 @@ func DetectManager() string {
 // UpgradeCommand returns the command that upgrades binary with the given
 // package manager, or "" when there is none to suggest.
 func UpgradeCommand(manager, binary string) string {
+	if runtime.GOOS != "windows" {
+		if manager == ManagerHomebrew {
+			return "brew upgrade --cask " + binary
+		}
+		return ""
+	}
 	switch manager {
-	case ManagerHomebrew:
-		return "brew upgrade --cask " + binary
 	case ManagerScoop:
 		return "scoop update " + binary
+	case ManagerScoopGlobal:
+		return "scoop update -g " + binary
 	case ManagerWinGet:
-		if id := wingetIDs[binary]; id != "" {
-			return "winget upgrade --id " + id
+		if binary == "ovp-agent" {
+			return "winget upgrade --id " + wingetAgentID
 		}
 	}
 	return ""

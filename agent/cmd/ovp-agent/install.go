@@ -269,17 +269,19 @@ var detectManager = installtype.DetectManager
 // OpenWrt package's marker file (config.InstallType), else "package" when a
 // package manager owns the executable (a Homebrew, Scoop or WinGet path, or
 // on Windows the marker next to the service's copy), else "binary".
+// manager is that package manager, "" when OVP_INSTALL_TYPE or the OpenWrt
+// marker decided.
 //
 // install and uninstall ask config.InstallType instead (packageOwned): a
 // package manager's binary may still register a service, which runs a copy.
-func installType() string {
+func installType() (typ, manager string) {
 	if t := config.InstallType(os.Getenv); t != installtype.Binary {
-		return t
+		return t, ""
 	}
-	if detectManager() != "" {
-		return installtype.Package
+	if m := detectManager(); m != "" {
+		return installtype.Package, m
 	}
-	return installtype.Binary
+	return installtype.Binary, ""
 }
 
 // packageOwned reports, after saying so, that a package manager installed
