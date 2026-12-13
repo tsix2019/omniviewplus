@@ -248,3 +248,105 @@ dockers_v2:
       org.opencontainers.image.licenses: Apache-2.0
       org.opencontainers.image.version: "{{ .Version }}"
       org.opencontainers.image.revision: "{{ .FullCommit }}"
+
+# ---------------------------------------------------------------------------
+# Package managers, agent only (phase 3, decisions P3-k and P3-l). GoReleaser
+# only writes the manifests to dist/homebrew, dist/scoop and dist/winget; it
+# pushes nothing (skip_upload: true everywhere). The release workflow pushes
+# the Homebrew cask and the Scoop manifest to tsix2019/omniviewplus-packages
+# in its own job, after the release is published and never for a
+# pre-release, and keeps the WinGet manifests for a manual pull request
+# (docs/maintainers/package-managers.md). The token for that push is never
+# given to GoReleaser: it must not appear in this file, in a template or in
+# the environment of the step that holds the signing key.
+#
+# The manifests are not release assets and are not in SHA256SUMS (GoReleaser
+# uploads and checksums only archives, binaries, checksums and signatures),
+# and they do not touch the builds: the agents stay byte-identical (D46).
+#
+# The binaries recognise these managers from the directory they are
+# installed in (internal/installtype), so they never replace themselves;
+# "ovp-agent update" prints the manager's upgrade command. The names below
+# are checked against it by internal/installtype/goreleaser_test.go.
+# ---------------------------------------------------------------------------
+
+homebrew_casks:
+  # The command-line tool only (P3-k): a cask is owned by the user who ran
+  # brew, so it is never registered as a root service. install.sh installs
+  # a root-owned copy for that.
+  - name: ovp-agent
+    ids:
+      - agent
+    binaries:
+      - ovp-agent
+    homepage: https://tsix2019.github.io/omniviewplus/
+    description: Agent of the OmniViewPlus self-hosted server monitor
+    caveats: |
+      This cask installs the ovp-agent command only. To run the agent as a
+      service, use the install script instead:
+        https://tsix2019.github.io/omniviewplus/guide/install-packages
+    skip_upload: true
+    hooks:
+      post:
+        # The binary is not signed with an Apple developer certificate.
+        # Without this, macOS refuses to run a file that Homebrew downloaded.
+        install_steps: |
+          on_macos do
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/ovp-agent"]
+          end
+    # Where the packages job pushes Casks/ovp-agent.rb. GoReleaser never
+    # pushes (skip_upload), and no token is configured here.
+    repository:
+      owner: tsix2019
+      name: omniviewplus-packages
+    directory: Casks
+
+scoops:
+  - name: ovp-agent
+    ids:
+      - agent
+    homepage: https://tsix2019.github.io/omniviewplus/
+    description: Agent of the OmniViewPlus self-hosted server monitor
+    license: Apache-2.0
+    skip_upload: true
+    post_install:
+      - >-
+        Write-Host 'To run the agent as a Windows service, install it with --global and run from an elevated prompt: ovp-agent install --hub HUB_URL --enroll-token TOKEN'
+      - >-
+        Write-Host 'After each scoop update, run "ovp-agent install" again from an elevated prompt so that the service runs the new version.'
+    # Where the packages job pushes ovp-agent.json (the repository root).
+    repository:
+      owner: tsix2019
+      name: omniviewplus-packages
+
+winget:
+  - name: OmniViewPlusAgent
+    publisher: tsix2019
+    # Must stay equal to wingetAgentID in internal/installtype/manager.go.
+    package_identifier: tsix2019.OmniViewPlusAgent
+    package_name: OmniViewPlus Agent
+    short_description: Agent of the OmniViewPlus self-hosted server monitor
+    license: Apache-2.0
+    license_url: https://github.com/tsix2019/omniviewplus/blob/main/LICENSE
+    publisher_url: https://github.com/tsix2019
+    publisher_support_url: https://github.com/tsix2019/omniviewplus/issues
+    homepage: https://tsix2019.github.io/omniviewplus/
+    ids:
+      - agent
+    release_notes_url: "https://github.com/tsix2019/omniviewplus/releases/tag/{{ .Tag }}"
+    installation_notes: >-
+      To run the agent as a Windows service, install it with --scope machine
+      and run from an elevated prompt: ovp-agent install --hub HUB_URL
+      --enroll-token TOKEN. After each winget upgrade, run "ovp-agent install"
+      again from an elevated prompt so that the service runs the new version.
+    tags:
+      - monitoring
+      - self-hosted
+      - agent
+    # Written to dist/winget only; a maintainer submits them to
+    # microsoft/winget-pkgs by hand.
+    skip_upload: true
+    # Never pushed to, but GoReleaser requires a repository name.
+    repository:
+      owner: tsix2019
+      name: winget-pkgs
