@@ -184,6 +184,9 @@ export default ({ config }: ConfigContext): ExpoConfig => {
         'expo-camera',
         {
           cameraPermission: 'Allow $(PRODUCT_NAME) to use the camera to scan the pairing QR code.',
+          // The app never records audio: no RECORD_AUDIO on Android and no
+          // NSMicrophoneUsageDescription on iOS (review M1; check:manifest).
+          microphonePermission: false,
           recordAudioAndroid: false,
         },
       ],

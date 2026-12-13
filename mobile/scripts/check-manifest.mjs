@@ -302,27 +302,51 @@ for (const [channel, result] of [['store', store], ['direct', direct]]) {
   }
 }
 
-// iOS entitlements after every config plugin has run (P4-b, P4-r). The
+// iOS entitlements and privacy purpose strings after every config plugin has run (P4-b, P4-r). The
 // default is the free-signing configuration the published IPA uses.
 const APP_GROUP = 'com.apple.security.application-groups';
 const TIME_SENSITIVE = 'com.apple.developer.usernotifications.time-sensitive';
-function iosEntitlements(iosPush) {
+// The iOS part of the config after every config plugin has run.
+function iosConfig(iosPush) {
   const env = { ...process.env, CI: '1', EXPO_NO_TELEMETRY: '1' };
   delete env.OVP_APS_ENV;
   if (iosPush) env.OVP_IOS_PUSH = '1';
   else delete env.OVP_IOS_PUSH;
   const out = execSync('npx expo config --type introspect --json', { cwd: root, env, encoding: 'utf8' });
-  return JSON.parse(out).ios?.entitlements ?? {};
+  return JSON.parse(out).ios ?? {};
 }
+// The privacy purpose strings iOS shows: the camera (pairing QR code) and Face
+// ID (app lock), and nothing else. The app never records audio, so the
+// microphone string expo-camera adds by default must stay out (review M1).
+// expo-dev-launcher also adds NSLocalNetworkUsageDescription with its own text
+// and deletes it again in a build phase of every non-debug build when the text
+// is still its default, so only that default is let through.
+const USAGE_STRINGS = ['NSCameraUsageDescription', 'NSFaceIDUsageDescription'];
+const devLauncherOnly = (key, value) =>
+  key === 'NSLocalNetworkUsageDescription' && typeof value === 'string' && value.includes('Expo Dev Launcher');
 for (const [label, iosPush, expected] of [
   ['default', false, [APP_GROUP]],
   ['OVP_IOS_PUSH=1', true, [APP_GROUP, 'aps-environment', TIME_SENSITIVE]],
 ]) {
-  const keys = Object.keys(iosEntitlements(iosPush)).sort();
+  const ios = iosConfig(iosPush);
+  const keys = Object.keys(ios.entitlements ?? {}).sort();
   if (JSON.stringify(keys) === JSON.stringify([...expected].sort())) {
     console.log(`ok ios ${label}: entitlements are ${keys.join(', ')}`);
   } else {
     console.error(`FAIL ios ${label}: entitlements are [${keys.join(', ')}], expected [${expected.join(', ')}]`);
+    failed = true;
+  }
+  const plist = ios.infoPlist ?? {};
+  const usage = Object.keys(plist)
+    .filter((key) => /^NS[A-Za-z]*UsageDescription$/.test(key) && !devLauncherOnly(key, plist[key]))
+    .sort();
+  const empty = usage.filter((key) => typeof plist[key] !== 'string' || plist[key].trim() === '');
+  if (JSON.stringify(usage) === JSON.stringify([...USAGE_STRINGS].sort()) && empty.length === 0) {
+    console.log(`ok ios ${label}: usage strings are ${usage.join(', ')}`);
+  } else {
+    console.error(
+      `FAIL ios ${label}: usage strings are [${usage.join(', ')}]${empty.length ? ` (empty: ${empty.join(', ')})` : ''}, expected [${USAGE_STRINGS.join(', ')}]`,
+    );
     failed = true;
   }
 }
