@@ -395,3 +395,34 @@ iOS 各行需要 Mac。iOS 模拟器访问本机服务端用 `localhost`：服�
 | 22.10 | 换用户或重新配对后立即注册 | 推送开着时，在同一地址用另一个用户重新配对（第 18 节），不重启 App，看 22.5 的接口（用新用户的 Cookie） | 新用户名下这台手机立即是 `push_enabled: true`，不用等下次启动 | 未验证（无 Firebase、无中继） |
 | 22.11 | 移除或退出后不再收到推送 | 按 18.5 移除服务端；另做一次：在网页面板吊销这台手机。之后再触发告警 | 两种情况都不再收到这个服务端的推送；移除时吊销失败（离线）的提示照第 18 节处理，用户在网页吊销后同样不再收到 | 未验证（无 Firebase、无中继） |
 | 22.12 | 关闭推送 | 在通知设置页关闭推送，看 22.5 的接口；再在飞行模式下关闭一次，恢复网络后重启 App | 第一次立即变为 `push_enabled: false`；飞行模式下关闭的那次在重启后变为 `false` | 未验证（无 Firebase、无中继） |
+
+## 23. 检查更新与安卓安装（p4-04 Task 5）
+
+本机已经验证过的（Jest，所有网络请求和原生模块都是替身，没有联系过 GitHub，不必重做）：
+- 只有 `direct` 渠道检查更新。`store` 渠道（`features.inAppUpdate` 为假）的自动检查和手动检查都不发任何请求，也不会下载或安装。
+- 检查只请求一次 GitHub API（`/releases/latest`，不走镜像），忽略预发布版本。有新版本时，iOS 和不能安装的构建只给发布页链接；发布页地址不在本仓库 `releases/` 下时改用 `releasesUrlFor(features)` 的发布列表。
+- 内置的发布公钥还是全零占位（没有维护者密钥）时，安卓检查直接返回「no_key」，不下载 `SHA256SUMS`，也不提供安装，只能去发布页（fail closed）。
+- 有密钥时：先按 API 的 `size` 拒绝超过 512 MiB 的 APK；`SHA256SUMS`（最多 1 MiB）和 `SHA256SUMS.sig`（最多 1 KiB）只从 GitHub 下载（可加镜像前缀），签名与 Go 的 `internal/ghrelease` 同样严格；APK 必须以 API 给出的版本号命名并列在签名过的 `SHA256SUMS` 里，才提供「下载并安装」。
+- 下载时重定向由 App 自己逐跳检查，只跟随到 https 的 GitHub 下载主机（`github.com`、`*.githubusercontent.com`）或下载开始时的同一来源（GitHub 或用户设的镜像），最多 10 跳；跳到其他主机时直接拒绝，不会去连那个主机。请求只带 `User-Agent: OmniViewPlus`。
+- APK 边下载边写进 App 私有的缓存目录 `cache/updates/`：声明的长度超过上限时不建文件，下载中途超过上限立即中断。下载失败、校验失败、安装器打不开、安装器返回之后都删除文件；下次启动和下次安装前清掉上次留下的文件。
+- 文件的 SHA-256 与签名列表不一致（或者算不出）时删除文件，不打开安装器，也没有「仍然安装」。
+- App 锁遮挡 App 时（锁屏或切到后台），校验通过后先等解锁，再打开系统安装器。
+- 镜像地址带用户名或密码、查询参数或片段时视为无效，不会使用。错误信息里没有下载地址和底层错误。
+
+下面各行需要「关于」页（p4-04 Task 12）、维护者的发布密钥（`internal/ghrelease/pubkey.go` 与生成的 `src/config/meta.ts`），以及 GitHub 上一个比手机上已装版本更新、带 APK 与签名 `SHA256SUMS` 的正式发布。没有这些条件的行写「未验证」和原因。安卓只允许用同一证书签名的 APK 覆盖安装：第 1.2 行的开发构建用调试密钥签名，装发布版 APK 时系统安装器会报签名冲突，这时只检查到「安装器打开并读到了文件」为止；完整的升级要在装着 v0.6.0 正式版的手机上等下一个正式版（例如 v0.6.1）。
+
+| # | 检查 | 做法 | 期望 | 结果 |
+|---|---|---|---|---|
+| 23.1 | 没有发布密钥的构建 | 用第 1.2 行的开发构建（公钥是全零占位），以低于最新正式版的版本号构建（例如 `OVP_VERSION=0.5.9`），在「关于」页点「检查更新」；然后 `adb shell run-as com.tsix2019.omniviewplus ls cache` | 显示「这个构建没有发布密钥」的提示和去发布页的链接，没有「下载并安装」按钮；`cache` 下没有 `updates` 目录 | 未验证 |
+| 23.2 | store 渠道 | `OVP_CHANNEL=store` 构建（第 21 节做法），打开「关于」页；在电脑上用 Android Studio 的 Network Inspector 看请求 | 没有检查更新的入口；启动和停留期间没有发往 `api.github.com` 的请求 | 未验证 |
+| 23.3 | 提供 APK | 内置真实公钥、版本号低于最新正式版的 direct 构建，点「检查更新」 | 显示新版本号和「下载并安装」；Network Inspector 里只有一次 `api.github.com/repos/tsix2019/omniviewplus/releases/latest`，请求头只有 `Accept` 和 `User-Agent: OmniViewPlus`；`SHA256SUMS`、`.sig` 从 `github.com` 跳到 `*.githubusercontent.com` 下载 | 未验证（没有维护者密钥和新版本） |
+| 23.4 | 下载、校验与系统安装器 | 23.3 之后点「下载并安装」；下载中运行 `adb shell run-as com.tsix2019.omniviewplus ls -l cache/updates` | 页面依次显示下载、校验、打开安装器三个阶段；`cache/updates` 里只有 `OmniViewPlus_<版本>_android.apk`，大小与发布页一致；随后出现系统安装器（`expo-intent-launcher` 的 `ACTION_VIEW`，`content://` 地址来自 expo-file-system 的 FileProvider，`FLAG_GRANT_READ_URI_PERMISSION`） | 未验证 |
+| 23.5 | 未允许「安装未知应用」 | 第一次做 23.4 时（或先在系统设置里关掉本 App 的「安装未知应用」） | 系统先弹出去设置的提示；允许后返回，安装器继续。App 没有自己弹任何对话框 | 未验证 |
+| 23.6 | 取消安装后删除文件 | 在系统安装器里点「取消」，回到 App 后再看 `cache/updates` | App 回到「有新版本」的状态，可以再点一次；`cache/updates` 为空 | 未验证 |
+| 23.7 | 安装后清理 | 在装着正式版的手机上完成一次升级（见本节开头），打开新版本，再看 `cache/updates`（正式版不可调试，`run-as` 不可用时改为在系统设置里看本 App 的缓存大小） | 升级成功，App 版本号变为新版本；新版本启动后旧的 APK 被删除（缓存不再有约一个 APK 大小的占用） | 未验证（需要两个正式版） |
+| 23.8 | 篡改的 APK 被拒绝 | 在电脑上用一个会改坏 APK 的本地镜像：把下面的代码存为 `$DEV/mirror.mjs`，`TAMPER=1 node "$DEV/mirror.mjs"` 启动；在「关于」页把下载镜像设为 `http://10.0.2.2:8080`（真机用电脑的局域网地址），检查更新后点「下载并安装」。<br>镜像代码：<br>`import http from 'node:http'; const tamper = process.env.TAMPER === '1'; const redirect = process.env.REDIRECT === '1'; http.createServer(async (req, res) => { const url = req.url.slice(1); if (!url.startsWith('https://github.com/')) { res.writeHead(404); res.end(); return; } if (redirect && url.endsWith('.apk')) { res.writeHead(302, { location: 'https://example.com/x.apk' }); res.end(); return; } const r = await fetch(url); const buf = Buffer.from(await r.arrayBuffer()); if (tamper && url.endsWith('.apk')) buf[buf.length - 1] ^= 1; res.writeHead(r.status, { 'content-length': buf.length }); res.end(buf); }).listen(8080, '0.0.0.0');` | 显示校验失败（文件与 `SHA256SUMS` 不一致），没有打开安装器，也没有「仍然安装」；`cache/updates` 为空。不设 `TAMPER` 重启镜像再试一次，能正常走到 23.4 的安装器 | 未验证 |
+| 23.9 | 镜像跳到其他主机 | 用 `REDIRECT=1 node "$DEV/mirror.mjs"` 重启 23.8 的镜像，再点「下载并安装」 | 显示下载失败；Network Inspector 里没有发往 `example.com` 的请求 | 未验证 |
+| 23.10 | 下载中断 | 下载大文件时打开飞行模式 | 显示下载失败，`cache/updates` 为空；关闭飞行模式后可以重试 | 未验证 |
+| 23.11 | App 锁住时不弹安装器 | 开启第 17 节的 App 锁；点「下载并安装」后立即按 Home 键，等下载完成后再回到 App | 先出现 App 的锁屏，解锁之前看不到系统安装器；解锁后才出现 | 未验证 |
+| 23.12 | iOS | 需要 Mac：按 1.7 运行内置真实公钥、版本号较低的构建，在「关于」页检查更新 | 只有「打开发布页」，没有下载或安装；不会请求 `SHA256SUMS` | 未验证（无 Mac） |
+| 23.13 | 每天自动检查一次 | 内置真实公钥的 direct 构建，「关于」页打开自动检查；冷启动两次，把系统时间往后调 25 小时再冷启动 | 第一次冷启动检查一次，第二次不检查，调时间后再检查一次（Network Inspector 里各一次 `releases/latest`）；关掉自动检查后冷启动不再请求 | 未验证 |
