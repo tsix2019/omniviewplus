@@ -221,4 +221,27 @@ describe('watchWidgets', () => {
     await h.setView({ hide: false });
     expect(writes(h.widgets)).toBe(0);
   });
+
+  it('never leaves a failed refresh unhandled (Task 10 review)', async () => {
+    // refreshWidgets can reject when something outside its own try fails;
+    // here the throttle throws. A hub change and a view change both refresh.
+    const unhandled = jest.fn();
+    process.on('unhandledRejection', unhandled);
+    try {
+      const h = harness({ hubs: [hub('h1')], activeHubId: 'h1' });
+      h.refresh.throttle = {
+        run: () => {
+          throw new Error('throttle');
+        },
+      };
+      watchWidgets(h.deps);
+      await h.load();
+      await h.setHubs({ hubs: [hub('h2')], activeHubId: 'h2' });
+      await h.setView({ hide: true });
+      await tick();
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off('unhandledRejection', unhandled);
+    }
+  });
 });

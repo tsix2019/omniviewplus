@@ -83,7 +83,11 @@ export function watchWidgets(deps: WatchDeps = defaultWatchDeps()): () => void {
     const next = widgetViewKey(refresh);
     if (next === view) return;
     view = next;
-    void rerenderWidgets(refresh).then(() => refreshWidgets(refresh));
+    // rerenderWidgets never rejects; refreshWidgets can (a throw outside its
+    // own try, for example in the throttle), so the chain is caught.
+    rerenderWidgets(refresh)
+      .then(() => refreshWidgets(refresh))
+      .catch(() => undefined);
   };
 
   const onHubs = () => {
@@ -100,7 +104,7 @@ export function watchWidgets(deps: WatchDeps = defaultWatchDeps()): () => void {
       shown = identity;
       view = widgetViewKey(refresh);
       clearWidgetData(refresh, hub);
-      void refreshWidgets(refresh, { force: true });
+      refreshWidgets(refresh, { force: true }).catch(() => undefined);
       return;
     }
     onView();

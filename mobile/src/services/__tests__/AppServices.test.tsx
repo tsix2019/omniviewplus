@@ -5,7 +5,7 @@ import { AppState, type AppStateStatus } from 'react-native';
 
 import { queryClient } from '@/api/query';
 import i18n from '@/i18n';
-import { __resetPushRefreshForTests } from '@/push/refreshThrottle';
+import { __resetPushRefreshForTests, PUSH_ROTATION_RETRY_MIN_MS } from '@/push/refreshThrottle';
 import { refreshPushRegistration } from '@/push/register';
 import { handleNotificationResponse } from '@/push/response';
 import { setupNotificationCategories } from '@/push/setup';
@@ -73,6 +73,12 @@ function lastListener<T>(fn: (listener: T) => unknown): T {
   return jest.mocked(fn).mock.calls.at(-1)![0];
 }
 
+/** Calls the AppState listener AppServices registered. The preset's AppState is a mock. */
+function foreground(state: AppStateStatus): void {
+  const calls = jest.mocked(AppState.addEventListener).mock.calls.filter((c) => c[0] === 'change');
+  (calls.at(-1)![1] as (s: AppStateStatus) => void)(state);
+}
+
 beforeEach(() => {
   mockNavigationKey = 'root';
   mockHydrated = true;
@@ -117,16 +123,71 @@ describe('AppServices', () => {
     expect(mockStopWatching).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps going when a launch call fails', async () => {
-    jest.mocked(refreshPushRegistration).mockRejectedValueOnce(new Error('store'));
-    jest.mocked(refreshWidgets).mockRejectedValueOnce(new Error('widgets'));
-    jest.mocked(registerWidgetRefreshTask).mockRejectedValueOnce(new Error('task'));
-    jest.mocked(autoCheckForUpdate).mockRejectedValueOnce(new Error('update'));
-    jest.mocked(setupNotificationCategories).mockRejectedValueOnce(new Error('category'));
-    await renderWithProviders(<AppServices />);
-    await flush();
-    // No unhandled rejection fails the test; the services still listen.
-    expect(Notifications.addNotificationResponseReceivedListener).toHaveBeenCalled();
+  it('catches every fire-and-forget call that fails (review M4)', async () => {
+    // Jest 30 already fails a test on an unhandled rejection; this listener
+    // makes the check explicit and independent of the runner.
+    const unhandled = jest.fn();
+    process.on('unhandledRejection', unhandled);
+    let clock = 5_000_000;
+    const now = jest.spyOn(Date, 'now').mockImplementation(() => clock);
+    try {
+      usePrefs.setState({ pushEnabled: true });
+      const fail = (what: string) => async () => {
+        throw new Error(what);
+      };
+      jest.mocked(refreshPushRegistration).mockImplementation(fail('store'));
+      jest.mocked(refreshWidgets).mockImplementation(fail('widgets'));
+      jest.mocked(registerWidgetRefreshTask).mockImplementation(fail('task'));
+      jest.mocked(autoCheckForUpdate).mockImplementation(fail('update'));
+      jest.mocked(setupNotificationCategories).mockImplementation(fail('category'));
+      jest.mocked(setupNotificationChannels).mockImplementation(fail('channels'));
+      jest.mocked(handleNotificationResponse).mockImplementation(fail('response'));
+      const invalidate = jest.spyOn(queryClient, 'invalidateQueries').mockImplementation(fail('cache'));
+      jest.mocked(Notifications.clearLastNotificationResponse).mockImplementation(() => {
+        throw new Error('clear');
+      });
+      await renderWithProviders(<AppServices />);
+      await flush();
+      // Launch calls; then a tap, a push received, a token change and a foreground.
+      lastListener(Notifications.addNotificationResponseReceivedListener)(response('n1') as never);
+      lastListener(Notifications.addNotificationReceivedListener)(response('n2').notification as never);
+      const onToken = lastListener(Notifications.addPushTokenListener);
+      onToken({ type: 'android', data: 'token-1' });
+      onToken({ type: 'android', data: 'token-2' });
+      await flush();
+      // The new token failed: a foreground a minute later retries it.
+      clock += PUSH_ROTATION_RETRY_MIN_MS;
+      foreground('active');
+      // And a hub removed while forgetting its push status fails.
+      const forgetHub = usePushStatus.getState().forgetHub;
+      usePushStatus.setState({
+        forgetHub: () => {
+          throw new Error('forget');
+        },
+      });
+      await act(async () => {
+        useHubs.setState({ hubs: [], activeHubId: null });
+      });
+      usePushStatus.setState({ forgetHub });
+      await flush();
+      await act(async () => new Promise((resolve) => setImmediate(resolve)));
+      expect(refreshPushRegistration).toHaveBeenCalledTimes(3);
+      expect(handleNotificationResponse).toHaveBeenCalledTimes(1);
+      expect(invalidate).toHaveBeenCalled();
+      expect(unhandled).not.toHaveBeenCalled();
+      invalidate.mockRestore();
+    } finally {
+      now.mockRestore();
+      process.off('unhandledRejection', unhandled);
+      jest.mocked(refreshPushRegistration).mockImplementation(async () => undefined);
+      jest.mocked(refreshWidgets).mockImplementation(async () => 'ok');
+      jest.mocked(registerWidgetRefreshTask).mockImplementation(async () => undefined);
+      jest.mocked(autoCheckForUpdate).mockImplementation(async () => null);
+      jest.mocked(setupNotificationCategories).mockImplementation(async () => undefined);
+      jest.mocked(setupNotificationChannels).mockImplementation(async () => undefined);
+      jest.mocked(handleNotificationResponse).mockImplementation(async () => undefined);
+      jest.mocked(Notifications.clearLastNotificationResponse).mockImplementation(() => undefined);
+    }
   });
 
   it('offers the acknowledge button once a hub lets the user acknowledge', async () => {
@@ -232,6 +293,15 @@ describe('AppServices', () => {
       ]);
     });
 
+    it('opens the ongoing notification again on a second tap (review M1)', async () => {
+      await renderWithProviders(<AppServices />);
+      await flush();
+      const listener = lastListener(Notifications.addNotificationResponseReceivedListener);
+      listener(response('ovp-ongoing-alert') as never);
+      listener(response('ovp-ongoing-alert') as never);
+      expect(handleNotificationResponse).toHaveBeenCalledTimes(2);
+    });
+
     it('survives a platform without a last-response record', async () => {
       jest.mocked(Notifications.getLastNotificationResponse).mockImplementationOnce(() => {
         throw new Error('unavailable');
@@ -246,14 +316,10 @@ describe('AppServices', () => {
   it('refreshes the widgets when the app returns to the foreground', async () => {
     await renderWithProviders(<AppServices />);
     await flush();
-    // The React Native preset's AppState is a mock: read the listener off it.
-    const onChange = jest.mocked(AppState.addEventListener).mock.calls.find((c) => c[0] === 'change')![1] as (
-      s: AppStateStatus,
-    ) => void;
     jest.mocked(refreshWidgets).mockClear();
-    onChange('background');
+    foreground('background');
     expect(refreshWidgets).not.toHaveBeenCalled();
-    onChange('active');
+    foreground('active');
     expect(refreshWidgets).toHaveBeenCalledTimes(1);
   });
 
@@ -276,7 +342,9 @@ describe('AppServices', () => {
       jest.mocked(refreshWidgets).mockClear();
       const onReceived = lastListener(Notifications.addNotificationReceivedListener);
       // Redrawing the ongoing notification would arrive here again: a loop.
-      const ongoing = { request: { content: { data: { hub: INSTANCE, alert_id: '9', event: 'ongoing' } }, trigger: null } };
+      const ongoing = {
+        request: { content: { data: { hub: INSTANCE, alert_id: '9', event: 'ongoing' } }, trigger: null },
+      };
       onReceived(ongoing as never);
       onReceived(response('n4', { hub: 'c'.repeat(32), alert_id: '1' }).notification as never);
       expect(invalidate).not.toHaveBeenCalled();
@@ -296,6 +364,37 @@ describe('AppServices', () => {
       expect(refreshPushRegistration).not.toHaveBeenCalled();
       onToken({ type: 'android', data: 'token-2' });
       expect(refreshPushRegistration).toHaveBeenCalledTimes(1);
+    });
+
+    it('sends a new token again on a later foreground when it did not get through (review M2)', async () => {
+      usePrefs.setState({ pushEnabled: true });
+      let clock = 5_000_000;
+      const now = jest.spyOn(Date, 'now').mockImplementation(() => clock);
+      try {
+        await renderWithProviders(<AppServices />);
+        await flush();
+        const onToken = lastListener(Notifications.addPushTokenListener);
+        onToken({ type: 'android', data: 'token-1' });
+        jest.mocked(refreshPushRegistration).mockClear();
+        jest.mocked(refreshPushRegistration).mockRejectedValueOnce(new Error('offline'));
+        onToken({ type: 'android', data: 'token-2' });
+        await flush();
+        expect(refreshPushRegistration).toHaveBeenCalledTimes(1);
+        // The echo of token-2 changes nothing; a foreground a minute later retries.
+        onToken({ type: 'android', data: 'token-2' });
+        foreground('active');
+        expect(refreshPushRegistration).toHaveBeenCalledTimes(1);
+        clock += PUSH_ROTATION_RETRY_MIN_MS;
+        foreground('active');
+        expect(refreshPushRegistration).toHaveBeenCalledTimes(2);
+        await flush();
+        // That one got through: later foregrounds send nothing more.
+        clock += PUSH_ROTATION_RETRY_MIN_MS;
+        foreground('active');
+        expect(refreshPushRegistration).toHaveBeenCalledTimes(2);
+      } finally {
+        now.mockRestore();
+      }
     });
   });
 });

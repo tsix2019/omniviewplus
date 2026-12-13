@@ -10,7 +10,7 @@ import { hubForInstance } from '@/navigation/links';
 import { setupNotificationChannels } from '@/push/channels';
 import type { Translate } from '@/push/constants';
 import { extractPushData } from '@/push/payload';
-import { notePushToken, requestPushRegistration } from '@/push/refreshThrottle';
+import { notePushToken, requestPushRegistration, retryPushRotation } from '@/push/refreshThrottle';
 import { handleNotificationResponse } from '@/push/response';
 import { setupNotificationCategories } from '@/push/setup';
 import { usePushStatus } from '@/push/store';
@@ -46,6 +46,8 @@ function openResponse(response: TapLike): void {
 
 /** The hub is gone: drop what the app kept about its push registration and widget devices. */
 function forgetRemovedHub(hubId: string): void {
+  // watchWidgets forgets the devices as well; this idempotent duplicate is
+  // what the brief asks for and also covers a removal before it has started.
   usePrefs.getState().forgetWidgetHub(hubId);
   // Forgetting before the push status is read would be undone when it loads.
   whenHydrated(usePushStatus)
@@ -91,11 +93,15 @@ export function AppServices(): null {
   }, [hydrated]);
 
   // Back in the foreground. TanStack's focusManager (data/network) refetches
-  // the screens' queries; this only refreshes the widgets.
+  // the screens' queries; this refreshes the widgets, and sends a new push
+  // token again if it did not reach every hub (review M2; spaced out, see
+  // PUSH_ROTATION_RETRY_MIN_MS).
   useEffect(() => {
     if (!hydrated) return;
     const subscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active') refreshWidgets().catch(ignore);
+      if (state !== 'active') return;
+      refreshWidgets().catch(ignore);
+      retryPushRotation().catch(ignore);
     });
     return () => subscription.remove();
   }, [hydrated]);
@@ -128,18 +134,25 @@ export function AppServices(): null {
   // between the two; the gate drops the repeat.
   useEffect(() => {
     if (!hydrated) return;
-    const subscription = Notifications.addNotificationResponseReceivedListener((response) => gate.receive(response));
+    const subscription = Notifications.addNotificationResponseReceivedListener((response) =>
+      gate.receive(response, 'listener'),
+    );
     let last: Notifications.NotificationResponse | null = null;
     try {
       last = Notifications.getLastNotificationResponse();
     } catch {
       // Not available on this platform.
     }
-    if (last) gate.receive(last);
+    if (last) gate.receive(last, 'last');
     return () => subscription.remove();
   }, [hydrated, gate]);
 
-  // Opening an alert before the root navigator has mounted would be lost (cold start, lock off).
+  // Taps are handed over only once the root navigation state has a key. In
+  // expo-router 58 the container is seeded with its state before it renders,
+  // so this is normally already true on the first render; it is a cheap guard,
+  // not what carries a cold-start tap. That rests on handleNotificationResponse
+  // being asynchronous (it waits for the stores and the lock) and on Expo
+  // Router's routing queue (review M7; device row 28.4).
   useEffect(() => {
     gate.setReady(hydrated && navigationReady);
   }, [gate, hydrated, navigationReady]);

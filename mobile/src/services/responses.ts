@@ -7,15 +7,19 @@ export interface TapLike extends ResponseLike {
 }
 
 /**
- * The same tap can arrive twice in a row: as the "last notification response"
- * read at start-up and through the response listener. Two deliveries of the
- * same notification and action within this window are one tap.
+ * The same tap can arrive twice: as the "last notification response" read at
+ * start-up and through the response listener. A delivery from one source is
+ * dropped when the other source delivered the same notification and action
+ * within this window. The listener itself never repeats a tap, so two
+ * deliveries from the same source are two taps (review M1).
  */
 export const RESPONSE_DEDUPE_MS = 10_000;
 
+/** Where a response came from: the listener, or the last-response record. */
+export type ResponseSource = 'listener' | 'last';
+
 export interface ResponseGate {
-  /** A response from the listener or from the last-response record. */
-  receive(response: TapLike): void;
+  receive(response: TapLike, source: ResponseSource): void;
   /** Whether the root navigator is mounted; responses wait until it is (p4-04 Task 7). */
   setReady(ready: boolean): void;
 }
@@ -26,25 +30,30 @@ function responseKey(response: TapLike): string {
 }
 
 /**
- * Hands each tap to `handle` once, and only once the app can navigate: on a
- * cold start the tap that launched the app is known before the root navigator
- * has mounted. The ongoing critical-alert notification keeps one identifier
- * and stays in the shade, so a later tap on it (after the window) counts again.
+ * Hands each tap to `handle` once, and only once the app can navigate. The
+ * ongoing critical-alert notification keeps one identifier and one date
+ * until it is redrawn, and stays in the shade: every tap on it acts.
  */
 export function createResponseGate(handle: (response: TapLike) => void, now: () => number = Date.now): ResponseGate {
-  const seen = new Map<string, number>();
+  // The last delivery of each key not yet matched by the other source.
+  const unmatched = new Map<string, { source: ResponseSource; at: number }>();
   let pending: TapLike[] = [];
   let ready = false;
 
   return {
-    receive(response) {
+    receive(response, source) {
       const at = now();
-      for (const [key, when] of seen) {
-        if (at < when || at - when >= RESPONSE_DEDUPE_MS) seen.delete(key);
+      for (const [key, seen] of unmatched) {
+        if (at < seen.at || at - seen.at >= RESPONSE_DEDUPE_MS) unmatched.delete(key);
       }
       const key = responseKey(response);
-      if (seen.has(key)) return;
-      seen.set(key, at);
+      const seen = unmatched.get(key);
+      if (seen && seen.source !== source) {
+        // The same tap from the other source: drop it, once.
+        unmatched.delete(key);
+        return;
+      }
+      unmatched.set(key, { source, at });
       if (ready) handle(response);
       else pending.push(response);
     },
