@@ -55,6 +55,25 @@ describe('attentionMessage', () => {
   });
 });
 
+describe('edge cases', () => {
+  it('treats exactly one day as singular and a missing offline value as zero', () => {
+    expect(attentionMessage(item('cert_expiring', { value: 1 }))).toEqual({ key: 'attention.certExpiring', params: { count: 1 } });
+    expect(attentionMessage(item('agent_offline', { value: null }))).toEqual({ key: 'attention.agentOffline', params: { count: 0 } });
+    expect(attentionMessage(item('traffic_high', { value: null }))).toBeNull();
+  });
+
+  it('picks singular and plural text in both languages', async () => {
+    initI18n('en');
+    await i18n.changeLanguage('en');
+    expect(i18n.t('attention.certExpiring', { count: 1 })).toBe('Certificate expires in 1 day');
+    expect(i18n.t('attention.certExpiring', { count: 2 })).toBe('Certificate expires in 2 days');
+    await i18n.changeLanguage('zh-CN');
+    expect(i18n.t('attention.certExpiring', { count: 1 })).toBe('证书 1 天后到期');
+    expect(i18n.t('attention.pkgUpdates', { count: 3 })).toBe('3 个软件包可更新');
+    await i18n.changeLanguage('en');
+  });
+});
+
 describe('attentionTarget', () => {
   it('opens the device, the alerts tab or the probe list', () => {
     expect(attentionTarget(item('smart_warning'))).toEqual({ kind: 'device', id: 4 });
@@ -83,6 +102,14 @@ describe('ordering', () => {
       'cert_expiring:b',
       'pkg_updates:a',
     ]);
+  });
+
+  it('sorts unknown kinds last and shows unknown severities as info', () => {
+    const odd = item('brand_new' as AttentionItem['kind'], { title: 'a' });
+    const sorted = sortItems([odd, item('pkg_updates', { title: 'b' })]);
+    expect(sorted.map((i) => i.kind)).toEqual(['pkg_updates', 'brand_new']);
+    const groups = groupBySeverity([item('firing_alert', { severity: 'urgent' as AttentionItem['severity'] })]);
+    expect(groups.map((g) => [g.severity, g.items.length])).toEqual([['info', 1]]);
   });
 
   it('groups by severity and drops empty groups', () => {

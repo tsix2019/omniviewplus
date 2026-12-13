@@ -34,17 +34,28 @@ export function useAttention() {
   return useHubQuery(keys.attention(), fetchAttention, { refetchInterval: focused ? ATTENTION_REFRESH_MS : false });
 }
 
+/** Unknown kinds (a newer hub) sort after the known ones. */
+function kindRank(kind: string): number {
+  const i = (ATTENTION_KINDS as readonly string[]).indexOf(kind);
+  return i === -1 ? ATTENTION_KINDS.length : i;
+}
+
+/** An unknown severity (a newer hub) is shown as info rather than dropped. */
+export function normalizeSeverity(severity: string): Severity {
+  return (SEVERITIES as readonly string[]).includes(severity) ? (severity as Severity) : 'info';
+}
+
 export function sortItems(items: readonly AttentionItem[]): AttentionItem[] {
   return [...items].sort(
     (a, b) =>
-      SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity) ||
-      ATTENTION_KINDS.indexOf(a.kind) - ATTENTION_KINDS.indexOf(b.kind) ||
+      SEVERITIES.indexOf(normalizeSeverity(a.severity)) - SEVERITIES.indexOf(normalizeSeverity(b.severity)) ||
+      kindRank(a.kind) - kindRank(b.kind) ||
       a.title.localeCompare(b.title),
   );
 }
 
 export function groupBySeverity(items: readonly AttentionItem[]): { severity: Severity; items: AttentionItem[] }[] {
-  return SEVERITIES.map((severity) => ({ severity, items: items.filter((i) => i.severity === severity) })).filter(
+  return SEVERITIES.map((severity) => ({ severity, items: items.filter((i) => normalizeSeverity(i.severity) === severity) })).filter(
     (g) => g.items.length > 0,
   );
 }
@@ -97,7 +108,7 @@ export function attentionMessage(item: Pick<AttentionItem, 'kind' | 'value'>): A
     case 'agent_outdated':
       return { key: 'attention.agentOutdated', params: {} };
     case 'traffic_high':
-      return { key: 'attention.trafficHigh', params: { pct: formatNumber(v, 1) } };
+      return v === null ? null : { key: 'attention.trafficHigh', params: { pct: formatNumber(v, 1) } };
     case 'firing_alert':
       return { key: 'attention.firingAlert', params: {} };
     default:

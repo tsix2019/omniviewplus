@@ -58,6 +58,22 @@ describe('AttentionScreen', () => {
     expect(router.push).toHaveBeenCalledTimes(2);
   });
 
+  it('shows the hub detail for a kind it does not know and names severity on the row', async () => {
+    const list: AttentionList = {
+      generated_at: Date.now(),
+      items: [
+        { kind: 'brand_new' as AttentionList['items'][number]['kind'], severity: 'critical', device_id: null, title: 'thing', detail: 'Hub says so', value: 1, link: '/x' },
+        { kind: 'pkg_updates', severity: 'info', device_id: 4, title: 'nas', detail: 'x', value: 1, link: '/devices/4' },
+      ],
+    };
+    await seedHub({ 'GET /api/v1/attention': { body: list } });
+    await renderWithProviders(<AttentionScreen />, { queryClient: testQueryClient() });
+    expect(await screen.findByText('Hub says so')).toBeOnTheScreen();
+    expect(screen.getByText('1 package update available')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Critical, thing, Hub says so')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Info, Updates, nas, 1 package update available')).toBeOnTheScreen();
+  });
+
   it('says when nothing needs attention', async () => {
     await seedHub({ 'GET /api/v1/attention': { body: { generated_at: Date.now(), items: [] } } });
     await renderWithProviders(<AttentionScreen />, { queryClient: testQueryClient(), language: 'zh-CN' });

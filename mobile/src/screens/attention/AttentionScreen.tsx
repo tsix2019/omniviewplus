@@ -10,6 +10,7 @@ import {
   attentionMessage,
   attentionTarget,
   groupBySeverity,
+  normalizeSeverity,
   showsHubDetail,
   sortItems,
   useAttention,
@@ -40,7 +41,7 @@ function AttentionRow({ item }: { item: AttentionItem }) {
   else if (target.kind === 'alerts') onPress = () => router.navigate(routes.alerts);
   else if (target.kind === 'probes') onPress = () => router.push(screenRoutes.probes);
 
-  const label = [kindLabel, item.title, text, hubDetail].filter((p): p is string => !!p).join(', ');
+  const label = [t(`severity.${normalizeSeverity(item.severity)}`), kindLabel, item.title, text, hubDetail].filter((p): p is string => !!p).join(', ');
   const body = (
     <View style={{ flex: 1, gap: spacing.xxs, paddingVertical: spacing.sm }}>
       {kindLabel ? (
