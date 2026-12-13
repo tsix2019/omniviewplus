@@ -1,5 +1,4 @@
 {{- if .Values.hub.enabled }}
-{{- include "omniviewplus.noUserInfo" (list "hub.publicUrl" .Values.hub.publicUrl) }}
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -10,7 +9,7 @@ metadata:
 spec:
   # The hub stores everything in one SQLite database: exactly one replica.
   replicas: 1
-  serviceName: {{ include "omniviewplus.fullname" . }}-hub
+  serviceName: {{ printf "%s-hub" (include "omniviewplus.fullname" .) | quote }}
   selector:
     matchLabels:
       {{- include "omniviewplus.selectorLabels" . | nindent 6 }}
@@ -44,7 +43,7 @@ spec:
       containers:
         - name: hub
           image: "{{ .Values.hub.image.repository }}:{{ .Values.hub.image.tag | default .Chart.AppVersion }}"
-          imagePullPolicy: {{ .Values.hub.image.pullPolicy }}
+          imagePullPolicy: {{ .Values.hub.image.pullPolicy | quote }}
           {{- if or .Values.hub.publicUrl .Values.hub.trustedProxies .Values.hub.extraEnv }}
           env:
             {{- with .Values.hub.publicUrl }}
@@ -62,7 +61,7 @@ spec:
           {{- with .Values.hub.envFromSecret }}
           envFrom:
             - secretRef:
-                name: {{ . }}
+                name: {{ . | quote }}
           {{- end }}
           ports:
             - name: http
@@ -110,7 +109,7 @@ spec:
         {{- else if .Values.hub.persistence.existingClaim }}
         - name: data
           persistentVolumeClaim:
-            claimName: {{ .Values.hub.persistence.existingClaim }}
+            claimName: {{ .Values.hub.persistence.existingClaim | quote }}
         {{- end }}
       {{- with .Values.hub.nodeSelector }}
       nodeSelector:
@@ -136,6 +135,6 @@ spec:
         {{- end }}
         resources:
           requests:
-            storage: {{ .Values.hub.persistence.size }}
+            storage: {{ .Values.hub.persistence.size | quote }}
   {{- end }}
 {{- end }}

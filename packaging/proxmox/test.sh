@@ -26,7 +26,7 @@ hasnt() {
   fi
 }
 
-for f in "$LXC" "$CT" "$INSTALL" "$META" SUBMITTING.md; do
+for f in "$LXC" "$CT" "$INSTALL" "$META" SUBMITTING.md community/README.md; do
   [[ -f "$f" ]] || fail "$f does not exist"
 done
 
@@ -65,6 +65,11 @@ has "$LXC" 'install -m 0644 "$x/deploy/ovp-hub.service" /etc/systemd/system/ovp-
 hasnt "$LXC" '--password|--ssh-public-keys|privileged 0|User=root'
 
 # --- The community-scripts copy (community/) ---
+
+# The copy says in place that it does not verify and where the verified
+# script is (it may not carry comments of its own).
+has community/README.md 'They do **not verify signatures**.'
+has community/README.md '../omniviewplus-lxc.sh'
 
 # SC1090/SC1091: the engine is sourced at run time. SC2034/SC2154: variables
 # are read or set by the engine, not by these files.

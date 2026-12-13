@@ -19,6 +19,13 @@
 #      deploy/install-hub.sh: /opt/ovp-hub, data in /var/lib/ovp-hub,
 #      settings in /etc/ovp-hub/ovp-hub.env, the ovp-hub.service unit from
 #      the archive, service user ovp-hub.
+#
+# The hub in the container is a binary install on purpose (decision P3-z):
+# OVP_INSTALL_TYPE is not set, so it keeps the signed self-update (D31-D33)
+# like any install-hub.sh install. This script only creates the container and
+# runs the standard install in it; no package manager owns the hub that a
+# "package" install type would defer upgrades to. This is the one exception
+# to the rule that platform packages set OVP_INSTALL_TYPE=package (spec 1, 5).
 # Nothing it downloads is run as a script. The copy for the community-scripts
 # project is in community/; SUBMITTING.md lists how the two differ.
 set -euo pipefail
@@ -64,7 +71,11 @@ MEMORY=512
 DISK=4
 DEBIAN=13
 OS_UPGRADE=1
+KEEP_ON_FAILURE=0
 VERSION=''
+# CT_CREATED: this run created container $CTID; CT_DONE: the install finished.
+CT_CREATED=0
+CT_DONE=0
 
 TMP=''
 ARCH=''
@@ -98,6 +109,8 @@ hub in it. Run as root on a Proxmox VE node.
   --memory MB            memory in MB (default: 512)
   --disk GB              root disk size in GB (default: 4)
   --no-os-upgrade        do not run apt-get full-upgrade in the new container
+  --keep-on-failure      keep the new container if the install fails (it is
+                         destroyed by default)
   -h, --help             show this help
 EOF
 }
@@ -130,6 +143,7 @@ parse_args() {
       --memory) need_value "$1" $#; MEMORY="$2"; shift 2 ;;
       --disk) need_value "$1" $#; DISK="$2"; shift 2 ;;
       --no-os-upgrade) OS_UPGRADE=0; shift ;;
+      --keep-on-failure) KEEP_ON_FAILURE=1; shift ;;
       -h | --help) usage; exit 0 ;;
       *) die "unknown option: $1 (see --help)" ;;
     esac
@@ -281,12 +295,27 @@ download_release() {
   fetch "$BASE/$FILE" "$TMP/$FILE" || die "could not download $FILE"
   got=$(sha256_of "$TMP/$FILE")
   [ "$got" = "$want" ] || die "SHA-256 mismatch for $FILE: want $want, got $got"
-  mkdir "$TMP/x"
-  tar -xzf "$TMP/$FILE" -C "$TMP/x" || die "could not unpack $FILE"
-  [ -f "$TMP/x/ovp-hub" ] || die "$FILE does not contain ovp-hub"
-  [ -f "$TMP/x/deploy/ovp-hub.service" ] || die "$FILE does not contain deploy/ovp-hub.service"
-  rm -rf "$TMP/x"
+  check_archive
   log "downloaded and verified $FILE"
+}
+
+# check_archive checks that the verified archive holds the hub and its unit as
+# regular files. Nothing is unpacked on the host but the unit, alone, into the
+# private $TMP; the container unpacks the archive.
+check_archive() {
+  local names member
+  names=$(tar -tzf "$TMP/$FILE") || die "could not list $FILE"
+  for member in ovp-hub deploy/ovp-hub.service; do
+    [ "$(grep -cxF "$member" <<<"$names")" = 1 ] || die "$FILE does not contain $member (exactly once)"
+    [[ "$(tar -tvzf "$TMP/$FILE" "$member")" == -* ]] || die "$member in $FILE is not a regular file"
+  done
+  mkdir "$TMP/unit"
+  tar -xzf "$TMP/$FILE" -C "$TMP/unit" deploy/ovp-hub.service || die "could not unpack deploy/ovp-hub.service from $FILE"
+  if [ -L "$TMP/unit/deploy/ovp-hub.service" ] || [ ! -f "$TMP/unit/deploy/ovp-hub.service" ] ||
+    ! grep -qx 'ExecStart=/opt/ovp-hub/ovp-hub serve' "$TMP/unit/deploy/ovp-hub.service"; then
+    die "deploy/ovp-hub.service in $FILE is not the hub's unit"
+  fi
+  rm -rf "$TMP/unit"
 }
 
 # pick_template finds the newest Debian template for $ARCH and downloads it
@@ -332,6 +361,7 @@ create_container() {
     --tags omniviewplus \
     --description 'OmniViewPlus hub (https://github.com/tsix2019/omniviewplus)' >/dev/null ||
     die "pct create failed"
+  CT_CREATED=1
   pct start "$CTID" || die "pct start $CTID failed"
 }
 
@@ -414,8 +444,21 @@ install_in_container() {
   die "ovp-hub.service did not start in container $CTID (see: pct exec $CTID -- journalctl -u ovp-hub)"
 }
 
+# cleanup runs on exit. A container this run created but did not finish is
+# half installed (and would start at boot), so it is stopped and destroyed,
+# unless --keep-on-failure asks to keep it for debugging.
 cleanup() {
   [ -z "$TMP" ] || rm -rf "$TMP"
+  if [ "$CT_CREATED" -eq 1 ] && [ "$CT_DONE" -ne 1 ]; then
+    if [ "$KEEP_ON_FAILURE" -eq 1 ]; then
+      log "keeping the unfinished container $CTID (--keep-on-failure); remove it with: pct stop $CTID; pct destroy $CTID"
+    else
+      log "removing the unfinished container $CTID"
+      pct stop "$CTID" >/dev/null 2>&1 || true
+      pct destroy "$CTID" >/dev/null 2>&1 ||
+        log "warning: could not destroy container $CTID; remove it with: pct stop $CTID; pct destroy $CTID"
+    fi
+  fi
 }
 
 main() {
@@ -433,6 +476,7 @@ main() {
   local addr
   addr=$(ct_ip) || die "container $CTID got no IPv4 address within a minute (check --bridge and --ip)"
   install_in_container
+  CT_DONE=1
   log "OmniViewPlus hub $VERSION is running in container $CTID."
   log "Open http://$addr:4399 and create the administrator."
   log "The setup wizard asks for a one-time setup code: pct exec $CTID -- cat /var/lib/ovp-hub/setup-code"

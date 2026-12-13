@@ -22,15 +22,12 @@ spec:
       labels:
         {{- include "omniviewplus.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: agent
-      {{- if or (not .Values.agent.existingSecret) .Values.agent.podAnnotations }}
+      # No checksum of the token: an enrolled agent never reads the enrollment
+      # token again (it uses the device token in its state directory), and a
+      # new pod reads the Secret's current value when it starts.
+      {{- with .Values.agent.podAnnotations }}
       annotations:
-        {{- if not .Values.agent.existingSecret }}
-        # Restart the pods when the chart-managed token changes.
-        checksum/enroll-token: {{ .Values.agent.enrollToken | sha256sum | quote }}
-        {{- end }}
-        {{- with .Values.agent.podAnnotations }}
         {{- toYaml . | nindent 8 }}
-        {{- end }}
       {{- end }}
     spec:
       automountServiceAccountToken: false
@@ -55,15 +52,17 @@ spec:
         # The kubelet creates the hostPath directory as root (0755). This hands
         # it to user 10001, the agent's user, and is the only step that runs as
         # root. It needs CHOWN and nothing else: chmod runs while root still
-        # owns the directory. A directory owned by another user makes chmod
-        # fail, so the pod does not start rather than take that directory over.
+        # owns the directory. It only takes over an empty directory, which is
+        # what the kubelet creates: a directory with contents not owned by
+        # 10001, or owned by another user (chmod fails), stops the pod. The
+        # path itself is limited to /var/lib/ovp-agent-k8s (omniviewplus.validate).
         - name: state-dir
           image: {{ $image | quote }}
-          imagePullPolicy: {{ .Values.agent.image.pullPolicy }}
+          imagePullPolicy: {{ .Values.agent.image.pullPolicy | quote }}
           command:
             - /bin/sh
             - -c
-            - 'd=/var/lib/ovp-agent; if [ "$(stat -c %u:%g "$d")" != 10001:10001 ]; then chmod 0700 "$d" && chown 10001:10001 "$d"; fi'
+            - 'd=/var/lib/ovp-agent; if [ "$(stat -c %u:%g "$d")" != 10001:10001 ]; then [ -z "$(ls -A "$d")" ] || { echo "$d is not empty and not owned by 10001: not taking it over" >&2; exit 1; }; chmod 0700 "$d" && chown 10001:10001 "$d"; fi'
           securityContext:
             runAsUser: 0
             runAsGroup: 0
@@ -82,15 +81,15 @@ spec:
       containers:
         - name: agent
           image: {{ $image | quote }}
-          imagePullPolicy: {{ .Values.agent.image.pullPolicy }}
+          imagePullPolicy: {{ .Values.agent.image.pullPolicy | quote }}
           env:
             - name: OVP_HUB
               value: {{ include "omniviewplus.agent.hubUrl" . | quote }}
             - name: OVP_ENROLL_TOKEN
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "omniviewplus.agent.secretName" . }}
-                  key: {{ .Values.agent.secretKey }}
+                  name: {{ include "omniviewplus.agent.secretName" . | quote }}
+                  key: {{ .Values.agent.secretKey | quote }}
             # Where the node's file systems are mounted below (decision P3-g,
             # as in deploy/docker-compose.yml). HOST_ROOT makes disk usage
             # describe the node's file systems.
@@ -107,6 +106,10 @@ spec:
             {{- end }}
           # The image's user; no privileges and no capabilities. ICMP probes
           # work where the node's net.ipv4.ping_group_range includes 10001.
+          # With hostPID, processes of the node that also run as UID 10001 (a
+          # common default in other images) and this agent can read each
+          # other's /proc/<pid>/environ and open files: keep UID 10001 free of
+          # other workloads on these nodes.
           securityContext:
             runAsNonRoot: true
             runAsUser: 10001
@@ -150,7 +153,7 @@ spec:
         - name: state
           {{- if .Values.agent.state.hostPath }}
           hostPath:
-            path: {{ .Values.agent.state.hostPath }}
+            path: {{ .Values.agent.state.hostPath | quote }}
             type: DirectoryOrCreate
           {{- else }}
           emptyDir: {}

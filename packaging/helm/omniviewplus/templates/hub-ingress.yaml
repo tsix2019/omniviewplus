@@ -12,20 +12,20 @@ metadata:
   {{- end }}
 spec:
   {{- with .Values.hub.ingress.className }}
-  ingressClassName: {{ . }}
+  ingressClassName: {{ . | quote }}
   {{- end }}
   {{- with .Values.hub.ingress.tlsSecretName }}
   tls:
     - hosts:
         - {{ $.Values.hub.ingress.host | quote }}
-      secretName: {{ . }}
+      secretName: {{ . | quote }}
   {{- end }}
   rules:
     - host: {{ .Values.hub.ingress.host | quote }}
       http:
         paths:
-          - path: {{ .Values.hub.ingress.path }}
-            pathType: {{ .Values.hub.ingress.pathType }}
+          - path: {{ .Values.hub.ingress.path | quote }}
+            pathType: {{ .Values.hub.ingress.pathType | quote }}
             backend:
               service:
                 name: {{ include "omniviewplus.fullname" . }}-hub

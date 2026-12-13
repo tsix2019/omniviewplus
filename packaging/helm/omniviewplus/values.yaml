@@ -25,6 +25,8 @@ hub:
   trustedProxies: ""
   # -- Extra environment variables, e.g. [{name: OVP_REPORT_INTERVAL, value: 60s}].
   # Every hub setting has an OVP_* variable; see the hub configuration reference.
+  # Secrets (OVP_MASTER_KEY, S3 keys) are refused here as literal values: use
+  # envFromSecret or valueFrom.secretKeyRef.
   extraEnv: []
   # -- Name of an existing Secret whose keys become environment variables
   # (for example OVP_MASTER_KEY).
@@ -88,10 +90,14 @@ agent:
     # so that a node stays the same device when its pod is recreated. It is not
     # /var/lib/ovp-agent, the directory of an agent installed on the node itself.
     # Empty uses an emptyDir: every new pod then enrolls as a new device.
+    # Only /var/lib/ovp-agent-k8s or a directory directly below it is accepted:
+    # the chart makes it the agent's (chmod 0700, chown 10001) as root.
     hostPath: /var/lib/ovp-agent-k8s
   # -- Extra environment variables, e.g. [{name: OVP_COLLECTORS, value: "all,-diskio"}].
+  # Variables that look like secrets must use valueFrom.secretKeyRef.
   extraEnv: []
   resources: {}
+  # -- Pod annotations. AppArmor and seccomp annotations are refused.
   podAnnotations: {}
   nodeSelector: {}
   # -- Tolerations of the agent pods. To also run on control-plane and other

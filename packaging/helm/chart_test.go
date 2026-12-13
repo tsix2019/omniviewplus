@@ -480,11 +480,15 @@ const (
 )
 
 // agentStateScript is the only thing that runs as root: it hands a state
-// directory the kubelet created (root, 0755) to the agent's user. It needs
-// CHOWN for chown; chmod runs while root still owns the directory, so FOWNER
-// is not needed, and a directory that belongs to another user stops the pod
-// (chmod fails) instead of being taken over.
-const agentStateScript = `d=/var/lib/ovp-agent; if [ "$(stat -c %u:%g "$d")" != 10001:10001 ]; then chmod 0700 "$d" && chown 10001:10001 "$d"; fi`
+// directory the kubelet created (root, 0755, empty) to the agent's user. It
+// needs CHOWN for chown; chmod runs while root still owns the directory, so
+// FOWNER is not needed. A directory with contents, or one that belongs to
+// another user (chmod fails), stops the pod instead of being taken over.
+const agentStateScript = `d=/var/lib/ovp-agent; if [ "$(stat -c %u:%g "$d")" != 10001:10001 ]; then [ -z "$(ls -A "$d")" ] || { echo "$d is not empty and not owned by 10001: not taking it over" >&2; exit 1; }; chmod 0700 "$d" && chown 10001:10001 "$d"; fi`
+
+// agentStateHostPath is what agent.state.hostPath may be: the chart's own
+// directory or one directory below it (the template refuses anything else).
+var agentStateHostPath = regexp.MustCompile(`^/var/lib/ovp-agent-k8s(/[A-Za-z0-9][A-Za-z0-9._-]*)?$`)
 
 // checkAgent checks the agent DaemonSet: host network and PID namespace, the
 // agent image as user 10001 without privileges or added capabilities, the
@@ -527,8 +531,8 @@ func checkAgent(t *testing.T, where string, m manifest) {
 			t.Errorf("%s: mount %s has no volume", where, vm.Name)
 		case vm.MountPath == agentStateDir:
 			stateRW = !vm.ReadOnly && vm.MountPropagation == ""
-			if v.EmptyDir == nil && (v.HostPath == nil || v.HostPath.Path != agentStateHostDir || v.HostPath.Type != "DirectoryOrCreate") {
-				t.Errorf("%s: the state volume is %+v, want an emptyDir or hostPath %s (DirectoryOrCreate)", where, v, agentStateHostDir)
+			if v.EmptyDir == nil && (v.HostPath == nil || !agentStateHostPath.MatchString(v.HostPath.Path) || v.HostPath.Type != "DirectoryOrCreate") {
+				t.Errorf("%s: the state volume is %+v, want an emptyDir or hostPath %s[/<dir>] (DirectoryOrCreate)", where, v, agentStateHostDir)
 			}
 		case v.HostPath == nil:
 			t.Errorf("%s: %s on %s is not a host mount", where, vm.Name, vm.MountPath)
@@ -714,8 +718,8 @@ func TestAgentDefaults(t *testing.T) {
 	if sec.Metadata.Name != "ovp-omniviewplus-agent" || sec.StringData["enroll-token"] != testToken {
 		t.Errorf("Secret %s does not hold the token under enroll-token", sec.Metadata.Name)
 	}
-	if ds.Spec.Template.Metadata.Annotations["checksum/enroll-token"] == "" {
-		t.Error("no checksum/enroll-token annotation: pods would keep an old token")
+	if len(ds.Spec.Template.Metadata.Annotations) != 0 {
+		t.Errorf("pod annotations %v; the token must not show up in the pod spec, not even hashed", ds.Spec.Template.Metadata.Annotations)
 	}
 	found := false
 	for _, v := range p.Volumes {

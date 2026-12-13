@@ -249,14 +249,16 @@ func withKey(t *testing.T, dir, pemKey string) string {
 	return p
 }
 
+const hubUnit = "[Service]\nExecStart=/opt/ovp-hub/ovp-hub serve\n"
+
 // hubArchive returns a release archive of the hub: the binary, the unit and
-// a bundled agent.
+// a bundled agent. A content of "->target" makes a symbolic link.
 func hubArchive(t *testing.T, version string, files map[string]string) []byte {
 	t.Helper()
 	if files == nil {
 		files = map[string]string{
 			"ovp-hub":                    "ovp-hub " + version,
-			"deploy/ovp-hub.service":     "[Unit]\n",
+			"deploy/ovp-hub.service":     hubUnit,
 			"agents/ovp-agent_linux_x64": "agent",
 		}
 	}
@@ -269,6 +271,12 @@ func hubArchive(t *testing.T, version string, files map[string]string) []byte {
 	}
 	sort.Strings(names)
 	for _, n := range names {
+		if target, ok := strings.CutPrefix(files[n], "->"); ok {
+			if err := tw.WriteHeader(&tar.Header{Name: n, Mode: 0o777, Typeflag: tar.TypeSymlink, Linkname: target}); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
 		if err := tw.WriteHeader(&tar.Header{Name: n, Mode: 0o755, Size: int64(len(files[n])), Typeflag: tar.TypeReg}); err != nil {
 			t.Fatal(err)
 		}
@@ -403,10 +411,11 @@ case "$1" in
     if [ "$4" = sh ] && [ "$5" = -c ]; then
       printf '%s' "$6" >"$FAKE_DIR/ct-install.sh"
       echo "pct exec $2 -- sh -c <script>" >>"$FAKE_DIR/log"
+      [ -z "${FAKE_FAIL_INSTALL:-}" ] || exit 1
       exit 0
     fi
     echo "pct $*" >>"$FAKE_DIR/log"
-    [ "$4" = hostname ] && echo "192.0.2.10 fd00::10"
+    [ "$4" = hostname ] && [ -z "${FAKE_NO_IP:-}" ] && echo "192.0.2.10 fd00::10"
     exit 0 ;;
   status)
     echo "pct $*" >>"$FAKE_DIR/log"
@@ -744,16 +753,30 @@ func TestRefusesOtherReleases(t *testing.T) {
 		g := newFakeGitHub(t)
 		refused(t, run(t, g, withKey(t, t.TempDir(), k.pem), ":"), "pin one with --version X.Y.Z")
 	})
-	t.Run("archive without the unit", func(t *testing.T) {
-		g := newFakeGitHub(t)
-		arc := hubArchive(t, "0.5.0", map[string]string{"ovp-hub": "x"})
-		listed := map[string][]byte{"ovp-hub_0.5.0_linux_" + archName() + ".tar.gz": arc}
-		sums := sumsOf(listed)
-		g.set("v0.5.0/SHA256SUMS", sums)
-		g.set("v0.5.0/SHA256SUMS.sig", k.sign(t, sums))
-		g.set("v0.5.0/ovp-hub_0.5.0_linux_"+archName()+".tar.gz", arc)
-		refused(t, run(t, g, withKey(t, t.TempDir(), k.pem), ":", "--version", "0.5.0"), "does not contain deploy/ovp-hub.service")
-	})
+	// A signed archive that is not laid out as a hub release.
+	for name, c := range map[string]struct {
+		files map[string]string
+		want  string
+	}{
+		"without the unit":   {map[string]string{"ovp-hub": "x"}, "does not contain deploy/ovp-hub.service"},
+		"without the binary": {map[string]string{"deploy/ovp-hub.service": hubUnit}, "does not contain ovp-hub"},
+		"unit is a symlink":  {map[string]string{"ovp-hub": "x", "deploy/ovp-hub.service": "->/etc/shadow"}, "deploy/ovp-hub.service in"},
+		"binary is a symlink": {map[string]string{"ovp-hub": "->/bin/sh", "deploy/ovp-hub.service": hubUnit},
+			"ovp-hub in ovp-hub_0.5.0_linux_" + archName() + ".tar.gz is not a regular file"},
+		"another unit": {map[string]string{"ovp-hub": "x", "deploy/ovp-hub.service": "[Service]\nExecStart=/bin/sh\n"},
+			"is not the hub's unit"},
+	} {
+		t.Run("archive "+name, func(t *testing.T) {
+			g := newFakeGitHub(t)
+			arc := hubArchive(t, "0.5.0", c.files)
+			listed := map[string][]byte{"ovp-hub_0.5.0_linux_" + archName() + ".tar.gz": arc}
+			sums := sumsOf(listed)
+			g.set("v0.5.0/SHA256SUMS", sums)
+			g.set("v0.5.0/SHA256SUMS.sig", k.sign(t, sums))
+			g.set("v0.5.0/ovp-hub_0.5.0_linux_"+archName()+".tar.gz", arc)
+			refused(t, run(t, g, withKey(t, t.TempDir(), k.pem), ":", "--version", "0.5.0"), c.want)
+		})
+	}
 }
 
 // An openssl that cannot verify Ed25519 (OpenSSL 1.1.1, LibreSSL) stops the
@@ -770,5 +793,44 @@ func TestRefusesWithoutEd25519(t *testing.T) {
 	refused(t, r, msgNoEd25519)
 	if api, web := g.hits(); api+web != 0 {
 		t.Errorf("downloaded although openssl cannot verify the signature")
+	}
+}
+
+// A container this run created but could not finish is stopped and
+// destroyed, unless --keep-on-failure is given.
+func TestRemovesAnUnfinishedContainer(t *testing.T) {
+	needScript(t)
+	g := newFakeGitHub(t)
+	k := newTestKey(t)
+	g.release(t, k, "0.5.0")
+	g.setLatest("v0.5.0")
+	script := withKey(t, t.TempDir(), k.pem)
+	for _, c := range []struct {
+		name, extra, want string
+		keep              bool
+	}{
+		{"install fails", "export FAKE_FAIL_INSTALL=1", "installing the hub in container 123 failed", false},
+		{"no address", "export FAKE_NO_IP=1; sleep() { :; }", "container 123 got no IPv4 address", false},
+		{"kept", "export FAKE_FAIL_INSTALL=1", "keeping the unfinished container 123 (--keep-on-failure)", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			args := []string{"--no-os-upgrade"}
+			if c.keep {
+				args = append(args, "--keep-on-failure")
+			}
+			r := run(t, g, script, c.extra, args...)
+			if r.err == nil || !strings.Contains(r.out, c.want) {
+				t.Fatalf("want a failure with %q: %v\n%s", c.want, r.err, r.out)
+			}
+			destroyed := strings.Contains(r.log, "pct stop 123\npct destroy 123\n")
+			if destroyed == c.keep {
+				t.Errorf("destroyed=%v with --keep-on-failure=%v:\n%s", destroyed, c.keep, r.log)
+			}
+		})
+	}
+	// A refusal before pct create destroys nothing (no container is ours).
+	r := run(t, g, script, ":", "--bridge", "bad,x")
+	if strings.Contains(r.log, "pct destroy") {
+		t.Errorf("destroyed a container it did not create:\n%s", r.log)
 	}
 }

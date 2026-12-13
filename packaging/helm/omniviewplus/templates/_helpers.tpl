@@ -26,8 +26,8 @@ Base name of every resource. Cut to 55 characters so that the "-hub" and
 Labels that select the pods of this release. Callers add the component label.
 */}}
 {{- define "omniviewplus.selectorLabels" -}}
-app.kubernetes.io/name: {{ include "omniviewplus.name" . }}
-app.kubernetes.io/instance: {{ .Release.Name }}
+app.kubernetes.io/name: {{ include "omniviewplus.name" . | quote }}
+app.kubernetes.io/instance: {{ .Release.Name | quote }}
 {{- end }}
 
 {{/*
@@ -66,11 +66,100 @@ Hub address the agent connects to.
 */}}
 {{- define "omniviewplus.agent.hubUrl" -}}
 {{- if .Values.agent.hubUrl }}
-{{- include "omniviewplus.noUserInfo" (list "agent.hubUrl" .Values.agent.hubUrl) }}
 {{- .Values.agent.hubUrl }}
 {{- else if .Values.hub.enabled }}
 {{- printf "http://%s-hub.%s.svc:%d" (include "omniviewplus.fullname" .) .Release.Namespace (int .Values.hub.service.port) }}
 {{- else }}
 {{- fail "agent.hubUrl is required when hub.enabled is false" }}
+{{- end }}
+{{- end }}
+
+{{/*
+match NAME VALUE REGEX WHAT: fails unless VALUE matches REGEX. The error
+names the setting and what it must be, never the value.
+Call with: list "<setting>" <value> "<regex>" "<what it must be>"
+*/}}
+{{- define "omniviewplus.match" -}}
+{{- if not (regexMatch (index . 2) (toString (index . 1))) }}
+{{- fail (printf "%s must be %s" (index . 0) (index . 3)) }}
+{{- end }}
+{{- end }}
+
+{{/*
+Checks every value that ends up in a manifest as a string, so that no value
+can add YAML keys (a newline and an indented "hostIPC: true") or point a
+root step at a system directory. Rendered once by templates/validate.yaml,
+whatever is enabled. Values are also quoted where they are used.
+*/}}
+{{- define "omniviewplus.validate" -}}
+{{- $dns := "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" }}
+{{- $dnsSub := "^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$" }}
+{{- $repo := "^[a-z0-9]+([._-][a-z0-9]+)*(:[0-9]{1,5})?(/[a-z0-9]+([._-][a-z0-9]+)*)*$" }}
+{{- $tag := "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$" }}
+{{- $url := "^https?://[^\\s\"'`\\\\<>{}|^]+$" }}
+{{- with .Values.nameOverride }}{{ include "omniviewplus.match" (list "nameOverride" . $dns "a DNS label (a-z, 0-9, -)") }}{{ end }}
+{{- with .Values.fullnameOverride }}{{ include "omniviewplus.match" (list "fullnameOverride" . $dns "a DNS label (a-z, 0-9, -)") }}{{ end }}
+{{- range $c := list "hub" "agent" }}
+{{- $v := index $.Values $c }}
+{{- include "omniviewplus.match" (list (printf "%s.image.repository" $c) $v.image.repository $repo "an image repository such as ghcr.io/tsix2019/omniviewplus-hub") }}
+{{- with $v.image.tag }}{{ include "omniviewplus.match" (list (printf "%s.image.tag" $c) . $tag "an image tag") }}{{ end }}
+{{- include "omniviewplus.match" (list (printf "%s.image.pullPolicy" $c) $v.image.pullPolicy "^(Always|IfNotPresent|Never)$" "Always, IfNotPresent or Never") }}
+{{- include "omniviewplus.checkEnv" (list (printf "%s.extraEnv" $c) $v.extraEnv) }}
+{{- range $k, $_ := $v.podAnnotations }}
+{{- if regexMatch "(?i)apparmor|seccomp" $k }}
+{{- fail (printf "%s.podAnnotations must not set AppArmor or seccomp profiles: the chart's pods keep the runtime's defaults" $c) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- with .Values.hub.publicUrl }}
+{{- include "omniviewplus.noUserInfo" (list "hub.publicUrl" .) }}
+{{- include "omniviewplus.match" (list "hub.publicUrl" . $url "an http(s) URL such as https://mon.example.com") }}
+{{- end }}
+{{- include "omniviewplus.match" (list "hub.trustedProxies" .Values.hub.trustedProxies "^[0-9A-Fa-f.:/, ]*$" "a comma-separated list of CIDRs") }}
+{{- with .Values.hub.envFromSecret }}{{ include "omniviewplus.match" (list "hub.envFromSecret" . $dnsSub "the name of a Secret") }}{{ end }}
+{{- include "omniviewplus.match" (list "hub.service.type" .Values.hub.service.type "^(ClusterIP|NodePort|LoadBalancer)$" "ClusterIP, NodePort or LoadBalancer") }}
+{{- include "omniviewplus.match" (list "hub.service.port" .Values.hub.service.port "^[1-9][0-9]{0,4}$" "a port number") }}
+{{- with .Values.hub.ingress.className }}{{ include "omniviewplus.match" (list "hub.ingress.className" . $dnsSub "the name of an IngressClass") }}{{ end }}
+{{- include "omniviewplus.match" (list "hub.ingress.host" .Values.hub.ingress.host "^[A-Za-z0-9*]([-A-Za-z0-9.]*[A-Za-z0-9])?$" "a host name such as mon.example.com") }}
+{{- include "omniviewplus.match" (list "hub.ingress.path" .Values.hub.ingress.path "^/[-A-Za-z0-9._~/%]*$" "a path starting with /") }}
+{{- include "omniviewplus.match" (list "hub.ingress.pathType" .Values.hub.ingress.pathType "^(Prefix|Exact|ImplementationSpecific)$" "Prefix, Exact or ImplementationSpecific") }}
+{{- with .Values.hub.ingress.tlsSecretName }}{{ include "omniviewplus.match" (list "hub.ingress.tlsSecretName" . $dnsSub "the name of a Secret") }}{{ end }}
+{{- with .Values.hub.persistence.storageClass }}{{ include "omniviewplus.match" (list "hub.persistence.storageClass" . $dnsSub "the name of a StorageClass") }}{{ end }}
+{{- include "omniviewplus.match" (list "hub.persistence.size" .Values.hub.persistence.size "^[0-9]+(\\.[0-9]+)?(Ki|Mi|Gi|Ti|Pi|Ei|k|M|G|T|P|E)?$" "a size such as 5Gi") }}
+{{- range .Values.hub.persistence.accessModes }}{{ include "omniviewplus.match" (list "hub.persistence.accessModes" . "^(ReadWriteOnce|ReadOnlyMany|ReadWriteMany|ReadWriteOncePod)$" "a list of access modes") }}{{ end }}
+{{- with .Values.hub.persistence.existingClaim }}{{ include "omniviewplus.match" (list "hub.persistence.existingClaim" . $dnsSub "the name of a PersistentVolumeClaim") }}{{ end }}
+{{- with .Values.agent.hubUrl }}
+{{- include "omniviewplus.noUserInfo" (list "agent.hubUrl" .) }}
+{{- include "omniviewplus.match" (list "agent.hubUrl" . $url "an http(s) URL such as https://mon.example.com") }}
+{{- end }}
+{{- with .Values.agent.existingSecret }}{{ include "omniviewplus.match" (list "agent.existingSecret" . $dnsSub "the name of a Secret") }}{{ end }}
+{{- include "omniviewplus.match" (list "agent.secretKey" .Values.agent.secretKey "^[-._A-Za-z0-9]+$" "a Secret key (A-Z, a-z, 0-9, -, _, .)") }}
+{{- with .Values.agent.enrollToken }}{{ include "omniviewplus.match" (list "agent.enrollToken" . "^[A-Za-z0-9_-]+$" "an enrollment token (ovp_enr_...)") }}{{ end }}
+{{- /*
+The state directory is the hostPath that the init container chmods and
+chowns as root on every node, so only a directory of the chart's own is
+allowed: /var/lib/ovp-agent-k8s or one directory below it. Never /, /var/lib,
+/etc or the native agent's /var/lib/ovp-agent (decision P3-n).
+*/}}
+{{- with .Values.agent.state.hostPath }}
+{{- include "omniviewplus.match" (list "agent.state.hostPath" . "^/var/lib/ovp-agent-k8s(/[A-Za-z0-9][A-Za-z0-9._-]*)?$" "/var/lib/ovp-agent-k8s or a directory directly below it (or empty for an emptyDir)") }}
+{{- end }}
+{{- end }}
+
+{{/*
+checkEnv NAME LIST: extraEnv entries need a valid name, and a variable that
+carries a secret (OVP_MASTER_KEY, tokens, passwords, keys) must come from a
+Secret (valueFrom), not a literal value anyone who can read pods can see.
+Call with: list "<setting>" <list>
+*/}}
+{{- define "omniviewplus.checkEnv" -}}
+{{- $name := index . 0 }}
+{{- range (index . 1) }}
+{{- if not (and (kindIs "map" .) (regexMatch "^[A-Za-z_][A-Za-z0-9_]*$" (toString .name))) }}
+{{- fail (printf "%s: every entry needs a name made of A-Z, a-z, 0-9 and _" $name) }}
+{{- end }}
+{{- if and (hasKey . "value") (regexMatch "(?i)TOKEN|SECRET|PASSWORD|PASSWD|PRIVATE|MASTER_KEY|_KEY$" .name) }}
+{{- fail (printf "%s: %s holds a secret; take it from a Secret with valueFrom.secretKeyRef (or hub.envFromSecret), not a literal value" $name .name) }}
+{{- end }}
 {{- end }}
 {{- end }}

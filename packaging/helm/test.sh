@@ -73,7 +73,7 @@ has "$c" "$out" 'allowPrivilegeEscalation: false'
 has "$c" "$out" 'enableServiceLinks: false'
 has "$c" "$out" 'mountPath: /data'
 has "$c" "$out" 'volumeClaimTemplates:'
-has "$c" "$out" 'storage: 5Gi'
+has "$c" "$out" 'storage: "5Gi"'
 has "$c" "$out" 'app.kubernetes.io/component: hub'
 hasnt "$c" "$out" 'OVP_PUBLIC_URL'
 hasnt "$c" "$out" 'storageClassName'
@@ -84,9 +84,9 @@ out=$(render "$c" --set hub.ingress.enabled=true --set hub.ingress.host=mon.exam
   --set hub.publicUrl=https://mon.example.com --set 'hub.trustedProxies=10.42.0.0/16')
 conform "$c" "$out"
 want_count "$c" "$out" Ingress 1
-has "$c" "$out" 'ingressClassName: nginx'
+has "$c" "$out" 'ingressClassName: "nginx"'
 has "$c" "$out" 'host: "mon.example.com"'
-has "$c" "$out" 'secretName: mon-tls'
+has "$c" "$out" 'secretName: "mon-tls"'
 has "$c" "$out" 'name: OVP_PUBLIC_URL'
 has "$c" "$out" 'value: "https://mon.example.com"'
 has "$c" "$out" 'name: OVP_TRUSTED_PROXIES'
@@ -101,7 +101,7 @@ hasnt "$c" "$out" 'persistentVolumeClaim:'
 c=existing-claim
 out=$(render "$c" --set hub.persistence.existingClaim=ovp-data --set hub.persistence.storageClass=fast)
 conform "$c" "$out"
-has "$c" "$out" 'claimName: ovp-data'
+has "$c" "$out" 'claimName: "ovp-data"'
 hasnt "$c" "$out" 'volumeClaimTemplates:'
 
 c=storage-class
@@ -109,8 +109,8 @@ out=$(render "$c" --set hub.persistence.storageClass=fast --set hub.persistence.
   --set hub.envFromSecret=ovp-hub-env --set hub.image.tag=0.5.0)
 conform "$c" "$out"
 has "$c" "$out" 'storageClassName: "fast"'
-has "$c" "$out" 'storage: 20Gi'
-has "$c" "$out" 'name: ovp-hub-env'
+has "$c" "$out" 'storage: "20Gi"'
+has "$c" "$out" 'name: "ovp-hub-env"'
 has "$c" "$out" 'image: "ghcr.io/tsix2019/omniviewplus-hub:0.5.0"'
 
 # Decision P3-r: no user info in hub addresses. The error does not echo it.
@@ -118,7 +118,7 @@ refuse public-url-userinfo 'hub.publicUrl must not contain a user name or passwo
   --set 'hub.publicUrl=https://admin:secret@mon.example.com'
 refuse public-url-user 'hub.publicUrl must not contain a user name or password' \
   --set 'hub.publicUrl=admin@mon.example.com'
-if err=$(helm template ovp "$CHART" --set 'hub.publicUrl=https://admin:s3cr3t@mon.example.com' 2>&1); then
+if err=$(helm template ovp "$CHART" --kube-version "$KUBE_VERSION" --set 'hub.publicUrl=https://admin:s3cr3t@mon.example.com' 2>&1); then
   fail "public-url-userinfo: rendering must fail"
 fi
 hasnt public-url-userinfo "$err" 's3cr3t'
@@ -152,14 +152,16 @@ has "$c" "$out" 'hostPID: true'
 has "$c" "$out" 'dnsPolicy: ClusterFirstWithHostNet'
 has "$c" "$out" 'value: "http://ovp-omniviewplus-hub.monitoring.svc:4399"'
 has "$c" "$out" 'name: OVP_ENROLL_TOKEN'
-has "$c" "$out" 'key: enroll-token'
-has "$c" "$out" 'enroll-token: "ovp_enr_test"'
-has "$c" "$out" 'checksum/enroll-token:'
+has "$c" "$out" 'key: "enroll-token"'
+has "$c" "$out" '"enroll-token": "ovp_enr_test"'
+# No hash of the token in the pod spec.
+hasnt "$c" "$out" 'checksum/'
+hasnt "$c" "$out" 'sha256'
 has "$c" "$out" 'mountPath: /host/root'
 has "$c" "$out" 'mountPropagation: HostToContainer'
 # Decision P3-n: a state directory of its own, not the native agent's.
-has "$c" "$out" 'path: /var/lib/ovp-agent-k8s'
-if grep -qE '^ *path: /var/lib/ovp-agent$' <<<"$out"; then
+has "$c" "$out" 'path: "/var/lib/ovp-agent-k8s"'
+if grep -qE '^ *path: "?/var/lib/ovp-agent"?$' <<<"$out"; then
   fail "$c: the native agent's state directory /var/lib/ovp-agent is a hostPath"
 fi
 has "$c" "$out" 'type: DirectoryOrCreate'
@@ -181,11 +183,10 @@ out=$(render "$c" -f "$CHART/ci/agent-values.yaml")
 conform "$c" "$out"
 want_count "$c" "$out" DaemonSet 1
 want_count "$c" "$out" Secret 0
-has "$c" "$out" 'name: ovp-enroll'
+has "$c" "$out" 'name: "ovp-enroll"'
 has "$c" "$out" 'operator: Exists'
 has "$c" "$out" 'kubernetes.io/os: linux'
 has "$c" "$out" 'memory: 64Mi'
-hasnt "$c" "$out" 'checksum/enroll-token:'
 
 c=agent-only
 out=$(render "$c" --set hub.enabled=false --set agent.enabled=true \
@@ -196,13 +197,41 @@ want_count "$c" "$out" StatefulSet 0
 want_count "$c" "$out" Service 0
 want_count "$c" "$out" DaemonSet 1
 has "$c" "$out" 'value: "https://mon.example.com"'
-has "$c" "$out" 'key: token'
+has "$c" "$out" 'key: "token"'
 hasnt "$c" "$out" 'initContainers:'
 hasnt "$c" "$out" 'DirectoryOrCreate'
 
 refuse agent-no-token 'agent.enabled needs an enrollment token' --set agent.enabled=true
 refuse agent-no-hub 'agent.hubUrl is required when hub.enabled is false' \
   --set hub.enabled=false --set agent.enabled=true --set agent.existingSecret=ovp-enroll
+# The state directory is the chart's own: the init container chowns it as root.
+for p in /var/lib / /etc /var/lib/ovp-agent /var/lib/ovp-agent-k8s/../.. /var/lib/ovp-agent-k8s/a/b relative/path; do
+  refuse "agent-state-$p" 'agent.state.hostPath must be /var/lib/ovp-agent-k8s' \
+    --set agent.enabled=true --set agent.existingSecret=s --set "agent.state.hostPath=$p"
+done
+out=$(render agent-state-subdir --set agent.enabled=true --set agent.existingSecret=s --set agent.state.hostPath=/var/lib/ovp-agent-k8s/cluster-a)
+has agent-state-subdir "$out" 'path: "/var/lib/ovp-agent-k8s/cluster-a"'
+# A newline in a value must not add keys (pre-flight review I2).
+inject=$(mktemp)
+printf '%s\n' 'agent:' '  enabled: true' '  existingSecret: s' '  state:' \
+  '    hostPath: "/var/lib/ovp-agent-k8s/x\n            type: DirectoryOrCreate\n      hostIPC: true\n      shareProcessNamespace: true"' >"$inject"
+refuse agent-state-injection 'agent.state.hostPath must be /var/lib/ovp-agent-k8s' -f "$inject"
+printf '%s\n' 'hub:' '  ingress:' '    enabled: true' '    tlsSecretName: "t\n      hostIPC: true"' >"$inject"
+refuse ingress-injection 'hub.ingress.tlsSecretName must be the name of a Secret' -f "$inject"
+rm -f "$inject"
+# Secrets as literal extraEnv values, and weakened confinement.
+refuse hub-env-secret 'hub.extraEnv: OVP_MASTER_KEY holds a secret' \
+  --set 'hub.extraEnv[0].name=OVP_MASTER_KEY' --set 'hub.extraEnv[0].value=x'
+refuse agent-env-secret 'agent.extraEnv: OVP_TOKEN holds a secret' \
+  --set agent.enabled=true --set agent.existingSecret=s --set 'agent.extraEnv[0].name=OVP_TOKEN' --set 'agent.extraEnv[0].value=x'
+out=$(render hub-env-from-secret --set 'hub.extraEnv[0].name=OVP_MASTER_KEY' \
+  --set 'hub.extraEnv[0].valueFrom.secretKeyRef.name=k' --set 'hub.extraEnv[0].valueFrom.secretKeyRef.key=k')
+conform hub-env-from-secret "$out"
+refuse agent-apparmor 'agent.podAnnotations must not set AppArmor or seccomp profiles' \
+  --set agent.enabled=true --set agent.existingSecret=s \
+  --set 'agent.podAnnotations.container\.apparmor\.security\.beta\.kubernetes\.io/agent=unconfined'
+refuse hub-seccomp 'hub.podAnnotations must not set AppArmor or seccomp profiles' \
+  --set 'hub.podAnnotations.seccomp\.security\.alpha\.kubernetes\.io/pod=unconfined'
 refuse agent-hub-userinfo 'agent.hubUrl must not contain a user name or password' \
   --set agent.enabled=true --set agent.existingSecret=ovp-enroll --set 'agent.hubUrl=https://u:p@mon.example.com'
 

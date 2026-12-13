@@ -1,0 +1,2 @@
+{{- /* Renders nothing: checks the values (see omniviewplus.validate in _helpers.tpl). */ -}}
+{{- include "omniviewplus.validate" . -}}

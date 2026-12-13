@@ -20,7 +20,7 @@
 | Kubernetes | Helm chart |
 | 包管理器 | Homebrew、Scoop、WinGet |
 
-所有封装只做三件事：放置二进制或镜像、把平台配置转成 `OVP_*` 环境变量、注册服务。任何业务逻辑都不放在封装里。所有平台包设置 `OVP_INSTALL_TYPE=package`（Docker 类为 `docker`），不自升级，只提示新版本。
+所有封装只做三件事：放置二进制或镜像、把平台配置转成 `OVP_*` 环境变量、注册服务。任何业务逻辑都不放在封装里。所有平台包设置 `OVP_INSTALL_TYPE=package`（Docker 类为 `docker`），不自升级，只提示新版本。例外（决定 P3-z）：本仓库的 Proxmox VE 脚本只是新建容器并在其中做标准的服务端安装（与 `install-hub.sh` 相同的布局），容器里的服务端是二进制安装，不设置 `OVP_INSTALL_TYPE`，保留带签名校验的自升级（D31–D33），见第 5 节。
 
 ## 2. 采集端增量
 
@@ -202,7 +202,10 @@ procd 脚本要点：
 
 ## 5. 其他平台
 
-- **Proxmox VE**：`packaging/proxmox/ct/omniviewplus.sh` 与 `install/omniviewplus-install.sh`，遵循 community-scripts 的约定（创建 Debian LXC、安装服务端二进制与 systemd 单元）。PVE 宿主机上的采集端用通用 `install.sh`。
+- **Proxmox VE**（决定 P3-m、P3-z）：两个版本。
+  - 本仓库版本 `packaging/proxmox/omniviewplus-lxc.sh`，从发布标签下载后在 PVE 宿主机上以 root 运行：经 HTTPS 下载服务端发布物，用内置的发布公钥以 OpenSSL 校验 `SHA256SUMS.sig`，再校验压缩包的 SHA-256（与 D42/D43 相同，但没有降级路径；占位公钥一律拒绝）。全部校验通过后才用 `pct` 新建非特权 Debian 13 容器，并在其中按 `install-hub.sh` 的布局安装（`/opt/ovp-hub`、`/var/lib/ovp-hub`、`/etc/ovp-hub/ovp-hub.env`、发布物中的 `ovp-hub.service`）。不运行任何下载来的脚本，也不取 `main` 分支上的文件。第 1 节规则的例外：容器里的服务端是二进制安装，不设置 `OVP_INSTALL_TYPE=package`，用带签名校验的自升级或在容器内重跑 `install-hub.sh` 升级（P3-z）。
+  - 提交给 community-scripts 的副本在 `packaging/proxmox/community/`（`ct/`、`install/`、`json/`），遵循社区引擎的约定（`fetch_and_deploy_gh_release`，不校验签名，设置 `OVP_INSTALL_TYPE=package`，用容器内的 `update` 升级）。两者的差异写在 `packaging/proxmox/SUBMITTING.md`。
+  - PVE 宿主机上的采集端用通用 `install.sh`。
 - **Helm**：`packaging/helm/omniviewplus/`：服务端为 StatefulSet（一个副本、PVC、Service、可选 Ingress）；采集端为 DaemonSet（`hostNetwork`、`hostPID`、只读挂载宿主根目录，使用注册令牌，令牌来自 Secret）。`helm lint` 与 `helm template` 进 CI；chart 发布到仓库的 OCI 注册表 `ghcr.io/tsix2019/charts/omniviewplus`。
 - **包管理器**：GoReleaser 生成 Homebrew cask、Scoop 清单、WinGet 清单。cask（`Casks/`）与 Scoop 清单（根目录）发布到同一个附属仓库 `tsix2019/omniviewplus-packages`，unRAID 模板的副本与 `ca_profile.xml` 也放在这里，需要维护者预先创建。仓库名不以 `homebrew-` 开头，用户需带地址添加：`brew tap tsix2019/omniviewplus https://github.com/tsix2019/omniviewplus-packages`、`scoop bucket add omniviewplus https://github.com/tsix2019/omniviewplus-packages`。Windows 下通过 Scoop/WinGet 安装的采集端仍用 `ovp-agent install` 注册服务。
 
