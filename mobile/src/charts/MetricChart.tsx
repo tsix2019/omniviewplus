@@ -1,17 +1,27 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { Fragment, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Platform, View } from 'react-native';
+import { Platform, useWindowDimensions, View } from 'react-native';
 import { matchFont } from 'react-native-skia';
-import { CartesianChart, Line } from 'victory-native';
+import { CartesianChart, Line, Scatter } from 'victory-native';
 
 import { useTheme } from '@/theme/ThemeProvider';
 import type { Palette } from '@/theme/tokens';
 import { AppText, Button, Card, ErrorState, Skeleton } from '@/ui';
 
 import { formatTick, type RangeKey } from './ranges';
-import { formatValue, seriesStats, toRows, type ChartSeries, type ChartUnit, type Trend } from './series';
+import { formatValue, isolatedPoints, seriesStats, toRows, type ChartSeries, type ChartUnit, type Trend } from './series';
 
 const CHART_HEIGHT = 180;
+
+const AXIS_FONT_SIZE = 11;
+/** The axis text grows with the system font size up to this factor; more would crowd the ticks. */
+const AXIS_FONT_MAX_SCALE = 1.3;
+
+/** The axis text size for a system font scale: 11 at the default size, never smaller, at most 1.3 times. */
+export function axisFontSize(fontScale: number): number {
+  const scale = Number.isFinite(fontScale) ? Math.min(Math.max(fontScale, 1), AXIS_FONT_MAX_SCALE) : 1;
+  return Math.round(AXIS_FONT_SIZE * scale);
+}
 
 const RANGE_LABELS = {
   '1h': 'chart.range1h',
@@ -52,9 +62,11 @@ export function MetricChart({ title, series, range, unit, loading, error, onRetr
   const { t } = useTranslation();
   const { colors, spacing } = useTheme();
   const [showData, setShowData] = useState(false);
+  // Skia text does not follow the system font size by itself; the window's font scale does.
+  const fontSize = axisFontSize(useWindowDimensions().fontScale);
   const font = useMemo(
-    () => matchFont({ fontFamily: Platform.select({ ios: 'Helvetica', default: 'sans-serif' }), fontSize: 11 }),
-    [],
+    () => matchFont({ fontFamily: Platform.select({ ios: 'Helvetica', default: 'sans-serif' }), fontSize }),
+    [fontSize],
   );
   const { rows, keys } = useMemo(() => toRows(series), [series]);
   const stats = useMemo(() => series.map(seriesStats), [series]);
@@ -133,16 +145,22 @@ export function MetricChart({ title, series, range, unit, loading, error, onRetr
             frame={{ lineWidth: 0 }}
           >
             {({ points }) =>
-              keys.map((key, index) => (
-                <Line
-                  key={key}
-                  points={points[key]}
-                  color={palette[index]}
-                  strokeWidth={2}
-                  curveType="linear"
-                  connectMissingData={false}
-                />
-              ))
+              keys.map((key, index) => {
+                // A point with no neighbour draws no line segment, so it gets a dot.
+                const lone = isolatedPoints(points[key]);
+                return (
+                  <Fragment key={key}>
+                    <Line
+                      points={points[key]}
+                      color={palette[index]}
+                      strokeWidth={2}
+                      curveType="linear"
+                      connectMissingData={false}
+                    />
+                    {lone.length > 0 ? <Scatter points={lone} color={palette[index]} radius={3} /> : null}
+                  </Fragment>
+                );
+              })
             }
           </CartesianChart>
         </View>

@@ -1,15 +1,19 @@
 import { fireEvent, screen } from '@testing-library/react-native';
+import { Dimensions } from 'react-native';
+import { matchFont } from 'react-native-skia';
 
 import { ApiError } from '@/api/errors';
 import { renderWithProviders } from '@/test/render';
 import { palettes } from '@/theme/tokens';
 
-import { MetricChart } from '../MetricChart';
+import { axisFontSize, MetricChart } from '../MetricChart';
 import { MAX_CHART_POINTS, type ChartSeries } from '../series';
 
+// Eight points each: a trend needs at least eight (fewer always read as steady).
+const RX = [1024, 1024, 1024, 1024, 3072, 3072, 3072, 3072];
 const SERIES: ChartSeries[] = [
-  { id: 'rx', name: 'Download', points: [{ ts: 1, value: 1024 }, { ts: 2, value: 3072 }] },
-  { id: 'tx', name: 'Upload', points: [{ ts: 1, value: 500 }, { ts: 2, value: 500 }] },
+  { id: 'rx', name: 'Download', points: RX.map((value, i) => ({ ts: i + 1, value })) },
+  { id: 'tx', name: 'Upload', points: RX.map((_, i) => ({ ts: i + 1, value: 500 })) },
 ];
 
 const DOWNLOAD = 'Download: lowest 1.0 KiB/s, average 2.0 KiB/s, highest 3.0 KiB/s, latest 3.0 KiB/s, rising.';
@@ -21,16 +25,47 @@ describe('MetricChart', () => {
     const chart = screen.getByTestId('cartesian-chart');
     expect(chart.props.xKey).toBe('ts');
     expect(chart.props.yKeys).toEqual(['s0', 's1']);
-    expect(chart.props.data).toHaveLength(2);
+    expect(chart.props.data).toHaveLength(8);
 
     // The test double calls the render prop, so a broken line render fails here.
     const lines = screen.getAllByTestId('chart-line');
     expect(lines.map((line) => line.props.color)).toEqual([palettes.light.tint, palettes.light.warning]);
     expect(lines.map((line) => line.props.points.map((p: { yValue: number | null }) => p.yValue))).toEqual([
-      [1024, 3072],
-      [500, 500],
+      RX,
+      RX.map(() => 500),
     ]);
     expect(lines.every((line) => line.props.connectMissingData === false)).toBe(true);
+    // Connected lines need no dots.
+    expect(screen.queryByTestId('chart-dot')).toBeNull();
+  });
+
+  it('draws a point that has no neighbour as a dot', async () => {
+    const series: ChartSeries[] = [
+      { id: 'one', name: 'One', points: [{ ts: 3, value: 42 }] },
+      { id: 'gap', name: 'Gap', points: [{ ts: 1, value: 1 }, { ts: 2, value: 2 }, { ts: 4, value: 4 }] },
+    ];
+    await renderWithProviders(<MetricChart title="CPU" series={series} range="1h" unit="percent" />);
+    const dots = screen.getAllByTestId('chart-dot');
+    expect(dots.map((dot) => dot.props.color)).toEqual([palettes.light.tint, palettes.light.warning]);
+    // Rows are ts 1-4: One has a value only at ts 3; Gap has none at ts 3, so its ts 4 stands alone.
+    expect(
+      dots.map((dot) => dot.props.points.map((p: { xValue: number; yValue: number }) => [p.xValue, p.yValue])),
+    ).toEqual([[[3, 42]], [[4, 4]]]);
+    expect(dots.every((dot) => dot.props.radius > 0)).toBe(true);
+  });
+
+  it('scales the axis text with the system font size, up to 1.3 times', async () => {
+    expect(axisFontSize(1)).toBe(11);
+    expect(axisFontSize(1.15)).toBe(13);
+    expect(axisFontSize(2)).toBe(14);
+    expect(axisFontSize(0.8)).toBe(11);
+    jest.mocked(matchFont).mockClear();
+    await renderWithProviders(<MetricChart title="CPU" series={SERIES} range="1h" unit="percent" />);
+    const sizes = jest.mocked(matchFont).mock.calls.map(([style]) => style?.fontSize);
+    expect(sizes.length).toBeGreaterThan(0);
+    // React Native's jest window reports a font scale of 2, so the capped size is drawn.
+    expect(Dimensions.get('window').fontScale).toBe(2);
+    expect(new Set(sizes)).toEqual(new Set([14]));
   });
 
   it('describes the chart in text for screen readers', async () => {
@@ -62,6 +97,12 @@ describe('MetricChart', () => {
     expect(screen.getByText(UPLOAD)).toBeOnTheScreen();
     await fireEvent.press(screen.getByRole('button', { name: 'Hide data' }));
     expect(screen.queryByText(UPLOAD)).toBeNull();
+  });
+
+  it('names the data toggle in Chinese without promising a table', async () => {
+    await renderWithProviders(<MetricChart title="网络" series={SERIES} range="1h" unit="rate" />, { language: 'zh-CN' });
+    await fireEvent.press(screen.getByRole('button', { name: '显示数据' }));
+    expect(screen.getByRole('button', { name: '隐藏数据' })).toBeOnTheScreen();
   });
 
   it('labels the axes for the range and unit with theme colours', async () => {

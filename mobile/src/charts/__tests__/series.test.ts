@@ -5,6 +5,7 @@ import {
   downsampleRows,
   formatValue,
   fromMetricSeries,
+  isolatedPoints,
   MAX_CHART_POINTS,
   seriesStats,
   seriesTrend,
@@ -81,6 +82,22 @@ describe('toRows', () => {
   });
 
   // Preflight C7: a focused device reports every second, so an hour of raw points is 3600 per series.
+  it('skips points without a finite value', () => {
+    const series: ChartSeries[] = [
+      {
+        id: 'a',
+        name: 'A',
+        points: [
+          { ts: 1, value: 1 },
+          { ts: 2, value: Number.NaN },
+          { ts: 3, value: null as unknown as number },
+          { ts: 4, value: Number.POSITIVE_INFINITY },
+        ],
+      },
+    ];
+    expect(toRows(series).rows.map((r) => [r.ts, r.s0])).toEqual([[1, 1]]);
+  });
+
   it('thins an hour of per-second points to the chart limit', () => {
     const points = Array.from({ length: 3600 }, (_, i) => ({ ts: i * 1000, value: i % 10 }));
     const { rows } = toRows([{ id: 'cpu', name: 'CPU', points }]);
@@ -111,9 +128,26 @@ describe('downsampleRows', () => {
     ]);
   });
 
+  it('ignores values that are not finite numbers', () => {
+    const rows = [row(0, Number.NaN), row(1, 3), row(2, 1), row(3, Number.NaN), row(4, 1), row(5, 2)];
+    expect(downsampleRows(rows, ['s0'], 3).map((r) => r.s0)).toEqual([3, 1, 2]);
+  });
+
   it('keeps a gap where a whole bucket has no value', () => {
     const rows = [row(0, 1), row(1, 1), row(2, null), row(3, null), row(4, 1), row(5, 1)];
     expect(downsampleRows(rows, ['s0'], 3).map((r) => r.s0)).toEqual([1, null, 1]);
+  });
+});
+
+describe('isolatedPoints', () => {
+  const p = (yValue: number | null) => ({ yValue });
+
+  it('finds points with no drawn neighbour', () => {
+    expect(isolatedPoints([p(1)])).toEqual([p(1)]);
+    expect(isolatedPoints([p(1), p(2), p(null), p(4), p(null), p(6), p(7)])).toEqual([p(4)]);
+    expect(isolatedPoints([p(null), p(2), p(null)])).toEqual([p(2)]);
+    expect(isolatedPoints([p(1), p(2)])).toEqual([]);
+    expect(isolatedPoints([])).toEqual([]);
   });
 });
 
@@ -121,6 +155,15 @@ describe('seriesTrend', () => {
   it('compares the start of the range with the end', () => {
     expect(seriesTrend([10, 20, 30, 40, 50, 60, 70, 80])).toBe('up');
     expect(seriesTrend([80, 70, 60, 50, 40, 30, 20, 10])).toBe('down');
+  });
+
+  it('calls short series steady', () => {
+    expect(seriesTrend([10, 20, 30, 40, 50, 60, 70])).toBe('steady');
+  });
+
+  it('calls a change that is tiny next to the values steady', () => {
+    // Spread 0.2 on a mean of 50: a fifth of the spread would count, 2% of the mean does not.
+    expect(seriesTrend([50, 50, 50.05, 50.05, 50.1, 50.1, 50.15, 50.2])).toBe('steady');
   });
 
   it('calls noise and a single spike steady', () => {
@@ -135,8 +178,32 @@ describe('seriesStats', () => {
   it('summarizes a series', () => {
     expect(
       seriesStats({ id: 'a', name: 'CPU', points: [{ ts: 1, value: 10 }, { ts: 2, value: 30 }, { ts: 3, value: 20 }] }),
-    ).toEqual({ name: 'CPU', min: 10, avg: 20, max: 30, last: 20, count: 3, trend: 'up' });
+    ).toEqual({ name: 'CPU', min: 10, avg: 20, max: 30, last: 20, count: 3, trend: 'steady' });
     expect(seriesStats({ id: 'a', name: 'CPU', points: [] })).toBeNull();
+  });
+
+  it('reads the latest value and the trend in time order', () => {
+    const points = [8, 1, 7, 2, 6, 3, 5, 4].map((ts) => ({ ts, value: ts * 10 }));
+    expect(seriesStats({ id: 'a', name: 'A', points })).toMatchObject({ last: 80, trend: 'up' });
+  });
+
+  it('skips points without a finite value', () => {
+    const points = [
+      { ts: 1, value: 10 },
+      { ts: 2, value: Number.NaN },
+      { ts: 3, value: 30 },
+      { ts: 4, value: null as unknown as number },
+    ];
+    expect(seriesStats({ id: 'a', name: 'A', points })).toEqual({
+      name: 'A',
+      min: 10,
+      avg: 20,
+      max: 30,
+      last: 30,
+      count: 2,
+      trend: 'steady',
+    });
+    expect(seriesStats({ id: 'a', name: 'A', points: [{ ts: 1, value: Number.NaN }] })).toBeNull();
   });
 
   it('uses every point, not only the drawn ones', () => {

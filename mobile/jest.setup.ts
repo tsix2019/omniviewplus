@@ -105,8 +105,9 @@ jest.mock('victory-native', () => {
   const { View } = require('react-native');
   // Calls the chart's `children` render prop with points built from `data`, the
   // way the real chart does, and renders each Line as a View (testID
-  // 'chart-line') carrying its props. A render prop that throws, returns no
-  // lines or passes a line without a points array or colour fails the test.
+  // 'chart-line') and each Scatter as a View (testID 'chart-dot') carrying its
+  // props. A render prop that throws, returns no lines or passes a line or dots
+  // without a points array or colour fails the test.
   // The props types are inline: babel-plugin-jest-hoist rejects a type alias declared in the factory.
   function CartesianChart(props: {
     data: Record<string, unknown>[];
@@ -150,7 +151,12 @@ jest.mock('victory-native', () => {
     if (typeof props.color !== 'string' || props.color === '') throw new Error('Line double: color must be a colour string');
     return React.createElement(View, { testID: 'chart-line', ...props });
   }
-  return { CartesianChart, Line };
+  function Scatter(props: { points?: unknown; color?: unknown }) {
+    if (!Array.isArray(props.points)) throw new Error('Scatter double: points must be an array');
+    if (typeof props.color !== 'string' || props.color === '') throw new Error('Scatter double: color must be a colour string');
+    return React.createElement(View, { testID: 'chart-dot', ...props });
+  }
+  return { CartesianChart, Line, Scatter };
 });
 
 jest.mock('react-native-skia', () => ({

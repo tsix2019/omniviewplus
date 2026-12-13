@@ -37,6 +37,16 @@ export function fromMetricSeries(list: readonly MetricSeries[], nameFor: (series
   }));
 }
 
+/** A point the chart can use: a finite time and a finite value (NaN, Infinity and null are skipped). */
+function usable(point: ChartPoint): boolean {
+  return Number.isFinite(point.ts) && Number.isFinite(point.value);
+}
+
+/** The usable points of a series in time order. */
+function usablePoints(series: ChartSeries): ChartPoint[] {
+  return series.points.filter(usable).sort((a, b) => a.ts - b.ts);
+}
+
 function emptyRow(ts: number): ChartRow {
   return { ts, s0: null, s1: null, s2: null, s3: null, s4: null, s5: null, s6: null, s7: null };
 }
@@ -45,7 +55,7 @@ function emptyRow(ts: number): ChartRow {
  * Thins rows to at most `maxRows` equal time buckets. Each bucket keeps the highest
  * value of every series so a short spike is not averaged away, and is stamped with
  * the newest time in it so the latest point keeps its time. A bucket where a series
- * has no value stays a gap.
+ * has no finite value stays a gap.
  */
 export function downsampleRows(rows: ChartRow[], keys: readonly SeriesKey[], maxRows = MAX_CHART_POINTS): ChartRow[] {
   if (rows.length <= maxRows) return rows;
@@ -59,7 +69,7 @@ export function downsampleRows(rows: ChartRow[], keys: readonly SeriesKey[], max
     for (const key of keys) {
       const value = row[key];
       const current = bucket[key];
-      if (value !== null && (current === null || value > current)) bucket[key] = value;
+      if (value !== null && Number.isFinite(value) && (current === null || value > current)) bucket[key] = value;
     }
     buckets[index] = bucket;
   }
@@ -72,6 +82,7 @@ export function toRows(series: readonly ChartSeries[]): { rows: ChartRow[]; keys
   const byTs = new Map<number, ChartRow>();
   drawn.forEach((s, index) => {
     for (const point of s.points) {
+      if (!usable(point)) continue;
       const row = byTs.get(point.ts) ?? emptyRow(point.ts);
       row[keys[index]] = point.value;
       byTs.set(point.ts, row);
@@ -79,6 +90,16 @@ export function toRows(series: readonly ChartSeries[]): { rows: ChartRow[]; keys
   });
   const rows = [...byTs.values()].sort((a, b) => a.ts - b.ts);
   return { rows: downsampleRows(rows, keys), keys };
+}
+
+/**
+ * Points with a value but no drawn neighbour on either side. A line with
+ * connectMissingData={false} draws nothing for them (a lone first point, or a point
+ * between two gaps), so the chart marks them with a dot.
+ */
+export function isolatedPoints<P extends { yValue: number | null | undefined }>(points: readonly P[]): P[] {
+  const drawn = (p: P | undefined) => p !== undefined && typeof p.yValue === 'number' && Number.isFinite(p.yValue);
+  return points.filter((p, i) => drawn(p) && !drawn(points[i - 1]) && !drawn(points[i + 1]));
 }
 
 export type Trend = 'up' | 'down' | 'steady';
@@ -98,19 +119,23 @@ function extent(values: readonly number[]): { min: number; max: number } {
   return { min, max };
 }
 
+/** Fewer points than this always read as steady: a handful of samples is mostly noise. */
+export const MIN_TREND_POINTS = 8;
+
 /**
- * The direction of a series over its range: the mean of its first quarter against the
- * mean of its last quarter. A change smaller than a fifth of the series' spread counts
- * as steady, so noise and a single spike are not reported as a trend.
+ * The direction of a series over its range (values in time order): the mean of its
+ * first quarter against the mean of its last quarter. The change must reach a fifth of
+ * the series' spread, so noise and a single spike are not a trend, and 2% of its mean
+ * size, so a tiny drift on a flat series (disk 50.0% to 50.2%) is not either.
  */
 export function seriesTrend(values: readonly number[]): Trend {
-  if (values.length < 2) return 'steady';
+  if (values.length < MIN_TREND_POINTS) return 'steady';
   const { min, max } = extent(values);
   const spread = max - min;
   if (spread === 0) return 'steady';
   const quarter = Math.ceil(values.length / 4);
   const change = mean(values.slice(-quarter)) - mean(values.slice(0, quarter));
-  if (Math.abs(change) < spread / 5) return 'steady';
+  if (Math.abs(change) < Math.max(spread / 5, Math.abs(mean(values)) * 0.02)) return 'steady';
   return change > 0 ? 'up' : 'down';
 }
 
@@ -124,9 +149,9 @@ export interface SeriesStats {
   trend: Trend;
 }
 
-/** Statistics over every point of the series (not only the drawn ones). */
+/** Statistics over every usable point of the series (not only the drawn ones), in time order. */
 export function seriesStats(series: ChartSeries): SeriesStats | null {
-  const values = series.points.map((p) => p.value);
+  const values = usablePoints(series).map((p) => p.value);
   if (values.length === 0) return null;
   const { min, max } = extent(values);
   return {
