@@ -347,7 +347,10 @@ func TestUnraidAgentTemplate(t *testing.T) {
 	if !strings.Contains(c["/host/root"].Description, "stop it before unmounting") {
 		t.Errorf("/host/root: the description must say to stop the agent before unmounting")
 	}
-	for _, want := range []string{"Stop the agent container before you unmount", "busy", "10001", "99:100"} {
+	if !strings.Contains(c["/host/root/mnt"].Description, "keeps its own mount options") {
+		t.Errorf("/host/root/mnt: the description must say that disks mounted later keep their own mount options (probably writable)")
+	}
+	for _, want := range []string{"Stop the agent container before you unmount", "busy", "10001", "99:100", "probably writable inside the container"} {
 		if !strings.Contains(tpl.Requires, want) {
 			t.Errorf("Requires lacks %q", want)
 		}

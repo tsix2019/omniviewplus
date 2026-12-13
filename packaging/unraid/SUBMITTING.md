@@ -75,6 +75,19 @@ file; `unraidAllowed` lists the only differences, with the reasons:
   which is not verified on Unraid. Unraid makes `/mnt` rshared, so `/mnt` is
   mounted a second time on `/host/root/mnt` with `ro,slave`: disks and shares
   mounted under `/mnt` after the agent started show up too (not verified).
+- **Disks mounted later are probably writable in the container.** Read-only
+  applies to the file systems mounted when the agent starts. A mount that
+  arrives later through slave propagation keeps the options of the host
+  mount, so a disk mounted under `/mnt` while the agent runs is probably
+  writable inside the container wherever its file permissions allow user
+  10001 (Unassigned Devices often mounts NTFS and exFAT disks for everyone).
+  The agent only reads; the risk is a compromised agent. We keep the `/mnt`
+  slave mount (decision P3-y) because the alternative, no propagation, hides
+  such disks until the agent restarts, and the reference Docker model
+  (`rslave` on `/`) has the same property on other hosts. Restarting the
+  agent after mounting a disk makes it read-only there too (probably; Docker
+  makes read-only binds recursive on recent kernels). `<Requires>` and the
+  Host /mnt description say so.
 - **Mounts are pinned while the agent runs.** The agent's mount namespace
   holds a copy of every file system that was mounted when it started.
   Unmounting or detaching an Unassigned Devices disk or a remote share,
@@ -119,7 +132,14 @@ file; `unraidAllowed` lists the only differences, with the reasons:
    directory named `omniviewplus-agent-state` (it tries to create missing
    host paths).
 5. With the agent running, mount a disk with Unassigned Devices: check that
-   it shows up without restarting the agent (the `/mnt` slave mount).
+   it shows up without restarting the agent (the `/mnt` slave mount). Then
+   test whether it is writable inside the container:
+   `docker exec omniviewplus-agent touch /host/root/mnt/disks/<disk>/ovp-write-test`
+   (and remove the file on the host if it was created). Repeat for a disk
+   mounted before the agent started and for the same disk after restarting
+   the agent; both should fail with "Read-only file system". Record the
+   results, and if the later mount is writable, note it on the Docker page
+   too (the reference model's `rslave` behaves the same).
 6. With the agent running, unmount that disk again, and unmount a disk that
    was mounted before the agent started. Record whether Unassigned Devices
    reports "busy" or claims success while `grep <device> /proc/*/mountinfo`
