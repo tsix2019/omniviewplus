@@ -316,6 +316,7 @@
     "seriesMemory": "Memory",
     "seriesDownload": "Download",
     "seriesUpload": "Upload",
+    "chartLimited": "Drawing the highest {{shown}} of {{total}} lines. Show data lists all of them.",
     "storage": "Disks",
     "busy": "Busy {{pct}}",
     "ioRates": "Read {{read}} · Write {{write}}",

@@ -316,6 +316,7 @@
     "seriesMemory": "内存",
     "seriesDownload": "下行",
     "seriesUpload": "上行",
+    "chartLimited": "图中只画出最高的 {{shown}} 条线（共 {{total}} 条），「显示数据」列出全部。",
     "storage": "磁盘",
     "busy": "繁忙 {{pct}}",
     "ioRates": "读 {{read}} · 写 {{write}}",

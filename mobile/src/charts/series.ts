@@ -89,7 +89,65 @@ export function toRows(series: readonly ChartSeries[]): { rows: ChartRow[]; keys
     }
   });
   const rows = [...byTs.values()].sort((a, b) => a.ts - b.ts);
+  bridgeCadence(rows, keys);
   return { rows: downsampleRows(rows, keys), keys };
+}
+
+/**
+ * How many times longer than the series' neighbouring intervals an interval may be
+ * and still be its normal cadence; a longer one is a real gap (the agent was away).
+ */
+export const GAP_FACTOR = 3;
+
+/**
+ * Series of one chart may be sampled at other rates or times (another source, or a
+ * per-second report next to a per-minute one). Rows exist wherever any series has a
+ * point, and with connectMissingData={false} a line breaks at every row where its own
+ * series has none, so the slower series would draw as dots (p4-03 amendment, Task 8
+ * review M3). Such a row gets the value on the straight line between the series'
+ * points around it, which draws exactly the segment a connected line would; the
+ * statistics and "Show data" still use the real points only. A real gap stays empty:
+ * an interval more than GAP_FACTOR times the longer of its neighbouring intervals, or
+ * any interval of a series with only two points (its cadence is unknown).
+ */
+function bridgeCadence(rows: ChartRow[], keys: readonly SeriesKey[]): void {
+  for (const key of keys) {
+    const at: number[] = [];
+    rows.forEach((row, index) => {
+      if (row[key] !== null) at.push(index);
+    });
+    for (let k = 0; k + 1 < at.length; k += 1) {
+      const from = at[k];
+      const to = at[k + 1];
+      if (to - from < 2) continue;
+      const span = rows[to].ts - rows[from].ts;
+      const before = k > 0 ? rows[from].ts - rows[at[k - 1]].ts : 0;
+      const after = k + 2 < at.length ? rows[at[k + 2]].ts - rows[to].ts : 0;
+      const usual = Math.max(before, after);
+      if (usual <= 0 || span > GAP_FACTOR * usual) continue;
+      const start = rows[from][key] as number;
+      const end = rows[to][key] as number;
+      for (let i = from + 1; i < to; i += 1) {
+        rows[i][key] = start + ((end - start) * (rows[i].ts - rows[from].ts)) / span;
+      }
+    }
+  }
+}
+
+/**
+ * Series with distinct ids: the chart keys its legend and text lines by id, and two
+ * sources (or two devices) can name a series the same way. A repeated id gets "#2",
+ * "#3" and so on. Returns the same array when the ids are already distinct.
+ */
+export function uniqueSeriesIds(series: readonly ChartSeries[]): readonly ChartSeries[] {
+  if (new Set(series.map((s) => s.id)).size === series.length) return series;
+  const used = new Set<string>();
+  return series.map((s) => {
+    let id = s.id;
+    for (let n = 2; used.has(id); n += 1) id = `${s.id}#${n}`;
+    used.add(id);
+    return id === s.id ? s : { ...s, id };
+  });
 }
 
 /**

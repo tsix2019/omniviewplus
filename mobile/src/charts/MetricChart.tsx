@@ -9,7 +9,16 @@ import type { Palette } from '@/theme/tokens';
 import { AppText, Button, Card, ErrorState, Skeleton } from '@/ui';
 
 import { formatTick, type RangeKey } from './ranges';
-import { formatValue, isolatedPoints, seriesStats, toRows, type ChartSeries, type ChartUnit, type Trend } from './series';
+import {
+  formatValue,
+  isolatedPoints,
+  seriesStats,
+  toRows,
+  uniqueSeriesIds,
+  type ChartSeries,
+  type ChartUnit,
+  type Trend,
+} from './series';
 
 const CHART_HEIGHT = 180;
 
@@ -58,7 +67,7 @@ export interface MetricChartProps {
  * with its latest value, and "Show data" prints the same numbers as text. The chart
  * itself has no gestures.
  */
-export function MetricChart({ title, series, range, unit, loading, error, onRetry, testID }: MetricChartProps) {
+export function MetricChart({ title, series: given, range, unit, loading, error, onRetry, testID }: MetricChartProps) {
   const { t } = useTranslation();
   const { colors, spacing } = useTheme();
   const [showData, setShowData] = useState(false);
@@ -68,6 +77,8 @@ export function MetricChart({ title, series, range, unit, loading, error, onRetr
     () => matchFont({ fontFamily: Platform.select({ ios: 'Helvetica', default: 'sans-serif' }), fontSize }),
     [fontSize],
   );
+  // Legend and text lines are keyed by id; two sources may name a series alike.
+  const series = useMemo(() => uniqueSeriesIds(given), [given]);
   const { rows, keys } = useMemo(() => toRows(series), [series]);
   const stats = useMemo(() => series.map(seriesStats), [series]);
   const palette = seriesColors(colors);

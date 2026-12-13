@@ -11,6 +11,7 @@ import {
   seriesTrend,
   SERIES_KEYS,
   toRows,
+  uniqueSeriesIds,
   type ChartRow,
   type ChartSeries,
 } from '../series';
@@ -104,6 +105,55 @@ describe('toRows', () => {
     expect(rows.length).toBeLessThanOrEqual(MAX_CHART_POINTS);
     expect(rows.length).toBeGreaterThan(MAX_CHART_POINTS / 2);
     expect(rows[rows.length - 1].ts).toBe(3_599_000);
+  });
+});
+
+// p4-03 amendment (Task 10): series of one chart may come from different sources.
+describe('series of different sources in one chart', () => {
+  it('joins a slower series across the rows of a faster one', () => {
+    // A reports every second, B every five seconds at other times.
+    const a = Array.from({ length: 11 }, (_, i) => ({ ts: i * 1000, value: 10 }));
+    const b = [500, 5500, 10_500].map((ts, i) => ({ ts, value: 20 + i * 10 }));
+    const { rows } = toRows([
+      { id: 'a', name: 'A', points: a },
+      { id: 'b', name: 'B', points: b },
+    ]);
+    // Inside each series' own time span no row is left empty, so no line breaks.
+    expect(rows.filter((r) => r.ts <= 10_000).every((r) => r.s0 !== null)).toBe(true);
+    expect(rows.filter((r) => r.ts >= 500 && r.ts <= 10_500).every((r) => r.s1 !== null)).toBe(true);
+    // The filled values lie on the straight line between the real points.
+    expect(rows.find((r) => r.ts === 3000)?.s1).toBeCloseTo(25);
+    expect(rows.find((r) => r.ts === 500)?.s0).toBe(10);
+    // Outside its span a series stays empty.
+    expect(rows.find((r) => r.ts === 0)?.s1).toBeNull();
+    expect(rows.find((r) => r.ts === 10_500)?.s0).toBeNull();
+  });
+
+  it('keeps a real gap of a series empty', () => {
+    const a = [0, 1000, 2000, 20_000, 21_000, 22_000].map((ts) => ({ ts, value: 1 }));
+    const b = Array.from({ length: 23 }, (_, i) => ({ ts: i * 1000, value: 2 }));
+    const { rows } = toRows([
+      { id: 'a', name: 'A', points: a },
+      { id: 'b', name: 'B', points: b },
+    ]);
+    expect(rows.filter((r) => r.ts > 2000 && r.ts < 20_000).every((r) => r.s0 === null)).toBe(true);
+    expect(rows.every((r) => r.s1 === 2)).toBe(true);
+  });
+
+  it('gives every series its own id even when two sources share one', () => {
+    const series: ChartSeries[] = [
+      { id: 'cpu.usage|', name: 'nas', points: [] },
+      { id: 'cpu.usage|', name: 'pi', points: [] },
+      { id: 'cpu.usage|#2', name: 'router', points: [] },
+      { id: 'mem.usage|', name: 'nas', points: [] },
+    ];
+    const ids = uniqueSeriesIds(series).map((s) => s.id);
+    expect(new Set(ids).size).toBe(4);
+    expect(ids[0]).toBe('cpu.usage|');
+    expect(ids[3]).toBe('mem.usage|');
+    // Unique ids come back as the same array.
+    const unique = series.slice(3);
+    expect(uniqueSeriesIds(unique)).toBe(unique);
   });
 });
 

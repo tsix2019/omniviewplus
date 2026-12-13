@@ -42,16 +42,41 @@ describe('MetricChart', () => {
   it('draws a point that has no neighbour as a dot', async () => {
     const series: ChartSeries[] = [
       { id: 'one', name: 'One', points: [{ ts: 3, value: 42 }] },
-      { id: 'gap', name: 'Gap', points: [{ ts: 1, value: 1 }, { ts: 2, value: 2 }, { ts: 4, value: 4 }] },
+      { id: 'gap', name: 'Gap', points: [{ ts: 1, value: 1 }, { ts: 2, value: 2 }, { ts: 10, value: 4 }] },
     ];
     await renderWithProviders(<MetricChart title="CPU" series={series} range="1h" unit="percent" />);
     const dots = screen.getAllByTestId('chart-dot');
     expect(dots.map((dot) => dot.props.color)).toEqual([palettes.light.tint, palettes.light.warning]);
-    // Rows are ts 1-4: One has a value only at ts 3; Gap has none at ts 3, so its ts 4 stands alone.
+    // Rows are ts 1, 2, 3 and 10: One has a value only at ts 3; Gap's jump from 2 to 10
+    // is far longer than its cadence (a real gap), so its ts 10 stands alone.
     expect(
       dots.map((dot) => dot.props.points.map((p: { xValue: number; yValue: number }) => [p.xValue, p.yValue])),
-    ).toEqual([[[3, 42]], [[4, 4]]]);
+    ).toEqual([[[3, 42]], [[10, 4]]]);
     expect(dots.every((dot) => dot.props.radius > 0)).toBe(true);
+  });
+
+  // p4-03 amendment (Task 10): a slower series must not fall apart into dots between a faster one's rows.
+  it('draws a series sampled at another rate as a line', async () => {
+    const series: ChartSeries[] = [
+      { id: 'fast', name: 'Fast', points: Array.from({ length: 10 }, (_, i) => ({ ts: i + 1, value: 10 })) },
+      { id: 'slow', name: 'Slow', points: [1.5, 5.5, 9.5].map((ts) => ({ ts, value: 50 })) },
+    ];
+    await renderWithProviders(<MetricChart title="CPU" series={series} range="1h" unit="percent" />);
+    expect(screen.queryByTestId('chart-dot')).toBeNull();
+  });
+
+  it('keeps series with the same id apart', async () => {
+    const series: ChartSeries[] = [
+      { id: 'cpu.usage|', name: 'nas', points: [{ ts: 1, value: 10 }, { ts: 2, value: 11 }] },
+      { id: 'cpu.usage|', name: 'pi', points: [{ ts: 1, value: 20 }, { ts: 2, value: 21 }] },
+    ];
+    const errors = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    await renderWithProviders(<MetricChart title="CPU" series={series} range="1h" unit="percent" />);
+    expect(screen.getByText('nas 11%')).toBeOnTheScreen();
+    expect(screen.getByText('pi 21%')).toBeOnTheScreen();
+    // React warns about two children with the same key.
+    expect(errors.mock.calls.filter((call) => String(call[0]).includes('same key'))).toEqual([]);
+    errors.mockRestore();
   });
 
   it('scales the axis text with the system font size, up to 1.3 times', async () => {
