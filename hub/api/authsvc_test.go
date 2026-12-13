@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/tsix2019/omniviewplus/hub/api"
 	"github.com/tsix2019/omniviewplus/hub/auth"
@@ -52,6 +53,9 @@ func TestWriteErrorMatchesHandle(t *testing.T) {
 		"/api/v1/test/notfound": {store.ErrNotFound, http.StatusNotFound, "not_found"},
 		"/api/v1/test/conflict": {store.ErrConflict, http.StatusConflict, "conflict"},
 		"/api/v1/test/boom":     {errors.New("boom"), http.StatusInternalServerError, "internal"},
+		// 90.5 s from the fake clock's time rounds up to Retry-After 91.
+		"/api/v1/test/locked": {&auth.LockedError{Until: time.UnixMilli(hubtest.StartMS).Add(90*time.Second + 500*time.Millisecond)},
+			http.StatusTooManyRequests, "locked"},
 	}
 	for path, c := range cases {
 		err := c.err
@@ -61,6 +65,13 @@ func TestWriteErrorMatchesHandle(t *testing.T) {
 		resp := e.DoRaw(hubtest.Anonymous, "GET", path, nil)
 		if resp.Status != c.status || resp.ErrorCode() != c.code {
 			t.Errorf("%s: %d %q; want %d %q", path, resp.Status, resp.ErrorCode(), c.status, c.code)
+		}
+		wantRetry := ""
+		if c.code == "locked" {
+			wantRetry = "91"
+		}
+		if got := resp.Header.Get("Retry-After"); got != wantRetry {
+			t.Errorf("%s: Retry-After %q; want %q", path, got, wantRetry)
 		}
 	}
 }

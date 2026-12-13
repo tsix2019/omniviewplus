@@ -376,7 +376,18 @@ func TestGetAlert(t *testing.T) {
 		t.Fatalf("alert: %+v", got)
 	}
 	for _, path := range []string{"/api/v1/alerts/9999", "/api/v1/alerts/+1", fmt.Sprintf("/api/v1/alerts/0%d", id)} {
-		into[errorBody](t, e.call(auth.RoleViewer, "GET", path, nil), 404)
+		if body := into[errorBody](t, e.call(auth.RoleViewer, "GET", path, nil), 404); body.Error.Code != "not_found" {
+			t.Errorf("%s: error code %q; want not_found", path, body.Error.Code)
+		}
+	}
+
+	// A resolved alert is still served, with its resolution time.
+	e.clk.Advance(10 * time.Second)
+	e.sample(dev, "cpu.usage", "", 10)
+	e.tick()
+	resolved := into[alertJSON](t, e.call(auth.RoleViewer, "GET", fmt.Sprintf("/api/v1/alerts/%d", id), nil), 200)
+	if resolved.ID != id || resolved.ResolvedAt == nil || *resolved.ResolvedAt != e.clk.Now().UnixMilli() || resolved.DeviceName != "web-1" {
+		t.Fatalf("resolved alert: %+v", resolved)
 	}
 }
 
