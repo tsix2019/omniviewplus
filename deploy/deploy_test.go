@@ -281,6 +281,29 @@ func TestRelayDoc(t *testing.T) {
 		"10,000", "push_limited", "X-Forwarded-For",
 		"docs/verification/p4-relay.md",
 	}
-	wantAll(t, "RELAY.md (中文)", zh, append(shared, "未验证", "不运行公共中继", "管理员")...)
-	wantAll(t, "RELAY.md (English)", en, append(shared, "not verified", "does not run a public relay", "administrator")...)
+	wantAll(t, "RELAY.md (中文)", zh, append(shared, "未验证", "不运行公共中继", "管理员",
+		"不是仓库变量", "只注入 `ovp-hub`", "没有一台手机送达时")...)
+	wantAll(t, "RELAY.md (English)", en, append(shared, "not verified", "does not run a public relay", "administrator",
+		"not a repository variable", "injected into `ovp-hub` only", "when no phone in the batch was reached")...)
+	for _, wrong := range []string{
+		// The caller's shell expands a glob: after the directory is 0500
+		// and owned by 10001 it can no longer list it (review I1).
+		"sudo chmod 0400 /etc/ovp-relay/*",
+		// The app channel retries only a batch that reached no phone.
+		"按渠道规则重试", "retries by the channel rules",
+	} {
+		if strings.Contains(doc, wrong) {
+			t.Errorf("RELAY.md: still says %q", wrong)
+		}
+	}
+}
+
+// The key-file commands of RELAY.md run in one root shell and restrict the
+// files before the directory; the test runs them as written in a container
+// (see the task 14 report).
+func TestRelayDocKeyPermissions(t *testing.T) {
+	const cmd = "sudo sh -c 'chown -R 10001:10001 /etc/ovp-relay && chmod 0400 /etc/ovp-relay/* && chmod 0500 /etc/ovp-relay'"
+	if n := strings.Count(read(t, "RELAY.md"), cmd); n != 2 {
+		t.Errorf("RELAY.md: %d copies of %q; want one per language", n, cmd)
+	}
 }

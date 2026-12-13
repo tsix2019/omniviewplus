@@ -26,8 +26,8 @@ iOS 的推送只能由持有 App 推送密钥的服务发往 APNs，安卓的推
 | 结果 | 含义 | 服务端的处理 |
 |---|---|---|
 | `invalid_token` | 这个推送令牌再也不能用：格式不对，或提供方明确说它失效（APNs 的 `BadDeviceToken`、`Unregistered`、`ExpiredToken` 或任何 410；FCM 的 `UNREGISTERED`） | 清空那台手机的推送注册 |
-| `rate_limited` | 被中继限流，或提供方要求放慢（APNs `TooManyRequests`，FCM `QUOTA_EXCEEDED`） | 记为失败，按渠道规则重试 |
-| `provider_error` | 其他一切：提供方没有配置、提供方报错、网络失败 | 记为失败，按渠道规则重试；**令牌保留** |
+| `rate_limited` | 被中继限流，或提供方要求放慢（APNs `TooManyRequests`，FCM `QUOTA_EXCEEDED`） | 记为失败；整批消息没有一台手机送达时，渠道才重试（有一台送达就不重试失败的那些） |
+| `provider_error` | 其他一切：提供方没有配置、提供方报错、网络失败 | 记为失败；整批消息没有一台手机送达时，渠道才重试（有一台送达就不重试失败的那些）；**令牌保留** |
 
 **配置错误显示为 `provider_error`（决定 P4-k）。** APNs 的 `DeviceTokenNotForTopic`（中继的 `APNS_TOPIC` 或团队与 App 不符）和 FCM 的 `SENDER_ID_MISMATCH`（服务账号属于另一个 Firebase 项目）对**每一个**令牌都会出现。它们说明中继配错了，而不是令牌失效；如果当作 `invalid_token`，一次配置失误就会让所有服务端删掉所有手机的推送令牌。所以它们回 `provider_error`，令牌保留，改好配置后推送自动恢复。看到大量 `provider_error` 时，先查日志里的 `reason`。
 
@@ -38,7 +38,7 @@ iOS 的推送只能由持有 App 推送密钥的服务发往 APNs，安卓的推
 - 启动时：缺少的提供方各一行 `provider not configured`，然后一行 `listening`（地址、版本、可信代理的个数）。不记录密钥文件的路径和内容。
 - 每条通过了来源地址限流的消息一行 `push`：`provider`（`apns`/`fcm`）、`result`、`token`（推送令牌 SHA-256 的前 8 位十六进制）、提供方的 HTTP 状态和错误码 `reason`（只保留字母、数字和下划线，其他写成 `other`）。
 - 被来源地址限流拒绝的消息不逐条记录，而是计数：最多每秒一行 `push_limited`（`reason=address`，`count` 为上一行以来被拒的条数），不含地址和令牌。这样匿名客户端无法让中继写出无限多的日志。
-- **任何情况下都不记录标题、正文、`data`、`collapse_key`、推送令牌本身和来源地址。**
+- **不记录标题、正文、`data`、`collapse_key`、推送令牌本身和来源地址。** 唯一的例外是程序缺陷：处理请求的协程崩溃时，Go 的 `net/http` 会自己写一行带来源地址和崩溃值的报告。
 
 ### 限流与它的代价
 
@@ -91,8 +91,9 @@ iOS 的推送只能由持有 App 推送密钥的服务发往 APNs，安卓的推
 
 ```sh
 docker build -f deploy/Dockerfile.relay --build-arg VERSION=0.6.0 -t ovp-relay .
-# 镜像以 uid 10001 运行：密钥文件只给它读
-sudo chown -R 10001:10001 /etc/ovp-relay && sudo chmod 0500 /etc/ovp-relay && sudo chmod 0400 /etc/ovp-relay/*
+# 镜像以 uid 10001 运行：密钥文件只给它读。整段在一个 root shell 里执行，先改文件再改目录
+# （通配符由 root shell 展开；目录改成 0500 后普通用户的 shell 已经列不出它）
+sudo sh -c 'chown -R 10001:10001 /etc/ovp-relay && chmod 0400 /etc/ovp-relay/* && chmod 0500 /etc/ovp-relay'
 docker run -d --name ovp-relay --restart unless-stopped -p 127.0.0.1:8080:8080 \
   -v /etc/ovp-relay:/secrets:ro \
   -e APNS_KEY_FILE=/secrets/AuthKey.p8 -e APNS_KEY_ID=ABCDE12345 -e APNS_TEAM_ID=FGHIJ67890 \
@@ -102,14 +103,14 @@ docker run -d --name ovp-relay --restart unless-stopped -p 127.0.0.1:8080:8080 \
 ```
 
 - 例子里的 `172.17.0.1` 是 Docker 默认网桥的网关：宿主机上的反向代理连 `127.0.0.1:8080` 时，中继看到的对端就是它。按你的网络改。
-- 镜像的两个基础镜像按摘要固定，构建过程不联网下载任何东西（不用模块代理，不装软件包）。镜像以非 root 用户运行，监听 8080，自带健康检查（请求 `/healthz`；改了 `RELAY_LISTEN` 要同时改健康检查）。
+- 镜像的两个基础镜像按摘要固定，构建过程不联网下载任何东西（不用模块代理，不装软件包）。镜像以非 root 用户运行，监听 8080，自带健康检查（请求 `/healthz`；改了 `RELAY_LISTEN` 要同时改健康检查）。固定的摘要不会自动更新：每次 Go 发布安全更新后，把 `Dockerfile.relay` 里 `golang:1.26` 的摘要换成新的再重新构建（中继的 TLS 和 HTTP/2 都来自 Go 标准库）；`alpine:3` 同理。
 - 也可以 `go build ./relay/cmd/ovp-relay` 直接运行二进制；`ovp-relay version` 打印版本。收到 SIGINT/SIGTERM 后 10 秒内优雅退出。
 - 中继本身只说 HTTP，**对外必须由反向代理提供 HTTPS**（例如 Caddy、nginx），并把代理地址填进 `RELAY_TRUSTED_PROXIES`。
 
 ### 让服务端用上它
 
-- 发布版内置地址：v0.6.0 不设置，内置地址为空。将来维护者运行中继时，在 GitHub 的 environment `release` 的 Variables 里设 `OVP_PUSH_RELAY_URL`（例如 `https://relay.example.com`），发布工作流把它写进 `ovp-hub`（只写进服务端，不影响采集端）。要在打标签之前设好，草稿到发布之间不要改：重新运行会构建出与已签名的校验和不同的服务端。本地构建可用 `OVP_PUSH_RELAY_URL=https://relay.example.com sh scripts/build.sh`。清单见 `docs/maintainers/release-secrets.md`。
-- 单个渠道指定：服务端的管理员在网页面板新建 `app` 渠道时，在中继地址（`relay`）里填 `https://` 地址，不能带用户名、密码、查询串或片段。这个地址在接口响应里不打码，不要在里面放凭据。
+- 发布版内置地址：v0.6.0 不设置，内置地址为空。将来维护者运行中继时，在 GitHub Environment `release` 的 Variables 里设 `OVP_PUSH_RELAY_URL`（例如 `https://relay.example.com`；它是 environment `release` 的变量，不是仓库变量）。发布工作流只注入 `ovp-hub`，从不注入采集端 `ovp-agent`。要在打标签之前设好，草稿到发布之间不要改：重新运行会构建出与已签名的校验和不同的服务端。本地构建可用 `OVP_PUSH_RELAY_URL=https://relay.example.com sh scripts/build.sh`（同样只进 `ovp-hub`）。清单见 `docs/maintainers/release-secrets.md`。
+- 单个渠道指定：服务端的管理员在网页面板新建 `app` 渠道时，在中继地址（`relay`）里填 `http(s)://host[:port][/path]` 形式的地址，不能带用户名、密码、查询串或片段。请用 `https://`：`http://` 也能保存，但告警内容会以明文传给中继。这个地址在接口响应里不打码，不要在里面放凭据。
 - 内置地址为空、渠道里也没填时，`app` 渠道无法保存（提示 `push relay is not configured`），请改用 ntfy、Bark 等渠道。
 
 ### 没有 Apple 开发者账号时
@@ -145,8 +146,8 @@ What the three errors mean:
 | Result | Meaning | What the hub does |
 |---|---|---|
 | `invalid_token` | The push token will never work again: it is malformed, or the provider said it is dead (APNs `BadDeviceToken`, `Unregistered`, `ExpiredToken` or any 410; FCM `UNREGISTERED`) | Clears that phone's push registration |
-| `rate_limited` | The relay's rate limit, or the provider asked to slow down (APNs `TooManyRequests`, FCM `QUOTA_EXCEEDED`) | Counts a failure and retries by the channel rules |
-| `provider_error` | Everything else: provider not configured, a provider error, a network failure | Counts a failure and retries by the channel rules; **the token is kept** |
+| `rate_limited` | The relay's rate limit, or the provider asked to slow down (APNs `TooManyRequests`, FCM `QUOTA_EXCEEDED`) | Counts a failure; the channel retries only when no phone in the batch was reached (if one was, the failed ones are not retried) |
+| `provider_error` | Everything else: provider not configured, a provider error, a network failure | Counts a failure; the channel retries only when no phone in the batch was reached (if one was, the failed ones are not retried); **the token is kept** |
 
 **A misconfiguration shows as `provider_error` (decision P4-k).** APNs `DeviceTokenNotForTopic` (the relay's `APNS_TOPIC` or team does not match the app) and FCM `SENDER_ID_MISMATCH` (the service account belongs to another Firebase project) come back for **every** token. They mean the relay is misconfigured, not that the token is dead. Treated as `invalid_token`, one configuration mistake would make every hub delete every phone's push token. So they answer `provider_error`, the tokens are kept, and pushes resume once the configuration is fixed. When you see many `provider_error` results, look at `reason` in the log first.
 
@@ -157,7 +158,7 @@ Logs are JSON, written to standard error:
 - At startup: one `provider not configured` line per missing provider, then one `listening` line (address, version, number of trusted proxies). Key file paths and contents are never logged.
 - One `push` line per message that passed the address limit: `provider` (`apns`/`fcm`), `result`, `token` (the first 8 hex digits of the SHA-256 of the push token), the provider's HTTP status and error code `reason` (letters, digits and underscores only; anything else is logged as `other`).
 - Messages refused by the address limit are counted, not logged one by one: at most one `push_limited` line per second (`reason=address`, `count` = messages refused since the previous line), with no address and no token. So an anonymous client cannot make the relay write unbounded logs.
-- **Titles, bodies, `data`, `collapse_key`, the push token itself and client addresses are never logged.**
+- **Titles, bodies, `data`, `collapse_key`, the push token itself and client addresses are not logged.** The one exception is a bug: if a request's handler crashes, Go's `net/http` writes its own report, which names the client address and the crash value.
 
 ### Rate limits and their cost
 
@@ -210,8 +211,10 @@ The image is built from source; the release workflow neither builds nor pushes a
 
 ```sh
 docker build -f deploy/Dockerfile.relay --build-arg VERSION=0.6.0 -t ovp-relay .
-# The image runs as uid 10001: make the key files readable by it only
-sudo chown -R 10001:10001 /etc/ovp-relay && sudo chmod 0500 /etc/ovp-relay && sudo chmod 0400 /etc/ovp-relay/*
+# The image runs as uid 10001: make the key files readable by it only. Run it all in one root
+# shell, files before the directory (root expands the glob; once the directory is 0500 a
+# non-root shell can no longer list it)
+sudo sh -c 'chown -R 10001:10001 /etc/ovp-relay && chmod 0400 /etc/ovp-relay/* && chmod 0500 /etc/ovp-relay'
 docker run -d --name ovp-relay --restart unless-stopped -p 127.0.0.1:8080:8080 \
   -v /etc/ovp-relay:/secrets:ro \
   -e APNS_KEY_FILE=/secrets/AuthKey.p8 -e APNS_KEY_ID=ABCDE12345 -e APNS_TEAM_ID=FGHIJ67890 \
@@ -221,14 +224,14 @@ docker run -d --name ovp-relay --restart unless-stopped -p 127.0.0.1:8080:8080 \
 ```
 
 - `172.17.0.1` in the example is the gateway of Docker's default bridge: when a reverse proxy on the host connects to `127.0.0.1:8080`, that is the peer the relay sees. Adjust it to your network.
-- Both base images are pinned by digest, and the build downloads nothing (no module proxy, no packages). The image runs as a non-root user, listens on 8080 and has a health check (it requests `/healthz`; change the health check too if you change `RELAY_LISTEN`).
+- Both base images are pinned by digest, and the build downloads nothing (no module proxy, no packages). The image runs as a non-root user, listens on 8080 and has a health check (it requests `/healthz`; change the health check too if you change `RELAY_LISTEN`). The pinned digests are never updated automatically: after each Go security release, put the new `golang:1.26` digest into `Dockerfile.relay` and rebuild (the relay's TLS and HTTP/2 come from the Go standard library); the same goes for `alpine:3`.
 - Or `go build ./relay/cmd/ovp-relay` and run the binary; `ovp-relay version` prints the version. On SIGINT or SIGTERM it stops gracefully within 10 seconds.
 - The relay speaks plain HTTP: **put it behind a reverse proxy that terminates HTTPS** (Caddy, nginx, …) and list the proxy in `RELAY_TRUSTED_PROXIES`.
 
 ### Pointing hubs at it
 
-- Built-in address: v0.6.0 does not set one, so it is empty. If the maintainers run a relay later, they set `OVP_PUSH_RELAY_URL` (e.g. `https://relay.example.com`) under Variables of the GitHub environment `release`, and the release workflow builds it into `ovp-hub` (the hub only, not the agent). Set it before tagging and do not change it between the draft and the publish: a re-run would build a hub that differs from the signed checksums. Local builds: `OVP_PUSH_RELAY_URL=https://relay.example.com sh scripts/build.sh`. The inventory is `docs/maintainers/release-secrets.md`.
-- Per channel: a hub administrator enters an `https://` address as the relay (`relay`) when creating an `app` channel in the web panel; it may not carry a user name, password, query or fragment. The address is not masked in API responses, so never put credentials in it.
+- Built-in address: v0.6.0 does not set one, so it is empty. If the maintainers run a relay later, they set `OVP_PUSH_RELAY_URL` (e.g. `https://relay.example.com`) under Variables of the GitHub Environment `release`: a variable of environment `release`, not a repository variable. The release workflow injects it into `ovp-hub` only, never into the agent `ovp-agent`. Set it before tagging and do not change it between the draft and the publish: a re-run would build a hub that differs from the signed checksums. Local builds: `OVP_PUSH_RELAY_URL=https://relay.example.com sh scripts/build.sh` (again injected into `ovp-hub` only). The inventory is `docs/maintainers/release-secrets.md`.
+- Per channel: a hub administrator enters an `http(s)://host[:port][/path]` address as the relay (`relay`) when creating an `app` channel in the web panel; it may not carry a user name, password, query or fragment. Use `https://`: `http://` is accepted, but then the alert text reaches the relay unencrypted. The address is not masked in API responses, so never put credentials in it.
 - With neither, the `app` channel cannot be saved (`push relay is not configured`); use ntfy, Bark or another channel instead.
 
 ### Without an Apple developer account

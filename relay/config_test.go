@@ -67,6 +67,7 @@ func TestLoadConfigRejectsHalfConfiguredAPNs(t *testing.T) {
 		"bad proxy":      {"RELAY_TRUSTED_PROXIES": "10.0.0.0/33"},
 		"bad proxy addr": {"RELAY_TRUSTED_PROXIES": "proxy.local"},
 		"zoned proxy":    {"RELAY_TRUSTED_PROXIES": "fe80::1%eth0"},
+		"wide v4 in v6":  {"RELAY_TRUSTED_PROXIES": "::ffff:0:0/80"},
 	} {
 		if _, err := LoadConfig(env(m)); err == nil {
 			t.Errorf("%s: accepted", name)
@@ -74,10 +75,11 @@ func TestLoadConfigRejectsHalfConfiguredAPNs(t *testing.T) {
 	}
 }
 
-// Single proxy addresses become host prefixes; an IPv4-mapped address is
-// unmapped so it matches the unmapped peer address the server compares.
+// Single proxy addresses become host prefixes; IPv4-mapped addresses and
+// prefixes are unmapped so they match the unmapped peer address the server
+// compares.
 func TestLoadConfigTrustedProxyForms(t *testing.T) {
-	c, err := LoadConfig(env(map[string]string{"RELAY_TRUSTED_PROXIES": " ::ffff:172.17.0.1 ,2001:db8::/48,, 192.168.1.7/24 "}))
+	c, err := LoadConfig(env(map[string]string{"RELAY_TRUSTED_PROXIES": " ::ffff:172.17.0.1 ,2001:db8::/48,, 192.168.1.7/24 , ::ffff:10.1.2.3/104"}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +87,7 @@ func TestLoadConfigTrustedProxyForms(t *testing.T) {
 	for _, p := range c.TrustedProxies {
 		got = append(got, p.String())
 	}
-	if want := "172.17.0.1/32 2001:db8::/48 192.168.1.0/24"; strings.Join(got, " ") != want {
+	if want := "172.17.0.1/32 2001:db8::/48 192.168.1.0/24 10.0.0.0/8"; strings.Join(got, " ") != want {
 		t.Fatalf("trusted proxies = %v; want %s", got, want)
 	}
 }

@@ -23,7 +23,7 @@ the binaries they end up in.
 
 | Variable | Where it lives | Read by | What it is |
 |---|---|---|---|
-| `OVP_PUSH_RELAY_URL` | Variables of environment `release` | `release.yml`: `release`, GoReleaser's "Build, sign and upload" (step-level `env:`), which builds it into `ovp-hub` only, never into `ovp-agent` | The hub's built-in push relay address for the `app` channel (`meta.PushRelayURL`). **Unset for v0.6.0:** the project does not run a public relay, so the built-in address is empty and the `app` channel works only where an administrator enters a relay. If it is set later, set it before tagging and do not change it between the draft and the publish: a re-run would build a hub that differs from the signed `SHA256SUMS`. See deploy/RELAY.md. |
+| `OVP_PUSH_RELAY_URL` | Variables of the GitHub Environment `release` (an environment variable, not a repository variable) | `release.yml`: `release`, GoReleaser's "Build, sign and upload" (step-level `env:`), which injects it into `ovp-hub` only (an `-X` on the `id: hub` build), never into `ovp-agent` | The hub's built-in push relay address for the `app` channel (`meta.PushRelayURL`). **Unset for v0.6.0:** the project does not run a public relay, so the built-in address is empty and the `app` channel works only where an administrator enters a relay. If it is set later, set it before tagging and do not change it between the draft and the publish: a re-run would build a hub that differs from the signed `SHA256SUMS`. See deploy/RELAY.md. |
 
 ## Why an environment
 

@@ -58,8 +58,9 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 }
 
 // parseProxy reads one trusted proxy: an address (a host prefix) or a CIDR.
-// IPv4-mapped addresses are unmapped, as the server unmaps the peer address
-// it compares; zones are refused.
+// IPv4-mapped addresses and prefixes are unmapped, as the server unmaps the
+// peer address it compares (a mapped prefix wider than the mapped range,
+// under /96, is refused); zones are refused.
 func parseProxy(raw string) (netip.Prefix, error) {
 	if !strings.Contains(raw, "/") {
 		a, err := netip.ParseAddr(raw)
@@ -72,6 +73,12 @@ func parseProxy(raw string) (netip.Prefix, error) {
 	p, err := netip.ParsePrefix(raw)
 	if err != nil {
 		return netip.Prefix{}, err
+	}
+	if p.Addr().Is4In6() {
+		if p.Bits() < 96 {
+			return netip.Prefix{}, errors.New("mapped prefix wider than /96")
+		}
+		p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
 	}
 	return p.Masked(), nil
 }

@@ -8,7 +8,8 @@
 # resolves). The build fetches nothing: the relay imports only the standard
 # library and two packages of this module, so the module proxy and the
 # toolchain download are switched off, and the runtime image installs no
-# packages.
+# packages. Nothing updates the digests: after each Go security release, pin
+# the new golang:1.26 digest and rebuild (deploy/RELAY.md).
 
 # golang:1.26 is go1.26.12, the toolchain go.mod names.
 FROM golang:1.26@sha256:65d5c09dbab15c96ac2601955ba8041a92bebc1ccba60a5a4ddb92565566ce45 AS build
