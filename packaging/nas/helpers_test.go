@@ -1,9 +1,11 @@
 package nas
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"os/exec"
@@ -97,12 +99,19 @@ func loadCompose(t *testing.T, rel string) composeFile {
 }
 
 // decodeCompose decodes a Compose file into composeFile and into a node tree
-// for the key and secret checks.
+// for the key and secret checks. The file must hold exactly one YAML
+// document: Compose merges every document of a file, but the checks would
+// only see the first.
 func decodeCompose(data []byte) (composeFile, *yaml.Node, error) {
 	var c composeFile
 	var doc yaml.Node
-	if err := yaml.Unmarshal(data, &doc); err != nil {
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	if err := dec.Decode(&doc); err != nil {
 		return c, nil, err
+	}
+	var next yaml.Node
+	if err := dec.Decode(&next); !errors.Is(err, io.EOF) {
+		return c, nil, fmt.Errorf("more than one YAML document (or trailing content): %v", err)
 	}
 	if err := doc.Decode(&c); err != nil {
 		return c, nil, err
@@ -167,10 +176,11 @@ var (
 	}
 	// secretName catches secret variables not listed in secretEnv.
 	secretName = regexp.MustCompile(`TOKEN|SECRET|PASSWORD|PASSWD|PRIVATE`)
-	// notSecret are variables that match secretName but name a file.
-	notSecret = []string{"OVP_TOKEN_FILE"}
-	// tokenPrefix finds a device or enrollment token anywhere in the file.
-	tokenPrefix = regexp.MustCompile(`ovp_(dev|enr)_`)
+	// tokenShape finds an OmniViewPlus token anywhere in the file: a device,
+	// enrollment or API token prefix followed by a token body (real bodies
+	// are 43 base64url characters; 16 also catches a shortened one). A hint
+	// that only names the prefix ("starts with ovp_enr_") is fine.
+	tokenShape = regexp.MustCompile(`ovp_(dev|enr|pat)_[A-Za-z0-9_-]{16,}`)
 	// keyLike is a run of characters that looks like a key or token; it
 	// must not appear in the message of a ${NAME:?message} reference.
 	keyLike = regexp.MustCompile(`[A-Za-z0-9+/=_-]{20,}`)
@@ -196,7 +206,8 @@ func isSecretValueOK(v string) bool {
 }
 
 func isSecretVar(k string) bool {
-	return slices.Contains(secretEnv, k) || (secretName.MatchString(k) && !slices.Contains(notSecret, k))
+	// *_FILE variables (OVP_TOKEN_FILE, X_SECRET_FILE) hold a path.
+	return slices.Contains(secretEnv, k) || (secretName.MatchString(k) && !strings.HasSuffix(k, "_FILE"))
 }
 
 // namedVolume matches the source of a named volume (not a host path).
@@ -220,8 +231,19 @@ func checkCompose(t testing.TB, file string, c composeFile, doc *yaml.Node) {
 		t.Errorf("%s: not a YAML mapping", file)
 		return
 	}
+	// Anchors and aliases could hide keys from the checks below: an alias
+	// used as "services", or as a key whose anchor is named "x-...", is
+	// resolved by Compose but not by checkKeys. No file in packaging/ needs
+	// them.
+	walkNodes(doc, func(n *yaml.Node) {
+		if n.Kind == yaml.AliasNode || n.Anchor != "" {
+			t.Errorf("%s:%d: YAML anchors and aliases are not allowed in packaging/ Compose files", file, n.Line)
+		}
+	})
 	checkKeys(t, file, "top level", top, allowedTopKeys)
-	if services := mapValue(top, "services"); services != nil && services.Kind == yaml.MappingNode {
+	if services := mapValue(top, "services"); services != nil && services.Kind != yaml.MappingNode {
+		t.Errorf("%s: services is not a mapping", file)
+	} else if services != nil {
 		for i := 0; i+1 < len(services.Content); i += 2 {
 			name := services.Content[i].Value
 			if svc := services.Content[i+1]; svc.Kind == yaml.MappingNode {
@@ -232,8 +254,8 @@ func checkCompose(t testing.TB, file string, c composeFile, doc *yaml.Node) {
 		}
 	}
 	walkScalars(doc, func(v string) {
-		if tokenPrefix.MatchString(v) {
-			t.Errorf("%s: a value contains something that looks like a token (ovp_dev_/ovp_enr_)", file)
+		if tokenShape.MatchString(v) {
+			t.Errorf("%s: a value contains something that looks like a token (ovp_dev_/ovp_enr_/ovp_pat_ and a token body)", file)
 		}
 	})
 	for name, v := range c.Volumes {
@@ -295,9 +317,9 @@ func checkKeys(t testing.TB, file, where string, m *yaml.Node, allowed []string)
 	}
 }
 
-// walkScalars calls fn with every scalar of the tree, keys included, and
-// follows aliases.
-func walkScalars(n *yaml.Node, fn func(string)) {
+// walkNodes calls fn with every node of the tree, keys included, once each,
+// and follows aliases.
+func walkNodes(n *yaml.Node, fn func(*yaml.Node)) {
 	seen := map[*yaml.Node]bool{}
 	var walk func(*yaml.Node)
 	walk = func(n *yaml.Node) {
@@ -305,15 +327,22 @@ func walkScalars(n *yaml.Node, fn func(string)) {
 			return
 		}
 		seen[n] = true
-		if n.Kind == yaml.ScalarNode {
-			fn(n.Value)
-		}
+		fn(n)
 		walk(n.Alias)
 		for _, c := range n.Content {
 			walk(c)
 		}
 	}
 	walk(n)
+}
+
+// walkScalars calls fn with every scalar of the tree, keys included.
+func walkScalars(n *yaml.Node, fn func(string)) {
+	walkNodes(n, func(n *yaml.Node) {
+		if n.Kind == yaml.ScalarNode {
+			fn(n.Value)
+		}
+	})
 }
 
 // checkUnprivileged checks what the hub and the agent services share: no

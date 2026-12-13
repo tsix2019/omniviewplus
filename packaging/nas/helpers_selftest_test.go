@@ -123,6 +123,7 @@ const goodCompose = `services:
     environment:
       OVP_INSTALL_TYPE: docker
       OVP_MASTER_KEY: ""
+      SMTP_PASSWORD_FILE: /run/secrets/smtp
     volumes:
       - data:/data
 volumes:
@@ -130,7 +131,12 @@ volumes:
   data:
 x-casaos:
   title: OmniViewPlus
+  tips: Paste the token that starts with ovp_enr_ or ovp_dev_ from the panel.
 `
+
+// fakeToken has the shape of an enrollment token (prefix and 43 base64url
+// characters). It is not a token any hub issued.
+const fakeToken = "ovp_enr_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_Abcde"
 
 func checkComposeText(t *testing.T, text string) []string {
 	t.Helper()
@@ -203,15 +209,47 @@ func TestCheckComposeRejectsBadFiles(t *testing.T) {
 		"undeclared volume":  replace(topVolumes, "volumes:\n  data:\n"),
 		"other image":        replace("image: ghcr.io/tsix2019/omniviewplus-hub:latest", "image: alpine:3"),
 		// Secrets.
-		"inline enroll token":   replace(`"${OVP_ENROLL_TOKEN:-}"`, "ovp_enr_abc"),
+		"inline enroll token":   replace(`"${OVP_ENROLL_TOKEN:-}"`, fakeToken),
 		"token as default":      replace(`"${OVP_ENROLL_TOKEN:-}"`, `"${OVP_ENROLL_TOKEN:-abc}"`),
-		"token in :? message":   replace(`"${OVP_ENROLL_TOKEN:-}"`, `"${OVP_ENROLL_TOKEN:?ovp_enr_abc}"`),
+		"token in :? message":   replace(`"${OVP_ENROLL_TOKEN:-}"`, `"${OVP_ENROLL_TOKEN:?`+fakeToken+`}"`),
 		"key in :? message":     replace(hubEnv, "      OVP_MASTER_KEY: \"${OVP_MASTER_KEY:?Zm9vYmFyYmF6cXV4cXV1eHh4eA==}\"\n"),
 		"hub master key":        replace(hubEnv, "      OVP_MASTER_KEY: abc\n"),
 		"hub S3 secret":         after(hubEnv, "      OVP_BACKUP_S3_SECRET_KEY: abc\n"),
 		"other password":        after(hubEnv, "      SMTP_PASSWORD: hunter2\n"),
-		"token in x-casaos":     func(s string) string { return s + "  tips: ovp_dev_abc\n" },
-		"token in hub variable": after(hubEnv, "      OVP_PUBLIC_URL: https://x/?t=ovp_dev_abc\n"),
+		"token in x-casaos":     func(s string) string { return s + "  description: " + fakeToken + "\n" },
+		"token in hub variable": after(hubEnv, "      OVP_PUBLIC_URL: https://x/?t="+fakeToken+"\n"),
+		// Ways around the key checks (re-review 1, R1).
+		"services alias": func(s string) string {
+			return "x-s: &s\n  agent:\n    image: ghcr.io/tsix2019/omniviewplus-agent:latest\n    ipc: host\nservices: *s\n"
+		},
+		"alias key named x-": func(s string) string { return "x-k: &x-k userns_mode\n" + after(pidLine, "    *x-k : host\n")(s) },
+		"second document":    func(s string) string { return s + "---\nservices:\n  agent:\n    privileged: true\n" },
+		"services null":      func(string) string { return "services:\nvolumes:\n  state:\n" },
+	}
+	// The reason each case must fail for: a substring of one reported error.
+	notAllowed := func(key string) string { return `key "` + key + `" is not allowed` }
+	const mountNotAllowed, secretValue, token = "is not allowed; the agent gets exactly", "holds a value", "looks like a token"
+	reasons := map[string]string{
+		"privileged": notAllowed("privileged"), "cap_add": notAllowed("cap_add"), "devices": notAllowed("devices"),
+		"security_opt": notAllowed("security_opt"), "group_add": notAllowed("group_add"), "ipc host": notAllowed("ipc"),
+		"userns_mode host": notAllowed("userns_mode"), "cgroup host": notAllowed("cgroup"), "uts host": notAllowed("uts"),
+		"sysctls": notAllowed("sysctls"), "device_cgroup_rules": notAllowed("device_cgroup_rules"),
+		"volumes_from": notAllowed("volumes_from"), "extends": notAllowed("extends"), "labels": notAllowed("labels"),
+		"command with token": notAllowed("command"), "entrypoint": notAllowed("entrypoint"),
+		"merge key": "anchors and aliases", "top-level include": notAllowed("include"),
+		"top-level networks": notAllowed("networks"),
+		"privileged sidecar": "is neither", "second agent as root": `user = "0:0"`,
+		"writable root": mountNotAllowed, "/dev": mountNotAllowed, "/run": mountNotAllowed, "/var/run": mountNotAllowed,
+		"docker socket": "runtime socket", "containerd socket": "runtime socket", "no rslave": mountNotAllowed,
+		"second state": "2 named volumes", "bind state": mountNotAllowed,
+		"hub extra mount": "want exactly one named volume on /data", "hub bind data": "want exactly one named volume on /data",
+		"hub extra port": "want one mapping to container port 4399", "agent port": "publishes nothing",
+		"volume driver_opts": "has options", "undeclared volume": "is not declared", "other image": "is neither",
+		"inline enroll token": token, "token as default": secretValue, "token in :? message": token,
+		"key in :? message": secretValue, "hub master key": secretValue, "hub S3 secret": secretValue,
+		"other password": secretValue, "token in x-casaos": token, "token in hub variable": token,
+		"services alias": "anchors and aliases", "alias key named x-": "anchors and aliases",
+		"second document": "more than one YAML document", "services null": "services is not a mapping",
 	}
 	for name, mutate := range cases {
 		text := mutate(goodCompose)
@@ -219,11 +257,18 @@ func TestCheckComposeRejectsBadFiles(t *testing.T) {
 			t.Errorf("%s: the mutation changed nothing", name)
 			continue
 		}
-		if errs := checkComposeText(t, text); len(errs) == 0 {
-			t.Errorf("checkCompose accepted a file with %s", name)
-		} else {
-			t.Logf("%s: %v", name, errs) // shown with -v: why each case fails
+		reason, ok := reasons[name]
+		if !ok {
+			t.Errorf("%s: no expected reason listed", name)
+			continue
 		}
+		errs := checkComposeText(t, text)
+		if !slices.ContainsFunc(errs, func(e string) bool { return strings.Contains(e, reason) }) {
+			t.Errorf("%s: want an error containing %q, got %q", name, reason, errs)
+		}
+	}
+	if len(reasons) != len(cases) {
+		t.Errorf("%d reasons for %d cases", len(reasons), len(cases))
 	}
 }
 
