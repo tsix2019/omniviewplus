@@ -18,7 +18,7 @@
 | 项 | 选择 |
 |---|---|
 | 框架 | Expo（开工时的最新稳定 SDK）+ React Native 新架构 + TypeScript 严格模式 |
-| 路由 | Expo Router，原生标签栏（`expo-router/unstable-native-tabs` 或其稳定后的路径） |
+| 路由 | Expo Router，原生标签栏（`expo-router/native-tabs`，SDK 58 起稳定；核对方式见 2.1） |
 | 玻璃效果 | `expo-glass-effect`（`GlassView`、`GlassContainer`、`isLiquidGlassAvailable()`），回退 `expo-blur` |
 | 数据 | TanStack Query + 持久化缓存（AsyncStorage 持久器） |
 | 接口类型 | 由 `proto/openapi.yaml` 经 `openapi-typescript` 生成，与网页共用生成脚本 |
@@ -32,6 +32,85 @@
 | 包名 | iOS `com.tsix2019.omniviewplus`，安卓 `com.tsix2019.omniviewplus` |
 
 需要开发构建（`expo prebuild` + 原生构建），不支持 Expo Go。不依赖 Expo 账号或 EAS 云构建：CI 直接用 Gradle 与 xcodebuild。
+
+### 2.1 开工核对结论（计划 2，Expo SDK 58，2026-12-13）
+
+核对方式的标注：
+- 「npm」：查 npm 注册表。
+- 「类型」：装好依赖后，写临时代码交给 TypeScript 类型检查。
+- 「源码」：阅读已安装包的源码。
+- 「本机」：在本机实际运行命令。
+
+凡是没在真机、模拟器或 Mac 上跑过的，一律标「未验证」。本机没有 Android SDK、模拟器和 Mac（用户决定 2：暂不做原生构建）。
+
+- **SDK**：Expo 58（npm）。
+  - 核对当天 npm 的 `latest` 是 `expo@58.1.3`。SDK 58.0.0 发布于 2026-09-29。
+  - SDK 59 只在 `next` 标签上，`59.0.0` 发布于 2026-12-09，不足 4 周，按 P4-i 继续用 58。
+  - 配套版本：React Native 0.88.2、React 19.3.0、TypeScript 6.0.3、Jest 30.5.2 + `jest-expo` 58。
+  - Node 要求 `^22.13.0 || ^24.3.0 || ^26.0.0 || >=27.0.0`。本机用 Node 24.21.0，CI 用 22。
+  - `npx expo install --check` 只要求一处改动：`expo-router` 改为 `~58.1.0`（计划写的是 `~58.0.35`）。改完后报告「Dependencies are up to date」。精确版本以 `mobile/package.json` 与 `mobile/pnpm-lock.yaml` 为准。
+- **原生标签栏**：导入路径 `expo-router/native-tabs`（类型、源码）。
+  - `expo-router@58.1.0` 仍保留 `expo-router/unstable-native-tabs` 作为别名。
+  - 组件：`NativeTabs.Trigger` 及其 `.Icon`（`sf`、`md`，接受字符串或 `{default, selected}`）、`.Label`、`.Badge`。
+  - `NativeTabs` 的属性：`tintColor`、`backgroundColor`、`minimizeBehavior`（`automatic`/`never`/`onScrollDown`/`onScrollUp`）。`Trigger` 的属性：`name`、`hidden`。
+  - 未验证（无模拟器、无 Mac）：外观、iOS 26 的收缩行为、安卓最多 5 个标签的限制、动态 `hidden` 时导航器重挂。
+- **玻璃效果**：`expo-glass-effect` 提供以下 API（类型）：
+  - `GlassView`：`glassEffectStyle` 取 `regular`/`clear`/`none`，另有 `isInteractive`、`tintColor`、`colorScheme`。
+  - `GlassContainer`：`spacing`。
+  - `isLiquidGlassAvailable()`、`isGlassEffectAPIAvailable()`。
+  - 液态玻璃效果和 iOS 18 回退：未验证（无 Mac）。
+- **降低透明度**：要另用 `AccessibilityInfo.isReduceTransparencyEnabled()` 和 `reduceTransparencyChanged` 事件判断，类型标注为仅 iOS（类型）。运行时：未验证（无 Mac）。
+- **安卓模糊**：`expo-blur` 需要 `BlurTargetView`、`blurTarget` 与 `blurMethod="dimezisBlurViewSdk31Plus"`（类型）。
+  - `blurTarget` 的类型是 `RefObject<ComponentRef<typeof View> | null>`，所以 ref 要写成 `useRef<React.ComponentRef<typeof View>>(null)`。
+  - 安卓上的模糊效果：未验证（无模拟器）。
+- **外观覆盖**：`Appearance.setColorScheme('auto')` 取消覆盖（类型）。实际效果：未验证。
+- **实时**：采用 `expo/fetch` 流式读取（`response.body.getReader()`，类型），不引入 `react-native-sse`。
+  - SDK 58 原生端由 `expo/src/winter/runtime.native.ts` 把全局 `fetch` 换成 `expo/fetch`（源码）。
+  - 同一文件还安装 `TextDecoderStream`；`ReadableStream` 由 Metro 注入。`TextDecoder` 本身依赖 Hermes，Expo 不补。
+  - 所以 SSE 客户端自带增量 UTF-8 解码器（计划 2 预检 C3）。
+  - Hermes 上的流式解码与长连接行为：未验证（无模拟器）。
+- **安全存储**：`expo-secure-store` 的 `keychainAccessible: AFTER_FIRST_UNLOCK`、`requireAuthentication`，以及 `get/set/deleteItemAsync(key, options?)`（类型）。
+- **相机**：`CameraView` 的 `barcodeScannerSettings`、`onBarcodeScanned`（结果含 `data`、`type`），以及 `useCameraPermissions()` 返回的三元组（类型）。扫码：未验证。
+- **本地化**：`getLocales()` 返回的元素含 `languageTag`、`languageCode`，其中 `languageCode` 可能为 `null`（类型）。
+- **安卓构建配置**：`expo prebuild --platform android --clean --no-install` 在 Windows 上不需要 Android SDK 就能完成（本机）。
+  - 生成的清单含 `android.permission.CAMERA`、`android:usesCleartextTraffic="true"` 和 `ovp` scheme。
+  - `namespace`/`applicationId` 为 `com.tsix2019.omniviewplus`。
+  - 编译与运行：未验证。
+- **iOS 构建配置**：Windows 上的 Expo CLI 会跳过 iOS prebuild；在 Linux 容器（`node:24-bookworm-slim`）里可以完成（本机 Docker）。
+  - 生成的 `Info.plist` 含 `NSAppTransportSecurity.NSAllowsArbitraryLoads = true`、`NSCameraUsageDescription`、URL scheme `ovp` 和 `CFBundleLocalizations`（`en`、`zh-Hans`）。
+  - 部署目标为 iOS 16.4。
+  - `xcodebuild` 与模拟器：未验证（无 Mac）。
+- **打包**：`/mobile` 是独立的 pnpm 工程，用 `node-linker=hoisted` 与 `packageManager: pnpm@10.34.9`，不需要 pnpm workspace。
+  - `expo export --platform android` 能打出 Hermes 字节码包（本机），说明 Metro 和自动链接在这种布局下可用。
+- **路由**：总览位于 `/overview`（`app/(tabs)/overview/`），因为 `app/index.tsx` 与 `app/(tabs)/index.tsx` 会争用同一路径 `/`。每个标签是一个目录，内含自己的栈，以获得原生大标题头部。
+- **接口类型**：与网页共用 `web/scripts/gen-api.mjs`。为它加一个输出路径参数，复用网页锁定的 `openapi-typescript` 7.13.0。不另写生成器，也不用 `pnpm dlx`。
+- **服务端手机接口**（核对 `proto/openapi.yaml`，并用本机开发服务端 curl 实测）：
+  - 配对请求 `MobilePairCompleteRequest`：`{code, key?, name (1–64), platform: ios|android, app_version? (≤32)}`，`additionalProperties: false`。
+    - 实测 `name` 超长时返回 `400 bad_request`，所以要按码点截断后再发送。
+  - 配对码与二维码：
+    - 配对码是 8 位数字（`^[0-9]{8}$`），服务端忽略空格与连字符。
+    - 二维码格式是 `ovp://pair?u=<URL 编码的地址>&c=<8 位数字>&k=<22 个 base64url 字符>`。`k` 是 128 位随机密钥，配对请求的 `key` 须匹配 `^[A-Za-z0-9_-]{22}$`。
+    - 扫码时发 `key`；手动输入时不发。
+    - `key` 错误时返回同样的 `401 invalid_pair_code`。不要在带 `key` 的请求失败后改用不带 `key` 重试。
+    - 不记录、不保存、不显示 `key`。
+    - 「输错 5 次作废」只针对手动输入；二维码在过期前一直可用。
+    - 实测：带 `key` 配对成功；同一个码再用一次返回 `401 invalid_pair_code`。
+  - 登录请求 `MobileLoginRequest`：`{username, password, totp?, name (1–64), platform, app_version? (≤32)}`，`additionalProperties: false`。`totp` 也可以填恢复码。
+  - 成功响应 `MobileSession`：
+    - 字段：`{token, widget_token, device_id, user: {id, username, role}, hub: {id, name, version, push_available}}`。
+    - `token` 匹配 `^ovp_mob_[A-Za-z0-9_-]{43}$`，`widget_token` 匹配 `^ovp_wgt_[A-Za-z0-9_-]{43}$`。
+    - `hub.id` 是 32 位十六进制字符串。`role` 取 `viewer`、`operator`、`admin`。
+    - 实测的字段名与上述一致。
+  - 错误码：
+    - 配对：`400 bad_request`；`401 invalid_pair_code`；`403 password_change_required`；`409 too_many_devices`；`429 rate_limited`（带 `Retry-After`）。
+    - 登录：`400 bad_request`；`401 invalid_credentials`、`totp_required`、`invalid_totp`；`403 password_login_disabled`、`password_change_required`；`409 too_many_devices`；`429 locked`（带 `Retry-After`）。
+    - `409 setup_required` 来自全局规则：还没有用户时，`/api/v1` 下除 `/api/v1/setup` 外的接口都返回它。
+    - `password_login_disabled` 的提示由 App 按错误码自己显示，因为服务端的文案提到 App 没有的单点登录。
+  - 手机令牌不能调用只限 Cookie 会话的接口（如个人访问令牌、`pair/start`），会得到 `403 session_required`，意思是该操作只能在网页上做。
+  - 摘要计数里，从未连接过的设备既不算在线也不算离线，所以 `online + offline` 不一定等于设备总数。
+  - 单条告警 `GET /api/v1/alerts/{id}` 已存在（P4-f）。
+  - 管理员接口 `/api/v1/users/{id}/mobile-devices` 也已存在，App 不使用。
+- **开发服务端**：初始化（`POST /api/v1/setup`）必须带 `<data_dir>/setup-code` 里的 `setup_code`。数据目录和 Cookie 文件都放在仓库外的临时目录。
 
 ## 3. 构建渠道与功能开关
 
