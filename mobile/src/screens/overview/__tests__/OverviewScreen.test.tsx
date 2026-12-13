@@ -1,3 +1,4 @@
+import { focusManager } from '@tanstack/react-query';
 import { act, fireEvent, screen, within } from '@testing-library/react-native';
 
 import type { DeviceSummary, Overview } from '@/api/types';
@@ -12,12 +13,24 @@ jest.mock('expo-router', () => ({
   useIsFocused: jest.fn(() => true),
 }));
 jest.mock('@/api/useHubStream', () => ({ useHubStream: jest.fn(() => 'open') }));
+// useAgo passes through; device cards call it once per render with their device's
+// last_seen, so its calls count card renders.
+jest.mock('@/format/useNow', () => {
+  const actual = jest.requireActual('@/format/useNow');
+  return { ...actual, useAgo: jest.fn(actual.useAgo) };
+});
+
+// The first test of a cold run also pays for compiling the screen (review M10).
+jest.setTimeout(20_000);
 
 const { router, useIsFocused } = jest.requireMock('expo-router') as {
   router: Record<'push' | 'navigate', jest.Mock>;
   useIsFocused: jest.Mock;
 };
 const { useHubStream } = jest.requireMock('@/api/useHubStream') as { useHubStream: jest.Mock };
+const { useAgo } = jest.requireMock('@/format/useNow') as { useAgo: jest.Mock };
+
+const MINUTE = 60_000;
 
 function device(id: number, patch: Partial<DeviceSummary>): DeviceSummary {
   return {
@@ -31,7 +44,8 @@ function device(id: number, patch: Partial<DeviceSummary>): DeviceSummary {
     platform: 'debian',
     agent_version: '0.6.0',
     last_ip: `10.0.0.${id}`,
-    last_seen: Date.now(),
+    // Distinct per device, so useAgo calls tell the cards apart.
+    last_seen: Date.now() - id * 1000,
     online: true,
     status: 'online',
     cpu: 10,
@@ -47,15 +61,29 @@ function device(id: number, patch: Partial<DeviceSummary>): DeviceSummary {
   };
 }
 
-const OVERVIEW: Overview = {
-  summary: { total: 3, online: 2, offline: 1, never_connected: 0, firing_alerts: 2, failing_probes: 1 },
-  groups: ['edge', 'home'],
-  devices: [
-    device(1, { name: 'nas', group: 'home', cpu: 12.5, mem: 48, disk_max: 71 }),
-    device(2, { name: 'router', group: 'edge', cpu: 3, alerts_firing: 2 }),
-    device(3, { name: 'pi', group: 'home', status: 'offline', online: false, cpu: null, mem: null, disk_max: null }),
-  ],
-};
+/** Built per test, so "last seen 5 min ago" holds however long the run takes. */
+function makeOverview(): Overview {
+  return {
+    summary: { total: 3, online: 2, offline: 1, never_connected: 0, firing_alerts: 2, failing_probes: 1 },
+    groups: ['edge', 'home'],
+    devices: [
+      device(1, { name: 'nas', group: 'home', cpu: 12.5, mem: 48, disk_max: 71 }),
+      device(2, { name: 'router', group: 'edge', cpu: 3, alerts_firing: 2 }),
+      device(3, {
+        name: 'pi',
+        group: 'home',
+        status: 'offline',
+        online: false,
+        last_seen: Date.now() - 5 * MINUTE - 10_000,
+        cpu: null,
+        mem: null,
+        disk_max: null,
+      }),
+    ],
+  };
+}
+
+let OVERVIEW: Overview;
 
 function cardOrder(): string[] {
   return screen.getAllByTestId(/^device-card-/).map((el) => String(el.props.testID));
@@ -70,34 +98,52 @@ function streamHandler(): (e: unknown) => void {
   return useHubStream.mock.calls[useHubStream.mock.calls.length - 1][1] as (e: unknown) => void;
 }
 
-async function open(body: Overview = OVERVIEW): Promise<FakeHub> {
+/** Advances fake timers (debounce, poll, the query cache's notify tick) and settles promises. */
+async function tick(ms = 0): Promise<void> {
+  await act(async () => {
+    await jest.advanceTimersByTimeAsync(ms);
+  });
+}
+
+/** Re-renders the screen (typing in the search field), so a changed stream mock takes effect. */
+async function rerender(): Promise<void> {
+  const search = screen.getByLabelText('Search devices');
+  await fireEvent.changeText(search, ' ');
+  await fireEvent.changeText(search, '');
+}
+
+async function open(body: Overview = OVERVIEW, options: { fakeTimers?: boolean } = {}): Promise<FakeHub> {
+  if (options.fakeTimers) jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
   const fake = await seedHub({ 'GET /api/v1/overview': { body } });
   await renderWithProviders(<OverviewScreen />, { queryClient: testQueryClient() });
-  await screen.findByText(body.devices[0]?.name ?? 'No devices yet');
+  if (options.fakeTimers) await tick(10);
+  else await screen.findByTestId(body.devices[0] ? `device-card-${body.devices[0].id}` : 'overview-screen');
   return fake;
 }
 
 beforeEach(async () => {
   await resetTestState();
+  OVERVIEW = makeOverview();
   useHubStream.mockImplementation(() => 'open');
   useIsFocused.mockImplementation(() => true);
 });
 
 afterEach(() => {
   jest.useRealTimers();
+  focusManager.setFocused(undefined);
 });
 
 describe('OverviewScreen', () => {
   it('shows the hub, the summary and the devices with problems first', async () => {
     const fake = await open();
-    expect(screen.getByText('Home')).toBeOnTheScreen();
-    expect(screen.getByLabelText('Live updates: Connected')).toBeOnTheScreen();
+    expect(screen.getByText('Home', { includeHiddenElements: true })).toBeOnTheScreen();
     expect(screen.getByLabelText('Online, 2, of 3 devices')).toBeOnTheScreen();
     expect(screen.getByLabelText('Offline, 1')).toBeOnTheScreen();
     expect(screen.getByLabelText('Firing alerts, 2')).toBeOnTheScreen();
     expect(cardOrder()).toEqual(['device-card-2', 'device-card-3', 'device-card-1']);
-    expect(screen.getByLabelText('nas, Online, CPU 12.5%, memory 48%, disk 71%')).toBeOnTheScreen();
-    expect(within(screen.getByTestId('device-card-2')).getByText('2 alerts firing')).toBeOnTheScreen();
+    expect(
+      within(screen.getByTestId('device-card-2')).getByText('2 alerts firing', { includeHiddenElements: true }),
+    ).toBeOnTheScreen();
     expect(useHubStream).toHaveBeenCalledWith(['overview', 'alerts'], expect.any(Function));
     // One request on open: a stream that opens at once does not refetch (review M6).
     expect(overviewRequests(fake)).toBe(1);
@@ -108,6 +154,23 @@ describe('OverviewScreen', () => {
     expect(
       screen.getByRole('button', { name: 'Server Home, Signed in as admin, Live updates: Connected' }),
     ).toBeOnTheScreen();
+    // The card's own text and live indicator are not extra screen-reader stops (review M5).
+    expect(screen.queryByLabelText('Live updates: Connected')).toBeNull();
+  });
+
+  it('reads out every line a device card shows (review I1)', async () => {
+    await open({
+      ...OVERVIEW,
+      devices: [...OVERVIEW.devices, device(4, { name: 'db', probes_failing: 1 })],
+    });
+    expect(screen.getByRole('button', { name: 'nas, Online, CPU 12.5%, memory 48%, disk 71%' })).toBeOnTheScreen();
+    expect(
+      screen.getByRole('button', { name: 'router, Online, CPU 3%, memory 20%, disk 30%, 2 alerts firing' }),
+    ).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: 'db, Online, CPU 10%, memory 20%, disk 30%, 1 probe failing' })).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: 'pi, Offline · last seen 5 min ago' })).toBeOnTheScreen();
+    // The usage bars are not extra stops inside the card.
+    expect(screen.queryByLabelText('CPU, 12.5%')).toBeNull();
   });
 
   it('counts never-connected devices apart from online and offline ones', async () => {
@@ -122,9 +185,13 @@ describe('OverviewScreen', () => {
     });
     expect(screen.getByLabelText('Online, 1, of 3 devices')).toBeOnTheScreen();
     expect(screen.getByLabelText('Offline, 1, 1 never connected')).toBeOnTheScreen();
-    expect(screen.getByLabelText('new, Never connected, CPU —, memory —, disk —')).toBeOnTheScreen();
-    expect(within(screen.getByTestId('device-card-3')).getByText('Never connected')).toBeOnTheScreen();
-    expect(within(screen.getByTestId('device-card-2')).getByText(/^Offline · last seen /)).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: 'new, Never connected' })).toBeOnTheScreen();
+    expect(
+      within(screen.getByTestId('device-card-3')).getByText('Never connected', { includeHiddenElements: true }),
+    ).toBeOnTheScreen();
+    expect(
+      within(screen.getByTestId('device-card-2')).getByText(/^Offline · last seen /, { includeHiddenElements: true }),
+    ).toBeOnTheScreen();
     // Never-connected devices sort last.
     expect(cardOrder()).toEqual(['device-card-2', 'device-card-1', 'device-card-3']);
   });
@@ -150,6 +217,8 @@ describe('OverviewScreen', () => {
     await open();
     await fireEvent.press(screen.getByTestId('device-card-1'));
     expect(router.push).toHaveBeenLastCalledWith('/device/1');
+    await fireEvent.press(screen.getByTestId('device-card-3'));
+    expect(router.push).toHaveBeenLastCalledWith('/device/3');
     await fireEvent.press(screen.getByLabelText('Firing alerts, 2'));
     expect(router.navigate).toHaveBeenLastCalledWith('/alerts');
     await fireEvent.press(screen.getByLabelText('Failing probes, 1'));
@@ -164,7 +233,7 @@ describe('OverviewScreen', () => {
       streamHandler()({ event: 'device.summary', data: { id: 1, cpu: 99, mem: 48, disk_max: 71, rx_bps: 1, tx_bps: 1 } });
     });
     // The query cache tells its observers on the next tick.
-    expect(await screen.findByLabelText('nas, Online, CPU 99%, memory 48%, disk 71%')).toBeOnTheScreen();
+    expect(await screen.findByRole('button', { name: 'nas, Online, CPU 99%, memory 48%, disk 71%' })).toBeOnTheScreen();
 
     await act(async () => {
       streamHandler()({ event: 'device.status', data: { id: 3, online: true, last_seen: Date.now() } });
@@ -177,12 +246,28 @@ describe('OverviewScreen', () => {
       streamHandler()({ event: 'device.summary', data: { id: 1, cpu: 'lots' } });
       streamHandler()({ event: 'device.status', data: 'not json' });
     });
-    expect(screen.getByLabelText('nas, Online, CPU 99%, memory 48%, disk 71%')).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: 'nas, Online, CPU 99%, memory 48%, disk 71%' })).toBeOnTheScreen();
     expect(overviewRequests(fake)).toBe(1);
   });
 
+  it('re-renders only the card whose device changed (review I3)', async () => {
+    await open();
+    const [nas, router2, pi] = OVERVIEW.devices;
+    const renders = (d: DeviceSummary) => useAgo.mock.calls.filter(([ts]) => ts === d.last_seen).length;
+    const before = [renders(nas), renders(router2), renders(pi)];
+    expect(before.every((n) => n > 0)).toBe(true);
+
+    await act(async () => {
+      streamHandler()({ event: 'device.summary', data: { id: 1, cpu: 99, mem: 48, disk_max: 71, rx_bps: 1, tx_bps: 1 } });
+    });
+    await screen.findByRole('button', { name: 'nas, Online, CPU 99%, memory 48%, disk 71%' });
+    expect(renders(nas)).toBeGreaterThan(before[0]);
+    expect(renders(router2)).toBe(before[1]);
+    expect(renders(pi)).toBe(before[2]);
+  });
+
   it('reloads once, shortly after a burst of alert events', async () => {
-    const fake = await open();
+    const fake = await open(OVERVIEW, { fakeTimers: true });
     fake.setRoute('GET /api/v1/overview', {
       body: { ...OVERVIEW, summary: { ...OVERVIEW.summary, firing_alerts: 5 } },
     });
@@ -191,66 +276,93 @@ describe('OverviewScreen', () => {
       streamHandler()({ event: 'alert.fired', data: { id: 2 } });
       streamHandler()({ event: 'alert.resolved', data: { id: 1 } });
     });
+    await tick(999);
     expect(overviewRequests(fake)).toBe(1);
-    expect(await screen.findByLabelText('Firing alerts, 5', {}, { timeout: 3000 })).toBeOnTheScreen();
+    await tick(1);
+    await tick(10);
     expect(overviewRequests(fake)).toBe(2);
+    expect(screen.getByLabelText('Firing alerts, 5')).toBeOnTheScreen();
   });
 
-  it('reloads when the stream names a device it does not list yet', async () => {
-    const fake = await open();
-    fake.setRoute('GET /api/v1/overview', {
-      body: { ...OVERVIEW, devices: [...OVERVIEW.devices, device(4, { name: 'laptop' })] },
-    });
-    await act(async () => {
-      streamHandler()({ event: 'device.status', data: { id: 4, online: true, last_seen: Date.now() } });
-    });
-    expect(overviewRequests(fake)).toBe(1);
-    expect(await screen.findByText('laptop', {}, { timeout: 3000 })).toBeOnTheScreen();
+  it('reloads when the stream names a device it does not list yet, once per device', async () => {
+    const fake = await open(OVERVIEW, { fakeTimers: true });
+    const event = { event: 'device.status', data: { id: 4, online: true, last_seen: Date.now() } };
+    // The reload does not list device 4 yet (it was deleted, or the list raced its enrolment).
+    await act(async () => streamHandler()(event));
+    await tick(1000);
+    await tick(10);
     expect(overviewRequests(fake)).toBe(2);
+    await act(async () => streamHandler()(event));
+    await tick(2000);
+    expect(overviewRequests(fake)).toBe(2);
+
+    fake.setRoute('GET /api/v1/overview', {
+      body: { ...OVERVIEW, devices: [...OVERVIEW.devices, device(5, { name: 'laptop' })] },
+    });
+    await act(async () => streamHandler()({ ...event, data: { ...event.data, id: 5 } }));
+    await tick(1000);
+    await tick(10);
+    expect(overviewRequests(fake)).toBe(3);
+    expect(screen.getByText('laptop', { includeHiddenElements: true })).toBeOnTheScreen();
   });
 
   it('refreshes every minute while focused, for counts the stream does not carry', async () => {
-    jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
-    const fake = await seedHub({ 'GET /api/v1/overview': { body: OVERVIEW } });
-    await renderWithProviders(<OverviewScreen />, { queryClient: testQueryClient() });
-    await act(async () => {
-      await jest.advanceTimersByTimeAsync(10);
-    });
+    const fake = await open(OVERVIEW, { fakeTimers: true });
     expect(overviewRequests(fake)).toBe(1);
-    await act(async () => {
-      await jest.advanceTimersByTimeAsync(60_000);
-    });
+    await tick(60_000);
     expect(overviewRequests(fake)).toBe(2);
   });
 
   it('neither refreshes nor streams while another tab is shown', async () => {
     useIsFocused.mockImplementation(() => false);
-    jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
-    const fake = await seedHub({ 'GET /api/v1/overview': { body: OVERVIEW } });
-    await renderWithProviders(<OverviewScreen />, { queryClient: testQueryClient() });
-    await act(async () => {
-      await jest.advanceTimersByTimeAsync(120_000);
-    });
+    const fake = await open(OVERVIEW, { fakeTimers: true });
+    await tick(120_000);
     expect(overviewRequests(fake)).toBe(1);
     expect(useHubStream).toHaveBeenLastCalledWith([], expect.any(Function));
   });
 
-  it('cancels a pending reload when the screen resyncs', async () => {
-    const fake = await open();
-    await act(async () => {
-      streamHandler()({ event: 'alert.fired', data: { id: 1 } });
-    });
-    // The stream drops and opens again, which resyncs; typing re-renders the screen.
-    useHubStream.mockImplementation(() => 'reconnecting');
-    await fireEvent.changeText(screen.getByLabelText('Search devices'), 'n');
-    expect(screen.getByLabelText('Live updates: Reconnecting…')).toBeOnTheScreen();
+  it('costs one request when the app resumes on the overview (review I2)', async () => {
+    const fake = await open(OVERVIEW, { fakeTimers: true });
+    // To the background: the stream closes.
+    await act(async () => focusManager.setFocused(false));
+    useHubStream.mockImplementation(() => 'closed');
+    await rerender();
+    // Back: the app is focused again and the stream reopens, which resyncs.
+    await act(async () => focusManager.setFocused(true));
     useHubStream.mockImplementation(() => 'open');
-    await fireEvent.changeText(screen.getByLabelText('Search devices'), '');
-    expect(screen.getByLabelText('Live updates: Connected')).toBeOnTheScreen();
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 1500));
-    });
+    await rerender();
+    await tick(2000);
     expect(overviewRequests(fake)).toBe(2);
+  });
+
+  it('costs no request when the app resumes on another tab (review I2)', async () => {
+    useIsFocused.mockImplementation(() => false);
+    const fake = await open(OVERVIEW, { fakeTimers: true });
+    await act(async () => focusManager.setFocused(false));
+    await act(async () => focusManager.setFocused(true));
+    await tick(2000);
+    expect(overviewRequests(fake)).toBe(1);
+  });
+
+  it('cancels a pending reload when the screen resyncs', async () => {
+    const fake = await open(OVERVIEW, { fakeTimers: true });
+    await act(async () => streamHandler()({ event: 'alert.fired', data: { id: 1 } }));
+    // The stream drops and opens again, which resyncs.
+    useHubStream.mockImplementation(() => 'reconnecting');
+    await rerender();
+    useHubStream.mockImplementation(() => 'open');
+    await rerender();
+    await tick(2000);
+    expect(overviewRequests(fake)).toBe(2);
+  });
+
+  it('drops a pending reload when the tab loses focus (review M3)', async () => {
+    const fake = await open(OVERVIEW, { fakeTimers: true });
+    await act(async () => streamHandler()({ event: 'alert.fired', data: { id: 1 } }));
+    useIsFocused.mockImplementation(() => false);
+    await rerender();
+    await tick(2000);
+    expect(overviewRequests(fake)).toBe(1);
   });
 
   it('forgets a group filter whose group is gone', async () => {
@@ -275,13 +387,20 @@ describe('OverviewScreen', () => {
       groups: [],
       devices: [],
     });
-    expect(screen.getByRole('header', { name: 'No devices yet' })).toBeOnTheScreen();
+    expect(await screen.findByRole('header', { name: 'No devices yet' })).toBeOnTheScreen();
   });
 
-  it('offers a retry when nothing could be loaded', async () => {
-    await seedHub({ 'GET /api/v1/overview': { status: 500, body: { error: { code: 'internal', message: 'x' } } } });
+  it('offers a retry when nothing could be loaded, without the pull spinner', async () => {
+    const fake = await seedHub({
+      'GET /api/v1/overview': { status: 500, body: { error: { code: 'internal', message: 'x' } } },
+    });
     await renderWithProviders(<OverviewScreen />, { queryClient: testQueryClient() });
-    expect(await screen.findByRole('button', { name: 'Try again' })).toBeOnTheScreen();
+    const retry = await screen.findByRole('button', { name: 'Try again' });
+    // The retried request hangs, so a spinner it started would still show.
+    fake.fetch.mockImplementationOnce(() => new Promise(() => {}));
+    await fireEvent.press(retry);
+    expect(fake.fetch).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId('overview-screen').props.refreshControl.props.refreshing).toBe(false);
   });
 
   it('renders nothing without an active hub (the tab layout redirects)', async () => {
@@ -291,9 +410,13 @@ describe('OverviewScreen', () => {
     expect(screen.queryByLabelText('Search devices')).toBeNull();
   });
 
-  it('is translated', async () => {
+  it('is translated, with Chinese separators in the spoken labels', async () => {
     await seedHub({ 'GET /api/v1/overview': { body: OVERVIEW } });
     await renderWithProviders(<OverviewScreen />, { queryClient: testQueryClient(), language: 'zh-CN' });
     expect(await screen.findByLabelText('搜索设备')).toBeOnTheScreen();
+    expect(
+      await screen.findByRole('button', { name: 'router，在线，CPU 3%，内存 20%，磁盘 30%，2 条告警进行中' }),
+    ).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: '服务端 Home，当前用户：admin，实时更新：已连接' })).toBeOnTheScreen();
   });
 });

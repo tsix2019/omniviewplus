@@ -135,6 +135,7 @@
     "emptyMessage": "Add devices in the web panel; they appear here once their agent connects.",
     "noMatches": "No device matches",
     "neverConnected": "Never connected",
+    "a11ySeparator": ", ",
     "statusSince": "{{status}} · last seen {{ago}}",
     "deviceA11y": "{{name}}, {{status}}, CPU {{cpu}}, memory {{mem}}, disk {{disk}}",
     "deviceHint": "Opens the device",

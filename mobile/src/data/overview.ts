@@ -1,4 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
+import { useIsFocused } from 'expo-router';
 import { useCallback, useEffect, useRef } from 'react';
 
 import type { StreamEvent, StreamState } from '@/api/stream';
@@ -28,9 +29,17 @@ export interface OverviewOptions {
   poll?: boolean;
 }
 
+/**
+ * The active hub's overview. It never refetches just because the app comes
+ * back to the foreground: the overview tab stays mounted behind the other
+ * tabs, and on its own tab the reopened stream's resync already refetches
+ * (review I2). A hidden overview catches up when its tab is focused again
+ * (useLiveTopics), and the poll covers a stream held back by a 429.
+ */
 export function useOverview(options: OverviewOptions = {}) {
   return useHubQuery(keys.overview(), fetchOverview, {
     refetchInterval: options.poll ? OVERVIEW_REFRESH_MS : false,
+    refetchOnWindowFocus: false,
   });
 }
 
@@ -44,13 +53,22 @@ export function useOverview(options: OverviewOptions = {}) {
 export function useOverviewLive(): StreamState {
   const client = useQueryClient();
   const hubId = useActiveHubId();
+  const focused = useIsFocused();
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Devices a reload was already asked for: if the reload still lacks one (it
+  // was deleted, or the list raced its enrolment), its next events cost nothing.
+  const reloadedFor = useRef(new Set<number>());
 
   const cancelReload = useCallback(() => {
     if (timer.current !== null) clearTimeout(timer.current);
     timer.current = null;
   }, []);
-  useEffect(() => cancelReload, [cancelReload]);
+  // A reload pending when the tab is left, the hub changes or the screen goes
+  // away is dropped: refocusing resyncs anyway (review M3).
+  useEffect(() => cancelReload, [cancelReload, focused, hubId]);
+  useEffect(() => {
+    reloadedFor.current = new Set();
+  }, [hubId]);
 
   const scheduleReload = useCallback(() => {
     if (timer.current !== null) return;
@@ -70,7 +88,10 @@ export function useOverviewLive(): StreamState {
         }
         return update(old);
       });
-      if (unknown) scheduleReload();
+      if (unknown && !reloadedFor.current.has(id)) {
+        reloadedFor.current.add(id);
+        scheduleReload();
+      }
     },
     [client, hubId, scheduleReload],
   );

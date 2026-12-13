@@ -41,6 +41,7 @@ export function GroupChips({ groups, value, onChange }: GroupChipsProps) {
             accessibilityState={{ checked: selected, selected }}
             style={{
               minHeight: 44,
+              minWidth: 44,
               justifyContent: 'center',
               paddingHorizontal: spacing.md,
               borderRadius: radius.pill,

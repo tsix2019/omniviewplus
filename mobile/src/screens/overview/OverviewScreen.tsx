@@ -1,5 +1,5 @@
 import { router, useIsFocused } from 'expo-router';
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { View } from 'react-native';
 
@@ -26,7 +26,10 @@ const LIVE_KEYS = {
 
 /**
  * The device list lives in Screen's ScrollView, not a FlatList: the native tab
- * bar only shrinks on scroll and scrolls to top on a tab press for a ScrollView.
+ * bar only shrinks on scroll and scrolls to top on a tab press for a ScrollView
+ * (plan library facts). Every card is therefore mounted; DeviceCard is
+ * memoised with a stable onOpen, so a live event renders only the changed
+ * card (review I3). A FlatList would only pay off for hundreds of devices.
  */
 export default function OverviewScreen() {
   const { t } = useTranslation();
@@ -40,6 +43,7 @@ export default function OverviewScreen() {
   const [sort, setSort] = useState<DeviceSort>('status');
   // Only a pull shows the refresh spinner, not the background refetches live events cause.
   const [pulling, setPulling] = useState(false);
+  const openDevice = useCallback((id: number) => router.push(deviceHref(id)), []);
 
   const data = overview.data;
   // A group that is gone (renamed, or another hub) filters nothing.
@@ -64,18 +68,20 @@ export default function OverviewScreen() {
     t('overview.hubA11y', { name: hub.name }),
     signedInAs,
     t('live.a11y', { state: t(LIVE_KEYS[live]) }),
-  ].join(', ');
+  ].join(t('overview.a11ySeparator'));
 
   const refresh = () => {
     setPulling(true);
     void overview.refetch().finally(() => setPulling(false));
   };
+  const retry = () => void overview.refetch();
 
   return (
     <Screen testID="overview-screen" bottomInset={false} refreshing={pulling} onRefresh={refresh}>
       <FreshnessBanner updatedAt={overview.dataUpdatedAt} isFetching={overview.isFetching} isError={overview.isError} />
       <Card onPress={() => router.push(screenRoutes.hubs)} accessibilityLabel={hubLabel} accessibilityHint={t('overview.hubHint')}>
-        <View style={{ gap: spacing.xs }}>
+        {/* Covered by the card's label; on Android the live indicator would be an extra stop. */}
+        <View style={{ gap: spacing.xs }} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
           <AppText variant="headline">{hub.name}</AppText>
           <AppText variant="footnote" tone="secondary">
             {signedInAs}
@@ -113,12 +119,12 @@ export default function OverviewScreen() {
             <EmptyState title={t('overview.noMatches')} />
           ) : (
             devices.map((device) => (
-              <DeviceCard key={device.id} device={device} onPress={() => router.push(deviceHref(device.id))} />
+              <DeviceCard key={device.id} device={device} onOpen={openDevice} />
             ))
           )}
         </>
       ) : overview.isError ? (
-        <ErrorState error={overview.error} onRetry={refresh} />
+        <ErrorState error={overview.error} onRetry={retry} />
       ) : (
         <SkeletonList rows={4} />
       )}

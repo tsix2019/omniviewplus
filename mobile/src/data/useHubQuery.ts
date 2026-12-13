@@ -11,6 +11,11 @@ export interface HubQueryOptions<T> {
   enabled?: boolean;
   refetchInterval?: number | false;
   staleTime?: number;
+  /**
+   * false: no refetch when the app returns to the foreground. For screens that
+   * stay mounted behind other tabs and catch up through their stream's resync.
+   */
+  refetchOnWindowFocus?: boolean;
   /** Shown while the real data loads (for example an item found in a cached list). */
   placeholderData?: () => T | undefined;
 }
@@ -51,6 +56,8 @@ export function useHubQuery<T>(
     enabled: usable !== null && (options.enabled ?? true),
     refetchInterval: options.refetchInterval,
     staleTime: options.staleTime,
+    // Only when set: an explicit undefined would override the client's default.
+    ...(options.refetchOnWindowFocus === undefined ? {} : { refetchOnWindowFocus: options.refetchOnWindowFocus }),
     // TanStack guards against data that is a function, which a generic T cannot
     // be checked against; query data is always JSON here.
     placeholderData: options.placeholderData as UseQueryOptions<T, Error, T, readonly unknown[]>['placeholderData'],

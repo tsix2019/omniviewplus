@@ -135,6 +135,7 @@
     "emptyMessage": "在网页面板添加设备，采集端连上后会显示在这里。",
     "noMatches": "没有符合条件的设备",
     "neverConnected": "从未连接",
+    "a11ySeparator": "，",
     "statusSince": "{{status}} · 最后在线 {{ago}}",
     "deviceA11y": "{{name}}，{{status}}，CPU {{cpu}}，内存 {{mem}}，磁盘 {{disk}}",
     "deviceHint": "打开设备详情",
