@@ -1,0 +1,63 @@
+# Default values for the omniviewplus chart.
+# Documentation: https://tsix2019.github.io/omniviewplus/guide/install-kubernetes
+
+# -- Overrides the chart name used in resource names and labels.
+nameOverride: ""
+# -- Overrides the whole base name of every resource.
+fullnameOverride: ""
+# -- Pull secrets for both images, e.g. [{name: my-registry}].
+imagePullSecrets: []
+
+hub:
+  # -- Deploy the hub. Set to false to run only the agent against a hub elsewhere.
+  enabled: true
+  image:
+    repository: ghcr.io/tsix2019/omniviewplus-hub
+    # -- Image tag. Empty means the chart's appVersion (the release the chart was published with).
+    tag: ""
+    pullPolicy: IfNotPresent
+  # -- Address users and agents reach the hub at, e.g. https://mon.example.com.
+  # Sets OVP_PUBLIC_URL; used in install commands and notification links.
+  # No user name or password in it (user@...): the chart refuses those.
+  publicUrl: ""
+  # -- Comma-separated CIDRs whose X-Forwarded-* headers the hub trusts
+  # (your ingress controller's pod network). Sets OVP_TRUSTED_PROXIES.
+  trustedProxies: ""
+  # -- Extra environment variables, e.g. [{name: OVP_REPORT_INTERVAL, value: 60s}].
+  # Every hub setting has an OVP_* variable; see the hub configuration reference.
+  extraEnv: []
+  # -- Name of an existing Secret whose keys become environment variables
+  # (for example OVP_MASTER_KEY).
+  envFromSecret: ""
+  service:
+    type: ClusterIP
+    port: 4399
+    annotations: {}
+  ingress:
+    enabled: false
+    # -- IngressClass name, e.g. nginx or traefik. Empty uses the cluster default.
+    className: ""
+    # -- The hub holds long-lived connections (agent WebSockets, live updates).
+    # Raise your controller's read timeout here.
+    annotations: {}
+    host: mon.example.com
+    path: /
+    pathType: Prefix
+    # -- Name of a TLS Secret for the host. Empty serves plain HTTP.
+    tlsSecretName: ""
+  persistence:
+    # -- Keep the database, backups and master key on a PersistentVolumeClaim.
+    # With false the data lives in an emptyDir and is lost when the pod is deleted.
+    enabled: true
+    # -- StorageClass name. Empty uses the cluster default.
+    storageClass: ""
+    accessModes:
+      - ReadWriteOnce
+    size: 5Gi
+    # -- Use this existing claim instead of creating one.
+    existingClaim: ""
+  resources: {}
+  podAnnotations: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}

@@ -1,0 +1,20 @@
+apiVersion: v2
+name: omniviewplus
+description: OmniViewPlus self-hosted server monitoring. Hub as a StatefulSet, optional agent as a DaemonSet.
+type: application
+# Both versions are placeholders. The release workflow runs
+#   helm package --version X.Y.Z --app-version X.Y.Z
+# so a published chart always pins the images of the same release.
+version: 0.0.0
+appVersion: "latest"
+kubeVersion: ">=1.25.0-0"
+home: https://tsix2019.github.io/omniviewplus/
+icon: https://raw.githubusercontent.com/tsix2019/omniviewplus/main/site/public/logo.svg
+sources:
+  - https://github.com/tsix2019/omniviewplus
+keywords:
+  - monitoring
+  - self-hosted
+maintainers:
+  - name: tsix2019
+    url: https://github.com/tsix2019

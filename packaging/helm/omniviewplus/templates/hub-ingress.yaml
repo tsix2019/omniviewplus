@@ -1,0 +1,34 @@
+{{- if and .Values.hub.enabled .Values.hub.ingress.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "omniviewplus.fullname" . }}-hub
+  labels:
+    {{- include "omniviewplus.labels" . | nindent 4 }}
+    app.kubernetes.io/component: hub
+  {{- with .Values.hub.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.hub.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- with .Values.hub.ingress.tlsSecretName }}
+  tls:
+    - hosts:
+        - {{ $.Values.hub.ingress.host | quote }}
+      secretName: {{ . }}
+  {{- end }}
+  rules:
+    - host: {{ .Values.hub.ingress.host | quote }}
+      http:
+        paths:
+          - path: {{ .Values.hub.ingress.path }}
+            pathType: {{ .Values.hub.ingress.pathType }}
+            backend:
+              service:
+                name: {{ include "omniviewplus.fullname" . }}-hub
+                port:
+                  name: http
+{{- end }}

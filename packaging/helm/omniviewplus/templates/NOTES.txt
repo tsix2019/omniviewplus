@@ -1,0 +1,30 @@
+{{- if .Values.hub.enabled }}
+The OmniViewPlus hub is starting in namespace {{ .Release.Namespace }}.
+
+1. Open the web panel and create the administrator account. The setup wizard
+   asks for a one-time setup code; the hub prints it to its log:
+
+     kubectl -n {{ .Release.Namespace }} logs statefulset/{{ include "omniviewplus.fullname" . }}-hub | grep setup_code
+{{- if .Values.hub.ingress.enabled }}
+
+   The panel:
+
+     http{{ if .Values.hub.ingress.tlsSecretName }}s{{ end }}://{{ .Values.hub.ingress.host }}{{ .Values.hub.ingress.path }}
+{{- else }}
+
+   Reach the panel with a port forward:
+
+     kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "omniviewplus.fullname" . }}-hub 4399:{{ .Values.hub.service.port }}
+     # then open http://127.0.0.1:4399
+{{- end }}
+
+2. The hub does not upgrade itself in Kubernetes. To upgrade, install a newer
+   chart version:
+
+     helm upgrade {{ .Release.Name }} oci://ghcr.io/tsix2019/charts/omniviewplus -n {{ .Release.Namespace }} --reuse-values --version <new version>
+{{- if not .Values.hub.persistence.enabled }}
+
+WARNING: hub.persistence.enabled is false. All data, including the master key,
+is lost when the pod is deleted.
+{{- end }}
+{{- end }}

@@ -21,6 +21,10 @@ var composeExempt = map[string]string{
 	// no HOST_ROOT (preflight A1), so checkAgent would reject it by design;
 	// Task 8 checks the catalog with its own tests.
 	"packaging/truenas/ix-dev/": "TrueNAS catalog (Jinja), checked by Task 8's tests",
+	// The Helm chart's templates (plan 4 Tasks 2 and 3): Go templates, not
+	// YAML until helm renders them. packaging/helm/chart_test.go checks the
+	// rendered manifests; Chart.yaml, values.yaml and ci/ are still parsed.
+	"packaging/helm/omniviewplus/templates/": "Helm templates, rendered and checked by packaging/helm's tests",
 }
 
 // TestAllComposeFilesChecked runs loadCompose, and so checkCompose, on every
