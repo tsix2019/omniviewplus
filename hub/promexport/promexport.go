@@ -79,7 +79,10 @@ func New(o Options) *Exporter {
 	return &Exporter{opt: o, load: o.Store.PromSnapshot}
 }
 
-// RegisterRoutes adds GET /metrics. Any role may scrape, but only with an API token.
+// RegisterRoutes adds GET /metrics. Any role may scrape, but only with a
+// bearer token: an API token (ovp_pat_) or a phone token (ovp_mob_). A
+// cookie session gets 403 token_required; a widget token is refused by
+// authentication itself.
 func (e *Exporter) RegisterRoutes(srv *api.Server) {
 	srv.Handle("GET /metrics", auth.RoleViewer, e.handle)
 }
