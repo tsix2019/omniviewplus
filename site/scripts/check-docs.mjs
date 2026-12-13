@@ -7,7 +7,9 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   GENERIC_INSTALL_PAGES,
+  overviewStatus,
   pageLink,
+  pageStatus,
   pairProblems,
   platformPageProblems,
   sidebarGroupLinks,
@@ -324,8 +326,9 @@ for (const page of platformPages) {
   }
 }
 
-// 7. The installation overview links every installation page, and the
-// sidebar group "Installation" lists the overview and every platform page, in
+// 7. The installation overview links every installation page, its Status
+// column repeats each platform page's verification status, and the sidebar
+// group "Installation" lists the overview and every platform page, in
 // both languages, so that a new platform page cannot be left out of either.
 const SIDEBARS = {
   en: ['.vitepress/locales/en.ts', 'Installation'],
@@ -340,6 +343,17 @@ for (const lang of ['en', 'zh']) {
     for (const page of [...GENERIC_INSTALL_PAGES.filter((p) => p !== OVERVIEW), ...platformPages]) {
       const link = pageLink(page, lang)
       if (!text.includes(`](${link})`)) problems.push(`${overview}: does not link the installation page ${link}`)
+    }
+    // The Status cell of each platform row repeats the page's status line.
+    for (const page of platformPages) {
+      const link = pageLink(page, lang)
+      const pageText = read(lang === 'en' ? page : `zh/${page}`)
+      const want = pageText === null ? null : pageStatus(pageText, lang)
+      if (want === null) continue // reported by checks 1 and 6
+      const got = overviewStatus(text, link, lang)
+      if (got !== want) {
+        problems.push(`${overview}: the status of ${link} in the support matrix is "${got ?? '(no row)'}", the page says "${want}"`)
+      }
     }
   }
   const [file, title] = SIDEBARS[lang]

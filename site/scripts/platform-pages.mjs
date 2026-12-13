@@ -176,3 +176,35 @@ export function sidebarGroupLinks(source, title) {
   const m = new RegExp(`\\{\\s*text:\\s*'${escaped}',[^{}\\]]*?items:\\s*\\[([^\\]]*)\\]`).exec(source.slice(start))
   return m ? [...m[1].matchAll(/link:\s*'([^']*)'/g)].map((l) => l[1]) : null
 }
+
+// pageStatus returns the verification status of a platform page, without its
+// asterisks and final full stop ("Not verified", "已在 X 实测"), or null when
+// the status line is missing or malformed (reported by platformPageProblems).
+export function pageStatus(text, lang) {
+  return status(text, lang)
+}
+
+// The header of the column of the overview's support matrix that repeats
+// each platform page's verification status.
+const STATUS_COLUMN = { en: 'Status', zh: '状态' }
+
+// overviewStatus returns the Status cell of the table row of an overview page
+// whose last cell links link, or null when no table row with a Status column
+// links it there.
+export function overviewStatus(text, link, lang) {
+  let col = -1
+  for (const [, line] of scan(text).body) {
+    if (!line.trim().startsWith('|')) {
+      col = -1
+      continue
+    }
+    const cells = line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim())
+    if (col === -1) {
+      col = cells.indexOf(STATUS_COLUMN[lang])
+      if (col < 0) col = -2 // a table without a Status column
+      continue
+    }
+    if (col >= 0 && cells[cells.length - 1].includes(`](${link})`)) return cells[col] ?? null
+  }
+  return null
+}

@@ -3,7 +3,9 @@ import { test } from 'node:test'
 import {
   PLATFORM_SECTIONS,
   codeBlocks,
+  overviewStatus,
   pageLink,
+  pageStatus,
   pairProblems,
   platformPageProblems,
   sidebarGroupLinks,
@@ -222,4 +224,33 @@ test('sidebarGroupLinks returns null without such a group', () => {
   assert.equal(sidebarGroupLinks(locale.replace('sidebar:', 'other:'), 'Installation'), null)
   // An item with the same text is not a group.
   assert.equal(sidebarGroupLinks("sidebar: [{ text: 'X', items: [{ text: '安装', link: '/a' }] }]", '安装'), null)
+})
+
+// The shape of the support matrix in guide/install-overview.md.
+const overview = `# Installation overview
+
+| Platform | Hub | Status | Page |
+|---|---|---|---|
+| Docker | Yes | Automated tests only | [Install with Docker](/guide/install-docker) |
+| Proxmox VE | Yes | Not verified | [Proxmox VE](/guide/install-proxmox) |
+| Kubernetes | Yes | Verified on k3s 1.33 | [Kubernetes](/guide/install-kubernetes) |
+
+Text that links [Proxmox VE](/guide/install-proxmox) again.
+`
+
+test('overviewStatus returns the Status cell of the row that links a page', () => {
+  assert.equal(overviewStatus(overview, '/guide/install-proxmox', 'en'), 'Not verified')
+  assert.equal(overviewStatus(overview, '/guide/install-kubernetes', 'en'), 'Verified on k3s 1.33')
+  assert.equal(overviewStatus(overview, '/guide/install-qnap', 'en'), null)
+  const zh = overview.replace('| Status |', '| 状态 |').replace('Not verified', '未验证')
+  assert.equal(overviewStatus(zh, '/guide/install-proxmox', 'zh'), '未验证')
+  assert.equal(overviewStatus(overview, '/guide/install-proxmox', 'zh'), null)
+})
+
+test('a Status cell that differs from the page status line is detectable', () => {
+  const verified = pageStatus(page(PLATFORM_SECTIONS.en, '**Verified on Proxmox VE 9.1.**'), 'en')
+  assert.equal(verified, 'Verified on Proxmox VE 9.1')
+  assert.notEqual(overviewStatus(overview, '/guide/install-proxmox', 'en'), verified)
+  assert.equal(pageStatus(page(PLATFORM_SECTIONS.zh, '**未验证。**'), 'zh'), '未验证')
+  assert.equal(pageStatus(page(PLATFORM_SECTIONS.en, 'Works.'), 'en'), null)
 })
