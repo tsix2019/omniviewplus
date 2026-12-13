@@ -1,0 +1,575 @@
+name: nas
+
+# NAS packaging (phase 3 plan 3).
+#
+# Check mode (pull requests and pushes to main that touch the NAS files): test
+# and lint every NAS file, render the TrueNAS catalog apps, and build the spk,
+# qpkg and fpk packages from this commit with version 0.0.0. The packages are
+# kept as the workflow artifact nas-packages; nothing is uploaded anywhere
+# else. Check mode uses no secrets and a read-only token.
+#
+# Release mode (called by release.yml after the release is published, or
+# started by hand from the release's tag): build the packages from the
+# release's own agent archives, after checking SHA256SUMS.sig and SHA256SUMS,
+# build the CasaOS / ZimaOS app store, attach both to the published release
+# and redeploy the site, which serves the store under /casaos/.
+#
+# Rules (decision P3-h; the same hardening as release.yml and the "Rules for
+# the workflow" in docs/maintainers/openwrt-feed.md):
+# - The attached files are unsigned convenience files. They are added after
+#   the release is published, so they are not in the signed SHA256SUMS, and
+#   this workflow never uploads, changes or deletes SHA256SUMS or its
+#   signature (release.yml's GORELEASER_SUMS count is not affected).
+# - This workflow takes no secrets: release.yml passes none (no
+#   "secrets: inherit"), and only GITHUB_TOKEN is used. The fnOS packages are
+#   unsigned (decision P3-i); docs/maintainers/nas-packages.md says how
+#   signing could be added later.
+# - Pre-releases (and versions with build metadata) get no NAS packages: the
+#   build scripts accept only x.y.z and exit 2 on anything else.
+# - Top-level permissions are empty; each job grants itself only what it
+#   needs. Only the upload job can write to the release, and it runs no
+#   repository or vendor code; only the site job can start workflows.
+# - Vendor tools (QDK's qbuild, fnpack, the TrueNAS catalog's ci.py) run only
+#   in jobs without secrets and with a read-only token. qbuild and fnpack run
+#   in containers without network. Every checkout keeps no credentials
+#   (persist-credentials: false), no job restores a cache, and no step uses
+#   set -x.
+on:
+  pull_request:
+    paths:
+      - "packaging/synology/**"
+      - "packaging/qnap/**"
+      - "packaging/fnos/**"
+      - "packaging/unraid/**"
+      - "packaging/casaos/**"
+      - "packaging/truenas/**"
+      - "packaging/icons/**"
+      - "packaging/nas/**"
+      - ".github/workflows/nas.yml"
+  push:
+    branches: [main]
+    paths:
+      - "packaging/synology/**"
+      - "packaging/qnap/**"
+      - "packaging/fnos/**"
+      - "packaging/unraid/**"
+      - "packaging/casaos/**"
+      - "packaging/truenas/**"
+      - "packaging/icons/**"
+      - "packaging/nas/**"
+      - ".github/workflows/nas.yml"
+  workflow_call:
+    inputs:
+      tag:
+        description: Release tag, for example v0.5.0
+        required: true
+        type: string
+  # Package a published release again. Choose the release's tag under "Use
+  # workflow from" and enter the same tag here; any other ref is refused, so
+  # the packages are always built by the scripts of that tag.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to package again, for example v0.5.0 (also pick it under "Use workflow from")
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: nas-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Empty in check mode.
+  TAG: ${{ inputs.tag }}
+  # fnpack, the fnOS packer: a closed-source binary. It runs only if its
+  # SHA-256 equals packaging/fnos/fnpack.sha256 (checked here and again by
+  # packaging/fnos/build.sh). While that file holds the all-zero placeholder,
+  # the fnOS packages are skipped with a warning (docs/maintainers/nas-packages.md).
+  FNPACK_VERSION: "1.3.4"
+  # The truenas/apps commit whose ci.py renders the catalog apps.
+  TRUENAS_APPS_REF: 249bd1e925aaeaa843af3acf95f8c16b4ec07e0c
+  # ubuntu:24.04, the same digest as packaging/qnap/Dockerfile.qdk. fnpack
+  # runs in it without network.
+  BUILD_IMAGE: ubuntu@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
+
+jobs:
+  # Decides the mode. Release mode needs a vMAJOR.MINOR.PATCH tag that is
+  # also the ref of this run; a pre-release tag turns the run into a no-op.
+  mode:
+    name: Mode
+    runs-on: ubuntu-latest
+    permissions: {}
+    outputs:
+      mode: ${{ steps.mode.outputs.mode }}
+      version: ${{ steps.mode.outputs.version }}
+    steps:
+      - name: Decide
+        id: mode
+        run: |
+          set -eu
+          if [ -z "$TAG" ]; then
+            echo "check mode: packages are built from this commit and not attached anywhere"
+            echo "mode=check" >>"$GITHUB_OUTPUT"
+            echo "version=0.0.0" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Only tag-like characters (this also rules out newlines).
+          case "$TAG" in
+            v*) ;;
+            *)
+              echo "::error::the tag must start with v"
+              exit 1
+              ;;
+          esac
+          case "${TAG#v}" in
+            '' | *[!0-9A-Za-z.+-]*)
+              echo "::error::the tag has characters a release tag does not have"
+              exit 1
+              ;;
+          esac
+          if [ "$GITHUB_REF" != "refs/tags/$TAG" ]; then
+            echo "::error::run this workflow from the tag $TAG (Use workflow from), not from $GITHUB_REF: the packages must be built by that tag's scripts"
+            exit 1
+          fi
+          if printf '%s\n' "$TAG" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+'; then
+            echo "release mode for $TAG"
+            echo "mode=release" >>"$GITHUB_OUTPUT"
+            echo "version=${TAG#v}" >>"$GITHUB_OUTPUT"
+          elif printf '%s\n' "$TAG" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+[-+][0-9A-Za-z.+-]+'; then
+            echo "::notice::$TAG is a pre-release or has build metadata: no NAS packages (the NAS package versions are x.y.z only)"
+            echo "mode=skip" >>"$GITHUB_OUTPUT"
+            echo "version=" >>"$GITHUB_OUTPUT"
+          else
+            echo "::error::$TAG is not a vMAJOR.MINOR.PATCH release tag"
+            exit 1
+          fi
+
+  check:
+    name: Check the NAS packaging files
+    needs: mode
+    if: needs.mode.outputs.mode != 'skip'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      # The same tests also run in ci.yml (go test ./...), on Linux, Windows
+      # and macOS; the script tests skip outside Linux. ci.yml also runs
+      # shellcheck on every NAS script.
+      - name: Go tests (packaging/nas, packaging/icons)
+        run: go test -count=1 ./packaging/nas/... ./packaging/icons/...
+
+      - name: Install xmllint
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libxml2-utils
+
+      - name: xmllint (unRAID templates)
+        run: xmllint --noout packaging/unraid/*.xml
+
+      # OVP_HUB: the Synology and QNAP agent files require it from the .env
+      # file; any value does for "config".
+      - name: Compose files
+        env:
+          OVP_HUB: https://mon.example.com
+        run: |
+          set -eu
+          for f in packaging/synology/compose/*.yaml packaging/qnap/compose/*.yaml \
+            packaging/truenas/yaml/*.yaml packaging/casaos/Apps/*/docker-compose.yml; do
+            docker compose -f "$f" config -q
+            echo "ok $f"
+          done
+          # fnOS: fill in what fnOS and packaging/fnos/build.sh provide.
+          t=$(mktemp -d)
+          touch "$t/agent.env"
+          for a in hub agent; do
+            sed 's/@VERSION@/0.0.0/' "packaging/fnos/$a/app/docker/docker-compose.yaml" >"$t/$a.yaml"
+            TRIM_SERVICE_PORT=4399 TRIM_PKGVAR="$t" docker compose -f "$t/$a.yaml" config -q
+            echo "ok packaging/fnos/$a"
+          done
+
+  # Check mode only: the catalog files are not release files. The catalog's
+  # own tooling (ci.py, its Python packages and the images it runs) is
+  # third-party code, so this job has no secrets and a read-only token.
+  truenas:
+    name: Render the TrueNAS catalog apps
+    needs: mode
+    if: needs.mode.outputs.mode == 'check'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/checkout@v7
+        with:
+          repository: truenas/apps
+          ref: ${{ env.TRUENAS_APPS_REF }}
+          path: _truenas-apps
+          persist-credentials: false
+
+      # The runner's Python 3; the catalog's packages come from the pinned
+      # commit's own project file.
+      - name: Render with ci.py
+        run: |
+          set -eu
+          python3 -m venv "$RUNNER_TEMP/venv"
+          . "$RUNNER_TEMP/venv/bin/activate"
+          pip install --quiet -e "./_truenas-apps[test]"
+          sh packaging/truenas/render.sh _truenas-apps
+
+  packages:
+    name: Build spk, qpkg and fpk
+    needs: [mode, check]
+    if: needs.mode.outputs.mode != 'skip'
+    runs-on: ubuntu-latest
+    # Read-only in both modes: QDK and fnpack run in this job. The upload job
+    # attaches what this job built.
+    permissions:
+      contents: read
+    outputs:
+      fnos: ${{ steps.fnpack.outputs.fnos }}
+    env:
+      MODE: ${{ needs.mode.outputs.mode }}
+      VERSION: ${{ needs.mode.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # No cache: relsign below decides which binaries go into the packages.
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      # Reproducible spk and qpkg times: the time of the commit being built
+      # (in release mode, the tag's commit).
+      - name: SOURCE_DATE_EPOCH
+        run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >>"$GITHUB_ENV"
+
+      # The packages hold exactly the agent binaries of the published
+      # release, taken from its archives only after the signature of
+      # SHA256SUMS (embedded public key) and each archive's line in it check
+      # out.
+      - name: Agent binaries from the release (signature and checksums verified)
+        if: env.MODE == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          mkdir _rel
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir _rel \
+            --pattern SHA256SUMS --pattern SHA256SUMS.sig \
+            --pattern "ovp-agent_${VERSION}_linux_amd64.tar.gz" \
+            --pattern "ovp-agent_${VERSION}_linux_arm64.tar.gz" \
+            --pattern "ovp-agent_${VERSION}_linux_armv7.tar.gz"
+          go run ./internal/ghrelease/cmd/relsign verify -in _rel/SHA256SUMS -sig _rel/SHA256SUMS.sig
+          for a in amd64 arm64 armv7; do
+            f="ovp-agent_${VERSION}_linux_${a}.tar.gz"
+            want=$(awk -v n="$f" '$2 == n { print $1 }' _rel/SHA256SUMS)
+            have=$(sha256sum "_rel/$f" | cut -d ' ' -f 1)
+            if [ "$(printf '%s\n' "$want" | grep -c .)" -ne 1 ] || [ "$want" != "$have" ]; then
+              echo "::error::$f does not match its line in the signed SHA256SUMS"
+              exit 1
+            fi
+            mkdir -p "_bin/$a"
+            tar -xzf "_rel/$f" -C "_bin/$a" ovp-agent
+            if [ ! -f "_bin/$a/ovp-agent" ] || [ -L "_bin/$a/ovp-agent" ]; then
+              echo "::error::$f has no regular file ovp-agent"
+              exit 1
+            fi
+          done
+
+      - name: Agent binaries built from this commit
+        if: env.MODE == 'check'
+        run: |
+          set -eu
+          for a in amd64 arm64 armv7; do
+            case "$a" in
+              armv7) goarch=arm goarm=7 ;;
+              *) goarch="$a" goarm= ;;
+            esac
+            CGO_ENABLED=0 GOOS=linux GOARCH="$goarch" GOARM="$goarm" \
+              go build -trimpath -ldflags "-s -w" -o "_bin/$a/ovp-agent" ./agent/cmd/ovp-agent
+          done
+
+      - name: Synology spk (x86_64, aarch64, armv7)
+        run: |
+          set -eu
+          sh packaging/synology/spk/build.sh "$VERSION" x86_64 _bin/amd64/ovp-agent _out
+          sh packaging/synology/spk/build.sh "$VERSION" aarch64 _bin/arm64/ovp-agent _out
+          sh packaging/synology/spk/build.sh "$VERSION" armv7 _bin/armv7/ovp-agent _out
+
+      # build.sh builds the QDK image (network: the pinned Ubuntu image, apt
+      # and the QDK .deb, checked against its SHA-256) and runs qbuild in it
+      # with --network none.
+      - name: QNAP qpkg (x86_64, arm_64)
+        run: sh packaging/qnap/build.sh "$VERSION" _bin/amd64/ovp-agent _bin/arm64/ovp-agent _out
+
+      # While packaging/fnos/fnpack.sha256 is the all-zero placeholder, nothing
+      # is downloaded and the fnOS packages are skipped (maintainer TODO:
+      # docs/maintainers/nas-packages.md). Any other value that is not 64 hex
+      # digits, or a download that does not match it, fails the job.
+      - name: Download and check fnpack
+        id: fnpack
+        run: |
+          set -eu
+          zeros=0000000000000000000000000000000000000000000000000000000000000000
+          want=$(cat packaging/fnos/fnpack.sha256)
+          if [ "$want" = "$zeros" ]; then
+            echo "::warning::fnOS packages skipped: packaging/fnos/fnpack.sha256 is the all-zero placeholder. A maintainer must record the SHA-256 of fnpack $FNPACK_VERSION first (docs/maintainers/nas-packages.md)."
+            echo "fnos=false" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! printf '%s\n' "$want" | grep -Eqx '[0-9a-f]{64}'; then
+            echo "::error::packaging/fnos/fnpack.sha256 must hold one SHA-256 (64 lowercase hex digits)"
+            exit 1
+          fi
+          mkdir "$RUNNER_TEMP/fnpack"
+          curl -fsSL --proto '=https' --tlsv1.2 -o "$RUNNER_TEMP/fnpack/fnpack" \
+            "https://static2.fnnas.com/fnpack/fnpack-${FNPACK_VERSION}-linux-amd64"
+          have=$(sha256sum "$RUNNER_TEMP/fnpack/fnpack" | cut -d ' ' -f 1)
+          if [ "$have" != "$want" ]; then
+            echo "::error::fnpack $FNPACK_VERSION has SHA-256 $have, but packaging/fnos/fnpack.sha256 says $want"
+            exit 1
+          fi
+          chmod 0755 "$RUNNER_TEMP/fnpack/fnpack"
+          echo "fnos=true" >>"$GITHUB_OUTPUT"
+
+      # fnpack runs in packaging/fnos/build.sh (which checks it again) inside
+      # a container without network, capabilities or a writable root file
+      # system, as the runner's user. It sees the fnOS sources read-only and
+      # can write only to _out-fnos. Unsigned (decision P3-i): no key exists
+      # in this job.
+      - name: fnOS fpk (hub, agent), unsigned
+        if: steps.fnpack.outputs.fnos == 'true'
+        run: |
+          set -eu
+          mkdir _out-fnos
+          docker run --rm --network none --read-only \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,size=512m \
+            --cap-drop ALL --security-opt no-new-privileges \
+            --user "$(id -u):$(id -g)" --env HOME=/tmp --env FNPACK=/tool/fnpack \
+            --volume "$PWD/packaging/fnos:/src/fnos:ro" \
+            --volume "$RUNNER_TEMP/fnpack:/tool:ro" \
+            --volume "$PWD/_out-fnos:/out" \
+            "$BUILD_IMAGE" sh /src/fnos/build.sh "$VERSION" /out
+          mv _out-fnos/*.fpk _out/
+
+      # Exactly the expected files, by name.
+      - name: List the packages
+        env:
+          FNOS: ${{ steps.fnpack.outputs.fnos }}
+        run: |
+          set -eu
+          ls -l _out
+          {
+            for a in x86_64 aarch64 armv7; do echo "omniviewplus-agent_${VERSION}_synology_$a.spk"; done
+            for a in x86_64 arm_64; do echo "omniviewplus-agent_${VERSION}_qnap_$a.qpkg"; done
+            if [ "$FNOS" = true ]; then
+              for a in hub agent; do echo "omniviewplus-${a}_${VERSION}_fnos_unsigned.fpk"; done
+            fi
+          } | LC_ALL=C sort >"$RUNNER_TEMP/want"
+          find _out -mindepth 1 -maxdepth 1 -type f -size +0 -printf '%f\n' | LC_ALL=C sort >"$RUNNER_TEMP/have"
+          test "$(find _out -mindepth 1 | wc -l)" -eq "$(wc -l <"$RUNNER_TEMP/have")"
+          diff "$RUNNER_TEMP/want" "$RUNNER_TEMP/have"
+
+      # Check mode: the packages to try on a NAS. Release mode: what the
+      # upload job attaches.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: nas-packages
+          path: _out
+          if-no-files-found: error
+          retention-days: 7
+
+  # Release mode only. The store builder checks that the release's images
+  # exist (release.yml pushed them before publishing). It is a third-party
+  # action, so this job has no secrets and a read-only token; the store goes
+  # to the upload job as an artifact.
+  casaos:
+    name: Build the CasaOS / ZimaOS app store
+    needs: [mode, check]
+    if: needs.mode.outputs.mode == 'release'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.mode.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Pin the apps to the release
+        run: |
+          set -eu
+          cp -R packaging/casaos _store
+          sh packaging/casaos/set-version.sh "$VERSION" _store
+
+      - name: Build the store
+        uses: IceWhaleTech/build-appstore-action@c9bb47fad5b32d7928a07978fad68801f52e910f # v1.1.3
+        with:
+          source: _store
+          output: _store-dist
+          base-url: https://tsix2019.github.io/omniviewplus/casaos
+
+      # Every path in the archive starts with casaos/, which the site's step
+      # requires; only regular files and directories.
+      - name: Pack the store
+        run: |
+          set -eu
+          test -s _store-dist/store.json
+          test -s _store-dist/index.json
+          if [ -n "$(find _store-dist \( ! -type f ! -type d \) | head -n 1)" ]; then
+            echo "::error::the built store has links or special files"
+            exit 1
+          fi
+          mkdir _pack
+          cp -R _store-dist _pack/casaos
+          tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$(git log -1 --format=%ct)" \
+            -czf casaos-store.tar.gz -C _pack casaos
+          tar -tzf casaos-store.tar.gz
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: casaos-store
+          path: casaos-store.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  # Release mode only: the one job that can write to the release. It checks
+  # out nothing and runs no repository or vendor code, only gh. It attaches
+  # what the packages and casaos jobs built (each one if it succeeded), and
+  # only to the published, non-pre-release release of this run's tag whose
+  # tag still points at this run's commit. It never touches SHA256SUMS or
+  # SHA256SUMS.sig. Files of the same names are replaced (--clobber) only
+  # when this is a re-run for the same tag: a re-run attempt, or a manual
+  # run of this workflow from the tag.
+  upload:
+    name: Attach to the release
+    needs: [mode, packages, casaos]
+    if: >-
+      !cancelled() && needs.mode.outputs.mode == 'release' &&
+      (needs.packages.result == 'success' || needs.casaos.result == 'success')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      store: ${{ steps.attach.outputs.store }}
+    env:
+      VERSION: ${{ needs.mode.outputs.version }}
+      PACKAGES: ${{ needs.packages.result }}
+      FNOS: ${{ needs.packages.outputs.fnos }}
+      STORE: ${{ needs.casaos.result }}
+    steps:
+      - uses: actions/download-artifact@v8
+        if: needs.packages.result == 'success'
+        with:
+          name: nas-packages
+          path: files
+
+      - uses: actions/download-artifact@v8
+        if: needs.casaos.result == 'success'
+        with:
+          name: casaos-store
+          path: files
+
+      - name: Check the release and the files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          if [ "$GITHUB_REF" != "refs/tags/$TAG" ]; then
+            echo "::error::this run is for $GITHUB_REF, not for the tag $TAG"
+            exit 1
+          fi
+          state=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,isPrerelease \
+            --jq '[.tagName, (.isDraft | tostring), (.isPrerelease | tostring)] | join(" ")')
+          if [ "$state" != "$TAG false false" ]; then
+            echo "::error::the release of $TAG is not a published full release (tag, draft, pre-release: $state)"
+            exit 1
+          fi
+          # The tag must still point at the commit this run built from (an
+          # annotated tag is followed to its commit).
+          obj=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object.type + " " + .object.sha')
+          n=0
+          while [ "${obj%% *}" = tag ] && [ "$n" -lt 5 ]; do
+            obj=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/${obj#* }" --jq '.object.type + " " + .object.sha')
+            n=$((n + 1))
+          done
+          if [ "$obj" != "commit $GITHUB_SHA" ]; then
+            echo "::error::the tag $TAG does not point at this run's commit $GITHUB_SHA ($obj)"
+            exit 1
+          fi
+          {
+            if [ "$PACKAGES" = success ]; then
+              for a in x86_64 aarch64 armv7; do echo "omniviewplus-agent_${VERSION}_synology_$a.spk"; done
+              for a in x86_64 arm_64; do echo "omniviewplus-agent_${VERSION}_qnap_$a.qpkg"; done
+              if [ "$FNOS" = true ]; then
+                for a in hub agent; do echo "omniviewplus-${a}_${VERSION}_fnos_unsigned.fpk"; done
+              fi
+            fi
+            if [ "$STORE" = success ]; then echo casaos-store.tar.gz; fi
+          } | LC_ALL=C sort >"$RUNNER_TEMP/want"
+          find files -mindepth 1 -maxdepth 1 -type f -size +0 -printf '%f\n' | LC_ALL=C sort >"$RUNNER_TEMP/have"
+          test "$(find files -mindepth 1 | wc -l)" -eq "$(wc -l <"$RUNNER_TEMP/have")"
+          diff "$RUNNER_TEMP/want" "$RUNNER_TEMP/have"
+          if grep -q '^SHA256SUMS' "$RUNNER_TEMP/have"; then
+            echo "::error::SHA256SUMS is never uploaded by this workflow"
+            exit 1
+          fi
+
+      - name: Attach
+        id: attach
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' >"$RUNNER_TEMP/existing"
+          set --
+          if grep -q -F -x -f "$RUNNER_TEMP/have" "$RUNNER_TEMP/existing"; then
+            if [ "$GITHUB_RUN_ATTEMPT" -gt 1 ] || [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+              echo "re-run for $TAG: replacing the files of an earlier run"
+              set -- --clobber
+            else
+              echo "::error::the release of $TAG already has some of these files, but this is not a re-run; re-run this job, or run the nas workflow from the tag $TAG"
+              exit 1
+            fi
+          fi
+          while IFS= read -r name; do
+            set -- "$@" "files/$name"
+          done <"$RUNNER_TEMP/have"
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" "$@"
+          if grep -qx casaos-store.tar.gz "$RUNNER_TEMP/have"; then
+            echo "store=true" >>"$GITHUB_OUTPUT"
+          fi
+
+  # The site serves the store of the newest release that has one under
+  # /casaos/ (site.yml). Its own job, so that only this job may start
+  # workflows. A workflow_dispatch made with GITHUB_TOKEN does start a run.
+  site:
+    name: Redeploy the site with the new app store
+    needs: upload
+    if: ${{ !cancelled() && needs.upload.outputs.store == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Start site.yml on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run site.yml --repo "$GITHUB_REPOSITORY" --ref main

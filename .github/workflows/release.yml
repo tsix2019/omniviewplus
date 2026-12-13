@@ -680,3 +680,30 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh workflow run site.yml --repo "$GITHUB_REPOSITORY" --ref main
+
+  # NAS packages and the CasaOS / ZimaOS app store (phase 3 plan 3, Task 9;
+  # decision P3-h). Self-contained: this job only calls nas.yml, which builds
+  # the Synology spk, QNAP qpkg and fnOS fpk files from this release's agent
+  # archives (after checking SHA256SUMS.sig and SHA256SUMS) and the app store,
+  # and attaches them to the release. Runs only after publish succeeded:
+  # they are unsigned convenience files, not in the signed SHA256SUMS (so
+  # GORELEASER_SUMS and the publish checks are not affected), and a failure
+  # here never holds back the release. "!cancelled()" because publish itself
+  # runs after skipped OpenWrt jobs, which would otherwise skip this job too.
+  # Pre-releases and versions with build metadata (the same rule as publish)
+  # get no NAS packages. No secrets are passed (never "secrets: inherit"):
+  # nas.yml uses only GITHUB_TOKEN. These permissions are the most any job of
+  # nas.yml gets: contents: write for its upload job, actions: write for its
+  # job that starts site.yml; its other jobs are read-only.
+  nas:
+    name: NAS packages and app store
+    needs: publish
+    if: >-
+      !cancelled() && needs.publish.result == 'success' &&
+      !contains(github.ref_name, '-') && !contains(github.ref_name, '+')
+    permissions:
+      contents: write
+      actions: write
+    uses: ./.github/workflows/nas.yml
+    with:
+      tag: ${{ github.ref_name }}
