@@ -1,6 +1,7 @@
 import { useEffect, useMemo } from 'react';
 import { AppState } from 'react-native';
 
+import { cacheOwner } from '@/data/owner';
 import {
   getHubToken,
   getSessionToken,
@@ -84,14 +85,15 @@ export function useApi(): ApiClient | null {
 
 // When a hub goes away (removed or signed out) forget its client and cached
 // data. A re-pair as another user keeps the hub but drops the previous
-// account's data (review I3).
+// account's data (review I3), and so does a re-pair after the hub was set up
+// again at the same address (new instance id; p4-03 Task 3 review I1).
 useHubs.subscribe((state, previous) => {
   for (const old of previous.hubs) {
     const now = state.hubs.find((h) => h.id === old.id);
     if (!now || (now.signedOut && !old.signedOut)) {
       clients.delete(old.id);
       queryClient.removeQueries({ queryKey: ['hub', old.id] });
-    } else if (now.user.id !== old.user.id) {
+    } else if (cacheOwner(now) !== cacheOwner(old)) {
       queryClient.removeQueries({ queryKey: ['hub', old.id] });
     }
   }

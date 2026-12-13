@@ -12,7 +12,7 @@ import { CACHE_MAX_AGE_MS } from '@/api/query';
 import { useHubs, type HubRecord } from '@/stores/hubs';
 import { isStoreLoaded, whenStoreLoaded } from '@/stores/persistSafety';
 
-import { currentOwner, ownerOf } from './owner';
+import { cacheMetaFor, currentOwner, ownerOf, stampOwner } from './owner';
 
 // The query cache on disk (spec clarification 8: plain AsyncStorage, not
 // encrypted, never leaves the phone: Android backup and device transfer
@@ -21,11 +21,13 @@ import { currentOwner, ownerOf } from './owner';
 // What keeps it safe (p4-03 preflight C3, controller amendments):
 // - Only successful queries of the kinds in PERSISTED_PARTS are written. The
 //   hardware inventory (MAC and public IP addresses) never is.
-// - Every query names the hub user it was fetched for (./owner.ts). A query is
-//   written and restored only while its hub is signed in with that same owner,
-//   and the check runs again at write time, at restore time and whenever a hub
-//   is signed out, removed or signed in as someone else (the stored value is
-//   pruned at once, not only at the next throttled write).
+// - Every query names the hub user its data was fetched for (./owner.ts),
+//   stamped when the data arrives. A query is written and restored only while
+//   its hub is signed in with that same owner, and the check runs again at
+//   write time, at restore time and whenever a hub is signed out, removed,
+//   signed in as someone else or set up again at the same address (the stored
+//   value is pruned at once, not only at the next throttled write).
+// - Each entry lives at most CACHE_MAX_AGE_MS, whatever the last save.
 // - Query keys hold the local hub id, never a token; the stored value is never
 //   logged, and a damaged value is discarded without logging it.
 // - A different app version or cache schema discards the whole cache (buster).
@@ -95,11 +97,17 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function isKeptQuery(value: unknown, hubs: readonly HubRecord[]): value is DehydratedQuery {
+function isKeptQuery(value: unknown, hubs: readonly HubRecord[], now: number): value is DehydratedQuery {
   if (!isObject(value) || !Array.isArray(value.queryKey) || !isObject(value.state)) return false;
   // A hash that does not match the key would put the data under another query.
   if (typeof value.queryHash !== 'string' || value.queryHash !== hashKey(value.queryKey)) return false;
-  return value.state.status === 'success' && shouldPersistKey(value.queryKey) && ownedNow(value.queryKey, value.meta, hubs);
+  const { state } = value;
+  // A success without data would reach screens as undefined (review M6).
+  if (state.status !== 'success' || state.data === undefined) return false;
+  // Each save renews the client's timestamp, so every entry has its own
+  // lifetime (review M2). A missing time counts as too old.
+  if (typeof state.dataUpdatedAt !== 'number' || now - state.dataUpdatedAt > CACHE_MAX_AGE_MS) return false;
+  return shouldPersistKey(value.queryKey) && ownedNow(value.queryKey, value.meta, hubs);
 }
 
 /**
@@ -112,7 +120,8 @@ export function filterPersistedClient(raw: unknown, hubs: readonly HubRecord[]):
   if (!isObject(raw) || typeof raw.timestamp !== 'number' || typeof raw.buster !== 'string') return null;
   const state = raw.clientState;
   if (!isObject(state) || !Array.isArray(state.queries)) return null;
-  const queries = state.queries.filter((q: unknown): q is DehydratedQuery => isKeptQuery(q, hubs));
+  const now = Date.now();
+  const queries = state.queries.filter((q: unknown): q is DehydratedQuery => isKeptQuery(q, hubs, now));
   return { timestamp: raw.timestamp, buster: raw.buster, clientState: { queries, mutations: [] } };
 }
 
@@ -147,6 +156,20 @@ function parseStored(raw: string, hubs: readonly HubRecord[]): PersistedClient |
     return null;
   }
   return filterPersistedClient(value, hubs);
+}
+
+/**
+ * Gives each restored query the shared meta object useHubQuery renders with,
+ * stamped with the owner checked above, so the restored data stays owned
+ * (and is saved again) until it is refetched.
+ */
+function adoptOwners(client: PersistedClient): PersistedClient {
+  const queries = client.clientState.queries.map((query) => {
+    const hubId = query.queryKey[1] as string;
+    stampOwner(query.queryHash, hubId, ownerOf(query.meta));
+    return { ...query, meta: cacheMetaFor(query.queryHash, hubId) };
+  });
+  return { ...client, clientState: { ...client.clientState, queries } };
 }
 
 /** The part of AsyncStorage the cache needs (tests pass their own). */
@@ -210,7 +233,7 @@ export function createCachePersister(options: CachePersisterOptions = {}): Persi
         await discard(storage);
         return undefined;
       }
-      return client;
+      return adoptOwners(client);
     },
     removeClient: () => discard(storage),
   };
@@ -227,6 +250,10 @@ export const persistOptions: PersistQueryClientProviderProps['persistOptions'] =
 
 let pruning: Promise<void> = Promise.resolve();
 
+// A read-modify-write: a throttled save that lands between the read and the
+// write is overwritten with this older, filtered value. That only costs
+// freshness (both paths drop the same owners); the next cache event saves
+// again (review M1, accepted).
 async function pruneOnce(storage: CacheStorage): Promise<void> {
   const raw = await storage.getItem(CACHE_STORAGE_KEY);
   if (raw === null) return;

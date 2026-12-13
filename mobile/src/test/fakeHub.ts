@@ -3,6 +3,7 @@
 import { QueryClient } from '@tanstack/react-query';
 
 import type { Role } from '@/api/types';
+import { __resetCacheMetasForTests } from '@/data/owner';
 import { useHubs, type HubRecord } from '@/stores/hubs';
 
 import { fakeResponse, newHub, resetStores } from './fixtures';
@@ -37,9 +38,10 @@ export interface SeedOptions {
   userId?: number;
 }
 
-/** Clears hubs, preferences, tokens and AsyncStorage between tests. */
+/** Clears hubs, preferences, tokens, AsyncStorage and the cache owners between tests. */
 export async function resetTestState(): Promise<void> {
   await resetStores();
+  __resetCacheMetasForTests();
 }
 
 /** Values of a query parameter in a raw query string ("a=1&a=2" → ["1", "2"]). */

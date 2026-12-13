@@ -229,11 +229,12 @@ describe('the persisted cache', () => {
   it('keeps the newest queries when the cache would grow too large for one storage value', async () => {
     const { hub } = await seedHub();
     const client = newClient();
+    const now = Date.now();
     const big = (tag: string) => ({ tag, pad: 'x'.repeat(Math.floor(MAX_CACHE_CHARS / 3)) });
-    seedQuery(client, hub, ['device', 1], big('oldest'), 1000);
-    seedQuery(client, hub, ['device', 2], big('middle'), 2000);
-    seedQuery(client, hub, ['device', 3], big('newest'), 3000);
-    seedQuery(client, hub, ['device', 4], big('latest'), 4000);
+    seedQuery(client, hub, ['device', 1], big('oldest'), now - 4000);
+    seedQuery(client, hub, ['device', 2], big('middle'), now - 3000);
+    seedQuery(client, hub, ['device', 3], big('newest'), now - 2000);
+    seedQuery(client, hub, ['device', 4], big('latest'), now - 1000);
     await save(client);
     const raw = (await stored()) ?? '';
     expect(raw.length).toBeLessThanOrEqual(MAX_CACHE_CHARS);
@@ -298,7 +299,7 @@ describe('restoring a damaged or outdated cache', () => {
       queryKey: ['hub', hub.id, 'overview'],
       queryHash: JSON.stringify(['hub', hub.id, 'overview']),
       meta: { owner },
-      state: { status: 'success', data: OVERVIEW, dataUpdatedAt: 1 },
+      state: { status: 'success', data: OVERVIEW, dataUpdatedAt: Date.now() },
     };
     const raw = {
       timestamp: Date.now(),
@@ -319,5 +320,35 @@ describe('restoring a damaged or outdated cache', () => {
     const restored = filterPersistedClient(raw, useHubs.getState().hubs);
     expect(restored?.clientState.queries.map((q) => q.queryKey)).toEqual([good.queryKey]);
     expect(restored?.clientState.mutations).toEqual([]);
+  });
+});
+
+describe('entries a restore must not bring back', () => {
+  function entry(hub: HubRecord, parts: readonly unknown[], state: Record<string, unknown>) {
+    const queryKey = hubQueryKey(hub.id, ...parts);
+    return { queryKey, queryHash: JSON.stringify(queryKey), meta: { owner: cacheOwner(hub) }, state };
+  }
+
+  function client(queries: unknown[]) {
+    return { timestamp: Date.now(), buster: persistOptions.buster, clientState: { queries, mutations: [] } };
+  }
+
+  // Review M6: a success entry without data would reach screens as undefined.
+  it('drops a successful entry that has no data', async () => {
+    const { hub } = await seedHub();
+    const restored = filterPersistedClient(
+      client([entry(hub, ['me'], { status: 'success', dataUpdatedAt: Date.now() })]),
+      useHubs.getState().hubs,
+    );
+    expect(restored?.clientState.queries).toEqual([]);
+  });
+
+  // Review M2: every save renews the client timestamp, so each entry needs its own age limit.
+  it('drops an entry older than the cache lifetime, however recent the last save', async () => {
+    const { hub } = await seedHub();
+    const old = entry(hub, ['device', 1], { status: 'success', data: { tag: 'stale' }, dataUpdatedAt: Date.now() - CACHE_MAX_AGE_MS - 1 });
+    const fresh = entry(hub, ['device', 2], { status: 'success', data: { tag: 'fresh' }, dataUpdatedAt: Date.now() - 1000 });
+    const restored = filterPersistedClient(client([old, fresh]), useHubs.getState().hubs);
+    expect(restored?.clientState.queries.map((q) => q.queryKey)).toEqual([fresh.queryKey]);
   });
 });

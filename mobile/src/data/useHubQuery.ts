@@ -1,11 +1,11 @@
-import { useQuery, type UseQueryOptions, type UseQueryResult } from '@tanstack/react-query';
+import { hashKey, useQuery, type UseQueryOptions, type UseQueryResult } from '@tanstack/react-query';
 
 import type { ApiClient } from '@/api/client';
 import { hubQueryKey } from '@/api/query';
 import { apiForHub } from '@/api/session';
-import { useActiveHub } from '@/stores/hubs';
+import { useActiveHub, useHubs } from '@/stores/hubs';
 
-import { cacheOwner } from './owner';
+import { cacheMetaFor, cacheOwner, currentOwner, stampOwner } from './owner';
 
 export interface HubQueryOptions<T> {
   enabled?: boolean;
@@ -23,8 +23,9 @@ export function useActiveHubId(): string | null {
 
 /**
  * useQuery against the active hub, keyed by hubQueryKey(hubId, ...parts). The
- * query's meta names the hub user it was fetched for (./owner.ts), which the
- * persisted cache checks before it writes or restores the data.
+ * query's meta names the hub user its data was fetched for (./owner.ts). It is
+ * stamped when the answer arrives, never from render options (review I1), and
+ * the persisted cache and live patches check it.
  */
 export function useHubQuery<T>(
   parts: readonly unknown[],
@@ -33,13 +34,20 @@ export function useHubQuery<T>(
 ): UseQueryResult<T, Error> {
   const hub = useActiveHub();
   const usable = hub && !hub.signedOut ? hub : null;
+  const queryKey = hubQueryKey(usable?.id ?? 'none', ...parts);
   return useQuery<T, Error, T, readonly unknown[]>({
-    queryKey: hubQueryKey(usable?.id ?? 'none', ...parts),
-    queryFn: () => {
+    queryKey,
+    queryFn: async ({ queryKey: key }) => {
       if (!usable) throw new Error('no usable hub');
-      return fetcher(apiForHub(usable));
+      const owner = cacheOwner(usable);
+      const data = await fetcher(apiForHub(usable));
+      // The answer belongs to `owner` only if the hub still has that owner.
+      const still = currentOwner(useHubs.getState().hubs, usable.id) === owner;
+      stampOwner(hashKey(key), usable.id, still ? owner : null);
+      return data;
     },
-    meta: usable ? { owner: cacheOwner(usable) } : undefined,
+    // The same object on every render: rendering never changes the owner.
+    meta: usable ? cacheMetaFor(hashKey(queryKey), usable.id) : undefined,
     enabled: usable !== null && (options.enabled ?? true),
     refetchInterval: options.refetchInterval,
     staleTime: options.staleTime,
