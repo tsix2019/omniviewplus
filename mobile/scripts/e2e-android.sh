@@ -42,4 +42,16 @@ fi
 
 adb ${adb_args[@]+"${adb_args[@]}"} wait-for-device
 adb ${adb_args[@]+"${adb_args[@]}"} install -r "$APK"
-"$MAESTRO" ${maestro_args[@]+"${maestro_args[@]}"} test "${args[@]}" "$FLOW"
+if ! "$MAESTRO" ${maestro_args[@]+"${maestro_args[@]}"} test "${args[@]}" "$FLOW"; then
+  # Maestro's debug output is not kept (it records the password), so print
+  # what the screen showed: the text, id and description of each view,
+  # leaving out password fields, and the app's JavaScript log.
+  echo "e2e-android: the flow failed; the screen showed (text | id | description):" >&2
+  adb ${adb_args[@]+"${adb_args[@]}"} exec-out uiautomator dump /dev/tty 2>/dev/null |
+    tr '>' '\n' | grep -v 'password="true"' |
+    sed -n 's/.* text="\([^"]*\)" resource-id="\([^"]*\)" .* content-desc="\([^"]*\)" .*/\1 | \2 | \3/p' |
+    grep -v '^ |  | $' >&2 || true
+  echo "e2e-android: the app's JavaScript log:" >&2
+  adb ${adb_args[@]+"${adb_args[@]}"} logcat -d -s ReactNativeJS:V 2>/dev/null | tail -n 40 >&2 || true
+  exit 1
+fi

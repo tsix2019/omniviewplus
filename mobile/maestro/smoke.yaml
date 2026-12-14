@@ -31,9 +31,12 @@ name: Mobile smoke test
 - tapOn: "Sign in"
 # The overview lists the device the agent registered. A device card is one
 # accessible button whose label is "<name>, <status>, ...", so the name is
-# matched as part of the label.
-- extendedWaitUntil:
-    visible:
+# matched as part of the label. The list starts below the hub card, the
+# summary tiles, the search field and the sort control, which fill the
+# emulator's screen, so the flow scrolls to it (the first CI run waited for
+# it without scrolling and failed); scrolling also waits for the overview.
+- scrollUntilVisible:
+    element:
       id: "device-card-1"
     timeout: 30000
 - assertVisible: ".*${DEVICE}.*"
