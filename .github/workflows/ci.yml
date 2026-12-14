@@ -148,10 +148,13 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+      # qemu-user: since Ubuntu 26.04 qemu-user-static is only a virtual
+      # package, which apt-get cannot install by name. The agents are static,
+      # so the plain emulators run them.
       - name: Install QEMU user-mode emulators
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends qemu-user-static
+          sudo apt-get install -y --no-install-recommends qemu-user
       # Acceptance criterion 4 with decision D48: linux/mips, linux/mipsle and
       # darwin at most 11 MiB, every other target at most 10 MiB. The targets,
       # flags and ldflags are read from the agent build in .goreleaser.yaml,
@@ -161,10 +164,10 @@ jobs:
       - name: Run ovp-agent under QEMU
         run: |
           set -eu
-          qemu-mipsel-static build/agentsize/ovp-agent_linux_mipsle version
-          qemu-mipsel-static build/agentsize/ovp-agent_linux_mipsle diagnose
-          qemu-arm-static build/agentsize/ovp-agent_linux_armv7 version
-          qemu-arm-static build/agentsize/ovp-agent_linux_armv7 diagnose
+          qemu-mipsel build/agentsize/ovp-agent_linux_mipsle version
+          qemu-mipsel build/agentsize/ovp-agent_linux_mipsle diagnose
+          qemu-arm build/agentsize/ovp-agent_linux_armv7 version
+          qemu-arm build/agentsize/ovp-agent_linux_armv7 diagnose
 
   # Depends on plan 6 (web/ with package.json scripts typecheck, test, build). Fails until it lands.
   web:
