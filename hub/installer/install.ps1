@@ -314,10 +314,16 @@ param(
         return [pscustomobject]@{ Hash = $hash; File = $file }
     }
 
-    # Assert-Hash throws unless the SHA-256 of Path is Want.
+    # Assert-Hash throws unless the SHA-256 of Path is Want. It hashes with
+    # .NET rather than Get-FileHash: Get-FileHash is a script function of the
+    # Utility module, and Windows PowerShell 5.1 started from PowerShell 7
+    # inherits a PSModulePath on which it cannot load it.
     function Assert-Hash([string]$Path, [string]$Want) {
         if ($Want -cnotmatch '\A[0-9a-f]{64}\z') { throw "invalid checksum for $(Split-Path -Leaf $Path)" }
-        $got = (Get-FileHash -Algorithm SHA256 -LiteralPath $Path).Hash.ToLowerInvariant()
+        $sha = [Security.Cryptography.SHA256]::Create()
+        $stream = [IO.File]::OpenRead($Path)
+        try { $sum = $sha.ComputeHash($stream) } finally { $stream.Dispose(); $sha.Clear() }
+        $got = ([BitConverter]::ToString($sum) -replace '-', '').ToLowerInvariant()
         if ($got -cne $Want) {
             throw "SHA-256 mismatch for $(Split-Path -Leaf $Path): want $Want, got $got"
         }

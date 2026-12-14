@@ -56,6 +56,16 @@ func TestInstallPs1Parses(t *testing.T) {
 		`if ($errs.Count -gt 0) { $errs | ForEach-Object { Write-Output $_.Message }; exit 1 }`)
 }
 
+// Windows PowerShell 5.1 started from PowerShell 7 inherits a PSModulePath
+// on which it cannot load the script functions of its Utility module (CI on
+// windows-latest hit this with Get-FileHash), so the script calls none.
+func TestInstallPs1AvoidsUtilityScriptFunctions(t *testing.T) {
+	runPowerShellCheck(t, `$ast = [System.Management.Automation.Language.Parser]::ParseFile($args[0], [ref]$null, [ref]$null); `+
+		`$bad = 'Get-FileHash', 'New-TemporaryFile', 'New-Guid', 'Format-Hex', 'Import-PowerShellDataFile', 'ConvertFrom-SddlString'; `+
+		`$found = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $bad -contains $n.GetCommandName() }, $true)); `+
+		`if ($found.Count -gt 0) { $found | ForEach-Object { Write-Output $_.Extent.Text }; exit 1 }`)
+}
+
 // codeRunners defines $isRunner, which matches the AST nodes that run a
 // string as code or start a program other than through the call operator.
 const codeRunners = `$isRunner = { param($n)
