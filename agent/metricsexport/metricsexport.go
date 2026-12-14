@@ -136,7 +136,9 @@ func Serve(ctx context.Context, ln net.Listener, e *Exporter) error {
 		conns = map[net.Conn]struct{}{}
 		wg    sync.WaitGroup
 	)
+	closed := make(chan struct{})
 	stop := context.AfterFunc(ctx, func() {
+		defer close(closed)
 		ln.Close()
 		mu.Lock()
 		for c := range conns {
@@ -144,7 +146,15 @@ func Serve(ctx context.Context, ln net.Listener, e *Exporter) error {
 		}
 		mu.Unlock()
 	})
-	defer stop()
+	// Return only once the listener is closed. ln.Close wakes Accept before
+	// it drops its own reference to the socket, so Accept can return while
+	// the socket still completes handshakes; the deferred ln.Close above
+	// then returns at once without waiting.
+	defer func() {
+		if !stop() {
+			<-closed
+		}
+	}()
 
 	backoff := time.Duration(0)
 	for {

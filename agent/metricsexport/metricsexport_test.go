@@ -639,3 +639,27 @@ func TestExporter_MachineHostname(t *testing.T) {
 		}
 	}
 }
+
+// Serve returns only once the listener is closed. The close runs on the
+// context's AfterFunc goroutine, so Serve has to wait for it; without that a
+// connection could still complete in the kernel backlog after Serve returned
+// (seen on macOS CI). Repeated, because the window is small.
+func TestServe_ListenerIsClosedWhenServeReturns(t *testing.T) {
+	for i := range 200 {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() { done <- Serve(ctx, ln, New()) }()
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatalf("round %d: Serve returned %v", i, err)
+		}
+		if c, err := net.Dial("tcp", ln.Addr().String()); err == nil {
+			c.Close()
+			t.Fatalf("round %d: the listener is still open after Serve returned", i)
+		}
+	}
+}
