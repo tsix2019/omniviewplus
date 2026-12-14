@@ -877,10 +877,11 @@ func uninstallIn(t *testing.T, root string) (string, error) {
 }
 
 // OVP_TEST_ROOT must be an absolute directory other than /, also when it
-// only resolves to / (spelled //, /./ or through ..), and the hooks say when
+// only resolves to / (spelled //, /./ or through ..; /usr/.. because /tmp
+// is a symlink on macOS), and the hooks say when
 // they change what the script does.
 func TestInstallShUninstallTestHooks(t *testing.T) {
-	for _, root := range []string{"relative/dir", "/", "//", "/./", "/tmp/..", filepath.Join(t.TempDir(), "missing")} {
+	for _, root := range []string{"relative/dir", "/", "//", "/./", "/usr/..", filepath.Join(t.TempDir(), "missing")} {
 		out, err := uninstallIn(t, root)
 		if err == nil || !strings.Contains(out, "OVP_TEST_ROOT must") {
 			t.Errorf("OVP_TEST_ROOT=%q: err = %v, want a refusal\n%s", root, err, out)

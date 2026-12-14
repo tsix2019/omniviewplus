@@ -51,11 +51,13 @@ func TestImageDigest(t *testing.T) {
 }
 
 // --set-file with a token file that ends in a newline works (re-review
-// minor 5); only one newline is trimmed.
+// minor 5); only one newline is trimmed. The paths use forward slashes:
+// helm reads a backslash in a --set value as an escape, so a Windows path
+// would lose its separators.
 func TestEnrollTokenFromFile(t *testing.T) {
-	dir := t.TempDir()
-	one1 := filepath.Join(dir, "one")
-	two := filepath.Join(dir, "two")
+	dir := filepath.ToSlash(t.TempDir())
+	one1 := dir + "/one"
+	two := dir + "/two"
 	os.WriteFile(one1, []byte(testToken+"\n"), 0o600)
 	os.WriteFile(two, []byte(testToken+"\n\n"), 0o600)
 	ms := render(t, "--set", "agent.enabled=true", "--set-file", "agent.enrollToken="+one1)

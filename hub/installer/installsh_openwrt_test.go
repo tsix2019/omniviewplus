@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -205,7 +206,12 @@ func mustWrite(t *testing.T, path, body string, mode os.FileMode) {
 func newFakeOpenWrt(t *testing.T, pm, arch string, luci bool) *fakeOpenWrt {
 	t.Helper()
 	lookSh(t)
-	dir := t.TempDir()
+	// The commands the test expects name the resolved path, as the script
+	// does (on macOS the temporary directory is below a symlink).
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	o := &fakeOpenWrt{root: filepath.Join(dir, "root"), bin: filepath.Join(dir, "bin"), dir: dir}
 	mustWrite(t, filepath.Join(o.bin, "uci"), fakeUciSh, 0o755)
 	mustWrite(t, filepath.Join(o.bin, "omniviewplus.init"), fakeInit("init"), 0o755)
@@ -816,6 +822,11 @@ func TestInstallShOpenWrtUnsupportedTargets(t *testing.T) {
 // m4: the plain binary is refused on a CPU that Go's runtime would reject
 // at once: ARMv7 without VFPv3, x86 without SSE2, as /proc/cpuinfo says.
 func TestInstallShOpenWrtChecksTheCPU(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		// The fake uname makes the script expect an ELF executable, and
+		// the fake agent is this test binary.
+		t.Skip("needs a Linux host: the fake agent must be an ELF executable")
+	}
 	agent := fakeAgent(t)
 	for _, c := range []struct {
 		machine, goArch, cpuinfo string

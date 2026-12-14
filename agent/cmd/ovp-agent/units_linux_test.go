@@ -42,7 +42,17 @@ func TestSystemdUnitsVerify(t *testing.T) {
 	if err != nil {
 		t.Fatalf("systemd-analyze verify: %v\n%s", err, out)
 	}
-	if len(strings.TrimSpace(string(out))) != 0 {
-		t.Errorf("systemd-analyze verify printed:\n%s", out)
+	// verify also loads the host's own units and may warn about them (the
+	// ubuntu-latest runner's xfs_scrub units use a removed option); only
+	// what it says about other files is ignored.
+	var ours []string
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		if line == "" || strings.HasPrefix(line, "/") && !strings.HasPrefix(line, dir+"/") {
+			continue
+		}
+		ours = append(ours, line)
+	}
+	if len(ours) != 0 {
+		t.Errorf("systemd-analyze verify printed:\n%s", strings.Join(ours, "\n"))
 	}
 }
