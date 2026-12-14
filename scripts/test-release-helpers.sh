@@ -213,6 +213,8 @@ done
 echo "ok   check-relay-url.sh accepts empty and http(s) URLs"
 tab=$(printf '\t')
 cr=$(printf '\r')
+# The single-quoted '$(id)' below is a deliberate literal: the check must refuse it unexpanded.
+# shellcheck disable=SC2016
 for u in ftp://relay.example.com https:// https:///push relay.example.com HTTPS://relay.example.com \
   https://user@relay.example.com https://user:pw@relay.example.com/ https://relay.example.com/a@b \
   'https://relay.example.com/?q=1' 'https://relay.example.com/x?' 'https://relay.example.com/#f' \
