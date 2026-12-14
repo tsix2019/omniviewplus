@@ -306,6 +306,17 @@ jobs:
         with:
           persist-credentials: false
 
+      # Gradle fills the runner's disk: on the first CI run the debug build
+      # stopped with 66 MB left. Remove preinstalled toolchains that no job
+      # here uses; the Android SDK, Java, Node and Go stay.
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost \
+            /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/powershell
+          docker image prune --all --force >/dev/null 2>&1 || true
+          df -h /
+
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 10
@@ -329,10 +340,12 @@ jobs:
         working-directory: mobile
         run: node scripts/expo.mjs prebuild --platform android --clean --no-install
 
-      # The debug key: this build only shows that the native project compiles.
+      # The debug key: this build only shows that the native project
+      # compiles, so one ABI is enough; all four took 33 minutes and the
+      # runner's disk.
       - name: Build
         working-directory: mobile/android
-        run: ./gradlew assembleDebug --no-daemon
+        run: ./gradlew assembleDebug --no-daemon -PreactNativeArchitectures=arm64-v8a
 
   # The Maestro smoke test (p4-04 Task 13; phase 4 spec, section 13) on an
   # Android emulator, against a throwaway hub and agent that
@@ -363,6 +376,17 @@ jobs:
         with:
           persist-credentials: false
 
+      # Gradle fills the runner's disk: on the first CI run the debug build
+      # stopped with 66 MB left. Remove preinstalled toolchains that no job
+      # here uses; the Android SDK, Java, Node and Go stay.
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost \
+            /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/powershell
+          docker image prune --all --force >/dev/null 2>&1 || true
+          df -h /
+
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
@@ -391,12 +415,13 @@ jobs:
         working-directory: mobile
         run: node scripts/expo.mjs prebuild --platform android --clean --no-install
 
-      # app-release.apk, not app-release-unsigned.apk: signed with the debug key.
+      # app-release.apk, not app-release-unsigned.apk: signed with the debug
+      # key. Only the emulator's ABI (x86_64, below).
       - name: Build a release APK signed with the debug key
         working-directory: mobile/android
         run: |
           set -eu
-          ./gradlew assembleRelease --no-daemon
+          ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=x86_64
           test -f app/build/outputs/apk/release/app-release.apk
 
       - name: Download and check the Maestro CLI
@@ -447,6 +472,17 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+
+      # Gradle fills the runner's disk: on the first CI run the debug build
+      # stopped with 66 MB left. Remove preinstalled toolchains that no job
+      # here uses; the Android SDK, Java, Node and Go stay.
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost \
+            /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/powershell
+          docker image prune --all --force >/dev/null 2>&1 || true
+          df -h /
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
