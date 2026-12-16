@@ -1,5 +1,5 @@
 #!/bin/sh
-# OmniViewPlus agent installer for Linux and macOS.
+# OmniViewPlus agent installer for Linux, macOS and FreeBSD.
 # POSIX sh: runs under dash and busybox ash (OpenWrt, Alpine).
 #
 #   curl -fsSL https://<hub>/install.sh | sh -s -- --hub https://<hub> --token <token>
@@ -26,6 +26,9 @@
 #   cannot be told from the outside), so for https it is used only when no
 #   curl, GNU wget or uclient-fetch exists and --insecure-download is given.
 #   Any wget whose --version does not say "GNU Wget" counts as BusyBox wget.
+#   On FreeBSD, whose base system has neither curl nor wget, /usr/bin/fetch
+#   is used: fetch(3) verifies certificates unless SSL_NO_VERIFY_PEER or
+#   SSL_NO_VERIFY_HOSTNAME is set, and neither reaches it from here.
 # - From the OpenWrt package feed: opkg and apk check every index and package
 #   against the feed's public key, and that key is used only if its SHA-256
 #   equals the value pinned in this script (FEED_USIGN_SHA256,
@@ -43,8 +46,9 @@
 #                    remove the service files, /opt/ovp-agent and the
 #                    OpenWrt files below this existing absolute directory
 #                    (one that does not resolve to /) instead of below /.
-#                    The tests put fake opkg, apk, uci and init scripts there
-#                    and on PATH.
+#                    FreeBSD's /usr/bin/fetch is looked for below it too.
+#                    The tests put fake opkg, apk, uci, fetch and init
+#                    scripts there and on PATH.
 #   OVP_TEST_FEED_USIGN_SHA256, OVP_TEST_FEED_APK_SHA256
 #                    trust the OpenWrt feed key with this SHA-256 instead of
 #                    the pinned one, for feeds signed with throwaway keys
@@ -62,7 +66,7 @@ export LC_ALL
 unset ARCH BIN CARRIED CARRY_TOKEN CFG_MODE CFG_MOVED DRY_RUN ENABLE_DOCKER ENABLE_JOURNAL ENABLE_SMART \
   ENROLL FEED FEED_APK_SHA256 FEED_DEFAULT FEED_PENDING FEED_PIN \
   FEED_PLACEHOLDER FEED_URL FEED_URL_GIVEN FEED_USIGN_SHA256 FETCH_TOOL \
-  GRANT HAVE_CURL HAVE_UCLIENT HUB HUB_DEFAULT INIT INSECURE INSECURE_WARNED \
+  GRANT HAVE_BSDFETCH HAVE_CURL HAVE_UCLIENT HUB HUB_DEFAULT INIT INSECURE INSECURE_WARNED \
   INSTALL_DIR KEY_FP LEGACY_ENABLED LEGACY_RUNNING LEGACY_STOPPED MIRROR \
   NAME NO_FEED NO_SERVICE OPENWRT OS PKG PKGS PKG_ARCH PLACING PM \
   PROBE_WRITE PURGE REPO ROLLBACK ROOT SERIES SHA_TOOL TAKEOVER TMP TOKEN \
@@ -70,7 +74,7 @@ unset ARCH BIN CARRIED CARRY_TOKEN CFG_MODE CFG_MOVED DRY_RUN ENABLE_DOCKER ENAB
   cleanup_rc conf d data dir f file foreign fp got gw h hdr helper_path \
   helper_service hook hook_value hub_authority info init initscript is_root \
   key lcfg left legacy line link_target lt m machine me mine n new old p pkgs \
-  plist pm_bits rnd root sig svc_uid unit v want wget_version ww
+  plist pm_bits rcd rnd root sig svc_uid unit v want wget_version ww
 
 # Filled in by the hub when it serves this script (the hub only fills in an
 # address made of URL-safe characters); empty when run from a plain copy.
@@ -126,6 +130,8 @@ INIT=''
 FETCH_TOOL=''
 HAVE_CURL=0
 HAVE_UCLIENT=0
+# FreeBSD's /usr/bin/fetch (pick_tools).
+HAVE_BSDFETCH=0
 WGET_KIND=''
 INSECURE_WARNED=0
 PLACING=''
@@ -294,17 +300,20 @@ detect_os() {
   case "$(uname -s)" in
     Linux) OS=linux ;;
     Darwin) OS=darwin ;;
+    FreeBSD) OS=freebsd ;;
     *) die "unsupported operating system: $(uname -s) (on Windows use install.ps1)" ;;
   esac
 }
 
-# file_head FILE
-# Prints the first six bytes of FILE as decimal numbers separated by single
-# spaces, e.g. "127 69 76 70 2 1" for a 64-bit little-endian ELF file.
+# file_head FILE [COUNT]
+# Prints the first COUNT (default six) bytes of FILE as decimal numbers
+# separated by single spaces, e.g. "127 69 76 70 2 1" for a 64-bit
+# little-endian ELF file.
 file_head() {
-  b=$(dd if="$1" bs=1 count=6 2>/dev/null | od -An -tu1 2>/dev/null) || b=''
+  n=${2:-6}
+  b=$(dd if="$1" bs=1 count="$n" 2>/dev/null | od -An -tu1 2>/dev/null) || b=''
   if [ -z "$b" ]; then
-    b=$(dd if="$1" bs=1 count=6 2>/dev/null | hexdump -v -e '1/1 "%u "' 2>/dev/null) || b=''
+    b=$(dd if="$1" bs=1 count="$n" 2>/dev/null | hexdump -v -e '1/1 "%u "' 2>/dev/null) || b=''
   fi
   printf '%s\n' "$b" | tr -s ' \t\n' '   ' | sed 's/^ //; s/ $//'
 }
@@ -325,10 +334,17 @@ elf_endian() {
 }
 
 # check_elf FILE
-# On Linux the agent is an ELF executable; anything else is refused before
-# it is run. On MIPS its byte order must match the one detected.
+# On Linux and FreeBSD the agent is an ELF executable; anything else is
+# refused before it is run. On MIPS its byte order must match the one
+# detected. The OS ABI byte of the ELF identification (the eighth) tells the
+# two systems' binaries apart: FreeBSD could run a Linux binary through its
+# Linux emulation, and Linux does not look at the byte. Go marks FreeBSD
+# binaries 9 and Linux ones 0 (System V); 3 (GNU) is Linux too.
 check_elf() {
-  [ "$OS" = linux ] || return 0
+  case "$OS" in
+    linux | freebsd) ;;
+    *) return 0 ;;
+  esac
   if ! command -v od >/dev/null 2>&1 && ! command -v hexdump >/dev/null 2>&1; then
     die "need od or hexdump to check the downloaded ovp-agent"
   fi
@@ -338,6 +354,17 @@ check_elf() {
     mips) [ "$data" = 2 ] || die "the downloaded ovp-agent is not a big-endian MIPS executable" ;;
     mipsle) [ "$data" = 1 ] || die "the downloaded ovp-agent is not a little-endian MIPS executable" ;;
   esac
+  # Magic, class (1 or 2: 32 or 64 bits), byte order, version 1, OS ABI.
+  hdr=$(file_head "$1" 8) || hdr=''
+  if [ "$OS" = freebsd ]; then
+    # Only amd64 is built: 64 bits, little endian.
+    [ "$hdr" = '127 69 76 70 2 1 1 9' ] || die "the downloaded ovp-agent is not a 64-bit FreeBSD executable"
+  else
+    case "$hdr" in
+      '127 69 76 70 '[12]' '[12]' 1 '[03]) ;;
+      *) die "the downloaded ovp-agent is not a Linux executable" ;;
+    esac
+  fi
   return 0
 }
 
@@ -365,12 +392,17 @@ detect_arch() {
       *) die "unsupported architecture on macOS: $machine" ;;
     esac
   fi
+  if [ "$OS" = freebsd ] && [ "$ARCH" != amd64 ]; then
+    die "unsupported architecture on FreeBSD: $machine (only amd64 is built)"
+  fi
 }
 
 # The files looked at are below ROOT, like OpenWrt's (A15).
 detect_init() {
   if [ "$OS" = darwin ]; then
     INIT=launchd
+  elif [ "$OS" = freebsd ]; then
+    INIT=rcd
   elif [ -d "$ROOT/run/systemd/system" ]; then
     INIT=systemd
   elif [ -x "$ROOT/sbin/procd" ] || [ -f "$ROOT/etc/openwrt_release" ]; then
@@ -401,15 +433,28 @@ pick_tools() {
   if command -v uclient-fetch >/dev/null 2>&1; then
     HAVE_UCLIENT=1
   fi
-  if [ "$HAVE_CURL" -eq 0 ] && [ -z "$WGET_KIND" ] && [ "$HAVE_UCLIENT" -eq 0 ]; then
+  # FreeBSD's fetch(1), by its full path: "command -v fetch" would find the
+  # shell function of that name below. ROOT is '' outside the tests.
+  if [ "$OS" = freebsd ] && [ -f "$ROOT/usr/bin/fetch" ] && [ -x "$ROOT/usr/bin/fetch" ]; then
+    HAVE_BSDFETCH=1
+  fi
+  if [ "$HAVE_CURL" -eq 0 ] && [ -z "$WGET_KIND" ] && [ "$HAVE_UCLIENT" -eq 0 ] && [ "$HAVE_BSDFETCH" -eq 0 ]; then
+    if [ "$OS" = freebsd ]; then
+      die "need curl, wget, uclient-fetch or fetch to download files"
+    fi
     die "need curl, wget or uclient-fetch to download files"
   fi
   if command -v sha256sum >/dev/null 2>&1; then
     SHA_TOOL=sha256sum
   elif command -v shasum >/dev/null 2>&1; then
     SHA_TOOL=shasum
+  elif [ "$OS" = freebsd ] && command -v sha256 >/dev/null 2>&1; then
+    # FreeBSD's sha256(1); FreeBSD 14 also has sha256sum.
+    SHA_TOOL=sha256
   elif command -v openssl >/dev/null 2>&1; then
     SHA_TOOL=openssl
+  elif [ "$OS" = freebsd ]; then
+    die "need sha256sum, shasum, sha256 or openssl to verify downloads"
   else
     die "need sha256sum, shasum or openssl to verify downloads"
   fi
@@ -418,8 +463,10 @@ pick_tools() {
 # choose_fetch URL
 # Sets FETCH_TOOL for URL. For https only tools that verify the server's
 # certificate are used: curl, GNU wget, then uclient-fetch (OpenWrt; it
-# verifies through ustream-ssl and needs ca-certificates). BusyBox wget is
-# refused for https unless --insecure-download is given.
+# verifies through ustream-ssl and needs ca-certificates), then FreeBSD's
+# fetch (bsdfetch; fetch(3) verifies against the system's trust store by
+# default). BusyBox wget is refused for https unless --insecure-download is
+# given.
 choose_fetch() {
   case "$1" in
     https://*)
@@ -429,6 +476,8 @@ choose_fetch() {
         FETCH_TOOL=wget
       elif [ "$HAVE_UCLIENT" -eq 1 ]; then
         FETCH_TOOL=uclient-fetch
+      elif [ "$HAVE_BSDFETCH" -eq 1 ]; then
+        FETCH_TOOL=bsdfetch
       elif [ "$WGET_KIND" = busybox ] && [ "$INSECURE" -eq 1 ]; then
         FETCH_TOOL=wget-insecure
         if [ "$INSECURE_WARNED" -eq 0 ]; then
@@ -446,8 +495,10 @@ choose_fetch() {
         FETCH_TOOL=curl
       elif [ -n "$WGET_KIND" ]; then
         FETCH_TOOL=wget
-      else
+      elif [ "$HAVE_UCLIENT" -eq 1 ]; then
         FETCH_TOOL=uclient-fetch
+      else
+        FETCH_TOOL=bsdfetch
       fi
       ;;
   esac
@@ -455,8 +506,10 @@ choose_fetch() {
 
 # fetch URL DEST
 # curl keeps an https download on https across redirects (-g: IPv6 literals
-# in brackets are not globs); wget and uclient-fetch cannot be told to, which
-# the SHA-256 check covers for the binary itself.
+# in brackets are not globs); wget, uclient-fetch and FreeBSD's fetch cannot
+# be told to, which the SHA-256 check covers for the binary itself. fetch(1)
+# runs without SSL_NO_VERIFY_PEER and SSL_NO_VERIFY_HOSTNAME, which would
+# turn its certificate check off whatever their value.
 fetch() {
   choose_fetch "$1"
   case "$FETCH_TOOL" in
@@ -470,6 +523,12 @@ fetch() {
     # Not quiet, so that the user sees what is happening.
     wget-insecure) wget -O "$2" "$1" ;;
     uclient-fetch) uclient-fetch -q -O "$2" "$1" ;;
+    bsdfetch)
+      (
+        unset SSL_NO_VERIFY_PEER SSL_NO_VERIFY_HOSTNAME
+        exec "$ROOT/usr/bin/fetch" -q -o "$2" "$1"
+      )
+      ;;
     *) die "no download tool" ;;
   esac
 }
@@ -480,6 +539,7 @@ sha256_of() {
   case "$SHA_TOOL" in
     sha256sum) sha256sum <"$1" | cut -d ' ' -f 1 ;;
     shasum) shasum -a 256 <"$1" | cut -d ' ' -f 1 ;;
+    sha256) sha256 -q <"$1" ;;
     openssl) openssl dgst -sha256 <"$1" | sed 's/^.*= *//' ;;
     *) die "no SHA-256 tool" ;;
   esac
@@ -626,13 +686,22 @@ try() {
 # service user, who may have replaced it, and this script runs as root. The
 # service definitions themselves are root's files. Under systemd the upgrade
 # helper's path unit goes first, so that it cannot start the helper while the
-# rest is removed.
+# rest is removed. FreeBSD's rc.d script is stopped through service(8),
+# which runs the script, root's file, and not the agent.
 remove_service() {
   unit="$1/etc/systemd/system/ovp-agent.service"
   helper_path="$1/etc/systemd/system/ovp-agent-upgrade.path"
   helper_service="$1/etc/systemd/system/ovp-agent-upgrade.service"
   initscript="$1/etc/init.d/ovp-agent"
   plist="$1/Library/LaunchDaemons/com.tsix2019.omniviewplus.agent.plist"
+  rcd="$1/usr/local/etc/rc.d/ovp_agent"
+  if [ -f "$rcd" ] || [ -L "$rcd" ]; then
+    # onestop stops it also when rc.conf no longer enables it.
+    try service ovp_agent onestop
+    try sysrc -x ovp_agent_enable
+    remove_known "$rcd"
+    log "removed the rc.d service"
+  fi
   if [ -f "$plist" ] || [ -L "$plist" ]; then
     try launchctl bootout system/com.tsix2019.omniviewplus.agent
     remove_known "$plist"
@@ -703,8 +772,18 @@ remove_owned_dir() {
   command -v su >/dev/null 2>&1 || die "su is needed to remove $1 as the ovp-agent user. $(by_hand_hint "$1")"
   # The command is a fixed string: su runs it in DIR, the working directory
   # it inherits from this subshell, so no path is put into it.
-  (cd "$1" && su -s /bin/sh -c 'rm -rf -- ./* ./.[!.]* ./..?*' ovp-agent) ||
-    log "removing the contents of $1 as the ovp-agent user reported an error"
+  if [ "$OS" = freebsd ]; then
+    # FreeBSD's su has no -s (it sets a MAC label there), and the service
+    # user's shell is nologin: -m runs root's own shell instead, csh before
+    # FreeBSD 14, and keeps the working directory; -f keeps csh from reading
+    # root's .cshrc. So the command has no globs or quotes, and means the
+    # same to sh and csh (csh passes {} on unchanged).
+    (cd "$1" && su -f -m ovp-agent -c 'exec find . -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +') ||
+      log "removing the contents of $1 as the ovp-agent user reported an error"
+  else
+    (cd "$1" && su -s /bin/sh -c 'rm -rf -- ./* ./.[!.]* ./..?*' ovp-agent) ||
+      log "removing the contents of $1 as the ovp-agent user reported an error"
+  fi
   if ! rmdir "$1" 2>/dev/null; then
     left=$(find "$1/." ! -name . -prune -print 2>/dev/null | sed 's|.*/||' | sed 5q | tr '\n' ' ')
     die "could not remove everything in $1 (left: $left). $(by_hand_hint "$1")"
@@ -1760,6 +1839,8 @@ if [ "$UNINSTALL" -eq 1 ]; then
       log "[dry-run] stop and remove the ovp-agent service (the installed binary is not run)"
       if [ "$INIT" = systemd ]; then
         log "[dry-run] stop and remove the upgrade helper units ovp-agent-upgrade.path and ovp-agent-upgrade.service"
+      elif [ "$INIT" = rcd ]; then
+        log "[dry-run] stop the rc.d service ovp_agent (service ovp_agent onestop), take it out of rc.conf (sysrc -x ovp_agent_enable) and remove /usr/local/etc/rc.d/ovp_agent"
       fi
       log "[dry-run] remove /usr/local/bin/ovp-agent, /usr/bin/ovp-agent and /opt/ovp-agent"
     fi
@@ -1901,17 +1982,26 @@ if [ "$DRY_RUN" -eq 1 ]; then
     log "[dry-run] run the downloaded binary: ovp-agent install --hub $HUB (token not shown), service manager: $INIT"
     if [ "$INIT" = systemd ]; then
       log "[dry-run] make /opt/ovp-agent and the binary root's, and register the upgrade helper units ovp-agent-upgrade.path and ovp-agent-upgrade.service"
+    elif [ "$INIT" = rcd ]; then
+      log "[dry-run] ovp-agent install writes /usr/local/etc/rc.d/ovp_agent, enables it with sysrc ovp_agent_enable=YES and starts it; the agent runs as the ovp-agent user from /opt/ovp-agent"
     fi
-    if [ "$ENABLE_DOCKER" = 1 ] || [ "$ENABLE_SMART" = 1 ]; then
-      log "[dry-run] grant the service the opted-in privileges (--enable-docker/--enable-smart; root-equivalent)"
+    if [ "$INIT" = rcd ]; then
+      # daemon(8) only drops to the service user: there is nothing to grant.
+      if [ -n "$ENABLE_DOCKER$ENABLE_SMART$ENABLE_JOURNAL" ]; then
+        log "[dry-run] --enable-docker, --enable-smart, --enable-journal and their --disable forms grant nothing under rc.d; the choice is only kept in the configuration file"
+      fi
+    else
+      if [ "$ENABLE_DOCKER" = 1 ] || [ "$ENABLE_SMART" = 1 ]; then
+        log "[dry-run] grant the service the opted-in privileges (--enable-docker/--enable-smart; root-equivalent)"
+      fi
+      if [ "$ENABLE_DOCKER" = 0 ] || [ "$ENABLE_SMART" = 0 ]; then
+        log "[dry-run] take back the privileges named by --disable-docker/--disable-smart"
+      fi
+      case "$ENABLE_JOURNAL" in
+        1) log "[dry-run] let the service read the system journal (--enable-journal: systemd-journal group)" ;;
+        0) log "[dry-run] take back the system journal access (--disable-journal)" ;;
+      esac
     fi
-    if [ "$ENABLE_DOCKER" = 0 ] || [ "$ENABLE_SMART" = 0 ]; then
-      log "[dry-run] take back the privileges named by --disable-docker/--disable-smart"
-    fi
-    case "$ENABLE_JOURNAL" in
-      1) log "[dry-run] let the service read the system journal (--enable-journal: systemd-journal group)" ;;
-      0) log "[dry-run] take back the system journal access (--disable-journal)" ;;
-    esac
     case "$PROBE_WRITE" in
       1) log "[dry-run] let multistep probes send write requests (--probe-write)" ;;
       0) log "[dry-run] limit multistep probes to GET and HEAD (--probe-write=false)" ;;
