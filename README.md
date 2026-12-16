@@ -9,7 +9,7 @@ Lightweight self-hosted server monitoring for individuals and small teams (1 to 
 - **Web panel**: Vue 3, English and Simplified Chinese, light and dark, works on phones, installable as a PWA.
 - **Mobile app** (from v0.6.0, **not verified on a device**): an Android and iPhone app built with Expo. It pairs with your hub by QR code. Optional push goes through a relay, `ovp-relay`, that you run yourself.
 
-Documentation: <https://tsix2019.github.io/omniviewplus/> ([中文](https://tsix2019.github.io/omniviewplus/zh/))
+Documentation: <https://tsix2019.github.io/omniviewplus/> ([中文](https://tsix2019.github.io/omniviewplus/zh/)) The website and the web panel are also available in Traditional Chinese (converted automatically from Simplified Chinese) and Japanese (machine-drafted); both still need review by native speakers.
 
 ## Features
 

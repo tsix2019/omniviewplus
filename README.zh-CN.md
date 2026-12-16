@@ -9,7 +9,7 @@
 - **网页面板**：Vue 3，简体中文和英文，浅色与深色主题，手机可用，可安装为 PWA。
 - **手机 App**（v0.6.0 起，**未在设备上验证**）：用 Expo 构建的安卓与 iPhone App，扫描二维码与服务端配对。可选的推送经过你自己运行的推送中继 `ovp-relay`。
 
-文档：<https://tsix2019.github.io/omniviewplus/zh/>（[English](https://tsix2019.github.io/omniviewplus/)）
+文档：<https://tsix2019.github.io/omniviewplus/zh/>（[English](https://tsix2019.github.io/omniviewplus/)）官网与网页面板另提供繁体中文（由简体中文自动转换）与日语（机器翻译草稿），二者都尚待母语者审校。
 
 ## 功能
 

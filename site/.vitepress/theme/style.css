@@ -119,6 +119,18 @@
   color: var(--vp-c-text-2);
 }
 
+.ovp-hero__notice {
+  max-width: 720px;
+  margin: 16px auto 0;
+  padding: 10px 16px;
+  border: 1px solid var(--vp-c-tip-1);
+  border-radius: 8px;
+  background: var(--vp-c-tip-soft);
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--vp-c-text-1);
+}
+
 .ovp-hero__actions {
   display: flex;
   flex-wrap: wrap;

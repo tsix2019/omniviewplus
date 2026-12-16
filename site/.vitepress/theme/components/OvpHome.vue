@@ -9,8 +9,11 @@ interface Action { text: string; link: string }
 interface Step { label: string; code: string }
 interface Item { title: string; details: string }
 interface Shot { src: string; alt: string; caption: string }
+// notice: an optional banner under the hero text, e.g. the machine-translation
+// notice of the Japanese home page; its link opens in a new tab.
+interface Notice { text: string; linkText: string; link: string }
 interface HomeData {
-  hero: { name: string; tagline: string; text: string; primary: Action; githubText: string }
+  hero: { name: string; tagline: string; text: string; primary: Action; githubText: string; notice?: Notice }
   install: { title: string; steps: Step[]; note: string }
   features: { title: string; items: Item[] }
   platforms: { title: string; items: Item[]; note: string; overview?: Action }
@@ -46,6 +49,10 @@ async function copy(code: string, index: number) {
       <h1 class="ovp-hero__name">{{ home.hero.name }}</h1>
       <p class="ovp-hero__tagline">{{ home.hero.tagline }}</p>
       <p class="ovp-hero__text">{{ home.hero.text }}</p>
+      <p v-if="home.hero.notice" class="ovp-hero__notice" role="note">
+        {{ home.hero.notice.text }}
+        <a :href="home.hero.notice.link" target="_blank" rel="noreferrer">{{ home.hero.notice.linkText }}</a>
+      </p>
       <div class="ovp-hero__actions">
         <VPLink class="ovp-button ovp-button--primary" :href="home.hero.primary.link" no-icon>
           {{ home.hero.primary.text }}
