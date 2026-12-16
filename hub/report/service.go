@@ -47,6 +47,11 @@ var (
 	// ErrChanged: the report was edited while it was being generated; the
 	// generated document no longer matches it and is neither stored nor sent.
 	ErrChanged = errors.New("the report was changed while it was being generated")
+	// ErrBadSchedule: the stored schedule cannot be used (for example a time
+	// zone the hub can no longer load). The API refuses such values, so this
+	// means the row was written some other way; saving the report again
+	// fixes it.
+	ErrBadSchedule = errors.New("the report's schedule is invalid")
 )
 
 // Sender delivers a notification; *notify.Dispatcher satisfies it. Send
@@ -81,7 +86,11 @@ type Service struct {
 	send      Sender
 	clk       clock.Clock
 	publicURL string
-	mu        sync.Mutex // one generation at a time: the scheduler and send-now never race on a report
+	// mu: one generation at a time, so the scheduler and send-now never race
+	// on a report. The API's create, update and delete hold it too, so a
+	// report cannot be replaced by a new one that reuses its id between the
+	// last check of a generation and the writes that follow it.
+	mu sync.Mutex
 
 	// Guarded by mu and keyed by reportKey, so a report that reuses the id
 	// of a deleted one inherits nothing; Tick drops the entries of reports
@@ -286,10 +295,7 @@ func (s *Service) Tick(ctx context.Context) {
 		}
 		due, v := judge(r, sch, now)
 		if v == missed {
-			s.noteOnce(key, due, "missed", func() {
-				slog.Warn("report: scheduled send skipped, more than the catch-up window late",
-					"report", r.ID, "slot", due, "catch_up", CatchUp)
-			})
+			s.noteOnce(key, due, "missed", func() { s.logMissed(ctx, r.ID, sch.PeriodBefore(due), due, now) })
 		}
 		if v != sendDue {
 			continue
@@ -332,6 +338,24 @@ func (s *Service) Tick(ctx context.Context) {
 	}
 }
 
+// logMissed logs a slot skipped for good. When the period is still not
+// rolled up, the skip is (at least partly) the rollup's fault: the log says
+// so, with the maintenance runner's watermark, because a stalled runner
+// otherwise only shows up as reports that are never sent.
+func (s *Service) logMissed(ctx context.Context, id int64, p Period, due, now time.Time) {
+	attrs := []any{"report", id, "slot", due, "catch_up", CatchUp}
+	if ready, err := s.rolledUp(ctx, p, now); err == nil && !ready {
+		mark, ok, _ := maintenance.HourlyRollupMark(ctx, s.st)
+		var markAt any = "none"
+		if ok {
+			markAt = time.UnixMilli(mark).UTC()
+		}
+		attrs = append(attrs, "cause", "the hourly rollup has not reached the period end + 2h; check the maintenance runner",
+			"period_end", p.End, "rollup_mark", markAt)
+	}
+	slog.Warn("report: scheduled send skipped, more than the catch-up window late", attrs...)
+}
+
 // sendScheduled generates, stores, records and hands over the scheduled
 // report of period p.
 func (s *Service) sendScheduled(ctx context.Context, r *store.Report, p Period, now time.Time) error {
@@ -353,7 +377,8 @@ func (s *Service) sendScheduled(ctx context.Context, r *store.Report, p Period, 
 // the history and hands it to the Sender right away. It does not change
 // last_sent_at, so the next scheduled send still happens. Errors:
 // store.ErrNotFound (no such report, or deleted meanwhile), ErrDisabled,
-// ErrRateLimited (SendNowInterval), ErrRollingUp (P5-h) and ErrChanged.
+// ErrRateLimited (SendNowInterval), ErrRollingUp (P5-h), ErrChanged and
+// ErrBadSchedule (wrapping the cause).
 func (s *Service) SendNow(ctx context.Context, id int64) (*Doc, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -373,7 +398,7 @@ func (s *Service) SendNow(ctx context.Context, id int64) (*Doc, error) {
 	}
 	sch, err := ScheduleOf(r)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", ErrBadSchedule, err)
 	}
 	p := sch.PeriodBefore(now)
 	ready, err := s.rolledUp(ctx, p, now)

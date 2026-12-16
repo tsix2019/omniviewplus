@@ -1703,6 +1703,97 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Periodic reports */
+        get: operations["listReports"];
+        put?: never;
+        /**
+         * Create a weekly or monthly report
+         * @description 400 `bad_request` for an invalid field: a name that is empty or longer than 100 bytes
+         *     once control characters and surrounding spaces are removed, a send day outside 1-28,
+         *     a weekday outside 1-7, a minute outside 0-1439, a time zone that is not a canonical
+         *     IANA name, an unknown locale, an invalid scope, a channel id that does not exist, or
+         *     a channel list naming only `app` channels (the phone app does not receive reports).
+         */
+        post: operations["createReport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/reports/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Replace a report definition (created_at and last_sent_at are kept)
+         * @description The body is validated like createReport's. 404 `not_found` for an unknown report.
+         */
+        put: operations["updateReport"];
+        post?: never;
+        /** Delete a report and its stored history */
+        delete: operations["deleteReport"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/reports/{id}/send-now": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Generate the report of the last complete period and send it now
+         * @description No request body. Stores the document in the history (replacing a stored one of the same
+         *     period). Does not change last_sent_at, so the next scheduled send still happens. The
+         *     answer can take a few seconds when the scheduler is generating reports at the same time.
+         */
+        post: operations["sendReportNow"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/reports/{id}/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /** The last 12 generated reports, newest period first */
+        get: operations["getReportHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -3594,6 +3685,176 @@ export interface components {
             user_ids?: number[];
             /** @description Base URL of a push relay, e.g. https://relay.example.com: http(s)://host[:port][/path] without user info, query or fragment. It is not masked in responses, so never put credentials in it. Only an administrator may set it. */
             relay?: string;
+        };
+        Report: {
+            /** Format: int64 */
+            id: number;
+            name: string;
+            /** @enum {string} */
+            period: "weekly" | "monthly";
+            /** @description Weekly reports, 1 is Monday. */
+            send_weekday: number;
+            /** @description Monthly reports, day of the month. */
+            send_day: number;
+            /** @description Minute of the local day; 540 is 09:00. */
+            send_minute: number;
+            /** @description IANA time zone name. */
+            tz: string;
+            /** @enum {string} */
+            scope_type: "global" | "group" | "device";
+            /** @description Empty for global, the group name, or the device id. */
+            scope_value: string;
+            /** @description Empty means every enabled channel. */
+            channel_ids: number[];
+            /** @description A language of hub/report/locale.go: "en" or "zh-CN". */
+            locale: string;
+            enabled: boolean;
+            /**
+             * Format: int64
+             * @description Time of the last scheduled send; send-now does not change it.
+             */
+            last_sent_at: number | null;
+            /** Format: int64 */
+            created_at: number;
+        };
+        ReportInput: {
+            /** @description At most 100 bytes after removing control characters and surrounding spaces. */
+            name: string;
+            /** @enum {string} */
+            period: "weekly" | "monthly";
+            /** @description 0 or omitted means 1 (Monday). */
+            send_weekday?: number;
+            /** @description 0 or omitted means 1. */
+            send_day?: number;
+            /** @description Omitted means 540 (09:00). */
+            send_minute?: number;
+            /** @description Canonical IANA time zone name (not "Local"); empty or omitted means UTC. */
+            tz?: string;
+            /** @enum {string} */
+            scope_type: "global" | "group" | "device";
+            /** @description Empty for global, a group name of 1-64 bytes, or the id of an existing device. */
+            scope_value?: string;
+            /** @description Ids of existing channels; empty or omitted means every enabled channel. Must not name only app channels. */
+            channel_ids?: number[];
+            /** @description "en" or "zh-CN"; empty or omitted means "en". */
+            locale?: string;
+            /** @default true */
+            enabled: boolean;
+        };
+        ReportList: {
+            items: components["schemas"]["Report"][];
+            next_cursor: string | null;
+        };
+        ReportStat: {
+            avg: number | null;
+            peak: number | null;
+            /** @description Percentage points against the previous period. */
+            avg_change: number | null;
+            peak_change: number | null;
+        };
+        /** @description One generated report. Every number is computed from the same queries the panel uses for the same period. */
+        ReportDoc: {
+            version: number;
+            /** Format: int64 */
+            report_id: number;
+            name: string;
+            /** @enum {string} */
+            period: "weekly" | "monthly";
+            tz: string;
+            locale: string;
+            /** @enum {string} */
+            scope_type: "global" | "group" | "device";
+            scope_value: string;
+            /** @description Group or device name; empty for the global scope. */
+            scope_name: string;
+            /**
+             * Format: int64
+             * @description Inclusive, Unix ms.
+             */
+            period_start: number;
+            /**
+             * Format: int64
+             * @description Exclusive, Unix ms.
+             */
+            period_end: number;
+            /**
+             * Format: int64
+             * @description Start of the previous period, which ends at period_start.
+             */
+            prev_start: number;
+            /** Format: int64 */
+            generated_at: number;
+            device_count: number;
+            /** @description Lowest first, floored to two decimals like the status pages; devices that did not exist during the period or never connected are left out. */
+            availability: {
+                /** Format: int64 */
+                device_id: number;
+                device_name: string;
+                percent: number;
+            }[];
+            alerts: {
+                total: number;
+                critical: number;
+                warning: number;
+                info: number;
+                top_devices: {
+                    /** Format: int64 */
+                    device_id: number;
+                    device_name: string;
+                    total: number;
+                    critical: number;
+                    warning: number;
+                    info: number;
+                }[];
+            };
+            resources: {
+                /** Format: int64 */
+                device_id: number;
+                device_name: string;
+                cpu: components["schemas"]["ReportStat"];
+                mem: components["schemas"]["ReportStat"];
+                disk: components["schemas"]["ReportStat"];
+            }[];
+            disk_forecasts: {
+                /** Format: int64 */
+                device_id: number;
+                device_name: string;
+                mount: string;
+                days: number;
+            }[];
+            expiring: {
+                /** Format: int64 */
+                probe_id: number;
+                name: string;
+                /** @enum {string} */
+                kind: "tls" | "domain";
+                /**
+                 * Format: int64
+                 * @description 0 for probes run by the hub.
+                 */
+                device_id: number;
+                device_name: string;
+                days_left: number;
+            }[];
+            traffic: {
+                /** Format: int64 */
+                device_id: number;
+                device_name: string;
+                /** Format: int64 */
+                cycle_start: number;
+                /** Format: int64 */
+                used_bytes: number;
+                /**
+                 * Format: int64
+                 * @description 0 means no quota.
+                 */
+                quota_bytes: number;
+                percent: number | null;
+            }[];
+        };
+        ReportHistory: {
+            items: components["schemas"]["ReportDoc"][];
+            next_cursor: string | null;
         };
     };
     responses: {
@@ -6680,6 +6941,224 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listReports: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Reports, ordered by id (never paged; next_cursor is always null). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createReport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReportInput"];
+            };
+        };
+        responses: {
+            /** @description Report created. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Report"];
+                };
+            };
+            /** @description `bad_request`: see the description. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateReport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReportInput"];
+            };
+        };
+        responses: {
+            /** @description Updated report. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Report"];
+                };
+            };
+            /** @description `bad_request`: see createReport. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `not_found`: no such report. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteReport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Report deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `not_found`: no such report. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    sendReportNow: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The generated report. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportDoc"];
+                };
+            };
+            /** @description `not_found`: no such report (or it was deleted while it was generated). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /**
+             * @description Nothing was generated or sent:
+             *     `report_disabled`: the report is disabled (enable it first; a report whose last channel was deleted is disabled);
+             *     `rolling_up`: the latest period ended less than 2 hours ago or its data is still being rolled up;
+             *     `report_changed`: the report was edited while it was generated;
+             *     `invalid_schedule`: the stored schedule or time zone is invalid (save the report again).
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `rate_limited`: the report was sent on request less than a minute ago; nothing was sent. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getReportHistory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Stored reports (never paged; next_cursor is always null). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportHistory"];
+                };
+            };
+            /** @description `not_found`: no such report. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
             };
             default: components["responses"]["Error"];
         };

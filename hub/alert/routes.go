@@ -66,10 +66,15 @@ func username(r *http.Request) string {
 	return ""
 }
 
-// checkScope validates the scope of a rule or silence and returns the
-// canonical scope value: a group name without surrounding spaces, a device id
-// in plain decimal.
+// checkScope validates the scope of a rule or silence (see CheckScope).
 func (e *Engine) checkScope(ctx context.Context, scopeType, scopeValue string) (string, error) {
+	return CheckScope(ctx, e.st, scopeType, scopeValue)
+}
+
+// CheckScope validates the scope of a rule, silence or report and returns
+// the canonical scope value: a group name without surrounding spaces, a
+// device id in plain decimal. An invalid scope is a 400 bad_request API error.
+func CheckScope(ctx context.Context, st *store.Store, scopeType, scopeValue string) (string, error) {
 	switch scopeType {
 	case "global":
 		if scopeValue != "" {
@@ -87,7 +92,7 @@ func (e *Engine) checkScope(ctx context.Context, scopeType, scopeValue string) (
 		if err != nil || id <= 0 {
 			return "", badRequest("scope_value must be a device id")
 		}
-		if _, err := e.st.GetDevice(ctx, id); errors.Is(err, store.ErrNotFound) {
+		if _, err := st.GetDevice(ctx, id); errors.Is(err, store.ErrNotFound) {
 			return "", badRequest("device %d does not exist", id)
 		} else if err != nil {
 			return "", err

@@ -47,6 +47,8 @@ tags:
   - name: integrations
   - name: mobile
     description: Phone app pairing, sign-in, push registration and widget summary.
+  - name: reports
+    description: Scheduled weekly and monthly reports.
 
 paths:
   /healthz:
@@ -2468,6 +2470,154 @@ paths:
           description: Revoked.
         default: { $ref: "#/components/responses/Error" }
 
+  /api/v1/reports:
+    get:
+      tags: [reports]
+      operationId: listReports
+      summary: Periodic reports
+      x-min-role: operator
+      responses:
+        "200":
+          description: Reports, ordered by id (never paged; next_cursor is always null).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReportList" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      tags: [reports]
+      operationId: createReport
+      summary: Create a weekly or monthly report
+      description: |
+        400 `bad_request` for an invalid field: a name that is empty or longer than 100 bytes
+        once control characters and surrounding spaces are removed, a send day outside 1-28,
+        a weekday outside 1-7, a minute outside 0-1439, a time zone that is not a canonical
+        IANA name, an unknown locale, an invalid scope, a channel id that does not exist, or
+        a channel list naming only `app` channels (the phone app does not receive reports).
+      x-min-role: operator
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ReportInput" }
+      responses:
+        "201":
+          description: Report created.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Report" }
+        "400":
+          description: "`bad_request`: see the description."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/v1/reports/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    put:
+      tags: [reports]
+      operationId: updateReport
+      summary: Replace a report definition (created_at and last_sent_at are kept)
+      description: The body is validated like createReport's. 404 `not_found` for an unknown report.
+      x-min-role: operator
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ReportInput" }
+      responses:
+        "200":
+          description: Updated report.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Report" }
+        "400":
+          description: "`bad_request`: see createReport."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: "`not_found`: no such report."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [reports]
+      operationId: deleteReport
+      summary: Delete a report and its stored history
+      x-min-role: operator
+      responses:
+        "204": { description: Report deleted. }
+        "404":
+          description: "`not_found`: no such report."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/v1/reports/{id}/send-now:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [reports]
+      operationId: sendReportNow
+      summary: Generate the report of the last complete period and send it now
+      description: |
+        No request body. Stores the document in the history (replacing a stored one of the same
+        period). Does not change last_sent_at, so the next scheduled send still happens. The
+        answer can take a few seconds when the scheduler is generating reports at the same time.
+      x-min-role: operator
+      responses:
+        "200":
+          description: The generated report.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReportDoc" }
+        "404":
+          description: "`not_found`: no such report (or it was deleted while it was generated)."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: |
+            Nothing was generated or sent:
+            `report_disabled`: the report is disabled (enable it first; a report whose last channel was deleted is disabled);
+            `rolling_up`: the latest period ended less than 2 hours ago or its data is still being rolled up;
+            `report_changed`: the report was edited while it was generated;
+            `invalid_schedule`: the stored schedule or time zone is invalid (save the report again).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429":
+          description: "`rate_limited`: the report was sent on request less than a minute ago; nothing was sent."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/v1/reports/{id}/history:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [reports]
+      operationId: getReportHistory
+      summary: The last 12 generated reports, newest period first
+      x-min-role: operator
+      responses:
+        "200":
+          description: Stored reports (never paged; next_cursor is always null).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReportHistory" }
+        "404":
+          description: "`not_found`: no such report."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
 components:
   securitySchemes:
     cookieAuth:
@@ -4619,3 +4769,168 @@ components:
           maxItems: 100
           items: { type: integer, format: int64, minimum: 1 }
         relay: { type: string, description: "Base URL of a push relay, e.g. https://relay.example.com: http(s)://host[:port][/path] without user info, query or fragment. It is not masked in responses, so never put credentials in it. Only an administrator may set it." }
+
+    Report:
+      type: object
+      required: [id, name, period, send_weekday, send_day, send_minute, tz, scope_type, scope_value, channel_ids, locale, enabled, last_sent_at, created_at]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        period: { type: string, enum: [weekly, monthly] }
+        send_weekday: { type: integer, minimum: 1, maximum: 7, description: "Weekly reports, 1 is Monday." }
+        send_day: { type: integer, minimum: 1, maximum: 28, description: "Monthly reports, day of the month." }
+        send_minute: { type: integer, minimum: 0, maximum: 1439, description: "Minute of the local day; 540 is 09:00." }
+        tz: { type: string, description: IANA time zone name. }
+        scope_type: { type: string, enum: [global, group, device] }
+        scope_value: { type: string, description: "Empty for global, the group name, or the device id." }
+        channel_ids:
+          type: array
+          description: Empty means every enabled channel.
+          items: { type: integer, format: int64 }
+        locale: { type: string, description: 'A language of hub/report/locale.go: "en" or "zh-CN".' }
+        enabled: { type: boolean }
+        last_sent_at: { type: integer, format: int64, nullable: true, description: Time of the last scheduled send; send-now does not change it. }
+        created_at: { type: integer, format: int64 }
+
+    ReportInput:
+      type: object
+      required: [name, period, scope_type]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100, description: At most 100 bytes after removing control characters and surrounding spaces. }
+        period: { type: string, enum: [weekly, monthly] }
+        send_weekday: { type: integer, minimum: 0, maximum: 7, description: 0 or omitted means 1 (Monday). }
+        send_day: { type: integer, minimum: 0, maximum: 28, description: 0 or omitted means 1. }
+        send_minute: { type: integer, minimum: 0, maximum: 1439, description: "Omitted means 540 (09:00)." }
+        tz: { type: string, description: Canonical IANA time zone name (not "Local"); empty or omitted means UTC. }
+        scope_type: { type: string, enum: [global, group, device] }
+        scope_value: { type: string, description: "Empty for global, a group name of 1-64 bytes, or the id of an existing device." }
+        channel_ids:
+          type: array
+          description: Ids of existing channels; empty or omitted means every enabled channel. Must not name only app channels.
+          items: { type: integer, format: int64 }
+        locale: { type: string, description: '"en" or "zh-CN"; empty or omitted means "en".' }
+        enabled: { type: boolean, default: true }
+
+    ReportList:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Report" }
+        next_cursor: { type: string, nullable: true }
+
+    ReportStat:
+      type: object
+      required: [avg, peak, avg_change, peak_change]
+      properties:
+        avg: { type: number, nullable: true }
+        peak: { type: number, nullable: true }
+        avg_change: { type: number, nullable: true, description: Percentage points against the previous period. }
+        peak_change: { type: number, nullable: true }
+
+    ReportDoc:
+      type: object
+      description: One generated report. Every number is computed from the same queries the panel uses for the same period.
+      required: [version, report_id, name, period, tz, locale, scope_type, scope_value, scope_name, period_start, period_end, prev_start, generated_at, device_count, availability, alerts, resources, disk_forecasts, expiring, traffic]
+      properties:
+        version: { type: integer }
+        report_id: { type: integer, format: int64 }
+        name: { type: string }
+        period: { type: string, enum: [weekly, monthly] }
+        tz: { type: string }
+        locale: { type: string }
+        scope_type: { type: string, enum: [global, group, device] }
+        scope_value: { type: string }
+        scope_name: { type: string, description: Group or device name; empty for the global scope. }
+        period_start: { type: integer, format: int64, description: "Inclusive, Unix ms." }
+        period_end: { type: integer, format: int64, description: "Exclusive, Unix ms." }
+        prev_start: { type: integer, format: int64, description: "Start of the previous period, which ends at period_start." }
+        generated_at: { type: integer, format: int64 }
+        device_count: { type: integer }
+        availability:
+          type: array
+          description: Lowest first, floored to two decimals like the status pages; devices that did not exist during the period or never connected are left out.
+          items:
+            type: object
+            required: [device_id, device_name, percent]
+            properties:
+              device_id: { type: integer, format: int64 }
+              device_name: { type: string }
+              percent: { type: number }
+        alerts:
+          type: object
+          required: [total, critical, warning, info, top_devices]
+          properties:
+            total: { type: integer }
+            critical: { type: integer }
+            warning: { type: integer }
+            info: { type: integer }
+            top_devices:
+              type: array
+              maxItems: 5
+              items:
+                type: object
+                required: [device_id, device_name, total, critical, warning, info]
+                properties:
+                  device_id: { type: integer, format: int64 }
+                  device_name: { type: string }
+                  total: { type: integer }
+                  critical: { type: integer }
+                  warning: { type: integer }
+                  info: { type: integer }
+        resources:
+          type: array
+          items:
+            type: object
+            required: [device_id, device_name, cpu, mem, disk]
+            properties:
+              device_id: { type: integer, format: int64 }
+              device_name: { type: string }
+              cpu: { $ref: "#/components/schemas/ReportStat" }
+              mem: { $ref: "#/components/schemas/ReportStat" }
+              disk: { $ref: "#/components/schemas/ReportStat" }
+        disk_forecasts:
+          type: array
+          items:
+            type: object
+            required: [device_id, device_name, mount, days]
+            properties:
+              device_id: { type: integer, format: int64 }
+              device_name: { type: string }
+              mount: { type: string }
+              days: { type: number }
+        expiring:
+          type: array
+          items:
+            type: object
+            required: [probe_id, name, kind, device_id, device_name, days_left]
+            properties:
+              probe_id: { type: integer, format: int64 }
+              name: { type: string }
+              kind: { type: string, enum: [tls, domain] }
+              device_id: { type: integer, format: int64, description: 0 for probes run by the hub. }
+              device_name: { type: string }
+              days_left: { type: number }
+        traffic:
+          type: array
+          items:
+            type: object
+            required: [device_id, device_name, cycle_start, used_bytes, quota_bytes, percent]
+            properties:
+              device_id: { type: integer, format: int64 }
+              device_name: { type: string }
+              cycle_start: { type: integer, format: int64 }
+              used_bytes: { type: integer, format: int64 }
+              quota_bytes: { type: integer, format: int64, description: 0 means no quota. }
+              percent: { type: number, nullable: true }
+
+    ReportHistory:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          maxItems: 12
+          items: { $ref: "#/components/schemas/ReportDoc" }
+        next_cursor: { type: string, nullable: true }

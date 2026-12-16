@@ -80,11 +80,14 @@ func toRuleJSON(r *store.AlertRule) ruleJSON {
 	}
 }
 
-// cleanName is a rule or channel name as stored and shown: without control
-// or bidi characters, trimmed. The callers' byte limits apply afterwards;
-// the rune cap here only bounds the work on an oversized input, which the
-// limit then refuses.
-func cleanName(s string) string { return strings.TrimSpace(display.Clean(s, 1024)) }
+// cleanName is a rule or channel name as stored and shown (see CleanName).
+func cleanName(s string) string { return CleanName(s) }
+
+// CleanName is a rule, channel or report name as stored and shown: without
+// control or bidi characters, trimmed. The callers' byte limits apply
+// afterwards; the rune cap here only bounds the work on an oversized input,
+// which the limit then refuses.
+func CleanName(s string) string { return strings.TrimSpace(display.Clean(s, 1024)) }
 
 // finite reports whether f is neither NaN nor an infinity. JSON cannot carry
 // those values; the check guards every comparison below anyway.

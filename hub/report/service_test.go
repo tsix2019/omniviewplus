@@ -1,9 +1,11 @@
 package report
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"reflect"
 	"strconv"
 	"strings"
@@ -49,6 +51,8 @@ func TestDecide(t *testing.T) {
 		// New York, Sundays 01:30 on 2027-11-07: sent at the first 01:30, not again at the second.
 		{"autumn overlap", Schedule{Period: "weekly", Weekday: 7, Minute: 90}, "America/New_York", 0, i64(1825565400000), 1825569000000, false, 1825565400000},
 		{"monthly on the 28th", Schedule{Period: "monthly", Day: 28, Minute: 540}, "America/New_York", 0, nil, 1803823200000, true, 1803823200000},
+		// A schedule without slots (weekday 0): LastDue is the zero time, never due.
+		{"no slot", Schedule{Period: "weekly", Weekday: 0, Minute: 540}, "UTC", 0, nil, slot, false, time.Time{}.UnixMilli()},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -96,8 +100,10 @@ func (f *fakeSender) one(t *testing.T) sentMsg {
 }
 
 // schedEnv is a store with the fixture data, one weekly report (Mondays
-// 09:00 UTC, zh-CN, channels 4 and 2) and a service on a fake clock.
+// 09:00 UTC, zh-CN, channels 4 and 2) and a service on a fake clock. The
+// service's log goes to logs instead of the test output.
 type schedEnv struct {
+	logs *syncBuffer
 	st   *store.Store
 	f    fixture
 	clk  *clock.Fake
@@ -111,7 +117,7 @@ func newSchedEnv(t *testing.T) *schedEnv {
 	t.Helper()
 	st := openStore(t)
 	f := seedFixture(t, st)
-	e := &schedEnv{st: st, f: f, out: newFakeSender(), slot: f.now}
+	e := &schedEnv{logs: captureLog(t), st: st, f: f, out: newFakeSender(), slot: f.now}
 	e.clk = clock.NewFake(e.slot.Add(-time.Minute))
 	e.svc = NewService(st, e.out, e.clk, "https://ovp.example.com/")
 	id, err := st.CreateReport(context.Background(), &store.Report{Name: "Weekly ops", Period: "weekly", SendWeekday: 1,
@@ -125,6 +131,35 @@ func newSchedEnv(t *testing.T) *schedEnv {
 	// the P5-h tests move the mark back.
 	e.setRollupMark(t, f.end+365*24*hourMS)
 	return e
+}
+
+// syncBuffer is a bytes.Buffer safe for the concurrent writes of a logger.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.b.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.b.String()
+}
+
+// captureLog sends the default slog logger to a buffer until the test ends
+// (no test of this package runs in parallel).
+func captureLog(t *testing.T) *syncBuffer {
+	t.Helper()
+	buf := &syncBuffer{}
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	return buf
 }
 
 // setRollupMark stores the hourly rollup watermark the maintenance runner
@@ -347,12 +382,38 @@ func TestTickPostponedPastCatchUpIsSkipped(t *testing.T) {
 	e.svc.Tick(ctx)
 	e.out.none(t)
 
-	e.setRollupMark(t, e.f.end+15*hourMS)
-	e.clk.Advance(time.Minute) // 15:01: the window has closed
+	e.clk.Advance(time.Minute) // 15:01: the window has closed, the rollup is still stuck
 	e.svc.Tick(ctx)
 	e.out.none(t)
 	if got := e.lastSent(t); got != nil || len(e.history(t)) != 0 {
 		t.Fatalf("a skipped report was recorded: last_sent_at %v, %d documents", got, len(e.history(t)))
+	}
+	// The skip names the rollup as its cause, so that a stalled maintenance
+	// runner can be found from the log.
+	if logs := e.logs.String(); !strings.Contains(logs, "scheduled send skipped") ||
+		!strings.Contains(logs, "check the maintenance runner") || !strings.Contains(logs, "rollup_mark=") {
+		t.Fatalf("the skip does not name the rollup:\n%s", logs)
+	}
+
+	e.setRollupMark(t, e.f.end+15*hourMS)
+	e.clk.Advance(time.Minute) // 15:02: rolled up now, but too late
+	e.svc.Tick(ctx)
+	e.out.none(t)
+	if got := e.lastSent(t); got != nil || len(e.history(t)) != 0 {
+		t.Fatalf("a skipped report was recorded: last_sent_at %v, %d documents", got, len(e.history(t)))
+	}
+}
+
+// TestTickSkipWithoutRollupCause: a slot missed while the hub was down,
+// with the rollup caught up, is logged without blaming the rollup.
+func TestTickSkipWithoutRollupCause(t *testing.T) {
+	e := newSchedEnv(t)
+	e.restart(e.slot.Add(CatchUp + time.Minute))
+	e.svc.Tick(context.Background())
+	e.out.none(t)
+	logs := e.logs.String()
+	if !strings.Contains(logs, "scheduled send skipped") || strings.Contains(logs, "maintenance runner") {
+		t.Fatalf("log:\n%s", logs)
 	}
 }
 

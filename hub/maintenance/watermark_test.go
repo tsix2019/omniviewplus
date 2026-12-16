@@ -2,6 +2,7 @@ package maintenance
 
 import (
 	"context"
+	"errors"
 	"testing"
 )
 
@@ -28,5 +29,43 @@ func TestHourlyRollupMark(t *testing.T) {
 	}
 	if _, ok, err := HourlyRollupMark(ctx, st); err != nil || ok {
 		t.Fatalf("garbage mark: ok = %v, err = %v", ok, err)
+	}
+}
+
+// TestFirstRollup: FirstRollup is closed by the first Tick, after its
+// rollups have recorded the watermark, and also when a rollup fails.
+func TestFirstRollup(t *testing.T) {
+	st, clk := newStore(t)
+	ctx := context.Background()
+	r := newRunner(t, st, clk, nil)
+	select {
+	case <-r.FirstRollup():
+		t.Fatal("FirstRollup is closed before any Tick")
+	default:
+	}
+	if err := r.Tick(ctx, at(t0+2*hourMS+30_000)); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-r.FirstRollup():
+	default:
+		t.Fatal("FirstRollup is still open after the first Tick")
+	}
+	if _, ok, err := HourlyRollupMark(ctx, st); err != nil || !ok {
+		t.Fatalf("no watermark when FirstRollup closed: ok = %v, err = %v", ok, err)
+	}
+	if err := r.Tick(ctx, at(t0+3*hourMS)); err != nil { // a second Tick does not close it again (no panic)
+		t.Fatal(err)
+	}
+
+	failing := newRunner(t, st, clk, nil)
+	failing.roll1m = func(context.Context, int64, int64) error { return errors.New("injected") }
+	if err := failing.Tick(ctx, at(t0+4*hourMS)); err == nil {
+		t.Fatal("the injected rollup failure was not returned")
+	}
+	select {
+	case <-failing.FirstRollup():
+	default:
+		t.Fatal("FirstRollup is still open after a Tick whose rollup failed")
 	}
 }

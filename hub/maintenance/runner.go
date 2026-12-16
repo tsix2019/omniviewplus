@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/tsix2019/omniviewplus/hub/store"
@@ -77,6 +78,9 @@ type Runner struct {
 	lastRetention time.Time
 	lastBackup    time.Time
 	backupRetryAt time.Time // no scheduled backup before this after a failure
+
+	firstRollup     chan struct{} // closed once the first Tick has run its rollups
+	firstRollupOnce sync.Once
 }
 
 func New(o Options) *Runner {
@@ -90,8 +94,15 @@ func New(o Options) *Runner {
 	return &Runner{
 		o: o, log: log,
 		rollRaw: o.Store.RollupRawTo1m, roll1m: o.Store.Rollup1mTo1h, rollProbes: o.Store.RollupProbesTo1h,
+		firstRollup: make(chan struct{}),
 	}
 }
+
+// FirstRollup is closed once the first Tick has run its rollups, whether
+// they succeeded or not. Readers of the rollup watermarks (the report
+// scheduler) wait for it after a start, so that they do not judge by the
+// watermark left from before a downtime.
+func (r *Runner) FirstRollup() <-chan struct{} { return r.firstRollup }
 
 // Run ticks once right away (this is the catch-up after a restart) and then
 // once a minute until ctx is done. A Tick that takes longer than a minute
@@ -118,6 +129,7 @@ func (r *Runner) Tick(ctx context.Context, now time.Time) error {
 	var errs []error
 	errs = append(errs, r.diskGuard())
 	errs = append(errs, r.rollup(ctx, now))
+	r.firstRollupOnce.Do(func() { close(r.firstRollup) })
 	if r.lastRetention.IsZero() || now.Sub(r.lastRetention) >= retentionEvery {
 		r.lastRetention = now
 		errs = append(errs, r.retention(ctx, now))

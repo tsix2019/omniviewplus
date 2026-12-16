@@ -168,6 +168,10 @@ func seedOneOfEach(t *testing.T, dir string) {
 	one("status page", id, err)
 	id, err = st.CreateStatusIncident(ctx, &store.StatusIncident{PageID: 1, Title: "i", Status: "investigating"}, now)
 	one("status incident", id, err)
+	// Disabled, so that send-now answers 409 report_disabled and sends nothing.
+	id, err = st.CreateReport(ctx, &store.Report{Name: "r", Period: "weekly", SendWeekday: 1, SendDay: 1, SendMinute: 540,
+		TZ: "UTC", ScopeType: "global", Locale: "en", Enabled: false, CreatedAt: now})
+	one("report", id, err)
 	// Two phones of the administrator: 1 for /me/mobile-devices/{id}, 2 for
 	// /users/{id}/mobile-devices/{device_id}; each route removes its own.
 	for n := int64(1); n <= 2; n++ {

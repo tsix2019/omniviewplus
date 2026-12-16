@@ -29,6 +29,7 @@ import (
 	"github.com/tsix2019/omniviewplus/hub/notify"
 	"github.com/tsix2019/omniviewplus/hub/prober"
 	"github.com/tsix2019/omniviewplus/hub/promexport"
+	reportsvc "github.com/tsix2019/omniviewplus/hub/report" // "report" is the doctor's type in admin.go
 	"github.com/tsix2019/omniviewplus/hub/secret"
 	"github.com/tsix2019/omniviewplus/hub/sso"
 	"github.com/tsix2019/omniviewplus/hub/statuspage"
@@ -311,6 +312,12 @@ func (a *app) serve(ctx context.Context) (err error) {
 	engine.RegisterRoutes(a.api)
 	a.background(engine.Run)
 
+	// Periodic reports (phase 5 plan 2): sent through the same dispatcher
+	// as alerts. The scheduler is started below, once the maintenance
+	// runner has rolled up.
+	reports := reportsvc.NewService(a.st, disp, a.clk, a.cfg.PublicURL)
+	reports.RegisterRoutes(a.api)
+
 	// Phase 4: the phone app's routes (pairing, sign-in, push registration,
 	// the list of paired phones). The app channel is on disp above.
 	// push_available is per user: disp knows the app channels and opens
@@ -492,6 +499,19 @@ func (a *app) serve(ctx context.Context) (err error) {
 		BackupKeep:      cfg.Backup.Keep,
 	})
 	a.background(m.Run)
+	// The report scheduler checks every minute. It starts after the
+	// maintenance runner's first rollup pass: a report waits until the
+	// hourly rollup has passed its period (decision P5-h), and before that
+	// pass the watermark is the one left from before a downtime, which
+	// would postpone a catch-up send by a minute, past its window if the
+	// hub came back in the window's last minute.
+	a.background(func(ctx context.Context) {
+		select {
+		case <-m.FirstRollup():
+			reports.Run(ctx)
+		case <-ctx.Done():
+		}
+	})
 
 	if testOnAPI != nil {
 		testOnAPI(a.api)
