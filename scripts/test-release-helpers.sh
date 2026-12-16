@@ -136,7 +136,8 @@ FAKE_DOCKER_LOG="$work/docker.log"
 export FAKE_DOCKER_LOG
 
 # feed OUT: two 24.10 and one 25.12 architecture, as assemble-feed.sh lays
-# them out; the luci package of 24.10 differs between architectures.
+# them out; the luci package of 24.10 differs between architectures. The
+# optional omniviewplus-agent-clients is, like luci-*, one asset per series.
 feed() {
   o=$1
   rm -rf "$o"
@@ -145,6 +146,7 @@ feed() {
     mkdir -p "$f"
     echo "agent $a" >"$f/omniviewplus-agent_0.5.0-r1_$a.ipk"
     echo "luci $a" >"$f/luci-app-omniviewplus_0.5.0-r1_all.ipk"
+    echo "clients $a" >"$f/omniviewplus-agent-clients_0.5.0-r1_all.ipk"
     for p in "$f"/*.ipk; do
       printf 'Package: %s\nVersion: 0.5.0-r1\nFilename: %s\nSize: 1\nSHA256sum: %s\nDescription: x\n\n' \
         "$(basename "$p" | cut -d _ -f 1)" "$(basename "$p")" "$(sha256sum "$p" | cut -d ' ' -f 1)"
@@ -155,11 +157,14 @@ feed() {
   echo adb >"$f/packages.adb"
   echo "agent apk" >"$f/omniviewplus-agent-0.5.0-r1.apk"
   echo "luci apk" >"$f/luci-app-omniviewplus-0.5.0-r1.apk"
+  echo "clients apk" >"$f/omniviewplus-agent-clients-0.5.0-r1.apk"
   cp "$o/openwrt/24.10/x86_64/omniviewplus-agent_0.5.0-r1_x86_64.ipk" "$o/assets/openwrt-24.10_x86_64_omniviewplus-agent_0.5.0-r1_x86_64.ipk"
   cp "$o/openwrt/24.10/mipsel_24kc/omniviewplus-agent_0.5.0-r1_mipsel_24kc.ipk" "$o/assets/openwrt-24.10_mipsel_24kc_omniviewplus-agent_0.5.0-r1_mipsel_24kc.ipk"
   cp "$o/openwrt/24.10/mipsel_24kc/luci-app-omniviewplus_0.5.0-r1_all.ipk" "$o/assets/openwrt-24.10_luci-app-omniviewplus_0.5.0-r1_all.ipk"
   cp "$f/omniviewplus-agent-0.5.0-r1.apk" "$o/assets/openwrt-25.12_x86_64_omniviewplus-agent-0.5.0-r1.apk"
   cp "$f/luci-app-omniviewplus-0.5.0-r1.apk" "$o/assets/openwrt-25.12_luci-app-omniviewplus-0.5.0-r1.apk"
+  cp "$o/openwrt/24.10/x86_64/omniviewplus-agent-clients_0.5.0-r1_all.ipk" "$o/assets/openwrt-24.10_omniviewplus-agent-clients_0.5.0-r1_all.ipk"
+  cp "$f/omniviewplus-agent-clients-0.5.0-r1.apk" "$o/assets/openwrt-25.12_omniviewplus-agent-clients-0.5.0-r1.apk"
 }
 ca() {
   PATH="$work/bin:$PATH" sh "$here/check-openwrt-assets.sh" "$@"
@@ -173,7 +178,7 @@ assets_refused() {
 feed "$work/out1"
 : >"$FAKE_DOCKER_LOG"
 ca "$work/out1" >"$work/out" 2>&1 || fail "check-openwrt-assets refused a good feed: $(cat "$work/out")"
-grep -q '5 single packages match' "$work/out" || fail "check-openwrt-assets: $(cat "$work/out")"
+grep -q '7 single packages match' "$work/out" || fail "check-openwrt-assets: $(cat "$work/out")"
 grep -q -- '--network none' "$FAKE_DOCKER_LOG" || fail "the apk check does not run without network"
 grep -q 'openwrt/sdk:x86_64-v25.12.6@sha256:' "$FAKE_DOCKER_LOG" || fail "the apk check does not use the pinned image: $(cat "$FAKE_DOCKER_LOG")"
 echo "ok   check-openwrt-assets.sh accepts a good feed"
@@ -186,6 +191,10 @@ assets_refused "an extra asset" "not hold exactly one file per package"
 feed "$work/out1"
 rm "$work/out1/assets/openwrt-25.12_luci-app-omniviewplus-0.5.0-r1.apk"
 assets_refused "a missing asset" "not hold exactly one file per package"
+feed "$work/out1"
+mv "$work/out1/assets/openwrt-25.12_omniviewplus-agent-clients-0.5.0-r1.apk" \
+  "$work/out1/assets/openwrt-25.12_x86_64_omniviewplus-agent-clients-0.5.0-r1.apk"
+assets_refused "omniviewplus-agent-clients named per architecture" "not hold exactly one file per package"
 feed "$work/out1"
 # Feed file and asset swapped together: only the signed index tells.
 echo evil >"$work/out1/openwrt/24.10/x86_64/omniviewplus-agent_0.5.0-r1_x86_64.ipk"

@@ -80,7 +80,7 @@ not_starting() {
 
 start_service() {
 	local enabled hub token enroll_token name collectors probe_allow probe_write
-	local ca_file github_mirror wan_ping_targets log_level
+	local ca_file github_mirror wan_ping_targets log_level clients
 
 	config_load omniviewplus
 	config_get_bool enabled main enabled 0
@@ -95,6 +95,9 @@ start_service() {
 	config_get github_mirror main github_mirror ''
 	config_get wan_ping_targets main wan_ping_targets ''
 	config_get log_level main log_level 'info'
+	# Per-client traffic. The option exists only while the optional package
+	# omniviewplus-agent-clients is installed; missing means off.
+	config_get_bool clients main clients 0
 
 	if [ "$enabled" != 1 ]; then
 		rm -f "$SECRETS_FILE"
@@ -157,6 +160,11 @@ start_service() {
 	add_env OVP_GITHUB_MIRROR "$github_mirror"
 	add_env OVP_WAN_PING_TARGETS "$wan_ping_targets"
 	add_env OVP_LOG_LEVEL "$log_level"
+	if [ "$clients" = 1 ]; then
+		add_env OVP_CLIENTS true
+	else
+		add_env OVP_CLIENTS false
+	fi
 	procd_set_param file /etc/config/omniviewplus
 	# The agent exits only on a configuration error or a crash; it retries
 	# an unreachable hub itself. procd restarts it 5 s after an exit. An

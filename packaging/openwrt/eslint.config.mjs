@@ -15,10 +15,12 @@ const luciGlobals = {
   poll: 'readonly',
   rpc: 'readonly',
   uci: 'readonly',
+  ui: 'readonly',
   util: 'readonly',
   document: 'readonly',
   window: 'readonly',
   Promise: 'readonly',
+  CustomEvent: 'readonly',
 }
 
 export default [

@@ -11,7 +11,12 @@
 #   OUT/openwrt/<series>/<arch>/      packages, index and signature
 #   OUT/openwrt/omniviewplus-usign.pub, OUT/openwrt/omniviewplus-apk.pem
 #   OUT/openwrt-feed.tar.gz           OUT/openwrt as one archive (release asset)
-#   OUT/assets/                       single packages with unique names (release assets)
+#   OUT/assets/                       single packages with unique names (release assets):
+#                                     openwrt-<series>_<arch>_<file>, and
+#                                     openwrt-<series>_<file> for the packages
+#                                     of architecture "all" that every build
+#                                     of a series makes (luci-*,
+#                                     omniviewplus-agent-clients)
 set -eu
 
 fail() {
@@ -68,8 +73,10 @@ for dir in "$art"/pkgs-*; do
   cp "$dir"/* "$dest/"
   for p in "$dir"/*."$ext"; do
     base=${p##*/}
+    # The agent's files are omniviewplus-agent_<version>... (ipk) and
+    # omniviewplus-agent-<version>... (apk): never omniviewplus-agent-clients.
     case "$base" in
-      luci-*) asset="openwrt-${series}_$base" ;;
+      luci-* | omniviewplus-agent-clients[-_]*) asset="openwrt-${series}_$base" ;;
       *) asset="openwrt-${series}_${arch}_$base" ;;
     esac
     [ -e "$out/assets/$asset" ] || cp "$p" "$out/assets/$asset"

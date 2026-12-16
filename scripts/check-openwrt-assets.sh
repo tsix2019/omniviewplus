@@ -12,8 +12,9 @@
 # Checks:
 # - OUT/assets holds exactly one file for every package name of the feed,
 #   named the way assemble-feed.sh names it (openwrt-<series>_<arch>_<file>,
-#   openwrt-<series>_<file> for the luci-* packages, which every architecture
-#   of a series builds), and nothing else;
+#   openwrt-<series>_<file> for the luci-* packages and
+#   omniviewplus-agent-clients, which every architecture of a series builds),
+#   and nothing else;
 # - each of them is byte for byte a package file of the feed with that name;
 # - 24.10 (opkg): every .ipk of a feed directory has exactly one stanza in
 #   that directory's signed Packages, with its file name and its SHA-256;
@@ -65,7 +66,7 @@ for d in "$feed"/24.10/* "$feed"/25.12/*; do
     [ -f "$p" ] || continue
     base=${p##*/}
     case "$base" in
-      luci-*) asset="openwrt-${series}_$base" ;;
+      luci-* | omniviewplus-agent-clients[-_]*) asset="openwrt-${series}_$base" ;;
       *) asset="openwrt-${series}_${arch}_$base" ;;
     esac
     printf '%s\n' "$asset" | grep -Eqx 'openwrt-[A-Za-z0-9._+~-]+' || fail "unexpected package file name $p"

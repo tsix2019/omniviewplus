@@ -20,6 +20,9 @@ async function page(config, reply = { running: false }) {
     const node = {
       tag, attrs: { ...(attrs ?? {}) }, style: {}, textContent: '',
       children: children == null ? [] : Array.isArray(children) ? children : [children],
+      loneString: typeof children === 'string',
+      dispatched: [],
+      dispatchEvent(ev) { this.dispatched.push(ev.type) },
       setAttribute(k, v) { this.attrs[k] = v },
     }
     if (node.attrs.style === 'display:none') node.style.display = 'none'
@@ -49,11 +52,18 @@ async function page(config, reply = { running: false }) {
   const form = makeForm(E, uci)
   const view = { extend: (proto) => proto }
   const _ = (s) => s
-  const proto = new Function('view', 'form', 'poll', 'rpc', 'uci', 'util', 'E', '_', 'L', viewSource)(
-    view, form, poll, rpc, uci, util, E, _, L)
+  // ui: showModal and hideModal record what the page asked for.
+  const modal = { open: null, hidden: 0 }
+  const ui = {
+    showModal: (title, children) => { modal.open = { title, children } },
+    hideModal: () => { modal.hidden++; modal.open = null },
+  }
+  class CustomEvent { constructor(type, init) { this.type = type; this.init = init } }
+  const proto = new Function('view', 'form', 'poll', 'rpc', 'uci', 'ui', 'util', 'E', '_', 'L', 'CustomEvent', viewSource)(
+    view, form, poll, rpc, uci, ui, util, E, _, L, CustomEvent)
   const data = await proto.load()
   const root = await proto.render(data)
-  return { root, nodes, state, polls, calls, map: form.lastMap, section: form.lastMap.s }
+  return { root, nodes, state, polls, calls, modal, form, map: form.lastMap, section: form.lastMap.s }
 }
 
 function makeForm(E, uci) {
@@ -82,6 +92,12 @@ function makeForm(E, uci) {
     }
     renderWidget(sid, index, cfgvalue) { return { placeholder: this.placeholder, value: cfgvalue } }
     checkDepends() { return true }
+    // The widget of this option (LuCI: AbstractValue.getUIElement), one per
+    // option here; setValue changes it without an event, as in ui.js.
+    getUIElement(sid) {
+      this.widget ??= { values: [], setValue(v) { this.values.push(v) }, node: E('div', {}, []) }
+      return this.widget
+    }
   }
   form.Value = class extends AbstractValue {}
   form.Flag = class extends AbstractValue {}
@@ -350,4 +366,59 @@ test('the footer links the project and the contact address', async () => {
   const hrefs = p.nodes.filter((n) => n.tag === 'a').map((n) => n.attrs.href)
   assert.ok(hrefs.includes('https://github.com/tsix2019/omniviewplus'))
   assert.ok(hrefs.includes('mailto:tsix2019@gmail.com'))
+})
+
+// Per-client traffic (optional package omniviewplus-agent-clients).
+function modalButton(p, label) {
+  const div = p.modal.open.children.find((n) => n.tag === 'div')
+  return div.children.find((n) => typeof n === 'object' && n.tag === 'button' && n.children[0] === label)
+}
+
+test('the per-client traffic switch shows only while the optional package added its option', async () => {
+  const p = await page({ enabled: '1', hub: 'https://mon.example.com' })
+  assert.equal('clients' in p.section.options, false)
+
+  for (const value of ['0', '1']) {
+    const q = await page({ enabled: '1', hub: 'https://mon.example.com', clients: value })
+    const o = q.section.options.clients
+    assert.ok(o instanceof q.form.Flag, value)
+    assert.equal(o.title, 'Report per-client traffic')
+    assert.equal(o.rmempty, false)
+    assert.equal(o.default, '0')
+    // Saving writes the box as it is, '0' included (rmempty = false).
+    q.section.form = { clients: '0' }
+    o.parse('main')
+    assert.equal(q.state.omniviewplus.main.clients, '0')
+  }
+})
+
+test('turning per-client traffic on asks first; Cancel unticks the box', async () => {
+  const p = await page({ enabled: '1', hub: 'https://mon.example.com', clients: '0' })
+  const o = p.section.options.clients
+
+  o.onchange(null, 'main', '0')
+  assert.equal(p.modal.open, null)
+
+  o.onchange(null, 'main', '1')
+  assert.equal(p.modal.open.title, 'Report per-client traffic?')
+  const text = p.modal.open.children.filter((n) => n.tag === 'p').map((n) => n.children.join(''))
+  assert.equal(text.length, 3)
+  assert.match(text[0], /MAC addresses, their IP addresses and host names/)
+  assert.match(text[1], /never appears on public status pages, in the Prometheus export or through MCP/)
+  assert.match(text[2], /allowed to monitor/)
+  // Text is passed as an array: a lone string would be parsed as HTML.
+  for (const n of p.nodes) assert.equal(n.loneString, false, n.tag)
+
+  modalButton(p, 'Cancel').attrs.click()
+  assert.deepEqual(o.getUIElement('main').values, ['0'])
+  // LuCI learns the new value, so ticking the box again asks again.
+  assert.deepEqual(o.getUIElement('main').node.dispatched, ['widget-change'])
+  assert.equal(p.modal.open, null)
+  assert.equal(p.modal.hidden, 1)
+
+  o.onchange(null, 'main', '1')
+  modalButton(p, 'Turn on').attrs.click()
+  assert.deepEqual(o.getUIElement('main').values, ['0'])
+  assert.equal(p.modal.open, null)
+  assert.equal(p.modal.hidden, 2)
 })

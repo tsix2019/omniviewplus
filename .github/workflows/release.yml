@@ -449,6 +449,7 @@ jobs:
           sums=openwrt-input/published/SHA256SUMS
           sh packaging/openwrt/update-hashes.sh "$version" --sums "$sums" --sig openwrt-input/published/SHA256SUMS.sig
           sh packaging/openwrt/scripts/set-luci-version.sh "$version"
+          sh packaging/openwrt/scripts/set-luci-version.sh "$version" packaging/openwrt/omniviewplus-agent-clients/Makefile
           mkdir feed-dl feed-src
           for f in openwrt-input/dist/ovp-agent_*_linux_*.tar.gz; do
             name=${f##*/}
@@ -463,13 +464,15 @@ jobs:
           # One archive per architecture the agent package knows.
           want=$(grep -c '^OVP_HASH_' packaging/openwrt/omniviewplus-agent/Makefile)
           test "$(find feed-dl -type f -name "ovp-agent_${version}_linux_*.tar.gz" | wc -l)" -eq "$want"
-          cp -R packaging/openwrt/omniviewplus-agent packaging/openwrt/luci-app-omniviewplus feed-src/
+          cp -R packaging/openwrt/omniviewplus-agent packaging/openwrt/luci-app-omniviewplus \
+            packaging/openwrt/omniviewplus-agent-clients feed-src/
           grep -E '^PKG_VERSION:=' feed-src/*/Makefile
           echo "version=$version" >>"$GITHUB_OUTPUT"
 
       # The number of OpenWrt release files follows from targets.txt: one
-      # agent package per build, luci-app-omniviewplus and its zh-cn
-      # translation once per feed series, and openwrt-feed.tar.gz.
+      # agent package per build, luci-app-omniviewplus, its zh-cn translation
+      # and omniviewplus-agent-clients once per feed series, and
+      # openwrt-feed.tar.gz.
       - name: Build matrix
         id: matrix
         run: |
@@ -480,7 +483,7 @@ jobs:
           echo "$builds builds in $series feed series"
           {
             echo "matrix=$matrix"
-            echo "assets=$((builds + 2 * series + 1))"
+            echo "assets=$((builds + 3 * series + 1))"
           } >>"$GITHUB_OUTPUT"
 
       - name: Collect the public keys

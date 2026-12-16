@@ -231,7 +231,7 @@ jobs:
           # The OpenWrt init script and its test declare shell=dash: BusyBox ash has local.
           shellcheck -x packaging/openwrt/omniviewplus-agent/files/omniviewplus.init packaging/openwrt/omniviewplus-agent/test/init_test.sh packaging/openwrt/omniviewplus-agent/test/sdk_test.sh packaging/openwrt/omniviewplus-agent/test/rootfs_check.sh packaging/openwrt/omniviewplus-agent/test/depends_test.sh packaging/openwrt/omniviewplus-agent/test/images.sh
           # The OpenWrt feed, LuCI and iStore test and helper scripts, and the site's feed script.
-          shellcheck -s sh packaging/openwrt/tests/rootfs-test.sh packaging/openwrt/luci-app-omniviewplus/tests/rpcd/run.sh packaging/istore/check.sh packaging/istore/make-logo.sh packaging/istore/app-meta-omniviewplus/config.sh scripts/site-add-openwrt-feed.sh scripts/test-site-add-openwrt-feed.sh
+          shellcheck -s sh packaging/openwrt/tests/rootfs-test.sh packaging/openwrt/tests/clients.sh packaging/openwrt/omniviewplus-agent-clients/files/omniviewplus-clients.defaults packaging/openwrt/luci-app-omniviewplus/tests/rpcd/run.sh packaging/istore/check.sh packaging/istore/make-logo.sh packaging/istore/app-meta-omniviewplus/config.sh scripts/site-add-openwrt-feed.sh scripts/test-site-add-openwrt-feed.sh
           # The NAS packaging scripts (phase 3 plan 3). The spk scripts source
           # scripts/common, so -x; QDK sources package_routines and defines
           # the CMD_* and QPKG_* variables it uses.

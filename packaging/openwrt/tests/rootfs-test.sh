@@ -12,8 +12,8 @@
 #   VERSION    version of the packages in the feed, e.g. 0.5.0
 #   FEED_ROOT  directory containing openwrt/ (an unpacked openwrt-feed.tar.gz,
 #              see scripts/assemble-feed.sh) with the x86_64 packages of
-#              omniviewplus-agent, luci-app-omniviewplus and
-#              luci-i18n-omniviewplus-zh-cn
+#              omniviewplus-agent, luci-app-omniviewplus,
+#              luci-i18n-omniviewplus-zh-cn and omniviewplus-agent-clients
 #   HUB_BIN    ovp-hub binary for this machine (go build -tags nowebui
 #              ./hub/cmd/ovp-hub is enough)
 # Environment:
@@ -239,7 +239,7 @@ SDK=$(awk -v s="$SERIES" '$1 == s && $3 == "x86_64" { print $2 }' "$HERE/targets
 . "$HERE/omniviewplus-agent/test/images.sh"
 IMAGE=$(rootfs_image "$SDK")
 [ -d "$FEED_ROOT/openwrt/$SERIES/x86_64" ] || fail "$FEED_ROOT has no openwrt/$SERIES/x86_64"
-for f in omniviewplus-agent luci-app-omniviewplus luci-i18n-omniviewplus-zh-cn; do
+for f in omniviewplus-agent luci-app-omniviewplus luci-i18n-omniviewplus-zh-cn omniviewplus-agent-clients; do
   ls "$FEED_ROOT/openwrt/$SERIES/x86_64/$f"[-_]* >/dev/null 2>&1 || fail "the feed has no $f package for $SERIES x86_64"
 done
 
@@ -425,6 +425,41 @@ dev=$(api_get "/api/v1/devices/$DEVICE_ID")
 [ "$(printf '%s' "$dev" | jq -r .device.agent_version)" = "$VERSION" ] || fail "the hub has agent version $(printf '%s' "$dev" | jq -r .device.agent_version), want $VERSION"
 [ "$(printf '%s' "$dev" | jq -r .device.install_type)" = package ] || fail "the hub has install type $(printf '%s' "$dev" | jq -r .device.install_type), want package"
 ok "device $DEVICE_ID: $(printf '%s' "$dev" | jq -c '.device | {name, online, agent_version, install_type, os, arch, platform}')"
+
+# The optional package comes from the local feed install.sh set up, nlbwmon
+# and its dependencies from the official feeds. Only the packages and the
+# agent's environment are checked: nlbwmon counting real traffic needs a
+# router (not verified here). Its removal takes nlbwmon and the other
+# dependencies it brought along with it, so that the snapshot comparison
+# after the uninstall still holds.
+step "optional per-client traffic package"
+nlbwmon_before=$(installed_version nlbwmon) || fail "could not read the state of nlbwmon in the container"
+if [ "$PM" = apk ]; then
+  in_box 'apk update >/dev/null && apk add omniviewplus-agent-clients >/dev/null' || fail "could not install omniviewplus-agent-clients"
+else
+  in_box 'mkdir -p /var/lock && opkg update >/dev/null && opkg install omniviewplus-agent-clients >/dev/null' || fail "could not install omniviewplus-agent-clients"
+fi
+got=$(installed_version omniviewplus-agent-clients) || fail "could not read the state of omniviewplus-agent-clients in the container"
+case "$got" in
+  "$VERSION"-r*) ok "omniviewplus-agent-clients $got installed, nlbwmon $(installed_version nlbwmon)" ;;
+  *) fail "omniviewplus-agent-clients '$got' is installed, want $VERSION" ;;
+esac
+# The script goes in on standard input: procd mounts a tmpfs over /tmp, which
+# hides anything "docker cp" puts there.
+docker exec -i "$NAME" sh -s installed <"$HERE/tests/clients.sh" || fail "per-client traffic checks after installation"
+if [ "$PM" = apk ]; then
+  in_box 'apk del omniviewplus-agent-clients >/dev/null' || fail "could not remove omniviewplus-agent-clients"
+else
+  in_box 'opkg remove --autoremove omniviewplus-agent-clients >/dev/null' || fail "could not remove omniviewplus-agent-clients"
+  # opkg removes a package's files but not its directories: the empty one
+  # nlbwmon leaves goes too (rmdir, so only when empty), as install.sh does
+  # for its own.
+  [ -n "$nlbwmon_before" ] || in_box 'rmdir /usr/share/nlbwmon 2>/dev/null || :'
+fi
+docker exec -i "$NAME" sh -s removed <"$HERE/tests/clients.sh" || fail "per-client traffic checks after removal"
+[ -z "$(installed_version omniviewplus-agent-clients)" ] || fail "omniviewplus-agent-clients is still installed"
+[ "$(installed_version nlbwmon)" = "$nlbwmon_before" ] || fail "removing omniviewplus-agent-clients left nlbwmon $(installed_version nlbwmon)"
+ok "the switch came with the package and went with it, and OVP_CLIENTS followed it; nlbwmon is as before"
 
 step "uninstall with --purge"
 if ! in_box 'sh /srv/ovp-install.sh --uninstall --purge' >"$WORK/uninstall.log" 2>&1; then

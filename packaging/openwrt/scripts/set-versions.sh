@@ -1,8 +1,9 @@
 #!/bin/sh
-# Writes a release version into both OpenWrt packages before an SDK build:
+# Writes a release version into the OpenWrt packages before an SDK build:
 # the agent package through packaging/openwrt/update-hashes.sh (verifies the
 # release's signed SHA256SUMS, then rewrites PKG_VERSION, PKG_RELEASE and the
-# per-architecture hashes), the LuCI app through set-luci-version.sh.
+# per-architecture hashes), the LuCI app and the optional per-client traffic
+# package omniviewplus-agent-clients through set-luci-version.sh.
 # The version is checked first, so a bad one changes nothing.
 # Needs Go, curl and network access.
 # Usage: set-versions.sh VERSION
@@ -26,3 +27,4 @@ if [ -n "$bad" ]; then
 fi
 sh "$here/../update-hashes.sh" "$version"
 sh "$here/set-luci-version.sh" "$version"
+sh "$here/set-luci-version.sh" "$version" "$here/../omniviewplus-agent-clients/Makefile"

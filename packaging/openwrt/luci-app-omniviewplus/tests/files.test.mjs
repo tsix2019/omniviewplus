@@ -97,7 +97,9 @@ test('the page offers exactly the UCI options of the agent package', () => {
   // Options come from s.option(form.X, ...) or from the helpers urlOption
   // and tokenOption (a password input), which call s.option themselves.
   const offered = [...settings.matchAll(/(?:s\.option\(form\.\w+|urlOption\(s|tokenOption\(s), '(\w+)'/g)].map((m) => m[1])
-  assert.deepEqual(offered, OPTIONS)
+  // clients is not in the agent package's file: the optional package
+  // omniviewplus-agent-clients adds it.
+  assert.deepEqual(offered, [...OPTIONS, 'clients'])
   assert.match(settings, /tokenOption\(s, 'token',/)
   assert.match(settings, /tokenOption\(s, 'enroll_token',/)
 })
@@ -127,4 +129,35 @@ test('the Makefile builds through luci.mk with the spec dependencies', () => {
   // the umask of the checkout.
   assert.match(mk, /^define Build\/Prepare\/luci-app-omniviewplus$/m)
   assert.match(mk, /chmod 0644 \$\(PKG_BUILD_DIR\)\/root\/usr\/share\/rpcd\/ucode\/luci\.omniviewplus\.uc/)
+})
+
+test('the per-client traffic switch appears only with the optional package and asks before it turns on', () => {
+  assert.match(settings, /^'require ui';$/m)
+  assert.match(settings, /if \(uci\.get\('omniviewplus', 'main', 'clients'\) != null\) \{/)
+  assert.match(settings, /s\.option\(form\.Flag, 'clients'/)
+  assert.match(settings, /ui\.showModal\(_\('Report per-client traffic\?'\)/)
+  assert.match(settings, /el\.setValue\('0'\);/)
+  assert.match(settings, /el\.node\.dispatchEvent\(new CustomEvent\('widget-change', \{ bubbles: true \}\)\);/)
+})
+
+test('the optional package only adds the switch, off, and removes it again', () => {
+  const pkg = new URL('../omniviewplus-agent-clients/', app)
+  const mk = readFileSync(new URL('Makefile', pkg), 'utf8')
+  const defaults = readFileSync(new URL('files/omniviewplus-clients.defaults', pkg), 'utf8')
+  assert.match(mk, /^PKG_NAME:=omniviewplus-agent-clients$/m)
+  assert.match(mk, /^PKG_VERSION:=\d+\.\d+\.\d+$/m)
+  assert.match(mk, /^  DEPENDS:=\+omniviewplus-agent \+nlbwmon$/m)
+  assert.match(mk, /^  PKGARCH:=all$/m)
+  // The package installs nothing but the uci-defaults script.
+  const installs = [...mk.matchAll(/^\t\$\(INSTALL_(?:BIN|DATA|CONF)\) (\S+) (\S+)$/gm)].map((m) => `${m[1]} ${m[2]}`)
+  assert.deepEqual(installs, ['./files/omniviewplus-clients.defaults $(1)/etc/uci-defaults/90-omniviewplus-clients'])
+  // It only ever sets the switch to 0, and only when it is missing.
+  assert.deepEqual([...defaults.matchAll(/uci -q set (\S+)/g)].map((m) => m[1]), ["omniviewplus.main.clients='0'"])
+  assert.match(defaults, /^uci -q get omniviewplus\.main\.clients >\/dev\/null \|\| \{$/m)
+  // Removal deletes it again; the image build and upgrades skip that (opkg
+  // runs the old prerm on an upgrade, with PKG_UPGRADE=1).
+  assert.match(mk, /^\[ -n "\$\$\{IPKG_INSTROOT\}" \] && exit 0$/m)
+  assert.match(mk, /^\[ "\$\$\{PKG_UPGRADE\}" = 1 \] && exit 0$/m)
+  assert.match(mk, /^uci -q delete omniviewplus\.main\.clients$/m)
+  assert.match(mk, /^uci -q commit omniviewplus$/m)
 })

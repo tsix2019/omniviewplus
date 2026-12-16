@@ -1,7 +1,8 @@
 #!/bin/sh
-# Builds omniviewplus-agent and luci-app-omniviewplus (with its zh-cn
-# translation) for one OpenWrt package architecture in the official OpenWrt
-# SDK image and signs the package index. Used by the build jobs of
+# Builds omniviewplus-agent, luci-app-omniviewplus (with its zh-cn
+# translation) and the optional omniviewplus-agent-clients for one OpenWrt
+# package architecture in the official OpenWrt SDK image and signs the
+# package index. Used by the build jobs of
 # .github/workflows/release.yml (release keys) and openwrt.yml (throwaway
 # keys).
 #
@@ -11,9 +12,10 @@
 #   ARCH    OpenWrt package architecture; SERIES and ARCH must be a line of
 #           packaging/openwrt/targets.txt, which gives the SDK release. The
 #           image comes from omniviewplus-agent/test/images.sh.
-#   SRC     directory holding omniviewplus-agent/ and luci-app-omniviewplus/,
-#           whose versions and hashes are already set (update-hashes.sh or
-#           scripts/openwrthash, and set-luci-version.sh)
+#   SRC     directory holding omniviewplus-agent/, luci-app-omniviewplus/ and
+#           omniviewplus-agent-clients/, whose versions and hashes are
+#           already set (update-hashes.sh or scripts/openwrthash, and
+#           set-luci-version.sh for the other two)
 #   DL      directory holding the release archives
 #           ovp-agent_<version>_linux_<arch>.tar.gz. The SDK finds them in its
 #           download directory, so it never downloads them; this is how a
@@ -106,7 +108,7 @@ sdk=$(awk -v s="$series" -v a="$arch" '$1 == s && $3 == a && NF == 3 { print $2 
 case "$sdk" in
   *[!0-9.]* | '') fail "bad SDK release $sdk in targets.txt" ;;
 esac
-for p in omniviewplus-agent luci-app-omniviewplus; do
+for p in omniviewplus-agent luci-app-omniviewplus omniviewplus-agent-clients; do
   [ -f "$src/$p/Makefile" ] || fail "$src has no $p/Makefile"
 done
 ls "$dl"/ovp-agent_*_linux_*.tar.gz >/dev/null 2>&1 || fail "$dl has no ovp-agent_*_linux_*.tar.gz archives"
@@ -159,7 +161,7 @@ trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 mkdir "$work/feed" "$work/dl" "$work/bin"
 # Only the package files go into the feed; their tests stay behind.
-for p in omniviewplus-agent luci-app-omniviewplus; do
+for p in omniviewplus-agent luci-app-omniviewplus omniviewplus-agent-clients; do
   cp -R "$src/$p" "$work/feed/$p"
   rm -rf "$work/feed/$p/test" "$work/feed/$p/tests"
 done
@@ -188,9 +190,10 @@ if ! MSYS_NO_PATHCONV=1 docker run --rm --log-driver none \
       feeds.conf.default >feeds.conf
     echo "src-link omniviewplus /feed" >>feeds.conf
     ./scripts/feeds update base luci omniviewplus
-    ./scripts/feeds install -p omniviewplus omniviewplus-agent luci-app-omniviewplus
+    ./scripts/feeds install -p omniviewplus omniviewplus-agent luci-app-omniviewplus omniviewplus-agent-clients
     make defconfig
-    make package/omniviewplus-agent/compile package/luci-app-omniviewplus/compile V=s
+    make package/omniviewplus-agent/compile package/luci-app-omniviewplus/compile \
+      package/omniviewplus-agent-clients/compile V=s
     make package/index V=s CONFIG_SIGNED_PACKAGES=
   ' </dev/null; then
   fail "the SDK build failed ($series $arch)"
@@ -206,7 +209,7 @@ for f in "$d"/* "$d"/.[!.]*; do
   [ -e "$f" ] || [ -L "$f" ] || continue
   if [ -L "$f" ] || [ ! -f "$f" ]; then fail "the SDK output ${f##*/} is not a regular file"; fi
 done
-for p in omniviewplus-agent luci-app-omniviewplus luci-i18n-omniviewplus-zh-cn; do
+for p in omniviewplus-agent luci-app-omniviewplus luci-i18n-omniviewplus-zh-cn omniviewplus-agent-clients; do
   ls "$d/$p"[-_]*."$format" >/dev/null 2>&1 || fail "the SDK built no $p .$format"
 done
 [ -s "$d/$unsigned" ] || fail "the SDK wrote no index $unsigned"

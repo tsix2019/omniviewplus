@@ -1,11 +1,12 @@
 name: openwrt
 
 # Check mode for the OpenWrt packages (phase 3 spec, sections 3.3 and 3.4).
-# Tests the LuCI app, then builds omniviewplus-agent and luci-app-omniviewplus
-# for x86_64 with the OpenWrt SDK (24.10: ipk, 25.12: apk) from an agent
-# built from this commit, signs both feeds with throwaway keys, and installs
-# them with install.sh in OpenWrt rootfs containers against a hub built from
-# this commit. Nothing is published.
+# Tests the LuCI app, then builds omniviewplus-agent, luci-app-omniviewplus
+# and the optional omniviewplus-agent-clients for x86_64 with the OpenWrt SDK
+# (24.10: ipk, 25.12: apk) from an agent built from this commit, signs both
+# feeds with throwaway keys, and installs them with install.sh in OpenWrt
+# rootfs containers against a hub built from this commit. Nothing is
+# published.
 #
 # This workflow uses no secrets at all. Releases build every architecture of
 # packaging/openwrt/targets.txt with the real keys in release.yml, while the
@@ -136,11 +137,14 @@ jobs:
           go run ./scripts/openwrthash -makefile packaging/openwrt/omniviewplus-agent/Makefile \
             -sums "$RUNNER_TEMP/SHA256SUMS" -version "$VERSION"
           sh packaging/openwrt/scripts/set-luci-version.sh "$VERSION"
-          cp -R packaging/openwrt/omniviewplus-agent packaging/openwrt/luci-app-omniviewplus feed-src/
+          sh packaging/openwrt/scripts/set-luci-version.sh "$VERSION" packaging/openwrt/omniviewplus-agent-clients/Makefile
+          cp -R packaging/openwrt/omniviewplus-agent packaging/openwrt/luci-app-omniviewplus \
+            packaging/openwrt/omniviewplus-agent-clients feed-src/
 
       # The number of OpenWrt release files, as release.yml counts them: one
-      # agent package per build, luci-app-omniviewplus and its zh-cn
-      # translation once per feed series, and openwrt-feed.tar.gz.
+      # agent package per build, luci-app-omniviewplus, its zh-cn translation
+      # and omniviewplus-agent-clients once per feed series, and
+      # openwrt-feed.tar.gz.
       - name: Build matrix
         id: matrix
         run: |
@@ -151,7 +155,7 @@ jobs:
           echo "$builds builds in $series feed series"
           {
             echo "matrix=$matrix"
-            echo "assets=$((builds + 2 * series + 1))"
+            echo "assets=$((builds + 3 * series + 1))"
           } >>"$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v7

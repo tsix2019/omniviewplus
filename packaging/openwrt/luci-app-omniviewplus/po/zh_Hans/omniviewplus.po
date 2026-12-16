@@ -210,3 +210,27 @@ msgstr "警告"
 
 msgid "Error"
 msgstr "错误"
+
+msgid "Report per-client traffic"
+msgstr "上报按设备流量"
+
+msgid "Reports the traffic of each device on this network (by MAC address) to the OmniViewPlus hub. nlbwmon measures it from connection tracking; no packets are captured and no application protocols are identified."
+msgstr "把本网络中每台设备（按 MAC 地址）的流量上报给 OmniViewPlus 服务端。数据由 nlbwmon 根据连接跟踪统计，不抓包，也不识别应用层协议。"
+
+msgid "Report per-client traffic?"
+msgstr "要上报按设备流量吗？"
+
+msgid "This is the only OmniViewPlus feature that collects identifiers of the devices on your network: their MAC addresses, their IP addresses and host names (from the DHCP leases), and how much each of them downloads and uploads."
+msgstr "这是 OmniViewPlus 唯一会采集你网络中设备标识的功能：设备的 MAC 地址、IP 地址和主机名（来自 DHCP 租约），以及每台设备的下载量和上传量。"
+
+msgid "The hub shows this data to operators and administrators only. It never appears on public status pages, in the Prometheus export or through MCP. Administrators can hide the last three parts of every MAC address in the panel. The hub deletes it after 30 days unless OVP_RETENTION_CLIENTS says otherwise."
+msgstr "服务端只向运维和管理员角色显示这些数据；它不会出现在公开状态页、Prometheus 导出或 MCP 中。管理员可以在面板中隐藏每个 MAC 地址的后三段。服务端默认 30 天后删除这些数据（可用 OVP_RETENTION_CLIENTS 调整）。"
+
+msgid "Only turn this on if you are allowed to monitor the devices on this network."
+msgstr "只有在你有权监控本网络中的设备时才开启。"
+
+msgid "Cancel"
+msgstr "取消"
+
+msgid "Turn on"
+msgstr "开启"

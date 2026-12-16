@@ -1,0 +1,10 @@
+#!/bin/sh
+# Adds the per-client traffic switch of omniviewplus-agent-clients, turned
+# off. It never turns the feature on: that is the administrator's decision
+# (LuCI explains what it collects). LuCI shows the switch only while this
+# option exists. An existing value, from before an upgrade, stays as it is.
+uci -q get omniviewplus.main.clients >/dev/null || {
+	uci -q set omniviewplus.main.clients='0'
+	uci -q commit omniviewplus
+}
+exit 0

@@ -55,6 +55,12 @@ grep -q 'not MAJOR.MINOR.PATCH' "$work/err" || fail "set-luci-version.sh: wrong 
 nl=$(printf '1.2.3\nx')
 if sh "$here/set-luci-version.sh" "$nl" "$work/Makefile" 2>/dev/null; then fail "accepted a version with a newline"; fi
 grep -qx 'PKG_VERSION:=1.2.3' "$work/Makefile" || fail "PKG_VERSION changed by a rejected version"
+# set-versions.sh also writes the version into the optional package.
+# shellcheck disable=SC2016 # a literal line of set-versions.sh
+grep -qx 'sh "$here/set-luci-version.sh" "$version" "$here/../omniviewplus-agent-clients/Makefile"' "$here/set-versions.sh" ||
+  fail "set-versions.sh does not set the version of omniviewplus-agent-clients"
+grep -qx 'PKG_VERSION:=0.0.0' "$here/../omniviewplus-agent-clients/Makefile" ||
+  fail "omniviewplus-agent-clients/Makefile has no PKG_VERSION line for set-luci-version.sh"
 # set-versions.sh checks the version before it rewrites anything.
 if sh "$here/set-versions.sh" 1.2 2>"$work/err"; then fail "set-versions.sh accepted 1.2"; fi
 grep -q 'not MAJOR.MINOR.PATCH' "$work/err" || fail "set-versions.sh: wrong reason: $(cat "$work/err")"
@@ -67,11 +73,12 @@ echo pub >"$work/keys/omniviewplus-usign.pub"
 echo pem >"$work/keys/omniviewplus-apk.pem"
 for a in x86_64 arm_cortex-a7_neon-vfpv4; do
   d="$art/pkgs-24.10-$a"
-  for f in Packages Packages.gz Packages.sig "omniviewplus-agent_1.2.3-r1_$a.ipk" luci-app-omniviewplus_1.2.3-r1_all.ipk; do
+  for f in Packages Packages.gz Packages.sig "omniviewplus-agent_1.2.3-r1_$a.ipk" luci-app-omniviewplus_1.2.3-r1_all.ipk \
+    omniviewplus-agent-clients_1.2.3-r1_all.ipk; do
     echo "$f" >"$d/$f"
   done
 done
-for f in packages.adb omniviewplus-agent-1.2.3-r1.apk luci-app-omniviewplus-1.2.3-r1.apk; do
+for f in packages.adb omniviewplus-agent-1.2.3-r1.apk luci-app-omniviewplus-1.2.3-r1.apk omniviewplus-agent-clients-1.2.3-r1.apk; do
   echo "$f" >"$art/pkgs-25.12-x86_64/$f"
 done
 sh "$here/assemble-feed.sh" "$art" "$work/keys" "$work/out" >/dev/null
@@ -82,7 +89,7 @@ for f in openwrt/omniviewplus-usign.pub openwrt/omniviewplus-apk.pem \
 done
 if tar -tzf "$work/out/openwrt-feed.tar.gz" | grep -v '^openwrt/'; then fail "the archive has paths outside openwrt/"; fi
 got=$(cd "$work/out/assets" && printf '%s\n' * | tr '\n' ' ')
-want='openwrt-24.10_arm_cortex-a7_neon-vfpv4_omniviewplus-agent_1.2.3-r1_arm_cortex-a7_neon-vfpv4.ipk openwrt-24.10_luci-app-omniviewplus_1.2.3-r1_all.ipk openwrt-24.10_x86_64_omniviewplus-agent_1.2.3-r1_x86_64.ipk openwrt-25.12_luci-app-omniviewplus-1.2.3-r1.apk openwrt-25.12_x86_64_omniviewplus-agent-1.2.3-r1.apk '
+want='openwrt-24.10_arm_cortex-a7_neon-vfpv4_omniviewplus-agent_1.2.3-r1_arm_cortex-a7_neon-vfpv4.ipk openwrt-24.10_luci-app-omniviewplus_1.2.3-r1_all.ipk openwrt-24.10_omniviewplus-agent-clients_1.2.3-r1_all.ipk openwrt-24.10_x86_64_omniviewplus-agent_1.2.3-r1_x86_64.ipk openwrt-25.12_luci-app-omniviewplus-1.2.3-r1.apk openwrt-25.12_omniviewplus-agent-clients-1.2.3-r1.apk openwrt-25.12_x86_64_omniviewplus-agent-1.2.3-r1.apk '
 [ "$got" = "$want" ] || fail "assets: $got"
 rm "$art/pkgs-24.10-x86_64/Packages.sig"
 if sh "$here/assemble-feed.sh" "$art" "$work/keys" "$work/out2" 2>"$work/err"; then fail "accepted an unsigned ipk feed"; fi
@@ -326,11 +333,12 @@ fi
 # signing container gets only the series' key on standard input and sees only
 # the index; the checks before the build and of what comes out.
 sb="$work/sb"
-mkdir -p "$sb/bin" "$sb/src/omniviewplus-agent/test" "$sb/src/luci-app-omniviewplus" "$sb/dl"
+mkdir -p "$sb/bin" "$sb/src/omniviewplus-agent/test" "$sb/src/luci-app-omniviewplus" "$sb/src/omniviewplus-agent-clients" "$sb/dl"
 echo 'fake agent archive' >"$sb/dl/ovp-agent_1.2.3_linux_amd64.tar.gz"
 sbhash=$(sha256sum "$sb/dl/ovp-agent_1.2.3_linux_amd64.tar.gz" | cut -d ' ' -f 1)
 printf 'PKG_VERSION:=1.2.3\nPKG_RELEASE:=1\nOVP_HASH_amd64:=%s\nOVP_HASH_arm64:=%064d\n' "$sbhash" 0 >"$sb/src/omniviewplus-agent/Makefile"
 printf 'PKG_VERSION:=1.2.3\n' >"$sb/src/luci-app-omniviewplus/Makefile"
+printf 'PKG_VERSION:=1.2.3\n' >"$sb/src/omniviewplus-agent-clients/Makefile"
 cat >"$sb/bin/docker" <<'STUB'
 #!/bin/sh
 # docker stub. "run" with --network none is the signing container: it
@@ -386,11 +394,13 @@ case "$1" in
           : >"$d/omniviewplus-agent_1.2.3-r1_x86_64.ipk"
           : >"$d/luci-app-omniviewplus_1.2.3-r1_all.ipk"
           : >"$d/luci-i18n-omniviewplus-zh-cn_1.2.3_all.ipk"
+          [ -n "${OVP_STUB_NOCLIENTS:-}" ] || : >"$d/omniviewplus-agent-clients_1.2.3-r1_all.ipk"
           [ -n "${OVP_STUB_NOINDEX:-}" ] || echo 'Package: omniviewplus-agent' >"$d/Packages"
         else
           : >"$d/omniviewplus-agent-1.2.3-r1.apk"
           : >"$d/luci-app-omniviewplus-1.2.3-r1.apk"
           : >"$d/luci-i18n-omniviewplus-zh-cn-1.2.3.apk"
+          [ -n "${OVP_STUB_NOCLIENTS:-}" ] || : >"$d/omniviewplus-agent-clients-1.2.3-r1.apk"
           [ -n "${OVP_STUB_NOINDEX:-}" ] || echo adb >"$d/packages.adb"
         fi
         [ -z "${OVP_STUB_LEAK:-}" ] || echo key >"$d/key-build"
@@ -449,7 +459,8 @@ sbruns() {
   [ "$(grep -c -v -x 'env KEY_BUILD= PRIVATE_KEY=' "$sb/env" || true)" = 0 ] || fail "a key was in docker's environment: $(cat "$sb/env")"
 }
 OVP_STUB_ARCH=x86_64 OVP_STUB_FORMAT=ipk sdkb "$sb/out1" 24.10 >"$sb/log" 2>&1 || fail "sdk-build.sh 24.10: $(cat "$sb/log")"
-for f in omniviewplus-agent_1.2.3-r1_x86_64.ipk luci-app-omniviewplus_1.2.3-r1_all.ipk luci-i18n-omniviewplus-zh-cn_1.2.3_all.ipk Packages Packages.sig; do
+for f in omniviewplus-agent_1.2.3-r1_x86_64.ipk luci-app-omniviewplus_1.2.3-r1_all.ipk luci-i18n-omniviewplus-zh-cn_1.2.3_all.ipk \
+  omniviewplus-agent-clients_1.2.3-r1_all.ipk Packages Packages.sig; do
   [ -f "$sb/out1/$f" ] || fail "sdk-build.sh 24.10 did not copy $f"
 done
 sbruns
@@ -490,6 +501,11 @@ expect_sb "$sb/out1" 'already exists' 24.10
 OVP_STUB_LEAK=1 expect_sb "$sb/x" 'looks like a private key' 24.10
 OVP_STUB_LEAK_BYTES=1 expect_sb "$sb/x" 'holds the signing key' 24.10
 OVP_STUB_NOINDEX=1 expect_sb "$sb/x" 'the SDK wrote no index Packages' 24.10
+OVP_STUB_NOCLIENTS=1 expect_sb "$sb/x" 'the SDK built no omniviewplus-agent-clients .ipk' 24.10
+[ ! -s "$sb/stdin" ] || fail "sdk-build.sh sent the key although the build lacked a package"
+mv "$sb/src/omniviewplus-agent-clients/Makefile" "$sb/src/omniviewplus-agent-clients/Makefile.off"
+expect_sb "$sb/x" 'has no omniviewplus-agent-clients/Makefile' 24.10
+mv "$sb/src/omniviewplus-agent-clients/Makefile.off" "$sb/src/omniviewplus-agent-clients/Makefile"
 [ ! -s "$sb/stdin" ] || fail "sdk-build.sh sent the key although the build wrote no index"
 OVP_STUB_FAIL=1 expect_sb "$sb/x" 'the SDK build failed' 24.10
 [ ! -s "$sb/stdin" ] || fail "sdk-build.sh sent the key after a failed build"
@@ -629,8 +645,8 @@ ok "verify-feed.sh (docker stub)"
 
 # --- the release's OpenWrt file count: assemble-feed.sh on every line of
 # targets.txt, as release.yml does, gives one agent package per build and one
-# luci-app and one luci-i18n package per series (PKG_PO_VERSION is the release
-# version), plus openwrt-feed.tar.gz.
+# luci-app, one luci-i18n (PKG_PO_VERSION is the release version) and one
+# omniviewplus-agent-clients package per series, plus openwrt-feed.tar.gz.
 # shellcheck disable=SC2016 # a literal $(PKG_VERSION)
 grep -qx 'PKG_PO_VERSION:=$(PKG_VERSION)' "$here/../luci-app-omniviewplus/Makefile" ||
   fail "luci-app-omniviewplus/Makefile does not set PKG_PO_VERSION to PKG_VERSION"
@@ -647,12 +663,13 @@ while read -r series sdk arch rest || [ -n "$series" ]; do
   mkdir -p "$d"
   if [ "$series" = 24.10 ]; then
     for f in Packages Packages.gz Packages.sig "omniviewplus-agent_1.2.3-r1_$arch.ipk" \
-      luci-app-omniviewplus_1.2.3-r1_all.ipk luci-i18n-omniviewplus-zh-cn_1.2.3_all.ipk; do
+      luci-app-omniviewplus_1.2.3-r1_all.ipk luci-i18n-omniviewplus-zh-cn_1.2.3_all.ipk \
+      omniviewplus-agent-clients_1.2.3-r1_all.ipk; do
       echo "$arch $f" >"$d/$f"
     done
   else
     for f in packages.adb omniviewplus-agent-1.2.3-r1.apk luci-app-omniviewplus-1.2.3-r1.apk \
-      luci-i18n-omniviewplus-zh-cn-1.2.3.apk; do
+      luci-i18n-omniviewplus-zh-cn-1.2.3.apk omniviewplus-agent-clients-1.2.3-r1.apk; do
       echo "$arch $f" >"$d/$f"
     done
   fi
@@ -663,17 +680,21 @@ done <"$here/../targets.txt"
 nseries=$(printf '%s\n' $series_seen | grep -c .)
 sh "$here/assemble-feed.sh" "$fa/art" "$work/keys" "$fa/out" >/dev/null
 files=$(($(find "$fa/out/assets" -type f | wc -l) + 1))
-[ "$files" -eq $((builds + 2 * nseries + 1)) ] ||
-  fail "$files OpenWrt release files for $builds builds in $nseries series, want $((builds + 2 * nseries + 1))"
+[ "$files" -eq $((builds + 3 * nseries + 1)) ] ||
+  fail "$files OpenWrt release files for $builds builds in $nseries series, want $((builds + 3 * nseries + 1))"
 for s in $series_seen; do
   [ "$(find "$fa/out/assets" -name "openwrt-${s}_luci-i18n-*" | wc -l)" -eq 1 ] || fail "not one luci-i18n asset for $s"
   [ "$(find "$fa/out/assets" -name "openwrt-${s}_luci-app-*" | wc -l)" -eq 1 ] || fail "not one luci-app asset for $s"
+  [ "$(find "$fa/out/assets" -name "openwrt-${s}_omniviewplus-agent-clients[-_]*" | wc -l)" -eq 1 ] ||
+    fail "not one omniviewplus-agent-clients asset for $s"
+  [ "$(find "$fa/out/assets" -name "openwrt-${s}_*_omniviewplus-agent-clients*" | wc -l)" -eq 0 ] ||
+    fail "omniviewplus-agent-clients named per architecture for $s"
 done
 # The count catches a translation package whose version differs per build.
 mv "$fa/art/pkgs-24.10-mips_24kc/luci-i18n-omniviewplus-zh-cn_1.2.3_all.ipk" \
   "$fa/art/pkgs-24.10-mips_24kc/luci-i18n-omniviewplus-zh-cn_0.261212.1_all.ipk"
 sh "$here/assemble-feed.sh" "$fa/art" "$work/keys" "$fa/out2" >/dev/null
-[ "$(($(find "$fa/out2/assets" -type f | wc -l) + 1))" -ne $((builds + 2 * nseries + 1)) ] ||
+[ "$(($(find "$fa/out2/assets" -type f | wc -l) + 1))" -ne $((builds + 3 * nseries + 1)) ] ||
   fail "the count did not notice a translation package with another version"
 ok "OpenWrt release file count ($builds builds, $nseries series: $files files)"
 

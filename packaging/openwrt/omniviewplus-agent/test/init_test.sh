@@ -360,6 +360,62 @@ has "kill"
 ubus_out='{ }'
 ubus_rc=0
 
+# Per-client traffic (omniviewplus-agent-clients): OVP_CLIENTS is always
+# passed, true only when the option is a UCI true value.
+tc="clients off unless the option says so"
+reset
+uci enabled 1
+uci hub https://mon.example.com
+uci token ovp_dev_x
+start
+has "set env OVP_CLIENTS=false"
+hasnt "OVP_CLIENTS=true"
+
+tc="clients option present but off"
+reset
+uci enabled 1
+uci hub https://mon.example.com
+uci token ovp_dev_x
+uci clients 0
+start
+has "set env OVP_CLIENTS=false"
+hasnt "OVP_CLIENTS=true"
+
+tc="clients on"
+for v in 1 on true yes; do
+	reset
+	uci enabled 1
+	uci hub https://mon.example.com
+	uci token ovp_dev_x
+	uci clients "$v"
+	start
+	has "set env OVP_CLIENTS=true"
+	hasnt "OVP_CLIENTS=false"
+	[ "$(grep -c 'OVP_CLIENTS' "$tmp/log")" = 1 ] || fail "OVP_CLIENTS not passed exactly once for $v"
+done
+
+tc="clients value is only ever true or false"
+reset
+uci enabled 1
+uci hub https://mon.example.com
+uci token ovp_dev_x
+# shellcheck disable=SC2016 # the expansions must reach the init script unexpanded
+uci clients '1 $(touch '"$tmp"'/pwned); OVP_TOKEN=x'
+start
+has "set env OVP_CLIENTS=false"
+hasnt "OVP_CLIENTS=true"
+hasnt "OVP_TOKEN"
+[ ! -e "$tmp/pwned" ] || fail "a UCI value was run as a command"
+
+tc="clients on but the service disabled"
+reset
+uci hub https://mon.example.com
+uci token ovp_dev_x
+uci clients 1
+start
+hasnt "open"
+hasnt "OVP_CLIENTS"
+
 tc="triggers"
 reset
 service_triggers

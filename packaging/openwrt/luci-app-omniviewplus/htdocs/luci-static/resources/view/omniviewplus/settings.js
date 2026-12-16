@@ -4,6 +4,7 @@
 'require poll';
 'require rpc';
 'require uci';
+'require ui';
 'require omniviewplus.util as util';
 
 // Settings page of the OmniViewPlus agent (Services -> OmniViewPlus).
@@ -340,6 +341,43 @@ return view.extend({
 		o.value('warn', _('Warning'));
 		o.value('error', _('Error'));
 		o.default = 'info';
+
+		// Per-client traffic exists only while the optional package
+		// omniviewplus-agent-clients is installed: its uci-defaults script adds
+		// the option (off) and removing the package deletes it again. Turning
+		// it on asks first; Cancel unticks the box again.
+		if (uci.get('omniviewplus', 'main', 'clients') != null) {
+			o = s.option(form.Flag, 'clients', _('Report per-client traffic'),
+				_('Reports the traffic of each device on this network (by MAC address) to the OmniViewPlus hub. nlbwmon measures it from connection tracking; no packets are captured and no application protocols are identified.'));
+			o.rmempty = false;
+			o.default = '0';
+			o.onchange = function(ev, sectionId, value) {
+				if (value !== '1')
+					return;
+				const flag = this;
+				ui.showModal(_('Report per-client traffic?'), [
+					E('p', {}, [_('This is the only OmniViewPlus feature that collects identifiers of the devices on your network: their MAC addresses, their IP addresses and host names (from the DHCP leases), and how much each of them downloads and uploads.')]),
+					E('p', {}, [_('The hub shows this data to operators and administrators only. It never appears on public status pages, in the Prometheus export or through MCP. Administrators can hide the last three parts of every MAC address in the panel. The hub deletes it after 30 days unless OVP_RETENTION_CLIENTS says otherwise.')]),
+					E('p', {}, [_('Only turn this on if you are allowed to monitor the devices on this network.')]),
+					E('div', { 'class': 'right' }, [
+						E('button', {
+							'class': 'btn',
+							'click': function() {
+								// setValue fires no event. Without widget-change,
+								// LuCI would still take '1' as the last value and
+								// not ask again when the box is ticked once more.
+								const el = flag.getUIElement(sectionId);
+								el.setValue('0');
+								el.node.dispatchEvent(new CustomEvent('widget-change', { bubbles: true }));
+								ui.hideModal();
+							}
+						}, [_('Cancel')]),
+						' ',
+						E('button', { 'class': 'btn cbi-button-positive', 'click': ui.hideModal }, [_('Turn on')])
+					])
+				]);
+			};
+		}
 
 		const statusNode = this.renderStatus(data[0][0], data[0][1]);
 		const footer = this.renderFooter();

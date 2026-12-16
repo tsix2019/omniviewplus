@@ -201,3 +201,27 @@ msgstr ""
 
 msgid "Error"
 msgstr ""
+
+msgid "Report per-client traffic"
+msgstr ""
+
+msgid "Reports the traffic of each device on this network (by MAC address) to the OmniViewPlus hub. nlbwmon measures it from connection tracking; no packets are captured and no application protocols are identified."
+msgstr ""
+
+msgid "Report per-client traffic?"
+msgstr ""
+
+msgid "This is the only OmniViewPlus feature that collects identifiers of the devices on your network: their MAC addresses, their IP addresses and host names (from the DHCP leases), and how much each of them downloads and uploads."
+msgstr ""
+
+msgid "The hub shows this data to operators and administrators only. It never appears on public status pages, in the Prometheus export or through MCP. Administrators can hide the last three parts of every MAC address in the panel. The hub deletes it after 30 days unless OVP_RETENTION_CLIENTS says otherwise."
+msgstr ""
+
+msgid "Only turn this on if you are allowed to monitor the devices on this network."
+msgstr ""
+
+msgid "Cancel"
+msgstr ""
+
+msgid "Turn on"
+msgstr ""
