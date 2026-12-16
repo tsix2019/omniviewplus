@@ -7,7 +7,10 @@
     "en": "English",
     "zhCN": "简体中文",
     "zhTW": "繁體中文",
-    "ja": "日本語"
+    "ja": "日本語",
+    "draftTag": "{name}（草稿）",
+    "draftNote": "日語翻譯是機器翻譯的草稿，歡迎改進。",
+    "draftLink": "如何參與翻譯"
   },
   "theme": {
     "label": "主題",

@@ -17,6 +17,24 @@ export const LOCALE_LABEL_KEYS: Record<Locale, string> = {
   ja: 'lang.ja',
 }
 
+// Languages drafted by machine translation. The panel labels them as drafts
+// and links to the translation guide until native speakers have reviewed them.
+export const DRAFT_LOCALES: readonly Locale[] = ['ja']
+
+export function isDraftLocale(v: string | null | undefined): boolean {
+  return (DRAFT_LOCALES as readonly string[]).includes(v ?? '')
+}
+
+// The Translations section of CONTRIBUTING.md, in the repository named by
+// proto/meta.RepoURL. The pages before sign-in cannot ask the hub for it.
+export const TRANSLATION_GUIDE_URL = 'https://github.com/tsix2019/omniviewplus/blob/main/CONTRIBUTING.md#translations'
+
+// localeOptionLabel names a language in a picker, marking machine drafts.
+export function localeOptionLabel(t: (key: string, named?: Record<string, unknown>) => string, l: Locale): string {
+  const name = t(LOCALE_LABEL_KEYS[l])
+  return isDraftLocale(l) ? t('lang.draftTag', { name }) : name
+}
+
 export function isLocale(v: string | null | undefined): v is Locale {
   return (LOCALES as readonly string[]).includes(v ?? '')
 }

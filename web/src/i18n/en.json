@@ -7,7 +7,10 @@
     "en": "English",
     "zhCN": "简体中文",
     "zhTW": "繁體中文",
-    "ja": "日本語"
+    "ja": "日本語",
+    "draftTag": "{name} (draft)",
+    "draftNote": "The Japanese translation is a machine-translated draft. Improvements are welcome.",
+    "draftLink": "How to help translate"
   },
   "theme": {
     "label": "Theme",

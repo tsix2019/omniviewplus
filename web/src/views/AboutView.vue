@@ -2,6 +2,7 @@
 import { computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import GlassCard from '@/components/GlassCard.vue'
+import DraftLocaleNote from '@/components/layout/DraftLocaleNote.vue'
 import { notifyError } from '@/composables/useErrorText'
 import { useAboutStore } from '@/stores/about'
 import { useAuthStore } from '@/stores/auth'
@@ -80,5 +81,6 @@ async function check(): Promise<void> {
         </dl>
       </GlassCard>
     </template>
+    <DraftLocaleNote />
   </div>
 </template>

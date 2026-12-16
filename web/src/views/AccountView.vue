@@ -9,6 +9,7 @@ import DataTable from '@/components/DataTable.vue'
 import Dialog from '@/components/Dialog.vue'
 import FormField from '@/components/FormField.vue'
 import GlassCard from '@/components/GlassCard.vue'
+import DraftLocaleNote from '@/components/layout/DraftLocaleNote.vue'
 import MobileDevicesCard from '@/components/mobile/MobileDevicesCard.vue'
 import OneTimeSecretDialog from '@/components/OneTimeSecretDialog.vue'
 import QrCode from '@/components/QrCode.vue'
@@ -21,7 +22,7 @@ import { confirmAction } from '@/composables/useConfirm'
 import { errorText, notifyError } from '@/composables/useErrorText'
 import { useFieldErrors } from '@/composables/useFieldErrors'
 import { setTheme, themePref, type ThemePref } from '@/composables/useTheme'
-import { LOCALE_LABEL_KEYS, LOCALES } from '@/i18n'
+import { localeOptionLabel, LOCALES } from '@/i18n'
 import { readOidcQuery } from '@/models/sso'
 import { hasErrors, intInRange, maxLength, required, type FormErrors } from '@/models/validation'
 import { useAuthStore } from '@/stores/auth'
@@ -256,7 +257,7 @@ onMounted(() => {
         <FormField v-slot="f" :label="t('account.language')" :hint="t('account.languageHint')">
           <select :id="f.id" v-model="localeChoice" class="select" :aria-describedby="f.describedby">
             <option value="">{{ t('account.languageAuto') }}</option>
-            <option v-for="l in LOCALES" :key="l" :value="l">{{ t(LOCALE_LABEL_KEYS[l]) }}</option>
+            <option v-for="l in LOCALES" :key="l" :value="l">{{ localeOptionLabel(t, l) }}</option>
           </select>
         </FormField>
         <div class="stack">
@@ -264,6 +265,7 @@ onMounted(() => {
           <SegmentedControl v-model="theme" :options="themeOptions" :label="t('theme.label')" />
         </div>
       </div>
+      <DraftLocaleNote />
       <RouterLink class="link" :to="{ name: 'about' }">{{ t('nav.about') }}</RouterLink>
     </GlassCard>
 
