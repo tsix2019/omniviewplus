@@ -117,7 +117,7 @@ Claude 从 Anthropic 的云端连接自定义连接器，所以只有服务端�
 - **限流。** 每个令牌每分钟最多 60 次工具调用（滑动窗口）。只计工具调用，握手和工具列表不计。第 61 次调用得到文字含 `rate limit` 的工具错误，不会执行，也不写审计。计数保存在内存里，服务端重启后重新开始。
 - **审计日志。** 每次被接受的工具调用都写入审计日志（「设置 → 审计日志」），动作为 `mcp.call`，对象为 `mcp:<工具名>`，例如 `mcp:list_devices`。记录里有令牌所属用户和客户端地址，详情是工具名和参数（`{"tool": …, "params": …}`）；参数超过 1024 字节时被截断并标 `"truncated": true`。握手、工具列表和被拒绝的请求不写审计。
 - **请求。** 每个 `POST` 一条 JSON-RPC 消息，最大 256 KiB。批量请求（JSON 数组）返回 `400` `bad_request`；更大的请求体返回 `413` `too_large`。
-- **浏览器。** 带有其他网站 `Origin` 头的请求返回 `403` `forbidden_origin`。桌面和命令行客户端不发送 `Origin` 头。
+- **浏览器。** 带有其他网站 `Origin` 头的请求返回 `403` `forbidden_origin`。Claude Code 不发送这个头；其他桌面和命令行客户端预计也不发送。
 
 ## 排查
 
@@ -128,7 +128,8 @@ Claude 从 Anthropic 的云端连接自定义连接器，所以只有服务端�
 | HTTP 401 | 没有令牌，或令牌不存在、已过期、已撤销；用的是手机、小组件或设备令牌而不是个人 API 令牌；或该用户需要先修改密码 |
 | HTTP 403，`forbidden_origin` | 请求来自其他网站的网页 |
 | HTTP 400，`bad_request` | 批量 JSON-RPC 请求；每个请求只发一条消息 |
-| HTTP 405 | 用了 `GET`（或带斜杠的 `/mcp/`，那是网页面板）。请向 `/mcp` 发 `POST` |
+| HTTP 405 | 用了 `GET`。请向 `/mcp` 发 `POST` |
+| 回答的是网页面板而不是 MCP 服务 | 地址末尾多了斜杠（`/mcp/`）；请使用 `/mcp` |
 | 工具回答 rate limit | 这个令牌一分钟内调用超过 60 次 |
 | 本机能用、经反向代理不行 | 反向代理必须转发 `/mcp`，并原样保留 `Authorization` 头 |
 | Claude Code 显示 `Pending approval` | 项目 `.mcp.json` 里的服务还没有确认；在该项目里启动 `claude` 并确认 |
@@ -137,4 +138,4 @@ Claude 从 Anthropic 的云端连接自定义连接器，所以只有服务端�
 
 **未验证。**
 
-2026-12-16 在 Windows 11 上，用 Claude Code 2.1.270 经 `--mcp-config` 文件（内容即上面的 `.mcp.json` 写法）以纯 HTTP 连接 `127.0.0.1` 上本版本的服务端：它报告该服务已连接并列出七个工具，`${OVP_MCP_TOKEN}` 从环境变量替换成功，令牌错误时该服务显示为连接失败。之后由 Claude 模型通过这些工具回答「哪台机器磁盘最满」这一步没有验证，因为测试机上的 Claude Code 无法使用模型。服务端一侧用 `curl` 对同一个服务端检查过：回答所需的数据、各种拒绝、限流和审计记录都与本页描述一致。Claude Desktop（两种接法）、HTTPS 和反向代理都没有试过。检查清单见 [docs/verification/p5-mcp.md](https://github.com/tsix2019/omniviewplus/blob/main/docs/verification/p5-mcp.md)。
+2026-12-16 在 Windows 11 上，用 Claude Code 2.1.270 经 `--mcp-config` 文件（内容即上面的 `.mcp.json` 写法）以纯 HTTP 连接 `127.0.0.1` 上本版本的服务端：它报告该服务已连接并列出七个工具，`${OVP_MCP_TOKEN}` 从环境变量替换成功，令牌错误时该服务显示为连接失败。之后由 Claude 模型通过这些工具回答「哪台机器磁盘最满」这一步没有验证，因为测试机上的 Claude Code 无法使用模型。服务端一侧用 `curl` 对同一个服务端检查过：回答所需的数据、各种拒绝、限流和审计记录都与本页描述一致，清单里标「未执行」的项目除外（手机与小组件令牌、256 KiB 上限和反向代理没有在运行中的服务端上试过；前两项有自动化测试覆盖）。Claude Desktop（两种接法）、HTTPS、反向代理、`claude mcp list`（及其 `Connected` 状态）和 Claude Code 会话里的 `/mcp` 命令都没有试过。检查清单见 [docs/verification/p5-mcp.md](https://github.com/tsix2019/omniviewplus/blob/main/docs/verification/p5-mcp.md)。

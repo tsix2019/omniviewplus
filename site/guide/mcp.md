@@ -117,7 +117,7 @@ Keep `Authorization:${OVP_AUTH_HEADER}` without spaces: Claude Desktop on Window
 - **Rate limit.** Each token may make 60 tool calls per minute (a sliding window). Only tool calls count, not the handshake or the tool list. The 61st call gets a tool error whose text contains `rate limit`; it is not run and not audited. The count is kept in memory and starts again when the hub restarts.
 - **Audit log.** Every accepted tool call is written to the audit log (**Settings → Audit log**) as the action `mcp.call` with the target `mcp:<tool>`, for example `mcp:list_devices`. The entry names the token's user and the client address, and its detail holds the tool and its parameters (`{"tool": …, "params": …}`); parameters longer than 1024 bytes are cut and marked `"truncated": true`. The handshake, the tool list and refused requests are not written.
 - **Requests.** One JSON-RPC message per `POST`, at most 256 KiB. Batches (a JSON array) are refused with `400` `bad_request`; a larger body gets `413` `too_large`.
-- **Browsers.** A request with an `Origin` header from another site is refused with `403` `forbidden_origin`. Desktop and command-line clients send no `Origin` header.
+- **Browsers.** A request with an `Origin` header from another site is refused with `403` `forbidden_origin`. Claude Code sends no such header; other desktop and command-line clients are expected not to either.
 
 ## Troubleshooting
 
@@ -128,7 +128,8 @@ Keep `Authorization:${OVP_AUTH_HEADER}` without spaces: Claude Desktop on Window
 | HTTP 401 | Missing, unknown, expired or revoked token; a phone, widget or device token instead of a personal API token; or the user must change the password first. |
 | HTTP 403 with `forbidden_origin` | The request came from a web page on another site. |
 | HTTP 400 with `bad_request` | A JSON-RPC batch; send one message per request. |
-| HTTP 405 | A `GET` (or `/mcp/` with a trailing slash, which is the web panel). Use `POST` to exactly `/mcp`. |
+| HTTP 405 | A `GET`. Use `POST` to exactly `/mcp`. |
+| The web panel answers instead of the MCP server | The URL ends in `/mcp/` with a trailing slash; use exactly `/mcp`. |
 | A tool answers "rate limit" | More than 60 calls in a minute with this token. |
 | It works locally but not through the reverse proxy | The proxy must forward `/mcp` with the `Authorization` header unchanged. |
 | Claude Code: `Pending approval` | A project's `.mcp.json` server is not approved yet; start `claude` in that project and approve it. |
@@ -137,4 +138,4 @@ Keep `Authorization:${OVP_AUTH_HEADER}` without spaces: Claude Desktop on Window
 
 **Not verified.**
 
-On 2026-12-16, Claude Code 2.1.270 on Windows 11 was connected to a local hub of this version over plain HTTP on `127.0.0.1`, with an `--mcp-config` file in the `.mcp.json` form above: it reported the server as connected and listed the seven tools, `${OVP_MCP_TOKEN}` was replaced from the environment, and a wrong token made the server show as failed. Whether a Claude model then answers "which machine's disk is fullest?" through the tools has not been checked, because the Claude Code installation on the test machine could not reach a model. The hub's side was checked with `curl` against the same hub: the answer data, the refusals, the rate limit and the audit entries behave as described on this page. Claude Desktop (both ways), HTTPS and reverse proxies have not been tried. The checklist is [docs/verification/p5-mcp.md](https://github.com/tsix2019/omniviewplus/blob/main/docs/verification/p5-mcp.md) (in Chinese).
+On 2026-12-16, Claude Code 2.1.270 on Windows 11 was connected to a local hub of this version over plain HTTP on `127.0.0.1`, with an `--mcp-config` file in the `.mcp.json` form above: it reported the server as connected and listed the seven tools, `${OVP_MCP_TOKEN}` was replaced from the environment, and a wrong token made the server show as failed. Whether a Claude model then answers "which machine's disk is fullest?" through the tools has not been checked, because the Claude Code installation on the test machine could not reach a model. The hub's side was checked with `curl` against the same hub: the answer data, the refusals, the rate limit and the audit entries behave as described on this page, except the items the checklist marks as not run (phone and widget tokens, the 256 KiB limit and the reverse proxy were not tried on the running hub; automated tests cover the first two). Claude Desktop (both ways), HTTPS, reverse proxies, `claude mcp list` (and its `Connected` status) and the `/mcp` command inside a Claude Code session have not been tried. The checklist is [docs/verification/p5-mcp.md](https://github.com/tsix2019/omniviewplus/blob/main/docs/verification/p5-mcp.md) (in Chinese).
