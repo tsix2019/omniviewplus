@@ -7,7 +7,10 @@
 package rcd
 
 import (
+	"fmt"
 	"os"
+	"slices"
+	"strings"
 
 	"github.com/tsix2019/omniviewplus/proto/meta"
 )
@@ -26,10 +29,30 @@ type Service struct{}
 // ScriptPath returns where the rc.d script is installed.
 func (Service) ScriptPath() string { return ScriptPath }
 
-// SharedDirs are FreeBSD directories that hold other software's files: the
-// install refuses them as the state directory, which it hands to the
-// service user.
-var SharedDirs = []string{"/var/db", "/usr/local/etc", "/usr/local/etc/rc.d", "/etc/rc.d", "/etc/rc.conf.d"}
+// sharedDirs are FreeBSD directories that hold other software's files, or
+// are on root's PATH (/usr/local is the ports prefix): none of them may
+// become the state directory, which install hands to the service user.
+var sharedDirs = []string{"/var/db", "/usr/local/etc", "/usr/local/bin", "/usr/local/sbin", "/usr/local/libexec"}
+
+// rcDirs hold what rc(8) runs or sources as root: rc.d scripts, and the
+// rc.conf.d files and directories that load_rc_config reads. The state
+// directory may not lie anywhere in them.
+var rcDirs = []string{"/etc/rc.d", "/etc/rc.conf.d", "/usr/local/etc/rc.d", "/usr/local/etc/rc.conf.d"}
+
+// CheckStateDir refuses a state directory that would give the service user
+// FreeBSD's shared files or root's boot scripts. dir is absolute and clean
+// (the caller's checkPaths); the Linux shared directories are checked there.
+func (Service) CheckStateDir(dir string) error {
+	if slices.Contains(sharedDirs, dir) {
+		return fmt.Errorf("the state directory %s is a shared system directory; use a directory of its own such as /var/db/ovp-agent", dir)
+	}
+	for _, d := range rcDirs {
+		if dir == d || strings.HasPrefix(dir, d+"/") {
+			return fmt.Errorf("the state directory %s lies in %s, whose files rc(8) runs as root; use a directory of its own such as /var/db/ovp-agent", dir, d)
+		}
+	}
+	return nil
+}
 
 // AddUser creates the service account with pw(8), which also creates a
 // group of the same name. The account has no password and no home.
@@ -62,7 +85,9 @@ func (Service) Remove(run func(string, ...string) error) {
 // 10 and relies on that), -P writes the supervisor's pid for rc.subr (its
 // process title starts with "daemon:", which check_pidfile accepts for
 // procname=/usr/sbin/daemon), -u drops to user and -S/-T send the output to
-// syslog. The paths are written unquoted: the caller keeps them to
+// syslog. ${name}_umask (027 by default), which rc.subr applies before it
+// starts the command, keeps new files from other accounts. The paths are
+// written unquoted: the caller keeps them to
 // characters that mean nothing to sh.
 func Script(exe, cfgPath, user, tag string) string {
 	return `#!/bin/sh
@@ -82,6 +107,7 @@ load_rc_config $name
 
 : "${` + Name + `_enable:=NO}"
 : "${` + Name + `_config:=` + cfgPath + `}"
+: "${` + Name + `_umask:=027}"
 
 pidfile="/var/run/${name}.pid"
 command="/usr/sbin/daemon"

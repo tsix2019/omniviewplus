@@ -12,13 +12,19 @@ import (
 	"github.com/tsix2019/omniviewplus/agent/internal/rcd"
 )
 
-// Release builds link the rc.d service only on FreeBSD (service_rcd.go); the
-// tests use it on every system, through fakeSystem's goos.
-func init() {
-	rcdService = rcd.Service{}
-	for _, d := range rcd.SharedDirs {
-		sharedDirs[d] = true
-	}
+// rcdSystem is fakeSystem for a FreeBSD host. Release builds link the rc.d
+// service only on FreeBSD (service_rcd.go); the test registers it for its
+// own duration, so that the Linux tests keep the Linux behaviour.
+func rcdSystem(t *testing.T, tools []string, markers ...string) (*system, *recorder) {
+	t.Helper()
+	setRCD(t, rcd.Service{})
+	return fakeSystem(t, "freebsd", tools, markers...)
+}
+
+func setRCD(t *testing.T, svc rcdServiceAPI) {
+	saved := rcdService
+	rcdService = svc
+	t.Cleanup(func() { rcdService = saved })
 }
 
 func freebsdConfig() *config.Config {
@@ -29,7 +35,7 @@ func freebsdConfig() *config.Config {
 }
 
 func TestInstallRCD(t *testing.T) {
-	s, rec := fakeSystem(t, "freebsd", nil)
+	s, rec := rcdSystem(t, nil)
 	if _, err := s.install(freebsdConfig(), testExe); err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +93,7 @@ func TestInstallRCD(t *testing.T) {
 }
 
 func TestInstallRCDKeepsExistingUser(t *testing.T) {
-	s, rec := fakeSystem(t, "freebsd", nil)
+	s, rec := rcdSystem(t, nil)
 	rec.userExists = true
 	if _, err := s.install(freebsdConfig(), testExe); err != nil {
 		t.Fatal(err)
@@ -100,7 +106,7 @@ func TestInstallRCDKeepsExistingUser(t *testing.T) {
 }
 
 func TestUninstallRCD(t *testing.T) {
-	s, rec := fakeSystem(t, "freebsd", nil, "usr/local/etc/rc.d/ovp_agent", "opt/ovp-agent/ovp-agent")
+	s, rec := rcdSystem(t, nil, "usr/local/etc/rc.d/ovp_agent", "opt/ovp-agent/ovp-agent")
 	if _, err := s.uninstall(); err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +117,7 @@ func TestUninstallRCD(t *testing.T) {
 }
 
 func TestUninstallRCDKeepsConfigAndState(t *testing.T) {
-	s, rec := fakeSystem(t, "freebsd", nil)
+	s, rec := rcdSystem(t, nil)
 	rec.userExists = true
 	if _, err := s.install(freebsdConfig(), testExe); err != nil {
 		t.Fatal(err)
@@ -132,7 +138,7 @@ func TestUninstallRCDKeepsConfigAndState(t *testing.T) {
 }
 
 func TestUninstallRCDNotInstalled(t *testing.T) {
-	s, rec := fakeSystem(t, "freebsd", nil)
+	s, rec := rcdSystem(t, nil)
 	if _, err := s.uninstall(); err == nil || !strings.Contains(err.Error(), "/usr/local/etc/rc.d/ovp_agent") {
 		t.Errorf("err = %v, want the missing rc.d script named", err)
 	}
@@ -144,9 +150,7 @@ func TestUninstallRCDNotInstalled(t *testing.T) {
 // A build without the rc.d service (any but FreeBSD) finds no manager on a
 // FreeBSD host instead of failing later.
 func TestFreeBSDWithoutRCD(t *testing.T) {
-	saved := rcdService
-	rcdService = nil
-	defer func() { rcdService = saved }()
+	setRCD(t, nil)
 	s, rec := fakeSystem(t, "freebsd", nil)
 	if mgr, err := s.manager(); err == nil {
 		t.Errorf("manager() = %q, want an error", mgr)
@@ -161,7 +165,7 @@ func TestFreeBSDWithoutRCD(t *testing.T) {
 
 func TestFreeBSDUsesRCD(t *testing.T) {
 	// FreeBSD is recognised before any Linux marker is looked at.
-	s, _ := fakeSystem(t, "freebsd", nil, "run/systemd/system")
+	s, _ := rcdSystem(t, nil, "run/systemd/system")
 	if mgr, err := s.manager(); err != nil || mgr != mgrRCD {
 		t.Errorf("manager() = %q, %v; want rcd", mgr, err)
 	}
@@ -182,29 +186,48 @@ func TestFreeBSDUsesRCD(t *testing.T) {
 
 // The rc.d script is shell code: the configuration path lands in it, and
 // the state directory is handed to the service user, so the same rules as
-// for OpenRC apply (preflight A11).
+// for OpenRC apply (preflight A11), plus FreeBSD's shared directories and
+// anything rc(8) runs or sources as root. Each case is refused for its own
+// reason, before the system is touched.
 func TestInstallRCDRejectsUnsafePaths(t *testing.T) {
+	const (
+		chars    = "may only contain"
+		shared   = "shared system directory"
+		rcRoot   = "rc(8) runs as root"
+		separate = "must be separate"
+	)
+	// The shared-directory cases keep the configuration elsewhere, so that
+	// the separation rule cannot refuse them first.
+	elsewhere := func(c *config.Config, dir string) { c.Path = "/etc/ovp/config.yaml"; c.StateDir = dir }
 	for _, c := range []struct {
-		name string
-		edit func(*config.Config)
+		name, want string
+		edit       func(*config.Config)
 	}{
-		{"dollar in config", func(c *config.Config) { c.Path = "/usr/local/etc/$(reboot).yaml" }},
-		{"backtick in config", func(c *config.Config) { c.Path = "/usr/local/etc/`reboot`.yaml" }},
-		{"space in config", func(c *config.Config) { c.Path = "/usr/local/etc/a b.yaml" }},
-		{"quote in config", func(c *config.Config) { c.Path = `/usr/local/etc/a".yaml` }},
-		{"semicolon in state dir", func(c *config.Config) { c.StateDir = "/var/db/a;b" }},
-		{"space in state dir", func(c *config.Config) { c.StateDir = "/var/db/a b" }},
-		{"shared /var/db", func(c *config.Config) { c.StateDir = "/var/db" }},
-		{"shared /usr/local/etc", func(c *config.Config) { c.StateDir = "/usr/local/etc" }},
-		{"rc.d directory", func(c *config.Config) { c.StateDir = "/usr/local/etc/rc.d" }},
-		{"config inside state dir", func(c *config.Config) { c.StateDir = "/usr/local/etc/ovp-agent" }},
-		{"state dir inside /opt/ovp-agent", func(c *config.Config) { c.StateDir = "/opt/ovp-agent/state" }},
+		{"dollar in config", chars, func(c *config.Config) { c.Path = "/usr/local/etc/$(reboot).yaml" }},
+		{"backtick in config", chars, func(c *config.Config) { c.Path = "/usr/local/etc/`reboot`.yaml" }},
+		{"space in config", chars, func(c *config.Config) { c.Path = "/usr/local/etc/a b.yaml" }},
+		{"quote in config", chars, func(c *config.Config) { c.Path = `/usr/local/etc/a".yaml` }},
+		{"semicolon in state dir", chars, func(c *config.Config) { c.StateDir = "/var/db/a;b" }},
+		{"space in state dir", chars, func(c *config.Config) { c.StateDir = "/var/db/a b" }},
+		{"shared /var/db", shared, func(c *config.Config) { elsewhere(c, "/var/db") }},
+		{"shared /usr/local/etc", shared, func(c *config.Config) { elsewhere(c, "/usr/local/etc") }},
+		{"root PATH /usr/local/bin", shared, func(c *config.Config) { elsewhere(c, "/usr/local/bin") }},
+		{"root PATH /usr/local/sbin", shared, func(c *config.Config) { elsewhere(c, "/usr/local/sbin") }},
+		{"root PATH /usr/local/libexec", shared, func(c *config.Config) { elsewhere(c, "/usr/local/libexec") }},
+		{"/etc/rc.d", rcRoot, func(c *config.Config) { elsewhere(c, "/etc/rc.d") }},
+		{"/etc/rc.conf.d", rcRoot, func(c *config.Config) { elsewhere(c, "/etc/rc.conf.d") }},
+		{"under /etc/rc.conf.d", rcRoot, func(c *config.Config) { elsewhere(c, "/etc/rc.conf.d/ovp_agent") }},
+		{"/usr/local/etc/rc.d", rcRoot, func(c *config.Config) { elsewhere(c, "/usr/local/etc/rc.d") }},
+		{"under /usr/local/etc/rc.d", rcRoot, func(c *config.Config) { elsewhere(c, "/usr/local/etc/rc.d/x") }},
+		{"under /usr/local/etc/rc.conf.d", rcRoot, func(c *config.Config) { elsewhere(c, "/usr/local/etc/rc.conf.d/ovp_agent") }},
+		{"config inside state dir", separate, func(c *config.Config) { c.StateDir = "/usr/local/etc/ovp-agent" }},
+		{"state dir inside /opt/ovp-agent", separate, func(c *config.Config) { c.StateDir = "/opt/ovp-agent/state" }},
 	} {
-		s, rec := fakeSystem(t, "freebsd", nil)
+		s, rec := rcdSystem(t, nil)
 		cfg := freebsdConfig()
 		c.edit(cfg)
-		if _, err := s.install(cfg, testExe); err == nil {
-			t.Errorf("%s: install accepted %q / %q", c.name, cfg.Path, cfg.StateDir)
+		if _, err := s.install(cfg, testExe); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: install(%q, %q): err = %v, want %q", c.name, cfg.Path, cfg.StateDir, err, c.want)
 		}
 		if len(rec.cmds) != 0 {
 			t.Errorf("%s: ran %v before refusing", c.name, rec.cmds)
@@ -215,9 +238,21 @@ func TestInstallRCDRejectsUnsafePaths(t *testing.T) {
 	}
 }
 
+// The FreeBSD refusals belong to rc.d: a Linux service manager keeps the
+// Linux rules (the test registry does not leak into other managers).
+func TestFreeBSDDirsAreRCDOnly(t *testing.T) {
+	setRCD(t, rcd.Service{})
+	if err := checkPaths(mgrSystemd, "/etc/ovp/config.yaml", "/usr/local/etc/rc.conf.d/x"); err != nil {
+		t.Errorf("systemd: %v", err)
+	}
+	if err := checkPaths(mgrRCD, "/etc/ovp/config.yaml", "/usr/local/etc/rc.conf.d/x"); err == nil {
+		t.Error("rc.d accepted a state directory in rc.conf.d")
+	}
+}
+
 // A symlinked configuration file is refused under rc.d as everywhere else.
 func TestInstallRCDRefusesSymlinkedConfig(t *testing.T) {
-	s, rec := fakeSystem(t, "freebsd", nil)
+	s, rec := rcdSystem(t, nil)
 	target := s.path("/tmp/elsewhere.yaml")
 	if err := os.MkdirAll(s.path("/usr/local/etc/ovp-agent"), 0o755); err != nil {
 		t.Fatal(err)
@@ -236,7 +271,7 @@ func TestInstallRCDRefusesSymlinkedConfig(t *testing.T) {
 // --enable-docker and friends grant nothing under rc.d, and the agent does
 // not run as root there: the note must say so instead of "runs as root".
 func TestInstallRCDPrivilegeNote(t *testing.T) {
-	s, rec := fakeSystem(t, "freebsd", nil)
+	s, rec := rcdSystem(t, nil)
 	rec.userExists = true
 	cfg := freebsdConfig()
 	cfg.EnableDocker, cfg.EnableSmart, cfg.EnableJournal = true, true, true
@@ -266,7 +301,7 @@ func TestPreflightRCD(t *testing.T) {
 		{[]string{"doas"}, "doas -u ovp-agent " + exe + " diagnose"},
 		{nil, "su -m ovp-agent -c '" + exe + " diagnose'"},
 	} {
-		s, rec := fakeSystem(t, "freebsd", c.tools)
+		s, rec := rcdSystem(t, c.tools)
 		rec.infos = map[string]pathInfo{s.path(exe): {uid: 1001, gid: 1001, mode: 0o755}}
 		_, err := s.preflight(exe, privCheck{cmd: "diagnose"})
 		if err == nil || !strings.Contains(err.Error(), c.want) || !strings.Contains(err.Error(), "service user") {
@@ -276,7 +311,7 @@ func TestPreflightRCD(t *testing.T) {
 			t.Errorf("tools %q: FreeBSD's su has no -s: %v", c.tools, err)
 		}
 	}
-	s, rec := fakeSystem(t, "freebsd", nil)
+	s, rec := rcdSystem(t, nil)
 	rec.infos = map[string]pathInfo{s.path(exe): {uid: 1001, gid: 1001, mode: 0o755}}
 	if _, err := s.preflight(exe, privCheck{cmd: "uninstall", needAdmin: true}); err == nil || !strings.Contains(err.Error(), "install.sh --uninstall") {
 		t.Errorf("uninstall: err = %v", err)

@@ -70,8 +70,11 @@ const (
 // rcdService is FreeBSD's rc.d service (package agent/internal/rcd). Only
 // FreeBSD builds register it (service_rcd.go); elsewhere it stays nil, so
 // that the rc.d code and text stay out of the router and Windows binaries.
-var rcdService interface {
+var rcdService rcdServiceAPI
+
+type rcdServiceAPI interface {
 	ScriptPath() string
+	CheckStateDir(dir string) error
 	AddUser(run func(string, ...string) error, user string) error
 	Install(write func(string, string, os.FileMode) error, run func(string, ...string) error, exe, cfgPath, user, tag string) error
 	Remove(run func(string, ...string) error)
@@ -899,6 +902,11 @@ func checkPaths(mgr, cfgPath, stateDir string) error {
 	if strings.Count(stateDir, "/") < 2 || sharedDirs[stateDir] {
 		return fmt.Errorf("the state directory %s is a shared system directory; use a directory of its own such as %s", stateDir, config.DefaultStateDir())
 	}
+	if mgr == mgrRCD && rcdService != nil {
+		if err := rcdService.CheckStateDir(stateDir); err != nil {
+			return err
+		}
+	}
 	if within(cfgPath, stateDir) || within(cfgPath, ownedBinDir) || within(stateDir, ownedBinDir) || within(ownedBinDir, stateDir) {
 		return fmt.Errorf("the configuration file %s, the state directory %s and %s must be separate", cfgPath, stateDir, ownedBinDir)
 	}
@@ -917,7 +925,7 @@ func unsafeServiceRune(r rune) bool {
 func within(p, dir string) bool { return p == dir || strings.HasPrefix(p, dir+"/") }
 
 // sharedDirs are two-level directories that hold other software's files.
-// FreeBSD builds add FreeBSD's (service_rcd.go).
+// rc.d checks FreeBSD's itself (rcdService.CheckStateDir).
 var sharedDirs = map[string]bool{
 	"/var/lib": true, "/var/cache": true, "/var/log": true, "/var/tmp": true, "/var/run": true,
 	"/usr/bin": true, "/usr/sbin": true, "/usr/lib": true, "/usr/local": true, "/usr/share": true,

@@ -23,6 +23,7 @@ func TestScript(t *testing.T) {
 		"\nload_rc_config $name\n",
 		"\n: \"${ovp_agent_enable:=NO}\"\n",
 		"\n: \"${ovp_agent_config:=" + cfg + "}\"\n",
+		"\n: \"${ovp_agent_umask:=027}\"\n",
 		"\npidfile=\"/var/run/${name}.pid\"\n",
 		"\ncommand=\"/usr/sbin/daemon\"\n",
 		"\ncommand_args=\"-r -R 5 -P ${pidfile} -u ovp-agent -S -T ovp-agent /opt/ovp-agent/ovp-agent run --config ${ovp_agent_config}\"\n",
@@ -104,9 +105,33 @@ func TestRemoveAndAddUser(t *testing.T) {
 	if (Service{}).ScriptPath() != "/usr/local/etc/rc.d/ovp_agent" {
 		t.Error("ScriptPath")
 	}
-	for _, d := range []string{"/var/db", "/usr/local/etc"} {
-		if !slices.Contains(SharedDirs, d) {
-			t.Errorf("SharedDirs lacks %s", d)
+}
+
+func TestCheckStateDir(t *testing.T) {
+	for _, c := range []struct{ dir, want string }{
+		{"/var/db/ovp-agent", ""},
+		{"/usr/local/etc/ovp-agent", ""},
+		{"/var/db", "shared system directory"},
+		{"/usr/local/etc", "shared system directory"},
+		{"/usr/local/bin", "shared system directory"},
+		{"/usr/local/sbin", "shared system directory"},
+		{"/usr/local/libexec", "shared system directory"},
+		{"/etc/rc.d", "rc(8) runs as root"},
+		{"/etc/rc.d/ovp", "rc(8) runs as root"},
+		{"/etc/rc.conf.d", "rc(8) runs as root"},
+		{"/etc/rc.conf.d/ovp_agent", "rc(8) runs as root"},
+		{"/usr/local/etc/rc.d", "rc(8) runs as root"},
+		{"/usr/local/etc/rc.d/x", "rc(8) runs as root"},
+		{"/usr/local/etc/rc.conf.d", "rc(8) runs as root"},
+		{"/usr/local/etc/rc.conf.d/ovp_agent", "rc(8) runs as root"},
+		{"/etc/rc.dx", ""}, // a prefix of the name only
+	} {
+		err := (Service{}).CheckStateDir(c.dir)
+		switch {
+		case c.want == "" && err != nil:
+			t.Errorf("%s: %v", c.dir, err)
+		case c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)):
+			t.Errorf("%s: err = %v, want %q", c.dir, err, c.want)
 		}
 	}
 }
