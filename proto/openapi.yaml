@@ -3150,8 +3150,8 @@ components:
         rule_id: { type: integer, format: int64, nullable: true, description: Null for probe alerts. }
         device_id: { type: integer, format: int64, description: 0 for an alert of a probe the hub runs itself (it has no device). }
         device_name: { type: string, description: Empty if the device no longer exists and for an alert of a hub-run probe. }
-        key: { type: string, description: 'Dedup key: rule:<rule_id>:dev:<device_id>:<label>, offline:dev:<device_id> or probe:<probe_id>.' }
-        kind: { type: string, enum: [offline, metric, probe] }
+        key: { type: string, description: 'Dedup key: rule:<rule_id>:dev:<device_id>:<label> (metric and anomaly rules), offline:dev:<device_id> or probe:<probe_id>.' }
+        kind: { type: string, enum: [offline, metric, probe, anomaly] }
         severity: { type: string, enum: [info, warning, critical] }
         title: { type: string }
         detail: { type: string, description: "The hub's English text, also sent in notifications. The panel phrases its own text from facts and shows detail when facts is null." }
@@ -3198,19 +3198,20 @@ components:
         next_cursor: { type: string, nullable: true, description: Pass as cursor to get the next page; null when there is none. }
     Rule:
       type: object
-      required: [id, name, scope_type, scope_value, kind, metric, label, op, threshold, recover_threshold, duration_sec, severity, repeat_sec, channel_ids, enabled, created_at, escalate_after_sec, escalate_channel_ids]
+      required: [id, name, scope_type, scope_value, kind, metric, label, op, threshold, recover_threshold, duration_sec, direction_both, severity, repeat_sec, channel_ids, enabled, created_at, escalate_after_sec, escalate_channel_ids]
       properties:
         id: { type: integer, format: int64 }
         name: { type: string }
         scope_type: { type: string, enum: [global, group, device] }
         scope_value: { type: string, description: 'Empty for global, the group name for group, the device id in decimal for device.' }
-        kind: { type: string, enum: [offline, metric, probe] }
-        metric: { type: string, description: Metric name; empty unless kind is metric. }
+        kind: { type: string, enum: [offline, metric, probe, anomaly] }
+        metric: { type: string, description: Metric name; empty unless kind is metric or anomaly. }
         label: { type: string, description: '"*" evaluates every label separately; an empty string is the unlabelled series.' }
-        op: { type: string, enum: ['>', '<'] }
-        threshold: { type: number, format: double, description: 'metric: the value threshold; offline: seconds without a report; probe: consecutive failures.' }
-        recover_threshold: { type: number, format: double, nullable: true, description: Null means the same as threshold. }
+        op: { type: string, enum: ['>', '<'], description: 'metric: the comparison; anomaly: the side watched (> high, < low) unless direction_both.' }
+        threshold: { type: number, format: double, description: 'metric: the value threshold; offline: seconds without a report; probe: consecutive failures. For anomaly rules: the sensitivity in standard deviations (1-10, default 3).' }
+        recover_threshold: { type: number, format: double, nullable: true, description: 'Null means the same as threshold. Always null for anomaly rules: they recover inside threshold - 1 standard deviations.' }
         duration_sec: { type: integer, description: How long the condition must hold before the alert fires. }
+        direction_both: { type: boolean, description: Anomaly rules only. true reports deviations on both sides of the baseline; false reports the side selected by op. Always false for other kinds. }
         severity: { type: string, enum: [info, warning, critical], description: Ignored for probe rules (the probe's own severity is used). }
         repeat_sec: { type: integer, description: Repeat interval while firing; 0 never repeats. }
         channel_ids:
@@ -3241,13 +3242,22 @@ components:
         name: { type: string, minLength: 1, maxLength: 100 }
         scope_type: { type: string, enum: [global, group, device] }
         scope_value: { type: string, default: '' }
-        kind: { type: string, enum: [offline, metric, probe] }
+        kind:
+          type: string
+          enum: [offline, metric, probe, anomaly]
+          description: >-
+            anomaly compares a metric with its baseline for the same hour of the week over
+            the last 1-4 weeks. It is refused (400) for state metrics (wan.up, wan.mwan3_online,
+            smart.health, pool.health, container.state) and for metrics that only grow or
+            count down (for example uptime, net.rx_total, net.tx_total, smart.power_on_hours);
+            use a metric rule for those.
         metric: { type: string, default: '' }
         label: { type: string, default: '', maxLength: 128 }
         op: { type: string, enum: ['>', '<'], default: '>' }
-        threshold: { type: number, format: double }
-        recover_threshold: { type: number, format: double, nullable: true }
-        duration_sec: { type: integer, minimum: 0, maximum: 86400, default: 0 }
+        threshold: { type: number, format: double, description: 'Anomaly rules: the sensitivity in standard deviations, 1-10; 0 means the default of 3.' }
+        recover_threshold: { type: number, format: double, nullable: true, description: Ignored for anomaly rules (stored as null). }
+        duration_sec: { type: integer, minimum: 0, maximum: 86400, default: 0, description: 'Anomaly rules: 0 means the default of 900; otherwise at least 60.' }
+        direction_both: { type: boolean, default: false, description: Anomaly rules only; ignored for other kinds. }
         severity: { type: string, enum: [info, warning, critical], default: warning }
         repeat_sec: { type: integer, minimum: 0, maximum: 604800, default: 1800 }
         channel_ids:

@@ -49,8 +49,32 @@ var anomalyNoiseFloors = map[unitClass]float64{
 	unitWatts:       5,
 	unitRPM:         100,
 	unitDays:        1,
-	unitState:       1, // a flip between states never leaves even the T=1 band
-	unitOther:       1, // one unit of whatever the metric counts
+	// The API refuses anomaly rules on state metrics (P5-m, normalizeAnomaly),
+	// so this floor only applies to rules stored by other means. It does not
+	// make them meaningful: a 0<->1 flip stays within even the T=1 band, but
+	// pool.health 0->2 (ok -> failed) breaches at any sensitivity below 2.
+	unitState: 1,
+	unitOther: 1, // one unit of whatever the metric counts
+}
+
+// anomalyMonotonic lists the catalog metrics that only move one way over the
+// weeks a baseline spans: cumulative counters (they reset only when the
+// device, agent, container or billing cycle restarts) and countdowns.
+// Comparing them with their mean 1-4 weeks ago says nothing about the
+// device's behaviour, so anomaly rules refuse them (P5-m, normalizeAnomaly);
+// threshold rules are what they are for. State metrics are refused through
+// their unit class, unitState, in metricUnits.
+var anomalyMonotonic = map[string]bool{
+	metrics.Uptime:            true, // seconds since boot
+	metrics.NetRxTotal:        true, // bytes since agent start
+	metrics.NetTxTotal:        true,
+	metrics.SmartPowerOnHours: true,
+	metrics.SmartReallocated:  true, // ATA raw counts: sectors are never un-reallocated
+	metrics.SmartMediaErrors:  true, // NVMe lifetime error count
+	metrics.SmartWearPct:      true, // percent of rated life used, only grows
+	metrics.ContainerRestarts: true, // restarts since the container was created
+	metrics.TrafficUsed:       true, // bytes used in the current billing cycle
+	metrics.TrafficDaysLeft:   true, // counts down to the expiry
 }
 
 // metricUnits is the unit class of every metric of the catalog in proto/metrics.

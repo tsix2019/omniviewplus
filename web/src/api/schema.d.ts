@@ -2253,10 +2253,10 @@ export interface components {
             device_id: number;
             /** @description Empty if the device no longer exists and for an alert of a hub-run probe. */
             device_name: string;
-            /** @description Dedup key: rule:<rule_id>:dev:<device_id>:<label>, offline:dev:<device_id> or probe:<probe_id>. */
+            /** @description Dedup key: rule:<rule_id>:dev:<device_id>:<label> (metric and anomaly rules), offline:dev:<device_id> or probe:<probe_id>. */
             key: string;
             /** @enum {string} */
-            kind: "offline" | "metric" | "probe";
+            kind: "offline" | "metric" | "probe" | "anomaly";
             /** @enum {string} */
             severity: "info" | "warning" | "critical";
             title: string;
@@ -2357,25 +2357,30 @@ export interface components {
             /** @description Empty for global, the group name for group, the device id in decimal for device. */
             scope_value: string;
             /** @enum {string} */
-            kind: "offline" | "metric" | "probe";
-            /** @description Metric name; empty unless kind is metric. */
+            kind: "offline" | "metric" | "probe" | "anomaly";
+            /** @description Metric name; empty unless kind is metric or anomaly. */
             metric: string;
             /** @description "*" evaluates every label separately; an empty string is the unlabelled series. */
             label: string;
-            /** @enum {string} */
+            /**
+             * @description metric: the comparison; anomaly: the side watched (> high, < low) unless direction_both.
+             * @enum {string}
+             */
             op: ">" | "<";
             /**
              * Format: double
-             * @description metric: the value threshold; offline: seconds without a report; probe: consecutive failures.
+             * @description metric: the value threshold; offline: seconds without a report; probe: consecutive failures. For anomaly rules: the sensitivity in standard deviations (1-10, default 3).
              */
             threshold: number;
             /**
              * Format: double
-             * @description Null means the same as threshold.
+             * @description Null means the same as threshold. Always null for anomaly rules: they recover inside threshold - 1 standard deviations.
              */
             recover_threshold: number | null;
             /** @description How long the condition must hold before the alert fires. */
             duration_sec: number;
+            /** @description Anomaly rules only. true reports deviations on both sides of the baseline; false reports the side selected by op. Always false for other kinds. */
+            direction_both: boolean;
             /**
              * @description Ignored for probe rules (the probe's own severity is used).
              * @enum {string}
@@ -2402,8 +2407,11 @@ export interface components {
             scope_type: "global" | "group" | "device";
             /** @default  */
             scope_value: string;
-            /** @enum {string} */
-            kind: "offline" | "metric" | "probe";
+            /**
+             * @description anomaly compares a metric with its baseline for the same hour of the week over the last 1-4 weeks. It is refused (400) for state metrics (wan.up, wan.mwan3_online, smart.health, pool.health, container.state) and for metrics that only grow or count down (for example uptime, net.rx_total, net.tx_total, smart.power_on_hours); use a metric rule for those.
+             * @enum {string}
+             */
+            kind: "offline" | "metric" | "probe" | "anomaly";
             /** @default  */
             metric: string;
             /** @default  */
@@ -2413,12 +2421,26 @@ export interface components {
              * @enum {string}
              */
             op: ">" | "<";
-            /** Format: double */
+            /**
+             * Format: double
+             * @description Anomaly rules: the sensitivity in standard deviations, 1-10; 0 means the default of 3.
+             */
             threshold: number;
-            /** Format: double */
+            /**
+             * Format: double
+             * @description Ignored for anomaly rules (stored as null).
+             */
             recover_threshold?: number | null;
-            /** @default 0 */
+            /**
+             * @description Anomaly rules: 0 means the default of 900; otherwise at least 60.
+             * @default 0
+             */
             duration_sec: number;
+            /**
+             * @description Anomaly rules only; ignored for other kinds.
+             * @default false
+             */
+            direction_both: boolean;
             /**
              * @default warning
              * @enum {string}

@@ -120,7 +120,42 @@ func (e *Engine) prefetchAnomalies(ctx context.Context, nowMS int64, devices []s
 			}
 		}
 	}
+	e.logAnomalyErrors(ctx, d)
 	return d
+}
+
+// anomalyErrLogEvery limits how often failing anomaly reads are logged.
+const anomalyErrLogEvery = time.Minute
+
+// logAnomalyErrors logs the failed reads of one cycle as a single line with
+// the number of series affected, at most once per anomalyErrLogEvery while
+// the failures last. A cycle without failures resets the limit, so that a
+// new failure is logged right away. Only the goroutine that runs evalOnce
+// calls it.
+func (e *Engine) logAnomalyErrors(ctx context.Context, d *anomalyData) {
+	if ctx.Err() != nil {
+		return // shutting down: the reads failed because ctx ended
+	}
+	failed := 0
+	var first error
+	for _, o := range d.obs {
+		if o.err != nil {
+			failed++
+			if first == nil {
+				first = o.err
+			}
+		}
+	}
+	if failed == 0 {
+		e.anomalyErrLog = time.Time{}
+		return
+	}
+	now := e.clk.Now()
+	if !e.anomalyErrLog.IsZero() && now.Sub(e.anomalyErrLog) < anomalyErrLogEvery {
+		return
+	}
+	e.anomalyErrLog = now
+	slog.Error("alert: reading anomaly baselines or current values failed; those series are not judged", "series", failed, "err", first)
 }
 
 // observeAnomaly reads one series' baseline and, if it is usable, its current value.
@@ -178,10 +213,7 @@ func (e *Engine) evalAnomaly(ctx context.Context, nowMS int64, dev *store.Device
 			continue // not prefetched (cannot happen: same rules, same labels)
 		}
 		if o.err != nil {
-			if ctx.Err() == nil {
-				slog.Error("alert: reading the anomaly baseline or current value failed", "key", key, "err", o.err)
-			}
-			continue
+			continue // logged by prefetchAnomalies, rate-limited
 		}
 		if !o.judged || !o.hasCur {
 			continue // fewer than baseline.MinSamples samples, or no data in the last five minutes

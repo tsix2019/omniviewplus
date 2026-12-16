@@ -1,9 +1,12 @@
 package alert
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"reflect"
 	"regexp"
@@ -620,13 +623,12 @@ func TestAnomalyReusedRuleIDDoesNotInheritState(t *testing.T) {
 // lockCheck wraps the engine's anomaly reads and records whether one ever ran
 // while the engine lock was held.
 type lockCheck struct {
-	eng         *Engine
-	st          *store.Store
-	calls, held atomic.Int32
+	eng                  *Engine
+	st                   *store.Store
+	hourly, minute, held atomic.Int32
 }
 
 func (l *lockCheck) check() {
-	l.calls.Add(1)
 	if !l.eng.mu.TryLock() {
 		l.held.Add(1)
 		return
@@ -635,11 +637,13 @@ func (l *lockCheck) check() {
 }
 
 func (l *lockCheck) HourlyAvgAt(ctx context.Context, deviceID int64, metric, label string, tss []int64) ([]float64, error) {
+	l.hourly.Add(1)
 	l.check()
 	return l.st.HourlyAvgAt(ctx, deviceID, metric, label, tss)
 }
 
 func (l *lockCheck) MinuteAvgs(ctx context.Context, deviceID int64, metric, label string, fromMS, toMS int64) ([]float64, error) {
+	l.minute.Add(1)
 	l.check()
 	return l.st.MinuteAvgs(ctx, deviceID, metric, label, fromMS, toMS)
 }
@@ -660,7 +664,59 @@ func TestAnomalyReadsOutsideTheEngineLock(t *testing.T) {
 	if firedAt != anomStepFired {
 		t.Fatalf("fired at %d, want %d", firedAt, anomStepFired)
 	}
-	if l.calls.Load() == 0 || l.held.Load() != 0 {
-		t.Fatalf("%d of %d anomaly reads ran under the engine lock", l.held.Load(), l.calls.Load())
+	// Each read is counted on its own, so that a read bypassing one of the
+	// wrapped paths cannot hide behind the other's calls.
+	if l.hourly.Load() == 0 || l.minute.Load() == 0 {
+		t.Fatalf("wrapped reads: %d HourlyAvgAt, %d MinuteAvgs; want both > 0", l.hourly.Load(), l.minute.Load())
+	}
+	if l.held.Load() != 0 {
+		t.Fatalf("%d of %d anomaly reads ran under the engine lock", l.held.Load(), l.hourly.Load()+l.minute.Load())
+	}
+}
+
+// A persistent read failure is logged as one line per cycle, with the number
+// of failed series, and at most once per anomalyErrLogEvery while it lasts
+// (like a failing rule read). After a good cycle the next failure is logged
+// right away.
+func TestAnomalyReadErrorsAreThrottled(t *testing.T) {
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	a := newAnomEnv(t)
+	a.rule(store.AlertRule{Name: "Disk anomaly", Kind: "anomaly", Metric: "disk.usage", Label: "*", Op: ">", Threshold: 3, DurationSec: 900})
+	a.load("disk.usage", "/", 0, 4*anomWeekHour, anomStep-30, anomStep+30)
+	a.load("disk.usage", "/data", 0, 4*anomWeekHour, anomStep-30, anomStep+30)
+	fail := true
+	a.eng.minuteAvgs = func(ctx context.Context, deviceID int64, metric, label string, fromMS, toMS int64) ([]float64, error) {
+		if fail {
+			return nil, errors.New("disk I/O error")
+		}
+		return a.st.MinuteAvgs(ctx, deviceID, metric, label, fromMS, toMS)
+	}
+	lines := func() int { return strings.Count(logs.String(), "reading anomaly") }
+
+	a.goTo(anomStep)
+	for i := 0; i < 6; i++ { // one minute of cycles
+		a.tick()
+		a.clk.Advance(evalInterval)
+	}
+	if n := lines(); n != 1 || !strings.Contains(logs.String(), "series=2") {
+		t.Fatalf("%d log lines in one minute of failures, want 1 naming 2 series:\n%s", n, logs.String())
+	}
+	a.tick() // anomalyErrLogEvery has passed
+	if n := lines(); n != 2 {
+		t.Fatalf("%d log lines after anomalyErrLogEvery, want 2", n)
+	}
+
+	fail = false
+	a.clk.Advance(evalInterval)
+	a.tick()
+	fail = true
+	a.clk.Advance(evalInterval)
+	a.tick()
+	if n := lines(); n != 3 {
+		t.Fatalf("%d log lines, want the failure after a good cycle logged right away", n)
 	}
 }

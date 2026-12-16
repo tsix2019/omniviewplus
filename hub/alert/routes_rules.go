@@ -27,6 +27,7 @@ type ruleJSON struct {
 	Threshold        float64  `json:"threshold"`
 	RecoverThreshold *float64 `json:"recover_threshold"`
 	DurationSec      int      `json:"duration_sec"`
+	DirectionBoth    bool     `json:"direction_both"` // anomaly rules only; false for other kinds
 	Severity         string   `json:"severity"`
 	RepeatSec        int      `json:"repeat_sec"`
 	ChannelIDs       []int64  `json:"channel_ids"`
@@ -52,6 +53,7 @@ type ruleInput struct {
 	Threshold        *float64 `json:"threshold"`
 	RecoverThreshold *float64 `json:"recover_threshold"`
 	DurationSec      int      `json:"duration_sec"`
+	DirectionBoth    bool     `json:"direction_both"` // anomaly rules only; ignored for other kinds
 	Severity         string   `json:"severity"`
 	RepeatSec        *int     `json:"repeat_sec"`
 	ChannelIDs       []int64  `json:"channel_ids"`
@@ -73,7 +75,7 @@ func toRuleJSON(r *store.AlertRule) ruleJSON {
 	return ruleJSON{
 		ID: r.ID, Name: r.Name, ScopeType: r.ScopeType, ScopeValue: r.ScopeValue, Kind: r.Kind, Metric: r.Metric,
 		Label: r.Label, Op: r.Op, Threshold: r.Threshold, RecoverThreshold: r.RecoverThreshold, DurationSec: r.DurationSec,
-		Severity: r.Severity, RepeatSec: r.RepeatSec, ChannelIDs: ids, Enabled: r.Enabled, CreatedAt: r.CreatedAt,
+		DirectionBoth: r.DirectionBoth, Severity: r.Severity, RepeatSec: r.RepeatSec, ChannelIDs: ids, Enabled: r.Enabled, CreatedAt: r.CreatedAt,
 		EscalateAfterSec: r.EscalateAfterSec, EscalateChannelIDs: escIDs,
 	}
 }
@@ -154,8 +156,14 @@ func (e *Engine) buildRule(ctx context.Context, in *ruleInput, prev *store.Alert
 			return r, badRequest("threshold must be an integer between 1 and 100 for probe rules")
 		}
 		r.Metric, r.Label, r.Op, r.RecoverThreshold = "", "*", ">", nil
+	case "anomaly":
+		// Only this kind stores direction_both; every other rule keeps false.
+		r.DirectionBoth = in.DirectionBoth
+		if err := normalizeAnomaly(&r); err != nil {
+			return r, badRequest("%s", err.Error())
+		}
 	default:
-		return r, badRequest("kind must be offline, metric or probe")
+		return r, badRequest("kind must be offline, metric, probe or anomaly")
 	}
 	if r.DurationSec < 0 || r.DurationSec > 86400 {
 		return r, badRequest("duration_sec must be between 0 and 86400")

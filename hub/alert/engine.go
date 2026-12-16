@@ -77,6 +77,10 @@ type Engine struct {
 	lastRules       []store.AlertRule
 	lastRulesErrLog time.Time
 
+	// anomalyErrLog rate-limits the log of failed anomaly reads
+	// (logAnomalyErrors). Only the goroutine that runs evalOnce touches it.
+	anomalyErrLog time.Time
+
 	// testGates throttles test sends: channel id -> *testGate.
 	testGates sync.Map
 

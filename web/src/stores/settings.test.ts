@@ -9,7 +9,7 @@ const api = vi.mocked(apiFetch)
 
 const rule: Rule = {
   id: 1, name: 'cpu', scope_type: 'global', scope_value: '', kind: 'metric', metric: 'cpu.usage', label: '', op: '>', threshold: 90,
-  recover_threshold: null, duration_sec: 300, severity: 'warning', repeat_sec: 1800, channel_ids: [], enabled: true, created_at: 1,
+  recover_threshold: null, duration_sec: 300, direction_both: false, severity: 'warning', repeat_sec: 1800, channel_ids: [], enabled: true, created_at: 1,
   escalate_after_sec: 0, escalate_channel_ids: [],
 }
 const { id: _id, created_at: _c, ...input } = rule

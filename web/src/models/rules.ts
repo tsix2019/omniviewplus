@@ -104,6 +104,7 @@ export function formToRuleInput(f: RuleForm): RuleInput {
     threshold: Number(f.threshold),
     recover_threshold: metric && f.recover.trim() !== '' ? Number(f.recover) : null,
     duration_sec: Number(f.duration_sec),
+    direction_both: false, // anomaly rules are not edited here yet (p5-02 Task 6)
     severity: f.severity,
     repeat_sec: Number(f.repeat_sec),
     channel_ids: [...f.channel_ids],

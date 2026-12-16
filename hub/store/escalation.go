@@ -14,7 +14,7 @@ type EscalationCandidate struct {
 	DeviceName  string // "" when there is no device
 	DeviceGroup string // "" when there is no device or the device has no group
 	Key         string // dedup key of the alert; "probe:<probe id>" for probe alerts
-	Kind        string // offline | metric | probe
+	Kind        string // offline | metric | probe | anomaly
 	Severity    string
 	Title       string
 	Detail      string
