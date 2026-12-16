@@ -8,6 +8,7 @@ import (
 	"github.com/tsix2019/omniviewplus/hub/display"
 	"github.com/tsix2019/omniviewplus/internal/clock"
 	ovpv1 "github.com/tsix2019/omniviewplus/proto/ovp/v1"
+	"github.com/tsix2019/omniviewplus/proto/validate"
 )
 
 const (
@@ -69,6 +70,18 @@ func newLogBroker(clk clock.Clock, send func(int64, *ovpv1.HubMessage) bool, onl
 // open asks the agent of deviceID for a container's log. name must be a
 // validated container name (validate.ContainerName).
 func (b *logBroker) open(deviceID int64, name string, tail uint32, follow bool) (*LogStream, error) {
+	return b.openRequest(deviceID, &ovpv1.LogRequest{
+		Source: validate.LogSourceContainer, Name: name, Tail: tail, Follow: follow,
+	})
+}
+
+// openRequest registers a new stream and sends the agent of deviceID a copy
+// of req (Source, Name, Tail, Follow, Priority) with the new stream id; req
+// itself is not modified. Every log source opens through here, so they all
+// share the per-agent stream limit, the time limit, the chunk rate limit,
+// the slow-consumer handling and the shutdown and reconnect races below.
+// The caller has validated req's values.
+func (b *logBroker) openRequest(deviceID int64, req *ovpv1.LogRequest) (*LogStream, error) {
 	if !b.online(deviceID) {
 		return nil, ErrAgentOffline
 	}
@@ -95,7 +108,14 @@ func (b *logBroker) open(deviceID int64, name string, tail uint32, follow bool) 
 	b.mu.Unlock()
 
 	ok := b.send(deviceID, &ovpv1.HubMessage{Body: &ovpv1.HubMessage_LogRequest{
-		LogRequest: &ovpv1.LogRequest{StreamId: s.ID, Source: "container", Name: name, Tail: tail, Follow: follow},
+		LogRequest: &ovpv1.LogRequest{
+			StreamId: s.ID,
+			Source:   req.GetSource(),
+			Name:     req.GetName(),
+			Tail:     req.GetTail(),
+			Follow:   req.GetFollow(),
+			Priority: req.GetPriority(),
+		},
 	}})
 	if !ok {
 		b.end(s, nil, false)
@@ -214,8 +234,8 @@ func (b *logBroker) dropDevice(deviceID int64, reason string, cancel bool) {
 // shutdown ends every stream with reason and refuses new ones. It sends no
 // LogCancel: the hub is closing the agent connections, and an agent ends
 // its log streams when its connection goes. (An open that races with
-// shutdown may still send one LogCancel for its own stream; see open. It is
-// harmless.)
+// shutdown may still send one LogCancel for its own stream; see
+// openRequest. It is harmless.)
 func (b *logBroker) shutdown(reason string) {
 	b.mu.Lock()
 	b.closed = true
