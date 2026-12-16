@@ -3,10 +3,13 @@
 系统日志查看（`agent/journal`、`agent/deep` 的 journal 分支、`hub/deep` 的 `GET /api/v1/devices/{id}/logs/journal`、网页「日志」标签页）只在 Go 测试、Vitest 和 Docker 容器里验证过。没有在运行 systemd 的真实主机上跑过完整的链路，也没有在浏览器里对着真实设备看过「日志」标签页。对应第 5 期规格验收标准 1，以及 p5-01 预检 A11、B10、C4、D2、D4。
 
 本机已经验证过的（不必重做）：
-- Docker（`golang:1.26`，装上 systemd 257 和真实的 journald/journalctl）：`journalctl -o json --no-pager -n 0 -f` 被接受并持续跟随（D2）；6000 字节的消息被 journalctl 输出为 `"MESSAGE":null`，转换时按占位文字处理；字段顺序不固定，转换按对象解码。
+- Docker（`debian:stable`，真实的 systemd-journald，第 5 期 Task 3）：`journalctl -n 0` 可用；6000 字节的消息被 journalctl 输出为 `"MESSAGE":null`，转换时按占位文字处理；字段顺序不固定，转换按对象解码。未在 Debian 11 / Ubuntu 20.04 上复查。
+- Docker（`golang:1.26`，装上 systemd 257，第 5 期 Task 4 的后续修复）：`journalctl -o json --no-pager -n 0 -f` 被接受并持续跟随（D2）。
 - 同一环境里，采集端 `diagnose`：root 且 `OVP_SYSTEM_LOGS=true` 时输出 `system logs: available` 并有 `logs.journal`；不设时输出 `disabled` 且没有该能力；普通用户不在 `systemd-journal` 组时输出缺组的提示且没有该能力，加入该组后恢复为 `available`。
 - 关闭流时 journalctl 进程被结束；journalctl 以非 0 状态退出时，网页收到 `journalctl: exit status N`，不再表现为空日志。
 - 样例（`agent/journal/testdata/journal.ndjson`）是手写的，没有来自真实机器的样例（C4 改为不提交真实机器输出）。
+
+没有在浏览器里运行过「日志」标签页（只有 Vitest 组件测试）。
 
 没有做过的：Debian 11（systemd 247）、Ubuntu 20.04（systemd 245）等较旧的 systemd；加固过的 systemd 单元；真实主机；浏览器；下面第 3 至 5 节的全部内容。
 
@@ -56,7 +59,7 @@
 | # | 检查 | 做法 | 期望 | 结果 |
 |---|---|---|---|---|
 | 4.1 | 加固单元下读取 | 在 2.5 之后，用第 3 节的方式读日志；单元本身带 `ProtectSystem=strict`、`NoNewPrivileges`、`RestrictAddressFamilies` 等（`systemctl cat ovp-agent`） | 日志照常出现；`journalctl` 没有因权限、套接字限制而退出。若退出，网页应显示 `journalctl: exit status N`，并且 `systemctl status ovp-agent` 中没有对应的拒绝记录 | 未验证 |
-| 4.2 | systemd 257 | `journalctl -o json --no-pager -n 0 -f` 在 Docker（`golang:1.26` + systemd 257）里被接受并持续跟随 | 通过 | 已在 Docker 里验证（第 5 期 Task 4），不是真实主机 |
+| 4.2 | systemd 257 | `journalctl -o json --no-pager -n 0 -f` 在 Docker（`golang:1.26` + systemd 257，Task 4）里被接受并持续跟随 | 通过 | 已在 Docker 里验证（第 5 期 Task 4），不是真实主机 |
 | 4.3 | Debian 11（systemd 247） | 在这台机器上以采集端用户执行 `journalctl -o json --no-pager -n 0 -f`，另开终端 `logger hello` | 只输出新的一行 JSON，不报 `-n 0` 的参数错误。不可用时 `Args` 在 `tail == 0` 时应改为省略 `-n` 并加 `--since now`，同步改 `TestArgs` | 未验证 |
 | 4.4 | Ubuntu 20.04（systemd 245） | 同 4.3 | 同 4.3 | 未验证 |
 | 4.5 | 大消息 | 在旧版 systemd 上 `logger` 一条超过 4 KB 的消息 | journalctl 输出的 `MESSAGE` 为字节数组或 `null`，页面显示占位文字或正文，不崩溃 | 未验证 |
@@ -67,7 +70,7 @@
 |---|---|---|---|---|
 | 5.1 | 精简版 | 精简版（`ovp_lite`）采集端设 `OVP_SYSTEM_LOGS=true`，`diagnose` | `system logs: not available in this build (needs the full Linux agent)` | 未验证 |
 | 5.2 | 非 Linux | macOS 或 Windows 采集端设 `OVP_SYSTEM_LOGS=true`，`diagnose` | 同上，没有 `logs.journal`；网页的「日志」标签页对非 Linux 设备不出现或提示不支持 | 未验证 |
-| 5.3 | 软件包与 Docker | 软件包（OpenWrt 等）与 Docker 镜像里的采集端设 `OVP_SYSTEM_LOGS=true` | `diagnose` 的提示说明由软件包或容器的设置决定采集端的权限，没有叫用户重新运行安装脚本 | 未验证 |
+| 5.3 | 软件包与 Docker | 软件包（OpenWrt 等）与 Docker 镜像里的采集端设 `OVP_SYSTEM_LOGS=true`，`diagnose` | 没有读取权限时，软件包给出 `the package decides the agent's rights; see its install page`，Docker 给出 `the container's settings decide the agent's rights`；都没有叫用户重新运行安装脚本 | 未验证 |
 | 5.4 | 没有 systemd 的 Linux（OpenRC、procd） | 设 `OVP_SYSTEM_LOGS=true`，`diagnose` | 没有可读的日志时给出原因，不提供 `logs.journal`；`--enable-journal` 只打印一条「只对 systemd 生效」的说明 | 未验证 |
 
 ## 6. 浏览器检查
