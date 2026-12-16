@@ -1228,6 +1228,10 @@ paths:
       description: |
         Minimum role viewer. Show a tab only when the device's `capabilities` contain `snapshot.<kind>`;
         do not probe with this endpoint.
+
+        The per-client traffic snapshot of OpenWrt routers (`snapshot.clients`) is private and never served
+        here: `clients` is refused with `400 bad_request` for every role, whether or not the device has one.
+        Only the operator-only clients endpoints of the device serve it.
       tags: [devices]
       x-min-role: viewer
       parameters:
@@ -1238,8 +1242,8 @@ paths:
         - name: kind
           in: path
           required: true
-          schema: { type: string }
-          description: One of containers, smart, pools, services.
+          schema: { type: string, enum: [containers, smart, pools, services] }
+          description: One of containers, smart, pools, services (not `clients`, see above).
       responses:
         "200":
           description: The snapshot.
@@ -1247,7 +1251,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/SnapshotResponse" }
         "400":
-          description: "`bad_request`: kind is not a snapshot kind."
+          description: "`bad_request`: kind is not one of the four snapshot kinds served here (`clients` included)."
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -3671,7 +3675,7 @@ components:
           example: "0.2.0"
     StreamSnapshot:
       type: object
-      description: Data of the SSE event "snapshot" on topic device:<id>. Only a notice; fetch the snapshot itself.
+      description: Data of the SSE event "snapshot" on topic device:<id>. Only a notice; fetch the snapshot itself. The per-client `clients` snapshot is never announced.
       required: [kind, updated_at]
       properties:
         kind:

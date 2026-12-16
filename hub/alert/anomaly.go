@@ -108,6 +108,12 @@ func (e *Engine) prefetchAnomalies(ctx context.Context, nowMS int64, devices []s
 			if r.Kind != "anomaly" {
 				continue
 			}
+			if metrics.IsClient(r.Metric) {
+				// Never judged (the API refuses such rules, and the store
+				// denies client.* reads anyway): skip the reads and the
+				// baseline cache entry they would leave.
+				continue
+			}
 			labels := e.anomalyLabels(dev.ID, r)
 			if r.Label == "*" {
 				d.labels[anomalySeries{dev: dev.ID, metric: r.Metric}] = labels

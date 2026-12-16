@@ -891,6 +891,10 @@ export interface paths {
          * Latest state snapshot of one kind reported by the device's agent
          * @description Minimum role viewer. Show a tab only when the device's `capabilities` contain `snapshot.<kind>`;
          *     do not probe with this endpoint.
+         *
+         *     The per-client traffic snapshot of OpenWrt routers (`snapshot.clients`) is private and never served
+         *     here: `clients` is refused with `400 bad_request` for every role, whether or not the device has one.
+         *     Only the operator-only clients endpoints of the device serve it.
          */
         get: operations["getDeviceSnapshot"];
         put?: never;
@@ -2823,7 +2827,7 @@ export interface components {
              */
             version: string;
         };
-        /** @description Data of the SSE event "snapshot" on topic device:<id>. Only a notice; fetch the snapshot itself. */
+        /** @description Data of the SSE event "snapshot" on topic device:<id>. Only a notice; fetch the snapshot itself. The per-client `clients` snapshot is never announced. */
         StreamSnapshot: {
             /** @enum {string} */
             kind: "containers" | "smart" | "pools" | "services";
@@ -5519,8 +5523,8 @@ export interface operations {
             header?: never;
             path: {
                 id: string;
-                /** @description One of containers, smart, pools, services. */
-                kind: string;
+                /** @description One of containers, smart, pools, services (not `clients`, see above). */
+                kind: "containers" | "smart" | "pools" | "services";
             };
             cookie?: never;
         };
@@ -5535,7 +5539,7 @@ export interface operations {
                     "application/json": components["schemas"]["SnapshotResponse"];
                 };
             };
-            /** @description `bad_request`: kind is not a snapshot kind. */
+            /** @description `bad_request`: kind is not one of the four snapshot kinds served here (`clients` included). */
             400: {
                 headers: {
                     [name: string]: unknown;

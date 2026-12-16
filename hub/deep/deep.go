@@ -14,6 +14,7 @@ import (
 	"github.com/tsix2019/omniviewplus/hub/store"
 	"github.com/tsix2019/omniviewplus/hub/stream"
 	"github.com/tsix2019/omniviewplus/internal/clock"
+	"github.com/tsix2019/omniviewplus/proto/capability"
 )
 
 // LogOpener is the part of *ingest.Hub the log endpoints need. Container
@@ -60,9 +61,15 @@ type snapshotEvent struct {
 }
 
 // SnapshotPublisher returns the ingest.Options.OnSnapshot callback: it tells
-// subscribers of the device topic that a snapshot changed.
+// subscribers of the device topic that a snapshot changed. The per-client
+// "clients" snapshot is never announced (preflight A18): the device topic is
+// open to viewers, the notice alone would show that the router reports
+// per-client traffic, and the operator-only clients tab polls instead.
 func SnapshotPublisher(bus *stream.Bus) func(deviceID int64, kind string, updatedAtMS int64) {
 	return func(deviceID int64, kind string, updatedAtMS int64) {
+		if kind == capability.KindClients {
+			return
+		}
 		bus.Publish(stream.DeviceTopic(deviceID), "snapshot", snapshotEvent{Kind: kind, UpdatedAt: updatedAtMS})
 	}
 }

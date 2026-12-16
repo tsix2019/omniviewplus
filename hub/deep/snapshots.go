@@ -7,6 +7,7 @@ import (
 
 	"github.com/tsix2019/omniviewplus/hub/api"
 	"github.com/tsix2019/omniviewplus/hub/store"
+	"github.com/tsix2019/omniviewplus/proto/capability"
 	"github.com/tsix2019/omniviewplus/proto/validate"
 )
 
@@ -18,8 +19,13 @@ type snapshotResponse struct {
 
 func (s *Service) getSnapshot(w http.ResponseWriter, r *http.Request) error {
 	// device_inventory also holds the hardware and netinfo rows: only the
-	// four snapshot kinds are served here.
+	// four snapshot kinds are served here. The per-client "clients" snapshot
+	// (phase 5) is private: it is refused for every role, before the device
+	// is looked up, and served only by the operator-only clients endpoints.
 	kind := r.PathValue("kind")
+	if kind == capability.KindClients {
+		return api.Error(http.StatusBadRequest, "bad_request", "client data is served by GET /api/v1/devices/{id}/clients (operators and above)")
+	}
 	if !validate.SnapshotKind(kind) {
 		return api.Error(http.StatusBadRequest, "bad_request", "kind must be one of containers, smart, pools, services")
 	}
