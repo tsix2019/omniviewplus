@@ -1,0 +1,58 @@
+# Runs the agent's tests and an rc.d install/start/restart/uninstall check in a
+# FreeBSD virtual machine. The VM is slow and costs minutes, so it runs only
+# when started by hand or when a FreeBSD-relevant file changes in a pull
+# request, never on every push. NOT RUN YET: GitHub Actions minutes were
+# exhausted when it was written, so nothing here is verified
+# (docs/verification/p5-freebsd.md).
+name: FreeBSD
+
+on:
+  pull_request:
+    paths:
+      - 'agent/**'
+      - 'proto/**'
+      - 'hub/installer/**'
+      - 'hub/update/**'
+      - 'scripts/freebsd-service-check.sh'
+      - 'go.mod'
+      - 'go.sum'
+      - '.github/workflows/freebsd.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: freebsd-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  freebsd:
+    name: FreeBSD 14.3 (amd64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Test, install as a service and enroll in a FreeBSD VM
+        uses: vmactions/freebsd-vm@ce0e1b31d546d0c27ad43c9ec18f10bca2487915 # v1.6.1
+        with:
+          release: "14.3"
+          arch: x86_64
+          sync: rsync
+          copyback: false
+          prepare: |
+            pkg install -y go
+          run: |
+            set -eu
+            export CGO_ENABLED=0 GOFLAGS=-buildvcs=false
+            go version
+            go vet ./agent/... ./internal/... ./proto/...
+            go test ./agent/... ./internal/... ./proto/... ./hub/installer/... ./hub/update/...
+            go build -trimpath -o /tmp/ovp-agent ./agent/cmd/ovp-agent
+            /tmp/ovp-agent version
+            /tmp/ovp-agent diagnose | tee /tmp/diagnose.txt
+            grep -q 'freebsd/amd64' /tmp/diagnose.txt
+            sh scripts/freebsd-service-check.sh /tmp/ovp-agent
+            go test -tags e2e -short -count=1 -run TestEnrollReportAndReEnroll ./internal/e2e/
