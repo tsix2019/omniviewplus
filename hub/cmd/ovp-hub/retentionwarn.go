@@ -15,7 +15,8 @@ import (
 const anomalyH1Advised = 15 * 24 * time.Hour
 
 // retentionStartupWarning returns the startup warning of decision P5-r, or
-// "": with retention.h1 below 15 days anomaly rules are never judged, and a
+// "": with retention.h1 below 15 days anomaly rules may lack the history to
+// be judged (a baseline needs about 337h; 15 days leaves a margin), and a
 // report's change against the previous period needs that period's hourly
 // data. Nothing is refused: the setting is valid, only limiting.
 func retentionStartupWarning(cfg *config.Config) string {
