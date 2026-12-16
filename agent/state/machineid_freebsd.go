@@ -13,14 +13,19 @@ import (
 // SMBIOS UUID (or a generated UUID kept in /etc/hostid).
 func machineID() string {
 	if id, err := unix.Sysctl("kern.hostuuid"); err == nil {
-		id = strings.TrimSpace(id)
-		if id != "" && id != "00000000-0000-0000-0000-000000000000" {
+		if id = strings.TrimSpace(id); usableID(id) {
 			return id
 		}
 	}
-	b, err := os.ReadFile("/etc/hostid")
-	if err != nil {
-		return ""
+	if b, err := os.ReadFile("/etc/hostid"); err == nil {
+		if id := strings.TrimSpace(string(b)); usableID(id) {
+			return id
+		}
 	}
-	return strings.TrimSpace(string(b))
+	return ""
+}
+
+// usableID rejects empty and all-zero UUIDs (the unset kern.hostuuid).
+func usableID(id string) bool {
+	return id != "" && id != "00000000-0000-0000-0000-000000000000"
 }
