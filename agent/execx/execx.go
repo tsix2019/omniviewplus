@@ -77,15 +77,9 @@ func (o OS) Sample(ctx context.Context, d time.Duration, name string, args ...st
 }
 
 func (o OS) run(parent context.Context, limit time.Duration, killOK bool, name string, args []string) (Result, error) {
-	path, err := exec.LookPath(name)
+	path, err := lookPath(name)
 	if err != nil {
-		// Only a genuinely missing command is cached by collectors as
-		// "unsupported"; ErrDot, permission errors and the like are returned
-		// as they are.
-		if errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist) {
-			return Result{}, ErrNotFound
-		}
-		return Result{}, fmt.Errorf("execx: %s: %w", name, err)
+		return Result{}, err
 	}
 	max := o.MaxOutput
 	if max <= 0 {
@@ -124,6 +118,20 @@ func (o OS) run(parent context.Context, limit time.Duration, killOK bool, name s
 		return res, nil
 	}
 	return res, fmt.Errorf("execx: %s: %w", name, runErr)
+}
+
+// lookPath resolves name like exec.LookPath. Only a genuinely missing command
+// becomes ErrNotFound, which collectors cache as "unsupported"; ErrDot,
+// permission errors and the like are returned as they are.
+func lookPath(name string) (string, error) {
+	path, err := exec.LookPath(name)
+	if err != nil {
+		if errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist) {
+			return "", ErrNotFound
+		}
+		return "", fmt.Errorf("execx: %s: %w", name, err)
+	}
+	return path, nil
 }
 
 // childEnv copies env without the agent's own OVP_* settings (tokens, enroll
