@@ -25,12 +25,17 @@ func TestDecide(t *testing.T) {
 		minute   = int64(60_000)
 	)
 	i64 := func(v int64) *int64 { return &v }
+	utc := func(y int, m time.Month, d, hh, mm int) int64 {
+		return time.Date(y, m, d, hh, mm, 0, 0, time.UTC).UnixMilli()
+	}
+	// lastSlot is the slot of the last scheduled send: the report records the
+	// period that slot reported (last_period_start), whenever the send ran.
 	cases := []struct {
 		name      string
 		s         Schedule
 		tz        string
 		created   int64
-		lastSent  *int64
+		lastSlot  *int64
 		now       int64
 		wantSend  bool
 		wantDueMS int64
@@ -38,14 +43,29 @@ func TestDecide(t *testing.T) {
 		{"on time", Schedule{Period: "weekly", Weekday: 1, Minute: 540}, "Asia/Shanghai", 0, nil, slot, true, slot},
 		{"a minute early: last week's slot is too old", Schedule{Period: "weekly", Weekday: 1, Minute: 540}, "Asia/Shanghai", 0, nil, slot - minute, false, lastWeek},
 		{"created after the slot", Schedule{Period: "weekly", Weekday: 1, Minute: 540}, "Asia/Shanghai", slot + 1, nil, slot + 2*minute, false, slot},
-		{"already sent", Schedule{Period: "weekly", Weekday: 1, Minute: 540}, "Asia/Shanghai", 0, i64(slot + 30_000), slot + 5*minute, false, slot},
-		{"sent last week", Schedule{Period: "weekly", Weekday: 1, Minute: 540}, "Asia/Shanghai", 0, i64(lastWeek + 10_000), slot, true, slot},
+		{"already sent", Schedule{Period: "weekly", Weekday: 1, Minute: 540}, "Asia/Shanghai", 0, i64(slot), slot + 5*minute, false, slot},
+		{"sent last week", Schedule{Period: "weekly", Weekday: 1, Minute: 540}, "Asia/Shanghai", 0, i64(lastWeek), slot, true, slot},
 		{"catch-up after 5h59m", Schedule{Period: "weekly", Weekday: 1, Minute: 540}, "Asia/Shanghai", 0, i64(lastWeek), slot + 359*minute, true, slot},
 		{"catch-up after exactly 6h", Schedule{Period: "weekly", Weekday: 1, Minute: 540}, "Asia/Shanghai", 0, i64(lastWeek), slot + 360*minute, true, slot},
 		{"skipped after 6h01m", Schedule{Period: "weekly", Weekday: 1, Minute: 540}, "Asia/Shanghai", 0, i64(lastWeek), slot + 361*minute, false, slot},
 		// Sent at 09:00, then the schedule was moved to 10:00 the same Monday:
 		// the 10:00 slot covers the same week and is not sent again.
 		{"schedule moved within the period", Schedule{Period: "weekly", Weekday: 1, Minute: 600}, "Asia/Shanghai", 0, i64(slot), slot + 60*minute, false, slot + 60*minute},
+		// Sent at Monday 00:30 (the week before), then moved to Sundays 23:00:
+		// Sunday's slot reports the week before that one, already sent a week
+		// ago; it is never sent twice.
+		{"schedule moved back after a send", Schedule{Period: "weekly", Weekday: 7, Minute: 1380}, "UTC", 0,
+			i64(utc(2026, 1, 12, 0, 30)), utc(2026, 1, 12, 1, 0), false, utc(2026, 1, 11, 23, 0)},
+		// Decision P5-s: the Sunday 2026-01-11 23:30 slot (the week of
+		// 2025-12-29) went out late, on Monday 01:00. The next slot reports
+		// the week of 2026-01-05 and is due, although the late send fell into
+		// that week's successor.
+		{"late send crossed the period boundary", Schedule{Period: "weekly", Weekday: 7, Minute: 1410}, "UTC", 0,
+			i64(utc(2026, 1, 11, 23, 30)), utc(2026, 1, 18, 23, 30), true, utc(2026, 1, 18, 23, 30)},
+		// The same for months: the 2027-02-28 slot (January) went out on
+		// March 1; the March 28 slot reports February.
+		{"monthly late send crossed the period boundary", Schedule{Period: "monthly", Day: 28, Minute: 1410}, "UTC", 0,
+			i64(utc(2027, 2, 28, 23, 30)), utc(2027, 3, 28, 23, 31), true, utc(2027, 3, 28, 23, 30)},
 		// New York, Sundays 02:30: on 2027-03-14 the slot moves to 03:30 EDT.
 		{"spring gap", Schedule{Period: "weekly", Weekday: 7, Minute: 150}, "America/New_York", 0, nil, 1805009400000, true, 1805009400000},
 		// New York, Sundays 01:30 on 2027-11-07: sent at the first 01:30, not again at the second.
@@ -57,12 +77,27 @@ func TestDecide(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			c.s.Loc = mustLoc(t, c.tz)
-			r := &store.Report{CreatedAt: c.created, LastSentAt: c.lastSent}
+			r := &store.Report{CreatedAt: c.created}
+			if c.lastSlot != nil {
+				r.LastPeriodStart = i64(c.s.PeriodBefore(time.UnixMilli(*c.lastSlot)).Start.UnixMilli())
+			}
 			due, send := decide(r, c.s, time.UnixMilli(c.now))
 			if send != c.wantSend || due.UnixMilli() != c.wantDueMS {
 				t.Fatalf("decide = (%d, %v), want (%d, %v)", due.UnixMilli(), send, c.wantDueMS, c.wantSend)
 			}
 		})
+	}
+}
+
+// TestDecideWeeklyToMonthly: a period of another length that overlaps the
+// last reported one is a different report and is sent.
+func TestDecideWeeklyToMonthly(t *testing.T) {
+	week := time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC).UnixMilli() // last weekly report: Dec 7-14
+	r := &store.Report{LastPeriodStart: &week}
+	s := Schedule{Period: "monthly", Day: 1, Minute: 540, Loc: time.UTC}
+	now := time.Date(2027, 1, 1, 9, 0, 0, 0, time.UTC)
+	if due, send := decide(r, s, now); !send || !due.Equal(now) {
+		t.Fatalf("decide = (%v, %v), want (%v, true)", due, send, now)
 	}
 }
 
@@ -271,6 +306,43 @@ func TestTickCatchUpAndSkip(t *testing.T) {
 	docs, _ := e.st.ListReportDocs(ctx, e.id)
 	if len(docs) != 2 {
 		t.Fatalf("%d documents in the history, want 2", len(docs))
+	}
+}
+
+// TestTickLateSendAcrossPeriodBoundary: decision P5-s. A weekly report due
+// Sundays 23:30 UTC goes out late, after midnight, so the send falls into
+// the next period. Ticking every ten minutes for four weeks after that, every
+// week is reported exactly once and in order: the late send neither makes
+// the next week look sent nor sends a week twice.
+func TestTickLateSendAcrossPeriodBoundary(t *testing.T) {
+	e := newSchedEnv(t)
+	ctx := context.Background()
+	e.update(t, func(r *store.Report) { r.SendWeekday, r.SendMinute = 7, 23*60+30 })
+	// The hub was down over the Sunday 2027-02-28 23:30 slot (the week of
+	// 2027-02-15) and comes back at Monday 01:00.
+	e.restart(time.UnixMilli(e.f.end + hourMS))
+	var weeks []int64
+	for end := e.clk.Now().Add(4 * 7 * 24 * time.Hour); !e.clk.Now().After(end); e.clk.Advance(10 * time.Minute) {
+		e.svc.Tick(ctx)
+		select {
+		case m := <-e.out.ch:
+			i := strings.LastIndex(m.msg.URL, "period=")
+			ms, err := strconv.ParseInt(m.msg.URL[i+len("period="):], 10, 64)
+			if i < 0 || err != nil {
+				t.Fatalf("no period in %q", m.msg.URL)
+			}
+			weeks = append(weeks, ms)
+		default:
+		}
+	}
+	week := 7 * 24 * hourMS
+	want := []int64{e.f.prev, e.f.start, e.f.end, e.f.end + week, e.f.end + 2*week}
+	if !reflect.DeepEqual(weeks, want) {
+		t.Fatalf("reported weeks %v, want %v", weeks, want)
+	}
+	r, err := e.st.GetReport(ctx, e.id)
+	if err != nil || r.LastPeriodStart == nil || *r.LastPeriodStart != e.f.end+2*week {
+		t.Fatalf("last_period_start = %v (%v), want %d", r.LastPeriodStart, err, e.f.end+2*week)
 	}
 }
 

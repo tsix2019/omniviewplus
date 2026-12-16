@@ -15,5 +15,6 @@ CREATE TABLE reports (
   locale TEXT NOT NULL DEFAULT 'en',
   enabled INTEGER NOT NULL DEFAULT 1,
   last_sent_at INTEGER,
+  last_period_start INTEGER,                 -- start of the period the last scheduled send reported
   created_at INTEGER NOT NULL
 );

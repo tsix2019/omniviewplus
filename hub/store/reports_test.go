@@ -75,7 +75,7 @@ func TestReportCRUD(t *testing.T) {
 		t.Fatalf("get = %+v (%v)\nwant %+v", got, err, want)
 	}
 
-	if err := st.SetReportSent(ctx, id, 5000); err != nil {
+	if err := st.SetReportSent(ctx, id, 5000, 400); err != nil {
 		t.Fatal(err)
 	}
 	// Update replaces the editable fields and keeps last_sent_at and created_at.
@@ -92,7 +92,8 @@ func TestReportCRUD(t *testing.T) {
 	}
 	if got.Name != "Monthly" || got.Period != "monthly" || got.SendDay != 28 || got.SendMinute != 0 || got.TZ != "UTC" ||
 		got.ScopeType != "global" || len(got.ChannelIDs) != 0 || got.Locale != "en" || got.Enabled ||
-		got.CreatedAt != 1000 || got.LastSentAt == nil || *got.LastSentAt != 5000 {
+		got.CreatedAt != 1000 || got.LastSentAt == nil || *got.LastSentAt != 5000 ||
+		got.LastPeriodStart == nil || *got.LastPeriodStart != 400 {
 		t.Fatalf("after update: %+v", got)
 	}
 
@@ -102,7 +103,7 @@ func TestReportCRUD(t *testing.T) {
 		t.Fatal(err)
 	}
 	list, err := st.ListReports(ctx)
-	if err != nil || len(list) != 2 || list[0].ID != id || list[1].ID != second || list[1].LastSentAt != nil {
+	if err != nil || len(list) != 2 || list[0].ID != id || list[1].ID != second || list[1].LastSentAt != nil || list[1].LastPeriodStart != nil {
 		t.Fatalf("list = %+v (%v)", list, err)
 	}
 
@@ -113,7 +114,7 @@ func TestReportCRUD(t *testing.T) {
 		"get":    func() error { _, err := st.GetReport(ctx, id); return err }(),
 		"update": st.UpdateReport(ctx, &upd),
 		"delete": st.DeleteReport(ctx, id),
-		"sent":   st.SetReportSent(ctx, id, 1),
+		"sent":   st.SetReportSent(ctx, id, 1, 0),
 	} {
 		if !errors.Is(err, store.ErrNotFound) {
 			t.Errorf("%s of a deleted report: err = %v, want ErrNotFound", name, err)

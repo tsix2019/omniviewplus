@@ -151,7 +151,7 @@ func TestReportRoutesCRUD(t *testing.T) {
 	}
 
 	// PUT replaces the definition and keeps created_at and last_sent_at.
-	if err := e.h.Store.SetReportSent(ctx, minimal.ID, hubtest.StartMS+1000); err != nil {
+	if err := e.h.Store.SetReportSent(ctx, minimal.ID, hubtest.StartMS+1000, hubtest.StartMS-7*24*3600*1000); err != nil {
 		t.Fatal(err)
 	}
 	e.h.Clock.Advance(time.Hour)

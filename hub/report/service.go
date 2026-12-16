@@ -120,12 +120,18 @@ const (
 	missed                 // the slot is more than CatchUp in the past: skipped for good
 )
 
-// judge applies definition 4 of part D to the latest slot not after now:
+// judge applies definition 4 of part D to the latest slot not after now. A
+// slot is judged by the period it would report, compared with the period the
+// last scheduled send reported (last_period_start, decision P5-s), not by the
+// time of that send: a send that ran late (hub down, retries within
+// CatchUp) may fall into the next period, and that must not make the next
+// period look sent.
 //   - nothing to do when the schedule has no slot (zero time) or the slot is
-//     not after max(created_at, last_sent_at);
-//   - nothing to do when last_sent_at falls in the same period as the slot
-//     (the schedule was moved within a period, or a DST overlap repeated
-//     the local time);
+//     not after created_at;
+//   - nothing to do when the slot's period is the one last reported (the
+//     schedule was moved within a period, or a DST overlap repeated the
+//     local time), or ends at or before the start of the one last reported
+//     (the schedule was moved back after a send), so no period is sent twice;
 //   - missed when the slot is more than CatchUp in the past (exactly CatchUp
 //     is still sent).
 func judge(r *store.Report, s Schedule, now time.Time) (due time.Time, v verdict) {
@@ -133,15 +139,14 @@ func judge(r *store.Report, s Schedule, now time.Time) (due time.Time, v verdict
 	if due.IsZero() {
 		return due, notDue
 	}
-	ref := r.CreatedAt
-	if r.LastSentAt != nil && *r.LastSentAt > ref {
-		ref = *r.LastSentAt
-	}
-	if due.UnixMilli() <= ref {
+	if due.UnixMilli() <= r.CreatedAt {
 		return due, notDue
 	}
-	if r.LastSentAt != nil && s.PeriodBefore(time.UnixMilli(*r.LastSentAt)).Start.Equal(s.PeriodBefore(due).Start) {
-		return due, notDue
+	if last := r.LastPeriodStart; last != nil {
+		p := s.PeriodBefore(due)
+		if p.Start.UnixMilli() == *last || p.End.UnixMilli() <= *last {
+			return due, notDue
+		}
 	}
 	if now.Sub(due) > CatchUp {
 		return due, missed
@@ -192,7 +197,8 @@ func (s *Service) rolledUp(ctx context.Context, p Period, now time.Time) (bool, 
 
 // unchanged reads r again after the (slow) generation: ErrNotFound if it
 // was deleted or its id now belongs to another report, ErrDisabled if it
-// was disabled, ErrChanged if anything else but last_sent_at differs.
+// was disabled, ErrChanged if anything else but last_sent_at and
+// last_period_start differs.
 func (s *Service) unchanged(ctx context.Context, r *store.Report) error {
 	cur, err := s.st.GetReport(ctx, r.ID)
 	if err != nil {
@@ -206,6 +212,7 @@ func (s *Service) unchanged(ctx context.Context, r *store.Report) error {
 	}
 	a, b := *cur, *r
 	a.LastSentAt, b.LastSentAt = nil, nil
+	a.LastPeriodStart, b.LastPeriodStart = nil, nil
 	if !reflect.DeepEqual(a, b) {
 		return ErrChanged
 	}
@@ -365,8 +372,9 @@ func (s *Service) sendScheduled(ctx context.Context, r *store.Report, p Period, 
 	}
 	// Recorded before the hand-over: a crash between the two loses one
 	// report instead of sending it twice. If the record fails (the report
-	// was deleted meanwhile, or the store is failing) nothing is sent.
-	if err := s.st.SetReportSent(ctx, r.ID, now.UnixMilli()); err != nil {
+	// was deleted meanwhile, or the store is failing) nothing is sent. The
+	// period is recorded with the time: judge compares periods (P5-s).
+	if err := s.st.SetReportSent(ctx, r.ID, now.UnixMilli(), p.Start.UnixMilli()); err != nil {
 		return fmt.Errorf("record send: %w", err)
 	}
 	s.send.Send(r.ChannelIDs, msg)
