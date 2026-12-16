@@ -19,6 +19,7 @@ import (
 	"github.com/tsix2019/omniviewplus/hub/api"
 	"github.com/tsix2019/omniviewplus/hub/attention"
 	"github.com/tsix2019/omniviewplus/hub/backups3"
+	"github.com/tsix2019/omniviewplus/hub/clients"
 	"github.com/tsix2019/omniviewplus/hub/config"
 	"github.com/tsix2019/omniviewplus/hub/dashboard"
 	"github.com/tsix2019/omniviewplus/hub/deep"
@@ -294,6 +295,9 @@ func (a *app) serve(ctx context.Context) (err error) {
 	deepSvc := deep.New(a.st, a.ing, a.clk)
 	deepSvc.RegisterRoutes(a.api)
 	a.onShutdown = append(a.onShutdown, deepSvc.Shutdown)
+	// clients (phase-5 plan 3): per-client router traffic, operators and
+	// above; the only package that reads client data from the store.
+	clients.New(clients.Options{Store: a.st, Secret: a.box, Clock: a.clk, Retention: cfg.Retention.Clients}).RegisterRoutes(a.api)
 
 	// wire:alert - plan 5 creates notify.NewDispatcher and alert.NewEngine
 	// here, calls RegisterRoutes and a.background(engine.Run).

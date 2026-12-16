@@ -1404,6 +1404,90 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/devices/{id}/clients": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Per-client traffic of a router (operators and above)
+         * @description Clients seen in the last 24 hours: active ones first, then by current rate (receive plus send)
+         *     and by the accounting period's total, at most 256. A rate older than 3 minutes is null and
+         *     the client is not `active`. Only filled when the router runs the optional
+         *     `omniviewplus-agent-clients` package with the feature turned on; otherwise `items` is empty.
+         *     Minimum role operator: the data identifies devices on the user's LAN, so viewers, public
+         *     status pages, the event stream, MCP and the Prometheus export never get it. Read-scope API
+         *     tokens may read it. Looking at the list is written to the audit log (action `clients.view`,
+         *     target `device:<id>`) at most once every 15 minutes per user and device; the entry does not
+         *     name a client. While MAC masking is on (`GET /api/v1/system/clients`), `mac` shows only the
+         *     first three octets and `key` is an opaque value. Errors: 401, 403 (role below operator),
+         *     404 `not_found` (unknown or malformed device id).
+         */
+        get: operations["listDeviceClients"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/devices/{id}/clients/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Receive and send rate history of one client (operators and above)
+         * @description The `client.rx_bps` and `client.tx_bps` history of one client, from the table that fits the
+         *     range like `GET /api/v1/devices/{id}/metrics`. Reading it is written to the audit log
+         *     (action `clients.history`, target `device:<id>`) at most once every 15 minutes per user and
+         *     device; the entry does not name the client. Errors: 400 `bad_request` (key missing, from or
+         *     to not a number, from negative or not earlier than to, range over 400 days), 401, 403 (role
+         *     below operator), 404 `not_found` (unknown or malformed device id; a key that names no
+         *     client of the device, including a plain MAC while masking is on and a masked key while it
+         *     is off).
+         */
+        get: operations["getDeviceClientHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/clients": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Privacy settings of per-client traffic
+         * @description Admin only. Masking is off by default.
+         */
+        get: operations["getClientSettings"];
+        /**
+         * Change the privacy settings of per-client traffic
+         * @description Admin only. Takes effect immediately for every list and history request; the stored MACs are
+         *     not changed, so turning masking off shows them again. Written to the audit log as
+         *     `clients.settings`. Errors: 400 bad_request (mask_mac missing or not a boolean), 401,
+         *     403 (role below admin, or read_only_token), 415.
+         */
+        put: operations["putClientSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/oidc": {
         parameters: {
             query?: never;
@@ -3481,6 +3565,63 @@ export interface components {
         };
         McpSettingsUpdate: {
             enabled: boolean;
+        };
+        ClientItem: {
+            /** @description Identifier for the history query; the MAC, or an opaque "m-…" value while MACs are masked. */
+            key: string;
+            /** @description MAC address in lower case; the last three octets are "**" while masking is on. */
+            mac: string;
+            /** @description From the DHCP lease; empty when unknown. */
+            ip: string;
+            /** @description From the DHCP lease, at most 64 characters; empty when unknown. Display as text. */
+            hostname: string;
+            /** @description Bytes per second received by the client (download); null when older than 3 minutes. */
+            rx_bps: number | null;
+            /** @description Bytes per second sent by the client (upload); null when older than 3 minutes. */
+            tx_bps: number | null;
+            /** @description Bytes received in the current nlbwmon accounting period (by default the current month). */
+            rx_total: number;
+            /** @description Bytes sent in the current nlbwmon accounting period. */
+            tx_total: number;
+            /**
+             * Format: int64
+             * @description Newest sample of the client (Unix ms).
+             */
+            last_seen: number;
+            /** @description Whether rx_bps or tx_bps is current. */
+            active: boolean;
+        };
+        ClientList: {
+            mask_mac: boolean;
+            /**
+             * Format: int64
+             * @description Newest last_seen of the items (Unix ms); 0 without items.
+             */
+            updated_at: number;
+            items: components["schemas"]["ClientItem"][];
+        };
+        ClientPoint: {
+            /** Format: int64 */
+            ts: number;
+            avg: number;
+            max: number;
+        };
+        ClientHistory: {
+            key: string;
+            /** Format: int64 */
+            from: number;
+            /** Format: int64 */
+            to: number;
+            rx: components["schemas"]["ClientPoint"][];
+            tx: components["schemas"]["ClientPoint"][];
+        };
+        ClientSettings: {
+            mask_mac: boolean;
+            /** @description OVP_RETENTION_CLIENTS in hours (read-only). */
+            retention_hours: number;
+        };
+        ClientSettingsUpdate: {
+            mask_mac: boolean;
         };
         OIDCSettings: {
             enabled: boolean;
@@ -6613,6 +6754,110 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["McpSettings"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listDeviceClients: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The clients. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClientList"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    getDeviceClientHistory: {
+        parameters: {
+            query: {
+                /** @description The key of an item of GET /api/v1/devices/{id}/clients. */
+                key: string;
+                /** @description Unix milliseconds; default 24 hours before "to". */
+                from?: number;
+                /** @description Unix milliseconds; default now. The range is at most 400 days. */
+                to?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The history. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClientHistory"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    getClientSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The settings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClientSettings"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putClientSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClientSettingsUpdate"];
+            };
+        };
+        responses: {
+            /** @description The settings after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClientSettings"];
                 };
             };
             default: components["responses"]["Error"];

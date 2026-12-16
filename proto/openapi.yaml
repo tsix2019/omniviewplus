@@ -2161,6 +2161,118 @@ paths:
               schema: { $ref: '#/components/schemas/McpSettings' }
         default: { $ref: '#/components/responses/Error' }
 
+  /api/v1/devices/{id}/clients:
+    get:
+      operationId: listDeviceClients
+      summary: Per-client traffic of a router (operators and above)
+      description: |
+        Clients seen in the last 24 hours: active ones first, then by current rate (receive plus send)
+        and by the accounting period's total, at most 256. A rate older than 3 minutes is null and
+        the client is not `active`. Only filled when the router runs the optional
+        `omniviewplus-agent-clients` package with the feature turned on; otherwise `items` is empty.
+        Minimum role operator: the data identifies devices on the user's LAN, so viewers, public
+        status pages, the event stream, MCP and the Prometheus export never get it. Read-scope API
+        tokens may read it. Looking at the list is written to the audit log (action `clients.view`,
+        target `device:<id>`) at most once every 15 minutes per user and device; the entry does not
+        name a client. While MAC masking is on (`GET /api/v1/system/clients`), `mac` shows only the
+        first three octets and `key` is an opaque value. Errors: 401, 403 (role below operator),
+        404 `not_found` (unknown or malformed device id).
+      tags: [devices]
+      x-min-role: operator
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The clients.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClientList' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/v1/devices/{id}/clients/history:
+    get:
+      operationId: getDeviceClientHistory
+      summary: Receive and send rate history of one client (operators and above)
+      description: |
+        The `client.rx_bps` and `client.tx_bps` history of one client, from the table that fits the
+        range like `GET /api/v1/devices/{id}/metrics`. Reading it is written to the audit log
+        (action `clients.history`, target `device:<id>`) at most once every 15 minutes per user and
+        device; the entry does not name the client. Errors: 400 `bad_request` (key missing, from or
+        to not a number, from negative or not earlier than to, range over 400 days), 401, 403 (role
+        below operator), 404 `not_found` (unknown or malformed device id; a key that names no
+        client of the device, including a plain MAC while masking is on and a masked key while it
+        is off).
+      tags: [devices]
+      x-min-role: operator
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: key
+          in: query
+          required: true
+          description: The key of an item of GET /api/v1/devices/{id}/clients.
+          schema: { type: string }
+        - name: from
+          in: query
+          schema: { type: integer, format: int64 }
+          description: Unix milliseconds; default 24 hours before "to".
+        - name: to
+          in: query
+          schema: { type: integer, format: int64 }
+          description: Unix milliseconds; default now. The range is at most 400 days.
+      responses:
+        '200':
+          description: The history.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClientHistory' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/v1/system/clients:
+    get:
+      operationId: getClientSettings
+      summary: Privacy settings of per-client traffic
+      description: Admin only. Masking is off by default.
+      tags: [system]
+      x-min-role: admin
+      responses:
+        '200':
+          description: The settings.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClientSettings' }
+        default: { $ref: '#/components/responses/Error' }
+    put:
+      operationId: putClientSettings
+      summary: Change the privacy settings of per-client traffic
+      description: |
+        Admin only. Takes effect immediately for every list and history request; the stored MACs are
+        not changed, so turning masking off shows them again. Written to the audit log as
+        `clients.settings`. Errors: 400 bad_request (mask_mac missing or not a boolean), 401,
+        403 (role below admin, or read_only_token), 415.
+      tags: [system]
+      x-min-role: admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ClientSettingsUpdate' }
+      responses:
+        '200':
+          description: The settings after the change.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClientSettings' }
+        default: { $ref: '#/components/responses/Error' }
+
   /api/v1/me/oidc:
     get:
       operationId: getMyOIDCLink
@@ -4512,6 +4624,71 @@ components:
       properties:
         enabled:
           type: boolean
+    ClientItem:
+      type: object
+      required: [key, mac, ip, hostname, rx_bps, tx_bps, rx_total, tx_total, last_seen, active]
+      additionalProperties: false
+      properties:
+        key:
+          type: string
+          description: Identifier for the history query; the MAC, or an opaque "m-…" value while MACs are masked.
+        mac:
+          type: string
+          description: MAC address in lower case; the last three octets are "**" while masking is on.
+        ip: { type: string, description: From the DHCP lease; empty when unknown. }
+        hostname: { type: string, description: 'From the DHCP lease, at most 64 characters; empty when unknown. Display as text.' }
+        rx_bps: { type: number, nullable: true, description: 'Bytes per second received by the client (download); null when older than 3 minutes.' }
+        tx_bps: { type: number, nullable: true, description: 'Bytes per second sent by the client (upload); null when older than 3 minutes.' }
+        rx_total: { type: number, description: 'Bytes received in the current nlbwmon accounting period (by default the current month).' }
+        tx_total: { type: number, description: Bytes sent in the current nlbwmon accounting period. }
+        last_seen: { type: integer, format: int64, description: 'Newest sample of the client (Unix ms).' }
+        active: { type: boolean, description: Whether rx_bps or tx_bps is current. }
+    ClientList:
+      type: object
+      required: [mask_mac, updated_at, items]
+      additionalProperties: false
+      properties:
+        mask_mac: { type: boolean }
+        updated_at: { type: integer, format: int64, description: 'Newest last_seen of the items (Unix ms); 0 without items.' }
+        items:
+          type: array
+          maxItems: 256
+          items: { $ref: '#/components/schemas/ClientItem' }
+    ClientPoint:
+      type: object
+      required: [ts, avg, max]
+      additionalProperties: false
+      properties:
+        ts: { type: integer, format: int64 }
+        avg: { type: number }
+        max: { type: number }
+    ClientHistory:
+      type: object
+      required: [key, from, to, rx, tx]
+      additionalProperties: false
+      properties:
+        key: { type: string }
+        from: { type: integer, format: int64 }
+        to: { type: integer, format: int64 }
+        rx:
+          type: array
+          items: { $ref: '#/components/schemas/ClientPoint' }
+        tx:
+          type: array
+          items: { $ref: '#/components/schemas/ClientPoint' }
+    ClientSettings:
+      type: object
+      required: [mask_mac, retention_hours]
+      additionalProperties: false
+      properties:
+        mask_mac: { type: boolean }
+        retention_hours: { type: integer, description: OVP_RETENTION_CLIENTS in hours (read-only). }
+    ClientSettingsUpdate:
+      type: object
+      required: [mask_mac]
+      additionalProperties: false
+      properties:
+        mask_mac: { type: boolean }
     OIDCSettings:
       type: object
       additionalProperties: false
