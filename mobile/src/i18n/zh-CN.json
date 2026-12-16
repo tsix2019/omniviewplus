@@ -177,6 +177,7 @@
     "notFound": "服务端上没有这条告警。",
     "textMetric": "{{metric}} 当前为 {{value}}（阈值 {{op}} {{threshold}}{{duration}}）",
     "textDuration": "，持续 {{n}} 秒",
+    "textAnomaly": "{{metric}} 当前为 {{value}}，超出常规范围 {{lo}} 至 {{hi}}{{duration}}",
     "textOffline": "{{gap}} 秒没有上报（阈值 {{threshold}} 秒）",
     "textProbe_one": "{{what}} 连续失败 {{count}} 次",
     "textProbe_other": "{{what}} 连续失败 {{count}} 次",

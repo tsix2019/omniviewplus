@@ -58,7 +58,7 @@ function isWholeOrNull(value: unknown): value is number | null {
 }
 
 const SEVERITIES: readonly Severity[] = ['info', 'warning', 'critical'];
-const ALERT_KINDS: readonly Alert['kind'][] = ['offline', 'metric', 'probe'];
+const ALERT_KINDS: readonly Alert['kind'][] = ['offline', 'metric', 'probe', 'anomaly'];
 const SNAPSHOT_KINDS: readonly StreamSnapshot['kind'][] = ['containers', 'smart', 'pools', 'services'];
 
 function oneOf<T extends string>(values: readonly T[], value: unknown): value is T {
@@ -122,6 +122,8 @@ export function parseProbe(data: unknown): StreamProbe | null {
 }
 
 const FACT_STRINGS = ['metric', 'label', 'probe_kind', 'probe_target'] as const;
+// Anomaly facts: the baseline mean, the expected range and the sensitivity.
+const FACT_NUMBERS = ['sensitivity', 'mean', 'lo', 'hi'] as const;
 const FACT_WHOLES = ['duration_sec', 'gap_sec', 'failures'] as const;
 
 /** The alert's facts; undefined when they are malformed. Unknown fields are dropped. */
@@ -144,6 +146,16 @@ function parseFacts(value: unknown): AlertFacts | null | undefined {
   if (has(value, 'threshold')) {
     if (!isNum(value.threshold)) return undefined;
     facts.threshold = value.threshold;
+  }
+  for (const key of FACT_NUMBERS) {
+    if (!has(value, key)) continue;
+    const field = value[key];
+    if (!isNum(field)) return undefined;
+    facts[key] = field;
+  }
+  if (has(value, 'direction_both')) {
+    if (typeof value.direction_both !== 'boolean') return undefined;
+    facts.direction_both = value.direction_both;
   }
   if (has(value, 'op')) {
     if (value.op !== '>' && value.op !== '<') return undefined;

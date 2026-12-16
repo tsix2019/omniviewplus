@@ -177,6 +177,7 @@
     "notFound": "This alert does not exist on the server.",
     "textMetric": "{{metric}} = {{value}} (threshold {{op}} {{threshold}}{{duration}})",
     "textDuration": " for {{n}} s",
+    "textAnomaly": "{{metric}} = {{value}}, outside its usual range {{lo}} to {{hi}}{{duration}}",
     "textOffline": "No report for {{gap}} s (threshold {{threshold}} s)",
     "textProbe_one": "{{what}} failed {{count}} time in a row",
     "textProbe_other": "{{what}} failed {{count}} times in a row",

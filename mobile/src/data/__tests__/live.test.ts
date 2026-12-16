@@ -100,6 +100,17 @@ describe('parseDeviceSummary', () => {
     expect(parseDeviceSummary(SUMMARY)).toEqual(SUMMARY);
   });
 
+  it('keeps an anomaly alert with its facts', () => {
+    const anomaly = alert(7, {
+      kind: 'anomaly',
+      value: 95,
+      facts: { metric: 'cpu.usage', op: '>', sensitivity: 3, mean: 40, lo: 20, hi: 60, direction_both: true },
+    });
+    expect(parseAlert(anomaly)).toEqual(anomaly);
+    expect(parseAlert({ ...anomaly, facts: { lo: '1' } })).toEqual({ ...anomaly, facts: null });
+    expect(applyFiringEvent({ items: [], next_cursor: null }, 'alert.fired', anomaly).items).toEqual([anomaly]);
+  });
+
   it('keeps only the known fields', () => {
     expect(parseDeviceSummary({ ...SUMMARY, extra: 'x' })).toEqual(SUMMARY);
   });

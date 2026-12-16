@@ -69,6 +69,26 @@ describe('alertDetail (ported from web/src/models/alertText.ts, preflight B1)', 
     expect(render(offline, 'zh-CN')).toBe('320 秒没有上报（阈值 90 秒）');
   });
 
+  it('phrases an anomaly alert against its usual range', () => {
+    const a = alert({
+      kind: 'anomaly',
+      value: 95.456,
+      facts: { metric: 'cpu.usage', label: 'core0', sensitivity: 3, mean: 40, lo: 20.5, hi: 60, duration_sec: 120 },
+    });
+    expect(render(a, 'en')).toBe('cpu.usage{core0} = 95.46, outside its usual range 20.5 to 60 for 120 s');
+    expect(render(a, 'zh-CN')).toBe('cpu.usage{core0} 当前为 95.46，超出常规范围 20.5 至 60，持续 120 秒');
+  });
+
+  it('falls back to the hub text for an anomaly alert without facts or range', () => {
+    const none = alert({ kind: 'anomaly', facts: null });
+    const partial = alert({ kind: 'anomaly', facts: { metric: 'cpu.usage', sensitivity: 3 } });
+    const noValue = alert({ kind: 'anomaly', value: null, facts: { metric: 'cpu.usage', lo: 1, hi: 2 } });
+    for (const a of [none, partial, noValue]) {
+      expect(render(a, 'en')).toBe('hub text');
+      expect(render(a, 'zh-CN')).toBe('hub text');
+    }
+  });
+
   it('phrases a probe alert with the kind name, the target and a plural count', () => {
     expect(render(probe, 'en')).toBe('HTTP https://example.com/ failed 3 times in a row');
     expect(render(probe, 'zh-CN')).toBe('HTTP https://example.com/ 连续失败 3 次');

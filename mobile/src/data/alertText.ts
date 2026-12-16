@@ -90,6 +90,21 @@ export function alertDetail(alert: Alert, t: Translate, locale: string): string 
       }
       return text;
     }
+    case 'anomaly': {
+      // The value left its usual range (baseline mean +- sensitivity x sigma).
+      if (!finite(alert.value) || !finite(facts.lo) || !finite(facts.hi)) return alert.detail;
+      const label = plain(facts.label);
+      const metric = plain(facts.metric) + (label === '' ? '' : `{${label}}`);
+      const seconds = facts.duration_sec;
+      const duration = finite(seconds) && seconds > 0 ? t('alerts.textDuration', { n: num(seconds) }) : '';
+      return t('alerts.textAnomaly', {
+        metric,
+        value: num(alert.value),
+        lo: num(facts.lo),
+        hi: num(facts.hi),
+        duration,
+      });
+    }
     default:
       return alert.detail;
   }
