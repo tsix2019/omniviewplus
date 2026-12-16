@@ -59,7 +59,7 @@ export LC_ALL
 # Every variable this script sets, so that none keeps a value or the export
 # flag from the caller's environment: an exported TOKEN or batch would
 # otherwise carry the token to every command run below (m3).
-unset ARCH BIN CARRIED CARRY_TOKEN CFG_MODE CFG_MOVED DRY_RUN ENABLE_DOCKER ENABLE_SMART \
+unset ARCH BIN CARRIED CARRY_TOKEN CFG_MODE CFG_MOVED DRY_RUN ENABLE_DOCKER ENABLE_JOURNAL ENABLE_SMART \
   ENROLL FEED FEED_APK_SHA256 FEED_DEFAULT FEED_PENDING FEED_PIN \
   FEED_PLACEHOLDER FEED_URL FEED_URL_GIVEN FEED_USIGN_SHA256 FETCH_TOOL \
   GRANT HAVE_CURL HAVE_UCLIENT HUB HUB_DEFAULT INIT INSECURE INSECURE_WARNED \
@@ -113,6 +113,7 @@ PURGE=0
 # '' = not given (the agent keeps the stored choice), 1 = grant, 0 = revoke.
 ENABLE_DOCKER=''
 ENABLE_SMART=''
+ENABLE_JOURNAL=''
 # Same three states for the probe_write setting.
 PROBE_WRITE=''
 UNINSTALL=0
@@ -189,6 +190,12 @@ Usage: install.sh [options]
                         later run without them keeps it.
   --disable-docker      take the grant back (same as --enable-docker=false)
   --disable-smart       take the grant back (same as --enable-smart=false)
+  --enable-journal      let the agent read the system journal (systemd only:
+                        the service joins the systemd-journal group, so it
+                        can read every system log). The hub may ask for the
+                        logs only where OVP_SYSTEM_LOGS=true is set. Kept in
+                        the configuration file like the two above
+  --disable-journal     take the grant back (same as --enable-journal=false)
   --probe-write         let multistep probes send POST, PUT and DELETE
                         requests, request bodies and extracted values to the
                         targets the probe allowlist permits (off by default:
@@ -259,6 +266,9 @@ while [ $# -gt 0 ]; do
     --enable-smart) ENABLE_SMART=1; shift ;;
     --enable-smart=*) grant_value --enable-smart "${1#*=}"; ENABLE_SMART=$GRANT; shift ;;
     --disable-smart) ENABLE_SMART=0; shift ;;
+    --enable-journal) ENABLE_JOURNAL=1; shift ;;
+    --enable-journal=*) grant_value --enable-journal "${1#*=}"; ENABLE_JOURNAL=$GRANT; shift ;;
+    --disable-journal) ENABLE_JOURNAL=0; shift ;;
     --probe-write) PROBE_WRITE=1; shift ;;
     --probe-write=*) grant_value --probe-write "${1#*=}"; PROBE_WRITE=$GRANT; shift ;;
     --uninstall) UNINSTALL=1; shift ;;
@@ -1851,8 +1861,8 @@ fi
 if [ "$FEED" -eq 1 ]; then
   openwrt_check_values
   openwrt_check_signatures
-  if [ -n "$ENABLE_DOCKER$ENABLE_SMART" ]; then
-    log "--enable-docker, --enable-smart and their --disable forms do nothing on OpenWrt, where the agent runs as root"
+  if [ -n "$ENABLE_DOCKER$ENABLE_SMART$ENABLE_JOURNAL" ]; then
+    log "--enable-docker, --enable-smart, --enable-journal and their --disable forms do nothing on OpenWrt, where the agent runs as root"
   fi
 fi
 if [ "$NO_SERVICE" -eq 0 ] && [ -z "$TOKEN" ] && [ -z "$ENROLL" ]; then
@@ -1898,6 +1908,10 @@ if [ "$DRY_RUN" -eq 1 ]; then
     if [ "$ENABLE_DOCKER" = 0 ] || [ "$ENABLE_SMART" = 0 ]; then
       log "[dry-run] take back the privileges named by --disable-docker/--disable-smart"
     fi
+    case "$ENABLE_JOURNAL" in
+      1) log "[dry-run] let the service read the system journal (--enable-journal: systemd-journal group)" ;;
+      0) log "[dry-run] take back the system journal access (--disable-journal)" ;;
+    esac
     case "$PROBE_WRITE" in
       1) log "[dry-run] let multistep probes send write requests (--probe-write)" ;;
       0) log "[dry-run] limit multistep probes to GET and HEAD (--probe-write=false)" ;;
@@ -1976,6 +1990,10 @@ esac
 case "$ENABLE_SMART" in
   1) set -- "$@" --enable-smart ;;
   0) set -- "$@" --enable-smart=false ;;
+esac
+case "$ENABLE_JOURNAL" in
+  1) set -- "$@" --enable-journal ;;
+  0) set -- "$@" --enable-journal=false ;;
 esac
 case "$PROBE_WRITE" in
   1) set -- "$@" --probe-write ;;

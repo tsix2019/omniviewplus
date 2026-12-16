@@ -57,7 +57,7 @@ func takeForce(args []string) (rest []string, force bool, err error) {
 
 // installFlags are the switches install takes besides the flags of the
 // configuration. They take no value, like --force.
-var installFlags = []string{"force", "enable-docker", "enable-smart"}
+var installFlags = []string{"force", "enable-docker", "enable-smart", "enable-journal"}
 
 // takeBool removes the boolean flag name (--name, -name, --name=<bool>) from
 // args, as takeForce describes; set reports whether it was given at all.
@@ -127,6 +127,11 @@ func runInstall(args []string) int {
 		fmt.Fprintln(stderr, "ovp-agent:", err)
 		return 2
 	}
+	args, journal, journalSet, err := takeBool(args, "enable-journal")
+	if err != nil {
+		fmt.Fprintln(stderr, "ovp-agent:", err)
+		return 2
+	}
 	cfg, err := config.Load(args, os.Getenv)
 	if errors.Is(err, flag.ErrHelp) {
 		config.Usage(stdout)
@@ -147,6 +152,9 @@ func runInstall(args []string) int {
 	}
 	if smartSet {
 		cfg.EnableSmart = smart
+	}
+	if journalSet {
+		cfg.EnableJournal = journal
 	}
 	if err := cfg.Validate(); err != nil {
 		fmt.Fprintln(stderr, "ovp-agent:", err)
@@ -170,8 +178,8 @@ func runInstall(args []string) int {
 		return 1
 	}
 	fmt.Fprintln(stdout, note)
-	if runtime.GOOS == "windows" && (cfg.EnableDocker || cfg.EnableSmart) {
-		fmt.Fprintln(stdout, "note: --enable-docker and --enable-smart only apply to systemd services; they change nothing on Windows")
+	if runtime.GOOS == "windows" && (cfg.EnableDocker || cfg.EnableSmart || cfg.EnableJournal) {
+		fmt.Fprintln(stdout, "note: --enable-docker, --enable-smart and --enable-journal only apply to systemd services; they change nothing on Windows")
 	}
 	return 0
 }
@@ -188,12 +196,18 @@ install also takes:
     	let smartctl read the disks (systemd: adds the disk group and
     	CAP_SYS_RAWIO, CAP_SYS_ADMIN). Makes the agent's service user
     	root-equivalent. Kept in the configuration file
+  -enable-journal
+    	let the agent read the system journal (systemd: adds the
+    	systemd-journal group). The service user can then read every system
+    	log; the hub may ask for them only with OVP_SYSTEM_LOGS=true. Kept in
+    	the configuration file
   -force
     	run as root although another account may have modified this binary
 
-To take a grant back, re-run the install script with --disable-docker or
---disable-smart (or --enable-docker=false, --enable-smart=false): it runs a
-fresh root-owned copy instead of the binary the service user may replace.
+To take a grant back, re-run the install script with --disable-docker,
+--disable-smart or --disable-journal (or --enable-docker=false and so on): it
+runs a fresh root-owned copy instead of the binary the service user may
+replace.
 `)
 }
 

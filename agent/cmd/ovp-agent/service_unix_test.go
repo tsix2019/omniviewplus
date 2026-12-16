@@ -227,13 +227,23 @@ func TestInstallSystemdPrivileges(t *testing.T) {
 		{"no groups yet", all, nil,
 			[]string{"\nAmbientCapabilities=CAP_SYS_RAWIO CAP_SYS_ADMIN\n"},
 			[]string{"SupplementaryGroups"}, []string{"docker group does not exist", "disk group does not exist"}},
+		// --enable-journal (P5-a): the group only, and it is not root-equivalent.
+		{"journal only", deep.Privileges{Journal: true}, []string{"docker", "disk", "systemd-journal"},
+			[]string{"\nCapabilityBoundingSet=\n", "\nAmbientCapabilities=\n", "\nSupplementaryGroups=systemd-journal\n"},
+			[]string{"CAP_", "docker", "disk"}, []string{"--enable-journal", "every system log", "OVP_SYSTEM_LOGS"}},
+		{"journal, no group", deep.Privileges{Journal: true}, []string{"docker", "disk"},
+			[]string{"\nCapabilityBoundingSet=\n"},
+			[]string{"SupplementaryGroups"}, []string{"systemd-journal group does not exist"}},
+		{"all three", deep.Privileges{Docker: true, Smart: true, Journal: true}, []string{"docker", "disk", "systemd-journal"},
+			[]string{"\nSupplementaryGroups=docker disk systemd-journal\n"},
+			nil, []string{"--enable-docker and --enable-smart make", "root-equivalent", "--enable-journal lets"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			s, rec := fakeSystem(t, "linux", []string{"useradd"}, "run/systemd/system")
 			rec.groups = tc.groups
 			cfg := testConfig()
-			cfg.EnableDocker, cfg.EnableSmart = tc.p.Docker, tc.p.Smart
+			cfg.EnableDocker, cfg.EnableSmart, cfg.EnableJournal = tc.p.Docker, tc.p.Smart, tc.p.Journal
 			note, err := s.install(cfg, testExe)
 			if err != nil {
 				t.Fatal(err)
@@ -258,8 +268,11 @@ func TestInstallSystemdPrivileges(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if saved.EnableDocker != tc.p.Docker || saved.EnableSmart != tc.p.Smart {
-				t.Errorf("saved privileges = docker %v smart %v, want %+v", saved.EnableDocker, saved.EnableSmart, tc.p)
+			if saved.EnableDocker != tc.p.Docker || saved.EnableSmart != tc.p.Smart || saved.EnableJournal != tc.p.Journal {
+				t.Errorf("saved privileges = docker %v smart %v journal %v, want %+v", saved.EnableDocker, saved.EnableSmart, saved.EnableJournal, tc.p)
+			}
+			if !tc.p.Docker && !tc.p.Smart && strings.Contains(note, "root-equivalent") {
+				t.Errorf("--enable-journal alone is not root-equivalent: %q", note)
 			}
 		})
 	}
@@ -289,18 +302,18 @@ func TestInstallPrivilegesOutsideSystemd(t *testing.T) {
 		{"etc/openwrt_release", "runs as root under procd"},
 	} {
 		s, rec := fakeSystem(t, "linux", nil, tc.marker)
-		rec.groups = []string{"docker", "disk"}
+		rec.groups = []string{"docker", "disk", "systemd-journal"}
 		cfg := testConfig()
-		cfg.EnableDocker, cfg.EnableSmart = true, true
+		cfg.EnableDocker, cfg.EnableSmart, cfg.EnableJournal = true, true, true
 		note, err := s.install(cfg, testExe)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(note, tc.want) {
-			t.Errorf("%s: note = %q, want %q", tc.marker, note, tc.want)
+		if !strings.Contains(note, tc.want) || !strings.Contains(note, "--enable-journal") {
+			t.Errorf("%s: note = %q, want %q and --enable-journal", tc.marker, note, tc.want)
 		}
 		script := readFile(t, s, "/etc/init.d/ovp-agent")
-		if strings.Contains(script, "docker") || strings.Contains(strings.ToLower(script), "cap_") {
+		if strings.Contains(script, "docker") || strings.Contains(script, "systemd-journal") || strings.Contains(strings.ToLower(script), "cap_") {
 			t.Errorf("%s: the init script grants privileges:\n%s", tc.marker, script)
 		}
 	}

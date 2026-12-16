@@ -46,6 +46,31 @@ func TestSystemdLines(t *testing.T) {
 	}) {
 		t.Errorf("smart only: %v", got)
 	}
+	// --enable-journal (P5-a): the systemd-journal group, no capabilities.
+	if got := SystemdLines(Privileges{Journal: true}, all); !reflect.DeepEqual(got, []string{
+		"CapabilityBoundingSet=", "AmbientCapabilities=", "SupplementaryGroups=systemd-journal",
+	}) {
+		t.Errorf("journal only: %v", got)
+	}
+	if got := SystemdLines(Privileges{Journal: true}, none); !reflect.DeepEqual(got, []string{
+		"CapabilityBoundingSet=", "AmbientCapabilities=",
+	}) {
+		t.Errorf("journal, no group: %v", got)
+	}
+	if got := SystemdLines(Privileges{Docker: true, Smart: true, Journal: true}, all); !reflect.DeepEqual(got, []string{
+		"CapabilityBoundingSet=CAP_SYS_RAWIO CAP_SYS_ADMIN", "AmbientCapabilities=CAP_SYS_RAWIO CAP_SYS_ADMIN",
+		"SupplementaryGroups=docker disk systemd-journal",
+	}) {
+		t.Errorf("all three: %v", got)
+	}
+	// Without the flag the group is never named, even where it exists.
+	for _, p := range []Privileges{{}, both} {
+		for _, l := range SystemdLines(p, all) {
+			if strings.Contains(l, "systemd-journal") {
+				t.Errorf("%+v: %q without --enable-journal", p, l)
+			}
+		}
+	}
 }
 
 const unitHead = `[Unit]
@@ -67,7 +92,7 @@ func unitWith(p Privileges) string {
 }
 
 func TestCheckSystemdUnitAcceptsRenderedUnits(t *testing.T) {
-	for _, p := range []Privileges{{}, {Docker: true}, {Smart: true}, {Docker: true, Smart: true}} {
+	for _, p := range []Privileges{{}, {Docker: true}, {Smart: true}, {Docker: true, Smart: true}, {Journal: true}, {Docker: true, Smart: true, Journal: true}} {
 		if problems := CheckSystemdUnit(unitWith(p), p, allGroups); len(problems) != 0 {
 			t.Errorf("%+v: rendered unit reported problems: %v", p, problems)
 		}
@@ -147,6 +172,8 @@ func TestCheckSystemdUnitReportsBreakingDirectives(t *testing.T) {
 		{"bounding set reset to full (smart)", smartUnit + "CapabilityBoundingSet=~\n", smart},
 		{"ambient set reset to full", defUnit + "AmbientCapabilities=~\n", def},
 		{"group deny list", defUnit + "SupplementaryGroups=~adm\n", def},
+		{"journal group without --enable-journal", defUnit + "SupplementaryGroups=systemd-journal\n", def},
+		{"private users (journal)", unitWith(Privileges{Journal: true}) + "PrivateUsers=yes\n", Privileges{Journal: true}},
 	}
 	for _, c := range cases {
 		exists := allGroups

@@ -1,6 +1,7 @@
 package deep
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -37,7 +38,8 @@ type LogBackend interface {
 // logManager runs the log streams requested by the hub. Nothing is buffered
 // or written to disk: what is read is forwarded.
 type logManager struct {
-	backend LogBackend
+	backend LogBackend     // nil when container logs are off
+	journal JournalBackend // nil when system logs are off
 	send    Sender
 	clk     clock.Clock
 	minGap  time.Duration
@@ -192,7 +194,7 @@ func (m *logManager) pump(ctx context.Context, req *ovpv1.LogRequest) {
 	defer m.wg.Done()
 	defer m.forget(id)
 
-	rc, err := m.backend.Logs(ctx, req.Name, req.Tail, req.Follow)
+	rc, err := m.open(ctx, req)
 	if err != nil {
 		if ctx.Err() == nil {
 			m.deliver(ctx, eofMessage(id, errText(err)))
@@ -216,12 +218,28 @@ func (m *logManager) pump(ctx context.Context, req *ovpv1.LogRequest) {
 		}
 	}()
 
+	// A journal stream is newline-delimited JSON: its chunks end on a line
+	// boundary, so a chunk never carries half an entry. The rest of a line
+	// stays in buf until its newline arrives; one converted line fits in
+	// buf (agent/journal: TestLargestLineFitsOneLogChunk), and a longer one
+	// would be sent in pieces. Container logs are passed on as read.
+	lines := req.Source == validate.LogSourceJournal
 	buf := make([]byte, logChunkBytes)
+	fill := 0 // bytes read into buf and not sent yet
 	var last time.Time
 	sent := false
 	for {
-		n, err := rc.Read(buf)
-		if n > 0 {
+		n, err := rc.Read(buf[fill:])
+		fill += n
+		cut := fill
+		if lines && err == nil {
+			if i := bytes.LastIndexByte(buf[:fill], '\n'); i >= 0 {
+				cut = i + 1
+			} else if fill < len(buf) {
+				cut = 0 // wait for the end of the line
+			}
+		}
+		if cut > 0 {
 			if sent && m.minGap > 0 {
 				if wait := m.minGap - m.clk.Now().Sub(last); wait > 0 {
 					select {
@@ -234,7 +252,8 @@ func (m *logManager) pump(ctx context.Context, req *ovpv1.LogRequest) {
 			if ctx.Err() != nil {
 				return // cancelled or shutting down: send nothing more
 			}
-			data := append([]byte(nil), buf[:n]...)
+			data := append([]byte(nil), buf[:cut]...)
+			fill = copy(buf, buf[cut:fill])
 			ok := m.deliver(ctx, &ovpv1.AgentMessage{Body: &ovpv1.AgentMessage_LogChunk{
 				LogChunk: &ovpv1.LogChunk{StreamId: id, Data: data},
 			}})

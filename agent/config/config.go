@@ -52,6 +52,10 @@ type Config struct {
 	// have no flag or environment variable of their own.
 	EnableDocker bool `yaml:"enable_docker,omitempty"`
 	EnableSmart  bool `yaml:"enable_smart,omitempty"`
+	// EnableJournal (ovp-agent install --enable-journal, P5-a) adds the
+	// service user to systemd-journal, which lets it read every system log.
+	// Kept like the two above; SystemLogs decides whether the hub may ask.
+	EnableJournal bool `yaml:"enable_journal,omitempty"`
 
 	// ProbeWrite lets multistep probes send POST, PUT and DELETE requests
 	// and request bodies to the targets probe_allow permits. Off by
@@ -59,6 +63,12 @@ type Config struct {
 	// agent write to services next to it. Left out of the file while off,
 	// so the file still loads in an older agent.
 	ProbeWrite bool `yaml:"probe_write,omitempty"`
+
+	// SystemLogs (OVP_SYSTEM_LOGS) lets the hub read this host's systemd
+	// journal on request. Logs may hold secrets, so it is off by default;
+	// reading also needs --enable-journal (or root). Left out of the file
+	// while off, so the file still loads in an older agent.
+	SystemLogs bool `yaml:"system_logs,omitempty"`
 
 	// Phase 3 (spec 2.2, 2.3). Left out of the file while empty, so the file
 	// still loads in an older agent.
@@ -108,6 +118,7 @@ func (c *Config) boolOptions() []boolOption {
 		{"OVP_UPDATE_CHECK", "update-check", "allow hub-pushed upgrades and local update checks", true, &c.UpdateCheck},
 		{"OVP_CONTAINER_LOGS", "container-logs", "allow the hub to stream container logs on request", true, &c.ContainerLogs},
 		{"OVP_PROBE_WRITE", "probe-write", "let multistep probes send POST, PUT and DELETE requests and request bodies", false, &c.ProbeWrite},
+		{"OVP_SYSTEM_LOGS", "system-logs", "allow the hub to read this host's systemd journal on request (logs may hold sensitive data)", false, &c.SystemLogs},
 	}
 }
 

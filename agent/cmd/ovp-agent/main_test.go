@@ -97,6 +97,8 @@ func TestDiagnosePrintsSamplesAndInventory(t *testing.T) {
 		buildLine(),
 		"\ncapabilities: ",
 		"probe.dns", "probe.tls", // probe kinds, as in the Hello
+		// phase 5: the system log line follows the capabilities (off by default).
+		"\nsystem logs: disabled (set OVP_SYSTEM_LOGS=true to enable)\n",
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("diagnose output lacks %q:\n%s", want, out)

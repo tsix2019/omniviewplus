@@ -1,5 +1,6 @@
 // Package deep hosts the v0.2 agent features that are not plain collectors:
-// sending state snapshots and streaming container logs on request.
+// sending state snapshots and streaming container logs and (phase 5) the
+// systemd journal on request.
 package deep
 
 import (
@@ -27,7 +28,14 @@ type Options struct {
 	Clock         clock.Clock
 	Logs          LogBackend // nil: container logs unavailable in this build
 	ContainerLogs bool       // OVP_CONTAINER_LOGS
-	Logger        *slog.Logger
+	// Journal is the systemd journal, nil where this build has none. It is
+	// served only with SystemLogs (OVP_SYSTEM_LOGS) and only when New finds
+	// it readable: unlike the container runtime, journalctl and the agent
+	// user's groups do not change while the agent runs, so Available is
+	// asked once.
+	Journal    JournalBackend
+	SystemLogs bool
+	Logger     *slog.Logger
 	// Context is the agent's shutdown context. Every log stream derives from
 	// it, so ending it stops them all and refuses new ones. Default: never ends.
 	Context context.Context
@@ -39,7 +47,10 @@ type Extension struct {
 	log   *slog.Logger
 	snaps []collector.Snapshotter
 	tr    *tracker
-	logs  *logManager // nil when log streaming is off
+	logs  *logManager // nil when both log sources are off
+	// journalOff is the reason journal requests are refused, "" while
+	// they are served.
+	journalOff string
 	// containers is the containers collector, nil without one. Log streams
 	// are offered only while it can reach the runtime, which may start
 	// after the agent: it is asked on every call, never once at start-up.
@@ -75,8 +86,26 @@ func New(o Options) *Extension {
 			e.containers = s
 		}
 	}
+	var containerLogs LogBackend
 	if o.ContainerLogs && o.Logs != nil && e.containers != nil {
-		e.logs = newLogManager(o.Logs, o.Send, o.Clock)
+		containerLogs = o.Logs
+	}
+	var systemLogs JournalBackend
+	e.journalOff = systemLogsDisabled
+	if o.SystemLogs && o.Journal == nil {
+		e.journalOff = systemLogsNotBuilt
+	} else if o.SystemLogs {
+		if o.Journal.Available() {
+			systemLogs, e.journalOff = o.Journal, ""
+		} else {
+			e.journalOff = journalUnavailable(o.Journal)
+			o.Logger.Warn("OVP_SYSTEM_LOGS is on, but the journal cannot be served", "reason", e.journalOff)
+		}
+	}
+	// One manager serves both sources, so they share the stream limit.
+	if containerLogs != nil || systemLogs != nil {
+		e.logs = newLogManager(containerLogs, o.Send, o.Clock)
+		e.logs.journal = systemLogs
 		e.logs.base = o.Context
 		e.logs.online = e.connected.Load
 	}
@@ -94,13 +123,16 @@ func (e *Extension) Capabilities() []string {
 	if e.logsAvailable() {
 		out = append(out, capability.LogsContainer)
 	}
+	if e.logs != nil && e.logs.journal != nil {
+		out = append(out, capability.LogsJournal)
+	}
 	return out
 }
 
-// logsAvailable reports whether log streams can be served now: streaming is
-// on and the containers collector reaches the runtime.
+// logsAvailable reports whether container log streams can be served now:
+// streaming is on and the containers collector reaches the runtime.
 func (e *Extension) logsAvailable() bool {
-	return e.logs != nil && e.containers.SnapshotSupported()
+	return e.logs != nil && e.logs.backend != nil && e.containers.SnapshotSupported()
 }
 
 // OnConnected is called once Welcome has been received.
@@ -122,19 +154,25 @@ func (e *Extension) OnDisconnected() {
 func (e *Extension) HandleHub(m *ovpv1.HubMessage) bool {
 	switch b := m.GetBody().(type) {
 	case *ovpv1.HubMessage_LogRequest:
-		if e.logs == nil {
-			if id := b.LogRequest.GetStreamId(); id != 0 {
-				sendEOF(e.send, id, "container logs are disabled")
+		// Each source is refused with its own reason while it is off.
+		req, refuse := b.LogRequest, ""
+		switch {
+		case req.GetSource() == validate.LogSourceJournal:
+			if e.logs == nil || e.logs.journal == nil {
+				refuse = e.journalOff
+			}
+		case e.logs == nil || e.logs.backend == nil:
+			refuse = containerLogsDisabled
+		case !e.logsAvailable():
+			refuse = "container runtime is not available"
+		}
+		if refuse != "" {
+			if id := req.GetStreamId(); id != 0 {
+				sendEOF(e.send, id, refuse)
 			}
 			return true
 		}
-		if !e.logsAvailable() {
-			if id := b.LogRequest.GetStreamId(); id != 0 {
-				sendEOF(e.send, id, "container runtime is not available")
-			}
-			return true
-		}
-		e.logs.start(b.LogRequest)
+		e.logs.start(req)
 		return true
 	case *ovpv1.HubMessage_LogCancel:
 		if e.logs != nil {

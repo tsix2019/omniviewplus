@@ -388,7 +388,26 @@ func TestInstallPrivilegeFlags(t *testing.T) {
 	if !got.EnableDocker || got.EnableSmart {
 		t.Errorf("--enable-smart=false: docker %v smart %v", got.EnableDocker, got.EnableSmart)
 	}
-	for _, bad := range [][]string{{"--enable-docker=maybe"}} {
+	// --enable-journal (P5-a) follows the same pattern and touches nothing else.
+	if got.EnableJournal {
+		t.Errorf("journal granted without the flag: %+v", got)
+	}
+	run("--enable-journal")
+	if !got.EnableJournal || got.SystemLogs {
+		t.Errorf("--enable-journal: %+v", got)
+	}
+	if err := os.WriteFile(path, []byte("hub: https://mon.example.com\nenable_journal: true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run()
+	if !got.EnableJournal {
+		t.Errorf("a re-install without the flag dropped the stored journal choice: %+v", got)
+	}
+	run("--enable-journal=false")
+	if got.EnableJournal {
+		t.Errorf("--enable-journal=false kept the grant: %+v", got)
+	}
+	for _, bad := range [][]string{{"--enable-docker=maybe"}, {"--enable-journal=maybe"}} {
 		if code := dispatch(append([]string{"install", "--config", path, "--token", "ovp_dev_x"}, bad...)); code != 2 {
 			t.Errorf("install %q: exit code %d, want 2", bad, code)
 		}
@@ -397,6 +416,9 @@ func TestInstallPrivilegeFlags(t *testing.T) {
 	if code := dispatch([]string{"diagnose", "--config", path, "--enable-docker"}); code != 2 {
 		t.Errorf("diagnose --enable-docker: exit code %d, want 2", code)
 	}
+	if code := dispatch([]string{"diagnose", "--config", path, "--enable-journal"}); code != 2 {
+		t.Errorf("diagnose --enable-journal: exit code %d, want 2", code)
+	}
 }
 
 func TestInstallHelpListsInstallFlags(t *testing.T) {
@@ -404,7 +426,7 @@ func TestInstallHelpListsInstallFlags(t *testing.T) {
 	if code := dispatch([]string{"install", "--help"}); code != 0 {
 		t.Fatalf("exit code %d", code)
 	}
-	for _, want := range []string{"-enable-docker", "-enable-smart", "root-equivalent", "-force", "-hub"} {
+	for _, want := range []string{"-enable-docker", "-enable-smart", "-enable-journal", "systemd-journal", "--disable-journal", "root-equivalent", "-force", "-hub"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("install --help lacks %q:\n%s", want, out)
 		}

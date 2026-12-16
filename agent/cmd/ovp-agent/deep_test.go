@@ -50,6 +50,10 @@ func TestDeepSettingsFromConfig(t *testing.T) {
 	if s := deepSettingsFrom(cfg, true); s != (deepSettings{DockerHost: "unix:///p.sock", Smartctl: "/s", ContainerLogs: true, Inline: true}) {
 		t.Errorf("deepSettingsFrom = %+v", s)
 	}
+	cfg.SystemLogs = true
+	if s := deepSettingsFrom(cfg, false); !s.SystemLogs || s.Inline {
+		t.Errorf("deepSettingsFrom with system_logs = %+v", s)
+	}
 }
 
 // setupDeep hands the shutdown context and the settings to the collectors.

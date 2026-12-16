@@ -6,14 +6,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/tsix2019/omniviewplus/agent/execx/execxtest"
+	"github.com/tsix2019/omniviewplus/proto/validate"
 )
 
 func TestArgs(t *testing.T) {
@@ -256,7 +259,9 @@ func TestReaderStatus(t *testing.T) {
 	if r := (&Reader{Runner: &execxtest.FakeStreamer{Missing: true}, CanRead: yes}); r.Available() || r.Status() != "journalctl not found" {
 		t.Fatalf("missing journalctl: %q", r.Status())
 	}
-	if r := (&Reader{Runner: &execxtest.FakeStreamer{}, CanRead: no}); r.Available() || !strings.Contains(r.Status(), "systemd-journal") {
+	// Under P5-a only the install flag grants the group, so the remedy names it.
+	if r := (&Reader{Runner: &execxtest.FakeStreamer{}, CanRead: no}); r.Available() ||
+		!strings.Contains(r.Status(), "systemd-journal") || !strings.Contains(r.Status(), "--enable-journal") {
 		t.Fatalf("no permission: %q", r.Status())
 	}
 	if r := (&Reader{Runner: &execxtest.FakeStreamer{}, CanRead: yes}); !r.Available() || r.Status() != StatusAvailable {
@@ -267,5 +272,197 @@ func TestReaderStatus(t *testing.T) {
 	}
 	if r := (&Reader{}); r.Available() {
 		t.Fatal("a Reader without a Runner is not available")
+	}
+}
+
+// Without read access journalctl would show only the agent user's own
+// entries and end like an empty journal; Logs refuses instead, with a text
+// the user can act on, and starts nothing. CanRead is asked on every call.
+func TestReaderRefusesWithoutAccess(t *testing.T) {
+	fs := fixtureStreamer(t, "")
+	readable := false
+	r := &Reader{Runner: fs, CanRead: func() bool { return readable }}
+	for _, follow := range []bool{false, true} {
+		if _, err := r.Logs(context.Background(), "", "", 10, follow); !errors.Is(err, ErrNoAccess) {
+			t.Fatalf("follow=%v: err = %v, want ErrNoAccess", follow, err)
+		}
+	}
+	if n := len(fs.Calls()); n != 0 {
+		t.Fatalf("%d commands started without access", n)
+	}
+	if msg := ErrNoAccess.Error(); !strings.Contains(msg, "--enable-journal") || len(msg) > 200 {
+		t.Fatalf("ErrNoAccess = %q: must name the remedy and fit the 200-byte error of a log chunk", msg)
+	}
+	readable = true
+	rc, err := r.Logs(context.Background(), "", "", 10, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rc.Close()
+	if got := readLines(t, rc); len(got) != len(fixtureWant) {
+		t.Fatalf("got %d lines once readable", len(got))
+	}
+}
+
+func TestConvertRejectsOutOfRangeBytes(t *testing.T) {
+	for _, raw := range []string{`[111,256]`, `[-1,107]`, `[111,107,1000]`} {
+		l, ok := Convert([]byte(`{"MESSAGE":` + raw + `,"_COMM":` + raw + `}`))
+		if !ok || l.Text != "" || l.Unit != "" {
+			t.Errorf("%s: got %+v ok=%v, want an entry with no text and no unit", raw, l, ok)
+		}
+	}
+	if l, _ := Convert([]byte(`{"MESSAGE":[0,111,255]}`)); !strings.HasPrefix(l.Text, "o") {
+		t.Errorf("bytes 0 and 255 are valid: text = %q", l.Text)
+	}
+}
+
+// A field that occurs more than once with an omitted (null) first value is
+// treated like a single omitted value.
+func TestConvertOmittedFirstValue(t *testing.T) {
+	for _, raw := range []string{`null`, `[null,"x"]`, `[ null ]`} {
+		if l, ok := Convert([]byte(`{"MESSAGE":` + raw + `}`)); !ok || l.Text != oversizeText {
+			t.Errorf("MESSAGE %s: got %+v ok=%v", raw, l, ok)
+		}
+	}
+	if l, _ := Convert([]byte(`{"MESSAGE":["x",null]}`)); l.Text != "x" {
+		t.Errorf("first value wins: %q", l.Text)
+	}
+}
+
+func TestReaderDoesNotEscapeHTML(t *testing.T) {
+	fs := &execxtest.FakeStreamer{Open: func(string, []string) (io.ReadCloser, error) {
+		return io.NopCloser(strings.NewReader(`{"MESSAGE":"a<b>&c"}` + "\n")), nil
+	}}
+	rc, err := (&Reader{Runner: fs}).Logs(context.Background(), "", "", 10, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rc.Close()
+	out, _ := io.ReadAll(rc)
+	if !bytes.Contains(out, []byte(`"text":"a<b>&c"`)) {
+		t.Fatalf("output = %s", out)
+	}
+}
+
+// agent/deep sends a journal stream in chunks of at most 32 KiB that end on
+// a line boundary, so one converted line must fit in 32 KiB (and so in the
+// protocol's MaxLogChunkBytes of 64 KiB). The worst case doubles every byte
+// of the text and the unit when encoded (quotes, backslashes, tabs,
+// newlines, U+2028).
+func TestLargestLineFitsOneLogChunk(t *testing.T) {
+	worst := func(n int) string {
+		var b strings.Builder
+		for b.Len() < n {
+			b.WriteString(`\"\\\t\n\u2028<>&`)
+		}
+		return b.String()
+	}
+	raw := `{"__REALTIME_TIMESTAMP":"9223372036854775807","PRIORITY":"0","MESSAGE":"` + worst(64<<10) +
+		`","UNIT":"` + worst(4<<10) + `"}` + "\n"
+	fs := &execxtest.FakeStreamer{Open: func(string, []string) (io.ReadCloser, error) {
+		return io.NopCloser(strings.NewReader(raw)), nil
+	}}
+	rc, err := (&Reader{Runner: fs}).Logs(context.Background(), "", "", 10, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rc.Close()
+	out, _ := io.ReadAll(rc)
+	if len(out) == 0 || bytes.Count(out, []byte("\n")) != 1 {
+		t.Fatalf("want exactly one line, got %d bytes", len(out))
+	}
+	if len(out) > 32<<10 || len(out) > validate.MaxLogChunkBytes {
+		t.Fatalf("worst-case line is %d bytes, more than one 32 KiB log chunk", len(out))
+	}
+	t.Logf("worst-case line: %d bytes", len(out))
+}
+
+func TestStripANSI(t *testing.T) {
+	for in, want := range map[string]string{
+		"plain":                    "plain",
+		"\x1b[31mred\x1b[0m":       "red",
+		"\x1b[1;32;?25hx":          "x",
+		"a\x1b[2 qb":               "ab", // an intermediate byte
+		"\x1b[":                    "\x1b[",
+		"\x1b[12":                  "\x1b[12", // incomplete: kept, clean drops the ESC
+		"\x1b[1\x01m":              "\x1b[1\x01m",
+		"\x1bXnot csi":             "\x1bXnot csi",
+		"\x1b[31m\x1b[1m中\x1b[0m文": "中文",
+	} {
+		if got := stripANSI(in); got != want {
+			t.Errorf("stripANSI(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// A Read waiting for journalctl ends when the stream is closed from another
+// goroutine, as agent/deep does on cancel and at the time limit.
+func TestReaderCloseEndsPendingRead(t *testing.T) {
+	pr, pw := io.Pipe()
+	defer pw.Close()
+	spy := &closeSpy{Reader: pr, onClose: func() { pr.Close() }}
+	fs := &execxtest.FakeStreamer{Open: func(string, []string) (io.ReadCloser, error) { return spy, nil }}
+	rc, err := (&Reader{Runner: fs}).Logs(context.Background(), "", "", 0, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := rc.Read(make([]byte, 100))
+		done <- err
+	}()
+	rc.Close()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("Read returned no error after Close")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Read still blocked after Close")
+	}
+}
+
+// Lines are passed on in batches: a burst larger than flushBytes arrives in
+// several reads, each ending on a line boundary, and a last line without a
+// newline is still converted.
+func TestReaderBatchesBursts(t *testing.T) {
+	var in strings.Builder
+	for i := 0; in.Len() < 4*flushBytes; i++ {
+		fmt.Fprintf(&in, `{"MESSAGE":"line %d %s"}`+"\n", i, strings.Repeat("z", 200))
+	}
+	in.WriteString(`{"MESSAGE":"last"}`)
+	fs := &execxtest.FakeStreamer{Open: func(string, []string) (io.ReadCloser, error) {
+		return io.NopCloser(strings.NewReader(in.String())), nil
+	}}
+	rc, err := (&Reader{Runner: fs}).Logs(context.Background(), "", "", 10, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rc.Close()
+	var all bytes.Buffer
+	reads := 0
+	buf := make([]byte, 1<<20)
+	for {
+		n, err := rc.Read(buf)
+		if n > 0 {
+			reads++
+			if n > flushBytes+1024 || buf[n-1] != '\n' {
+				t.Fatalf("read %d: %d bytes, not a batch of whole lines", reads, n)
+			}
+			all.Write(buf[:n])
+		}
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if reads < 4 {
+		t.Fatalf("%d reads for %d input bytes, want batches of about %d", reads, in.Len(), flushBytes)
+	}
+	got := readLines(t, &all)
+	if n := strings.Count(in.String(), "\n") + 1; len(got) != n || got[n-1].Text != "last" {
+		t.Fatalf("got %d lines, want %d ending with \"last\"", len(got), n)
 	}
 }

@@ -11,16 +11,19 @@ import (
 	"github.com/tsix2019/omniviewplus/internal/clock"
 )
 
-// deepSettings carries the v0.2 configuration keys.
+// deepSettings carries the v0.2 configuration keys and, since phase 5, the
+// system log switch.
 type deepSettings struct {
 	DockerHost    string // OVP_DOCKER_HOST
 	Smartctl      string // OVP_SMARTCTL
 	ContainerLogs bool   // OVP_CONTAINER_LOGS
+	SystemLogs    bool   // OVP_SYSTEM_LOGS
 	Inline        bool   // diagnose: refresh slow collectors synchronously
 }
 
 func deepSettingsFrom(cfg *config.Config, inline bool) deepSettings {
-	return deepSettings{DockerHost: cfg.DockerHost, Smartctl: cfg.Smartctl, ContainerLogs: cfg.ContainerLogs, Inline: inline}
+	return deepSettings{DockerHost: cfg.DockerHost, Smartctl: cfg.Smartctl, ContainerLogs: cfg.ContainerLogs,
+		SystemLogs: cfg.SystemLogs, Inline: inline}
 }
 
 // setDeepOptions is collector.SetDeepOptions; tests replace it.
@@ -56,7 +59,27 @@ func newExtension(ctx context.Context, s deepSettings, enabled []collector.Colle
 		Clock:         clk,
 		Logs:          logBackend(s.DockerHost),
 		ContainerLogs: s.ContainerLogs,
+		Journal:       journalBackend(),
+		SystemLogs:    s.SystemLogs,
 		Logger:        log,
 		Context:       ctx,
 	})
+}
+
+// journalStatus describes, for diagnose, whether system logs can be served.
+func journalStatus(s deepSettings) string {
+	if !s.SystemLogs {
+		return "disabled (set OVP_SYSTEM_LOGS=true to enable)"
+	}
+	b := journalBackend()
+	if b == nil {
+		return "not available in this build (needs the full Linux agent)"
+	}
+	if st, ok := b.(interface{ Status() string }); ok {
+		return st.Status()
+	}
+	if b.Available() {
+		return "available"
+	}
+	return "unavailable"
 }

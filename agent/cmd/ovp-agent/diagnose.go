@@ -135,6 +135,7 @@ func diagnose(ctx context.Context, w io.Writer, cfg *config.Config, clk clock.Cl
 	// host can run (no allowlist needed to know which).
 	probeRunner := probe.NewRunner(nil, clk, cfg.DockerHost, nil)
 	fmt.Fprintf(w, "\ncapabilities: %s\n", orNone(append(ext.Capabilities(), probeRunner.Capabilities()...)))
+	fmt.Fprintf(w, "system logs: %s\n", journalStatus(ds))
 	return 0
 }
 

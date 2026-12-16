@@ -7,13 +7,19 @@ import (
 )
 
 // Privileges are the opt-in grants chosen at install time
-// (`ovp-agent install --enable-docker` / `--enable-smart`). Both make the
-// agent's service user root-equivalent, so both are off by default and the
-// unit then keeps phase 1's hardening: no groups, no capabilities.
+// (`ovp-agent install --enable-docker` / `--enable-smart` /
+// `--enable-journal`). Docker and Smart make the agent's service user
+// root-equivalent; Journal lets it read every system log, which may hold
+// secrets. All are off by default and the unit then keeps phase 1's
+// hardening: no groups, no capabilities.
 type Privileges struct {
-	Docker bool // SupplementaryGroups=docker (container runtime socket)
-	Smart  bool // SupplementaryGroups=disk plus CAP_SYS_RAWIO and CAP_SYS_ADMIN (NVMe)
+	Docker  bool // SupplementaryGroups=docker (container runtime socket)
+	Smart   bool // SupplementaryGroups=disk plus CAP_SYS_RAWIO and CAP_SYS_ADMIN (NVMe)
+	Journal bool // SupplementaryGroups=systemd-journal (read the system journal; P5-a)
 }
+
+// journalGroup is the group whose members may read the system journal.
+const journalGroup = "systemd-journal"
 
 // smartCaps are what smartctl needs: CAP_SYS_RAWIO for SATA/SAS pass-through,
 // CAP_SYS_ADMIN for NVMe admin commands.
@@ -36,6 +42,9 @@ func SystemdLines(p Privileges, groupExists func(name string) bool) []string {
 	}
 	if p.Smart && groupExists("disk") {
 		groups = append(groups, "disk")
+	}
+	if p.Journal && groupExists(journalGroup) {
+		groups = append(groups, journalGroup)
 	}
 	if len(groups) > 0 {
 		lines = append(lines, "SupplementaryGroups="+strings.Join(groups, " "))
@@ -138,11 +147,12 @@ func (s itemSet) String() string {
 //     exactly the expected set: empty, or CAP_SYS_RAWIO and CAP_SYS_ADMIN
 //     with --enable-smart;
 //   - SupplementaryGroups outside the opted-in groups that exist (docker
-//     with --enable-docker, disk with --enable-smart);
+//     with --enable-docker, disk with --enable-smart, systemd-journal with
+//     --enable-journal);
 //   - with --enable-smart: PrivateDevices, and a closed or strict
 //     DevicePolicy without a block-device DeviceAllow;
 //   - with --enable-docker: RestrictAddressFamilies that excludes AF_UNIX;
-//   - with either option: PrivateUsers.
+//   - with any of the options: PrivateUsers.
 //
 // An empty result means the unit matches. groupExists is passed in so
 // callers stay hermetic; nil means GroupExists.
@@ -195,6 +205,9 @@ func CheckSystemdUnit(unit string, p Privileges, groupExists func(name string) b
 	if p.Smart && groupExists("disk") {
 		allowed["disk"] = true
 	}
+	if p.Journal && groupExists(journalGroup) {
+		allowed[journalGroup] = true
+	}
 	groups := effective(values["SupplementaryGroups"], itemSet{}, false)
 	var extra []string
 	for g := range groups.items {
@@ -225,7 +238,7 @@ func CheckSystemdUnit(unit string, p Privileges, groupExists func(name string) b
 			problems = append(problems, "RestrictAddressFamilies must include AF_UNIX (container runtime socket)")
 		}
 	}
-	if (p.Smart || p.Docker) && anyOf("PrivateUsers", truthy) {
+	if (p.Smart || p.Docker || p.Journal) && anyOf("PrivateUsers", truthy) {
 		problems = append(problems, "PrivateUsers removes the capabilities and groups the agent was granted")
 	}
 	return problems

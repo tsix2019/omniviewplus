@@ -464,7 +464,7 @@ func (s *system) install(cfg *config.Config, exe string) (string, error) {
 		}
 	}
 
-	priv := deep.Privileges{Docker: cfg.EnableDocker, Smart: cfg.EnableSmart}
+	priv := deep.Privileges{Docker: cfg.EnableDocker, Smart: cfg.EnableSmart, Journal: cfg.EnableJournal}
 	switch mgr {
 	case mgrSystemd:
 		for _, u := range []struct{ path, text string }{
@@ -518,13 +518,13 @@ func (s *system) install(cfg *config.Config, exe string) (string, error) {
 	return note, nil
 }
 
-// privilegeNotes explains what --enable-docker and --enable-smart did under
-// mgr. Only the systemd unit grants anything: OpenRC gets neither option (the
-// service user would have to join the groups system-wide, and capabilities
-// depend on how OpenRC was built), and procd and launchd run the agent as
-// root anyway.
+// privilegeNotes explains what --enable-docker, --enable-smart and
+// --enable-journal did under mgr. Only the systemd unit grants anything:
+// OpenRC gets none of them (the service user would have to join the groups
+// system-wide, and capabilities depend on how OpenRC was built), and procd
+// and launchd run the agent as root anyway.
 func (s *system) privilegeNotes(mgr string, p deep.Privileges) []string {
-	if !p.Docker && !p.Smart {
+	if !p.Docker && !p.Smart && !p.Journal {
 		return nil
 	}
 	var flags []string
@@ -534,15 +534,28 @@ func (s *system) privilegeNotes(mgr string, p deep.Privileges) []string {
 	if p.Smart {
 		flags = append(flags, "--enable-smart")
 	}
+	rootEquivalent := strings.Join(flags, " and ")
+	if p.Journal {
+		flags = append(flags, "--enable-journal")
+	}
 	opts := strings.Join(flags, " and ")
 	switch mgr {
 	case mgrSystemd:
 	case mgrOpenRC:
-		return []string{"note: " + opts + " only apply to systemd; under OpenRC the agent runs without these grants, so containers and SMART are reported as unsupported"}
+		return []string{"note: " + opts + " only apply to systemd; under OpenRC the agent runs without these grants, so containers, SMART and the system journal are reported as unsupported"}
 	default:
 		return []string{"note: the agent runs as root under " + mgr + ", so " + opts + " change nothing"}
 	}
-	notes := []string{"warning: " + opts + " make the " + serviceUser + " service user root-equivalent"}
+	var notes []string
+	if rootEquivalent != "" {
+		notes = append(notes, "warning: "+rootEquivalent+" make the "+serviceUser+" service user root-equivalent")
+	}
+	if p.Journal {
+		notes = append(notes, "warning: --enable-journal lets the "+serviceUser+" service user read every system log; the hub may ask for them only with OVP_SYSTEM_LOGS=true")
+		if !s.groupExists("systemd-journal") {
+			notes = append(notes, "note: the systemd-journal group does not exist, so system logs stay unavailable")
+		}
+	}
 	if p.Docker && !s.groupExists("docker") {
 		notes = append(notes, "note: the docker group does not exist, so containers stay unsupported; install Docker, then run the install script again")
 	}

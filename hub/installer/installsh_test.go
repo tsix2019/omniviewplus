@@ -260,7 +260,8 @@ func TestInstallShPassesPrivilegeFlags(t *testing.T) {
 		t.Errorf("exit %d; the flags were passed without being asked for:\n%s", r.code, r.log)
 	}
 	r = runInstallSh(t, hub.URL, "--help")
-	for _, want := range []string{"--enable-docker", "--enable-smart", "--disable-docker", "--disable-smart", "root-equivalent"} {
+	for _, want := range []string{"--enable-docker", "--enable-smart", "--disable-docker", "--disable-smart", "root-equivalent",
+		"--enable-journal", "--disable-journal", "systemd-journal", "OVP_SYSTEM_LOGS=true"} {
 		if r.code != 0 || !strings.Contains(r.out, want) {
 			t.Errorf("--help does not document %s:\n%s", want, r.out)
 		}
@@ -280,6 +281,12 @@ func TestInstallShRevokesPrivileges(t *testing.T) {
 		{[]string{"--enable-docker=true", "--disable-smart"}, []string{"--enable-docker", "--enable-smart=false"}},
 		// The last word wins, as for the agent's own flags.
 		{[]string{"--enable-docker", "--disable-docker"}, []string{"--enable-docker=false"}},
+		// --enable-journal (P5-a) follows the same pattern, after the other two.
+		{[]string{"--enable-journal"}, []string{"--enable-journal"}},
+		{[]string{"--enable-journal=true", "--enable-docker"}, []string{"--enable-docker", "--enable-journal"}},
+		{[]string{"--disable-journal"}, []string{"--enable-journal=false"}},
+		{[]string{"--enable-journal=0", "--disable-smart"}, []string{"--enable-smart=false", "--enable-journal=false"}},
+		{[]string{"--enable-journal", "--disable-journal"}, []string{"--enable-journal=false"}},
 	} {
 		r := runInstallSh(t, hub.URL, append([]string{"--token", "tok"}, c.args...)...)
 		if r.code != 0 {
@@ -292,6 +299,19 @@ func TestInstallShRevokesPrivileges(t *testing.T) {
 	r := runInstallSh(t, hub.URL, "--token", "tok", "--enable-docker=maybe")
 	if r.code == 0 || !strings.Contains(r.out, "--enable-docker takes true or false") || r.log != "" {
 		t.Errorf("a bad value must stop the script before the agent runs: exit %d\n%s\nagent log: %s", r.code, r.out, r.log)
+	}
+	r = runInstallSh(t, hub.URL, "--token", "tok", "--enable-journal=maybe")
+	if r.code == 0 || !strings.Contains(r.out, "--enable-journal takes true or false") || r.log != "" {
+		t.Errorf("a bad value must stop the script before the agent runs: exit %d\n%s\nagent log: %s", r.code, r.out, r.log)
+	}
+	for flag, want := range map[string]string{
+		"--enable-journal":  "[dry-run] let the service read the system journal (--enable-journal",
+		"--disable-journal": "[dry-run] take back the system journal access (--disable-journal)",
+	} {
+		r = runInstallSh(t, "", "--hub", "https://mon.example.com", "--token", "tok", flag, "--dry-run")
+		if r.code != 0 || !strings.Contains(r.out, want) {
+			t.Errorf("dry-run with %s does not say %q: exit %d\n%s", flag, want, r.code, r.out)
+		}
 	}
 }
 

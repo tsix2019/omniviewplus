@@ -11,10 +11,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 	"unicode/utf8"
 
 	"github.com/tsix2019/omniviewplus/agent/execx"
@@ -37,6 +35,12 @@ const (
 
 // ErrInvalid is returned for a unit or priority that fails validation.
 var ErrInvalid = errors.New("journal: invalid unit or priority")
+
+// ErrNoAccess is returned by Logs when this process may not read the system
+// journal. journalctl would then show only the agent user's own entries
+// (none) and end like an empty journal, so the stream is refused instead.
+// The text is shown to the user as it is, so it names the remedy.
+var ErrNoAccess = errors.New("the agent user may not read the system journal (it needs the systemd-journal group: re-run the install script with --enable-journal)")
 
 // Args builds the journalctl argument list. unit and priority must already
 // be validated; empty values leave the option out.
@@ -67,45 +71,72 @@ type Line struct {
 // fields name the unit of the process that logged.
 var unitFields = []string{"UNIT", "USER_UNIT", "_SYSTEMD_USER_UNIT", "_SYSTEMD_UNIT", "SYSLOG_IDENTIFIER", "_COMM"}
 
-var ansiRe = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]`)
-
-// fieldText decodes one journal field value. journalctl prints a string, an
-// array of byte values (binary or non-UTF-8 data) or, for a field that
-// occurs several times, an array of such values. null (a field over 4096
-// bytes) and anything else yield false.
-func fieldText(raw json.RawMessage) (string, bool) {
-	if len(raw) == 0 {
-		return "", false
+// stripANSI removes ANSI CSI sequences (colours and the like): ESC [,
+// parameter bytes 0-9 ; ?, intermediate bytes " " to "/", a final byte "@"
+// to "~". An incomplete sequence is kept; clean then drops its ESC.
+func stripANSI(s string) string {
+	if !strings.Contains(s, "\x1b[") {
+		return s
 	}
-	switch raw[0] {
-	case '"':
-		var s string
-		if json.Unmarshal(raw, &s) != nil {
-			return "", false
-		}
-		return s, true
-	case '[':
-		var nums []int
-		if json.Unmarshal(raw, &nums) == nil {
-			b := make([]byte, len(nums))
-			for i, n := range nums {
-				b[i] = byte(n)
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		if s[i] == 0x1b && i+1 < len(s) && s[i+1] == '[' {
+			j := i + 2
+			for j < len(s) && (s[j] >= '0' && s[j] <= '9' || s[j] == ';' || s[j] == '?') {
+				j++
 			}
-			return string(b), true
+			for j < len(s) && s[j] >= ' ' && s[j] <= '/' {
+				j++
+			}
+			if j < len(s) && s[j] >= '@' && s[j] <= '~' {
+				i = j + 1
+				continue
+			}
 		}
-		var parts []json.RawMessage
-		if json.Unmarshal(raw, &parts) == nil && len(parts) > 0 {
-			return fieldText(parts[0])
+		b.WriteByte(s[i])
+		i++
+	}
+	return b.String()
+}
+
+// fieldText decodes one journal field value, as encoding/json decodes it
+// into an any. journalctl prints a string, an array of byte values (binary
+// or non-UTF-8 data) or, for a field that occurs several times, an array of
+// such values, of which the first is used. null (a field over 4096 bytes)
+// and anything else yield false.
+func fieldText(v any) (string, bool) {
+	switch v := v.(type) {
+	case string:
+		return v, true
+	case []any:
+		b := make([]byte, len(v))
+		for i, e := range v {
+			n, ok := e.(float64)
+			if !ok || n < 0 || n > 255 || n != float64(int(n)) {
+				return fieldText(v[0]) // not a byte array
+			}
+			b[i] = byte(n)
 		}
+		return string(b), true
 	}
 	return "", false
+}
+
+// omitted reports whether journalctl left a field's value out: null (a
+// field over 4096 bytes), also as the first value of a field that occurs
+// more than once.
+func omitted(v any) bool {
+	if a, ok := v.([]any); ok && len(a) > 0 {
+		v = a[0]
+	}
+	return v == nil
 }
 
 // clean makes s safe to show: valid UTF-8, no ANSI colour sequences, no
 // control characters except tab and newline, at most max bytes.
 func clean(s string, max int) string {
 	s = strings.ToValidUTF8(s, "\uFFFD")
-	s = ansiRe.ReplaceAllString(s, "")
+	s = stripANSI(s)
 	s = strings.Map(func(r rune) rune {
 		if r == '\n' || r == '\t' {
 			return r
@@ -134,7 +165,7 @@ func Convert(raw []byte) (Line, bool) {
 	if len(raw) == 0 || raw[0] != '{' {
 		return Line{}, false
 	}
-	var m map[string]json.RawMessage
+	var m map[string]any
 	if json.Unmarshal(raw, &m) != nil {
 		return Line{}, false
 	}
@@ -143,7 +174,7 @@ func Convert(raw []byte) (Line, bool) {
 		return Line{}, false
 	}
 	l := Line{Priority: "info"}
-	if string(bytes.TrimSpace(msg)) == "null" {
+	if omitted(msg) {
 		l.Text = oversizeText
 	} else {
 		s, _ := fieldText(msg)
@@ -184,7 +215,7 @@ func (r *Reader) Status() string {
 		return "journalctl not found"
 	}
 	if r.CanRead != nil && !r.CanRead() {
-		return "the agent user may not read the system journal (it needs the systemd-journal group; run 'ovp-agent install' again)"
+		return ErrNoAccess.Error()
 	}
 	return StatusAvailable
 }
@@ -193,12 +224,18 @@ func (r *Reader) Status() string {
 func (r *Reader) Available() bool { return r.Status() == StatusAvailable }
 
 // Logs starts journalctl and returns its entries as newline-delimited JSON,
-// one Line per line. Closing the result stops journalctl.
+// one Line per line. The caller must always Close the result, also after
+// reading io.EOF: Close stops journalctl and releases the process. Logs
+// returns ErrNoAccess, without starting anything, when CanRead says the
+// journal is not readable (checked again on every call).
 func (r *Reader) Logs(ctx context.Context, unit, priority string, tail uint32, follow bool) (io.ReadCloser, error) {
 	// The request was validated when it arrived; check again right before
 	// the values become command-line arguments.
 	if (unit != "" && !validate.UnitName(unit)) || (priority != "" && !validate.JournalPriority(priority)) {
 		return nil, ErrInvalid
+	}
+	if r.CanRead != nil && !r.CanRead() {
+		return nil, ErrNoAccess
 	}
 	if tail > validate.MaxLogTail {
 		tail = validate.MaxLogTail
@@ -213,71 +250,68 @@ func (r *Reader) Logs(ctx context.Context, unit, priority string, tail uint32, f
 	if err != nil {
 		return nil, err
 	}
-	pr, pw := io.Pipe()
-	s := &stream{src: src, pr: pr}
-	go s.pump(pw)
-	return s, nil
+	return newStream(src), nil
 }
 
-// stream converts journalctl output on the fly.
+// stream converts journalctl output on the fly, as it is read: Read
+// converts the lines that are already buffered and hands them on, so a quiet
+// "follow" stream is never held back, while a burst is passed on in batches
+// of about flushBytes. No goroutine and no pipe are needed.
 type stream struct {
-	src  io.ReadCloser
-	pr   *io.PipeReader
-	once sync.Once
+	src io.ReadCloser
+	br  *bufio.Reader
+	out bytes.Buffer // converted lines not read yet
+	enc *json.Encoder
+	err error // the input's end (io.EOF) or read error, once reached
 }
 
-func (s *stream) Read(p []byte) (int, error) { return s.pr.Read(p) }
-
-func (s *stream) Close() error {
-	s.once.Do(func() {
-		s.pr.Close()  // unblocks a pending write in pump
-		s.src.Close() // kills journalctl, which ends pump's read
-	})
-	return nil
+func newStream(src io.ReadCloser) *stream {
+	s := &stream{src: src, br: bufio.NewReaderSize(src, maxLineBytes)}
+	// Without HTML escaping "<", ">" and "&" stay one byte each, so a line
+	// is at most about twice maxTextBytes plus the unit (see
+	// TestLargestLineFitsOneLogChunk).
+	s.enc = json.NewEncoder(&s.out)
+	s.enc.SetEscapeHTML(false)
+	return s
 }
 
-// pump reads journalctl output line by line and writes converted lines to
-// pw. Output is handed on as soon as no more input is buffered, so a quiet
-// "follow" stream is never held back, while a burst is passed on in batches.
-func (s *stream) pump(pw *io.PipeWriter) {
-	br := bufio.NewReaderSize(s.src, maxLineBytes)
-	var out bytes.Buffer
-	flush := func() bool {
-		if out.Len() == 0 {
-			return true
-		}
-		_, err := pw.Write(out.Bytes())
-		out.Reset()
-		return err == nil
+// Read returns converted lines. Only one goroutine may call it; Close may
+// be called from another one and ends a Read that waits for journalctl.
+func (s *stream) Read(p []byte) (int, error) {
+	for s.out.Len() == 0 && s.err == nil {
+		s.convert()
 	}
+	if s.out.Len() > 0 {
+		return s.out.Read(p)
+	}
+	return 0, s.err
+}
+
+// Close kills journalctl (through the execx stream), which also ends a
+// pending Read. It may be called more than once.
+func (s *stream) Close() error { return s.src.Close() }
+
+// convert reads and converts input lines until none is buffered any more,
+// the output reaches flushBytes or the input ends.
+func (s *stream) convert() {
 	for {
-		line, err := br.ReadSlice('\n')
+		line, err := s.br.ReadSlice('\n')
 		if errors.Is(err, bufio.ErrBufferFull) {
 			// An entry larger than the buffer: drop it up to its newline.
 			for errors.Is(err, bufio.ErrBufferFull) {
-				_, err = br.ReadSlice('\n')
+				_, err = s.br.ReadSlice('\n')
 			}
 			line = nil
 		}
 		if l, ok := Convert(line); ok {
-			if js, mErr := json.Marshal(l); mErr == nil {
-				out.Write(js)
-				out.WriteByte('\n')
-			}
+			s.enc.Encode(l) // writes the line and its newline; a Line always encodes
 		}
 		if err != nil {
-			flush()
-			if errors.Is(err, io.EOF) {
-				pw.Close()
-			} else {
-				pw.CloseWithError(err)
-			}
+			s.err = err
 			return
 		}
-		if br.Buffered() == 0 || out.Len() >= flushBytes {
-			if !flush() {
-				return
-			}
+		if s.br.Buffered() == 0 || s.out.Len() >= flushBytes {
+			return
 		}
 	}
 }
