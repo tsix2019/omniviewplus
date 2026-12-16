@@ -50,7 +50,13 @@ func cleanLoginName(name string) string {
 }
 
 // validLocale reports whether l is a locale the panel ships ("" follows the browser).
-func validLocale(l string) bool { return l == "" || l == "en" || l == "zh-CN" }
+func validLocale(l string) bool {
+	switch l {
+	case "", "en", "zh-CN", "zh-TW", "ja":
+		return true
+	}
+	return false
+}
 
 // userJSON is the User schema.
 type userJSON struct {
@@ -148,7 +154,7 @@ func (s *Server) handlePostSetup(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	if !validLocale(req.Locale) {
-		return badRequest(`locale must be "", "en" or "zh-CN"`)
+		return badRequest(`locale must be "", "en", "zh-CN", "zh-TW" or "ja"`)
 	}
 	hash, err := s.auth.Hash(req.Password)
 	if err != nil {

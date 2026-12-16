@@ -76,7 +76,7 @@ func (s *Server) handlePatchMe(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	if req.Locale == nil || !validLocale(*req.Locale) {
-		return badRequest(`locale must be "", "en" or "zh-CN"`)
+		return badRequest(`locale must be "", "en", "zh-CN", "zh-TW" or "ja"`)
 	}
 	p := principal(r)
 	if err := s.d.Store.SetUserLocale(r.Context(), p.UserID, *req.Locale); err != nil {

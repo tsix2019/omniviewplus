@@ -1817,7 +1817,7 @@ export interface components {
             id: number;
             username: string;
             role: components["schemas"]["Role"];
-            /** @description Empty (follow the browser), "en" or "zh-CN". */
+            /** @description Empty (follow the browser), "en", "zh-CN", "zh-TW" or "ja". Reports and push/alert text stay English or Simplified Chinese. */
             locale: string;
             totp_enabled: boolean;
             must_change_password: boolean;
@@ -1843,7 +1843,7 @@ export interface components {
             username: string;
             password: string;
             /** @enum {string} */
-            locale?: "" | "en" | "zh-CN";
+            locale?: "" | "en" | "zh-CN" | "zh-TW" | "ja";
             /** @description One-time setup code from the hub log or `<data_dir>/setup-code`, such as `K7QM-2XRD-VB4N`. */
             setup_code: string;
         };
@@ -1855,7 +1855,7 @@ export interface components {
         };
         PatchMeRequest: {
             /** @enum {string} */
-            locale: "" | "en" | "zh-CN";
+            locale: "" | "en" | "zh-CN" | "zh-TW" | "ja";
         };
         ChangePasswordRequest: {
             current_password: string;

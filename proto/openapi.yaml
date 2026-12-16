@@ -2709,7 +2709,7 @@ components:
         id: { type: integer, format: int64 }
         username: { type: string }
         role: { $ref: "#/components/schemas/Role" }
-        locale: { type: string, description: 'Empty (follow the browser), "en" or "zh-CN".' }
+        locale: { type: string, description: 'Empty (follow the browser), "en", "zh-CN", "zh-TW" or "ja". Reports and push/alert text stay English or Simplified Chinese.' }
         totp_enabled: { type: boolean }
         must_change_password: { type: boolean }
         disabled: { type: boolean }
@@ -2744,7 +2744,7 @@ components:
       properties:
         username: { type: string, pattern: '^[A-Za-z0-9_.-]{1,64}$' }
         password: { type: string, minLength: 10, maxLength: 256 }
-        locale: { type: string, enum: ["", en, zh-CN] }
+        locale: { type: string, enum: ["", en, zh-CN, zh-TW, ja] }
         setup_code: { type: string, maxLength: 64, description: 'One-time setup code from the hub log or `<data_dir>/setup-code`, such as `K7QM-2XRD-VB4N`.' }
 
     LoginRequest:
@@ -2759,7 +2759,7 @@ components:
       type: object
       required: [locale]
       properties:
-        locale: { type: string, enum: ["", en, zh-CN] }
+        locale: { type: string, enum: ["", en, zh-CN, zh-TW, ja] }
 
     ChangePasswordRequest:
       type: object
