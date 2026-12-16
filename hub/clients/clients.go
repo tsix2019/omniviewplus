@@ -64,13 +64,23 @@ type Service struct {
 	seen map[viewKey]int64 // when a view was last audited (Unix ms)
 }
 
+// viewKey is who looked at what: the same user through another credential
+// kind (session or API token) or from another address is audited apart, so
+// a stolen token's reads do not hide behind the user's own panel polling.
 type viewKey struct {
 	user, device int64
-	action       string
+	viaToken     bool
+	ip, action   string
 }
 
-// New returns the service.
-func New(o Options) *Service { return &Service{o: o, seen: map[viewKey]int64{}} }
+// New returns the service. o.Secret is required: masked client keys are
+// derived from it.
+func New(o Options) *Service {
+	if o.Secret == nil {
+		panic("clients: New needs Options.Secret")
+	}
+	return &Service{o: o, seen: map[viewKey]int64{}}
+}
 
 // RegisterRoutes adds the routes. Every route needs at least operator: the
 // data identifies devices on the user's LAN (phase 5 spec, section 6).
@@ -122,12 +132,27 @@ type settingsJSON struct {
 
 func badRequest(msg string) error { return api.Error(http.StatusBadRequest, "bad_request", msg) }
 
+// refuseReadOnly refuses read-scope API tokens, whatever their user's role
+// (controller decision P5-p, like journal logs under D3 and probe secrets
+// under D10): such tokens are handed to integrations such as MCP clients,
+// which must never get per-client data.
+func refuseReadOnly(r *http.Request) error {
+	if p, ok := auth.FromContext(r.Context()); ok && p.ReadOnly {
+		return api.Error(http.StatusForbidden, "read_only_token", "per-client data needs a session or an API token with the write scope")
+	}
+	return nil
+}
+
 // errDeviceNotFound is the same answer hub/api gives for an unknown device.
 func errDeviceNotFound() error { return api.Error(http.StatusNotFound, "not_found", "not found") }
 
 // device parses {id} with api.ParseID and makes sure the device exists; a
-// malformed id is a 404 like a missing device (preflight B4).
+// malformed id is a 404 like a missing device (preflight B4). A read-scope
+// token is refused first, before anything about the device is revealed.
 func (s *Service) device(r *http.Request) (int64, error) {
+	if err := refuseReadOnly(r); err != nil {
+		return 0, err
+	}
 	id, ok := api.ParseID(r.PathValue("id"))
 	if !ok {
 		return 0, errDeviceNotFound()
@@ -150,19 +175,25 @@ func (s *Service) maskKey() []byte { return s.o.Secret.DeriveKey(maskKeyPurpose)
 
 // auditView writes the audit entry action for the caller looking at
 // per-client data of device id, at most once per auditEvery for the same
-// user, device and action. The entry never names a client.
+// user, credential kind, client address, device and action. A view counts
+// as audited only once the entry is written. The entry never names a client.
 func (s *Service) auditView(r *http.Request, action string, id int64) {
 	p, ok := auth.FromContext(r.Context())
 	if !ok {
 		return
 	}
 	now := s.o.Clock.Now().UnixMilli()
-	k := viewKey{p.UserID, id, action}
+	k := viewKey{user: p.UserID, device: id, viaToken: p.ViaToken, ip: api.ClientIP(r), action: action}
 	s.mu.Lock()
-	if last, ok := s.seen[k]; ok && now-last < auditEvery.Milliseconds() {
-		s.mu.Unlock()
+	last, ok := s.seen[k]
+	s.mu.Unlock()
+	if ok && now-last < auditEvery.Milliseconds() {
 		return
 	}
+	if s.srv.AuditErr(r, action, "device:"+strconv.FormatInt(id, 10), nil) != nil {
+		return // logged by hub/api; the next view tries again
+	}
+	s.mu.Lock()
 	if len(s.seen) >= maxAuditMemory {
 		for old, at := range s.seen {
 			if now-at >= auditEvery.Milliseconds() {
@@ -175,7 +206,6 @@ func (s *Service) auditView(r *http.Request, action string, id int64) {
 	}
 	s.seen[k] = now
 	s.mu.Unlock()
-	s.srv.Audit(r, action, "device:"+strconv.FormatInt(id, 10), nil)
 }
 
 // cleanIP keeps an address from the lease file only if it is one.
@@ -347,10 +377,14 @@ func (s *Service) resolve(ctx context.Context, id int64, key string) (string, bo
 	if masked {
 		mk = s.maskKey()
 	}
+	// ClientLatest is sorted by label: each label's entries are adjacent,
+	// so one comparison (and one HMAC) per label is enough.
+	prev := ""
 	for _, l := range s.o.Store.ClientLatest(id) {
-		if !canonicalMAC(l.Label) {
+		if l.Label == prev || !canonicalMAC(l.Label) {
 			continue
 		}
+		prev = l.Label
 		if (masked && maskedKey(mk, id, l.Label) == key) || (!masked && l.Label == key) {
 			return l.Label, true, nil
 		}

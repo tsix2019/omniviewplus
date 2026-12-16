@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -121,12 +122,32 @@ func TestClientsRequireOperator(t *testing.T) {
 		if r := env.Do(hubtest.Anonymous, http.MethodGet, p, nil); r.Status != http.StatusUnauthorized {
 			t.Errorf("anonymous GET %s = %d", p, r.Status)
 		}
-		for _, role := range []auth.Role{auth.RoleOperator, auth.RoleAdmin, hubtest.ReadOnly} {
+		for _, role := range []auth.Role{auth.RoleOperator, auth.RoleAdmin} {
 			if r := env.Do(role, http.MethodGet, p, nil); r.Status != http.StatusOK {
 				t.Errorf("%s GET %s = %d %s", role, p, r.Status, r.Body)
 			}
 		}
+		// Controller decision P5-p: a read-scope token (here an admin's) is
+		// refused like for journal logs (D3), so a token handed to an MCP
+		// client cannot fetch client data over REST.
+		if r := env.Do(hubtest.ReadOnly, http.MethodGet, p, nil); r.Status != http.StatusForbidden || r.ErrorCode() != "read_only_token" {
+			t.Errorf("read-only GET %s = %d %s", p, r.Status, r.Body)
+		} else if strings.Contains(string(r.Body), cMACA) || strings.Contains(string(r.Body), "alice") {
+			t.Errorf("the read_only_token body leaks client data: %s", r.Body)
+		}
 	}
+	if r := env.Do(hubtest.ReadOnly, http.MethodGet, "/api/v1/devices/999/clients", nil); r.ErrorCode() != "read_only_token" {
+		t.Errorf("read-only GET of an unknown device = %d %s; the token is refused before the device is looked up", r.Status, r.Body)
+	}
+}
+
+func TestNewNeedsSecret(t *testing.T) {
+	defer func() {
+		if recover() == nil {
+			t.Error("New without Secret did not panic")
+		}
+	}()
+	clients.New(clients.Options{Store: hubtest.New(t).Store})
 }
 
 func TestClientList(t *testing.T) {
@@ -306,8 +327,15 @@ func TestMaskMACSetting(t *testing.T) {
 	if got := hist(cMACA); got != http.StatusNotFound {
 		t.Errorf("history by the raw MAC while masked = %d, want 404", got)
 	}
-	if got := hist(a.Key); got != http.StatusOK {
-		t.Errorf("history by the masked key = %d", got)
+	now := env.Clock.Now().UnixMilli()
+	r = env.Do(auth.RoleOperator, http.MethodGet, fmt.Sprintf("/api/v1/devices/%d/clients/history?key=%s&from=%d&to=%d", id, a.Key, now-3_600_000, now+1), nil)
+	var h history
+	r.JSON(&h)
+	if r.Status != http.StatusOK || h.Key != a.Key || len(h.Rx) != 1 || h.Rx[0].Avg != 1e6 || len(h.Tx) != 1 || h.Tx[0].Avg != 1e5 {
+		t.Errorf("history by the masked key = %d %+v; want client A's rates", r.Status, h)
+	}
+	if got := hist(l.Items[1].Key); got != http.StatusOK {
+		t.Errorf("history by client B's masked key = %d", got)
 	}
 
 	// The masked key is derived from the hub's secret key (preflight B9,
@@ -376,11 +404,42 @@ func TestClientsAudit(t *testing.T) {
 		t.Fatalf("audit after 16 minutes = %+v; want a new view entry", got)
 	}
 
+	// The same user through a session, or with the token from another
+	// address, is audited apart.
+	login := env.DoRaw(hubtest.Anonymous, http.MethodPost, "/api/v1/auth/login", map[string]any{"username": "operator", "password": hubtest.Password})
+	var cookie *http.Cookie
+	for _, c := range (&http.Response{Header: login.Header}).Cookies() {
+		if c.Name == auth.SessionCookie {
+			cookie = c
+		}
+	}
+	if login.Status != http.StatusOK || cookie == nil {
+		t.Fatalf("login = %d %s", login.Status, login.Body)
+	}
+	for range 2 {
+		req := httptest.NewRequest(http.MethodGet, hubtest.Origin+list, nil)
+		req.RemoteAddr = hubtest.RemoteAddr
+		req.AddCookie(cookie)
+		if r := env.DoRequest(req); r.Status != http.StatusOK {
+			t.Fatalf("session GET = %d %s", r.Status, r.Body)
+		}
+		req = httptest.NewRequest(http.MethodGet, hubtest.Origin+list, nil)
+		req.RemoteAddr = "198.51.100.7:5555"
+		req.Header.Set("Authorization", "Bearer "+env.Token(auth.RoleOperator))
+		if r := env.DoRequest(req); r.Status != http.StatusOK {
+			t.Fatalf("GET from another address = %d %s", r.Status, r.Body)
+		}
+	}
+	got = actions()
+	if len(got) != 6 || got[0].Action != "clients.view" || got[1].Action != "clients.view" || got[0].IP != "198.51.100.7" {
+		t.Fatalf("audit after a session view and a view from another address = %+v; want one more entry each", got)
+	}
+
 	key := listOf(t, env, id).Items[0].Key
 	env.Do(auth.RoleOperator, http.MethodGet, fmt.Sprintf("/api/v1/devices/%d/clients/history?key=%s", id, key), nil)
 	env.Do(auth.RoleOperator, http.MethodGet, fmt.Sprintf("/api/v1/devices/%d/clients/history?key=%s", id, key), nil)
 	got = actions()
-	if len(got) != 5 || got[0].Action != "clients.history" {
+	if len(got) != 7 || got[0].Action != "clients.history" {
 		t.Fatalf("audit after two history reads = %+v; want one clients.history entry", got)
 	}
 	for _, e := range got {

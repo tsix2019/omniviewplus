@@ -1419,11 +1419,14 @@ export interface paths {
          *     `omniviewplus-agent-clients` package with the feature turned on; otherwise `items` is empty.
          *     Minimum role operator: the data identifies devices on the user's LAN, so viewers, public
          *     status pages, the event stream, MCP and the Prometheus export never get it. Read-scope API
-         *     tokens may read it. Looking at the list is written to the audit log (action `clients.view`,
-         *     target `device:<id>`) at most once every 15 minutes per user and device; the entry does not
+         *     tokens are refused (`403 read_only_token`) whatever their user's role, like for journal logs:
+         *     such tokens are given to integrations, for example MCP clients. Looking at the list is written
+         *     to the audit log (action `clients.view`, target `device:<id>`) at most once every 15 minutes
+         *     per user, device, credential kind (session or token) and client address; the entry does not
          *     name a client. While MAC masking is on (`GET /api/v1/system/clients`), `mac` shows only the
-         *     first three octets and `key` is an opaque value. Errors: 401, 403 (role below operator),
-         *     404 `not_found` (unknown or malformed device id).
+         *     first three octets and `key` is an opaque value. Errors: 401, 403 (`forbidden`: role below
+         *     operator; `read_only_token`: read-scope API token), 404 `not_found` (unknown or malformed
+         *     device id).
          */
         get: operations["listDeviceClients"];
         put?: never;
@@ -1444,11 +1447,12 @@ export interface paths {
         /**
          * Receive and send rate history of one client (operators and above)
          * @description The `client.rx_bps` and `client.tx_bps` history of one client, from the table that fits the
-         *     range like `GET /api/v1/devices/{id}/metrics`. Reading it is written to the audit log
-         *     (action `clients.history`, target `device:<id>`) at most once every 15 minutes per user and
-         *     device; the entry does not name the client. Errors: 400 `bad_request` (key missing, from or
-         *     to not a number, from negative or not earlier than to, range over 400 days), 401, 403 (role
-         *     below operator), 404 `not_found` (unknown or malformed device id; a key that names no
+         *     range like `GET /api/v1/devices/{id}/metrics`. Read-scope API tokens are refused like on the
+         *     list. Reading it is written to the audit log (action `clients.history`, target `device:<id>`)
+         *     at most once every 15 minutes per user, device, credential kind and client address; the entry
+         *     does not name the client. Errors: 400 `bad_request` (key missing, from or to not a number,
+         *     from negative or not earlier than to, range over 400 days), 401, 403 (`forbidden`: role
+         *     below operator; `read_only_token`: read-scope API token), 404 `not_found` (unknown or malformed device id; a key that names no
          *     client of the device, including a plain MAC while masking is on and a masked key while it
          *     is off).
          */

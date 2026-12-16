@@ -374,16 +374,23 @@ func (s *Server) clearSessionCookie(w http.ResponseWriter, r *http.Request) {
 // looks like "device.create", target like "device:12"; detail is marshalled
 // to JSON and must not contain secrets (nil becomes {}).
 func (s *Server) Audit(r *http.Request, action, target string, detail any) {
+	_ = s.AuditErr(r, action, target, detail)
+}
+
+// AuditErr is Audit that also returns the error of writing the entry (which
+// Audit only logs), for callers that must know whether it was recorded.
+func (s *Server) AuditErr(r *http.Request, action, target string, detail any) error {
 	var userID *int64
 	username := ""
 	if p, ok := auth.FromContext(r.Context()); ok {
 		userID, username = &p.UserID, p.Username
 	}
-	s.auditAs(r, userID, username, action, target, detail)
+	return s.auditAs(r, userID, username, action, target, detail)
 }
 
-// auditAs is Audit for requests without a principal (login, setup).
-func (s *Server) auditAs(r *http.Request, userID *int64, username, action, target string, detail any) {
+// auditAs is Audit for requests without a principal (login, setup). The
+// error is logged here; callers may ignore it.
+func (s *Server) auditAs(r *http.Request, userID *int64, username, action, target string, detail any) error {
 	if st := stateOf(r); st != nil {
 		st.audited = true
 	}
@@ -407,6 +414,7 @@ func (s *Server) auditAs(r *http.Request, userID *int64, username, action, targe
 	if err != nil {
 		slog.Error("api: write audit log", "action", action, "err", err)
 	}
+	return err
 }
 
 // SetHashCost sets the PBKDF2 iteration count for password hashes the server
