@@ -70,6 +70,7 @@ type Store struct {
 type writeOp struct {
 	ctx        context.Context
 	fn         func(tx *sql.Tx) error // runs inside a transaction
+	after      func()                 // with fn: runs on the writer goroutine once fn's transaction has committed
 	flush      bool                   // force-commit the buffered batch
 	checkpoint bool                   // truncate the WAL if no reader needs it (truncateWAL), outside a transaction
 	res        chan error
@@ -211,6 +212,14 @@ func (s *Store) Write(ctx context.Context, fn func(tx *sql.Tx) error) error {
 	return s.submit(ctx, writeOp{fn: fn})
 }
 
+// writeThen is Write with a function that runs on the writer goroutine right
+// after the transaction committed, before the next batch commit. It is how a
+// write changes the in-memory series cache: inner cache maps are only ever
+// changed on the writer goroutine (see knownSeries).
+func (s *Store) writeThen(ctx context.Context, fn func(tx *sql.Tx) error, after func()) error {
+	return s.submit(ctx, writeOp{fn: fn, after: after})
+}
+
 func (s *Store) nowMS() int64 { return s.clk.Now().UnixMilli() }
 
 func (s *Store) submit(ctx context.Context, op writeOp) error {
@@ -276,7 +285,11 @@ func (s *Store) handle(op writeOp) {
 	case op.checkpoint:
 		op.res <- s.truncateWAL(op.ctx)
 	default:
-		op.res <- s.runTx(op.ctx, op.fn)
+		err := s.runTx(op.ctx, op.fn)
+		if err == nil && op.after != nil {
+			op.after()
+		}
+		op.res <- err
 	}
 }
 

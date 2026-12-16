@@ -5,11 +5,23 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+
+	"github.com/tsix2019/omniviewplus/proto/capability"
 )
 
 // GetSnapshot returns one stored state snapshot (or inventory document) of a
 // device together with the time it was last written (Unix milliseconds).
+// The per-client "clients" snapshot is denied (ErrNotFound): only
+// ClientSnapshot returns it.
 func (s *Store) GetSnapshot(ctx context.Context, deviceID int64, kind string) ([]byte, int64, error) {
+	if kind == capability.KindClients {
+		return nil, 0, ErrNotFound
+	}
+	return s.snapshotRow(ctx, deviceID, kind)
+}
+
+// snapshotRow reads one device_inventory row, whatever its kind.
+func (s *Store) snapshotRow(ctx context.Context, deviceID int64, kind string) ([]byte, int64, error) {
 	var (
 		js string
 		at int64

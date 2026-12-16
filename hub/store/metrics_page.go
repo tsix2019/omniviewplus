@@ -17,8 +17,12 @@ type SeriesKey struct {
 // comparison, so a walk never repeats or skips a series that existed when it
 // started; one inserted meanwhile shows up only if it sorts after the page
 // being read.
+//
+// Per-client metrics are dropped from the request (genericMetrics), as in
+// QueryRange.
 func (s *Store) QueryRangePage(ctx context.Context, deviceIDs []int64, metrics []string, label *string,
 	fromMS, toMS int64, after *SeriesKey, limit int) (data []SeriesData, next *SeriesKey, err error) {
+	metrics = genericMetrics(metrics)
 	if len(deviceIDs) == 0 || len(metrics) == 0 || toMS < fromMS || toMS < 0 || limit <= 0 {
 		return nil, nil, nil
 	}

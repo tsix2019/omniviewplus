@@ -7,11 +7,20 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	pmetrics "github.com/tsix2019/omniviewplus/proto/metrics"
 )
 
 const (
 	pendingMax         = 200000 // cap of each in-memory buffer
-	maxSeriesPerDevice = 2000
+	maxSeriesPerDevice = 2000   // series of a device, per-client series not counted
+
+	// maxClientSeriesPerDevice caps the per-client (client.*) series of a
+	// device separately (phase 5 preflight C1): each router client MAC
+	// takes four series, and randomised MACs churn, so sharing the general
+	// cap could silently drop a router's new ordinary series. 1024 is 256
+	// MACs, four times the clients one report carries.
+	maxClientSeriesPerDevice = 1024
 )
 
 type SamplePoint struct {
@@ -155,7 +164,11 @@ func (s *Store) ForgetDevice(deviceID int64) {
 }
 
 // LatestValue reads the newest committed value of one series from memory.
+// Per-client series are never returned here; see ClientLatest.
 func (s *Store) LatestValue(deviceID int64, metric, label string) (Latest, bool) {
+	if pmetrics.IsClient(metric) {
+		return Latest{}, false
+	}
 	s.b.cmu.RLock()
 	defer s.b.cmu.RUnlock()
 	e := s.b.cache[deviceID][seriesKey{metric, label}]
@@ -166,7 +179,11 @@ func (s *Store) LatestValue(deviceID int64, metric, label string) (Latest, bool)
 }
 
 // LatestLabels reads the newest committed value of every label of a metric.
+// Per-client metrics give nothing; see ClientLatest.
 func (s *Store) LatestLabels(deviceID int64, metric string) []Latest {
+	if pmetrics.IsClient(metric) {
+		return nil
+	}
 	s.b.cmu.RLock()
 	var out []Latest
 	for k, e := range s.b.cache[deviceID] {
@@ -179,10 +196,12 @@ func (s *Store) LatestLabels(deviceID int64, metric string) []Latest {
 	return out
 }
 
-// LatestByDevice reads the newest value of every series of a device from the database.
+// LatestByDevice reads the newest value of every series of a device from
+// the database, except per-client series (see ClientLatest).
 func (s *Store) LatestByDevice(ctx context.Context, deviceID int64) ([]Latest, error) {
 	rows, err := s.r.QueryContext(ctx,
-		`SELECT metric, label, last_ts, last_value FROM series WHERE device_id = ? AND last_ts > 0 ORDER BY metric, label`, deviceID)
+		`SELECT metric, label, last_ts, last_value FROM series
+		 WHERE device_id = ? AND last_ts > 0 AND `+notClientSQL+` ORDER BY metric, label`, deviceID)
 	if err != nil {
 		return nil, err
 	}
@@ -224,6 +243,25 @@ type commitResult struct {
 	evict     []devKey
 	minTS     int64
 	overLimit int
+	// overClientLimit counts new per-client series dropped by
+	// maxClientSeriesPerDevice.
+	overClientLimit int
+}
+
+// seriesCount is how many series of a device a commit counts against the
+// two per-device caps: per-client series and all the others.
+type seriesCount struct{ client, other int }
+
+func countSeries(m map[seriesKey]*seriesEntry) *seriesCount {
+	c := &seriesCount{}
+	for k := range m {
+		if pmetrics.IsClient(k.metric) {
+			c.client++
+		} else {
+			c.other++
+		}
+	}
+	return c
 }
 
 // flush commits the buffered rows in one transaction. Without force it only
@@ -297,7 +335,7 @@ func (s *Store) commitSamples(tx *sql.Tx, pts []SamplePoint, res *commitResult) 
 	aggs := make(map[devKey]*seriesBatch)
 	var order []devKey
 	known := make(map[int64]map[seriesKey]*seriesEntry)
-	added := make(map[int64]int)
+	counts := make(map[int64]*seriesCount) // filled when a device gets its first new series
 
 	// Pass 1: resolve each distinct series and find its newest point.
 	for i := range pts {
@@ -320,11 +358,24 @@ func (s *Store) commitSamples(tx *sql.Tx, pts []SamplePoint, res *commitResult) 
 		a := &seriesBatch{ts: p.TS, value: p.Value}
 		if e := m[k.key]; e != nil {
 			a.id = e.id
-		} else if len(m)+added[k.dev] >= maxSeriesPerDevice {
-			a.skip = true
-			res.overLimit++
 		} else {
-			added[k.dev]++
+			c := counts[k.dev]
+			if c == nil {
+				c = countSeries(m)
+				counts[k.dev] = c
+			}
+			switch {
+			case pmetrics.IsClient(k.key.metric) && c.client >= maxClientSeriesPerDevice:
+				a.skip = true
+				res.overClientLimit++
+			case pmetrics.IsClient(k.key.metric):
+				c.client++
+			case c.other >= maxSeriesPerDevice:
+				a.skip = true
+				res.overLimit++
+			default:
+				c.other++
+			}
 		}
 		aggs[k] = a
 		order = append(order, k)
@@ -532,6 +583,10 @@ func (s *Store) applyCommit(res commitResult) {
 	if res.overLimit > 0 {
 		s.log.Warn("store: per-device series limit reached, new series dropped",
 			"limit", maxSeriesPerDevice, "series", res.overLimit)
+	}
+	if res.overClientLimit > 0 {
+		s.log.Warn("store: per-device client series limit reached, new client series dropped",
+			"limit", maxClientSeriesPerDevice, "series", res.overClientLimit)
 	}
 	if res.minTS != 0 {
 		b.mu.Lock()

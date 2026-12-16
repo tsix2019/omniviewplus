@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"strings"
+
+	pmetrics "github.com/tsix2019/omniviewplus/proto/metrics"
 )
 
 type Point struct {
@@ -25,6 +27,27 @@ const (
 	m1MaxPoints = 1440
 	h1MaxPoints = 1000
 )
+
+// notClientSQL is the SQL condition, on the metric column of series, that
+// leaves per-client series out. It matches metrics.IsClient: the prefix is
+// ASCII, so substr's character count equals HasPrefix's byte count.
+const notClientSQL = `substr(metric, 1, 7) <> 'client.'`
+
+// genericMetrics drops the per-client metrics from a list of requested
+// metric names. Every generic reader (QueryRange, QueryRangePage,
+// CountSeries) passes its request through it: per-client data is denied by
+// default and only served by the Client* readers (clients.go). The deny keys
+// on the client. prefix, not on the kind of device, because ingest only
+// checks the syntax of a name and any agent can send client.* samples.
+func genericMetrics(metrics []string) []string {
+	out := make([]string, 0, len(metrics))
+	for _, m := range metrics {
+		if !pmetrics.IsClient(m) {
+			out = append(out, m)
+		}
+	}
+	return out
+}
 
 func placeholders(n int) string {
 	return strings.TrimSuffix(strings.Repeat("?,", n), ",")
@@ -52,7 +75,9 @@ func seriesWhere(deviceIDs []int64, metrics []string, label *string) (string, []
 
 // CountSeries returns how many series QueryRange would return for the same
 // arguments. Callers use it to cap a request before reading any samples.
+// Per-client metrics are not counted (genericMetrics).
 func (s *Store) CountSeries(ctx context.Context, deviceIDs []int64, metrics []string, label *string) (int, error) {
+	metrics = genericMetrics(metrics)
 	if len(deviceIDs) == 0 || len(metrics) == 0 {
 		return 0, nil
 	}
@@ -66,7 +91,14 @@ func (s *Store) CountSeries(ctx context.Context, deviceIDs []int64, metrics []st
 
 // QueryRange returns the history of every series matching the devices,
 // metrics and (optional) label, reading the table that fits the range.
+// Per-client metrics are dropped from the request; see ClientRange.
 func (s *Store) QueryRange(ctx context.Context, deviceIDs []int64, metrics []string, label *string, fromMS, toMS int64) ([]SeriesData, error) {
+	return s.queryRange(ctx, deviceIDs, genericMetrics(metrics), label, fromMS, toMS)
+}
+
+// queryRange is QueryRange without the per-client deny. Only QueryRange and
+// ClientRange call it.
+func (s *Store) queryRange(ctx context.Context, deviceIDs []int64, metrics []string, label *string, fromMS, toMS int64) ([]SeriesData, error) {
 	if len(deviceIDs) == 0 || len(metrics) == 0 || toMS < fromMS || toMS < 0 {
 		return nil, nil
 	}

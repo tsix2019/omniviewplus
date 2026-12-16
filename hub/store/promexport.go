@@ -58,16 +58,19 @@ func (s *Store) PromSnapshot(ctx context.Context, sinceMS int64) (*PromData, err
 	return &d, nil
 }
 
-// LatestAll returns the newest value of every series updated at or after sinceMS.
+// LatestAll returns the newest value of every series updated at or after
+// sinceMS, except per-client series.
 func (s *Store) LatestAll(ctx context.Context, sinceMS int64) ([]LatestRow, error) {
 	return latestAll(ctx, s.r, sinceMS)
 }
 
+// latestAll serves both LatestAll and PromSnapshot (the hub's Prometheus
+// export); per-client series are left out of both.
 func latestAll(ctx context.Context, q querier, sinceMS int64) ([]LatestRow, error) {
 	rows, err := q.QueryContext(ctx, `
 		SELECT s.device_id, d.name, s.metric, s.label, s.last_ts, s.last_value
 		FROM series s JOIN devices d ON d.id = s.device_id
-		WHERE s.last_ts > 0 AND s.last_ts >= ?`, sinceMS)
+		WHERE s.last_ts > 0 AND s.last_ts >= ? AND substr(s.metric, 1, 7) <> 'client.'`, sinceMS)
 	if err != nil {
 		return nil, err
 	}

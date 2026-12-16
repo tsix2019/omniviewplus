@@ -1,12 +1,17 @@
 package store
 
-import "context"
+import (
+	"context"
+
+	pmetrics "github.com/tsix2019/omniviewplus/proto/metrics"
+)
 
 // HourlyAvgAt returns the avg column of the samples_1h rows of one series
 // whose ts is one of tss, ordered by ts ascending. Hours without a row are
-// simply absent from the result; an unknown series yields an empty result.
+// simply absent from the result; an unknown series yields an empty result,
+// and so does a per-client series (the anomaly baseline never sees them).
 func (s *Store) HourlyAvgAt(ctx context.Context, deviceID int64, metric, label string, tss []int64) ([]float64, error) {
-	if len(tss) == 0 {
+	if len(tss) == 0 || pmetrics.IsClient(metric) {
 		return nil, nil
 	}
 	args := make([]any, 0, len(tss)+3)
@@ -23,8 +28,12 @@ func hourlyAvgAtSQL(n int) string {
 }
 
 // MinuteAvgs returns the avg column of the samples_1m rows of one series with
-// fromMS <= ts < toMS, ordered by ts ascending.
+// fromMS <= ts < toMS, ordered by ts ascending. A per-client series yields
+// an empty result.
 func (s *Store) MinuteAvgs(ctx context.Context, deviceID int64, metric, label string, fromMS, toMS int64) ([]float64, error) {
+	if pmetrics.IsClient(metric) {
+		return nil, nil
+	}
 	return s.floatColumn(ctx, `SELECT m.avg FROM series AS s JOIN samples_1m AS m ON m.series_id = s.id
 		WHERE s.device_id = ? AND s.metric = ? AND s.label = ? AND m.ts >= ? AND m.ts < ? ORDER BY m.ts`,
 		deviceID, metric, label, fromMS, toMS)

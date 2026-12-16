@@ -34,8 +34,16 @@ func (s *Store) DeleteSamplesBefore(ctx context.Context, table string, cutoffMS 
 	if err != nil {
 		return 0, err
 	}
+	return s.deleteRowsOf(ctx, table, meta.keyCol, ids, cutoffMS, batch)
+}
+
+// deleteRowsOf deletes the rows of the keys ids older than cutoffMS from one
+// time-series table, at most batch rows and maxKeysPerTx keys per
+// transaction, and returns the total deleted. table and keyCol come from
+// retentionTables, never from user input.
+func (s *Store) deleteRowsOf(ctx context.Context, table, keyCol string, ids []int64, cutoffMS int64, batch int) (int64, error) {
 	del := fmt.Sprintf(`DELETE FROM %[1]s WHERE %[2]s = ?1 AND ts IN
-		(SELECT ts FROM %[1]s WHERE %[2]s = ?1 AND ts < ?2 ORDER BY ts LIMIT ?3)`, table, meta.keyCol)
+		(SELECT ts FROM %[1]s WHERE %[2]s = ?1 AND ts < ?2 ORDER BY ts LIMIT ?3)`, table, keyCol)
 
 	var total int64
 	i := 0
