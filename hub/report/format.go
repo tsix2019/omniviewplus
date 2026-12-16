@@ -11,8 +11,12 @@ import (
 const dash = "—"
 
 // fmtFixed formats v with the given number of decimals and never shows "-0".
+// NaN, infinities and values too large to round show as a dash.
 func fmtFixed(v float64, decimals int) string {
 	v = round(v, decimals)
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return dash
+	}
 	if v == 0 {
 		v = 0 // turns -0 into 0
 	}
@@ -20,7 +24,14 @@ func fmtFixed(v float64, decimals int) string {
 }
 
 // fmtPct formats a percentage: fmtPct(96.4321, 2) == "96.43%".
-func fmtPct(v float64, decimals int) string { return fmtFixed(v, decimals) + "%" }
+// A value that cannot be shown is a dash, without the percent sign.
+func fmtPct(v float64, decimals int) string {
+	s := fmtFixed(v, decimals)
+	if s == dash {
+		return dash
+	}
+	return s + "%"
+}
 
 // fmtOptPct formats an optional percentage with one decimal, or a dash.
 func fmtOptPct(v *float64) string {
@@ -37,7 +48,7 @@ func fmtChange(v *float64) string {
 		return dash
 	}
 	s := fmtFixed(*v, 1)
-	if round(*v, 1) > 0 {
+	if s != dash && round(*v, 1) > 0 {
 		s = "+" + s
 	}
 	return s
@@ -66,7 +77,18 @@ func fmtBytes(n int64) string {
 }
 
 // fmtDays formats a number of days with one decimal in the report language.
-func fmtDays(v float64, t *texts) string { return fmt.Sprintf(t.DaysFmt, fmtFixed(v, 1)) }
+// A value that cannot be shown is a dash, without the unit.
+func fmtDays(v float64, t *texts) string {
+	s := fmtFixed(v, 1)
+	if s == dash {
+		return dash
+	}
+	return fmt.Sprintf(t.DaysFmt, s)
+}
+
+// fmtLimit formats a threshold in days such as attention.ForecastHorizon:
+// 14 rather than 14.0.
+func fmtLimit(days float64) string { return strconv.FormatFloat(days, 'f', -1, 64) }
 
 // fmtDate formats the calendar date of ms in loc as 2006-01-02.
 func fmtDate(ms int64, loc *time.Location) string {

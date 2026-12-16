@@ -23,8 +23,8 @@ type texts struct {
 	LowestFmt     string // device name, percentage
 	AllUp         string
 	AlertsFmt     string // total, critical, warning, info
-	ForecastsFmt  string // number of disks
-	ExpiringFmt   string // number of certificates and domains
+	ForecastsFmt  string // horizon in days (fmtLimit), number of disks
+	ExpiringFmt   string // limit in days (fmtLimit), number of certificates and domains
 
 	Availability     string
 	AvailabilityNone string
@@ -44,11 +44,11 @@ type texts struct {
 	Avg              string
 	Peak             string
 	Change           string
-	Forecasts        string
+	Forecasts        string // horizon in days (fmtLimit)
 	Mount            string
 	DaysLeft         string
 	DaysFmt          string // number of days, already formatted
-	Expiring         string
+	Expiring         string // limit in days (fmtLimit)
 	Name             string
 	Kind             string
 	KindTLS          string
@@ -79,8 +79,8 @@ var locales = map[string]*texts{
 		LowestFmt:     "Lowest availability: %s %s",
 		AllUp:         "Every device was available all the time.",
 		AlertsFmt:     "Alerts: %d (critical %d, warning %d, info %d)",
-		ForecastsFmt:  "Disks predicted to be full within 14 days: %d",
-		ExpiringFmt:   "Certificates and domains expiring within 30 days: %d",
+		ForecastsFmt:  "Disks predicted to be full within %s days: %d",
+		ExpiringFmt:   "Certificates and domains expiring within %s days: %d",
 
 		Availability:     "Availability",
 		AvailabilityNone: "No device existed during this period.",
@@ -92,7 +92,7 @@ var locales = map[string]*texts{
 		Info:             "Info",
 		Total:            "Total",
 		Resources:        "CPU, memory and disk",
-		ResourcesNote:    "Disk is the fullest mount point. Change is in percentage points against the previous period.",
+		ResourcesNote:    "Disk is the fullest mount point. Change is the change of the average against the previous period, in percentage points.",
 		Device:           "Device",
 		CPU:              "CPU",
 		Mem:              "Memory",
@@ -100,11 +100,11 @@ var locales = map[string]*texts{
 		Avg:              "avg",
 		Peak:             "peak",
 		Change:           "change",
-		Forecasts:        "Disks predicted to be full within 14 days",
+		Forecasts:        "Disks predicted to be full within %s days",
 		Mount:            "Mount point",
 		DaysLeft:         "Days left",
 		DaysFmt:          "%s days",
-		Expiring:         "Certificates and domains expiring within 30 days",
+		Expiring:         "Certificates and domains expiring within %s days",
 		Name:             "Name",
 		Kind:             "Type",
 		KindTLS:          "Certificate",
@@ -133,8 +133,8 @@ var locales = map[string]*texts{
 		LowestFmt:     "最低可用率：%s %s",
 		AllUp:         "所有设备全程可用。",
 		AlertsFmt:     "告警：%d 次（严重 %d，警告 %d，提示 %d）",
-		ForecastsFmt:  "预计 14 天内写满的磁盘：%d 个",
-		ExpiringFmt:   "30 天内到期的证书与域名：%d 个",
+		ForecastsFmt:  "预计 %s 天内写满的磁盘：%d 个",
+		ExpiringFmt:   "%s 天内到期的证书与域名：%d 个",
 
 		Availability:     "可用率",
 		AvailabilityNone: "本周期内没有设备。",
@@ -146,7 +146,7 @@ var locales = map[string]*texts{
 		Info:             "提示",
 		Total:            "合计",
 		Resources:        "CPU、内存与磁盘",
-		ResourcesNote:    "磁盘取最满的挂载点。变化为与上一周期相比的百分点差。",
+		ResourcesNote:    "磁盘取最满的挂载点。变化为平均值与上一周期相比的百分点差。",
 		Device:           "设备",
 		CPU:              "CPU",
 		Mem:              "内存",
@@ -154,11 +154,11 @@ var locales = map[string]*texts{
 		Avg:              "平均",
 		Peak:             "峰值",
 		Change:           "变化",
-		Forecasts:        "预计 14 天内写满的磁盘",
+		Forecasts:        "预计 %s 天内写满的磁盘",
 		Mount:            "挂载点",
 		DaysLeft:         "剩余天数",
 		DaysFmt:          "%s 天",
-		Expiring:         "30 天内到期的证书与域名",
+		Expiring:         "%s 天内到期的证书与域名",
 		Name:             "名称",
 		Kind:             "类型",
 		KindTLS:          "证书",
@@ -169,7 +169,7 @@ var locales = map[string]*texts{
 		Used:             "已用",
 		Quota:            "额度",
 		Share:            "占比",
-		NoQuota:          "不限",
+		NoQuota:          "未设额度",
 		None:             "无。",
 		OpenPanel:        "在面板中查看此报告",
 		FooterFmt:        "由 OmniViewPlus 生成于 %s。",

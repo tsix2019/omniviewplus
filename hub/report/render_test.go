@@ -111,6 +111,29 @@ func TestRenderTextVariants(t *testing.T) {
 		t.Errorf("device scope, all up:\n%s", r.Text)
 	}
 
+	// The lowest availability is computed, not taken from the first row.
+	d = goldenDoc("en")
+	d.Availability = []AvailabilityRow{{DeviceID: 2, DeviceName: "db-1", Percent: 100}, {DeviceID: 3, DeviceName: "edge-1", Percent: 99.5},
+		{DeviceID: 1, DeviceName: "web-1", Percent: 96.42}, {DeviceID: 4, DeviceName: "late-1", Percent: 96.42}}
+	r, err = Render(d, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(r.Text, "Lowest availability: web-1 96.42%") {
+		t.Errorf("unsorted availability:\n%s", r.Text)
+	}
+
+	// A traffic plan without a quota.
+	d = goldenDoc("zh-CN")
+	d.Traffic[0].QuotaBytes, d.Traffic[0].Percent = 0, nil
+	r, err = Render(d, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(r.HTML, ">未设额度<") {
+		t.Error("a plan without a quota must say so")
+	}
+
 	fr, err := Render(goldenDoc("fr"), "")
 	if err != nil {
 		t.Fatal(err)
@@ -135,6 +158,15 @@ func TestRenderTimeZone(t *testing.T) {
 		!strings.Contains(r.HTML, "2027-03-01 17:00 CST") {
 		t.Errorf("Shanghai report:\n%s\n%s", r.Title, r.HTML)
 	}
+	// An empty zone is UTC (tzname.Load), and the period line says so.
+	d = goldenDoc("en")
+	d.TZ = ""
+	if r, err = Render(d, ""); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(r.HTML, "()") || !strings.Contains(r.HTML, "2027-02-22 – 2027-02-28 (UTC)") {
+		t.Errorf("empty zone:\n%s", r.HTML)
+	}
 	d.TZ = "Nowhere/Atlantis"
 	if _, err := Render(d, ""); err == nil {
 		t.Error("an unknown zone must be an error")
@@ -148,13 +180,14 @@ func TestRenderCleansText(t *testing.T) {
 	d := goldenDoc("en")
 	d.Name = "ops\r\nBcc: x@example.com"
 	d.ScopeType, d.ScopeName = "group", "pr\u202eod\x00"
-	d.Availability[0].DeviceName = "web\n-1\x1b[31m"
+	d.Availability[0].DeviceName = "web\n-1\x1b[31m\u2028"
+	d.Expiring[0].Name = "exa\u2029mple"
 	r, err := Render(d, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	bad := func(c rune) bool {
-		return c != '\n' && unicode.IsControl(c) || c >= 0x202A && c <= 0x202E || c >= 0x2066 && c <= 0x2069
+		return c != '\n' && unicode.IsControl(c) || c >= 0x202A && c <= 0x202E || c >= 0x2066 && c <= 0x2069 || c == 0x2028 || c == 0x2029
 	}
 	if strings.ContainsFunc(r.Title, func(c rune) bool { return c == '\n' || bad(c) }) {
 		t.Errorf("title has a control character: %q", r.Title)
@@ -167,6 +200,9 @@ func TestRenderCleansText(t *testing.T) {
 	}
 	if !strings.Contains(r.Text, "Lowest availability: web-1[31m 96.42%") || !strings.Contains(r.Text, "Group prod") {
 		t.Errorf("text = %q", r.Text)
+	}
+	if strings.ContainsAny(r.HTML, "\u2028\u2029") {
+		t.Error("the HTML has a line or paragraph separator")
 	}
 }
 
@@ -264,6 +300,33 @@ func TestRenderEscapesEveryValue(t *testing.T) {
 			t.Errorf("%s: escaped value missing", suffix)
 		}
 	}
+	// Only an absolute http(s) URL with a host becomes the link.
+	for _, c := range []struct {
+		url  string
+		link bool
+	}{
+		{"mailto:ops@example.com", false},
+		{"//evil.example/x", false},
+		{"/x", false},
+		{"https://", false},
+		{"ftp://ovp.example.com/x", false},
+		{"%zz", false},
+		{"HTTP://ok", true},
+		{"http://ovp.example.com:8080/settings/reports/7/history?period=1&x=2", true},
+	} {
+		rr, err := Render(goldenDoc("en"), c.url)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hrefs := regexp.MustCompile(`href="([^"]*)"`).FindAllStringSubmatch(rr.HTML, -1)
+		if !c.link && (len(hrefs) != 0 || strings.Contains(rr.HTML, "<a ")) {
+			t.Errorf("%q must not become a link: %v", c.url, hrefs)
+		}
+		if c.link && len(hrefs) != 1 {
+			t.Errorf("%q must become the panel link: %v", c.url, hrefs)
+		}
+	}
+
 	// The text parts are plain text, not HTML: they keep the characters.
 	if !strings.Contains(r.Title, evil+"report") {
 		t.Errorf("title = %q", r.Title)

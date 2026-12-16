@@ -1,6 +1,8 @@
 package report
 
 import (
+	"maps"
+	"math"
 	"reflect"
 	"regexp"
 	"slices"
@@ -34,6 +36,16 @@ func TestFormatters(t *testing.T) {
 		{fmtBytes(-1536), "-1.5 KiB"},
 		{fmtFixed(-0.0001, 2), "0.00"},
 		{fmtDate(1803859200000-1, time.UTC), "2027-02-28"},
+		// Values that cannot be shown are a dash, without a sign or unit.
+		{fmtPct(math.NaN(), 2), "—"},
+		{fmtOptPct(f(math.Inf(1))), "—"},
+		{fmtChange(f(math.NaN())), "—"},
+		{fmtChange(f(math.Inf(1))), "—"},
+		{fmtChange(f(math.Inf(-1))), "—"},
+		{fmtFixed(1e308, 2), "—"}, // too large to round
+		{fmtDays(math.NaN(), textsFor("en")), "—"},
+		{fmtLimit(14), "14"},
+		{fmtLimit(30), "30"},
 	}
 	for _, c := range cases {
 		if c.got != c.want {
@@ -47,6 +59,23 @@ func TestFormatters(t *testing.T) {
 	// The same period seen from Shanghai starts and ends eight hours later on the clock.
 	if got := fmtRange(1803225600000, 1803830400000, sh); got != "2027-02-22 – 2027-02-28" {
 		t.Errorf("Shanghai range = %q", got)
+	}
+	// A week across the start of daylight saving time in New York (2027-03-14):
+	// the period ends at local midnight, an hour earlier in UTC than it began.
+	ny, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Date(2027, 3, 8, 0, 0, 0, 0, ny).UnixMilli()
+	end := time.Date(2027, 3, 15, 0, 0, 0, 0, ny).UnixMilli()
+	if end-start != 7*24*hourMS-hourMS {
+		t.Fatalf("the DST week is %d ms long", end-start)
+	}
+	if got := fmtRange(start, end, ny); got != "2027-03-08 – 2027-03-14" {
+		t.Errorf("New York DST range = %q", got)
+	}
+	if got := fmtDateTime(end+9*hourMS, ny); got != "2027-03-15 09:00 EDT" {
+		t.Errorf("New York generation time = %q", got)
 	}
 }
 
@@ -79,8 +108,13 @@ var verbs = regexp.MustCompile(`%[a-z]`)
 // the same order as English, and Lang is the locale's own name, which
 // <html lang> shows.
 func TestLocalesAreComplete(t *testing.T) {
-	if got := Locales(); !slices.Equal(got, []string{"en", "zh-CN"}) {
-		t.Errorf("Locales() = %v", got)
+	// Locales() is the table's keys, sorted, so adding a language is one
+	// entry in the table and nothing here.
+	if got, want := Locales(), slices.Sorted(maps.Keys(locales)); !slices.Equal(got, want) {
+		t.Errorf("Locales() = %v, want %v", got, want)
+	}
+	if _, ok := locales["en"]; !ok {
+		t.Fatal("English, the fallback, is missing")
 	}
 	en := reflect.ValueOf(*locales["en"])
 	for _, name := range Locales() {

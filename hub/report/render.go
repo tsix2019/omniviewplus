@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"fmt"
 	"html/template"
+	"math"
+	"net/url"
 	"strings"
 
+	"github.com/tsix2019/omniviewplus/hub/attention"
 	"github.com/tsix2019/omniviewplus/hub/tzname"
 )
 
@@ -18,6 +21,27 @@ type Rendered struct {
 
 // lowAvailability is the percentage below which availability is shown in red.
 const lowAvailability = 99.0
+
+// lineSeparators are U+2028 and U+2029. display.Clean keeps them (they are
+// not control characters), but chat clients and mail headers may break a
+// line at them.
+var lineSeparators = strings.NewReplacer("\u2028", "", "\u2029", "")
+
+// shown is a name as the report shows it: cleaned of control and bidi
+// characters (see clean) and of the line and paragraph separators.
+func shown(s string) string { return lineSeparators.Replace(clean(s)) }
+
+// panelLink returns u if it is an absolute http or https URL with a host,
+// and "" otherwise, which leaves the link out of the email. html/template
+// would only drop javascript: and similar schemes; mailto:, relative and
+// scheme-relative URLs would get through.
+func panelLink(u string) string {
+	parsed, err := url.Parse(u)
+	if err != nil || parsed.Host == "" || parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return ""
+	}
+	return u
+}
 
 type availView struct {
 	Name, Pct string
@@ -43,66 +67,75 @@ type expiryView struct{ Name, Kind, Device, Days string }
 type trafficView struct{ Name, Cycle, Used, Quota, Share string }
 
 type page struct {
-	T            *texts
-	Title        string
-	PeriodLine   string
-	ScopeLine    string
-	Summary      []string
-	URL          string
-	Availability []availView
-	Alerts       AlertSummary
-	TopDevices   []alertView
-	Resources    []resView
-	Forecasts    []forecastView
-	Expiring     []expiryView
-	Traffic      []trafficView
-	Footer       string
+	T              *texts
+	Title          string
+	PeriodLine     string
+	ScopeLine      string
+	Summary        []string
+	URL            string
+	Availability   []availView
+	Alerts         AlertSummary
+	TopDevices     []alertView
+	Resources      []resView
+	Forecasts      []forecastView
+	ForecastsTitle string
+	Expiring       []expiryView
+	ExpiringTitle  string
+	Traffic        []trafficView
+	Footer         string
 }
 
 // Render renders doc in doc.Locale (English when the language is unknown),
 // with dates and times in doc.TZ. panelURL links to the report in the panel;
-// an empty panelURL leaves the link out. Every name is cleaned of control and
-// bidi characters again, so that a stored document cannot put them into a
-// subject line or a chat message; html/template escapes them in the HTML.
+// a panelURL that is empty or not an absolute http(s) URL leaves the link
+// out. Every name is cleaned of control, bidi and line separator characters
+// again, so that a stored document cannot put them into a subject line or a
+// chat message; html/template escapes them in the HTML.
 func Render(doc *Doc, panelURL string) (Rendered, error) {
 	t := textsFor(doc.Locale)
 	loc, err := tzname.Load(doc.TZ)
 	if err != nil {
 		return Rendered{}, err
 	}
-	p := page{T: t, URL: panelURL}
+	p := page{T: t, URL: panelLink(panelURL),
+		ForecastsTitle: fmt.Sprintf(t.Forecasts, fmtLimit(attention.ForecastHorizon)),
+		ExpiringTitle:  fmt.Sprintf(t.Expiring, fmtLimit(attention.ExpiryDays))}
 
 	kind := t.Weekly
 	if doc.Period == "monthly" {
 		kind = t.Monthly
 	}
 	dates := fmtRange(doc.PeriodStart, doc.PeriodEnd, loc)
-	p.Title = fmt.Sprintf(t.TitleFmt, kind, clean(doc.Name), dates)
-	p.PeriodLine = fmt.Sprintf(t.PeriodFmt, dates, doc.TZ)
+	p.Title = fmt.Sprintf(t.TitleFmt, kind, shown(doc.Name), dates)
+	zone := doc.TZ
+	if zone == "" { // tzname.Load("") is UTC
+		zone = "UTC"
+	}
+	p.PeriodLine = fmt.Sprintf(t.PeriodFmt, dates, zone)
 	p.ScopeLine = scopeLine(doc, t)
 	p.Footer = fmt.Sprintf(t.FooterFmt, fmtDateTime(doc.GeneratedAt, loc))
 	p.Summary = summary(doc, t)
 	p.Alerts = doc.Alerts
 
 	for _, a := range doc.Availability {
-		p.Availability = append(p.Availability, availView{Name: clean(a.DeviceName), Pct: fmtPct(a.Percent, 2), Low: a.Percent < lowAvailability})
+		p.Availability = append(p.Availability, availView{Name: shown(a.DeviceName), Pct: fmtPct(a.Percent, 2), Low: a.Percent < lowAvailability})
 	}
 	for _, a := range doc.Alerts.TopDevices {
-		p.TopDevices = append(p.TopDevices, alertView{Name: clean(a.DeviceName), Total: a.Total, Critical: a.Critical, Warning: a.Warning, Info: a.Info})
+		p.TopDevices = append(p.TopDevices, alertView{Name: shown(a.DeviceName), Total: a.Total, Critical: a.Critical, Warning: a.Warning, Info: a.Info})
 	}
 	for _, r := range doc.Resources {
 		p.Resources = append(p.Resources, resView{
-			Name:   clean(r.DeviceName),
+			Name:   shown(r.DeviceName),
 			CPUAvg: fmtOptPct(r.CPU.Avg), CPUPeak: fmtOptPct(r.CPU.Peak), CPUChange: fmtChange(r.CPU.AvgChange),
 			MemAvg: fmtOptPct(r.Mem.Avg), MemPeak: fmtOptPct(r.Mem.Peak), MemChange: fmtChange(r.Mem.AvgChange),
 			DiskAvg: fmtOptPct(r.Disk.Avg), DiskPeak: fmtOptPct(r.Disk.Peak), DiskChange: fmtChange(r.Disk.AvgChange),
 		})
 	}
 	for _, f := range doc.DiskForecasts {
-		p.Forecasts = append(p.Forecasts, forecastView{Name: clean(f.DeviceName), Mount: clean(f.Mount), Days: fmtDays(f.Days, t)})
+		p.Forecasts = append(p.Forecasts, forecastView{Name: shown(f.DeviceName), Mount: shown(f.Mount), Days: fmtDays(f.Days, t)})
 	}
 	for _, e := range doc.Expiring {
-		v := expiryView{Name: clean(e.Name), Kind: t.KindTLS, Device: clean(e.DeviceName), Days: fmtDays(e.DaysLeft, t)}
+		v := expiryView{Name: shown(e.Name), Kind: t.KindTLS, Device: shown(e.DeviceName), Days: fmtDays(e.DaysLeft, t)}
 		if e.Kind == "domain" {
 			v.Kind = t.KindDomain
 		}
@@ -112,7 +145,7 @@ func Render(doc *Doc, panelURL string) (Rendered, error) {
 		p.Expiring = append(p.Expiring, v)
 	}
 	for _, tr := range doc.Traffic {
-		v := trafficView{Name: clean(tr.DeviceName), Cycle: fmtDate(tr.CycleStart, loc), Used: fmtBytes(tr.UsedBytes), Quota: t.NoQuota, Share: dash}
+		v := trafficView{Name: shown(tr.DeviceName), Cycle: fmtDate(tr.CycleStart, loc), Used: fmtBytes(tr.UsedBytes), Quota: t.NoQuota, Share: dash}
 		if tr.QuotaBytes > 0 {
 			v.Quota = fmtBytes(tr.QuotaBytes)
 		}
@@ -132,9 +165,9 @@ func Render(doc *Doc, panelURL string) (Rendered, error) {
 func scopeLine(doc *Doc, t *texts) string {
 	switch doc.ScopeType {
 	case "group":
-		return fmt.Sprintf(t.ScopeGroupFmt, clean(doc.ScopeName))
+		return fmt.Sprintf(t.ScopeGroupFmt, shown(doc.ScopeName))
 	case "device":
-		return fmt.Sprintf(t.ScopeDevFmt, clean(doc.ScopeName))
+		return fmt.Sprintf(t.ScopeDevFmt, shown(doc.ScopeName))
 	}
 	return t.ScopeGlobal
 }
@@ -142,20 +175,37 @@ func scopeLine(doc *Doc, t *texts) string {
 // summary is the short version used by chat channels, one fact per line.
 func summary(doc *Doc, t *texts) []string {
 	lines := []string{fmt.Sprintf(t.DevicesFmt, doc.DeviceCount) + " · " + scopeLine(doc, t)}
+	low := lowest(doc.Availability)
 	switch {
 	case len(doc.Availability) == 0:
 		lines = append(lines, t.AvailabilityNone)
-	case doc.Availability[0].Percent < 100:
-		lines = append(lines, fmt.Sprintf(t.LowestFmt, clean(doc.Availability[0].DeviceName), fmtPct(doc.Availability[0].Percent, 2)))
+	case low != nil && low.Percent < 100:
+		lines = append(lines, fmt.Sprintf(t.LowestFmt, shown(low.DeviceName), fmtPct(low.Percent, 2)))
 	default:
 		lines = append(lines, t.AllUp)
 	}
 	a := doc.Alerts
 	lines = append(lines,
 		fmt.Sprintf(t.AlertsFmt, a.Total, a.Critical, a.Warning, a.Info),
-		fmt.Sprintf(t.ForecastsFmt, len(doc.DiskForecasts)),
-		fmt.Sprintf(t.ExpiringFmt, len(doc.Expiring)))
+		fmt.Sprintf(t.ForecastsFmt, fmtLimit(attention.ForecastHorizon), len(doc.DiskForecasts)),
+		fmt.Sprintf(t.ExpiringFmt, fmtLimit(attention.ExpiryDays), len(doc.Expiring)))
 	return lines
+}
+
+// lowest returns the row with the lowest availability, the first one on a
+// tie, or nil when no row has a number. Build sorts the rows lowest first,
+// but a document from elsewhere need not be sorted.
+func lowest(rows []AvailabilityRow) *AvailabilityRow {
+	var low *AvailabilityRow
+	for i := range rows {
+		if math.IsNaN(rows[i].Percent) {
+			continue
+		}
+		if low == nil || rows[i].Percent < low.Percent {
+			low = &rows[i]
+		}
+	}
+	return low
 }
 
 // The email layout. Every element carries its own style attribute because
@@ -228,7 +278,7 @@ var emailTemplate = template.Must(template.New("email").Parse(`<!DOCTYPE html>
 <p style="margin:0;font-size:13px;line-height:20px;color:#6b7280;">{{.T.None}}</p>
 {{- end}}
 
-<h2 style="margin:24px 0 8px 0;font-size:16px;line-height:24px;color:#111827;">{{.T.Forecasts}}</h2>
+<h2 style="margin:24px 0 8px 0;font-size:16px;line-height:24px;color:#111827;">{{.ForecastsTitle}}</h2>
 {{- if .Forecasts}}
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="width:100%;border-collapse:collapse;font-size:13px;line-height:20px;">
 <tr><th style="text-align:left;padding:6px 8px;border-bottom:1px solid #e5e7eb;color:#6b7280;font-weight:600;">{{.T.Device}}</th><th style="text-align:left;padding:6px 8px;border-bottom:1px solid #e5e7eb;color:#6b7280;font-weight:600;">{{.T.Mount}}</th><th style="text-align:right;padding:6px 8px;border-bottom:1px solid #e5e7eb;color:#6b7280;font-weight:600;">{{.T.DaysLeft}}</th></tr>
@@ -240,7 +290,7 @@ var emailTemplate = template.Must(template.New("email").Parse(`<!DOCTYPE html>
 <p style="margin:0;font-size:13px;line-height:20px;color:#6b7280;">{{.T.None}}</p>
 {{- end}}
 
-<h2 style="margin:24px 0 8px 0;font-size:16px;line-height:24px;color:#111827;">{{.T.Expiring}}</h2>
+<h2 style="margin:24px 0 8px 0;font-size:16px;line-height:24px;color:#111827;">{{.ExpiringTitle}}</h2>
 {{- if .Expiring}}
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="width:100%;border-collapse:collapse;font-size:13px;line-height:20px;">
 <tr><th style="text-align:left;padding:6px 8px;border-bottom:1px solid #e5e7eb;color:#6b7280;font-weight:600;">{{.T.Name}}</th><th style="text-align:left;padding:6px 8px;border-bottom:1px solid #e5e7eb;color:#6b7280;font-weight:600;">{{.T.Kind}}</th><th style="text-align:left;padding:6px 8px;border-bottom:1px solid #e5e7eb;color:#6b7280;font-weight:600;">{{.T.Device}}</th><th style="text-align:right;padding:6px 8px;border-bottom:1px solid #e5e7eb;color:#6b7280;font-weight:600;">{{.T.DaysLeft}}</th></tr>
