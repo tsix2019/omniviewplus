@@ -902,7 +902,8 @@
       "services": "サービス",
       "traffic": "トラフィック",
       "router": "ルーター",
-      "journal": "ログ"
+      "journal": "ログ",
+      "clients": "クライアント"
     },
     "updatedAt": "更新: {time}",
     "sensors": {
@@ -1893,5 +1894,28 @@
       "noQuota": "クォータなし",
       "none": "なし。"
     }
+  },
+  "clients": {
+    "ranking": "現在のトラフィック",
+    "client": "クライアント",
+    "download": "ダウンロード",
+    "upload": "アップロード",
+    "noActive": "現在データを送受信しているクライアントはありません。",
+    "none": "過去 24 時間に検出されたクライアントはありません。",
+    "historyOf": "{name} のトラフィック",
+    "historyGone": "このクライアントは一覧にありません。MAC アドレスのマスクがオンまたはオフにされたか、ハブにデータが残っていません。",
+    "historyFailed": "このクライアントのトラフィック履歴を読み込めませんでした。",
+    "periodTotals": "今月の累計",
+    "periodNote": "過去 24 時間に検出されたクライアントです。累計は nlbwmon の現在の集計期間の開始から数えます。ルーターで別の設定をしていない限り、集計期間は毎月 1 日に始まります。",
+    "mac": "MAC アドレス",
+    "ip": "IP アドレス",
+    "maskTitle": "MAC アドレスのマスク",
+    "maskMac": "MAC アドレスの後半 3 つを隠す",
+    "maskExplain": "このパネルと API で、すべてのユーザーに適用されます。各 MAC アドレスは最初の 3 つ（メーカーを示す部分）だけが表示されます。マスクされるのは MAC アドレスだけです。ホスト名と IP アドレスは表示されたままで、これらもデバイスを特定できる場合があります。ハブは完全なアドレスを引き続き保存します。マスクをオンまたはオフにするとクライアントのキーが変わるため、開いているグラフは閉じます。",
+    "retention": "ハブはクライアント別のデータを {period} 保持します（ハブの OVP_RETENTION_CLIENTS）。",
+    "forRole": "あなたのロールではクライアント別トラフィックを表示できません。表示できるのはオペレーターと管理者だけです。",
+    "notEnabled": "このデバイスはクライアント別トラフィックを報告していないため、表示できません。報告するのは nlbwmon を備えた OpenWrt ルーターだけで、管理者がオンにする必要があります。OpenWrt パッケージの場合: omniviewplus-agent-clients をインストールし（nlbwmon も一緒にインストールされます）、LuCI の「Services > OmniViewPlus」で「Report per-client traffic」にチェックを入れます。または uci set omniviewplus.main.clients=1、uci commit omniviewplus、/etc/init.d/omniviewplus restart を順に実行します。その他のインストール方法の場合: nlbwmon をインストールし、エージェントの設定で OVP_CLIENTS=true（設定ファイルでは clients: true）を設定してから、エージェントを再起動してください。",
+    "loadFailed": "クライアント一覧を読み込めませんでした。",
+    "privacyNote": "クライアント別トラフィックはネットワーク上のデバイスを識別します。閲覧できるのはオペレーターと管理者だけで、閲覧のたびに監査ログに記録されます。公開ステータスページ、Prometheus エクスポート、MCP には含まれません。"
   }
 }

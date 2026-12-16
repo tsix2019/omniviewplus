@@ -9,6 +9,9 @@ import TrafficTab from './TrafficTab.vue'
 import { hasRouterMetrics } from '@/models/router'
 import RouterTab from './RouterTab.vue'
 import JournalTab from './JournalTab.vue'
+import { clientsTabVisible } from '@/models/clients'
+import { useAuthStore } from '@/stores/auth'
+import ClientsTab from './ClientsTab.vue'
 
 export interface DeepTabEntry {
   key: DeepTab
@@ -33,4 +36,6 @@ export const DEEP_TAB_COMPONENTS: DeepTabEntry[] = [
   { key: 'router', component: RouterTab, visible: hasRouterMetrics },
   // Phase 5 plan 1: always listed; the tab explains itself when journal access is off.
   { key: 'journal', component: JournalTab },
+  // Phase 5 plan 3: listed only for operators on devices that report client data.
+  { key: 'clients', component: ClientsTab, visible: (_latest, device) => clientsTabVisible(device, useAuthStore().atLeast('operator')) },
 ]

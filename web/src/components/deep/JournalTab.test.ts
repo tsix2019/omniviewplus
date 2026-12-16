@@ -92,8 +92,8 @@ describe('JournalTab', () => {
     vi.useRealTimers()
   })
 
-  it('is the last tab of the deep section and always listed', () => {
-    expect(DEEP_TAB_COMPONENTS[DEEP_TAB_COMPONENTS.length - 1]).toEqual({ key: 'journal', component: JournalTab })
+  it('is a tab of the deep section and always listed', () => {
+    expect(DEEP_TAB_COMPONENTS.find((entry) => entry.key === 'journal')).toEqual({ key: 'journal', component: JournalTab })
   })
 
   it('explains how to enable system logs when the agent does not offer them', () => {

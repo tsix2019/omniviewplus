@@ -902,7 +902,8 @@
       "services": "服务",
       "traffic": "流量账本",
       "router": "路由器",
-      "journal": "日志"
+      "journal": "日志",
+      "clients": "客户端"
     },
     "updatedAt": "更新于 {time}",
     "sensors": {
@@ -1821,5 +1822,28 @@
       "noQuota": "未设额度",
       "none": "无。"
     }
+  },
+  "clients": {
+    "ranking": "当前流量",
+    "client": "客户端",
+    "download": "下载",
+    "upload": "上传",
+    "noActive": "目前没有客户端在传输数据。",
+    "none": "最近 24 小时内没有出现过客户端。",
+    "historyOf": "{name} 的流量",
+    "historyGone": "这个客户端已不在列表中：可能刚开启或关闭了 MAC 地址隐藏，或者服务端已经没有它的数据。",
+    "historyFailed": "无法加载这个客户端的流量历史。",
+    "periodTotals": "本月累计",
+    "periodNote": "列出最近 24 小时内出现过的客户端。累计值从 nlbwmon 当前记账周期开始算起；除非路由器另有设置，记账周期从每月 1 日开始。",
+    "mac": "MAC 地址",
+    "ip": "IP 地址",
+    "maskTitle": "MAC 地址隐藏",
+    "maskMac": "隐藏 MAC 地址后三段",
+    "maskExplain": "对所有用户生效，包括本面板和 API：每个 MAC 地址只显示前三段（代表厂商）。隐藏只针对 MAC 地址，主机名和 IP 地址仍然可见，而它们往往同样能识别出设备。服务端仍保存完整的地址。开启或关闭隐藏会改变客户端的标识，已打开的曲线会随之关闭。",
+    "retention": "服务端保留按设备流量 {period}（服务端的 OVP_RETENTION_CLIENTS）。",
+    "forRole": "你的角色无法查看按设备流量：只有 operator 和管理员可以查看。",
+    "notEnabled": "此设备没有上报按设备流量，因此无法查看。只有装了 nlbwmon 的 OpenWrt 路由器会上报，而且要由管理员开启。使用 OpenWrt 软件包时：安装 omniviewplus-agent-clients（会一并安装 nlbwmon），然后在 LuCI 的「服务 > OmniViewPlus」中勾选「上报按设备流量」；或者依次运行 uci set omniviewplus.main.clients=1、uci commit omniviewplus 和 /etc/init.d/omniviewplus restart。其他安装方式：安装 nlbwmon，在采集端配置里设置 OVP_CLIENTS=true（配置文件中为 clients: true），然后重启采集端。",
+    "loadFailed": "无法加载客户端列表。",
+    "privacyNote": "按设备流量会识别你网络中的设备，只有 operator 和管理员可以查看，每次查看都会记入审计日志。它不会出现在公开状态页、Prometheus 导出或 MCP 中。"
   }
 }

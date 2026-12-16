@@ -6,8 +6,8 @@ function device(part: Partial<DeviceCaps> = {}): DeviceCaps {
 }
 
 describe('journal tab', () => {
-  it('is the last deep tab and has a capability string', () => {
-    expect(DEEP_TABS[DEEP_TABS.length - 1]).toBe('journal')
+  it('is a deep tab and has a capability string', () => {
+    expect(DEEP_TABS).toContain('journal')
     expect(CAP.logsJournal).toBe('logs.journal')
   })
   it('is shown for connected agents even without the capability (the tab explains how to enable it)', () => {

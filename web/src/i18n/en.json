@@ -902,7 +902,8 @@
       "services": "Services",
       "traffic": "Traffic",
       "router": "Router",
-      "journal": "Logs"
+      "journal": "Logs",
+      "clients": "Clients"
     },
     "updatedAt": "Updated {time}",
     "sensors": {
@@ -1821,5 +1822,28 @@
       "noQuota": "No quota",
       "none": "None."
     }
+  },
+  "clients": {
+    "ranking": "Current traffic",
+    "client": "Client",
+    "download": "Download",
+    "upload": "Upload",
+    "noActive": "No client is transferring data right now.",
+    "none": "No client was seen in the last 24 hours.",
+    "historyOf": "Traffic of {name}",
+    "historyGone": "This client is no longer listed: MAC address masking was turned on or off, or the hub has no data for it any more.",
+    "historyFailed": "Could not load the traffic history of this client.",
+    "periodTotals": "This month",
+    "periodNote": "Clients seen in the last 24 hours. The totals count from the start of nlbwmon's current accounting period, which begins on the first day of each month unless the router is configured otherwise.",
+    "mac": "MAC address",
+    "ip": "IP address",
+    "maskTitle": "MAC address masking",
+    "maskMac": "Hide the last three parts of MAC addresses",
+    "maskExplain": "Applies to every user, in this panel and through the API: only the first three parts of each MAC address, which name the manufacturer, are shown. Masking hides only the MAC address. Host names and IP addresses stay visible, and they often identify a device as well. The hub still stores the full addresses. Turning masking on or off changes the client keys, so an open chart closes.",
+    "retention": "The hub keeps per-client data for {period} (OVP_RETENTION_CLIENTS on the hub).",
+    "forRole": "Per-client traffic is not available for your role: only operators and administrators can see it.",
+    "notEnabled": "Per-client traffic is not available: this device does not report it. Only OpenWrt routers with nlbwmon report it, and only after an administrator turns it on. With the OpenWrt package: install omniviewplus-agent-clients (it pulls in nlbwmon), then tick \"Report per-client traffic\" under Services > OmniViewPlus in LuCI, or run uci set omniviewplus.main.clients=1, uci commit omniviewplus and /etc/init.d/omniviewplus restart. With another install: install nlbwmon, set OVP_CLIENTS=true in the agent configuration (clients: true in its configuration file) and restart the agent.",
+    "loadFailed": "Could not load the client list.",
+    "privacyNote": "Per-client traffic identifies the devices on your network. Only operators and administrators can see it, and each view is recorded in the audit log. It never appears on public status pages, in the Prometheus export or through MCP."
   }
 }
