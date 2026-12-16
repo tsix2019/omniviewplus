@@ -14,7 +14,7 @@
 // mobile/src/i18n/__tests__/parity.test.ts additionally check key naming and
 // source usage; the key, placeholder and emptiness rules live here and in
 // those tests, and both must agree.
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
@@ -40,27 +40,48 @@ export function placeholders(text, style) {
   return [...new Set([...String(text).matchAll(re)].map((m) => m[1]))].sort()
 }
 
+const PLURAL_SUFFIX = /_(zero|one|two|few|many)$/
+
+// i18next picks a plural key per language: ja and zh only use "_other", so
+// a locale that is not required may omit the forms its rules never select.
+function unusedPlural(key, locale) {
+  const m = PLURAL_SUFFIX.exec(key)
+  if (!m || !locale) return false
+  try {
+    return !new Intl.PluralRules(locale).resolvedOptions().pluralCategories.includes(m[1])
+  } catch {
+    return false
+  }
+}
+
+const isBlank = (v) => v === undefined || (typeof v === 'string' && v.trim() === '')
+
+// Returns errors and warnings as { file, message } objects.
 export function compare(base, other, { required, style, file }) {
   const errors = []
   const warnings = []
+  const locale = file.replace(/\.json$/, '')
   for (const [key, text] of Object.entries(base)) {
-    const v = other[key]
-    if (v === undefined || v === '') {
-      const msg = `${file}: missing "${key}"`
-      if (required) errors.push(msg)
-      else warnings.push(`${msg} (falls back to English)`)
+    const v = Object.hasOwn(other, key) ? other[key] : undefined
+    if (isBlank(v)) {
+      if (required) errors.push({ file, message: `${file}: missing "${key}"` })
+      else if (!(style === 'i18next' && unusedPlural(key, locale))) {
+        warnings.push({ file, message: `${file}: missing "${key}" (falls back to English)` })
+      }
       continue
     }
     if (typeof v !== 'string') {
-      errors.push(`${file}: "${key}" is not a string`)
+      errors.push({ file, message: `${file}: "${key}" is not a string` })
       continue
     }
     const want = placeholders(text, style).join(',')
     const got = placeholders(v, style).join(',')
-    if (want !== got) errors.push(`${file}: "${key}" has placeholders [${got}], English has [${want}]`)
+    if (want !== got) {
+      errors.push({ file, message: `${file}: "${key}" has placeholders [${got}], English has [${want}]` })
+    }
   }
   for (const key of Object.keys(other)) {
-    if (!(key in base)) errors.push(`${file}: "${key}" does not exist in en.json`)
+    if (!Object.hasOwn(base, key)) errors.push({ file, message: `${file}: "${key}" does not exist in en.json` })
   }
   return { errors, warnings }
 }
@@ -73,38 +94,60 @@ export function checkDir(dir, style) {
   const errors = []
   const warnings = []
   const enPath = join(dir, 'en.json')
-  if (!existsSync(enPath)) return { errors: [`${enPath}: missing`], warnings }
-  const base = load(enPath)
-  for (const [key, v] of Object.entries(base)) {
-    if (typeof v !== 'string' || v === '') errors.push(`en.json: "${key}" must be a non-empty string`)
+  if (!existsSync(enPath)) return { errors: [{ file: 'en.json', message: `en.json: missing }], warnings }
+  let base
+  try {
+    base = load(enPath)
+  } catch (e) {
+    return { errors: [{ file: 'en.json', message: `en.json: invalid JSON (${e.message})` }], warnings }
   }
+  for (const [key, v] of Object.entries(base)) {
+    if (typeof v !== 'string' || v.trim() === '') {
+      errors.push({ file: 'en.json', message: `en.json: "${key}" must be a non-empty string` })
+    }
+  }
+  const known = new Set(['en.json'])
   for (const locale of [...REQUIRED.filter((l) => l !== 'en'), ...OPTIONAL]) {
     const file = `${locale}.json`
+    known.add(file)
     const path = join(dir, file)
     const required = REQUIRED.includes(locale)
     if (!existsSync(path)) {
-      if (required) errors.push(`${file}: missing`)
-      else warnings.push(`${file}: missing (the whole locale falls back to English)`)
+      const item = { file, message: `${file}: missing${required ? '' : ' (the whole locale falls back to English)'}` }
+      if (required) errors.push(item)
+      else warnings.push(item)
       continue
     }
-    const r = compare(base, load(path), { required, style, file })
+    let other
+    try {
+      other = load(path)
+    } catch (e) {
+      errors.push({ file, message: `${file}: invalid JSON (${e.message})` })
+      continue
+    }
+    const r = compare(base, other, { required, style, file })
     errors.push(...r.errors)
     warnings.push(...r.warnings)
+  }
+  for (const f of readdirSync(dir)) {
+    if (f.endsWith('.json') && !f.endsWith('.overrides.json') && !known.has(f)) {
+      warnings.push({ file: f, message: `${f}: unknown locale file (typo, or add it to scripts/i18n-check.mjs)` })
+    }
   }
   return { errors, warnings }
 }
 
-function main(argv) {
+export function main(argv) {
   const dir = argv[0]
   const i = argv.indexOf('--placeholders')
   const style = i >= 0 ? argv[i + 1] : 'vue'
-  if (!dir || !PATTERNS[style]) {
+  if (!dir || !Object.hasOwn(PATTERNS, style)) {
     console.error('usage: i18n-check.mjs <dir> --placeholders vue|i18next')
     return 2
   }
   const { errors, warnings } = checkDir(dir, style)
-  for (const w of warnings) console.log(`::warning file=${dir}/${w.split(":")[0]}::${w}`)
-  for (const e of errors) console.log(`::error file=${dir}/${e.split(":")[0]}::${e}`)
+  for (const w of warnings) console.log(`::warning file=${dir}/${w.file}::${w.message}`)
+  for (const e of errors) console.log(`::error file=${dir}/${e.file}::${e.message}`)
   console.log(`i18n-check ${dir}: ${errors.length} error(s), ${warnings.length} warning(s)`)
   return errors.length > 0 ? 1 : 0
 }
