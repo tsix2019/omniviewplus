@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Generates the Traditional Chinese locale from the Simplified one.
 //   node scripts/gen-zh-tw.mjs json    web/ and mobile/ zh-TW.json (committed)
-//   node scripts/gen-zh-tw.mjs pages   site/zh-TW/ from site/zh/ (ignored by git)
+//   node scripts/gen-zh-tw.mjs pages   site/zh-TW/ from site/zh/, and the API reference labels
+//                                      in .vitepress/generated/ (both ignored by git)
 //   node scripts/gen-zh-tw.mjs check   exit 1 when a committed zh-TW.json is out of date
 // json and check also exit 1 when a locale dir has no zh-CN.json or an
 // override in zh-TW.overrides.json no longer matches its zh-CN source.
@@ -75,12 +76,24 @@ export function pages(src = join(siteDir, 'zh'), dst = join(siteDir, 'zh-TW'), l
   return 0
 }
 
+// openapiMessages writes the labels of the API reference in Traditional
+// Chinese (vitepress-openapi ships Simplified ones only), for
+// .vitepress/theme/components/ApiReference.vue. Like site/zh-TW/ it is
+// generated before every dev, build and check run and never committed.
+export async function openapiMessages(dst = join(siteDir, '.vitepress', 'generated', 'openapi-zh-tw.json'), log = console.log) {
+  const { locales } = await import('vitepress-openapi/client')
+  mkdirSync(dirname(dst), { recursive: true })
+  writeFileSync(dst, JSON.stringify(convertTree(locales.zh), null, 2) + '\n')
+  log(`zh-TW: ${Object.keys(locales.zh).length} API reference label(s) generated`)
+  return 0
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const cmd = process.argv[2]
   const code =
     cmd === 'json' ? json(LOCALE_DIRS, false)
     : cmd === 'check' ? json(LOCALE_DIRS, true)
-    : cmd === 'pages' ? pages()
+    : cmd === 'pages' ? pages() || (await openapiMessages())
     : (console.error('usage: gen-zh-tw.mjs json|pages|check'), 2)
   process.exit(code)
 }
