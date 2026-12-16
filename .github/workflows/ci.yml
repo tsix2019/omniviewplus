@@ -477,7 +477,7 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           package_json_file: site/package.json
-      - run: pnpm --dir site install --frozen-lockfile
+      - run: pnpm --dir site install --frozen-lockfile --ignore-scripts
       - name: zh-TW is generated from zh-CN
         run: pnpm --dir site run zh-tw:check
       - run: node --test scripts/i18n-check.test.mjs

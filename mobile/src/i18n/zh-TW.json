@@ -401,7 +401,7 @@
     "uptime24h": "可用率（24 小時）",
     "latency": "延遲",
     "latencyChart": "延遲（24 小時）",
-    "kind": "型別",
+    "kind": "類型",
     "target": "目標",
     "interval": "間隔",
     "everySeconds": "每 {{n}} 秒",

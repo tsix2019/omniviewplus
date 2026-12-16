@@ -3,45 +3,58 @@
 //   node scripts/gen-zh-tw.mjs json    web/ and mobile/ zh-TW.json (committed)
 //   node scripts/gen-zh-tw.mjs pages   site/zh-TW/ from site/zh/ (ignored by git)
 //   node scripts/gen-zh-tw.mjs check   exit 1 when a committed zh-TW.json is out of date
+// json and check also exit 1 when a locale dir has no zh-CN.json or an
+// override in zh-TW.overrides.json no longer matches its zh-CN source.
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { dirname, join, relative } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { applyOverrides, convertPage, convertTree } from './zh-tw.mjs'
+import { applyOverrides, convertPage, convertTree, resolveOverrides } from './zh-tw.mjs'
 
 const siteDir = fileURLToPath(new URL('..', import.meta.url))
 const repo = join(siteDir, '..')
-const LOCALE_DIRS = [join(repo, 'web', 'src', 'i18n'), join(repo, 'mobile', 'src', 'i18n')]
+export const LOCALE_DIRS = [join(repo, 'web', 'src', 'i18n'), join(repo, 'mobile', 'src', 'i18n')]
 
 // Repository-relative path with forward slashes, for messages and CI annotations.
 const rel = (p) => relative(repo, p).split('\\').join('/')
 
-function generatedJSON(dir) {
-  const zh = JSON.parse(readFileSync(join(dir, 'zh-CN.json'), 'utf8'))
+// generatedJSON returns the zh-TW.json text for a locale dir and the errors
+// that stop it from being written.
+export function generatedJSON(dir) {
+  const source = join(dir, 'zh-CN.json')
+  if (!existsSync(source)) return { errors: [{ file: rel(source), message: 'missing; zh-TW.json is generated from it' }] }
+  const zh = JSON.parse(readFileSync(source, 'utf8'))
   const overridesPath = join(dir, 'zh-TW.overrides.json')
   const overrides = existsSync(overridesPath) ? JSON.parse(readFileSync(overridesPath, 'utf8')) : {}
-  return JSON.stringify(applyOverrides(convertTree(zh), overrides), null, 2) + '\n'
+  const { plain, errors } = resolveOverrides(zh, overrides)
+  if (errors.length > 0) return { errors: errors.map((message) => ({ file: rel(overridesPath), message })) }
+  return { text: JSON.stringify(applyOverrides(convertTree(zh), plain), null, 2) + '\n', errors: [] }
 }
 
-function json(checkOnly) {
-  let stale = 0
-  for (const dir of LOCALE_DIRS) {
-    if (!existsSync(join(dir, 'zh-CN.json'))) continue
-    const want = generatedJSON(dir)
+// json writes (or, with checkOnly, compares) zh-TW.json in every dir.
+export function json(dirs, checkOnly, log = console.log) {
+  let failed = 0
+  for (const dir of dirs) {
+    const { text, errors } = generatedJSON(dir)
+    for (const e of errors) log(`::error file=${e.file}::${e.message}`)
+    if (errors.length > 0) {
+      failed++
+      continue
+    }
     const target = join(dir, 'zh-TW.json')
     const have = existsSync(target) ? readFileSync(target, 'utf8') : ''
-    if (have === want) continue
+    if (have === text) continue
     if (checkOnly) {
-      console.log(`::error file=${rel(target)}::out of date; run pnpm --dir site run zh-tw:json`)
-      stale++
+      log(`::error file=${rel(target)}::out of date; run pnpm --dir site run zh-tw:json`)
+      failed++
     } else {
-      writeFileSync(target, want)
-      console.log(`wrote ${rel(target)}`)
+      writeFileSync(target, text)
+      log(`wrote ${rel(target)}`)
     }
   }
-  return stale === 0 ? 0 : 1
+  return failed === 0 ? 0 : 1
 }
 
-function walk(dir, out = []) {
+export function walk(dir, out = []) {
   for (const name of readdirSync(dir)) {
     const p = join(dir, name)
     if (statSync(p).isDirectory()) walk(p, out)
@@ -50,9 +63,7 @@ function walk(dir, out = []) {
   return out
 }
 
-function pages() {
-  const src = join(siteDir, 'zh')
-  const dst = join(siteDir, 'zh-TW')
+export function pages(src = join(siteDir, 'zh'), dst = join(siteDir, 'zh-TW'), log = console.log) {
   rmSync(dst, { recursive: true, force: true })
   const files = walk(src)
   for (const file of files) {
@@ -60,10 +71,16 @@ function pages() {
     mkdirSync(dirname(target), { recursive: true })
     writeFileSync(target, convertPage(readFileSync(file, 'utf8')))
   }
-  console.log(`zh-TW: ${files.length} page(s) generated`)
+  log(`zh-TW: ${files.length} page(s) generated`)
   return 0
 }
 
-const cmd = process.argv[2]
-const code = cmd === 'json' ? json(false) : cmd === 'check' ? json(true) : cmd === 'pages' ? pages() : (console.error('usage: gen-zh-tw.mjs json|pages|check'), 2)
-process.exit(code)
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const cmd = process.argv[2]
+  const code =
+    cmd === 'json' ? json(LOCALE_DIRS, false)
+    : cmd === 'check' ? json(LOCALE_DIRS, true)
+    : cmd === 'pages' ? pages()
+    : (console.error('usage: gen-zh-tw.mjs json|pages|check'), 2)
+  process.exit(code)
+}
