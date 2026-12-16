@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strings"
@@ -27,12 +28,15 @@ type diskioCollector struct {
 
 func init() {
 	whole := func(string) bool { return true }
-	if runtime.GOOS == "linux" {
+	switch runtime.GOOS {
+	case "linux":
 		sys := os.Getenv("HOST_SYS") // set when /sys of the host is mounted elsewhere (containers)
 		if sys == "" {
 			sys = "/sys"
 		}
 		whole = linuxWholeDisk(sys)
+	case "freebsd":
+		whole = freebsdWholeDisk
 	}
 	Register(&diskioCollector{
 		goos: runtime.GOOS,
@@ -43,6 +47,13 @@ func init() {
 		prev:      map[string]*ioState{},
 	})
 }
+
+// freebsdDisk matches the disk drivers listed by kern.devstat. Optical
+// drives (cd*), CAM pass-through devices (pass*) and memory disks (md*)
+// appear there too but are not storage worth charting.
+var freebsdDisk = regexp.MustCompile(`^(ada|da|nvd|nda|vtbd|xbd|mmcsd|mfid|mfisyspd|aacd|amrd|ipsd|twed)[0-9]+$`)
+
+func freebsdWholeDisk(name string) bool { return freebsdDisk.MatchString(name) }
 
 // linuxWholeDisk reports whether name is a whole physical disk: it has an
 // entry under <sys>/block (partitions do not) and is not a virtual device.

@@ -9,12 +9,20 @@ import "strings"
 var virtualPrefixes = []string{
 	"docker", "veth", "br-", "virbr", "cni", "flannel", "cali", "kube-ipvs",
 	"dummy", "ifb", "gif", "stf", "awdl", "llw", "anpi",
+	// FreeBSD: if_bridge, jail epair pairs, bhyve tap devices, vm-bhyve
+	// switches, and the pf/ipfw logging and state-sync pseudo-interfaces.
+	"bridge", "epair", "tap", "vm-", "pflog", "pfsync", "ipfw",
+}
+
+// virtualNames are virtual interfaces matched by their full name.
+var virtualNames = map[string]bool{
+	"enc0": true, // FreeBSD IPsec enc(4)
 }
 
 // Virtual reports whether name is a loopback or virtual interface.
 func Virtual(name string) bool {
 	n := strings.ToLower(name)
-	if n == "lo" || isLoN(n) || strings.Contains(n, "loopback") ||
+	if n == "lo" || isLoN(n) || virtualNames[n] || strings.Contains(n, "loopback") ||
 		strings.Contains(n, "isatap") || strings.Contains(n, "teredo") {
 		return true
 	}

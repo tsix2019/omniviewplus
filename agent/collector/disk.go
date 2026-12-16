@@ -27,6 +27,10 @@ var pseudoFS = map[string]bool{
 	"configfs": true, "fusectl": true, "hugetlbfs": true, "mqueue": true,
 	"binfmt_misc": true, "nsfs": true, "efivarfs": true, "rpc_pipefs": true,
 	"selinuxfs": true, "fuse.lxcfs": true, "iso9660": true, "udf": true, "none": true,
+	// FreeBSD: descriptor, process and Linux-emulation filesystems, message
+	// queues, and nullfs re-mounts that would count a filesystem twice.
+	"fdescfs": true, "procfs": true, "linprocfs": true, "linsysfs": true,
+	"nullfs": true, "mqueuefs": true,
 }
 
 // FUSE filesystems other than the listed ones (sshfs, rclone, s3fs, ...) count

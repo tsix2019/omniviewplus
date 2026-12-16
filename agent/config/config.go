@@ -136,7 +136,9 @@ func defaultPath(goos, programData string) string {
 	switch goos {
 	case "windows":
 		return winBase(programData) + `\config.yaml`
-	case "darwin":
+	case "darwin", "freebsd":
+		// Third-party software keeps its configuration under /usr/local/etc
+		// on macOS (Homebrew convention) and FreeBSD (hier(7)).
 		return "/usr/local/etc/ovp-agent/config.yaml"
 	default:
 		return "/etc/ovp-agent/config.yaml"
@@ -149,6 +151,8 @@ func defaultStateDir(goos, programData string) string {
 		return winBase(programData)
 	case "darwin":
 		return "/usr/local/var/ovp-agent"
+	case "freebsd":
+		return "/var/db/ovp-agent" // hier(7): persistent state of services
 	default:
 		return "/var/lib/ovp-agent"
 	}
