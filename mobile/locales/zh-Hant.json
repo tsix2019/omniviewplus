@@ -1,0 +1,6 @@
+{
+  "ios": {
+    "NSFaceIDUsageDescription": "允許 OmniViewPlus 使用面容 ID 解鎖 App。",
+    "NSCameraUsageDescription": "OmniViewPlus 僅使用相機掃描網頁面板中顯示的配對二維碼。"
+  }
+}

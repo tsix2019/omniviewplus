@@ -234,8 +234,7 @@
     "themeDark": "深色",
     "languageSection": "語言",
     "languageSystem": "跟隨系統",
-    "languageZh": "簡體中文",
-    "languageEn": "English",
+    "languageMachineDraft": "機器翻譯草稿，歡迎改進",
     "securitySection": "安全"
   },
   "time": {

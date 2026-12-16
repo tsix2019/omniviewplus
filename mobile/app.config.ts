@@ -174,7 +174,14 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     },
     // Translated Info.plist strings (iOS only). InfoPlist.strings does not
     // expand $(PRODUCT_NAME), so these files spell out the app name.
-    locales: { en: './locales/en.json', 'zh-Hans': './locales/zh-Hans.json' },
+    locales: {
+      en: './locales/en.json',
+      'zh-Hans': './locales/zh-Hans.json',
+      // Generated from zh-Hans.json with OpenCC, like src/i18n/zh-TW.json.
+      'zh-Hant': './locales/zh-Hant.json',
+      // Machine-drafted, like src/i18n/ja.json.
+      ja: './locales/ja.json',
+    },
     plugins: [
       'expo-router',
       // The app installs its own Android backup and device-transfer rules
@@ -190,7 +197,10 @@ export default ({ config }: ConfigContext): ExpoConfig => {
           recordAudioAndroid: false,
         },
       ],
-      ['expo-localization', { supportedLocales: { ios: ['en', 'zh-Hans'], android: ['en', 'zh-CN'] } }],
+      [
+        'expo-localization',
+        { supportedLocales: { ios: ['en', 'zh-Hans', 'zh-Hant', 'ja'], android: ['en', 'zh-CN', 'zh-TW', 'ja'] } },
+      ],
       ['expo-build-properties', { android: { usesCleartextTraffic: USES_CLEARTEXT_TRAFFIC } }],
       // Overrides the default Face ID text that expo-secure-store adds.
       ['expo-local-authentication', { faceIDPermission: 'Allow $(PRODUCT_NAME) to use Face ID to unlock the app.' }],

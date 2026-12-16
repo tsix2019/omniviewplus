@@ -4,19 +4,48 @@ import { API_ERROR_KEYS } from '@/api/errorKey';
 
 import enPack from '../en.json';
 import zhPack from '../zh-CN.json';
-import i18n, { applyLanguage, detectLanguage, initI18n, LANGUAGES, resolveLanguage } from '../index';
+import i18n, { applyLanguage, detectLanguage, initI18n, LANGUAGE_NAMES, LANGUAGES, resolveLanguage } from '../index';
 
 describe('language selection', () => {
   it('maps the first system locale', () => {
+    expect(detectLanguage([{ languageCode: 'zh', languageTag: 'zh-Hans-CN' }])).toBe('zh-CN');
+    expect(detectLanguage([{ languageCode: 'zh', languageTag: 'zh-Hant-HK' }])).toBe('zh-TW');
+    expect(detectLanguage([{ languageCode: 'zh', languageTag: 'zh-TW' }])).toBe('zh-TW');
+    expect(detectLanguage([{ languageCode: 'zh', languageTag: 'zh-CN', languageScriptCode: 'Hant' }])).toBe('zh-TW');
     expect(detectLanguage([{ languageCode: 'zh' }, { languageCode: 'en' }])).toBe('zh-CN');
+    expect(detectLanguage([{ languageCode: 'ja', languageTag: 'ja-JP' }])).toBe('ja');
     expect(detectLanguage([{ languageCode: 'en' }, { languageCode: 'zh' }])).toBe('en');
     expect(detectLanguage([{ languageCode: 'fr' }])).toBe('en');
     expect(detectLanguage([{ languageCode: null }])).toBe('en');
+    expect(detectLanguage([])).toBe('en');
+  });
+
+  it('tells Traditional from Simplified Chinese by script first, then by the region in the language tag', () => {
+    // Script beats region: Simplified Chinese used in Hong Kong or Taiwan stays Simplified.
+    expect(detectLanguage([{ languageCode: 'zh', languageTag: 'zh-Hans-HK' }])).toBe('zh-CN');
+    expect(detectLanguage([{ languageCode: 'zh', languageTag: 'zh-Hans-TW' }])).toBe('zh-CN');
+    expect(detectLanguage([{ languageCode: 'zh', languageTag: 'zh-TW', languageScriptCode: 'Hans' }])).toBe('zh-CN');
+    expect(detectLanguage([{ languageCode: 'zh', languageTag: 'zh-Hant-TW' }])).toBe('zh-TW');
+    expect(detectLanguage([{ languageCode: 'zh', languageTag: 'zh-Hant' }])).toBe('zh-TW');
+    // Android may give no script code (expo-localization docs): the tag's region decides.
+    expect(detectLanguage([{ languageCode: 'zh', languageTag: 'zh-HK', languageScriptCode: null }])).toBe('zh-TW');
+    expect(detectLanguage([{ languageCode: 'zh', languageTag: 'zh-MO' }])).toBe('zh-TW');
+    expect(detectLanguage([{ languageCode: 'zh', languageTag: 'zh-SG' }])).toBe('zh-CN');
+    // Unicode extensions after the region do not hide it.
+    expect(detectLanguage([{ languageCode: 'zh', languageTag: 'zh-TW-u-nu-hanidec' }])).toBe('zh-TW');
+    expect(detectLanguage([{ languageCode: 'zh', languageTag: 'zh-CN-u-ca-chinese' }])).toBe('zh-CN');
+    // The device region setting (regionCode) is not used.
+    expect(detectLanguage([{ languageCode: 'zh', languageTag: 'zh-Hans', regionCode: 'TW' } as never])).toBe('zh-CN');
+    expect(detectLanguage([{ languageCode: 'ja', languageTag: 'ja' }])).toBe('ja');
   });
 
   it('resolves the preference', () => {
-    expect(LANGUAGES).toEqual(['zh-CN', 'en']);
+    expect(LANGUAGES).toEqual(['zh-CN', 'zh-TW', 'ja', 'en']);
+    expect(Object.keys(LANGUAGE_NAMES).sort()).toEqual([...LANGUAGES].sort());
+    expect(LANGUAGE_NAMES).toEqual({ 'zh-CN': '简体中文', 'zh-TW': '繁體中文', ja: '日本語', en: 'English' });
     expect(resolveLanguage('zh-CN')).toBe('zh-CN');
+    expect(resolveLanguage('zh-TW')).toBe('zh-TW');
+    expect(resolveLanguage('ja')).toBe('ja');
     expect(resolveLanguage('en')).toBe('en');
     (getLocales as jest.Mock).mockReturnValueOnce([{ languageTag: 'zh-Hans-CN', languageCode: 'zh' }]);
     expect(resolveLanguage('system')).toBe('zh-CN');
@@ -37,8 +66,41 @@ describe('i18n instance', () => {
     expect(i18n.t('tabs.overview')).toBe('总览');
     expect(i18n.t('connect.reauthMessage', { name: 'Home' })).toContain('Home');
 
+    await applyLanguage('zh-TW');
+    expect(i18n.t('tabs.overview')).toBe('總覽');
+
+    await applyLanguage('ja');
+    expect(i18n.language).toBe('ja');
+    expect(i18n.t('tabs.overview')).not.toBe('Overview');
+
     await applyLanguage('en');
     expect(i18n.t('tabs.overview')).toBe('Overview');
+  });
+
+  it('falls back to English for keys a language lacks', async () => {
+    initI18n('en');
+    // A namespace of its own, so the shipped packs stay untouched.
+    i18n.addResourceBundle('en', 'fallbackTest', { onlyEnglish: 'Only in English' });
+    try {
+      for (const language of ['zh-TW', 'ja'] as const) {
+        await applyLanguage(language);
+        expect([language, i18n.t('onlyEnglish', { ns: 'fallbackTest' })]).toEqual([language, 'Only in English']);
+      }
+    } finally {
+      i18n.removeResourceBundle('en', 'fallbackTest');
+      await applyLanguage('en');
+    }
+  });
+
+  it('uses the only plural form Japanese and Chinese have', () => {
+    initI18n('en');
+    for (const language of ['zh-CN', 'zh-TW', 'ja'] as const) {
+      const one = i18n.t('lock.rowSubtitle', { lng: language, minutes: 1 });
+      expect([language, one]).toEqual([language, expect.stringContaining('1')]);
+      expect([language, one.includes('{{') || one.includes('$t(')]).toEqual([language, false]);
+    }
+    expect(i18n.t('overview.alertsFiring', { lng: 'ja', count: 1 })).toContain('1');
+    expect(i18n.t('overview.alertsFiring', { lng: 'ja', count: 3 })).toContain('3');
   });
 
   it('has a distinct non-empty message for every API error key in both packs', () => {

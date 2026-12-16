@@ -60,4 +60,25 @@ describe('app.config for the data screens', () => {
     }
     expect(new Set(texts).size).toBe(texts.length);
   });
+
+  it('declares the four app languages to iOS and Android (p5-03 Task 24)', () => {
+    const config = load();
+    const localization = (config.plugins ?? []).find((p) => Array.isArray(p) && p[0] === 'expo-localization');
+    expect(localization).toEqual([
+      'expo-localization',
+      { supportedLocales: { ios: ['en', 'zh-Hans', 'zh-Hant', 'ja'], android: ['en', 'zh-CN', 'zh-TW', 'ja'] } },
+    ]);
+  });
+
+  it('gives every native strings file the same keys as English', () => {
+    const locales = (load().locales ?? {}) as Record<string, string>;
+    const keysOf = (path: string) => {
+      const json = JSON.parse(readFileSync(join(ROOT, path), 'utf8')) as Record<string, Record<string, unknown>>;
+      return Object.entries(json).flatMap(([platform, strings]) => Object.keys(strings).map((k) => `${platform}.${k}`));
+    };
+    const english = keysOf(locales.en).sort();
+    for (const [name, path] of Object.entries(locales)) {
+      expect([name, keysOf(path).sort()]).toEqual([name, english]);
+    }
+  });
 });

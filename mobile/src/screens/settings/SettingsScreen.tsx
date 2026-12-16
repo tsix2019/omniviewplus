@@ -7,10 +7,11 @@ import { useStatusPagesAvailable } from '@/data/roles';
 import { screenRoutes } from '@/navigation/links';
 import { BiometricRow } from '@/security/BiometricRow';
 import { useActiveHub } from '@/stores/hubs';
-import { usePrefs, type LanguagePref, type ThemeMode } from '@/stores/prefs';
+import { usePrefs, type ThemeMode } from '@/stores/prefs';
 import { Card, ListRow, Screen, SegmentedControl } from '@/ui';
 
 import { AboutRow } from './AboutRow';
+import { LanguagePicker } from './LanguagePicker';
 import { NotificationsRow } from './NotificationsRow';
 
 export const ROLE_KEYS = {
@@ -30,12 +31,6 @@ export default function SettingsScreen() {
     { value: 'system', label: t('settings.themeSystem') },
     { value: 'light', label: t('settings.themeLight') },
     { value: 'dark', label: t('settings.themeDark') },
-  ];
-  // Language names are written in their own language in both packs.
-  const languageOptions: { value: LanguagePref; label: string }[] = [
-    { value: 'system', label: t('settings.languageSystem') },
-    { value: 'zh-CN', label: t('settings.languageZh') },
-    { value: 'en', label: t('settings.languageEn') },
   ];
 
   // The root layout applies both choices: ThemeProvider (and Appearance for the
@@ -72,12 +67,7 @@ export default function SettingsScreen() {
         />
       </Section>
       <Section title={t('settings.languageSection')}>
-        <SegmentedControl
-          options={languageOptions}
-          value={language}
-          onChange={(value) => usePrefs.getState().setLanguage(value)}
-          accessibilityLabel={t('settings.languageSection')}
-        />
+        <LanguagePicker value={language} onChange={(value) => usePrefs.getState().setLanguage(value)} />
       </Section>
       <Section title={t('settings.securitySection')}>
         <Card padded={false}>

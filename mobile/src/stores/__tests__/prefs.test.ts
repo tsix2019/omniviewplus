@@ -85,6 +85,19 @@ describe('prefs store', () => {
     expect(usePrefs.getState().widgetDevices).toEqual({});
   });
 
+  it('keeps every app language across a restart (p5-03 A17)', async () => {
+    for (const language of ['zh-TW', 'ja', 'zh-CN', 'en', 'system'] as const) {
+      // Start from another value so the restore, not the leftover state, decides.
+      usePrefs.setState({ language: language === 'system' ? 'en' : 'system' });
+      await AsyncStorage.setItem('ovp.prefs.v1', JSON.stringify({ state: { language }, version: 1 }));
+      await usePrefs.persist.rehydrate();
+      expect([language, usePrefs.getState().language]).toEqual([language, language]);
+    }
+    const current = usePrefs.getState();
+    expect(restorePrefs({ language: 'zh-HK' }, { ...current, language: 'ja' }).language).toBe('ja');
+    expect(restorePrefs({ language: 'fr' }, { ...current, language: 'system' }).language).toBe('system');
+  });
+
   it('restores the app lock only from a stored boolean', () => {
     const current = usePrefs.getState(); // the defaults
     expect(restorePrefs({ biometricLock: true }, current).biometricLock).toBe(true);

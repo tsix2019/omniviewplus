@@ -1,0 +1,6 @@
+{
+  "ios": {
+    "NSFaceIDUsageDescription": "OmniViewPlus が Face ID を使ってアプリのロックを解除することを許可します。",
+    "NSCameraUsageDescription": "OmniViewPlus はウェブパネルに表示されるペアリング用 QR コードの読み取りにのみカメラを使用します。"
+  }
+}

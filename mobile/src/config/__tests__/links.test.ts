@@ -13,6 +13,15 @@ describe('links', () => {
   it('builds site pages per language', () => {
     expect(sitePage(SITE_PAGES.privacy, 'en')).toBe('https://tsix2019.github.io/omniviewplus/privacy');
     expect(sitePage(SITE_PAGES.mobileApp, 'zh-CN')).toBe('https://tsix2019.github.io/omniviewplus/zh/guide/mobile-app');
+    // Every Simplified Chinese page has a generated Traditional one.
+    expect(sitePage(SITE_PAGES.mobileApp, 'zh-TW')).toBe('https://tsix2019.github.io/omniviewplus/zh-TW/guide/mobile-app');
+    expect(sitePage(SITE_PAGES.privacy, 'zh-TW')).toBe('https://tsix2019.github.io/omniviewplus/zh-TW/privacy');
+    expect(sitePage('', 'zh-TW')).toBe('https://tsix2019.github.io/omniviewplus/zh-TW/');
+    // Japanese has only a few pages; the rest open in English.
+    expect(sitePage('', 'ja')).toBe('https://tsix2019.github.io/omniviewplus/ja/');
+    expect(sitePage('guide/quick-start', 'ja')).toBe('https://tsix2019.github.io/omniviewplus/ja/guide/quick-start');
+    expect(sitePage(SITE_PAGES.mobileApp, 'ja')).toBe('https://tsix2019.github.io/omniviewplus/guide/mobile-app');
+    expect(sitePage(SITE_PAGES.privacy, 'ja')).toBe('https://tsix2019.github.io/omniviewplus/privacy');
   });
 
   it('points at the repository', () => {

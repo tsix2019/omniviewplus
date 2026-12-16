@@ -1,3 +1,5 @@
+import type { Language } from '@/i18n';
+
 import type { Features } from './features';
 import { meta } from './meta';
 
@@ -13,16 +15,34 @@ export interface DonateLink {
 /** Sponsor links, shown only where features.donateLinks is true. The maintainer fills this in. */
 export const DONATE_LINKS: readonly DonateLink[] = [];
 
-export type SiteLanguage = 'zh-CN' | 'en';
+export type SiteLanguage = Language;
 
 export const SITE_PAGES = {
   mobileApp: 'guide/mobile-app',
   privacy: 'privacy',
 } as const;
 
-/** A page of the documentation site in the given language (Chinese pages live under /zh/). */
+/** Where each language's pages live on the documentation site; English is at the root. */
+const SITE_PREFIX: Record<SiteLanguage, string> = { 'zh-CN': 'zh/', 'zh-TW': 'zh-TW/', ja: 'ja/', en: '' };
+
+/** The only pages the site has in Japanese (p5-03 Task 26); others open in English. */
+const JA_PAGES: ReadonlySet<string> = new Set([
+  '',
+  'guide/quick-start',
+  'guide/install-docker',
+  'guide/install-script',
+  'guide/faq',
+  'contact',
+]);
+
+/**
+ * A page of the documentation site in the given language. Simplified Chinese
+ * pages live under /zh/, the Traditional ones generated from them under
+ * /zh-TW/, and the few Japanese ones under /ja/.
+ */
 export function sitePage(path: string, language: SiteLanguage): string {
-  return `${meta.siteUrl}${language === 'zh-CN' ? 'zh/' : ''}${path}`;
+  const prefix = language === 'ja' && !JA_PAGES.has(path) ? '' : SITE_PREFIX[language];
+  return `${meta.siteUrl}${prefix}${path}`;
 }
 
 export const RELEASES_URL = `${meta.repoUrl}/releases`;

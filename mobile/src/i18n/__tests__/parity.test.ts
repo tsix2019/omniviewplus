@@ -1,5 +1,7 @@
 import en from '../en.json';
+import ja from '../ja.json';
 import zhCN from '../zh-CN.json';
+import zhTW from '../zh-TW.json';
 
 type Tree = { [key: string]: string | Tree };
 
@@ -14,26 +16,45 @@ function flatten(tree: Tree, prefix = ''): Record<string, string> {
 }
 
 function placeholders(text: string): string[] {
-  return [...text.matchAll(/\{\{\s*(\w+)\s*\}\}/g)].map((m) => m[1]).sort();
+  return [...new Set([...text.matchAll(/\{\{\s*(\w+)\s*\}\}/g)].map((m) => m[1]))].sort();
 }
 
 const enFlat = flatten(en);
 const zhFlat = flatten(zhCN);
+// zh-TW and ja may lack keys (i18next falls back to English); ja has no "_one" plural form.
+const optional: [string, Record<string, string>][] = [
+  ['zh-TW', flatten(zhTW as Tree)],
+  ['ja', flatten(ja as Tree)],
+];
 
 describe('language packs', () => {
-  it('have exactly the same keys', () => {
+  it('en and zh-CN have exactly the same keys', () => {
     expect(Object.keys(zhFlat).sort()).toEqual(Object.keys(enFlat).sort());
   });
 
   it('have no empty strings', () => {
-    for (const [key, value] of [...Object.entries(enFlat), ...Object.entries(zhFlat)]) {
-      expect([key, value.trim() === '']).toEqual([key, false]);
+    for (const [name, flat] of [['en', enFlat], ['zh-CN', zhFlat], ...optional] as const) {
+      for (const [key, value] of Object.entries(flat)) {
+        expect([name, key, value.trim() === '']).toEqual([name, key, false]);
+      }
     }
   });
 
-  it('use the same placeholders in both languages', () => {
+  it('use the same placeholders in every language', () => {
     for (const key of Object.keys(enFlat)) {
       expect([key, placeholders(zhFlat[key] ?? '')]).toEqual([key, placeholders(enFlat[key])]);
+    }
+    for (const [name, flat] of optional) {
+      for (const [key, text] of Object.entries(flat)) {
+        if (!(key in enFlat)) continue;
+        expect([name, key, placeholders(text)]).toEqual([name, key, placeholders(enFlat[key])]);
+      }
+    }
+  });
+
+  it('zh-TW and ja contain no keys English lacks', () => {
+    for (const [name, flat] of optional) {
+      expect([name, Object.keys(flat).filter((k) => !(k in enFlat))]).toEqual([name, []]);
     }
   });
 

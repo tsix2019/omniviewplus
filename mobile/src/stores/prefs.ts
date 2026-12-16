@@ -2,11 +2,13 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
 import type { Severity } from '@/api/types';
+import { LANGUAGES as APP_LANGUAGES, type Language } from '@/i18n';
 
 import { loadFailureGuard, safeJSONStorage } from './persistSafety';
 
 export type ThemeMode = 'system' | 'light' | 'dark';
-export type LanguagePref = 'system' | 'zh-CN' | 'en';
+/** 'system' follows the phone; the others are the app's languages (@/i18n LANGUAGES). */
+export type LanguagePref = 'system' | Language;
 export type PushPrivacy = 'full' | 'generic';
 
 /** The devices widget shows at most this many devices of a hub. */
@@ -60,7 +62,8 @@ export interface PrefsState {
 }
 
 const THEME_MODES: readonly ThemeMode[] = ['system', 'light', 'dark'];
-const LANGUAGES: readonly LanguagePref[] = ['system', 'zh-CN', 'en'];
+// Every app language, so a stored zh-TW or ja survives a restart (p5-03 A17).
+const LANGUAGES: readonly LanguagePref[] = ['system', ...APP_LANGUAGES];
 const SEVERITIES: readonly Severity[] = ['info', 'warning', 'critical'];
 const PUSH_PRIVACY: readonly PushPrivacy[] = ['full', 'generic'];
 /** Longer stored mirrors are damaged values, not prefixes anyone typed. */

@@ -1,4 +1,4 @@
-import { fireEvent, screen } from '@testing-library/react-native';
+import { fireEvent, screen, within } from '@testing-library/react-native';
 
 import { usePrefs } from '@/stores/prefs';
 import { resetTestState, seedHub } from '@/test/fakeHub';
@@ -57,6 +57,39 @@ describe('SettingsScreen', () => {
     expect(usePrefs.getState().language).toBe('en');
     expect(screen.getByLabelText('Appearance')).toHaveProp('accessibilityRole', 'radiogroup');
     expect(screen.getByLabelText('Language')).toHaveProp('accessibilityRole', 'radiogroup');
+  });
+
+  it('offers the four app languages by their own names, Japanese marked as a machine draft', async () => {
+    await seedHub();
+    await renderWithProviders(<SettingsScreen />);
+    const group = screen.getByLabelText('Language');
+    const names = within(group)
+      .getAllByRole('radio')
+      .map((r) => r.props.accessibilityLabel);
+    expect(names).toEqual([
+      'System',
+      '简体中文',
+      '繁體中文',
+      '日本語, Machine-translated draft, improvements welcome',
+      'English',
+    ]);
+    await fireEvent.press(within(group).getByRole('radio', { name: '繁體中文' }));
+    expect(usePrefs.getState().language).toBe('zh-TW');
+    expect(within(group).getByRole('radio', { name: '繁體中文' })).toHaveProp('accessibilityState', { checked: true });
+    await fireEvent.press(within(group).getByRole('radio', { name: /^日本語/ }));
+    expect(usePrefs.getState().language).toBe('ja');
+    await fireEvent.press(within(group).getByRole('radio', { name: 'System' }));
+    expect(usePrefs.getState().language).toBe('system');
+  });
+
+  it('shows the machine-draft note in the reader language', async () => {
+    await seedHub();
+    await renderWithProviders(<SettingsScreen />, { language: 'zh-CN' });
+    const group = screen.getByLabelText('语言');
+    expect(within(group).getByRole('radio', { name: '日本語, 机器翻译草稿，欢迎改进' })).toBeOnTheScreen();
+    expect(within(group).getByRole('radio', { name: '跟随系统' })).toBeOnTheScreen();
+    // Language names stay in their own script whatever the reader language.
+    expect(within(group).getByRole('radio', { name: 'English' })).toBeOnTheScreen();
   });
 
   it('lists status pages for operators and admins only', async () => {
