@@ -101,3 +101,12 @@ func TestNormalizeAnomalyRefusesStatesAndCounters(t *testing.T) {
 		t.Fatalf("unknown metric: %v", err)
 	}
 }
+
+func TestNormalizeAnomalyRefusesClientMetrics(t *testing.T) {
+	for _, m := range metrics.ClientNames() {
+		r := store.AlertRule{Metric: m, Op: ">"}
+		if err := normalizeAnomaly(&r); err == nil || !strings.Contains(err.Error(), "per-client") {
+			t.Errorf("%s: err = %v, want a per-client refusal", m, err)
+		}
+	}
+}

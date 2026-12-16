@@ -28,7 +28,7 @@ func TestAllMatchSpec(t *testing.T) {
 func TestForSnapshotAndHas(t *testing.T) {
 	for _, k := range Kinds {
 		c := ForSnapshot(k)
-		if !Has([]string{SnapshotContainers, SnapshotSmart, SnapshotPools, SnapshotServices}, c) {
+		if !Has([]string{SnapshotContainers, SnapshotSmart, SnapshotPools, SnapshotServices, SnapshotClients}, c) {
 			t.Errorf("ForSnapshot(%q) = %q is not a known capability", k, c)
 		}
 	}

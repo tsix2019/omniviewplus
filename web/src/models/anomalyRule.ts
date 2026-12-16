@@ -39,7 +39,8 @@ const ANOMALY_REFUSED = new Set([
 
 /** Whether the hub accepts an anomaly rule on metric. */
 export function anomalyMetricAllowed(metric: string): boolean {
-  return !ANOMALY_REFUSED.has(metric)
+  // per-client metrics (client.*) identify LAN devices and never feed a baseline
+  return !ANOMALY_REFUSED.has(metric) && !metric.startsWith('client.')
 }
 
 /** The metrics an anomaly rule may be created on, out of the form's list. */

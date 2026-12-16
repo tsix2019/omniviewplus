@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/tsix2019/omniviewplus/hub/store"
+	"github.com/tsix2019/omniviewplus/proto/metrics"
 	"github.com/tsix2019/omniviewplus/proto/validate"
 )
 
@@ -30,6 +31,11 @@ func normalizeAnomaly(r *store.AlertRule) error {
 	// The metric name is safe to echo: it passed validate.MetricName.
 	if metricUnits[r.Metric] == unitState {
 		return fmt.Errorf("metric %s is a state, not a measurement: anomaly rules cannot judge it; use a metric rule", r.Metric)
+	}
+	// Preflight B8: per-client metrics identify LAN devices; they never feed a
+	// baseline (labels are MACs that come and go).
+	if metrics.IsClient(r.Metric) {
+		return errors.New("per-client metrics cannot be used by anomaly rules")
 	}
 	if anomalyMonotonic[r.Metric] {
 		return fmt.Errorf("metric %s only grows or counts down over time, so its weekly baseline says nothing: anomaly rules cannot judge it; use a metric rule", r.Metric)

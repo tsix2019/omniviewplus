@@ -68,6 +68,7 @@ describe('anomaly metrics (P5-m)', () => {
     for (const m of [
       'uptime', 'net.rx_total', 'net.tx_total', 'smart.power_on_hours', 'smart.reallocated', 'smart.media_errors', 'smart.wear_pct',
       'container.restarts', 'traffic.used', 'traffic.days_left',
+    for (const m of ['client.rx_bps', 'client.tx_bps', 'client.rx_total', 'client.tx_total']) expect(anomalyMetricAllowed(m), m).toBe(false)
     ]) expect(anomalyMetricAllowed(m), m).toBe(false)
     for (const m of ['cpu.usage', 'mem.usage', 'net.rx_bps', 'load.1', 'gpu.temp']) expect(anomalyMetricAllowed(m), m).toBe(true)
   })
