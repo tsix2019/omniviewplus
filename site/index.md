@@ -34,7 +34,7 @@ ovp:
       - title: Service probes
         details: HTTP with JSON conditions, TCP, process, ICMP, DNS, TLS certificate, container and multistep checks run by the agent next to the services they watch, plus probes the hub runs itself, including domain expiry and heartbeat checks. Allowlists on each agent and on the hub decide what may be probed.
       - title: Alerts that do not flap
-        details: Offline, metric threshold and probe failure rules with a hold duration and a separate recovery threshold, three severities, repeat reminders, escalation of unacknowledged alerts, silences and recurring maintenance windows.
+        details: Offline, metric threshold, probe failure and anomaly rules with a hold duration and a separate recovery threshold, three severities, repeat reminders, escalation of unacknowledged alerts, silences and recurring maintenance windows.
       - title: Traffic ledger
         details: Traffic per device and billing cycle, with a quota, an expiry date and calibration to your provider's figure, and alerts on both.
       - title: Fourteen notification channels
@@ -51,10 +51,12 @@ ovp:
         details: The hub is a single static binary with the web panel embedded. No MongoDB, InfluxDB or Redis. Scheduled local backups are built in and can be uploaded to S3-compatible storage. Prometheus can scrape the hub and, optionally, each agent.
       - title: Mobile app
         details: From v0.6.0, an Android and iPhone app with your servers, devices, alerts, probes and home screen widgets, paired by QR code. Push needs a relay you run yourself; none is provided. The app has not been run on a device yet.
+      - title: Logs, reports and AI assistants
+        details: From v0.7.0, follow a Linux machine's systemd journal live, send weekly or monthly reports to email and chat channels, let AI assistants such as Claude Code read your data through a read-only MCP server, and see the traffic of each device on an OpenWrt router. All of them are off until you turn them on, and parts of them are not verified yet.
       - title: Verified updates
         details: The hub checks GitHub Releases once a day and tells you when a new version exists. `ovp-hub update`, `ovp-agent update` and agents receiving a pushed upgrade verify the signature of the checksum file. The check can be turned off.
-      - title: English and Chinese
-        details: The panel and this documentation are maintained in English and Simplified Chinese. Light and dark themes, usable on phones, installable as a PWA.
+      - title: English, Chinese and Japanese
+        details: The panel and this documentation are maintained in English and Simplified Chinese. Traditional Chinese is converted automatically from Simplified Chinese, and Japanese is a machine-translated draft; both still need review by native speakers. Light and dark themes, usable on phones, installable as a PWA.
   screenshots:
     title: Screenshots
     note: These are placeholder images; real screenshots are not available yet.
@@ -70,7 +72,7 @@ ovp:
         caption: Alerts
   platforms:
     title: Supported platforms
-    note: systemd and Docker are exercised by CI and tests. The Windows service, launchd, procd and OpenRC paths are not yet tested on real systems for this release, nor is any of the packages new in v0.5.0 (OpenWrt, NAS, Proxmox VE, Kubernetes, package managers); their pages say "Not verified". Reports are welcome (see "Tested platforms" in the README).
+    note: systemd and Docker are exercised by CI and tests. The Windows service, launchd, procd and OpenRC paths are not yet tested on real systems for this release, nor is any of the packages new in v0.5.0 (OpenWrt, NAS, Proxmox VE, Kubernetes, package managers); their pages say "Not verified". Neither has the FreeBSD agent new in v0.7.0 run on FreeBSD, pfSense or OPNsense yet. Reports are welcome (see "Tested platforms" in the README).
     overview:
       text: Every way to install, with its verification status
       link: /guide/install-overview
@@ -91,6 +93,8 @@ ovp:
         details: The hub in a Proxmox VE LXC container, created by a script that verifies the release first. A Helm chart with the hub as a StatefulSet and the agent as a DaemonSet (from v0.5.0).
       - title: Package managers
         details: The agent with Homebrew (macOS and Linux, command-line tool only), Scoop and WinGet (Windows), from v0.5.0.
+      - title: FreeBSD
+        details: The agent on FreeBSD amd64 as an rc.d service, and on pfSense and OPNsense with a start-at-boot step (from v0.7.0, not verified).
   scope:
     title: What it deliberately does not do
     items:

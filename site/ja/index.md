@@ -35,7 +35,7 @@ ovp:
       - title: サービスプローブ
         details: JSON の条件付き HTTP、TCP、プロセス、ICMP、DNS、TLS 証明書、コンテナ、複数ステップのチェックを、エージェントが監視対象のサービスのそばで実行します。ドメインの有効期限やハートビートの確認を含め、ハブ自身が実行するプローブもあります。各エージェントとハブの許可リストで、プローブできる対象を決めます。
       - title: ばたつかないアラート
-        details: オフライン、メトリクスのしきい値、プローブ失敗のルール。保持時間と別の復旧しきい値、3 段階の重大度、再通知、未確認のアラートのエスカレーション、サイレンス、定期的なメンテナンス時間帯に対応します。
+        details: オフライン、メトリクスのしきい値、プローブ失敗、異常検知のルール。保持時間と別の復旧しきい値、3 段階の重大度、再通知、未確認のアラートのエスカレーション、サイレンス、定期的なメンテナンス時間帯に対応します。
       - title: トラフィック台帳
         details: デバイスと課金サイクルごとのトラフィック。上限、有効期限、プロバイダーの数値への補正に対応し、どちらにもアラートを設定できます。
       - title: 14 種類の通知チャネル
@@ -52,9 +52,11 @@ ovp:
         details: ハブは Web パネルを内蔵した単一の静的バイナリです。MongoDB、InfluxDB、Redis は不要です。スケジュールされたローカルバックアップを内蔵し、S3 互換ストレージにアップロードすることもできます。Prometheus はハブと、オプションで各エージェントからメトリクスを収集できます。
       - title: モバイルアプリ
         details: v0.6.0 から、サーバー、デバイス、アラート、プローブ、ホーム画面のウィジェットを備えた Android と iPhone のアプリがあり、QR コードでペアリングします。プッシュ通知には自分で運用するリレーが必要で、提供はしていません。アプリはまだ実機で動かしていません。
+      - title: ログ、レポート、AI アシスタント
+        details: v0.7.0 から、Linux マシンの systemd ジャーナルをリアルタイムに表示し、週次または月次のレポートをメールとチャットのチャネルに送り、読み取り専用の MCP サーバーを通じて Claude Code などの AI アシスタントにデータを読ませ、OpenWrt ルーターでデバイスごとのトラフィックを確認できます。どれも有効にするまで動作せず、一部はまだ検証されていません。
       - title: 検証付きの更新
         details: ハブは 1 日 1 回 GitHub Releases を確認し、新しいバージョンがあれば知らせます。`ovp-hub update`、`ovp-agent update`、配信されたアップグレードを受け取るエージェントは、チェックサムファイルの署名を検証します。確認は無効にできます。
-      - title: 英語と中国語
+      - title: 英語、中国語、日本語
         details: パネルとこのドキュメントは英語と簡体字中国語で管理しています。繁体字中国語は簡体字から自動変換し、日本語は機械翻訳の下書きです。ライトテーマとダークテーマ、スマートフォンでも使え、PWA としてインストールできます。
   screenshots:
     title: スクリーンショット
@@ -71,7 +73,7 @@ ovp:
         caption: アラート
   platforms:
     title: 対応プラットフォーム
-    note: systemd と Docker は CI とテストで動作を確認しています。Windows サービス、launchd、procd、OpenRC の経路は、このリリースではまだ実際のシステムでテストしておらず、v0.5.0 で追加されたパッケージ（OpenWrt、NAS、Proxmox VE、Kubernetes、パッケージマネージャー）もすべて同様です。それらのページには「Not verified」と表示されます。報告を歓迎します（README の「Tested platforms」を参照）。
+    note: systemd と Docker は CI とテストで動作を確認しています。Windows サービス、launchd、procd、OpenRC の経路は、このリリースではまだ実際のシステムでテストしておらず、v0.5.0 で追加されたパッケージ（OpenWrt、NAS、Proxmox VE、Kubernetes、パッケージマネージャー）もすべて同様です。それらのページには「Not verified」と表示されます。v0.7.0 で追加された FreeBSD のエージェントも、まだ FreeBSD、pfSense、OPNsense で動かしていません。報告を歓迎します（README の「Tested platforms」を参照）。
     overview:
       text: すべてのインストール方法と検証状況
       link: /guide/install-overview
@@ -92,6 +94,8 @@ ovp:
         details: 先にリリースを検証するスクリプトで作成する、Proxmox VE の LXC コンテナ内のハブ。ハブを StatefulSet、エージェントを DaemonSet として動かす Helm チャート（v0.5.0 から）。
       - title: パッケージマネージャー
         details: Homebrew（macOS と Linux、コマンドラインツールのみ）、Scoop と WinGet（Windows）でのエージェント。v0.5.0 から。
+      - title: FreeBSD
+        details: FreeBSD amd64 のエージェントを rc.d サービスとして実行します。pfSense と OPNsense では起動時に開始する設定が別に必要です（v0.7.0 から、未検証）。
   scope:
     title: 意図的に行わないこと
     items:

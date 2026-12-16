@@ -32,7 +32,7 @@ ovp:
       - title: 服务探测
         details: HTTP（可带 JSON 条件）、TCP、进程、ICMP、DNS、TLS 证书、容器和多步骤检查由采集端在服务所在的机器上执行；服务端也可以自己执行探测，包括域名到期和心跳检查。采集端和服务端各自用白名单决定允许探测哪些目标。
       - title: 不反复抖动的告警
-        details: 离线、指标阈值、探测失败三类规则，带持续时间和独立的恢复阈值，三个级别，支持重复提醒、未确认告警的升级、静默和周期性维护窗口。
+        details: 离线、指标阈值、探测失败和异常检测规则，带持续时间和独立的恢复阈值，三个级别，支持重复提醒、未确认告警的升级、静默和周期性维护窗口。
       - title: 流量账本
         details: 按设备和计费周期统计流量，支持额度、到期时间和按服务商数据校准，并可对两者告警。
       - title: 十四种通知渠道
@@ -49,10 +49,12 @@ ovp:
         details: 服务端是内嵌网页面板的单个静态二进制，不需要 MongoDB、InfluxDB 或 Redis。内置定时本地备份，可上传到 S3 兼容存储。Prometheus 可以抓取服务端，也可以选择抓取每个采集端。
       - title: 手机 App
         details: v0.6.0 起提供安卓与 iPhone App，查看服务端、设备、告警、探测和桌面小组件，扫码配对。推送需要你自己运行的中继，项目不提供。App 尚未在设备上运行过。
+      - title: 日志、报告与 AI 助手
+        details: v0.7.0 起，可以实时查看 Linux 机器的 systemd 日志，按周或按月把报告发到邮件和聊天渠道，让 Claude Code 等 AI 助手通过只读的 MCP 服务读取你的数据，还可以查看 OpenWrt 路由器上每台设备的流量。这些都要你开启才生效，其中一部分尚未验证。
       - title: 经过校验的更新
         details: 服务端每天检查一次 GitHub Releases，有新版本时提示。`ovp-hub update`、`ovp-agent update` 以及收到推送升级的采集端都会校验校验和文件的签名。检查可以关闭。
-      - title: 中英双语
-        details: 面板和本文档同时维护简体中文和英文。支持浅色与深色主题，手机浏览器可用，可安装为 PWA。
+      - title: 中文、英文与日语
+        details: 面板和本文档同时维护简体中文和英文。繁体中文由简体中文自动转换，日语是机器翻译草稿，二者都尚待母语者审校。支持浅色与深色主题，手机浏览器可用，可安装为 PWA。
   screenshots:
     title: 截图
     note: 以下为占位图片，目前还没有真实截图。
@@ -68,7 +70,7 @@ ovp:
         caption: 告警
   platforms:
     title: 支持的平台
-    note: systemd 和 Docker 由 CI 与测试覆盖；Windows 服务、launchd、procd 和 OpenRC 路径在本版本中尚未在真实系统上测试，v0.5.0 新增的软件包（OpenWrt、NAS、Proxmox VE、Kubernetes、包管理器）也都没有，它们的页面标着「未验证」。欢迎反馈（见 README 的“已测试的平台”）。
+    note: systemd 和 Docker 由 CI 与测试覆盖；Windows 服务、launchd、procd 和 OpenRC 路径在本版本中尚未在真实系统上测试，v0.5.0 新增的软件包（OpenWrt、NAS、Proxmox VE、Kubernetes、包管理器）也都没有，它们的页面标着「未验证」。v0.7.0 新增的 FreeBSD 采集端也还没有在 FreeBSD、pfSense 或 OPNsense 上运行过。欢迎反馈（见 README 的“已测试的平台”）。
     overview:
       text: 所有安装方式及其验证状态
       link: /zh/guide/install-overview
@@ -89,6 +91,8 @@ ovp:
         details: 服务端运行在 Proxmox VE 的 LXC 容器中，由先校验发布物的脚本创建；Helm chart 中服务端为 StatefulSet，采集端为 DaemonSet（v0.5.0 起）。
       - title: 包管理器
         details: 采集端可用 Homebrew（macOS 与 Linux，只提供命令行工具）、Scoop 和 WinGet（Windows）安装，v0.5.0 起。
+      - title: FreeBSD
+        details: FreeBSD amd64 上的采集端以 rc.d 服务运行；pfSense 与 OPNsense 另需一步设置开机启动（v0.7.0 起，未验证）。
   scope:
     title: 明确不做的事
     items:

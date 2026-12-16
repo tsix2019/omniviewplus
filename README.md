@@ -6,7 +6,7 @@ Lightweight self-hosted server monitoring for individuals and small teams (1 to 
 
 - **Hub** (`ovp-hub`): one static Go binary with the web panel embedded and SQLite for storage. No external database.
 - **Agent** (`ovp-agent`): one static Go binary per machine. It connects out to the hub and listens on no port, unless you turn on its optional local Prometheus endpoint.
-- **Web panel**: Vue 3, English and Simplified Chinese, light and dark, works on phones, installable as a PWA.
+- **Web panel**: Vue 3, in English, Simplified Chinese, Traditional Chinese and Japanese (the last two still need review by native speakers), light and dark, works on phones, installable as a PWA.
 - **Mobile app** (from v0.6.0, **not verified on a device**): an Android and iPhone app built with Expo. It pairs with your hub by QR code. Optional push goes through a relay, `ovp-relay`, that you run yourself.
 
 Documentation: <https://tsix2019.github.io/omniviewplus/> ([中文](https://tsix2019.github.io/omniviewplus/zh/)) The website and the web panel are also available in Traditional Chinese (converted automatically from Simplified Chinese) and Japanese (machine-drafted); both still need review by native speakers.
@@ -18,7 +18,7 @@ Documentation: <https://tsix2019.github.io/omniviewplus/> ([中文](https://tsix
 - **Hardware health**: temperatures and fan speeds, GPU usage, memory, temperature and power (Nvidia and AMD; Intel usage and power only), disk health from SMART (`smartctl`), and ZFS, btrfs and mdraid pools.
 - **Containers and services**: per-container state, CPU, memory, network and restarts through the Docker Engine API, a live log view for operators, failed systemd units and the number of pending package updates. Access to the Docker socket and to SMART data is off by default and granted at install time.
 - **Service probes**: HTTP (with JSON conditions), TCP, process, ICMP, DNS, TLS certificate, container and multistep checks run by the agent, and probes run by the hub itself, including domain expiry (RDAP) and heartbeat (push) checks. A local allowlist on each agent, and one on the hub, limits what they may probe.
-- **Alerts**: offline, metric threshold and probe failure rules with a hold duration and a separate recovery threshold, three severities, repeat reminders, escalation of unacknowledged alerts, and silences, including recurring maintenance windows. Global rules can be overridden per group or per device.
+- **Alerts**: offline, metric threshold, probe failure and (from v0.7.0) anomaly rules with a hold duration and a separate recovery threshold, three severities, repeat reminders, escalation of unacknowledged alerts, and silences, including recurring maintenance windows. Global rules can be overridden per group or per device. Anomaly rules learn what is usual for each hour of the week from the series' own history and alert when a value leaves that range.
 - **Traffic ledger**: per-device traffic per billing cycle (monthly, every N days or manual) with a quota, an expiry date, calibration to the provider's figure and alerts on both.
 - **Fourteen notification channels**: Feishu, WeCom, DingTalk, Bark, generic webhook (HMAC signed), email (SMTP), Telegram, ntfy, Discord, Slack, Gotify, Server酱 (ServerChan), PushPlus, and push to the OmniViewPlus app (`app`, through a push relay; see below). Channel secrets are encrypted at rest.
 - **Easy enrollment**: the panel generates a one-line install command. One enrollment token can register many machines.
@@ -31,6 +31,10 @@ Documentation: <https://tsix2019.github.io/omniviewplus/> ([中文](https://tsix
 - **Integrations**: a Prometheus endpoint on the hub (an API token is required; `read` scope is enough) and an optional local one on each agent.
 - **Operations**: scheduled local backups with optional upload to S3-compatible storage, configurable retention, disk-space protection.
 - **Mobile app** (from v0.6.0): servers, devices and charts, alerts (with acknowledgement), probes, the attention list, home screen widgets, an app lock with biometrics, and verified in-app updates for the Android APK. Pairing uses a QR code or an 8-digit code from the web panel, and each phone gets its own revocable token. No analytics or tracking; see the [privacy policy](PRIVACY.md). **Push does not work out of the box**: the project runs no public push relay and release builds have no Firebase configuration or push entitlement, so the app hides its push switch. Use ntfy, Bark or Telegram, or run your own relay ([deploy/RELAY.md](deploy/RELAY.md)).
+- **System logs** (from v0.7.0): operators can follow a Linux machine's systemd journal live in the panel. Off by default on each agent (`OVP_SYSTEM_LOGS`), needs `--enable-journal` at install, and nothing is stored on the hub.
+- **MCP server** (from v0.7.0): a read-only [Model Context Protocol](https://modelcontextprotocol.io) endpoint, so that AI assistants such as Claude Code can answer questions about your devices, metrics, alerts and probes. Off by default, needs a personal API token, rate-limited and audited. What the assistant reads goes to its model provider; see the [privacy policy](PRIVACY.md).
+- **Periodic reports** (from v0.7.0): weekly or monthly summaries of availability, alerts, CPU, memory and disk use, disks filling up, expiring certificates and domains, and traffic, sent to email and chat channels.
+- **Per-client traffic on OpenWrt routers** (from v0.7.0): download and upload per device on the network, measured by nlbwmon. Off by default, because it collects other devices' MAC addresses, IP addresses and host names; only operators and administrators see it, and MAC addresses can be partly masked.
 - **Verified updates**: update checks against GitHub Releases. `ovp-hub update`, `ovp-agent update` and agents receiving an upgrade pushed by the hub verify the Ed25519 signature of the checksum file; agent self-upgrade rolls back automatically. The check can be turned off.
 
 ### What it deliberately does not do
@@ -78,7 +82,7 @@ Default alert rules exist from the start. Add a channel under **Settings → Cha
 | Component | Platforms |
 |---|---|
 | Agent | Linux: amd64, arm64, armv7, 386, riscv64, mipsle, mips. Windows: amd64, arm64. macOS: amd64, arm64 |
-| Agent service managers | systemd, OpenRC, procd, launchd, Windows service |
+| Agent service managers | systemd, OpenRC, procd, launchd, Windows service, FreeBSD rc.d (from v0.7.0) |
 | Hub | Linux: amd64, arm64, armv7. Windows: amd64. macOS: amd64, arm64 |
 | Hub Docker image | `ghcr.io/tsix2019/omniviewplus-hub`: linux/amd64, linux/arm64, linux/arm/v7 |
 | Agent Docker image | `ghcr.io/tsix2019/omniviewplus-agent`: linux/amd64, linux/arm64, linux/arm/v7, linux/386, linux/riscv64 |
@@ -101,6 +105,8 @@ The other ways to install that are new in v0.5.0 have not been tested on real de
 
 The FreeBSD agent (v0.7.0) and the pfSense and OPNsense steps have not run on a FreeBSD, pfSense or OPNsense machine: the rc.d service, `install.sh` on FreeBSD, self-upgrade and the metrics are checked only with cross-compiles, Linux tests and stubs. Their pages say "Not verified"; the checklist is `docs/verification/p5-freebsd.md`.
 
+The other features new in v0.7.0 are covered by automated tests, but parts of them have not been checked for real yet, and their pages say "Not verified": system logs on a real systemd host, the MCP server with a model actually answering through it and with Claude Desktop, anomaly rules on real data, report emails in real mail clients and summaries in the chat apps, and per-client traffic on a real router. The Traditional Chinese and Japanese translations still need review by native speakers. The list of what is not verified is in `docs/verification/v0.7.0-release-notes.md` (in Chinese).
+
 The mobile app (v0.6.0) has been checked with automated tests, type checks and `expo prebuild` only. It **has not run on any phone, emulator, iPhone or simulator yet**. This covers installing and updating the APK, signing the IPA, the widgets, the Live Activity, the app lock and push. The push relay has been tested only against simulated APNs and FCM servers. Delivery of a push within 30 seconds after the app was killed is **not verified**.
 
 ## Documentation
@@ -113,7 +119,10 @@ The mobile app (v0.6.0) has been checked with automated tests, type checks and `
 - NAS: [Synology](https://tsix2019.github.io/omniviewplus/guide/install-synology.html), [QNAP](https://tsix2019.github.io/omniviewplus/guide/install-qnap.html), [fnOS](https://tsix2019.github.io/omniviewplus/guide/install-fnos.html), [unRAID](https://tsix2019.github.io/omniviewplus/guide/install-unraid.html), [CasaOS and ZimaOS](https://tsix2019.github.io/omniviewplus/guide/install-casaos.html), [TrueNAS SCALE](https://tsix2019.github.io/omniviewplus/guide/install-truenas.html)
 - [Proxmox VE](https://tsix2019.github.io/omniviewplus/guide/install-proxmox.html), [Kubernetes](https://tsix2019.github.io/omniviewplus/guide/install-kubernetes.html), [Package managers](https://tsix2019.github.io/omniviewplus/guide/install-packages.html) (Homebrew, Scoop, WinGet), [FreeBSD](https://tsix2019.github.io/omniviewplus/guide/install-freebsd.html), [pfSense and OPNsense](https://tsix2019.github.io/omniviewplus/guide/install-pfsense-opnsense.html)
 - [Hub configuration](https://tsix2019.github.io/omniviewplus/reference/hub-config.html) and [agent configuration](https://tsix2019.github.io/omniviewplus/reference/agent-config.html)
-- [Alerts and notifications](https://tsix2019.github.io/omniviewplus/guide/alerts.html), including probes and the traffic ledger
+- [Alerts and notifications](https://tsix2019.github.io/omniviewplus/guide/alerts.html), including probes, anomaly rules and the traffic ledger
+- [Periodic reports](https://tsix2019.github.io/omniviewplus/guide/reports.html)
+- [MCP server](https://tsix2019.github.io/omniviewplus/guide/mcp.html) for AI assistants
+- [Per-client traffic on OpenWrt](https://tsix2019.github.io/omniviewplus/guide/router-clients.html)
 - [Needs attention](https://tsix2019.github.io/omniviewplus/guide/attention.html)
 - [Dashboards](https://tsix2019.github.io/omniviewplus/guide/dashboards.html)
 - [Status pages](https://tsix2019.github.io/omniviewplus/guide/status-pages.html)
