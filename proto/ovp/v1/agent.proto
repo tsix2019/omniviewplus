@@ -159,10 +159,11 @@ message LogChunk {
 // LogRequest asks the agent to start a log stream (hub → agent).
 message LogRequest {
   uint64 stream_id = 1;
-  string source = 2;                   // container
-  string name = 3;                     // container name
+  string source = 2;                   // container | journal
+  string name = 3;                     // container name; journal: systemd unit, empty = all units
   uint32 tail = 4;                     // initial lines, at most 1000
   bool follow = 5;
+  string priority = 6;                 // journal only: emerg..debug (that level and more important); empty = all
 }
 
 // LogCancel stops a log stream (hub → agent).

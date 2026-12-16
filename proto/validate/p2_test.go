@@ -102,7 +102,7 @@ func TestLogRequest(t *testing.T) {
 	bad := []*ovpv1.LogRequest{
 		nil,
 		{StreamId: 0, Source: "container", Name: "web"},
-		{StreamId: 1, Source: "journal", Name: "web"},
+		{StreamId: 1, Source: "syslog", Name: "web"},
 		{StreamId: 1, Source: "container", Name: "../etc"},
 	}
 	for i, r := range bad {

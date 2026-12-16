@@ -9,7 +9,8 @@ import (
 	ovpv1 "github.com/tsix2019/omniviewplus/proto/ovp/v1"
 )
 
-// LogSourceContainer is the only LogRequest.Source value.
+// LogSourceContainer is a LogRequest.Source value: container or journal
+// (LogSourceJournal is in p5.go).
 const LogSourceContainer = "container"
 
 const (
@@ -98,11 +99,23 @@ func LogRequest(r *ovpv1.LogRequest) error {
 	if r.StreamId == 0 {
 		return invalid("log request without stream id")
 	}
-	if r.Source != LogSourceContainer {
+	switch r.Source {
+	case LogSourceContainer:
+		if !ContainerName(r.Name) {
+			return invalid("invalid container name")
+		}
+		if r.Priority != "" {
+			return invalid("priority is only valid for the journal source")
+		}
+	case LogSourceJournal:
+		if r.Name != "" && !UnitName(r.Name) {
+			return invalid("invalid unit name")
+		}
+		if r.Priority != "" && !JournalPriority(r.Priority) {
+			return invalid("invalid journal priority")
+		}
+	default:
 		return invalid("unsupported log source")
-	}
-	if !ContainerName(r.Name) {
-		return invalid("invalid container name")
 	}
 	if r.Tail > MaxLogTail {
 		r.Tail = MaxLogTail

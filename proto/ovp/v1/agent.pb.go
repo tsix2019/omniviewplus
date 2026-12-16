@@ -1509,10 +1509,11 @@ func (x *LogChunk) GetError() string {
 type LogRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	StreamId      uint64                 `protobuf:"varint,1,opt,name=stream_id,json=streamId,proto3" json:"stream_id,omitempty"`
-	Source        string                 `protobuf:"bytes,2,opt,name=source,proto3" json:"source,omitempty"` // container
-	Name          string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`     // container name
+	Source        string                 `protobuf:"bytes,2,opt,name=source,proto3" json:"source,omitempty"` // container | journal
+	Name          string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`     // container name; journal: systemd unit, empty = all units
 	Tail          uint32                 `protobuf:"varint,4,opt,name=tail,proto3" json:"tail,omitempty"`    // initial lines, at most 1000
 	Follow        bool                   `protobuf:"varint,5,opt,name=follow,proto3" json:"follow,omitempty"`
+	Priority      string                 `protobuf:"bytes,6,opt,name=priority,proto3" json:"priority,omitempty"` // journal only: emerg..debug (that level and more important); empty = all
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1580,6 +1581,13 @@ func (x *LogRequest) GetFollow() bool {
 		return x.Follow
 	}
 	return false
+}
+
+func (x *LogRequest) GetPriority() string {
+	if x != nil {
+		return x.Priority
+	}
+	return ""
 }
 
 // LogCancel stops a log stream (hub → agent).
@@ -1754,14 +1762,15 @@ const file_ovp_v1_agent_proto_rawDesc = "" +
 	"\tstream_id\x18\x01 \x01(\x04R\bstreamId\x12\x12\n" +
 	"\x04data\x18\x02 \x01(\fR\x04data\x12\x10\n" +
 	"\x03eof\x18\x03 \x01(\bR\x03eof\x12\x14\n" +
-	"\x05error\x18\x04 \x01(\tR\x05error\"\x81\x01\n" +
+	"\x05error\x18\x04 \x01(\tR\x05error\"\x9d\x01\n" +
 	"\n" +
 	"LogRequest\x12\x1b\n" +
 	"\tstream_id\x18\x01 \x01(\x04R\bstreamId\x12\x16\n" +
 	"\x06source\x18\x02 \x01(\tR\x06source\x12\x12\n" +
 	"\x04name\x18\x03 \x01(\tR\x04name\x12\x12\n" +
 	"\x04tail\x18\x04 \x01(\rR\x04tail\x12\x16\n" +
-	"\x06follow\x18\x05 \x01(\bR\x06follow\"(\n" +
+	"\x06follow\x18\x05 \x01(\bR\x06follow\x12\x1a\n" +
+	"\bpriority\x18\x06 \x01(\tR\bpriority\"(\n" +
 	"\tLogCancel\x12\x1b\n" +
 	"\tstream_id\x18\x01 \x01(\x04R\bstreamIdB5Z3github.com/tsix2019/omniviewplus/proto/ovp/v1;ovpv1b\x06proto3"
 
