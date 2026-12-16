@@ -179,6 +179,12 @@ func (c *AppChannel) decode(raw json.RawMessage) (appConfig, string, error) {
 // severity, security events for administrators only) skip all of them,
 // there is nothing to send and Send succeeds.
 func (c *AppChannel) Send(ctx context.Context, raw json.RawMessage, msg Message) error {
+	if msg.Event == EventReport {
+		// Reports are not pushed to phones (P5-f): a push cannot hold the
+		// summary, and the default privacy mode would show only a generic
+		// line. The dispatcher already skips this channel for reports.
+		return nil
+	}
 	cfg, relay, err := c.decode(raw)
 	if err != nil {
 		return fmt.Errorf("%w: %v", errPermanent, err)

@@ -20,6 +20,9 @@ type job struct {
 // maxDigestTitleBytes bounds the latest security event title quoted in the security digest.
 const maxDigestTitleBytes = 200
 
+// maxHeldReports bounds the reports one channel holds for a later window.
+const maxHeldReports = 50
+
 // worker owns one channel's queue and its rate-limit window.
 type worker struct {
 	d     *Dispatcher
@@ -32,7 +35,8 @@ type worker struct {
 	maxSeverity string           // highest severity among the folded alerts
 	secFolded   int              // security events folded into the next security digest
 	secLatest   string           // title of the most recent folded security event
-	timer       <-chan time.Time // fires at the end of a window that has folded messages
+	held        []job            // reports over the budget, sent in the next windows
+	timer       <-chan time.Time // fires at the end of a window that has folded or held messages
 }
 
 func (w *worker) run() {
@@ -57,7 +61,11 @@ func (w *worker) run() {
 				}
 			}
 			if w.sent >= ratePerMinute {
-				w.suppress(j, now)
+				if j.msg.Event == EventReport {
+					w.hold(j, now)
+				} else {
+					w.suppress(j, now)
+				}
 				continue
 			}
 			w.sent++
@@ -68,6 +76,8 @@ func (w *worker) run() {
 
 // roll opens a new window and, if the previous one overflowed, sends the
 // digests first: security events, then alerts. Each digest takes one slot.
+// Held reports follow while the new window has room; the rest wait for the
+// window after it.
 func (w *worker) roll(now time.Time) {
 	w.windowStart, w.sent, w.timer = now, 0, nil
 	if w.secFolded > 0 {
@@ -86,6 +96,37 @@ func (w *worker) roll(now time.Time) {
 			Event: EventFired, Severity: sev, Title: fmt.Sprintf("%d more alerts", n),
 			Body: fmt.Sprintf("This channel is limited to %d notifications per minute. %d notifications were merged into this summary; open the panel for details.", ratePerMinute, n),
 		})
+	}
+	for len(w.held) > 0 && w.sent < ratePerMinute {
+		if w.d.ctx.Err() != nil {
+			return // shutdown: the held reports are dropped like queued jobs
+		}
+		j := w.held[0]
+		w.held[0] = job{}
+		w.held = w.held[1:]
+		w.sent++
+		w.d.finish(j.del, w.id, w.deliver(j))
+	}
+	if len(w.held) > 0 && w.timer == nil {
+		w.timer = w.d.clk.After(w.windowStart.Add(time.Minute).Sub(w.d.clk.Now()))
+	}
+}
+
+// hold keeps a report that is over the budget for the next window instead of
+// folding it into a digest, where its content would be lost (C5). It is not
+// finished yet: it succeeds or fails when it is sent. Past maxHeldReports a
+// report fails at once like a job on a full queue.
+func (w *worker) hold(j job, now time.Time) {
+	if len(w.held) < maxHeldReports {
+		w.held = append(w.held, j)
+		if w.timer == nil {
+			w.timer = w.d.clk.After(w.windowStart.Add(time.Minute).Sub(now))
+		}
+	} else {
+		w.d.finish(j.del, w.id, errQueueFull)
+	}
+	if w.d.afterSuppress != nil {
+		w.d.afterSuppress()
 	}
 }
 

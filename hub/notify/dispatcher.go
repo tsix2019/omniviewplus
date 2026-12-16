@@ -32,7 +32,8 @@ type Dispatcher struct {
 	sendTimeout time.Duration
 	backoff     []time.Duration
 
-	// afterSuppress, when set, is called each time the rate limiter folds a message into the digest.
+	// afterSuppress, when set, is called each time the rate limiter folds a
+	// message into the digest or holds (or, past the bound, refuses) a report.
 	afterSuppress func()
 
 	ctx    context.Context
@@ -143,7 +144,10 @@ func (d *Dispatcher) SealConfig(cfg json.RawMessage) ([]byte, error) { return d.
 func (d *Dispatcher) OpenConfig(enc []byte) (json.RawMessage, error) { return d.box.Unseal(enc) }
 
 // Send queues msg for the given channels; an empty list means every enabled
-// channel. It never blocks on the network.
+// channel. It never blocks on the network. Security events and reports go
+// out regardless of a channel's minimum severity. Reports skip the app
+// (push) channel (P5-f) and never fall back to channels they do not name:
+// the operator chose where a report goes.
 func (d *Dispatcher) Send(channelIDs []int64, msg Message) {
 	if d.ctx.Err() != nil {
 		return
@@ -168,7 +172,10 @@ func (d *Dispatcher) Send(channelIDs []int64, msg Message) {
 		if !c.Enabled {
 			continue
 		}
-		if msg.Event != EventSecurity && !SeverityAtLeast(msg.Severity, c.MinSeverity) {
+		if msg.Event != EventSecurity && msg.Event != EventReport && !SeverityAtLeast(msg.Severity, c.MinSeverity) {
+			continue
+		}
+		if msg.Event == EventReport && c.Type == AppType {
 			continue
 		}
 		if len(want) == 0 || want[c.ID] {
@@ -179,6 +186,9 @@ func (d *Dispatcher) Send(channelIDs []int64, msg Message) {
 	}
 	if len(targets) == 0 {
 		return
+	}
+	if msg.Event == EventReport {
+		others = []int64{}
 	}
 	del := &delivery{msg: msg, pending: len(targets), fallback: others}
 	for _, id := range targets {

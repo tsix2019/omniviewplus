@@ -70,6 +70,8 @@ func (ntfy) Send(ctx context.Context, raw json.RawMessage, msg Message) error {
 		body.Tags = []string{"bell"}
 	case EventSecurity:
 		body.Tags = []string{"lock"}
+	case EventReport:
+		body.Tags = []string{"bar_chart"}
 	}
 	if msg.Event != EventResolved {
 		switch msg.Severity {

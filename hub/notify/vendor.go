@@ -79,6 +79,8 @@ func vendorEventTag(event string) string {
 		return "TEST"
 	case EventSecurity:
 		return "SECURITY"
+	case EventReport:
+		return "" // a report's title already says what it is
 	default:
 		return strings.ToUpper(event)
 	}
@@ -91,10 +93,15 @@ func vendorClean(s string) string {
 	return display.Clean(s, len(s)) // len(s) bytes >= runes: never truncates
 }
 
-// vendorTitle returns "[FIRING] <title>" on one cleaned line.
+// vendorTitle returns "[FIRING] <title>" on one cleaned line, or just the
+// title for an event without a tag (reports).
 func vendorTitle(msg Message) string {
 	title := strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ").Replace(msg.Title)
-	return "[" + vendorEventTag(msg.Event) + "] " + vendorClean(title)
+	tag := vendorEventTag(msg.Event)
+	if tag == "" {
+		return vendorClean(title)
+	}
+	return "[" + tag + "] " + vendorClean(title)
 }
 
 // vendorLines returns the message as cleaned plain-text lines: the body lines,

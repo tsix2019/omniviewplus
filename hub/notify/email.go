@@ -7,11 +7,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"mime"
+	"mime/multipart"
 	"mime/quotedprintable"
 	"net"
 	"net/mail"
 	"net/smtp"
+	"net/textproto"
 	"os"
 	"strconv"
 	"strings"
@@ -94,7 +97,24 @@ func (email) Validate(raw json.RawMessage) error {
 	return err
 }
 
-// buildEmail renders the RFC 5322 message with CRLF line endings.
+// emailBoundary draws a random multipart boundary; tests replace it.
+var emailBoundary = func() string { return multipart.NewWriter(io.Discard).Boundary() }
+
+// qpEncode is s in quoted-printable text mode: line breaks become CRLF and no
+// line is longer than 76 characters.
+func qpEncode(s string) []byte {
+	var b bytes.Buffer
+	qp := quotedprintable.NewWriter(&b)
+	_, _ = qp.Write([]byte(s))
+	_ = qp.Close()
+	return b.Bytes()
+}
+
+// buildEmail renders the RFC 5322 message with CRLF line endings. A message
+// with HTML (reports) becomes multipart/alternative: the plain text first,
+// then the HTML, so that clients without HTML support show the text. The
+// HTML only ever travels in its own text/html part; without it the message
+// is exactly the plain-text one.
 func buildEmail(c emailConfig, msg Message) []byte {
 	var b bytes.Buffer
 	header := func(k, v string) { b.WriteString(k + ": " + v + "\r\n") }
@@ -108,13 +128,46 @@ func buildEmail(c emailConfig, msg Message) []byte {
 	header("Subject", mime.QEncoding.Encode("utf-8", subject))
 	header("Date", msg.At.UTC().Format(time.RFC1123Z))
 	header("MIME-Version", "1.0")
-	header("Content-Type", "text/plain; charset=utf-8")
-	header("Content-Transfer-Encoding", "quoted-printable")
+	if msg.HTML == "" {
+		header("Content-Type", "text/plain; charset=utf-8")
+		header("Content-Transfer-Encoding", "quoted-printable")
+		b.WriteString("\r\n")
+		qp := quotedprintable.NewWriter(&b)
+		_, _ = qp.Write([]byte(msg.Text()))
+		_ = qp.Close()
+		b.WriteString("\r\n")
+		return b.Bytes()
+	}
+
+	parts := []struct {
+		contentType string
+		body        []byte
+	}{
+		{"text/plain; charset=utf-8", qpEncode(msg.Text())},
+		{"text/html; charset=utf-8", qpEncode(msg.HTML)},
+	}
+	// A boundary that occurs in an encoded part could end that part early:
+	// draw again until it occurs in neither (a clash of the random one is
+	// practically impossible, but the content is not ours to trust).
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	for {
+		bd := []byte(emailBoundary())
+		if !bytes.Contains(parts[0].body, bd) && !bytes.Contains(parts[1].body, bd) && mw.SetBoundary(string(bd)) == nil {
+			break
+		}
+	}
+	header("Content-Type", mime.FormatMediaType("multipart/alternative", map[string]string{"boundary": mw.Boundary()}))
 	b.WriteString("\r\n")
-	qp := quotedprintable.NewWriter(&b)
-	_, _ = qp.Write([]byte(msg.Text()))
-	_ = qp.Close()
-	b.WriteString("\r\n")
+	for _, p := range parts {
+		w, _ := mw.CreatePart(textproto.MIMEHeader{
+			"Content-Type":              {p.contentType},
+			"Content-Transfer-Encoding": {"quoted-printable"},
+		})
+		_, _ = w.Write(p.body)
+	}
+	_ = mw.Close()
+	b.Write(body.Bytes())
 	return b.Bytes()
 }
 

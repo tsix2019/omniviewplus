@@ -19,18 +19,21 @@ const (
 	// EventEscalated is sent once for an alert that keeps firing
 	// unacknowledged longer than its rule's escalate_after_sec.
 	EventEscalated = "escalated"
+	// EventReport is a scheduled report (weekly or monthly summary).
+	EventReport = "report"
 )
 
 // Message is one notification, independent of any channel format.
 type Message struct {
-	Event    string // fired | resolved | repeat | escalated | test | security
+	Event    string // fired | resolved | repeat | escalated | test | security | report
 	Severity string
 	Title    string
 	Body     string // plain text, may span lines
 	Device   string
 	URL      string // link into the panel; empty when public_url is empty
 	At       time.Time
-	AlertID  int64 // the alert this message is about; 0 for test, security and digest messages
+	AlertID  int64  // the alert this message is about; 0 for test, security and digest messages
+	HTML     string // optional HTML body; only the email channel uses it (reports)
 
 	// attemptAt is the time of the current delivery attempt, set by the
 	// dispatcher for each attempt. Channels that sign requests with a

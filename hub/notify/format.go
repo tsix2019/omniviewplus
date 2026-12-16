@@ -6,9 +6,12 @@ import (
 )
 
 // Subject is the one-line headline: a bracketed tag followed by the title.
+// Reports carry their own wording in the title and get no tag.
 func (m Message) Subject() string {
 	var tag string
 	switch m.Event {
+	case EventReport:
+		return m.Title
 	case EventResolved:
 		tag = "RESOLVED"
 	case EventRepeat:
