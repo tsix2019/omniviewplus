@@ -141,7 +141,9 @@ const zoneSlack = 26 * time.Hour
 //     for a time zone shift (zoneSlack): the same period (the schedule was
 //     moved within a period, a DST overlap repeated the local time, or the
 //     time zone was edited after the send) or an earlier one (the schedule
-//     was moved back). So no period is sent twice;
+//     was moved back). So no period is sent twice, except after switching
+//     weekly -> monthly -> weekly (or back) with a send in between: only the
+//     last period is remembered, so the earlier one may be sent again;
 //   - after a switch between weekly and monthly, nothing to do when the
 //     slot's period ends by the start of the one last reported or lies
 //     within it (a week of a reported month); one that reaches past it is
@@ -179,7 +181,7 @@ func judge(r *store.Report, s Schedule, now time.Time) (due time.Time, v verdict
 func reported(p Period, start int64, end *int64) bool {
 	ps, pe := p.Start.UnixMilli(), p.End.UnixMilli()
 	if end == nil || isWeek(pe-ps) == isWeek(*end-start) {
-		return ps < start+zoneSlack.Milliseconds()
+		return ps <= start+zoneSlack.Milliseconds()
 	}
 	return pe <= start || (ps >= start && pe <= *end)
 }

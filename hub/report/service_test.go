@@ -122,6 +122,9 @@ func TestDecideAfterScheduleEdit(t *testing.T) {
 			utc(2026, 1, 12, 9, 0), utc(2026, 1, 12, 10, 0), notDue},
 		{"to Etc/GMT+12 (UTC-12)", weekly("UTC", 1, 540), weekly("Etc/GMT+12", 1, 540),
 			utc(2026, 1, 12, 9, 0), utc(2026, 1, 12, 21, 0), notDue},
+		// UTC+14 to UTC-12: the same local Monday starts exactly 26 h later.
+		{"from Pacific/Kiritimati to Etc/GMT+12", weekly("Pacific/Kiritimati", 1, 540), weekly("Etc/GMT+12", 1, 540),
+			utc(2026, 1, 11, 19, 0), utc(2026, 1, 12, 21, 30), notDue},
 		// The week after the edit is reported, in the new zone.
 		{"to Europe/Berlin, next week", weekly("UTC", 1, 540), weekly("Europe/Berlin", 1, 540),
 			utc(2026, 1, 12, 9, 0), utc(2026, 1, 19, 8, 0), sendDue},
