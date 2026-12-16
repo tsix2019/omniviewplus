@@ -28,7 +28,7 @@ func linksSDK(pkgs []string) string {
 }
 
 // TestAgentDoesNotLinkTheMCPSDK: the MCP SDK is for ovp-hub only (P5-c); the
-// agent's size budget has no room for it.
+// agent's size budget has no room for it, and the relay does not need it.
 func TestAgentDoesNotLinkTheMCPSDK(t *testing.T) {
 	if testing.Short() {
 		t.Skip("runs go list")
@@ -61,5 +61,9 @@ func TestAgentDoesNotLinkTheMCPSDK(t *testing.T) {
 		if p := linksSDK(deps(t, c.goos, c.tags, "agent/cmd/ovp-agent")); p != "" {
 			t.Errorf("GOOS=%s tags=%q: ovp-agent links %s", c.goos, c.tags, p)
 		}
+	}
+	// The relay has no use for it either.
+	if p := linksSDK(deps(t, "linux", "", "relay/cmd/ovp-relay")); p != "" {
+		t.Errorf("ovp-relay links %s", p)
 	}
 }

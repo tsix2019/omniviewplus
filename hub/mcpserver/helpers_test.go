@@ -301,3 +301,30 @@ func TestTimeStringAndUnitOf(t *testing.T) {
 		}
 	}
 }
+
+// TestRedactText: URLs inside free text (alert details quote probe
+// targets) lose user info, query and fragment; the rest is kept.
+func TestRedactText(t *testing.T) {
+	cases := map[string]string{
+		"http probe https://u:p@example.com/h?token=abc failed 3 times in a row": "http probe https://example.com/h?… failed 3 times in a row",
+		"a http://x.org/?k=v and ftp://user:pw@files.local/a#f end":              "a http://x.org/?… and ftp://files.local/a end",
+		"tcp probe db.local:5432 failed":                                         "tcp probe db.local:5432 failed",
+		"no url here":                                                            "no url here",
+	}
+	for in, want := range cases {
+		if got := redactText(in); got != want {
+			t.Errorf("redactText(%q) = %q, want %q", in, got, want)
+		}
+	}
+	// Cleaning, then redaction, then the cap: a long credential never
+	// survives the cut.
+	long := "probe https://u:" + strings.Repeat("p", 5000) + "@host/x?q=1\nline\ttwo"
+	for _, got := range []string{cleanFreeText(long), cleanFreeDetail(long)} {
+		if strings.Contains(got, "ppp") || !strings.Contains(got, "https://host/x?…") {
+			t.Errorf("long credential: %q", got)
+		}
+	}
+	if got := cleanFreeDetail("a\tb\nhttps://u:p@h/x"); got != "a b\nhttps://h/x" {
+		t.Errorf("cleanFreeDetail = %q", got)
+	}
+}

@@ -753,17 +753,97 @@ func TestOutputsAreCleaned(t *testing.T) {
 	}
 }
 
-// TestListProbesReportsTruncation: the probe list has a truncated flag.
+// TestListProbesReportsTruncation: list_probes returns at most 500 probes
+// and says when it cut the list.
 func TestListProbesReportsTruncation(t *testing.T) {
 	r := newRig(t, true)
+	err := r.Store.Write(context.Background(), func(tx *sql.Tx) error {
+		for i := 0; i < 501; i++ {
+			_, err := tx.Exec(`INSERT INTO probes(device_id, name, kind, target, enabled, last_ok, last_checked_at, created_at, runner)
+			                   VALUES(NULL, ?, 'tcp', 'db.local:5432', 1, 1, ?, ?, 'hub')`, fmt.Sprintf("p%03d", i), hubtest.StartMS, hubtest.StartMS)
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	cs := r.connect(t, r.Token(hubtest.ReadOnly))
 	var out struct {
 		Probes    []json.RawMessage `json:"probes"`
 		Count     int               `json:"count"`
-		Truncated *bool             `json:"truncated"`
+		Truncated bool              `json:"truncated"`
 	}
-	if isErr, text := call(t, cs, "list_probes", nil, &out); isErr || out.Truncated == nil || *out.Truncated || out.Count != 0 {
-		t.Fatalf("list_probes: %v %s", isErr, text)
+	if isErr, text := call(t, cs, "list_probes", nil, &out); isErr || !out.Truncated || out.Count != 500 || len(out.Probes) != 500 {
+		t.Fatalf("list_probes: %v count %d truncated %v %.200s", isErr, out.Count, out.Truncated, text)
+	}
+	if isErr, text := call(t, cs, "list_probes", map[string]any{"device": "nas"}, &out); isErr || out.Truncated || out.Count != 0 {
+		t.Fatalf("list_probes nas: %v %s", isErr, text)
+	}
+}
+
+// TestListMetricsIsCapped: list_metrics lists at most 300 series, like
+// get_device's latest values.
+func TestListMetricsIsCapped(t *testing.T) {
+	r := newRig(t, true)
+	var pts []store.SamplePoint
+	for i := 0; i < 310; i++ {
+		pts = append(pts, store.SamplePoint{DeviceID: r.pi, Metric: "container.cpu", Label: fmt.Sprintf("c%03d", i), TS: hubtest.StartMS - 1000, Value: 1})
+	}
+	r.Store.AppendSamples(pts)
+	if err := r.Store.Flush(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	cs := r.connect(t, r.Token(hubtest.ReadOnly))
+	var out struct {
+		Metrics []struct {
+			Labels []string `json:"labels"`
+		} `json:"metrics"`
+		Truncated bool `json:"truncated"`
+	}
+	if isErr, text := call(t, cs, "list_metrics", map[string]any{"device": "pi"}, &out); isErr {
+		t.Fatal(text)
+	}
+	n := 0
+	for _, m := range out.Metrics {
+		n += len(m.Labels)
+	}
+	if n != 300 || !out.Truncated {
+		t.Fatalf("series = %d, truncated = %v", n, out.Truncated)
+	}
+	if call(t, cs, "list_metrics", map[string]any{"device": "nas"}, &out); out.Truncated {
+		t.Fatal("nas has few series")
+	}
+}
+
+// TestAlertAndAttentionURLsAreRedacted: probe alerts quote the probe target
+// in their detail (hub/alert probeDetail) and the needs-attention list
+// copies it; both lose user info and query like list_probes' targets.
+func TestAlertAndAttentionURLsAreRedacted(t *testing.T) {
+	r := newRig(t, true)
+	const detail = "http probe https://u:p@example.com/h?token=abc failed 3 times in a row"
+	const title = "site down: https://u:p@example.com/h?token=abc"
+	exec(t, r, `INSERT INTO alerts(rule_id, device_id, key, kind, severity, title, detail, value, fired_at, resolved_at, acked_at)
+	            VALUES(NULL, NULL, 'k', 'probe', 'critical', ?, ?, NULL, ?, NULL, NULL)`, title, detail, hubtest.StartMS)
+	r.att = []mcpserver.AttentionItem{{Kind: "alert", Severity: "critical", Title: title, Detail: detail, Link: "/alerts"}}
+	cs := r.connect(t, r.Token(hubtest.ReadOnly))
+	for _, c := range []struct {
+		name string
+		args map[string]any
+	}{{"list_alerts", map[string]any{"state": "all"}}, {"get_attention", nil}} {
+		isErr, text := call(t, cs, c.name, c.args, nil)
+		if isErr {
+			t.Fatalf("%s: %s", c.name, text)
+		}
+		if strings.Contains(text, "p@") || strings.Contains(text, "token") || strings.Contains(text, "abc") {
+			t.Fatalf("%s leaks the probe URL: %s", c.name, text)
+		}
+		if !strings.Contains(text, "http probe https://example.com/h?… failed 3 times in a row") ||
+			!strings.Contains(text, "site down: https://example.com/h?…") {
+			t.Fatalf("%s: %s", c.name, text)
+		}
 	}
 }
 
@@ -790,6 +870,45 @@ func TestNonPostAndBadRequests(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != 401 {
 		t.Fatalf("GET without a token = %d", resp.StatusCode)
+	}
+
+	raw := func(token, body string) (int, string) {
+		t.Helper()
+		req, _ := http.NewRequest("POST", r.url, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		return resp.StatusCode, string(b)
+	}
+	tok := r.Token(hubtest.ReadOnly)
+	// JSON-RPC batches are refused even without an Mcp-Protocol-Version
+	// header, where the SDK would take them: only tool calls count against
+	// the call budget.
+	batch := " \n\t" + `[{"jsonrpc":"2.0","id":1,"method":"tools/list"},{"jsonrpc":"2.0","id":2,"method":"tools/list"}]`
+	for _, token := range []string{tok, ""} {
+		if code, body := raw(token, batch); code != 400 || !strings.Contains(body, "batches") {
+			t.Fatalf("batch (token %v) = %d %s", token != "", code, body)
+		}
+	}
+	// A single request still works after the batch check has read ahead.
+	if code, body := raw(tok, "\n "+`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`); code != 200 || !strings.Contains(body, "list_devices") {
+		t.Fatalf("tools/list = %d %.200s", code, body)
+	}
+	// Bodies over 256 KiB get 413, from the SDK or from the batch check.
+	big := `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"x":"` + strings.Repeat("a", 300<<10) + `"}}`
+	if code, body := raw(tok, big); code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversized request = %d %.200s", code, body)
+	}
+	if code, body := raw(tok, strings.Repeat(" ", 300<<10)+"[]"); code != http.StatusRequestEntityTooLarge || !strings.Contains(body, "too_large") {
+		t.Fatalf("oversized white space = %d %.200s", code, body)
 	}
 }
 

@@ -13,7 +13,11 @@ import (
 	"github.com/tsix2019/omniviewplus/proto/metrics"
 )
 
-const maxLatest = 300
+const (
+	maxLatest    = 300 // series in get_device and list_metrics
+	maxDevices   = 500 // list_devices
+	maxAttention = 200 // get_attention
+)
 
 func (s *Server) registerTools() {
 	addTool(s, &mcp.Tool{
@@ -21,7 +25,8 @@ func (s *Server) registerTools() {
 		Title: "List devices",
 		Description: "List monitored devices with their online state and key metrics: CPU and memory usage, " +
 			"the fullest disk (disk_max_usage_percent and its mount point) and network rates. " +
-			"Use it to answer questions such as which machine has the fullest disk.",
+			"Use it to answer questions such as which machine has the fullest disk. " +
+			"At most 500 devices are returned; truncated is true when there are more, then filter by group or status.",
 	}, s.listDevices)
 	addTool(s, &mcp.Tool{
 		Name:  "get_device",
@@ -47,14 +52,16 @@ func (s *Server) registerTools() {
 			"At most 500 probes are returned; truncated is true when there are more, then narrow the list with device or failing_only.",
 	}, s.listProbes)
 	addTool(s, &mcp.Tool{
-		Name:        "get_attention",
-		Title:       "Things that need attention",
-		Description: "The hub's needs-attention list: unacknowledged alerts, disks filling up, expiring certificates and similar items.",
+		Name:  "get_attention",
+		Title: "Things that need attention",
+		Description: "The hub's needs-attention list: unacknowledged alerts, disks filling up, expiring certificates and similar items. " +
+			"At most 200 items; truncated is true when there are more.",
 	}, s.getAttention)
 	addTool(s, &mcp.Tool{
-		Name:        "list_metrics",
-		Title:       "List metrics of a device",
-		Description: "Metric names, units and labels available for one device. An empty label is the unlabelled series.",
+		Name:  "list_metrics",
+		Title: "List metrics of a device",
+		Description: "Metric names, units and labels available for one device. An empty label is the unlabelled series. " +
+			"At most 300 series are listed; truncated is true when there are more.",
 	}, s.listMetrics)
 }
 
@@ -108,8 +115,9 @@ type deviceSummary struct {
 }
 
 type listDevicesOut struct {
-	Devices []deviceSummary `json:"devices"`
-	Count   int             `json:"count"`
+	Devices   []deviceSummary `json:"devices"`
+	Count     int             `json:"count"`
+	Truncated bool            `json:"truncated"`
 }
 
 type seriesValue struct {
@@ -226,6 +234,7 @@ type listProbesOut struct {
 type attentionOut struct {
 	Items       []AttentionItem `json:"items"`
 	Count       int             `json:"count"`
+	Truncated   bool            `json:"truncated"`
 	GeneratedAt string          `json:"generated_at"`
 }
 
@@ -239,6 +248,7 @@ type listMetricsOut struct {
 	DeviceID           int64        `json:"device_id"`
 	Device             string       `json:"device"`
 	Metrics            []metricInfo `json:"metrics"`
+	Truncated          bool         `json:"truncated"`
 	UnsupportedMetrics []string     `json:"unsupported_metrics"`
 }
 
@@ -304,6 +314,10 @@ func (s *Server) listDevices(ctx context.Context, in listDevicesIn) (listDevices
 		online := s.d.Online(d.ID)
 		if (in.Status == "online" && !online) || (in.Status == "offline" && online) {
 			continue
+		}
+		if len(out.Devices) == maxDevices {
+			out.Truncated = true
+			break
 		}
 		out.Devices = append(out.Devices, s.summary(d, online))
 	}
@@ -507,7 +521,7 @@ func (s *Server) listAlerts(ctx context.Context, in listAlertsIn) (listAlertsOut
 		o := alertOut{
 			ID: a.ID, DeviceID: a.DeviceID, DeviceName: cleanText(a.DeviceName), State: "firing",
 			Kind: cleanText(a.Kind), Severity: cleanText(a.Severity),
-			Title: cleanText(a.Title), Detail: cleanDetail(a.Detail), Value: a.Value,
+			Title: cleanFreeText(a.Title), Detail: cleanFreeDetail(a.Detail), Value: a.Value,
 			FiredAt: timeString(a.FiredAt), Acknowledged: a.AckedAt != nil,
 		}
 		if a.ResolvedAt != nil {
@@ -569,10 +583,11 @@ func (s *Server) getAttention(ctx context.Context, _ noInput) (attentionOut, err
 		return attentionOut{}, err
 	}
 	base := strings.TrimRight(s.d.PublicURL, "/")
-	out := attentionOut{Items: []AttentionItem{}, GeneratedAt: timeString(at)}
+	items, truncated := capList(items, maxAttention)
+	out := attentionOut{Items: []AttentionItem{}, Truncated: truncated, GeneratedAt: timeString(at)}
 	for _, it := range items {
 		it.Kind, it.Severity = cleanText(it.Kind), cleanText(it.Severity)
-		it.Title, it.Detail = cleanText(it.Title), cleanDetail(it.Detail)
+		it.Title, it.Detail = cleanFreeText(it.Title), cleanFreeDetail(it.Detail)
 		it.Link = cleanText(it.Link)
 		if base != "" && strings.HasPrefix(it.Link, "/") {
 			it.Link = base + it.Link
@@ -595,6 +610,7 @@ func (s *Server) listMetrics(ctx context.Context, in deviceIn) (listMetricsOut, 
 	out := listMetricsOut{
 		DeviceID: d.ID, Device: cleanText(d.Name), Metrics: []metricInfo{}, UnsupportedMetrics: cleanList(d.Unsupported),
 	}
+	latest, out.Truncated = capList(latest, maxLatest)
 	for _, l := range latest { // sorted by metric, then label
 		n := len(out.Metrics)
 		if n == 0 || out.Metrics[n-1].Metric != cleanText(l.Metric) {

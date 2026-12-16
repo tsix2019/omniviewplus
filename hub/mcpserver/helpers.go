@@ -226,8 +226,32 @@ func cleanLine(s string) string {
 // breaks are kept as \n, tabs become spaces as in cleanText, at most
 // maxDetailRunes characters.
 func cleanDetail(s string) string {
+	return cutRunes(cleanBlock(s), maxDetailRunes)
+}
+
+// cleanBlock is cleanDetail without the length cap.
+func cleanBlock(s string) string {
 	s = strings.ReplaceAll(s, "\t", " ")
-	return cutRunes(strings.TrimSpace(display.CleanMultiline(s, len(s))), maxDetailRunes)
+	return strings.TrimSpace(display.CleanMultiline(s, len(s)))
+}
+
+// urlInText finds URLs in free text: a scheme, "://" and everything up to
+// the next white space.
+var urlInText = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://\S+`)
+
+// redactText applies redactTarget's URL redaction to every URL in s. Alert
+// titles and details quote probe targets (hub/alert probeDetail), and the
+// needs-attention list copies them, so free text gets the same treatment
+// as list_probes' targets.
+func redactText(s string) string { return urlInText.ReplaceAllStringFunc(s, redactURL) }
+
+// cleanFreeText is cleanText with the URLs in s redacted; cleanFreeDetail
+// is the same for cleanDetail. Both redact before they cut, as
+// redactTarget does.
+func cleanFreeText(s string) string { return cutRunes(redactText(cleanLine(s)), maxTextRunes) }
+
+func cleanFreeDetail(s string) string {
+	return cutRunes(redactText(cleanBlock(s)), maxDetailRunes)
 }
 
 // cutRunes shortens s to limit characters, the last one "…", when it is

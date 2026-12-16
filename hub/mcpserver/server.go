@@ -1,10 +1,12 @@
 package mcpserver
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -128,8 +130,48 @@ func (s *Server) Handler() http.Handler {
 			writeError(w, http.StatusForbidden, "forbidden_origin", "requests from other web sites are not accepted")
 			return
 		}
+		if r.Method == http.MethodPost && !refuseBatch(w, r) {
+			return
+		}
 		authed.ServeHTTP(w, r)
 	})
+}
+
+// refuseBatch caps r's body at maxBodyBytes and refuses JSON-RPC batches
+// (a body whose first non-space byte is "["). Protocol versions from
+// 2025-06-18 on have no batches, but the SDK still takes them from clients
+// that send no Mcp-Protocol-Version header, with no limit on their length,
+// and only tool calls count against the call budget. It reports whether
+// the request may go on; otherwise it has written the error response.
+func refuseBatch(w http.ResponseWriter, r *http.Request) bool {
+	body := http.MaxBytesReader(w, r.Body, maxBodyBytes)
+	br := bufio.NewReader(body)
+	for {
+		b, err := br.ReadByte()
+		var tooLarge *http.MaxBytesError
+		switch {
+		case errors.As(err, &tooLarge):
+			writeError(w, http.StatusRequestEntityTooLarge, "too_large", fmt.Sprintf("request body exceeds %d bytes", maxBodyBytes))
+			return false
+		case errors.Is(err, io.EOF):
+			// Empty: the transport answers it.
+		case err != nil:
+			writeError(w, http.StatusBadRequest, "bad_request", "cannot read the request body")
+			return false
+		case b == ' ' || b == '\t' || b == '\r' || b == '\n':
+			continue // JSON allows leading white space; dropping it changes nothing
+		case b == '[':
+			writeError(w, http.StatusBadRequest, "bad_request", "JSON-RPC batches are not supported: send one request per POST")
+			return false
+		default:
+			_ = br.UnreadByte()
+		}
+		r.Body = struct {
+			io.Reader
+			io.Closer
+		}{br, body}
+		return true
+	}
 }
 
 // sdkLogger is the logger handed to the SDK: warnings and errors only. On
