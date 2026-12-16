@@ -58,11 +58,12 @@ func TestTargetEnvAndFile(t *testing.T) {
 }
 
 // Decision D48: darwin, mips and mipsle may use 11 MiB; P5 user decision 2
-// adds linux/amd64; everything else 10 MiB.
+// adds linux/amd64, and raises mips and mipsle to 12 MiB for the clients
+// collector (decision P5-o); everything else 10 MiB.
 func TestLimits(t *testing.T) {
 	want := map[string]int64{
 		"linux/amd64": 11534336, "linux/arm64": 10485760, "linux/armv7": 10485760, "linux/386": 10485760,
-		"linux/riscv64": 10485760, "linux/mipsle": 11534336, "linux/mips": 11534336,
+		"linux/riscv64": 10485760, "linux/mipsle": 12582912, "linux/mips": 12582912,
 		"windows/amd64": 10485760, "windows/arm64": 10485760,
 		"darwin/amd64": 11534336, "darwin/arm64": 11534336,
 	}
