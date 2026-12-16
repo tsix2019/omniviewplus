@@ -48,7 +48,11 @@ var clientReaders = map[string]bool{
 	"ClientSnapshot": true,
 }
 
-var rawClientSQL = regexp.MustCompile(`(?is)\b(from|join|into|update|delete\s+from)\s+(samples|series|device_inventory)\b`)
+// rawClientSQL matches SQL that reads or writes the sample tables
+// (samples_raw, samples_1m, samples_1h), series or device_inventory. The
+// suffixes are spelled out: "_" is a word character, so a bare "samples\b"
+// would never match the real tables.
+var rawClientSQL = regexp.MustCompile(`(?is)\b(from|join|into|update|delete\s+from)\s+(samples(?:_raw|_1m|_1h)?|series|device_inventory)\b`)
 
 func repoRoot(t *testing.T) string {
 	t.Helper()
@@ -171,8 +175,11 @@ func f(s S) {
 	h := S.ClientRange       // method expression
 	_ = g
 	_ = h
-	_ = "SELECT 1 FROM samples WHERE x"
+	_ = "SELECT avg FROM samples_1h WHERE series_id IN (1)"
+	_ = "INSERT INTO samples_raw (series_id) VALUES (1)"
+	_ = "DELETE FROM samples_1m WHERE ts < 1"
 	_ = "select * from device_inventory"
+	_ = "SELECT 1 FROM samples_archive" // not a table of the hub
 	_ = "ClientSnapshot"
 }
 
@@ -189,9 +196,9 @@ type I interface{ ClientSnapshot() }
 	if err != nil {
 		t.Fatal(err)
 	}
-	// defines ClientLatest, 2 selectors, 2 SQL literals, 1 string, 1 interface method.
-	if len(v) != 7 {
-		t.Fatalf("want 7 violations, got %d:\n%s", len(v), strings.Join(v, "\n"))
+	// defines ClientLatest, 2 selectors, 4 SQL literals, 1 string, 1 interface method.
+	if len(v) != 9 {
+		t.Fatalf("want 9 violations, got %d:\n%s", len(v), strings.Join(v, "\n"))
 	}
 	for _, m := range v {
 		if strings.Contains(m, "a_test.go") {
