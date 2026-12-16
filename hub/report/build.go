@@ -22,16 +22,8 @@ const (
 	metricDisk = metrics.DiskUsage
 )
 
-// The same limits as the attention list (hub/attention: forecastWindow,
-// forecastHorizon, staleAfter, expiryDays), so that the report and the panel
-// flag the same disks, certificates and domains.
-const (
-	forecastWindow     = 7 * 24 * time.Hour
-	forecastHorizon    = 14.0 // days
-	forecastStaleAfter = 24 * time.Hour
-	expiryWithinDays   = 30.0
-	topAlertDevices    = 5
-)
+// topAlertDevices is the length of the "most alerts" list.
+const topAlertDevices = 5
 
 // round rounds v to the given number of decimals.
 func round(v float64, decimals int) float64 {
@@ -148,19 +140,14 @@ func addAlerts(total, critical, warning, info *int, c store.AlertCount) {
 	*total += c.N
 }
 
-// newestTS returns the latest timestamp of points (0 without points).
-func newestTS(points []store.Point) int64 {
-	var ts int64
-	for _, p := range points {
-		ts = max(ts, p.TS)
-	}
-	return ts
-}
-
 // Build assembles the report r for period p from the store. now is the
-// generation time; every number depends on p alone, except the certificate
-// and domain expiry, which is the value of the most recent check, and the
-// traffic, which is the billing cycle containing now.
+// generation time. The figures are those of period p, except for what is
+// read as of generation time:
+//   - the device set and DeviceCount (devices that exist now; a device
+//     deleted since has neither rows nor alerts, which are deleted with it),
+//     and whether a device ever connected (status page rule);
+//   - the certificate and domain expiry, the value of the most recent check;
+//   - the traffic, the billing cycle containing now.
 //
 // Each figure comes from the store query the panel uses for it, so that the
 // report shows what the panel shows for the same period (see the comments
@@ -199,7 +186,12 @@ func Build(ctx context.Context, st *store.Store, r *store.Report, p Period, now 
 
 	// Availability: the public status page's algorithm and query
 	// (statuspage view: OfflineIntervals + deviceUptime) over [start, end).
+	// Like the status page, a device that never connected has none: the
+	// offline rule never fires for it, so it would read 100%.
 	for _, d := range devices {
+		if d.LastSeen == 0 {
+			continue
+		}
 		down, err := st.OfflineIntervals(ctx, d.ID, start, end)
 		if err != nil {
 			return nil, err
@@ -284,18 +276,17 @@ func Build(ctx context.Context, st *store.Store, r *store.Report, p Period, now 
 			})
 		}
 
-		// Disk-full forecasts: the attention list's query, staleness check
-		// and limits, taken at the end of the period instead of now.
-		disks, err := st.QueryRange(ctx, ids, []string{metricDisk}, nil, end-forecastWindow.Milliseconds(), end)
+		// Disk-full forecasts: the attention list's query and rule
+		// (attention.DiskForecast), taken at the end of the period instead of
+		// now. The window ends at end-1 like the resources: the hour bucket
+		// at end lies after the period.
+		disks, err := st.QueryRange(ctx, ids, []string{metricDisk}, nil, end-attention.ForecastWindow.Milliseconds(), end-1)
 		if err != nil {
 			return nil, err
 		}
 		for _, sd := range disks {
-			if end-newestTS(sd.Points) > forecastStaleAfter.Milliseconds() {
-				continue
-			}
-			days, ok := attention.DaysUntilFull(sd.Points, end)
-			if !ok || days > forecastHorizon {
+			days, ok := attention.DiskForecast(sd.Points, end)
+			if !ok {
 				continue
 			}
 			doc.DiskForecasts = append(doc.DiskForecasts, ForecastRow{
@@ -312,7 +303,7 @@ func Build(ctx context.Context, st *store.Store, r *store.Report, p Period, now 
 	}
 	for _, pr := range probes {
 		_, known := names[pr.DeviceID]
-		if pr.DaysLeft >= expiryWithinDays || !(known || (pr.DeviceID == 0 && withHub)) {
+		if pr.DaysLeft >= attention.ExpiryDays || !(known || (pr.DeviceID == 0 && withHub)) {
 			continue
 		}
 		doc.Expiring = append(doc.Expiring, ExpiryRow{ProbeID: pr.ID, Name: clean(pr.Name), Kind: pr.Kind,

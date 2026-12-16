@@ -51,18 +51,17 @@ const (
 )
 
 const (
-	cacheTTL        = 60 * time.Second
-	forecastWindow  = 7 * 24 * time.Hour
-	forecastHorizon = 14.0 // days
-	offlineAfter    = 5 * time.Minute
-	staleAfter      = 24 * time.Hour
+	cacheTTL       = 60 * time.Second
+	forecastWindow = ForecastWindow
+	offlineAfter   = 5 * time.Minute
+	staleAfter     = 24 * time.Hour
 	// derivedStaleAfter applies to traffic.quota_pct, which the hub's
 	// traffic ledger rewrites at least once a minute (traffic.DeriveInterval)
 	// while a plan has a quota, whether or not the agent is connected. A
 	// value it stopped refreshing belongs to a deleted plan or a removed
 	// quota and must not keep an item alive for a day.
 	derivedStaleAfter = 10 * time.Minute
-	expiryDays        = 30.0
+	expiryDays        = ExpiryDays
 )
 
 var kindRank = map[string]int{
@@ -166,13 +165,8 @@ func (s *Service) compute(ctx context.Context, now time.Time) ([]Item, error) {
 			return nil, err
 		}
 		for _, sd := range series {
-			// A device that stopped reporting days ago still has enough
-			// hourly points; do not extrapolate its old trend to now.
-			if nowMS-newestTS(sd.Points) > staleAfter.Milliseconds() {
-				continue
-			}
-			days, ok := DaysUntilFull(sd.Points, nowMS)
-			if !ok || days > forecastHorizon {
+			days, ok := DiskForecast(sd.Points, nowMS)
+			if !ok {
 				continue
 			}
 			sev := SeverityWarning

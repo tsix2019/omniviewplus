@@ -27,6 +27,8 @@ func TestBuildFollowsThePanel(t *testing.T) {
 
 	// A disk that grows by one point a day but stopped reporting 25 hours
 	// before the end of the period: the attention list skips it as stale.
+	// old-1 never connected (last_seen 0), so, as on the status page, it has
+	// no availability although it existed during the whole period.
 	old, err := st.CreateDevice(context.Background(), "old-1", "prod", "hash-old-1", "")
 	if err != nil {
 		t.Fatal(err)
@@ -67,6 +69,14 @@ func TestBuildFollowsThePanel(t *testing.T) {
 		}
 	}
 
+	for _, row := range got.Availability {
+		if row.DeviceID == old {
+			t.Errorf("availability = %+v, want no row for the never-connected old-1", got.Availability)
+		}
+	}
+	if len(got.Availability) != 2 {
+		t.Errorf("availability = %+v, want web-1 and db-1", got.Availability)
+	}
 	if len(got.DiskForecasts) != 1 || got.DiskForecasts[0].DeviceID != f.db {
 		t.Errorf("disk forecasts = %+v, want only db-1", got.DiskForecasts)
 	}

@@ -76,6 +76,9 @@ func seedFixture(t *testing.T, st *store.Store) fixture {
 	f.web, f.db, f.edge = device("web-1", "prod"), device("db-1", "prod"), device("edge-1", "edge")
 	fxExec(t, st, `UPDATE devices SET created_at = ? WHERE id IN (?, ?)`, end-28*24*h, f.web, f.db)
 	fxExec(t, st, `UPDATE devices SET created_at = ? WHERE id = ?`, end+h, f.edge) // enrolled after the period
+	// web-1 and db-1 have connected (the status page shows no availability
+	// for a device that never did); last_seen is read at generation time.
+	fxExec(t, st, `UPDATE devices SET last_seen = ? WHERE id IN (?, ?)`, end+8*h, f.web, f.db)
 
 	series := func(dev int64, metric, label string, points ...fxPoint) {
 		id := fxExec(t, st, `INSERT INTO series (device_id, metric, label, last_ts) VALUES (?, ?, ?, ?)`, dev, metric, label, end)

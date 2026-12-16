@@ -65,3 +65,29 @@ func TestDaysUntilFull(t *testing.T) {
 		})
 	}
 }
+
+func TestDiskForecast(t *testing.T) {
+	nowMS := testNow.UnixMilli()
+	const h = int64(3_600_000)
+	cases := []struct {
+		name   string
+		points []store.Point
+		atMS   int64
+		ok     bool
+		days   float64
+	}{
+		{"filling within the horizon", hourly(72, nowMS, 90, 1, 0), nowMS, true, 10},
+		{"beyond the horizon", hourly(72, nowMS, 80, 1, 0), nowMS, false, 0},
+		{"newest point exactly a day old", hourly(72, nowMS-23*h, 90, 1, 0), nowMS, true, 10 - 23.0/24},
+		{"newest point more than a day old", hourly(72, nowMS-24*h, 90, 1, 0), nowMS, false, 0},
+		{"too few points", hourly(MinForecastPoints-1, nowMS, 90, 1, 0), nowMS, false, 0},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			days, ok := DiskForecast(c.points, c.atMS)
+			if ok != c.ok || math.Abs(days-c.days) > 1e-6 {
+				t.Fatalf("DiskForecast = %v, %v; want %v, %v", days, ok, c.days, c.ok)
+			}
+		})
+	}
+}
