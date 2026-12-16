@@ -1,0 +1,409 @@
+package report
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"reflect"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/tsix2019/omniviewplus/hub/maintenance"
+	"github.com/tsix2019/omniviewplus/hub/notify"
+	"github.com/tsix2019/omniviewplus/hub/store"
+	"github.com/tsix2019/omniviewplus/internal/clock"
+)
+
+// CatchUp is how late a missed scheduled send may still go out (phase 5
+// spec, section 5: "within 6 hours after start-up, otherwise skipped").
+const CatchUp = 6 * time.Hour
+
+// SettleTime is how long after the end of a period its report waits at
+// least (decision P5-h). The maintenance runner redoes the last two complete
+// hours of the hourly rollup, so the numbers of a younger period may still
+// change after the report was sent.
+const SettleTime = 2 * time.Hour
+
+// SendNowInterval is the shortest time between two send-now requests for
+// the same report (preflight B7): every request generates the report and
+// sends it to every channel of the report.
+const SendNowInterval = time.Minute
+
+var (
+	// ErrDisabled: a disabled report is never generated or sent, not even on
+	// request. A report whose last channel was deleted is disabled with an
+	// empty channel list (decision P5-l), which would mean every channel.
+	ErrDisabled = errors.New("report is disabled")
+	// ErrRollingUp: the latest complete period ended less than SettleTime
+	// ago, or the hourly rollup has not yet moved SettleTime past its end
+	// (decision P5-h). Send-now is refused until then.
+	ErrRollingUp = errors.New("the latest period's data is still being rolled up")
+	// ErrRateLimited: the report was sent on request less than
+	// SendNowInterval ago (preflight B7).
+	ErrRateLimited = errors.New("the report was sent on request less than a minute ago")
+	// ErrChanged: the report was edited while it was being generated; the
+	// generated document no longer matches it and is neither stored nor sent.
+	ErrChanged = errors.New("the report was changed while it was being generated")
+)
+
+// Sender delivers a notification; *notify.Dispatcher satisfies it. Send
+// only hands the message over: delivery happens later, in memory.
+type Sender interface {
+	Send(channelIDs []int64, msg notify.Message)
+}
+
+// reportKey identifies one report across id reuse: SQLite hands the id of a
+// deleted report to the next one, the creation time tells them apart.
+type reportKey struct{ id, createdAt int64 }
+
+func keyOf(r *store.Report) reportKey { return reportKey{r.ID, r.CreatedAt} }
+
+// note is a log line already written for a report's slot, so that a report
+// postponed or skipped for a whole slot is logged once, not every minute.
+type note struct {
+	due  time.Time
+	what string
+}
+
+// Service generates, stores, delivers and schedules the periodic reports.
+//
+// Delivery is at most once. A scheduled report is stored in the history and
+// recorded as sent (last_sent_at) before it is handed to the Sender. The
+// dispatcher queues, retries and, under its rate limit, holds messages in
+// memory only, so a report not yet delivered when the hub stops is lost and,
+// being recorded, not sent again; the same holds for a crash between the
+// record and the hand-over. The panel's history still has the document.
+type Service struct {
+	st        *store.Store
+	send      Sender
+	clk       clock.Clock
+	publicURL string
+	mu        sync.Mutex // one generation at a time: the scheduler and send-now never race on a report
+
+	// Guarded by mu and keyed by reportKey, so a report that reuses the id
+	// of a deleted one inherits nothing; Tick drops the entries of reports
+	// that no longer exist.
+	sentNow map[reportKey]time.Time // time of the last send-now (B7)
+	noted   map[reportKey]note
+
+	// testHook, when set (tests only), runs at the named step of a
+	// generation: "built" after Build and Render, "saved" after the document
+	// was stored. An error from it fails the generation at that step.
+	testHook func(step string) error
+}
+
+// NewService creates the report service. publicURL is the panel's public
+// address (config PublicURL); without it messages carry no panel link.
+func NewService(st *store.Store, send Sender, clk clock.Clock, publicURL string) *Service {
+	return &Service{st: st, send: send, clk: clk, publicURL: strings.TrimRight(publicURL, "/"),
+		sentNow: map[reportKey]time.Time{}, noted: map[reportKey]note{}}
+}
+
+// verdict is what the scheduler does with a report's latest slot.
+type verdict int
+
+const (
+	notDue  verdict = iota // no slot, or its period is already sent
+	sendDue                // send the period of the slot now
+	missed                 // the slot is more than CatchUp in the past: skipped for good
+)
+
+// judge applies definition 4 of part D to the latest slot not after now:
+//   - nothing to do when the schedule has no slot (zero time) or the slot is
+//     not after max(created_at, last_sent_at);
+//   - nothing to do when last_sent_at falls in the same period as the slot
+//     (the schedule was moved within a period, or a DST overlap repeated
+//     the local time);
+//   - missed when the slot is more than CatchUp in the past (exactly CatchUp
+//     is still sent).
+func judge(r *store.Report, s Schedule, now time.Time) (due time.Time, v verdict) {
+	due = s.LastDue(now)
+	if due.IsZero() {
+		return due, notDue
+	}
+	ref := r.CreatedAt
+	if r.LastSentAt != nil && *r.LastSentAt > ref {
+		ref = *r.LastSentAt
+	}
+	if due.UnixMilli() <= ref {
+		return due, notDue
+	}
+	if r.LastSentAt != nil && s.PeriodBefore(time.UnixMilli(*r.LastSentAt)).Start.Equal(s.PeriodBefore(due).Start) {
+		return due, notDue
+	}
+	if now.Sub(due) > CatchUp {
+		return due, missed
+	}
+	return due, sendDue
+}
+
+// decide reports whether the scheduled send of r is due at now and which
+// slot it is for (see judge).
+func decide(r *store.Report, s Schedule, now time.Time) (due time.Time, send bool) {
+	due, v := judge(r, s, now)
+	return due, v == sendDue
+}
+
+// panelURL links to one stored report in the panel, or "" without a public URL.
+func (s *Service) panelURL(reportID, periodStart int64) string {
+	if s.publicURL == "" {
+		return ""
+	}
+	return fmt.Sprintf("%s/settings/reports/%d/history?period=%d", s.publicURL, reportID, periodStart)
+}
+
+func (s *Service) hook(step string) error {
+	if s.testHook == nil {
+		return nil
+	}
+	return s.testHook(step)
+}
+
+// rolledUp reports whether period p is ready to be reported at now
+// (decision P5-h): SettleTime has passed since its end, and the hourly
+// rollup has moved SettleTime past its end, so that no hour of the period
+// is rebuilt later (the runner redoes the last two complete hours) and an
+// hour bucket that straddles a half-hour zone's period end is complete.
+// The rollup progress is the maintenance runner's watermark, read through
+// maintenance.HourlyRollupMark; the report never triggers a rollup itself.
+func (s *Service) rolledUp(ctx context.Context, p Period, now time.Time) (bool, error) {
+	settled := p.End.Add(SettleTime)
+	if now.Before(settled) {
+		return false, nil
+	}
+	mark, ok, err := maintenance.HourlyRollupMark(ctx, s.st)
+	if err != nil {
+		return false, err
+	}
+	return ok && mark >= settled.UnixMilli(), nil
+}
+
+// unchanged reads r again after the (slow) generation: ErrNotFound if it
+// was deleted or its id now belongs to another report, ErrDisabled if it
+// was disabled, ErrChanged if anything else but last_sent_at differs.
+func (s *Service) unchanged(ctx context.Context, r *store.Report) error {
+	cur, err := s.st.GetReport(ctx, r.ID)
+	if err != nil {
+		return err
+	}
+	if cur.CreatedAt != r.CreatedAt {
+		return store.ErrNotFound
+	}
+	if !cur.Enabled {
+		return ErrDisabled
+	}
+	a, b := *cur, *r
+	a.LastSentAt, b.LastSentAt = nil, nil
+	if !reflect.DeepEqual(a, b) {
+		return ErrChanged
+	}
+	return nil
+}
+
+// prepare builds the report of period p, renders it and stores it in the
+// history (replacing the document of the same period). It returns the
+// document and the message to deliver. Before storing, it checks that r is
+// still the stored report (unchanged); SaveReportDoc itself refuses a report
+// deleted after that check. The caller holds s.mu.
+func (s *Service) prepare(ctx context.Context, r *store.Report, p Period, now time.Time) (*Doc, notify.Message, error) {
+	doc, err := Build(ctx, s.st, r, p, now)
+	if err != nil {
+		return nil, notify.Message{}, fmt.Errorf("build: %w", err)
+	}
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		return nil, notify.Message{}, fmt.Errorf("encode: %w", err)
+	}
+	link := panelLink(s.panelURL(r.ID, doc.PeriodStart))
+	out, err := Render(doc, link)
+	if err != nil {
+		return nil, notify.Message{}, fmt.Errorf("render: %w", err)
+	}
+	if err := s.hook("built"); err != nil {
+		return nil, notify.Message{}, err
+	}
+	if err := s.unchanged(ctx, r); err != nil {
+		return nil, notify.Message{}, err
+	}
+	if err := s.st.SaveReportDoc(ctx, r.ID, doc.PeriodStart, string(raw)); err != nil {
+		return nil, notify.Message{}, fmt.Errorf("save: %w", err)
+	}
+	if err := s.hook("saved"); err != nil {
+		return nil, notify.Message{}, err
+	}
+	msg := notify.Message{
+		Event: notify.EventReport, Severity: "info", Title: out.Title, Body: out.Text, URL: link, HTML: out.HTML, At: now,
+	}
+	return doc, msg, nil
+}
+
+// noteOnce logs once per report, slot and kind of message.
+func (s *Service) noteOnce(key reportKey, due time.Time, what string, log func()) {
+	n := note{due, what}
+	if s.noted[key] == n {
+		return
+	}
+	s.noted[key] = n
+	log()
+}
+
+// Tick runs one scheduling pass: every enabled report whose slot is due is
+// generated, stored, recorded as sent and handed to the Sender, in that
+// order (see Service for the at-most-once consequences). The period is the
+// one before the slot, not the one before now: a late send may already be
+// in the next period.
+//
+// A report is postponed while its period is not rolled up (P5-h) and retried
+// after a failed generation, every minute until the CatchUp window of the
+// slot closes. Nothing is sent when last_sent_at cannot be recorded, or when
+// the report was deleted, disabled or edited during the generation.
+func (s *Service) Tick(ctx context.Context) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.clk.Now()
+	reports, err := s.st.ListReports(ctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			slog.Error("report: list reports", "err", err)
+		}
+		return
+	}
+	live := make(map[reportKey]bool, len(reports))
+	for i := range reports {
+		r := &reports[i]
+		key := keyOf(r)
+		live[key] = true
+		if !r.Enabled {
+			continue
+		}
+		sch, err := ScheduleOf(r)
+		if err != nil {
+			s.noteOnce(key, time.Time{}, "schedule", func() { slog.Error("report: bad schedule", "report", r.ID, "err", err) })
+			continue
+		}
+		due, v := judge(r, sch, now)
+		if v == missed {
+			s.noteOnce(key, due, "missed", func() {
+				slog.Warn("report: scheduled send skipped, more than the catch-up window late",
+					"report", r.ID, "slot", due, "catch_up", CatchUp)
+			})
+		}
+		if v != sendDue {
+			continue
+		}
+		p := sch.PeriodBefore(due)
+		ready, err := s.rolledUp(ctx, p, now)
+		if err != nil {
+			if ctx.Err() == nil {
+				slog.Error("report: read rollup progress", "report", r.ID, "err", err)
+			}
+			continue
+		}
+		if !ready {
+			s.noteOnce(key, due, "postponed", func() {
+				slog.Info("report: postponed until the period's data is rolled up", "report", r.ID, "slot", due,
+					"period_end", p.End)
+			})
+			continue
+		}
+		if err := s.sendScheduled(ctx, r, p, now); err != nil && ctx.Err() == nil {
+			switch {
+			case errors.Is(err, store.ErrNotFound), errors.Is(err, ErrDisabled):
+				slog.Info("report: deleted or disabled while it was generated, not sent", "report", r.ID)
+			case errors.Is(err, ErrChanged):
+				slog.Info("report: changed while it was generated, retrying next minute", "report", r.ID)
+			default:
+				slog.Error("report: scheduled report failed, retrying next minute", "report", r.ID, "err", err)
+			}
+		}
+	}
+	for k := range s.noted {
+		if !live[k] {
+			delete(s.noted, k)
+		}
+	}
+	for k, at := range s.sentNow {
+		if !live[k] || now.Sub(at) >= SendNowInterval {
+			delete(s.sentNow, k)
+		}
+	}
+}
+
+// sendScheduled generates, stores, records and hands over the scheduled
+// report of period p.
+func (s *Service) sendScheduled(ctx context.Context, r *store.Report, p Period, now time.Time) error {
+	_, msg, err := s.prepare(ctx, r, p, now)
+	if err != nil {
+		return err
+	}
+	// Recorded before the hand-over: a crash between the two loses one
+	// report instead of sending it twice. If the record fails (the report
+	// was deleted meanwhile, or the store is failing) nothing is sent.
+	if err := s.st.SetReportSent(ctx, r.ID, now.UnixMilli()); err != nil {
+		return fmt.Errorf("record send: %w", err)
+	}
+	s.send.Send(r.ChannelIDs, msg)
+	return nil
+}
+
+// SendNow generates the report of the last complete period, stores it in
+// the history and hands it to the Sender right away. It does not change
+// last_sent_at, so the next scheduled send still happens. Errors:
+// store.ErrNotFound (no such report, or deleted meanwhile), ErrDisabled,
+// ErrRateLimited (SendNowInterval), ErrRollingUp (P5-h) and ErrChanged.
+func (s *Service) SendNow(ctx context.Context, id int64) (*Doc, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, err := s.st.GetReport(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if !r.Enabled {
+		return nil, ErrDisabled
+	}
+	now := s.clk.Now()
+	key := keyOf(r)
+	if last, ok := s.sentNow[key]; ok {
+		if d := now.Sub(last); d >= 0 && d < SendNowInterval {
+			return nil, ErrRateLimited
+		}
+	}
+	sch, err := ScheduleOf(r)
+	if err != nil {
+		return nil, err
+	}
+	p := sch.PeriodBefore(now)
+	ready, err := s.rolledUp(ctx, p, now)
+	if err != nil {
+		return nil, err
+	}
+	if !ready {
+		return nil, ErrRollingUp
+	}
+	doc, msg, err := s.prepare(ctx, r, p, now)
+	if err != nil {
+		return nil, err
+	}
+	s.sentNow[key] = now
+	s.send.Send(r.ChannelIDs, msg)
+	return doc, nil
+}
+
+// Run checks the schedules once right away (this is what sends the reports
+// missed while the hub was down) and then every minute until ctx ends.
+func (s *Service) Run(ctx context.Context) {
+	s.Tick(ctx)
+	t := s.clk.NewTicker(time.Minute)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C():
+			s.Tick(ctx)
+		}
+	}
+}

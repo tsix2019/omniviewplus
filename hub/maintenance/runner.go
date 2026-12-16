@@ -170,7 +170,24 @@ func notBeforeCutoff(from, nowMS int64, keep time.Duration, step int64) int64 {
 // progress reads a rollup watermark from the settings table. ok is false
 // (and the result is fallback) when no valid watermark is stored.
 func (r *Runner) progress(ctx context.Context, key string, fallback int64) (int64, bool, error) {
-	v, ok, err := r.o.Store.GetSetting(ctx, key)
+	return watermark(ctx, r.o.Store, key, fallback)
+}
+
+// HourlyRollupMark returns how far the hourly sample rollup (samples_1m ->
+// samples_1h) has got: every hour bucket that starts before mark (Unix ms)
+// has been aggregated at least once. The runner redoes the last two complete
+// hours each time an hour completes (see rollupHours), so a bucket can still
+// change until mark has moved two hours past its start. ok is false until
+// the runner has recorded a mark. Readers outside this package (the report
+// service, decision P5-h) use this instead of the settings key.
+func HourlyRollupMark(ctx context.Context, st *store.Store) (mark int64, ok bool, err error) {
+	return watermark(ctx, st, keyRollup1h, 0)
+}
+
+// watermark reads a rollup watermark from the settings table. ok is false
+// (and the result is fallback) when no valid watermark is stored.
+func watermark(ctx context.Context, st *store.Store, key string, fallback int64) (int64, bool, error) {
+	v, ok, err := st.GetSetting(ctx, key)
 	if err != nil {
 		return 0, false, err
 	}
