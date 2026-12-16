@@ -148,10 +148,12 @@ func serve(ctx context.Context, cfg *config.Config, clk clock.Clock, exit func(i
 	if unknown := collector.Unknown(cfg.Collectors); len(unknown) > 0 {
 		log.Warn("unknown collectors in configuration", "names", unknown)
 	}
-	// setupDeep must run before the first call to any collector
-	// (runner.Unsupported below); it hands them the shutdown context.
+	// setupDeep and setupClients must run before the first call to any
+	// collector (runner.Unsupported, the extension's capabilities and the
+	// Hello below); setupDeep hands them the shutdown context.
 	ds := deepSettingsFrom(cfg, false)
 	setupDeep(ctx, ds, clk)
+	setupClients(cfg)
 	enabled := collector.Enabled(cfg.Collectors)
 	// The runner is not safe for concurrent use: only the transport loop
 	// calls it, through Options.Collect.

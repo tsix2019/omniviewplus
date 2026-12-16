@@ -75,6 +75,12 @@ type Config struct {
 	StatusFile     string `yaml:"status_file,omitempty"`      // OVP_STATUS_FILE; empty: no status file
 	WANPingTargets string `yaml:"wan_ping_targets,omitempty"` // OVP_WAN_PING_TARGETS; empty: DefaultWANPingTargets
 
+	// Per-client traffic of OpenWrt routers (phase 5). Off by default: it
+	// collects LAN client identifiers. Left out of the file while off or
+	// empty, so the file still loads in an older agent (preflight B3).
+	Clients       bool   `yaml:"clients,omitempty"`        // OVP_CLIENTS
+	ClientsLeases string `yaml:"clients_leases,omitempty"` // OVP_CLIENTS_LEASES; empty: collector.DefaultLeasesFile
+
 	// Path is the config file path in effect. It is never written to the file.
 	Path string `yaml:"-"`
 }
@@ -103,6 +109,7 @@ func (c *Config) options() []option {
 		{"OVP_SMARTCTL", "smartctl", "path of the smartctl executable (default: looked up in PATH)", &c.Smartctl},
 		{"OVP_STATUS_FILE", "status-file", "write the agent status as JSON to this file (off when empty)", &c.StatusFile},
 		{"OVP_WAN_PING_TARGETS", "wan-ping-targets", "router collector: comma-separated IPs pinged through every WAN (default " + DefaultWANPingTargets + ")", &c.WANPingTargets},
+		{"OVP_CLIENTS_LEASES", "clients-leases", "dnsmasq lease file that names router clients (default /tmp/dhcp.leases)", &c.ClientsLeases},
 	}
 }
 
@@ -119,6 +126,7 @@ func (c *Config) boolOptions() []boolOption {
 		{"OVP_CONTAINER_LOGS", "container-logs", "allow the hub to stream container logs on request", true, &c.ContainerLogs},
 		{"OVP_PROBE_WRITE", "probe-write", "let multistep probes send POST, PUT and DELETE requests and request bodies", false, &c.ProbeWrite},
 		{"OVP_SYSTEM_LOGS", "system-logs", "allow the hub to read this host's systemd journal on request (logs may hold sensitive data)", false, &c.SystemLogs},
+		{"OVP_CLIENTS", "clients", "collect per-client traffic on an OpenWrt router through nlbwmon", false, &c.Clients},
 	}
 }
 

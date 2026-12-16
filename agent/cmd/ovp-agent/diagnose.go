@@ -21,6 +21,7 @@ import (
 	"github.com/tsix2019/omniviewplus/agent/inventory"
 	"github.com/tsix2019/omniviewplus/agent/probe"
 	"github.com/tsix2019/omniviewplus/internal/clock"
+	"github.com/tsix2019/omniviewplus/proto/capability"
 	"github.com/tsix2019/omniviewplus/proto/meta"
 )
 
@@ -72,6 +73,9 @@ func diagnose(ctx context.Context, w io.Writer, cfg *config.Config, clk clock.Cl
 	// so that one run prints their data.
 	ds := deepSettingsFrom(cfg, true)
 	setupDeep(ctx, ds, clk)
+	// Also before any collector runs: the clients collector reads its
+	// options once, at its first use.
+	setupClients(cfg)
 	// diagnose never contacts the network: the router collector sends no
 	// echo request.
 	if err := setupRouter(ctx, cfg, clk, log, false, nil); err != nil {
@@ -101,15 +105,7 @@ func diagnose(ctx context.Context, w io.Writer, cfg *config.Config, clk clock.Cl
 	case <-ctx.Done():
 		return 1
 	}
-	samples := runner.Collect(ctx)
-	fmt.Fprintf(w, "\nsamples (%d):\n", len(samples))
-	for _, s := range samples {
-		name := s.Metric
-		if s.Label != "" {
-			name += "{" + s.Label + "}"
-		}
-		fmt.Fprintf(w, "  %-40s %s\n", name, strconv.FormatFloat(s.Value, 'f', -1, 64))
-	}
+	printSamples(w, runner.Collect(ctx))
 
 	fmt.Fprintln(w, "\nhardware inventory:")
 	printJSON(w, func() ([]byte, error) { return inventory.Hardware(ctx) })
@@ -127,6 +123,9 @@ func diagnose(ctx context.Context, w io.Writer, cfg *config.Config, clk clock.Cl
 			fmt.Fprintln(w, "  not supported")
 		case len(data) == 0:
 			fmt.Fprintln(w, "  (none yet)")
+		case s.SnapshotKind() == capability.KindClients:
+			// Users paste this output into public bug reports.
+			fmt.Fprintf(w, "  %s\n", clientsSummary(data))
 		default:
 			printJSON(w, func() ([]byte, error) { return data, nil })
 		}
@@ -137,6 +136,28 @@ func diagnose(ctx context.Context, w io.Writer, cfg *config.Config, clk clock.Cl
 	fmt.Fprintf(w, "\ncapabilities: %s\n", orNone(append(ext.Capabilities(), probeRunner.Capabilities()...)))
 	fmt.Fprintf(w, "system logs: %s\n", journalStatus(ds))
 	return 0
+}
+
+// printSamples lists samples. Per-client router traffic (client.*) is only
+// counted (see hiddenSample): users paste this output into public bug
+// reports.
+func printSamples(w io.Writer, samples []collector.Sample) {
+	fmt.Fprintf(w, "\nsamples (%d):\n", len(samples))
+	hidden := 0
+	for _, s := range samples {
+		if hiddenSample(s.Metric) {
+			hidden++
+			continue
+		}
+		name := s.Metric
+		if s.Label != "" {
+			name += "{" + s.Label + "}"
+		}
+		fmt.Fprintf(w, "  %-40s %s\n", name, strconv.FormatFloat(s.Value, 'f', -1, 64))
+	}
+	if hidden > 0 {
+		fmt.Fprintf(w, "  %-40s %d samples, not shown (LAN device identifiers)\n", "client.*", hidden)
+	}
 }
 
 // collectorStatus is "ok", or the unsupported metrics and why.

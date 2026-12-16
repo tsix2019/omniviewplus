@@ -24,6 +24,7 @@ import (
 
 	"github.com/tsix2019/omniviewplus/agent/collector"
 	"github.com/tsix2019/omniviewplus/internal/promtext"
+	"github.com/tsix2019/omniviewplus/proto/metrics"
 )
 
 // Limits of the responder.
@@ -96,14 +97,19 @@ func (e *Exporter) Update(samples []collector.Sample, at time.Time) {
 }
 
 // Write renders samples as text exposition, one family per metric.
+// Per-client router traffic (client.*) is never exported: its labels are the
+// MAC addresses of LAN devices, and the endpoint has no authentication.
 func Write(w io.Writer, samples []collector.Sample, atMS int64) error {
 	type item struct {
 		name string
 		s    collector.Sample
 	}
-	items := make([]item, len(samples))
-	for i, s := range samples {
-		items[i] = item{name: promtext.MetricName(s.Metric), s: s}
+	items := make([]item, 0, len(samples))
+	for _, s := range samples {
+		if metrics.IsClient(s.Metric) {
+			continue
+		}
+		items = append(items, item{name: promtext.MetricName(s.Metric), s: s})
 	}
 	// Stable: among duplicates of one series the first collected sample is kept.
 	sort.SliceStable(items, func(i, j int) bool {

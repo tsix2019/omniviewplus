@@ -109,6 +109,10 @@ func TestDiagnosePrintsSamplesAndInventory(t *testing.T) {
 	if len(collector.Unknown("router")) == 0 && !strings.Contains(out.String(), "\n  router ") {
 		t.Errorf("diagnose output lacks the router collector:\n%s", out)
 	}
+	// phase 5: so has the clients collector (preflight A14).
+	if len(collector.Unknown("clients")) == 0 && !strings.Contains(out.String(), "\n  clients ") {
+		t.Errorf("diagnose output lacks the clients collector:\n%s", out)
+	}
 }
 
 // buildLine is the "build:" line diagnose prints for this test binary.
