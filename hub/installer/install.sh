@@ -1653,7 +1653,9 @@ openwrt_has_binary_install() {
 }
 
 # openwrt_uninstall_packages: stops the service and removes the packages,
-# the LuCI translation first. Like opkg and apk themselves, this keeps the
+# each before the ones it depends on: the optional omniviewplus-agent-clients
+# (opkg refuses to remove omniviewplus-agent while it is installed, apk
+# leaves omniviewplus-agent in place), then the LuCI translation. Like opkg and apk themselves, this keeps the
 # changed /etc/config/omniviewplus and the device token in /etc/omniviewplus
 # (P3-c); openwrt_purge removes them. The init script is the package's,
 # root's file; ovp-agent is never run.
@@ -1663,7 +1665,7 @@ openwrt_uninstall_packages() {
     try "$init" stop
     try "$init" disable
   fi
-  for p in luci-i18n-omniviewplus-zh-cn luci-app-omniviewplus omniviewplus-agent; do
+  for p in omniviewplus-agent-clients luci-i18n-omniviewplus-zh-cn luci-app-omniviewplus omniviewplus-agent; do
     pkg_installed "$p" || continue
     if [ "$PM" = apk ]; then
       apk del "$p" || die "apk del $p failed"

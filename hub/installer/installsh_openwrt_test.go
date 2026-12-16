@@ -78,7 +78,15 @@ case "$1" in
     [ "$1" != --noaction ] || { shift; sim "$@"; }
     for p in "$@"; do pkg_add "$p"; done
     ;;
-  remove) pkg_del "$2" ;;
+  remove)
+    # Like opkg, a package another installed package depends on is not
+    # removed: omniviewplus-agent-clients depends on omniviewplus-agent.
+    if [ "$2" = omniviewplus-agent ] && [ -f "$R/.pkg/omniviewplus-agent-clients" ]; then
+      echo " * print_dependents_warning: Package omniviewplus-agent is depended upon by packages:" >&2
+      exit 255
+    fi
+    pkg_del "$2"
+    ;;
   list-installed) [ ! -f "$R/.pkg/$2" ] || echo "$2 - 9.9.9-r1" ;;
   *) exit 1 ;;
 esac
@@ -93,7 +101,14 @@ case "$1" in
     [ "$1" != -s ] || { shift; sim "$@"; }
     for p in "$@"; do pkg_add "$p"; done
     ;;
-  del) pkg_del "$2" ;;
+  del)
+    # Like apk, a package another installed package depends on stays
+    # installed: it only leaves the world file, and apk del succeeds.
+    if [ "$2" = omniviewplus-agent ] && [ -f "$R/.pkg/omniviewplus-agent-clients" ]; then
+      exit 0
+    fi
+    pkg_del "$2"
+    ;;
   info) [ "$2" = -e ] && [ -f "$R/.pkg/$3" ] || exit 1 ;;
   *) exit 1 ;;
 esac
@@ -1251,6 +1266,41 @@ func TestInstallShOpenWrtUninstallPurge(t *testing.T) {
 		o.gone(t, p)
 	}
 	o.exists(t, "etc/config")
+}
+
+// The optional omniviewplus-agent-clients depends on omniviewplus-agent, so
+// --uninstall removes it first: opkg refuses to remove a package another
+// one depends on, and apk leaves it installed.
+func TestInstallShOpenWrtUninstallClientsPackage(t *testing.T) {
+	for _, c := range []struct{ pm, arch string }{{"opkg", "mipsel_24kc"}, {"apk", "riscv64_generic"}} {
+		t.Run(c.pm, func(t *testing.T) {
+			o := installedOpenWrt(t, c.pm, c.arch, true)
+			mustWrite(t, o.path(".pkg/omniviewplus-agent-clients"), "", 0o644)
+			r := o.install(t, "--uninstall")
+			if r.code != 0 {
+				t.Fatalf("uninstall: exit %d\n%s", r.code, r.out)
+			}
+			remove := "opkg remove "
+			if c.pm == "apk" {
+				remove = "apk del "
+			}
+			if !inOrder(r.cmds,
+				"init stop",
+				remove+"omniviewplus-agent-clients",
+				remove+"luci-app-omniviewplus",
+				remove+"omniviewplus-agent",
+			) {
+				t.Errorf("omniviewplus-agent-clients was not removed first:\n%s", r.cmds)
+			}
+			for _, p := range []string{".pkg/omniviewplus-agent-clients", ".pkg/omniviewplus-agent", "usr/bin/ovp-agent", "usr/share/ovp-agent/install-type"} {
+				o.gone(t, p)
+			}
+			o.exists(t, "etc/config/omniviewplus")
+			if r.agent != "" {
+				t.Errorf("--uninstall ran ovp-agent: %q", r.agent)
+			}
+		})
+	}
 }
 
 func TestInstallShOpenWrtUninstallApk(t *testing.T) {
