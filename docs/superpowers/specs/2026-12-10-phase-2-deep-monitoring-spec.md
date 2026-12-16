@@ -574,6 +574,6 @@ func ExpectedInterval(name string) time.Duration
 
 ### 最终审查（2026-12-12）
 
-- **D48** 采集端 10 MiB 的上限是为小闪存的路由器和 NAS 设定的。macOS 是桌面平台，darwin/amd64 与 darwin/arm64 改用 11 MiB（11,534,336 字节），与 mips/mipsle 相同；其余目标仍为 10,485,760 字节。CI 构建并检查 GoReleaser 的全部 11 个采集端目标。总体设计 §4.4 与第 1 期规格第 18 节的验收标准 4 有对应的修订说明。
+- **D48** 采集端 10 MiB 的上限是为小闪存的路由器和 NAS 设定的。macOS 是桌面平台，darwin/amd64 与 darwin/arm64 改用 11 MiB（11,534,336 字节），与 mips/mipsle 相同；其余目标仍为 10,485,760 字节。CI 构建并检查 GoReleaser 的全部 11 个采集端目标（修订 2026-12-16：p5-03 Task 15 加入 freebsd/amd64 后为 12 个，`internal/agentsize` 读取 `agent` 与 `agent-*` 全部构建；freebsd/amd64 用 10 MiB 上限）。总体设计 §4.4 与第 1 期规格第 18 节的验收标准 4 有对应的修订说明。
 - **D49** 至今没有任何发布，release-please 会把第一个版本标成 0.1.0。首次公开发布定为 **v0.4.0**：发布时由维护者向 `main` 推送一个带 `Release-As: 0.4.0` 脚注的提交。这一步列入发布前核对清单，各验证记录中的发布说明要点合并为一份 v0.4.0 清单（`docs/verification/v0.4-carryovers.md`）。
 - **D50** 路线图第 2 期的「容器异常」告警（v0.2）和「告警合并摘要」（v0.3）推迟到第 5 期，按反馈排序，本期不实现。见 §1 的修订说明与路线图。

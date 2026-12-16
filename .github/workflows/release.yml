@@ -8,10 +8,11 @@ on:
 permissions: {}
 
 env:
-  # Lines GoReleaser writes to SHA256SUMS: 11 agent and 6 hub archives, plus
-  # the 11 uncompressed agents the hub bundles (checksum.extra_files, plan
-  # p2-07 D31), which agents verify pushed upgrades against.
-  GORELEASER_SUMS: 28
+  # Lines GoReleaser writes to SHA256SUMS: 12 agent and 6 hub archives, plus
+  # the 12 uncompressed agents the hub bundles (checksum.extra_files, plan
+  # p2-07 D31), which agents verify pushed upgrades against. The 12 agents
+  # include freebsd/amd64 (plan p5-03, Task 15).
+  GORELEASER_SUMS: 30
 
 concurrency:
   group: release-${{ github.ref }}
@@ -293,9 +294,9 @@ jobs:
           grep -E '^[0-9a-f]{64}  ovp-agent_[^ /]+_windows_amd64\.exe$' published/SHA256SUMS
           # The signed hashes of the uncompressed agents are those of the files
           # in build/agents/, which the hub archives and images bundle.
-          test "$(find build/agents -maxdepth 1 -name 'ovp-agent_*' -type f | wc -l)" -eq 11
+          test "$(find build/agents -maxdepth 1 -name 'ovp-agent_*' -type f | wc -l)" -eq 12
           (cd build/agents && sha256sum ovp-agent_*) | sort -k2 |
-            diff - <(grep -E '  ovp-agent_[^ ]+_(linux|windows|darwin)_[a-z0-9]+(\.exe)?$' published/SHA256SUMS | sort -k2)
+            diff - <(grep -E '  ovp-agent_[^ ]+_(linux|windows|darwin|freebsd)_[a-z0-9]+(\.exe)?$' published/SHA256SUMS | sort -k2)
 
       # The manifests GoReleaser just wrote (not release assets, not in
       # SHA256SUMS): every download must be an agent archive of this tag with

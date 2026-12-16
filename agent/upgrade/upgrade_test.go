@@ -557,6 +557,7 @@ func TestHandleMatchesReleaseFileNamesOfThePlatform(t *testing.T) {
 	for _, c := range []struct{ goos, goarch, name string }{
 		{"linux", ghrelease.ArchName("arm"), "ovp-agent_0.2.0_linux_armv7"},
 		{"windows", "amd64", "ovp-agent_0.2.0_windows_amd64.exe"},
+		{"freebsd", "amd64", "ovp-agent_0.2.0_freebsd_amd64"},
 	} {
 		g.goos, g.goarch = c.goos, c.goarch
 		got, name, err := g.resolve("/dl/"+c.name, "0.2.0")
@@ -567,6 +568,10 @@ func TestHandleMatchesReleaseFileNamesOfThePlatform(t *testing.T) {
 	g.goos, g.goarch = "linux", "armv7"
 	if _, _, err := g.resolve("/dl/ovp-agent_0.2.0_linux_amd64", "0.2.0"); err == nil {
 		t.Error("an amd64 file was accepted on armv7")
+	}
+	g.goos, g.goarch = "freebsd", "amd64"
+	if _, _, err := g.resolve("/dl/ovp-agent_0.2.0_linux_amd64", "0.2.0"); err == nil {
+		t.Error("a linux file was accepted on freebsd")
 	}
 }
 

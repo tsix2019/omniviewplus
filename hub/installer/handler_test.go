@@ -262,6 +262,31 @@ func TestDownloadServesWhitelistedAgentFiles(t *testing.T) {
 	}
 }
 
+// The release bundles ovp-agent_<v>_freebsd_amd64 in the hub archive (Task
+// 15); /dl/ serves and lists it like the other agents, and install.sh
+// downloads exactly that name on FreeBSD.
+func TestDownloadServesFreeBSDAgent(t *testing.T) {
+	mux, repo := newRepoMux(t, "", "0.2.0")
+	src := t.TempDir()
+	name := "ovp-agent_0.2.0_freebsd_amd64"
+	if err := os.WriteFile(filepath.Join(src, name), []byte("agent-freebsd"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.Import(src); err != nil {
+		t.Fatal(err)
+	}
+	rec := get(mux, "/dl/"+name, "")
+	if rec.Code != http.StatusOK || rec.Body.String() != "agent-freebsd" {
+		t.Fatalf("status = %d, body = %q", rec.Code, rec.Body.String())
+	}
+	if cd := rec.Header().Get("Content-Disposition"); cd != "attachment; filename="+name {
+		t.Errorf("Content-Disposition = %q", cd)
+	}
+	if sums := get(mux, "/dl/SHA256SUMS", "").Body.String(); !strings.Contains(sums, "  "+name+"\n") {
+		t.Errorf("SHA256SUMS does not list %s:\n%s", name, sums)
+	}
+}
+
 func TestDownloadRange(t *testing.T) {
 	mux := newMux(t, "", "0.2.0")
 	rec := do(mux, http.MethodGet, "/dl/ovp-agent_0.2.0_linux_amd64", "", map[string]string{"Range": "bytes=6-"})
@@ -300,7 +325,9 @@ func TestDownloadRejectsEverythingElse(t *testing.T) {
 	for _, path := range []string{
 		"/dl/ovp-agent_0.1.0_linux_amd64",     // exists, but older than the hub
 		"/dl/ovp-agent_0.2.0_linux_arm64",     // valid name, not in the repository
-		"/dl/ovp-agent_0.2.0_freebsd_amd64",   // unknown platform
+		"/dl/ovp-agent_0.2.0_netbsd_amd64",    // unknown platform
+		"/dl/ovp-agent_0.2.0_freebsd_amd64",   // valid name, not in the repository
+		"/dl/ovp-agent_0.2.0_freebsd_arm64",   // freebsd is built for amd64 only
 		"/dl/ovp-agent_0.2.0_linux_s390x",     // unknown architecture
 		"/dl/ovp-agent_0.2.0_windows_amd64",   // windows without .exe
 		"/dl/ovp-agent_0.2.0_linux_amd64.exe", // .exe on linux

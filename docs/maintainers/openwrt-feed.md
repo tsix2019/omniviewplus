@@ -95,7 +95,7 @@ OpenWrt packages (decision P3-v). `release.yml` checks them first:
 
 - Both pins all zeros (the placeholder): the release has no OpenWrt packages.
   The run shows the warning "OpenWrt packages skipped: the feed key pins in
-  install.sh are placeholders", `SHA256SUMS` keeps GoReleaser's 28 lines, and
+  install.sh are placeholders", `SHA256SUMS` keeps GoReleaser's 30 lines, and
   the release is published as usual. Routers that install from its hub get
   the plain binary anyway.
 - Both pins set: the OpenWrt packages are required. A missing or wrong

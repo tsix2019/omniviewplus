@@ -12,11 +12,13 @@ builds:
   - id: agent
     main: ./agent/cmd/ovp-agent
     binary: ovp-agent
-    env:
+    # The anchors are reused by the agent-freebsd build below, so that both
+    # build the agent the same way (internal/agentsize checks that).
+    env: &agent-env
       - CGO_ENABLED=0
-    flags:
+    flags: &agent-flags
       - -trimpath
-    ldflags:
+    ldflags: &agent-ldflags
       - -s -w
       - -X github.com/tsix2019/omniviewplus/proto/meta.Version={{ .Version }}
       - -X github.com/tsix2019/omniviewplus/proto/meta.Commit={{ .ShortCommit }}
@@ -61,7 +63,7 @@ builds:
         goarch: mipsle
       - goos: darwin
         goarch: mips
-    hooks:
+    hooks: &agent-hooks
       post:
         # Copy each agent to build/agents/ovp-agent_<version>_<os>_<arch>[.exe]
         # so the hub archive and image can bundle it. GOOS/GOARCH are reset so
@@ -70,6 +72,23 @@ builds:
           env:
             - GOOS={{ .Runtime.Goos }}
             - GOARCH={{ .Runtime.Goarch }}
+
+  # FreeBSD (plan p5-03, Task 15): its own id, so that the Homebrew cask, the
+  # Scoop manifest and the WinGet manifests, which select ids: [agent], stay
+  # as they are. Everything else is the agent build's (the anchors above):
+  # the same flags, the commit-date ldflags (D46) and the post hook that
+  # bundles ovp-agent_<version>_freebsd_amd64 into build/agents.
+  - id: agent-freebsd
+    main: ./agent/cmd/ovp-agent
+    binary: ovp-agent
+    env: *agent-env
+    flags: *agent-flags
+    ldflags: *agent-ldflags
+    goos:
+      - freebsd
+    goarch:
+      - amd64
+    hooks: *agent-hooks
 
   - id: hub
     main: ./hub/cmd/ovp-hub
@@ -113,6 +132,18 @@ archives:
       - goos: windows
         formats:
           - zip
+    files:
+      - LICENSE*
+      - NOTICE*
+
+  # ovp-agent_<version>_freebsd_amd64.tar.gz, the file install.sh downloads
+  # from GitHub on FreeBSD.
+  - id: agent-freebsd
+    ids:
+      - agent-freebsd
+    name_template: "ovp-agent_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    formats:
+      - tar.gz
     files:
       - LICENSE*
       - NOTICE*

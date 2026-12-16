@@ -509,6 +509,11 @@ func TestParseAgentFileName(t *testing.T) {
 		"ovp-agent_0.2.0_windows_mips.exe", // never built
 		"ovp-agent_0.2.0_windows_386.exe",
 		"ovp-agent_0.2.0_darwin_riscv64",
+		"ovp-agent_0.2.0_freebsd_amd64.exe", // .exe only on windows
+		"ovp-agent_0.2.0_freebsd_arm64",     // only freebsd/amd64 is built
+		"ovp-agent_0.2.0_freebsd_armv7",
+		"ovp-agent_0.2.0_netbsd_amd64",
+		"ovp-agent_0.2.0_FreeBSD_amd64",
 		"ovp-agent_notaversion_linux_amd64",
 		"ovp-agent_v0.2.0_linux_amd64", // versions are stored without the "v"
 		"ovp-agent_V0.2.0_linux_amd64",
@@ -536,7 +541,8 @@ func TestParseAgentFileName(t *testing.T) {
 			t.Errorf("ParseAgentFileName(%q) accepted a bad name", bad)
 		}
 	}
-	if !ghrelease.IsAgentTarget("linux", "armv7") || ghrelease.IsAgentTarget("linux", "arm") || ghrelease.IsAgentTarget("windows", "mips") {
+	if !ghrelease.IsAgentTarget("linux", "armv7") || ghrelease.IsAgentTarget("linux", "arm") || ghrelease.IsAgentTarget("windows", "mips") ||
+		!ghrelease.IsAgentTarget("freebsd", "amd64") || ghrelease.IsAgentTarget("freebsd", "arm64") {
 		t.Error("IsAgentTarget disagrees with the released targets")
 	}
 }
@@ -546,6 +552,7 @@ func TestAgentFileName(t *testing.T) {
 		{"0.2.0", "linux", "armv7", "ovp-agent_0.2.0_linux_armv7"},
 		{"0.2.0", "windows", "amd64", "ovp-agent_0.2.0_windows_amd64.exe"},
 		{"1.0.0-rc.1", "darwin", "arm64", "ovp-agent_1.0.0-rc.1_darwin_arm64"},
+		{"0.7.0", "freebsd", "amd64", "ovp-agent_0.7.0_freebsd_amd64"},
 	} {
 		got := ghrelease.AgentFileName(c.version, c.goos, c.arch)
 		if got != c.want {

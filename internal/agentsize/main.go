@@ -4,7 +4,9 @@
 //	go run ./internal/agentsize [-config .goreleaser.yaml] [-out DIR]
 //
 // The target list, flags and ldflags come from the "agent" build of the
-// GoReleaser config, so CI checks exactly what a release ships. Template
+// GoReleaser config and from every "agent-*" build (agent-freebsd, kept
+// separate so that the package managers, which select ids: [agent], do not
+// pick it up), so CI checks exactly what a release ships. Template
 // values in ldflags ({{ .Version }} and the like) are replaced by a fixed
 // ten-character stand-in, close to the length of the real values.
 //
@@ -14,7 +16,8 @@
 // a desktop target (decision D48), and for linux/amd64, a PC and server
 // target that outgrew 10 MiB with the phase-5 system logs (P5 user decision
 // 2); 10 MiB for every other target, which includes the small-flash routers
-// and NAS devices the limit is for.
+// and NAS devices the limit is for, and freebsd/amd64 (10,055,852 bytes
+// when it was added in p5-03 Task 15).
 package main
 
 import (
@@ -122,6 +125,29 @@ func agentBuild(raw []byte) (grBuild, error) {
 	return grBuild{}, errors.New("no build with id \"agent\"")
 }
 
+// agentBuilds returns the build with id "agent" followed by every build
+// whose id starts with "agent-", in file order. The "agent" build must exist.
+func agentBuilds(raw []byte) ([]grBuild, error) {
+	var c grConfig
+	if err := yaml.Unmarshal(raw, &c); err != nil {
+		return nil, err
+	}
+	var base []grBuild
+	var more []grBuild
+	for _, b := range c.Builds {
+		switch {
+		case b.ID == "agent":
+			base = append(base, b)
+		case strings.HasPrefix(b.ID, "agent-"):
+			more = append(more, b)
+		}
+	}
+	if len(base) == 0 {
+		return nil, errors.New("no build with id \"agent\"")
+	}
+	return append(base, more...), nil
+}
+
 // targets expands the build matrix the way GoReleaser does: every goos and
 // goarch pair, one target per goarm for arm and per gomips for mips and
 // mipsle, minus the ignored combinations.
@@ -181,7 +207,7 @@ func main() {
 func run(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("agentsize", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	config := fs.String("config", ".goreleaser.yaml", "GoReleaser config to read the agent build from")
+	config := fs.String("config", ".goreleaser.yaml", "GoReleaser config to read the agent builds from")
 	out := fs.String("out", "build/agentsize", "directory for the built binaries")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -191,15 +217,26 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "agentsize:", err)
 		return 1
 	}
-	b, err := agentBuild(raw)
+	builds, err := agentBuilds(raw)
 	if err != nil {
 		fmt.Fprintf(stderr, "agentsize: %s: %v\n", *config, err)
 		return 1
 	}
-	targets := b.targets()
-	if len(targets) == 0 {
-		fmt.Fprintf(stderr, "agentsize: %s: the agent build has no targets\n", *config)
-		return 1
+	// Each target keeps the build it comes from: its flags and ldflags.
+	type job struct {
+		b grBuild
+		t target
+	}
+	var jobs []job
+	for _, b := range builds {
+		ts := b.targets()
+		if len(ts) == 0 {
+			fmt.Fprintf(stderr, "agentsize: %s: the %s build has no targets\n", *config, b.ID)
+			return 1
+		}
+		for _, t := range ts {
+			jobs = append(jobs, job{b, t})
+		}
 	}
 	if err := os.MkdirAll(*out, 0o755); err != nil {
 		fmt.Fprintln(stderr, "agentsize:", err)
@@ -207,7 +244,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "%-16s %12s %12s %10s\n", "target", "bytes", "limit", "headroom")
 	failed := 0
-	for _, t := range targets {
+	for _, j := range jobs {
+		b, t := j.b, j.t
 		path := filepath.Join(*out, t.File())
 		cmdArgs := append([]string{"build"}, b.Flags...)
 		cmdArgs = append(cmdArgs, "-ldflags", b.ldflags(), "-o", path, b.Main)
@@ -231,9 +269,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "%-16s %12d %12d %10d%s\n", t.Name(), fi.Size(), t.Limit(), t.Limit()-fi.Size(), mark)
 	}
 	if failed > 0 {
-		fmt.Fprintf(stderr, "agentsize: %d of %d targets are over their size limit\n", failed, len(targets))
+		fmt.Fprintf(stderr, "agentsize: %d of %d targets are over their size limit\n", failed, len(jobs))
 		return 1
 	}
-	fmt.Fprintf(stdout, "all %d agent targets are within their size limits\n", len(targets))
+	fmt.Fprintf(stdout, "all %d agent targets are within their size limits\n", len(jobs))
 	return 0
 }

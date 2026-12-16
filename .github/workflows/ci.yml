@@ -134,7 +134,7 @@ jobs:
             echo "::endgroup::"
           }
           for t in linux/amd64 linux/arm64 linux/arm linux/386 linux/riscv64 linux/mipsle linux/mips \
-                   windows/amd64 windows/arm64 darwin/amd64 darwin/arm64; do
+                   windows/amd64 windows/arm64 darwin/amd64 darwin/arm64 freebsd/amd64; do
             build "${t%/*}" "${t#*/}" ./agent/cmd/ovp-agent
           done
           for t in linux/amd64 linux/arm64 linux/arm windows/amd64 darwin/amd64 darwin/arm64; do
@@ -162,9 +162,10 @@ jobs:
           sudo apt-get install -y --no-install-recommends qemu-user
       # Acceptance criterion 4 with decision D48 and P5 user decision 2:
       # linux/mips and linux/mipsle at most 12 MiB (P5-o), darwin and
-      # linux/amd64 at most 11 MiB, every other target at most 10 MiB. The targets,
-      # flags and ldflags are read from the agent build in .goreleaser.yaml,
-      # so all 11 release agents are built and checked.
+      # linux/amd64 at most 11 MiB, every other target (freebsd/amd64 too) at
+      # most 10 MiB. The targets, flags and ldflags are read from the agent
+      # and agent-* builds in .goreleaser.yaml, so all 12 release agents are
+      # built and checked.
       - name: Build every release agent and check its size
         run: go run ./internal/agentsize -config .goreleaser.yaml -out build/agentsize
       - name: Run ovp-agent under QEMU
@@ -347,9 +348,10 @@ jobs:
       - name: Check the artifacts
         run: |
           set -eu
-          test "$(find dist -maxdepth 1 -name 'ovp-agent_*' \( -name '*.tar.gz' -o -name '*.zip' \) | wc -l)" -eq 11
+          test "$(find dist -maxdepth 1 -name 'ovp-agent_*' \( -name '*.tar.gz' -o -name '*.zip' \) | wc -l)" -eq 12
           test "$(find dist -maxdepth 1 -name 'ovp-hub_*' \( -name '*.tar.gz' -o -name '*.zip' \) | wc -l)" -eq 6
-          # 11 agent and 6 hub archives, plus the 11 uncompressed agents the
+          ls dist/ovp-agent_*_freebsd_amd64.tar.gz
+          # 12 agent and 6 hub archives, plus the 12 uncompressed agents the
           # hub bundles (checksum.extra_files, plan p2-07 D31): the one
           # number, GORELEASER_SUMS at the top of release.yml.
           sums=$(sed -n 's/^  GORELEASER_SUMS: \([0-9][0-9]*\)$/\1/p' .github/workflows/release.yml)
@@ -357,13 +359,15 @@ jobs:
           test "$(wc -l < dist/SHA256SUMS)" -eq "$sums"
           grep -E '^[0-9a-f]{64}  ovp-agent_[^ /]+_linux_amd64$' dist/SHA256SUMS
           grep -E '^[0-9a-f]{64}  ovp-agent_[^ /]+_windows_amd64\.exe$' dist/SHA256SUMS
-          test "$(find build/agents -maxdepth 1 -name 'ovp-agent_*' -type f | wc -l)" -eq 11
+          grep -E '^[0-9a-f]{64}  ovp-agent_[^ /]+_freebsd_amd64$' dist/SHA256SUMS
+          test "$(find build/agents -maxdepth 1 -name 'ovp-agent_*' -type f | wc -l)" -eq 12
           (cd build/agents && sha256sum ovp-agent_*) | sort -k2 |
-            diff - <(grep -E '  ovp-agent_[^ ]+_(linux|windows|darwin)_[a-z0-9]+(\.exe)?$' dist/SHA256SUMS | sort -k2)
+            diff - <(grep -E '  ovp-agent_[^ ]+_(linux|windows|darwin|freebsd)_[a-z0-9]+(\.exe)?$' dist/SHA256SUMS | sort -k2)
           for arch in amd64 arm64 armv7 386 riscv64 mipsle mips; do
             ls dist/ovp-agent_*_linux_"$arch".tar.gz
           done
-          test "$(tar -tzf dist/ovp-hub_*_linux_amd64.tar.gz | grep -c '^agents/ovp-agent_')" -eq 11
+          test "$(tar -tzf dist/ovp-hub_*_linux_amd64.tar.gz | grep -c '^agents/ovp-agent_')" -eq 12
+          tar -tzf dist/ovp-hub_*_linux_amd64.tar.gz | grep -q '^agents/ovp-agent_.*_freebsd_amd64$'
           tar -tzf dist/ovp-hub_*_linux_amd64.tar.gz | grep -qx 'deploy/ovp-hub.service'
       # The manifests GoReleaser generates (phase 3 plan 4, decision P3-l),
       # checked the way release.yml checks them before they are kept and

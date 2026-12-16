@@ -52,7 +52,7 @@ func AgentFileName(version, goos, arch string) string {
 	return BinaryName("ovp-agent_"+version+"_"+goos+"_"+arch, goos)
 }
 
-var agentFileRe = regexp.MustCompile(`^ovp-agent_([0-9A-Za-z.+-]+)_(linux|windows|darwin)_(amd64|arm64|armv7|386|riscv64|mipsle|mips)(\.exe)?$`)
+var agentFileRe = regexp.MustCompile(`^ovp-agent_([0-9A-Za-z.+-]+)_(linux|windows|darwin|freebsd)_(amd64|arm64|armv7|386|riscv64|mipsle|mips)(\.exe)?$`)
 
 // agentTargets are the os/arch pairs the release builds the agent for.
 var agentTargets = map[string]bool{
@@ -60,6 +60,7 @@ var agentTargets = map[string]bool{
 	"linux/riscv64": true, "linux/mipsle": true, "linux/mips": true,
 	"windows/amd64": true, "windows/arm64": true,
 	"darwin/amd64": true, "darwin/arm64": true,
+	"freebsd/amd64": true, // its own build id, agent-freebsd (.goreleaser.yaml)
 }
 
 // IsAgentTarget reports whether the release builds the agent for goos and

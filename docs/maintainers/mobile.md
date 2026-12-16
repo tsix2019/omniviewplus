@@ -85,7 +85,7 @@ When the pin is set, the release workflow:
    `OVP_RELEASE_SIGNING_KEY`, uploads the APK, the IPA, `SHA256SUMS` and its
    signature to the draft, and verifies everything it downloads back
    (`scripts/release-publish.sh`). GoReleaser's own lines stay
-   `GORELEASER_SUMS` (28).
+   `GORELEASER_SUMS` (30).
 
 The app's update check (direct channel) trusts an APK only if
 `SHA256SUMS.sig` verifies against the public key built into the app (the

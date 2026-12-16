@@ -282,6 +282,7 @@ func TestParseAgentFileNameOnlyAcceptsBuiltTargets(t *testing.T) {
 		"ovp-agent_0.2.0_linux_386", "ovp-agent_0.2.0_linux_riscv64", "ovp-agent_0.2.0_linux_mipsle",
 		"ovp-agent_0.2.0_linux_mips", "ovp-agent_0.2.0_windows_amd64.exe", "ovp-agent_0.2.0_windows_arm64.exe",
 		"ovp-agent_0.2.0_darwin_amd64", "ovp-agent_0.2.0_darwin_arm64", "ovp-agent_1.0.0-rc.1_linux_amd64",
+		"ovp-agent_0.2.0_freebsd_amd64",
 	} {
 		if _, _, _, ok := ParseAgentFileName(good); !ok {
 			t.Errorf("ParseAgentFileName(%q) rejected a released target", good)
@@ -291,7 +292,8 @@ func TestParseAgentFileNameOnlyAcceptsBuiltTargets(t *testing.T) {
 		"ovp-agent_0.2.0_windows_mips.exe", // never built
 		"ovp-agent_0.2.0_windows_386.exe",
 		"ovp-agent_0.2.0_darwin_riscv64",
-		"ovp-agent_v0.2.0_linux_amd64", // versions are stored without the "v"
+		"ovp-agent_0.2.0_freebsd_arm64", // FreeBSD is built for amd64 only
+		"ovp-agent_v0.2.0_linux_amd64",  // versions are stored without the "v"
 		".tmp-123",
 	} {
 		if _, _, _, ok := ParseAgentFileName(bad); ok {
