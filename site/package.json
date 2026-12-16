@@ -9,13 +9,17 @@
   },
   "scripts": {
     "sync": "node scripts/sync-openapi.mjs",
-    "dev": "node scripts/sync-openapi.mjs && vitepress dev",
-    "build": "node scripts/sync-openapi.mjs && vitepress build",
+    "dev": "node scripts/sync-openapi.mjs && node scripts/gen-zh-tw.mjs pages && vitepress dev",
+    "build": "node scripts/sync-openapi.mjs && node scripts/gen-zh-tw.mjs pages && vitepress build",
     "preview": "vitepress preview",
-    "check": "node scripts/check-meta.mjs && node scripts/check-docs.mjs",
-    "test": "node --test \"scripts/*.test.mjs\""
+    "check": "node scripts/check-meta.mjs && node scripts/gen-zh-tw.mjs pages && node scripts/check-docs.mjs",
+    "test": "node --test \"scripts/*.test.mjs\"",
+    "zh-tw:json": "node scripts/gen-zh-tw.mjs json",
+    "zh-tw:pages": "node scripts/gen-zh-tw.mjs pages",
+    "zh-tw:check": "node scripts/gen-zh-tw.mjs check"
   },
   "devDependencies": {
+    "opencc-js": "1.4.2",
     "vitepress": "1.6.4",
     "vitepress-openapi": "0.2.23",
     "vue": "^3.5.13",

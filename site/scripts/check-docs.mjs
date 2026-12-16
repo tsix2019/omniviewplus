@@ -332,7 +332,9 @@ for (const page of PAGES) {
 }
 
 // 2. No page exists in only one language.
-const all = listMarkdown(siteDir)
+// zh-TW/ is generated from zh/ (scripts/gen-zh-tw.mjs pages) and not checked
+// here until the site registers the zh-TW locale.
+const all = listMarkdown(siteDir).filter((p) => !p.startsWith('zh-TW/'))
 const en = new Set(all.filter((p) => !p.startsWith('zh/')))
 const zh = new Set(all.filter((p) => p.startsWith('zh/')).map((p) => p.slice(3)))
 for (const p of en) if (!zh.has(p)) problems.push(`${p}: no Chinese counterpart at zh/${p}`)

@@ -31,6 +31,8 @@ site/node_modules/
 site/.vitepress/dist/
 site/.vitepress/cache/
 site/.vitepress/generated/
+# Traditional Chinese pages, generated from site/zh/ by site/scripts/gen-zh-tw.mjs
+site/zh-TW/
 _linkcheck/
 
 # OpenWrt feed signing keys: private keys never belong in the repository

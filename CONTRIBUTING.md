@@ -144,7 +144,7 @@ Locales: `en` (the source), `zh-CN`, `zh-TW`, `ja`.
 - `en` and `zh-CN` must contain exactly the same keys. A pull request that adds a string adds it to both.
 - `zh-TW` and `ja` may lack keys; the app shows English for them and CI prints a warning. Keys that do not exist in `en.json`, empty strings and placeholders that differ from English fail.
 
-**Traditional Chinese** is generated from Simplified Chinese with [OpenCC](https://github.com/nk2028/opencc-js) (Taiwan standard with phrase conversion). Do not edit `zh-TW.json` directly: put corrections in `zh-TW.overrides.json` next to it (same nesting, only the keys you correct) and run `pnpm --dir site run zh-tw:json`. Website pages under `site/zh-TW/` are generated from `site/zh/` at build time.
+**Traditional Chinese** is generated from Simplified Chinese with [OpenCC](https://github.com/nk2028/opencc-js) (Taiwan standard with phrase conversion). Do not edit `zh-TW.json` directly: put corrections in `zh-TW.overrides.json` next to it (same nesting, only the keys you correct) and run `pnpm --dir site run zh-tw:json`. CI runs `pnpm --dir site run zh-tw:check`, which fails when the committed `zh-TW.json` differs from the generated output, so commit the regenerated file together with any change to `zh-CN.json` or the overrides. Website pages under `site/zh-TW/` are generated from `site/zh/` at build time.
 
 **Japanese** was drafted by machine translation and is labelled as a draft. Corrections by native speakers are very welcome: edit `ja.json` or the pages under `site/ja/`. Pages that do not exist in `site/ja/` link to the English page.
 

@@ -1,0 +1,44 @@
+{
+  "device": {
+    "chart": {
+      "nic": "網路卡：{name}"
+    }
+  },
+  "inventory": {
+    "nics": "網路卡",
+    "partitions": "分割區"
+  },
+  "rules": {
+    "labelHint": "留空：合計或無標籤的序列。*：每個標籤（掛載點、網路卡、磁碟）分別判斷。"
+  },
+  "probeHub": {
+    "kinds": {
+      "process": "處理程序"
+    },
+    "kindHelp": {
+      "process": "檢查裝置上是否有該處理程序在執行。"
+    },
+    "field": {
+      "targetProcess": "處理程序名稱"
+    }
+  },
+  "traffic": {
+    "form": {
+      "iface": "網路卡",
+      "ifaceHelp": "留空則統計全部物理網路卡。"
+    },
+    "errors": {
+      "iface": "網路卡名稱最多 128 位元組（UTF-8）。"
+    }
+  },
+  "maintenance": {
+    "title": "維護時段",
+    "intro": "週期性靜默：在時段內（每天或選定的星期幾），範圍內的告警不傳送通知。",
+    "add": "新增時段",
+    "empty": "沒有維護時段。",
+    "dialogTitle": "新建維護時段",
+    "tzHint": "夏令時切換的那一天，時段可能短一小時或長一小時。",
+    "inWindow": "時段中",
+    "created": "已新增維護時段。"
+  }
+}

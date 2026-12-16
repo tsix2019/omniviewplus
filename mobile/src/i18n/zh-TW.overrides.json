@@ -1,0 +1,14 @@
+{
+  "device": {
+    "interfaces": "網路卡",
+    "hwNic": "網路卡 {{name}}"
+  },
+  "probe": {
+    "kindProcess": "處理程序"
+  },
+  "update": {
+    "failedNetwork": "無法連線 GitHub。請檢查網路，或設定下載鏡像。",
+    "failedDownload": "下載失敗。請檢查網路或鏡像地址。",
+    "mirror": "下載鏡像"
+  }
+}
