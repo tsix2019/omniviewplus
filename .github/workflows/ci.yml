@@ -244,7 +244,7 @@ jobs:
           # mobile release checks (mobile.yml).
           shellcheck -s sh scripts/release-version.sh scripts/tree-digest.sh scripts/check-action-pins.sh \
             scripts/check-openwrt-assets.sh scripts/release-publish.sh scripts/test-release-helpers.sh scripts/test-release-publish.sh \
-            scripts/mobile-release.sh scripts/check-relay-url.sh scripts/build.sh
+            scripts/mobile-release.sh scripts/check-relay-url.sh scripts/build.sh scripts/freebsd-service-check.sh
       - name: Syntax check with dash and busybox ash
         run: |
           set -eu

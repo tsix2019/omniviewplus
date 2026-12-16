@@ -1,22 +1,11 @@
 # Runs the agent's tests and an rc.d install/start/restart/uninstall check in a
 # FreeBSD virtual machine. The VM is slow and costs minutes, so it runs only
-# when started by hand or when a FreeBSD-relevant file changes in a pull
-# request, never on every push. NOT RUN YET: GitHub Actions minutes were
-# exhausted when it was written, so nothing here is verified
-# (docs/verification/p5-freebsd.md).
+# when started by hand (Actions > FreeBSD > Run workflow), never on a push or
+# a pull request. NOT RUN YET: GitHub Actions minutes were exhausted when it
+# was written, so nothing here is verified (docs/verification/p5-freebsd.md).
 name: FreeBSD
 
 on:
-  pull_request:
-    paths:
-      - 'agent/**'
-      - 'proto/**'
-      - 'hub/installer/**'
-      - 'hub/update/**'
-      - 'scripts/freebsd-service-check.sh'
-      - 'go.mod'
-      - 'go.sum'
-      - '.github/workflows/freebsd.yml'
   workflow_dispatch:
 
 permissions:
@@ -47,6 +36,9 @@ jobs:
           run: |
             set -eu
             export CGO_ENABLED=0 GOFLAGS=-buildvcs=false
+            # go.mod needs go 1.26; the FreeBSD package may be older, so fetch
+            # the pinned toolchain instead of using GOTOOLCHAIN=local.
+            export GOTOOLCHAIN=go1.26.12
             go version
             go vet ./agent/... ./internal/... ./proto/...
             go test ./agent/... ./internal/... ./proto/... ./hub/installer/... ./hub/update/...
