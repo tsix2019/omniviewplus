@@ -1,11 +1,13 @@
-# Dependabot version updates.
+# Dependabot version updates, monthly: every pull request runs CI, and one
+# that touches go.mod also runs the mobile smoke test on an emulator.
+# Security updates do not wait for this schedule.
 # Reference: https://docs.github.com/en/code-security/dependabot/working-with-dependabot/dependabot-options-reference
 version: 2
 updates:
   - package-ecosystem: "gomod"
     directory: "/"
     schedule:
-      interval: "weekly"
+      interval: "monthly"
     commit-message:
       prefix: "chore(deps)"
     open-pull-requests-limit: 5
@@ -14,7 +16,7 @@ updates:
   - package-ecosystem: "npm"
     directory: "/web"
     schedule:
-      interval: "weekly"
+      interval: "monthly"
     commit-message:
       prefix: "chore(deps)"
     open-pull-requests-limit: 5
@@ -25,12 +27,17 @@ updates:
         update-types:
           - "minor"
           - "patch"
+    ignore:
+      # @types/node follows the Node major the project runs on (22).
+      - dependency-name: "@types/node"
+        update-types:
+          - "version-update:semver-major"
 
   # The website.
   - package-ecosystem: "npm"
     directory: "/site"
     schedule:
-      interval: "weekly"
+      interval: "monthly"
     commit-message:
       prefix: "chore(deps)"
     open-pull-requests-limit: 5
@@ -55,7 +62,7 @@ updates:
   - package-ecosystem: "npm"
     directory: "/mobile"
     schedule:
-      interval: "weekly"
+      interval: "monthly"
     commit-message:
       prefix: "chore(deps)"
     open-pull-requests-limit: 5
@@ -82,13 +89,17 @@ updates:
       - dependency-name: "react"
         update-types:
           - "version-update:semver-major"
+      # @types/node follows the Node major the project runs on (22).
+      - dependency-name: "@types/node"
+        update-types:
+          - "version-update:semver-major"
 
   # The base images of the container images (deploy/Dockerfile.hub,
   # Dockerfile.agent and Dockerfile.relay), which the release job builds.
   - package-ecosystem: "docker"
     directory: "/deploy"
     schedule:
-      interval: "weekly"
+      interval: "monthly"
     commit-message:
       prefix: "chore(deps)"
     open-pull-requests-limit: 5
@@ -96,7 +107,7 @@ updates:
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
-      interval: "weekly"
+      interval: "monthly"
     commit-message:
       prefix: "chore(ci)"
     open-pull-requests-limit: 5

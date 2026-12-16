@@ -1,8 +1,13 @@
 name: ci
 
+# Pushes to main and pull requests. Not pushes to other branches: a pull
+# request's branch (Dependabot's, for one) would run everything twice.
+# Release tags are checked by release.yml.
 on:
   push:
+    branches: [main]
   pull_request:
+  workflow_dispatch:
 
 # Every job grants itself only what it needs; none gets secrets or write
 # access, so pull requests from forks never reach a write path.
