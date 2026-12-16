@@ -2558,7 +2558,7 @@ export interface components {
             threshold: number;
             /**
              * Format: double
-             * @description Null means the same as threshold. Always null for anomaly rules: they recover inside threshold - 1 standard deviations.
+             * @description Null means the same as threshold. Always null for anomaly rules: they recover inside max(threshold - 1, threshold / 2) standard deviations, which is threshold - 1 from 2 up.
              */
             recover_threshold: number | null;
             /** @description How long the condition must hold before the alert fires. */
@@ -2592,7 +2592,7 @@ export interface components {
             /** @default  */
             scope_value: string;
             /**
-             * @description anomaly compares a metric with its baseline for the same hour of the week over the last 1-4 weeks. It is refused (400) for state metrics (wan.up, wan.mwan3_online, smart.health, pool.health, container.state) and for metrics that only grow or count down (for example uptime, net.rx_total, net.tx_total, smart.power_on_hours); use a metric rule for those.
+             * @description anomaly compares a metric with its baseline for the same hour of the week over the last 1-4 weeks. It is refused (400) for state metrics (wan.up, wan.mwan3_online, smart.health, pool.health, container.state) and for metrics that only grow or count down (for example uptime, net.rx_total, net.tx_total, smart.power_on_hours); use a metric rule for those. A baseline needs more than two weeks + 1 h of hourly data: with retention.h1 below 15 days anomaly rules are never judged (the hub logs a warning at startup).
              * @enum {string}
              */
             kind: "offline" | "metric" | "probe" | "anomaly";
@@ -6786,6 +6786,7 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            default: components["responses"]["Error"];
         };
     };
     getDeviceClientHistory: {
@@ -6819,6 +6820,7 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            default: components["responses"]["Error"];
         };
     };
     getClientSettings: {

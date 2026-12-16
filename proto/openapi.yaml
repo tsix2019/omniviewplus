@@ -2196,6 +2196,7 @@ paths:
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/devices/{id}/clients/history:
     get:
       operationId: getDeviceClientHistory
@@ -2240,6 +2241,7 @@ paths:
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/system/clients:
     get:
       operationId: getClientSettings
@@ -3480,7 +3482,7 @@ components:
         label: { type: string, description: '"*" evaluates every label separately; an empty string is the unlabelled series.' }
         op: { type: string, enum: ['>', '<'], description: 'metric: the comparison; anomaly: the side watched (> high, < low) unless direction_both.' }
         threshold: { type: number, format: double, description: 'metric: the value threshold; offline: seconds without a report; probe: consecutive failures. For anomaly rules: the sensitivity in standard deviations (1-10, default 3).' }
-        recover_threshold: { type: number, format: double, nullable: true, description: 'Null means the same as threshold. Always null for anomaly rules: they recover inside threshold - 1 standard deviations.' }
+        recover_threshold: { type: number, format: double, nullable: true, description: 'Null means the same as threshold. Always null for anomaly rules: they recover inside max(threshold - 1, threshold / 2) standard deviations, which is threshold - 1 from 2 up.' }
         duration_sec: { type: integer, description: How long the condition must hold before the alert fires. }
         direction_both: { type: boolean, description: Anomaly rules only. true reports deviations on both sides of the baseline; false reports the side selected by op. Always false for other kinds. }
         severity: { type: string, enum: [info, warning, critical], description: Ignored for probe rules (the probe's own severity is used). }
@@ -3521,7 +3523,9 @@ components:
             the last 1-4 weeks. It is refused (400) for state metrics (wan.up, wan.mwan3_online,
             smart.health, pool.health, container.state) and for metrics that only grow or
             count down (for example uptime, net.rx_total, net.tx_total, smart.power_on_hours);
-            use a metric rule for those.
+            use a metric rule for those. A baseline needs more than two weeks + 1 h of hourly
+            data: with retention.h1 below 15 days anomaly rules are never judged (the hub logs a
+            warning at startup).
         metric: { type: string, default: '', description: 'Per-client metrics (client.*) are refused (400) for every kind.' }
         label: { type: string, default: '', maxLength: 128 }
         op: { type: string, enum: ['>', '<'], default: '>' }
