@@ -67,6 +67,8 @@ const PAGES = [
   'privacy.md',
   // v0.7 (phase 5, plan 1): the read-only MCP server.
   'guide/mcp.md',
+  // v0.7 (phase 5, plan 2): periodic reports.
+  'guide/reports.md',
   ...PLATFORM_PAGES,
 ]
 
@@ -271,11 +273,30 @@ const MCP_TOKENS = [
   'mcp_disabled', 'forbidden_origin', 'too_large', 'GET /api/v1/system/mcp', 'PUT /api/v1/system/mcp',
 ]
 
+// v0.7 (phase 5, plan 2): anomaly rules (their kind, the field, the refused
+// metrics' error, the alert facts) and the new webhook event in the alerts
+// guide; the report routes, fields, error codes and audit actions in the
+// reports guide.
+const ANOMALY_TOKENS = [
+  'anomaly', 'direction_both', 'sensitivity', 'mean', 'lo', 'hi', 'mem.usage', 'mem.used', 'report',
+  'wan.up', 'wan.mwan3_online', 'smart.health', 'pool.health', 'container.state',
+  'uptime', 'net.rx_total', 'net.tx_total', 'smart.power_on_hours', 'smart.reallocated', 'smart.media_errors',
+  'smart.wear_pct', 'container.restarts', 'traffic.used', 'traffic.days_left',
+]
+const REPORT_TOKENS = [
+  'GET /api/v1/reports', 'POST /api/v1/reports', 'PUT /api/v1/reports/{id}', 'DELETE /api/v1/reports/{id}',
+  'POST /api/v1/reports/{id}/send-now', 'GET /api/v1/reports/{id}/history',
+  'weekly', 'monthly', 'send_weekday', 'send_day', 'send_minute', 'tz', 'scope_type', 'scope_value',
+  'channel_ids', 'locale', 'en', 'zh-CN', 'enabled', 'last_sent_at', 'app', 'multipart/alternative',
+  'rolling_up', 'report_disabled', 'report_changed', 'invalid_schedule', 'rate_limited', 'not_found',
+  'report.create', 'report.update', 'report.delete', 'report.send_now', 'OVP_PUBLIC_URL', '/settings/reports',
+]
+
 // Pages that are not platform pages but state their verification status in
 // the platform pages' fixed form (p4-04 preflight B6): the first line under a
 // "## Verification status" / "## 验证状态" heading, which here need not be the
 // last section, in both languages and with the same status.
-const STATUS_PAGES = ['guide/mobile-app.md', 'guide/mcp.md']
+const STATUS_PAGES = ['guide/mobile-app.md', 'guide/mcp.md', 'guide/reports.md']
 
 // Names that no longer exist. OVP_IOS_PERSONAL_TEAM was replaced by its
 // opposite, OVP_IOS_PUSH=1 (decision P4-r): iOS builds leave the push
@@ -341,6 +362,8 @@ for (const [page, tokens] of Object.entries(P207_TOKENS)) requireCode(page, toke
 requireCode('guide/mobile-app.md', MOBILE_APP_TOKENS)
 requireCode('privacy.md', PRIVACY_TOKENS)
 requireCode('guide/mcp.md', MCP_TOKENS)
+requireCode('guide/alerts.md', ANOMALY_TOKENS)
+requireCode('guide/reports.md', REPORT_TOKENS)
 
 // 4. The only real email address on the site is the project contact address.
 // The root PRIVACY.md is held to the same rule: check 9 compares it with the

@@ -102,6 +102,8 @@ How it works where all parts are in place:
 2. You turn on **Settings → Notifications → Alerts on this phone → Push notifications** in the app. The app asks the system for permission, gets the phone's native push token from Apple (APNs) or Google (FCM) and registers it with each of your servers, together with your minimum severity (default: warning) and your notification content setting (default: full).
 3. When an alert fires, your hub sends the message to the relay, the relay forwards it to APNs or FCM, and they deliver it.
 
+Only alerts are pushed: [periodic reports](./reports) never go to the app.
+
 Push is off until you turn it on. What leaves your hub is listed in the [privacy policy](../privacy#push-notifications-through-the-relay).
 
 ### What a notification shows
@@ -177,6 +179,7 @@ The APK download, the signature check and the installer are **not verified** on 
 - On Android the app trusts every CA installed on the phone, including one installed by device management, for every server and also for servers with a public certificate, see [Adding a server](#adding-a-server).
 - The app lock does not encrypt the offline cache or protect the tokens on disk. If the phone sleeps while the app is in the background, someone who holds the unlocked phone can turn the system clock back to open the app without a check, as if it had been away for less than 5 minutes.
 - The widget names in the widget gallery are in English only.
+- Alerts of [anomaly rules](./alerts#anomaly-rules) (kind `anomaly`, hub v0.7) are shown from app v0.7; older versions of the app leave them out of their alert lists.
 
 ## Verification status
 

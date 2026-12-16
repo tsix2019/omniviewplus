@@ -12,12 +12,12 @@ A rule has these fields:
 |---|---|
 | Name | Shown in the alert and in notifications |
 | Scope | `global` (all devices), `group` (one device group) or `device` (one device) |
-| Kind | `offline`, `metric` or `probe` |
-| Metric | For `metric` rules: the metric to watch, for example `cpu.usage` or `disk.usage` |
+| Kind | `offline`, `metric`, `probe` or `anomaly` (see [Anomaly rules](#anomaly-rules)) |
+| Metric | For `metric` and `anomaly` rules: the metric to watch, for example `cpu.usage` or `disk.usage` |
 | Label | For metrics that have several series (mount points, network interfaces, disks, CPU cores). Empty means the total or unlabelled series. `*` evaluates every label separately |
-| Operator | `>` or `<` |
-| Threshold | The value that triggers the alert. For `offline` rules it is the number of seconds without a report; for `probe` rules it is the number of consecutive failures |
-| Recovery threshold | The value the metric must cross before the alert resolves. Empty means the alert resolves as soon as the threshold is no longer crossed |
+| Operator | `>` or `<`. For `anomaly` rules: `>` watches for unusually high values, `<` for unusually low ones; `direction_both` watches both |
+| Threshold | The value that triggers the alert. For `offline` rules it is the number of seconds without a report; for `probe` rules it is the number of consecutive failures; for `anomaly` rules it is the sensitivity, 1 to 10 standard deviations (default 3) |
+| Recovery threshold | The value the metric must cross before the alert resolves. Empty means the alert resolves as soon as the threshold is no longer crossed. `anomaly` rules have none: they recover at the sensitivity minus 1 |
 | Duration | How many seconds the condition must hold before the alert fires |
 | Severity | `info`, `warning` or `critical` |
 | Repeat | Seconds between reminders while the alert stays active. `0` sends one notification only. The default rules use 1800 |
@@ -28,7 +28,7 @@ A rule has these fields:
 
 ### Which rule applies
 
-For each device and each combination of kind and metric, the rules at the most specific level take over completely: a `device` rule wins over a `group` rule, which wins over a `global` rule. To use a different CPU threshold on one machine, create a `device` rule for `cpu.usage` on that machine; the global rule then no longer applies to it.
+For each device and each combination of kind and metric, the rules at the most specific level take over completely: a `device` rule wins over a `group` rule, which wins over a `global` rule. To use a different CPU threshold on one machine, create a `device` rule for `cpu.usage` on that machine; the global rule then no longer applies to it. Because the kind is part of the combination, a `metric` rule and an `anomaly` rule on the same metric do not replace each other: both are evaluated.
 
 Several rules at the same level are all evaluated, for example a `warning` rule at 80 and a `critical` rule at 95 on the same metric.
 
@@ -66,6 +66,45 @@ The default rules are named in the language chosen in the setup wizard when the 
 
 Default rules that existed before the language was known are renamed once. Only a global rule that still has exactly the default name, kind, metric, label, operator and threshold is renamed; changes to its severity, recovery threshold, duration, repeat interval, channels or enabled state do not count, so such a rule is renamed too, while a rule whose name or threshold you changed keeps its name. Rule names need not be unique, so a renamed default can end up with the same name as a rule of your own. Default rules added later, such as the v0.3 rules on an upgraded hub, are created in that language directly.
 
+### Anomaly rules {#anomaly-rules}
+
+From v0.7 a rule can also alert when a value is unusual for the time of the week, instead of when it crosses a fixed threshold. Such a rule has the kind `anomaly`. No anomaly rule exists by default; create one under **Settings → Alert rules** with the kind **Anomaly detection**, or through the REST API (`POST /api/v1/rules`, operator role).
+
+**The baseline.** The hub learns what is usual from the series itself: its hourly averages at the same hour of the same weekday, and the hour before and after it, in each of the past 4 weeks, so at most 12 values. From them it takes the mean and the standard deviation. The hours are UTC hours, so where daylight saving time applies, the local hour moves by one at a clock change; the neighbouring hours soften this. The baseline is computed once an hour and kept in memory; nothing new is stored.
+
+- A series needs at least 6 of these values before it is judged. One week gives at most 3, so a new series, or a new rule on a series without history, raises no alert for **about two weeks of hourly data**. Gaps in the history (a device that was off) make this longer.
+- The value that is judged is the mean of the last five complete minutes.
+- **Sensitivity** (the `threshold`, 1 to 10, default 3) says how many standard deviations count as unusual. The alert goes to pending when the value is outside mean ± sensitivity × σ, fires once that has held for the rule's duration (`duration_sec`, at least 60 seconds, default 900), and recovers once the value is back within mean ± (sensitivity − 1) × σ. Between the two bands nothing changes. A lower sensitivity alerts more often.
+- **Direction**: `op` `>` watches the high side only, `op` `<` the low side only, and `direction_both` `true` both sides. In the panel this is the **Direction** field (unusually high only, unusually low only, both directions).
+- `recover_threshold` is not used and is stored empty. Label, scope, severity, repeat, channels, escalation, silences and acknowledgement work as for metric rules.
+- With fewer than 6 values or no recent minute data, the series is not judged and its alert keeps its state: it neither fires nor resolves, as with **no data** for metric rules.
+
+**The noise floor.** A series that is almost flat (idle load, an unused disk) has a standard deviation close to 0, and every tiny change would be unusual. So σ is never taken below 5% of the mean, nor below a floor that depends on the unit of the metric:
+
+| Unit | Floor (σ at least) | Smallest unusual change at sensitivity 3 | Metrics |
+|---|---|---|---|
+| Percent | 2 points | 6 points | `cpu.usage`, `cpu.core.usage`, `mem.usage`, `disk.usage`, `diskio.busy`, `gpu.usage`, `container.cpu`, `wan.loss_pct`, `traffic.quota_pct` |
+| Bytes | 64 MiB | 192 MiB | `mem.used`, `mem.total`, `swap.used`, `swap.total`, `disk.used`, `disk.total`, `gpu.mem_used`, `gpu.mem_total`, `pool.used`, `pool.total`, `container.mem`, `container.mem_limit` |
+| Bytes per second | 128 KiB/s | 384 KiB/s (about 3 Mbit/s) | `diskio.read_bps`, `diskio.write_bps`, `net.rx_bps`, `net.tx_bps`, `container.rx_bps`, `container.tx_bps` |
+| Load average | 0.5 | 1.5 | `load.1`, `load.5`, `load.15` |
+| Count | 1 | 3 | `svc.failed`, `pkg.updates`, `smart.pending`, `conntrack.count`, `conntrack.max`, `wifi.clients`, `dhcp.leases` |
+| Milliseconds | 5 ms | 15 ms | `wan.latency_ms` |
+| °C | 2 °C | 6 °C | `temp.celsius`, `gpu.temp`, `smart.temp` |
+| Watts | 5 W | 15 W | `gpu.power` |
+| RPM | 100 rpm | 300 rpm | `fan.rpm` |
+| Any other metric | 1 | 3 | metrics not in the hub's catalog |
+
+The floors are deliberately coarse: anomaly rules are for real changes of behaviour, and small fixed limits are what metric rules are for. On small devices the byte floor can be larger than the whole range of the value: on a router with 128 MiB of memory, an anomaly rule on `mem.used` never fires. Use the percent metric (`mem.usage`, `disk.usage`) there.
+
+**Metrics that cannot be judged.** The API refuses an anomaly rule with `400` `bad_request`, and the panel shows a field error, for metrics whose weekly baseline means nothing:
+
+- states: `wan.up`, `wan.mwan3_online`, `smart.health`, `pool.health`, `container.state`;
+- values that only grow or count down: `uptime`, `net.rx_total`, `net.tx_total`, `smart.power_on_hours`, `smart.reallocated`, `smart.media_errors`, `smart.wear_pct`, `container.restarts`, `traffic.used`, `traffic.days_left`.
+
+Use a metric rule for them. The panel's metric list is the same short list as for metric rules; other metrics can be watched through the API.
+
+**What an alert says.** An anomaly alert names the value, the expected range and the mean, for example `cpu.usage = 71.3 (baseline mean 42, expected 31.51 to 52.49, sensitivity 3)` in notifications. In the API its `facts` carry `sensitivity`, `mean`, `lo` and `hi` (rounded to two decimals) and `direction_both` when it is set, besides the metric, label, operator and duration; the **Alerts** page and the phone app phrase them in your language (see [Alert text and language](#alert-text)).
+
 ## How an alert moves through its states
 
 Every combination of rule, device and label has its own state: **ok → pending → firing → ok**.
@@ -74,6 +113,7 @@ Every combination of rule, device and label has its own state: **ok → pending 
 - If the latest value is older than three times the metric's update interval, the metric counts as having **no data**: the alert neither fires nor resolves. The update interval is the report interval, or longer for metrics the agent collects less often: 30 minutes for `smart.*`, 5 minutes for `pool.*` and `svc.*`, 6 hours for `pkg.*`, 1 minute for `traffic.*`, and at least 10 seconds for `container.*`, so with a 5-second report interval a container metric has no data after 30 seconds, not 15. With the default 30-second report interval, `cpu.usage` has no data after 90 seconds and `smart.health` after 90 minutes.
 - **Offline rules** fire when a device has not reported for longer than the threshold (90 seconds by default). The hub never uses less than three report intervals, so with a 60-second `report_interval` a device counts as offline after 180 seconds at the earliest. A device that has never connected does not trigger it. For the first 120 seconds after the hub starts, no device is declared offline, so agents have time to reconnect.
 - **Probe rules** fire after the configured number of consecutive failures (3 by default) and resolve on the first success. Disabled probes are not evaluated.
+- **Anomaly rules** compare the mean of the last five minutes with the series' weekly baseline; see [Anomaly rules](#anomaly-rules).
 - Deleting a device, a probe or a rule resolves its active alerts without sending a notification.
 
 Firing alerts survive a restart of the hub. An alert that was still pending is evaluated again from the start.
@@ -296,7 +336,7 @@ Notes on the newer types:
 
 The request formats of these five types follow each service's documentation and are covered by tests against simulated services. They have not yet been verified against real Discord, Slack, Gotify, Server酱 or PushPlus accounts; use **Send test** after setting one up.
 
-The `app` type sends alerts as push notifications to the OmniViewPlus phone app of the users in `user_ids` (every user when it is empty), through a push relay ([`deploy/RELAY.md`](https://github.com/tsix2019/omniviewplus/blob/main/deploy/RELAY.md)). `relay` is the relay's base address, `http(s)://host[:port][/path]` without user info, query or fragment, and only an administrator may set it. Left empty, the hub uses its built-in relay, and v0.6.0 has none: the project does not run a public relay, so without a `relay` the channel cannot be saved (`push relay is not configured`). Use ntfy, Bark or another channel instead, or run your own relay as that guide describes. The `app` channel and the relay have only been tested against simulated APNs and FCM services; real delivery is not verified. How the app registers for push, and what a push contains, is in [Mobile app](/guide/mobile-app#push-notifications).
+The `app` type sends alerts as push notifications to the OmniViewPlus phone app of the users in `user_ids` (every user when it is empty), through a push relay ([`deploy/RELAY.md`](https://github.com/tsix2019/omniviewplus/blob/main/deploy/RELAY.md)). `relay` is the relay's base address, `http(s)://host[:port][/path]` without user info, query or fragment, and only an administrator may set it. Left empty, the hub uses its built-in relay, and v0.6.0 has none: the project does not run a public relay, so without a `relay` the channel cannot be saved (`push relay is not configured`). Use ntfy, Bark or another channel instead, or run your own relay as that guide describes. The `app` channel and the relay have only been tested against simulated APNs and FCM services; real delivery is not verified. How the app registers for push, and what a push contains, is in [Mobile app](/guide/mobile-app#push-notifications). [Periodic reports](/guide/reports) are never sent to `app` channels.
 
 ### Webhook request body
 
@@ -306,7 +346,7 @@ A `webhook` channel sends a `POST` request with `Content-Type: application/json;
 {"event":"fired","severity":"critical","title":"Device offline: web-1","body":"No report for 95s (threshold 90s)","device":"web-1","url":"https://mon.example.com/devices/12","at":1800000000000}
 ```
 
-`event` is `fired`, `resolved`, `repeat`, `escalated`, `test` or `security` (later versions may add values; ignore the ones you do not know). `severity` is `info`, `warning` or `critical`. `device` and `url` can be empty. `at` is the time in Unix milliseconds.
+`event` is `fired`, `resolved`, `repeat`, `escalated`, `test`, `security` or, from v0.7, `report` (later versions may add values; ignore the ones you do not know). `severity` is `info`, `warning` or `critical`; a `report` is always `info`, its `title` is the report's title, its `body` the five-line summary and its `url` the link to the report in the panel (see [Reports](/guide/reports)); the HTML version is sent to email channels only. `device` and `url` can be empty. `at` is the time in Unix milliseconds.
 
 ### Verifying webhook requests
 
@@ -328,12 +368,15 @@ The value is the HMAC-SHA256 of the raw request body, keyed with the secret. Com
 | Escalated | An alert has been firing unacknowledged for longer than its rule's `escalate_after_sec` (see [Escalation](#escalation)); sent once, to the rule's escalation channels |
 | Test | You clicked **Send test** |
 | Security | A login was locked after repeated failures, or an administrator's password was reset. Sent to all enabled channels, whatever their minimum severity |
+| Report | A weekly or monthly [report](/guide/reports) is due, or an operator chose **Send now**. Sent to the report's channels, whatever their minimum severity, but never to `app` channels |
 
 Messages contain a link to the device page when `OVP_PUBLIC_URL` is set; escalation messages link to the **Alerts** page instead, or to the probes page for probes the hub runs itself.
 
 ### Alert text and language {#alert-text}
 
-The **Alerts** page writes the description of each alert in your own language, from the alert's structured facts: the metric, label, operator, threshold and duration of a metric rule, how long an offline device has been silent, and the probe kind, target and number of failures in a row. Alerts that fired before v0.4 have no facts and show the hub's own text instead. Through the REST API the facts are the `facts` field of an alert (`null` for those older alerts); the metric, label and probe target in it come from users or agents, so show them as plain text.
+The **Alerts** page writes the description of each alert in your own language, from the alert's structured facts: the metric, label, operator, threshold and duration of a metric rule, how long an offline device has been silent, the probe kind, target and number of failures in a row, and for [anomaly rules](#anomaly-rules) the value, the expected range, the baseline mean and the sensitivity. Alerts that fired before v0.4 have no facts and show the hub's own text instead. Through the REST API the facts are the `facts` field of an alert (`null` for those older alerts); the metric, label and probe target in it come from users or agents, so show them as plain text.
+
+The phone app shows anomaly alerts from v0.7, phrased the same way. Older versions of the app leave alerts of the kind `anomaly` out of their alert lists; push notifications, whose text comes from the hub, are not affected. The app's behaviour has only been checked with automated tests, not on a phone (**not verified**).
 
 Everything else uses the hub's text, which is English: the messages sent to notification channels, and the alert entries of the [Attention](/guide/attention) page (their `detail`). The rule name in a message title is the rule's name as stored, so default rules appear in the language of the hub (see [Names of the default rules](#default-rule-names)).
 
@@ -343,6 +386,7 @@ Everything else uses the hub's text, which is English: the messages sent to noti
 - A send times out after 10 seconds and is retried 3 times, after 2, 8 and 30 seconds.
 - A channel sends at most 20 messages per minute. Anything beyond that is merged into one summary message at the start of the next minute. Security events are summarised in a message of their own, so they do not get lost in "more alerts".
 - If a message fails on all of the channels it was meant for, it is sent once to each of the other enabled channels whose minimum severity it meets, and the failure is written to the audit log.
+- Reports are the exception to the last two rules: a report is never merged into a summary but waits for the next minute (at most 50 reports per channel; beyond that it fails and is written to the audit log), and a report that fails is not sent to other channels. Queued and waiting messages are kept in memory only, so they are lost when the hub stops.
 - Redirects are never followed, so a channel address must be the final one. When a service reports an error, the error shown under **Send test** carries only its status and a short message the service (or the mail server) returned, cleaned of control characters and with the channel's secrets removed, never the raw response. This holds for every channel type.
 
 ### Secrets
