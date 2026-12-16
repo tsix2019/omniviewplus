@@ -31,6 +31,7 @@ export const BEFORE = [
 export const AFTER = [
   ['映象', '鏡像'], // 镜像: a download mirror or a container image; 映象 is neither in Taiwan usage
   ['型別', '類型'], // 类型: 型別 is the programming-language term only
+  ['周曆史', '週歷史'], // 周历史 (weeks of history): OpenCC reads 周历 as a weekly calendar
 ]
 
 const before = OpenCC.CustomConverter(BEFORE)
