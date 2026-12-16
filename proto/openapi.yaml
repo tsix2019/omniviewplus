@@ -2027,6 +2027,43 @@ paths:
               schema: { $ref: "#/components/schemas/OIDCSettings" }
         default: { $ref: "#/components/responses/Error" }
 
+  /api/v1/system/mcp:
+    get:
+      operationId: getMcpSettings
+      summary: Whether the read-only MCP endpoint (/mcp) is enabled
+      description: Admin only.
+      tags: [system]
+      x-min-role: admin
+      responses:
+        '200':
+          description: Current setting.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/McpSettings' }
+        default: { $ref: '#/components/responses/Error' }
+    put:
+      operationId: updateMcpSettings
+      summary: Turn the read-only MCP endpoint on or off
+      description: |
+        Admin only. Takes effect immediately. The endpoint accepts personal API
+        tokens (read or write scope) and offers read-only tools; it is off by
+        default. Errors: 400 bad_request (enabled is missing or not a boolean),
+        401, 403 (role below admin, or read_only_token).
+      tags: [system]
+      x-min-role: admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/McpSettingsUpdate' }
+      responses:
+        '200':
+          description: The setting after the change.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/McpSettings' }
+        default: { $ref: '#/components/responses/Error' }
+
   /api/v1/me/oidc:
     get:
       operationId: getMyOIDCLink
@@ -4180,6 +4217,22 @@ components:
         disable_password_login:
           type: boolean
           description: When true, only admins may still sign in with a password. Requires enabled.
+    McpSettings:
+      type: object
+      required: [enabled, endpoint]
+      properties:
+        enabled:
+          type: boolean
+        endpoint:
+          type: string
+          description: Full URL of the MCP endpoint built from public_url; empty when public_url is not configured.
+    McpSettingsUpdate:
+      type: object
+      required: [enabled]
+      additionalProperties: false
+      properties:
+        enabled:
+          type: boolean
     OIDCSettings:
       type: object
       additionalProperties: false

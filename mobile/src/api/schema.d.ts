@@ -1333,6 +1333,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/system/mcp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Whether the read-only MCP endpoint (/mcp) is enabled
+         * @description Admin only.
+         */
+        get: operations["getMcpSettings"];
+        /**
+         * Turn the read-only MCP endpoint on or off
+         * @description Admin only. Takes effect immediately. The endpoint accepts personal API
+         *     tokens (read or write scope) and offers read-only tools; it is off by
+         *     default. Errors: 400 bad_request (enabled is missing or not a boolean),
+         *     401, 403 (role below admin, or read_only_token).
+         */
+        put: operations["updateMcpSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/oidc": {
         parameters: {
             query?: never;
@@ -3247,6 +3274,14 @@ export interface components {
             };
             /** @description When true, only admins may still sign in with a password. Requires enabled. */
             disable_password_login: boolean;
+        };
+        McpSettings: {
+            enabled: boolean;
+            /** @description Full URL of the MCP endpoint built from public_url; empty when public_url is not configured. */
+            endpoint: string;
+        };
+        McpSettingsUpdate: {
+            enabled: boolean;
         };
         OIDCSettings: {
             enabled: boolean;
@@ -6077,6 +6112,52 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OIDCSettings"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getMcpSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current setting. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpSettings"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateMcpSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["McpSettingsUpdate"];
+            };
+        };
+        responses: {
+            /** @description The setting after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpSettings"];
                 };
             };
             default: components["responses"]["Error"];
