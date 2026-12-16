@@ -17,7 +17,7 @@ var metricName = regexp.MustCompile(`^[a-z][a-z0-9_.]*$`)
 
 // modelLimits are the constants of proto/metrics that are not metric names.
 // Any other constant must be a metric name; a new limit is added here.
-var modelLimits = map[string]bool{"MaxLabelLen": true, "MaxSeriesPerDevice": true, "MaxCPUCores": true}
+var modelLimits = map[string]bool{"MaxLabelLen": true, "MaxSeriesPerDevice": true, "MaxCPUCores": true, "MaxClientsPerDevice": true}
 
 // protoMetricNames parses ../../proto/metrics (without tests) and returns
 // every metric name constant by value. Every constant except modelLimits
@@ -88,6 +88,15 @@ func TestRegistryMatchesProtoMetrics(t *testing.T) {
 	}
 	var missing, extra []string
 	for v, c := range proto {
+		// Per-client router metrics (client.*) are private and never
+		// exported; the registry must not list them (checked below).
+		if strings.HasPrefix(v, "client.") {
+			if reg[v] {
+				extra = append(extra, v+" (per-client metrics must not be exported)")
+			}
+			delete(reg, v)
+			continue
+		}
 		if !reg[v] {
 			missing = append(missing, "metrics."+c+" ("+v+")")
 		}
