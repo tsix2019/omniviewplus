@@ -16,5 +16,6 @@ CREATE TABLE reports (
   enabled INTEGER NOT NULL DEFAULT 1,
   last_sent_at INTEGER,
   last_period_start INTEGER,                 -- start of the period the last scheduled send reported
+  last_period_end INTEGER,                   -- end of that period
   created_at INTEGER NOT NULL
 );

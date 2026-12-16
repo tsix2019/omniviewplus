@@ -26,10 +26,12 @@ type Report struct {
 	Locale      string  // "en" | "zh-CN"
 	Enabled     bool
 	LastSentAt  *int64 // Unix ms of the last scheduled send; nil if never
-	// LastPeriodStart is the start (Unix ms) of the period the last scheduled
-	// send reported; nil if never. The scheduler judges a slot by it, not by
-	// LastSentAt: a late send may fall into the next period (decision P5-s).
+	// LastPeriodStart and LastPeriodEnd bound (Unix ms) the period the last
+	// scheduled send reported; nil if never. The scheduler judges a slot by
+	// its period against this one: a late send may fall into the next period
+	// (decision P5-s).
 	LastPeriodStart *int64
+	LastPeriodEnd   *int64
 	CreatedAt       int64
 }
 
@@ -37,7 +39,7 @@ type Report struct {
 const ReportHistoryKeep = 12
 
 const reportCols = `id, name, period, send_weekday, send_day, send_minute, tz, scope_type, scope_value,
-	channel_ids, locale, enabled, last_sent_at, last_period_start, created_at`
+	channel_ids, locale, enabled, last_sent_at, last_period_start, last_period_end, created_at`
 
 func reportFlag(b bool) int {
 	if b {
@@ -55,9 +57,10 @@ func scanReport(row interface{ Scan(dest ...any) error }) (Report, error) {
 		enabled  int
 		lastSent sql.NullInt64
 		lastPer  sql.NullInt64
+		lastEnd  sql.NullInt64
 	)
 	if err := row.Scan(&r.ID, &r.Name, &r.Period, &r.SendWeekday, &r.SendDay, &r.SendMinute, &r.TZ, &r.ScopeType,
-		&r.ScopeValue, &channels, &r.Locale, &enabled, &lastSent, &lastPer, &r.CreatedAt); err != nil {
+		&r.ScopeValue, &channels, &r.Locale, &enabled, &lastSent, &lastPer, &lastEnd, &r.CreatedAt); err != nil {
 		return r, err
 	}
 	if err := json.Unmarshal([]byte(channels), &r.ChannelIDs); err != nil {
@@ -75,11 +78,15 @@ func scanReport(row interface{ Scan(dest ...any) error }) (Report, error) {
 		v := lastPer.Int64
 		r.LastPeriodStart = &v
 	}
+	if lastEnd.Valid {
+		v := lastEnd.Int64
+		r.LastPeriodEnd = &v
+	}
 	return r, nil
 }
 
-// CreateReport inserts a report and returns its id. LastSentAt and
-// LastPeriodStart are ignored (stored as NULL).
+// CreateReport inserts a report and returns its id. LastSentAt,
+// LastPeriodStart and LastPeriodEnd are ignored (stored as NULL).
 func (s *Store) CreateReport(ctx context.Context, r *Report) (int64, error) {
 	var id int64
 	err := s.Write(ctx, func(tx *sql.Tx) error {
@@ -96,8 +103,8 @@ func (s *Store) CreateReport(ctx context.Context, r *Report) (int64, error) {
 	return id, err
 }
 
-// UpdateReport replaces the editable fields of a report; last_sent_at,
-// last_period_start and created_at are kept. ErrNotFound if there is no such report.
+// UpdateReport replaces the editable fields of a report; last_sent_at, the
+// last reported period and created_at are kept. ErrNotFound if there is no such report.
 func (s *Store) UpdateReport(ctx context.Context, r *Report) error {
 	return s.Write(ctx, func(tx *sql.Tx) error {
 		return affectedOrNotFound(tx.ExecContext(ctx, `UPDATE reports SET name=?, period=?, send_weekday=?, send_day=?,
@@ -149,12 +156,13 @@ func (s *Store) ListReports(ctx context.Context) ([]Report, error) {
 	return out, rows.Err()
 }
 
-// SetReportSent records a scheduled send: its time and the start of the
-// period it reported. ErrNotFound if there is no such report.
-func (s *Store) SetReportSent(ctx context.Context, id, atMS, periodStartMS int64) error {
+// SetReportSent records a scheduled send: its time and the period [start,
+// end) it reported. ErrNotFound if there is no such report.
+func (s *Store) SetReportSent(ctx context.Context, id, atMS, periodStartMS, periodEndMS int64) error {
 	return s.Write(ctx, func(tx *sql.Tx) error {
-		return affectedOrNotFound(tx.ExecContext(ctx, `UPDATE reports SET last_sent_at=?, last_period_start=? WHERE id=?`,
-			atMS, periodStartMS, id))
+		return affectedOrNotFound(tx.ExecContext(ctx,
+			`UPDATE reports SET last_sent_at=?, last_period_start=?, last_period_end=? WHERE id=?`,
+			atMS, periodStartMS, periodEndMS, id))
 	})
 }
 

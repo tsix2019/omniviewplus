@@ -79,7 +79,8 @@ func TestDecide(t *testing.T) {
 			c.s.Loc = mustLoc(t, c.tz)
 			r := &store.Report{CreatedAt: c.created}
 			if c.lastSlot != nil {
-				r.LastPeriodStart = i64(c.s.PeriodBefore(time.UnixMilli(*c.lastSlot)).Start.UnixMilli())
+				p := c.s.PeriodBefore(time.UnixMilli(*c.lastSlot))
+				r.LastSentAt, r.LastPeriodStart, r.LastPeriodEnd = c.lastSlot, i64(p.Start.UnixMilli()), i64(p.End.UnixMilli())
 			}
 			due, send := decide(r, c.s, time.UnixMilli(c.now))
 			if send != c.wantSend || due.UnixMilli() != c.wantDueMS {
@@ -89,11 +90,94 @@ func TestDecide(t *testing.T) {
 	}
 }
 
+// TestDecideAfterScheduleEdit: a report sent on its slot, then edited (time
+// zone, or weekly against monthly). The last reported period was computed
+// in the old schedule; the edit must neither send that period again nor log
+// it as missed, and the next period is still sent.
+func TestDecideAfterScheduleEdit(t *testing.T) {
+	utc := func(y int, m time.Month, d, hh, mm int) time.Time { return time.Date(y, m, d, hh, mm, 0, 0, time.UTC) }
+	weekly := func(tz string, wd, minute int) Schedule {
+		return Schedule{Period: "weekly", Weekday: wd, Minute: minute, Loc: mustLoc(t, tz)}
+	}
+	monthly := func(tz string, day, minute int) Schedule {
+		return Schedule{Period: "monthly", Day: day, Minute: minute, Loc: mustLoc(t, tz)}
+	}
+	cases := []struct {
+		name     string
+		old, new Schedule
+		sent     time.Time // the old schedule's slot, sent on time
+		now      time.Time
+		want     verdict
+	}{
+		// Monday 09:00 UTC, sent 2026-01-12 09:00 for the week of 2026-01-05.
+		{"to Europe/Berlin", weekly("UTC", 1, 540), weekly("Europe/Berlin", 1, 540),
+			utc(2026, 1, 12, 9, 0), utc(2026, 1, 12, 10, 0), notDue},
+		{"to America/New_York, at its 09:00", weekly("UTC", 1, 540), weekly("America/New_York", 1, 540),
+			utc(2026, 1, 12, 9, 0), utc(2026, 1, 12, 14, 0), notDue},
+		{"to America/New_York, an hour later", weekly("UTC", 1, 540), weekly("America/New_York", 1, 540),
+			utc(2026, 1, 12, 9, 0), utc(2026, 1, 12, 15, 0), notDue},
+		{"to Asia/Tokyo", weekly("UTC", 1, 540), weekly("Asia/Tokyo", 1, 540),
+			utc(2026, 1, 12, 9, 0), utc(2026, 1, 12, 10, 0), notDue},
+		{"to Pacific/Kiritimati (UTC+14)", weekly("UTC", 1, 540), weekly("Pacific/Kiritimati", 1, 540),
+			utc(2026, 1, 12, 9, 0), utc(2026, 1, 12, 10, 0), notDue},
+		{"to Etc/GMT+12 (UTC-12)", weekly("UTC", 1, 540), weekly("Etc/GMT+12", 1, 540),
+			utc(2026, 1, 12, 9, 0), utc(2026, 1, 12, 21, 0), notDue},
+		// The week after the edit is reported, in the new zone.
+		{"to Europe/Berlin, next week", weekly("UTC", 1, 540), weekly("Europe/Berlin", 1, 540),
+			utc(2026, 1, 12, 9, 0), utc(2026, 1, 19, 8, 0), sendDue},
+		{"to America/New_York, next week", weekly("UTC", 1, 540), weekly("America/New_York", 1, 540),
+			utc(2026, 1, 12, 9, 0), utc(2026, 1, 19, 14, 0), sendDue},
+		{"from Asia/Tokyo to America/Los_Angeles", weekly("Asia/Tokyo", 1, 540), weekly("America/Los_Angeles", 1, 540),
+			utc(2026, 1, 12, 0, 0), utc(2026, 1, 12, 17, 0), notDue},
+		{"monthly to America/New_York", monthly("Asia/Shanghai", 1, 540), monthly("America/New_York", 1, 540),
+			utc(2026, 2, 1, 1, 0), utc(2026, 2, 1, 14, 0), notDue},
+		{"monthly to America/New_York, next month", monthly("Asia/Shanghai", 1, 540), monthly("America/New_York", 1, 540),
+			utc(2026, 2, 1, 1, 0), utc(2026, 3, 1, 14, 0), sendDue},
+		// Monthly on the 1st, sent Sunday 2026-02-01 09:00 for January, then
+		// weekly on Sundays 08:00: that slot is before the send.
+		{"monthly to weekly, slot before the send", monthly("UTC", 1, 540), weekly("UTC", 7, 480),
+			utc(2026, 2, 1, 9, 0), utc(2026, 2, 1, 10, 0), notDue},
+		// Weekly on Sundays 10:00 a little later: the week of 2026-01-19
+		// lies inside January, which was reported.
+		{"monthly to weekly, a week the month covered", monthly("UTC", 1, 540), weekly("UTC", 7, 600),
+			utc(2026, 2, 1, 9, 0), utc(2026, 2, 1, 10, 0), notDue},
+		// The next Sunday reports the week of 2026-01-26, which reaches into February.
+		{"monthly to weekly, next week", monthly("UTC", 1, 540), weekly("UTC", 7, 600),
+			utc(2026, 2, 1, 9, 0), utc(2026, 2, 8, 10, 0), sendDue},
+		// Weekly, sent Monday 2026-02-02 09:00; then monthly on the 1st 08:00:
+		// the slot of Feb 1 is before the send.
+		{"weekly to monthly, slot before the send", weekly("UTC", 1, 540), monthly("UTC", 1, 480),
+			utc(2026, 2, 2, 9, 0), utc(2026, 2, 2, 10, 0), notDue},
+		// Then monthly on the 2nd 10:00: January is not inside the last week
+		// (2026-01-26 to 02-02); a month is a different report and is sent.
+		{"weekly to monthly, a month around the last week", weekly("UTC", 1, 540), monthly("UTC", 2, 600),
+			utc(2026, 2, 2, 9, 0), utc(2026, 2, 2, 10, 0), sendDue},
+		{"weekly to monthly, next month", weekly("UTC", 1, 540), monthly("UTC", 1, 480),
+			utc(2026, 2, 2, 9, 0), utc(2026, 3, 1, 8, 0), sendDue},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if due := c.old.LastDue(c.sent); !due.Equal(c.sent) {
+				t.Fatalf("the old schedule has no slot at %v (last due %v)", c.sent, due)
+			}
+			p := c.old.PeriodBefore(c.sent)
+			sent, start, end := c.sent.UnixMilli(), p.Start.UnixMilli(), p.End.UnixMilli()
+			r := &store.Report{LastSentAt: &sent, LastPeriodStart: &start, LastPeriodEnd: &end}
+			due, v := judge(r, c.new, c.now)
+			if v != c.want {
+				t.Fatalf("judge = (%v, %d) for the period starting %v, want %d (last reported %v - %v)",
+					due, v, c.new.PeriodBefore(due).Start, c.want, p.Start, p.End)
+			}
+		})
+	}
+}
+
 // TestDecideWeeklyToMonthly: a period of another length that overlaps the
 // last reported one is a different report and is sent.
 func TestDecideWeeklyToMonthly(t *testing.T) {
 	week := time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC).UnixMilli() // last weekly report: Dec 7-14
-	r := &store.Report{LastPeriodStart: &week}
+	weekEnd := week + 7*24*hourMS
+	r := &store.Report{LastPeriodStart: &week, LastPeriodEnd: &weekEnd}
 	s := Schedule{Period: "monthly", Day: 1, Minute: 540, Loc: time.UTC}
 	now := time.Date(2027, 1, 1, 9, 0, 0, 0, time.UTC)
 	if due, send := decide(r, s, now); !send || !due.Equal(now) {
@@ -321,20 +405,7 @@ func TestTickLateSendAcrossPeriodBoundary(t *testing.T) {
 	// The hub was down over the Sunday 2027-02-28 23:30 slot (the week of
 	// 2027-02-15) and comes back at Monday 01:00.
 	e.restart(time.UnixMilli(e.f.end + hourMS))
-	var weeks []int64
-	for end := e.clk.Now().Add(4 * 7 * 24 * time.Hour); !e.clk.Now().After(end); e.clk.Advance(10 * time.Minute) {
-		e.svc.Tick(ctx)
-		select {
-		case m := <-e.out.ch:
-			i := strings.LastIndex(m.msg.URL, "period=")
-			ms, err := strconv.ParseInt(m.msg.URL[i+len("period="):], 10, 64)
-			if i < 0 || err != nil {
-				t.Fatalf("no period in %q", m.msg.URL)
-			}
-			weeks = append(weeks, ms)
-		default:
-		}
-	}
+	weeks := e.runFor(t, 4*7*24*time.Hour, 10*time.Minute)
 	week := 7 * 24 * hourMS
 	want := []int64{e.f.prev, e.f.start, e.f.end, e.f.end + week, e.f.end + 2*week}
 	if !reflect.DeepEqual(weeks, want) {
@@ -343,6 +414,84 @@ func TestTickLateSendAcrossPeriodBoundary(t *testing.T) {
 	r, err := e.st.GetReport(ctx, e.id)
 	if err != nil || r.LastPeriodStart == nil || *r.LastPeriodStart != e.f.end+2*week {
 		t.Fatalf("last_period_start = %v (%v), want %d", r.LastPeriodStart, err, e.f.end+2*week)
+	}
+}
+
+// runFor ticks every step for d (both ends included) and returns the start
+// of the period of every report sent, in order. Nothing may be logged as
+// skipped meanwhile.
+func (e *schedEnv) runFor(t *testing.T, d, step time.Duration) []int64 {
+	t.Helper()
+	var periods []int64
+	for end := e.clk.Now().Add(d); !e.clk.Now().After(end); e.clk.Advance(step) {
+		e.svc.Tick(context.Background())
+		select {
+		case m := <-e.out.ch:
+			i := strings.LastIndex(m.msg.URL, "period=")
+			if i < 0 {
+				t.Fatalf("no period in %q", m.msg.URL)
+			}
+			ms, err := strconv.ParseInt(m.msg.URL[i+len("period="):], 10, 64)
+			if err != nil {
+				t.Fatalf("no period in %q", m.msg.URL)
+			}
+			periods = append(periods, ms)
+		default:
+		}
+	}
+	if logs := e.logs.String(); strings.Contains(logs, "skipped") {
+		t.Fatalf("a send was logged as skipped:\n%s", logs)
+	}
+	return periods
+}
+
+// TestTickMonthlyLateSendAcrossPeriodBoundary: decision P5-s for a monthly
+// report due on the 28th at 23:30 UTC. The February 28 slot (January) goes
+// out late, on March 1; every month after it is still reported exactly once.
+func TestTickMonthlyLateSendAcrossPeriodBoundary(t *testing.T) {
+	e := newSchedEnv(t)
+	e.update(t, func(r *store.Report) { r.Period, r.SendDay, r.SendMinute = "monthly", 28, 23*60+30 })
+	e.restart(time.UnixMilli(e.f.end + hourMS)) // Monday 2027-03-01 01:00
+	got := e.runFor(t, (31+30+31)*24*time.Hour, 30*time.Minute)
+	month := func(m time.Month) int64 { return time.Date(2027, m, 1, 0, 0, 0, 0, time.UTC).UnixMilli() }
+	if want := []int64{month(1), month(2), month(3), month(4)}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("reported months %v, want %v", got, want)
+	}
+}
+
+// TestTickScheduleEditAfterSend: the time zone is edited right after a
+// scheduled send, twice. The week just reported is not sent again in the
+// new zone (and not logged as skipped), and the next week goes out once, at
+// the new zone's time.
+func TestTickScheduleEditAfterSend(t *testing.T) {
+	e := newSchedEnv(t)        // weekly, Mondays 09:00 UTC
+	e.clk.Advance(time.Minute) // 2027-03-01 09:00 (at 08:59 the slot of a week before is logged as missed)
+	if got := e.runFor(t, 0, time.Minute); !reflect.DeepEqual(got, []int64{e.f.start}) {
+		t.Fatalf("reported %v, want the week of %d", got, e.f.start)
+	}
+	berlin, ny := mustLoc(t, "Europe/Berlin"), mustLoc(t, "America/New_York")
+
+	e.update(t, func(r *store.Report) { r.TZ = "Europe/Berlin" }) // 09:01 UTC is 10:01 in Berlin
+	// For a week: one send, at 09:00 Berlin (08:00 UTC) on Monday 2027-03-08.
+	got := e.runFor(t, 7*24*time.Hour-10*time.Minute, 10*time.Minute)
+	if want := []int64{time.Date(2027, 3, 1, 0, 0, 0, 0, berlin).UnixMilli()}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("after the edit to Berlin reported %v, want %v", got, want)
+	}
+	slot := time.Date(2027, 3, 8, 8, 0, 0, 0, time.UTC).UnixMilli() // the ticks run at 09:01 + n*10min
+	if at := e.lastSent(t); at == nil || *at < slot || *at >= slot+10*60_000 {
+		t.Fatalf("last_sent_at = %v, want the first tick after Monday 08:00 UTC", at)
+	}
+
+	// New York is five hours behind UTC: its Monday 09:00 (14:00 UTC) would
+	// report the same week again.
+	e.update(t, func(r *store.Report) { r.TZ = "America/New_York" })
+	got = e.runFor(t, 7*24*time.Hour, 10*time.Minute) // until about 2027-03-15 09:00 UTC
+	if len(got) != 0 {
+		t.Fatalf("after the edit to New York reported %v, want nothing this week", got)
+	}
+	got = e.runFor(t, 6*time.Hour, 10*time.Minute) // DST began on March 14: 09:00 EDT is 13:00 UTC
+	if want := []int64{time.Date(2027, 3, 8, 0, 0, 0, 0, ny).UnixMilli()}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("the next week in New York: reported %v, want %v", got, want)
 	}
 }
 

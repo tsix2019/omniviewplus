@@ -120,18 +120,32 @@ const (
 	missed                 // the slot is more than CatchUp in the past: skipped for good
 )
 
+// zoneSlack is how far apart two instants may be and still be the same
+// local midnight in different time zones (UTC-12 to UTC+14 is 26 hours). A
+// report's last period was computed in the zone it had then; after a time
+// zone edit the same calendar week or month starts at another instant.
+const zoneSlack = 26 * time.Hour
+
 // judge applies definition 4 of part D to the latest slot not after now. A
 // slot is judged by the period it would report, compared with the period the
-// last scheduled send reported (last_period_start, decision P5-s), not by the
-// time of that send: a send that ran late (hub down, retries within
-// CatchUp) may fall into the next period, and that must not make the next
-// period look sent.
+// last scheduled send reported (last_period_start/_end, decision P5-s), and
+// not only by the time of that send: a send that ran late (hub down, retries
+// within CatchUp) may fall into the next period, and that must not make the
+// next period look sent.
 //   - nothing to do when the schedule has no slot (zero time) or the slot is
-//     not after created_at;
-//   - nothing to do when the slot's period is the one last reported (the
-//     schedule was moved within a period, or a DST overlap repeated the
-//     local time), or ends at or before the start of the one last reported
-//     (the schedule was moved back after a send), so no period is sent twice;
+//     not after max(created_at, last_sent_at): a slot at or before the last
+//     send was handled by it. This does not undo P5-s: a late send is at
+//     most CatchUp after its slot, the next slot days later;
+//   - nothing to do when the slot's period is of the same kind (week or
+//     month) as the one last reported and starts no later than it, allowing
+//     for a time zone shift (zoneSlack): the same period (the schedule was
+//     moved within a period, a DST overlap repeated the local time, or the
+//     time zone was edited after the send) or an earlier one (the schedule
+//     was moved back). So no period is sent twice;
+//   - after a switch between weekly and monthly, nothing to do when the
+//     slot's period ends by the start of the one last reported or lies
+//     within it (a week of a reported month); one that reaches past it is
+//     a different report and is sent;
 //   - missed when the slot is more than CatchUp in the past (exactly CatchUp
 //     is still sent).
 func judge(r *store.Report, s Schedule, now time.Time) (due time.Time, v verdict) {
@@ -139,20 +153,39 @@ func judge(r *store.Report, s Schedule, now time.Time) (due time.Time, v verdict
 	if due.IsZero() {
 		return due, notDue
 	}
-	if due.UnixMilli() <= r.CreatedAt {
+	ref := r.CreatedAt
+	if r.LastSentAt != nil && *r.LastSentAt > ref {
+		ref = *r.LastSentAt
+	}
+	if due.UnixMilli() <= ref {
 		return due, notDue
 	}
-	if last := r.LastPeriodStart; last != nil {
-		p := s.PeriodBefore(due)
-		if p.Start.UnixMilli() == *last || p.End.UnixMilli() <= *last {
-			return due, notDue
-		}
+	if r.LastPeriodStart != nil && reported(s.PeriodBefore(due), *r.LastPeriodStart, r.LastPeriodEnd) {
+		return due, notDue
 	}
 	if now.Sub(due) > CatchUp {
 		return due, missed
 	}
 	return due, sendDue
 }
+
+// reported reports whether period p was covered by the last reported period
+// [start, end):
+//   - p is of the same kind (both weeks or both months; without end the
+//     kind is assumed the same): p is that period or an earlier one, compared
+//     by start with zoneSlack, since the time zone may have changed;
+//   - p is of the other kind (the report switched between weekly and
+//     monthly): p ends by the last one's start, or lies within it.
+func reported(p Period, start int64, end *int64) bool {
+	ps, pe := p.Start.UnixMilli(), p.End.UnixMilli()
+	if end == nil || isWeek(pe-ps) == isWeek(*end-start) {
+		return ps < start+zoneSlack.Milliseconds()
+	}
+	return pe <= start || (ps >= start && pe <= *end)
+}
+
+// isWeek tells a week (7 days, ± an hour of DST) from a month (28 days or more).
+func isWeek(ms int64) bool { return ms < 8*24*time.Hour.Milliseconds() }
 
 // decide reports whether the scheduled send of r is due at now and which
 // slot it is for (see judge).
@@ -197,8 +230,8 @@ func (s *Service) rolledUp(ctx context.Context, p Period, now time.Time) (bool, 
 
 // unchanged reads r again after the (slow) generation: ErrNotFound if it
 // was deleted or its id now belongs to another report, ErrDisabled if it
-// was disabled, ErrChanged if anything else but last_sent_at and
-// last_period_start differs.
+// was disabled, ErrChanged if anything else but last_sent_at and the last
+// reported period differs.
 func (s *Service) unchanged(ctx context.Context, r *store.Report) error {
 	cur, err := s.st.GetReport(ctx, r.ID)
 	if err != nil {
@@ -213,6 +246,7 @@ func (s *Service) unchanged(ctx context.Context, r *store.Report) error {
 	a, b := *cur, *r
 	a.LastSentAt, b.LastSentAt = nil, nil
 	a.LastPeriodStart, b.LastPeriodStart = nil, nil
+	a.LastPeriodEnd, b.LastPeriodEnd = nil, nil
 	if !reflect.DeepEqual(a, b) {
 		return ErrChanged
 	}
@@ -374,7 +408,7 @@ func (s *Service) sendScheduled(ctx context.Context, r *store.Report, p Period, 
 	// report instead of sending it twice. If the record fails (the report
 	// was deleted meanwhile, or the store is failing) nothing is sent. The
 	// period is recorded with the time: judge compares periods (P5-s).
-	if err := s.st.SetReportSent(ctx, r.ID, now.UnixMilli(), p.Start.UnixMilli()); err != nil {
+	if err := s.st.SetReportSent(ctx, r.ID, now.UnixMilli(), p.Start.UnixMilli(), p.End.UnixMilli()); err != nil {
 		return fmt.Errorf("record send: %w", err)
 	}
 	s.send.Send(r.ChannelIDs, msg)
