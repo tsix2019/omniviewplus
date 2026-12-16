@@ -57,13 +57,18 @@ func resolveDevice(ctx context.Context, st deviceLister, ref string) (store.Devi
 	if err != nil {
 		return store.Device{}, err
 	}
-	if id, err := strconv.ParseInt(ref, 10, 64); err == nil {
+	// Only the canonical form is an ID: "007" or "+7" may be a device name
+	// and fall through to the name lookup.
+	if id, err := strconv.ParseInt(ref, 10, 64); err == nil && strconv.FormatInt(id, 10) == ref {
 		for _, d := range devs {
 			if d.ID == id {
 				return d, nil
 			}
 		}
 	}
+	// The client's ref is echoed (quoted) in the messages below, at most
+	// maxTextRunes characters of it.
+	shown := cutRunes(ref, maxTextRunes)
 	pick := func(match func(store.Device) bool) []store.Device {
 		var out []store.Device
 		for _, d := range devs {
@@ -81,7 +86,7 @@ func resolveDevice(ctx context.Context, st deviceLister, ref string) (store.Devi
 		case len(m) == 1:
 			return m[0], nil
 		case len(m) > 1:
-			return store.Device{}, userErrorf("more than one device is named %q; call again with the device ID, one of: %s", ref, describe(m))
+			return store.Device{}, userErrorf("more than one device is named %q; call again with the device ID, one of: %s", shown, describe(m))
 		}
 	}
 	lower := strings.ToLower(ref)
@@ -90,9 +95,9 @@ func resolveDevice(ctx context.Context, st deviceLister, ref string) (store.Devi
 		similar = similar[:5]
 	}
 	if len(similar) > 0 {
-		return store.Device{}, userErrorf("no device with ID or name %q; similar devices: %s", ref, describe(similar))
+		return store.Device{}, userErrorf("no device with ID or name %q; similar devices: %s", shown, describe(similar))
 	}
-	return store.Device{}, userErrorf("no device with ID or name %q; use list_devices to see all devices", ref)
+	return store.Device{}, userErrorf("no device with ID or name %q; use list_devices to see all devices", shown)
 }
 
 const (
@@ -207,14 +212,21 @@ var singleLine = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ", "\t", " 
 // ending in "…" when cut. The store keeps what agents and users sent, so
 // the tool layer cleans again.
 func cleanText(s string) string {
+	return cutRunes(cleanLine(s), maxTextRunes)
+}
+
+// cleanLine is cleanText without the length cap.
+func cleanLine(s string) string {
 	s = singleLine.Replace(s)
 	// len(s) bytes is at least the rune count: Clean never truncates here.
-	return cutRunes(strings.TrimSpace(display.Clean(s, len(s))), maxTextRunes)
+	return strings.TrimSpace(display.Clean(s, len(s)))
 }
 
 // cleanDetail is cleanText for multi-line text such as alert details: line
-// breaks are kept as \n, at most maxDetailRunes characters.
+// breaks are kept as \n, tabs become spaces as in cleanText, at most
+// maxDetailRunes characters.
 func cleanDetail(s string) string {
+	s = strings.ReplaceAll(s, "\t", " ")
 	return cutRunes(strings.TrimSpace(display.CleanMultiline(s, len(s))), maxDetailRunes)
 }
 
@@ -235,9 +247,15 @@ func cutRunes(s string, limit int) string {
 // redactTarget is how a probe target reaches an AI client: cleaned
 // (cleanText), and for a URL without its user info (credentials), query and
 // fragment; a removed query leaves "?…". Other targets (host:port, host
-// names, container and process names) are returned cleaned.
+// names, container and process names) are returned cleaned. The length cap
+// comes last: cutting first could drop the "@" that ends a long user info
+// and leave the credential in place.
 func redactTarget(target string) string {
-	t := cleanText(target)
+	return cutRunes(redactURL(cleanLine(target)), maxTextRunes)
+}
+
+// redactURL is redactTarget on cleaned, uncut text.
+func redactURL(t string) string {
 	scheme, rest, ok := strings.Cut(t, "://")
 	if !ok {
 		return t

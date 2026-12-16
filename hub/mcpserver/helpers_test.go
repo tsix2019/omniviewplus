@@ -86,6 +86,27 @@ func TestResolveDeviceCleansNames(t *testing.T) {
 	}
 }
 
+// TestResolveDeviceCanonicalIDs: only the canonical form of a number is an
+// ID; "007" and "+7" are names (Task 11 review M2). A long ref is echoed
+// at most maxTextRunes characters long (M3).
+func TestResolveDeviceCanonicalIDs(t *testing.T) {
+	devs := fakeLister{{ID: 7, Name: "seven"}, {ID: 8, Name: "007"}, {ID: 9, Name: "+7"}}
+	ctx := context.Background()
+	for ref, want := range map[string]int64{"7": 7, "007": 8, "+7": 9} {
+		if d, err := resolveDevice(ctx, devs, ref); err != nil || d.ID != want {
+			t.Errorf("resolveDevice(%q) = %d, %v; want %d", ref, d.ID, err, want)
+		}
+	}
+	if _, err := resolveDevice(ctx, devs, "07"); err == nil {
+		t.Fatal(`"07" is neither an ID nor a name`)
+	}
+
+	_, err := resolveDevice(ctx, devs, strings.Repeat("z", 5000))
+	if err == nil || strings.Count(err.Error(), "z") > maxTextRunes || !strings.Contains(err.Error(), "…") {
+		t.Fatalf("long ref echoed: %d bytes", len(err.Error()))
+	}
+}
+
 type failingLister struct{}
 
 func (failingLister) ListDevices(context.Context) ([]store.Device, error) {
@@ -197,6 +218,23 @@ func TestRedactTarget(t *testing.T) {
 			t.Errorf("redactTarget(%q) = %q, want %q", in, got, want)
 		}
 	}
+
+	// User info longer than the length cap is still removed: the target is
+	// redacted before it is cut (Task 11 review M1).
+	for _, in := range []string{
+		"https://" + strings.Repeat("s", 1100) + "@host/x",
+		"https://user:" + strings.Repeat("p", 1100) + "@host/x?q=1",
+		"https://user:" + strings.Repeat("p", 1100) + "@host:notaport/x",
+	} {
+		got := redactTarget(in)
+		if strings.Contains(got, "sss") || strings.Contains(got, "ppp") || strings.Contains(got, "user") || !strings.Contains(got, "host") {
+			t.Errorf("redactTarget(<%d chars>) = %q", len(in), got)
+		}
+	}
+	long := redactTarget("https://example.com/" + strings.Repeat("a", 2000))
+	if utf8.RuneCountInString(long) != maxTextRunes || !strings.HasSuffix(long, "…") {
+		t.Fatalf("long target: %d runes", utf8.RuneCountInString(long))
+	}
 }
 
 func TestCleanText(t *testing.T) {
@@ -214,6 +252,10 @@ func TestCleanText(t *testing.T) {
 
 	if got := cleanDetail(" line one\r\nline⁦ two\x1b[31m \n"); got != "line one\nline two[31m" {
 		t.Fatalf("cleanDetail = %q", got)
+	}
+	// Tabs become spaces, as in cleanText (Task 11 review M4).
+	if got := cleanDetail("a\tb\nc\td"); got != "a b\nc d" {
+		t.Fatalf("cleanDetail tabs = %q", got)
 	}
 	got = cleanDetail(strings.Repeat("ab\n", maxDetailRunes))
 	if utf8.RuneCountInString(got) != maxDetailRunes || !strings.HasSuffix(got, "…") {
