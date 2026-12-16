@@ -124,3 +124,87 @@ describe('RuleDialog escalation', () => {
     expect(sentBody()).not.toHaveProperty('escalate_after_sec')
   })
 })
+
+describe('RuleDialog anomaly rules', () => {
+  // A rule made through the API, on a metric the form does not list.
+  const anomaly: Rule = {
+    ...rule, kind: 'anomaly', metric: 'gpu.temp', label: '0', op: '<', threshold: 2.5, duration_sec: 600, direction_both: true, escalate_after_sec: 0, escalate_channel_ids: [],
+  }
+
+  beforeEach(() => {
+    vi.mocked(apiFetch).mockImplementation(async (_method, _path, body) => ({ ...rule, ...(body as object) }))
+  })
+
+  it('shows the stored fields and the explanation, and saves them unchanged', async () => {
+    const w = mountDialog(anomaly)
+    await flushPromises()
+    expect(w.find('[data-test="anomaly-about"]').text()).toContain('past 4 weeks')
+    expect(w.find('[data-test="anomaly-about"]').text()).toContain('at least 2 weeks of history')
+    expect((w.find('[data-field="anomaly-sensitivity"]').element as HTMLInputElement).value).toBe('2.5')
+    expect((w.find('[data-field="anomaly-duration"]').element as HTMLInputElement).value).toBe('10')
+    expect((w.find('[data-field="anomaly-direction"]').element as HTMLSelectElement).value).toBe('both')
+    // The API's metric is kept and shown under its own name, not blank.
+    const metric = w.find('[data-field="metric"]').element as HTMLSelectElement
+    expect(metric.value).toBe('gpu.temp')
+    // The threshold-rule fields are not shown.
+    expect(w.text()).not.toContain('Recovery threshold')
+    expect(w.text()).not.toContain('For (seconds)')
+    await w.find('form').trigger('submit')
+    await flushPromises()
+    expect(apiFetch).toHaveBeenCalledWith('PUT', '/api/v1/rules/9', expect.anything())
+    expect(sentBody()).toMatchObject({
+      kind: 'anomaly', metric: 'gpu.temp', label: '0', op: '<', threshold: 2.5, duration_sec: 600, direction_both: true, recover_threshold: null,
+    })
+  })
+
+  it('creates an anomaly rule with the defaults', async () => {
+    const w = mountDialog(null)
+    await flushPromises()
+    await w.find('input.input').setValue('cpu anomaly')
+    const kind = w.findAll('select').find((s) => s.findAll('option').some((o) => o.attributes('value') === 'anomaly'))!
+    await kind.setValue('anomaly')
+    await w.find('form').trigger('submit')
+    await flushPromises()
+    expect(apiFetch).toHaveBeenCalledWith('POST', '/api/v1/rules', expect.anything())
+    expect(sentBody()).toMatchObject({
+      kind: 'anomaly', metric: 'cpu.usage', label: '', op: '>', threshold: 3, duration_sec: 900, direction_both: false, recover_threshold: null,
+    })
+  })
+
+  it('sends the direction and duration the user picked', async () => {
+    const w = mountDialog({ ...anomaly, metric: 'net.rx_bps', direction_both: false, op: '>' })
+    await flushPromises()
+    await w.find('[data-field="anomaly-direction"]').setValue('low')
+    await w.find('[data-field="anomaly-duration"]').setValue('30')
+    await w.find('[data-field="anomaly-sensitivity"]').setValue('4')
+    await w.find('form').trigger('submit')
+    await flushPromises()
+    expect(sentBody()).toMatchObject({ metric: 'net.rx_bps', op: '<', direction_both: false, duration_sec: 1800, threshold: 4 })
+  })
+
+  it('does not save while the sensitivity is out of range', async () => {
+    const w = mountDialog(anomaly)
+    await flushPromises()
+    await w.find('[data-field="anomaly-sensitivity"]').setValue('0.5')
+    await w.find('form').trigger('submit')
+    await flushPromises()
+    expect(apiFetch).not.toHaveBeenCalled()
+    expect(w.text()).toContain('Sensitivity must be between 1 and 10.')
+    await w.find('[data-field="anomaly-sensitivity"]').setValue('')
+    expect((w.find('[data-field="anomaly-sensitivity"]').element as HTMLInputElement).value).toBe('')
+    await w.find('form').trigger('submit')
+    await flushPromises()
+    expect(apiFetch).not.toHaveBeenCalled()
+  })
+
+  it('refuses a state metric for an anomaly rule', async () => {
+    const w = mountDialog({ ...rule, metric: 'wan.up', threshold: 1 })
+    await flushPromises()
+    const kind = w.findAll('select').find((s) => s.findAll('option').some((o) => o.attributes('value') === 'anomaly'))!
+    await kind.setValue('anomaly')
+    await w.find('form').trigger('submit')
+    await flushPromises()
+    expect(apiFetch).not.toHaveBeenCalled()
+    expect(w.text()).toContain('Anomaly detection cannot judge this metric')
+  })
+})

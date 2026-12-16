@@ -4,8 +4,9 @@ import zh from './zh-CN.json'
 
 // Top-level keys added by the phase 2 web plan. The plan's channelTypes block
 // was never added: phase 2 keeps the channel types under channels.* (A15-1).
-// Phase 4 adds mobileDevices and appChannel (p4-01 preflight A16).
-const PREFIXES = ['p2common', 'deep', 'containerLogs', 'probeHub', 'traffic', 'maintenance', 'escalation', 'attention', 'dashboards', 'statusPages', 'sso', 's3', 'mobileDevices', 'appChannel']
+// Phase 4 adds mobileDevices and appChannel (p4-01 preflight A16); phase 5
+// adds anomaly (p5-02 preflight A12).
+const PREFIXES = ['p2common', 'deep', 'containerLogs', 'probeHub', 'traffic', 'maintenance', 'escalation', 'attention', 'dashboards', 'statusPages', 'sso', 's3', 'mobileDevices', 'appChannel', 'anomaly']
 const KEY = `(?:${PREFIXES.join('|')})\\.[A-Za-z0-9_.]+`
 // A key a model hands to a view: any depth, ending in an errors, detail or
 // status segment and one more (sso.settings.errors.x included).
@@ -50,6 +51,8 @@ describe('phase 2 i18n keys', () => {
       probe: '{what} failed {n} times in a row',
       daysLeft: ' (days left: {v})',
       loss: ' (packet loss: {v}%)',
+      // p5-02: anomaly alerts (preflight F, B6).
+      anomaly: '{metric} = {value}, outside its usual range {lo} to {hi}{duration} (baseline mean {mean}, sensitivity {sensitivity})',
     })
     expect(zh.alerts.text).toEqual({
       metric: '{metric} 当前为 {value}（阈值 {op} {threshold}{duration}）',
@@ -58,6 +61,7 @@ describe('phase 2 i18n keys', () => {
       probe: '{what} 连续失败 {n} 次',
       daysLeft: '（剩余 {v} 天）',
       loss: '（丢包 {v}%）',
+      anomaly: '{metric} 当前为 {value}，超出平时范围 {lo} 至 {hi}{duration}（基线均值 {mean}，灵敏度 {sensitivity}）',
     })
     const used = [...(models['../models/alertText.ts'] ?? '').matchAll(/'(alerts\.text\.[A-Za-z]+)'/g)].map((m) => m[1]!)
     expect(used.sort()).toEqual(Object.keys(en.alerts.text).map((k) => `alerts.text.${k}`).sort())

@@ -385,7 +385,8 @@
       "offline": "{gap} 秒没有上报（阈值 {threshold} 秒）",
       "probe": "{what} 连续失败 {n} 次",
       "daysLeft": "（剩余 {v} 天）",
-      "loss": "（丢包 {v}%）"
+      "loss": "（丢包 {v}%）",
+      "anomaly": "{metric} 当前为 {value}，超出平时范围 {lo} 至 {hi}{duration}（基线均值 {mean}，灵敏度 {sensitivity}）"
     }
   },
   "settings": {
@@ -463,7 +464,8 @@
       "label": "类型",
       "metric": "指标",
       "offline": "离线",
-      "probe": "探测"
+      "probe": "探测",
+      "anomaly": "异常检测"
     },
     "metric": "指标",
     "label": "标签",
@@ -1662,5 +1664,28 @@
     "enabledNow": "MCP 服务已开启。",
     "disabledNow": "MCP 服务已关闭。",
     "loadFailed": "无法读取 MCP 设置。"
+  },
+  "anomaly": {
+    "explain": "数值偏离这一周内同一时段的平时水平时告警。平时水平从这条序列自己的历史中得出：过去 4 周里同一星期几、同一小时及前后各一小时的小时平均值。",
+    "historyHint": "一条序列至少要有 2 周历史数据才会被判定，在此之前不会告警。",
+    "floorHint": "小幅波动会被忽略：离散程度至少按平时水平的 5% 计，且不低于该单位的下限（百分比 2 个百分点、负载 0.5、速率 128 KiB/s）。因此接近空闲的序列小幅上升不会告警。",
+    "metricRefused": "异常检测无法判定这个指标：它是状态值，或者只增不减、只减不增。请改用指标规则。",
+    "sensitivity": "灵敏度",
+    "sensitivityHelp": "偏离平时水平多少倍标准差算异常（1 到 10）。数值越小越敏感，默认 3。数值回到（灵敏度 − 1）倍标准差以内后，告警恢复。",
+    "sensitivityInvalid": "灵敏度必须在 1 到 10 之间。",
+    "duration": "持续至少（分钟）",
+    "durationHelp": "数值持续超出平时范围这么久才触发告警，默认 15 分钟。",
+    "durationInvalid": "持续时间必须在 1 到 1440 分钟之间。",
+    "direction": "方向",
+    "directions": {
+      "high": "只报偏高",
+      "low": "只报偏低",
+      "both": "偏高偏低都报"
+    },
+    "cond": {
+      "high": "{metric} 异常偏高（灵敏度 {sensitivity}），持续 {duration}",
+      "low": "{metric} 异常偏低（灵敏度 {sensitivity}），持续 {duration}",
+      "both": "{metric} 超出平时范围（灵敏度 {sensitivity}），持续 {duration}"
+    }
   }
 }

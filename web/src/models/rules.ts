@@ -1,11 +1,13 @@
 import type { Rule, RuleInput, Severity } from '@/api/types'
 import { formatDuration, formatValue, type ValueUnit } from '@/utils/format'
 import { intInRange, maxLength, numberValue, required, type FieldError, type FormErrors } from './validation'
+import { anomalyMetricAllowed, directionOf, usesMetric } from './anomalyRule'
 
 export type RuleKind = Rule['kind']
 export type ScopeType = Rule['scope_type']
 
-export const RULE_KINDS: readonly RuleKind[] = ['metric', 'offline', 'probe']
+// 'anomaly' (phase 5) uses metric and label like 'metric'; its own fields live in AnomalyRuleFields.
+export const RULE_KINDS: readonly RuleKind[] = ['metric', 'offline', 'probe', 'anomaly']
 export const SCOPE_TYPES: readonly ScopeType[] = ['global', 'group', 'device']
 export const SEVERITY_LIST: readonly Severity[] = ['info', 'warning', 'critical']
 
@@ -75,7 +77,7 @@ export function ruleToForm(r: Rule): RuleForm {
     scope_type: r.scope_type,
     scope_value: r.scope_value,
     kind: r.kind,
-    metric: r.kind === 'metric' ? r.metric : 'cpu.usage',
+    metric: usesMetric(r.kind) ? r.metric : 'cpu.usage',
     label: r.label,
     op: r.op,
     threshold: String(r.threshold),
@@ -92,7 +94,7 @@ export function ruleToForm(r: Rule): RuleForm {
 }
 
 export function formToRuleInput(f: RuleForm): RuleInput {
-  const metric = f.kind === 'metric'
+  const metric = usesMetric(f.kind)
   const input: RuleInput = {
     name: f.name.trim(),
     scope_type: f.scope_type,
@@ -102,9 +104,10 @@ export function formToRuleInput(f: RuleForm): RuleInput {
     label: metric ? f.label.trim() : '',
     op: metric ? f.op : '>',
     threshold: Number(f.threshold),
-    recover_threshold: metric && f.recover.trim() !== '' ? Number(f.recover) : null,
+    recover_threshold: f.kind === 'metric' && f.recover.trim() !== '' ? Number(f.recover) : null,
     duration_sec: Number(f.duration_sec),
-    direction_both: false, // anomaly rules are not edited here yet (p5-02 Task 6)
+    // RuleDialog overrides threshold, duration_sec, op and direction_both for anomaly rules.
+    direction_both: false,
     severity: f.severity,
     repeat_sec: Number(f.repeat_sec),
     channel_ids: [...f.channel_ids],
@@ -131,20 +134,24 @@ export function validateRuleForm(f: RuleForm): FormErrors<keyof RuleForm> {
     const scope = required(f.scope_value)
     if (scope) e.scope_value = scope
   }
-  if (f.kind === 'metric') {
-    const metric = required(f.metric)
+  if (usesMetric(f.kind)) {
+    const metric = required(f.metric) ?? (f.kind === 'anomaly' && !anomalyMetricAllowed(f.metric) ? { key: 'anomaly.metricRefused' } : null)
     if (metric) e.metric = metric
     const label = maxLength(f.label.trim(), 128)
     if (label) e.label = label
-    if (f.recover.trim() !== '') {
-      const recover = numberValue(f.recover)
-      if (recover) e.recover = recover
-    }
   }
-  const threshold = thresholdError(f)
-  if (threshold) e.threshold = threshold
-  const duration = intInRange(f.duration_sec, 0, 86400)
-  if (duration) e.duration_sec = duration
+  if (f.kind === 'metric' && f.recover.trim() !== '') {
+    const recover = numberValue(f.recover)
+    if (recover) e.recover = recover
+  }
+  // An anomaly rule's sensitivity and duration are checked by validateAnomaly;
+  // the form's threshold and duration_sec are hidden for it.
+  if (f.kind !== 'anomaly') {
+    const threshold = thresholdError(f)
+    if (threshold) e.threshold = threshold
+    const duration = intInRange(f.duration_sec, 0, 86400)
+    if (duration) e.duration_sec = duration
+  }
   const repeat = intInRange(f.repeat_sec, 0, 604800)
   if (repeat) e.repeat_sec = repeat
   return e
@@ -154,6 +161,12 @@ export function ruleCondition(r: Rule): { key: string; params: Record<string, st
   const duration = formatDuration(r.duration_sec)
   if (r.kind === 'offline') return { key: 'rules.cond.offline', params: { threshold: formatDuration(r.threshold), duration } }
   if (r.kind === 'probe') return { key: 'rules.cond.probe', params: { threshold: String(r.threshold), duration } }
+  if (r.kind === 'anomaly') {
+    return {
+      key: `anomaly.cond.${directionOf(r)}`,
+      params: { metric: metricLabelKey(r.metric), label: r.label, sensitivity: String(r.threshold), duration },
+    }
+  }
   return {
     key: 'rules.cond.metric',
     params: { metric: metricLabelKey(r.metric), label: r.label, op: r.op, threshold: formatValue(metricUnit(r.metric), r.threshold), duration },

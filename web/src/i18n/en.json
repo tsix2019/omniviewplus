@@ -385,7 +385,8 @@
       "offline": "No report for {gap}s (threshold {threshold}s)",
       "probe": "{what} failed {n} times in a row",
       "daysLeft": " (days left: {v})",
-      "loss": " (packet loss: {v}%)"
+      "loss": " (packet loss: {v}%)",
+      "anomaly": "{metric} = {value}, outside its usual range {lo} to {hi}{duration} (baseline mean {mean}, sensitivity {sensitivity})"
     }
   },
   "settings": {
@@ -463,7 +464,8 @@
       "label": "Type",
       "metric": "Metric",
       "offline": "Offline",
-      "probe": "Probe"
+      "probe": "Probe",
+      "anomaly": "Anomaly detection"
     },
     "metric": "Metric",
     "label": "Label",
@@ -1662,5 +1664,28 @@
     "enabledNow": "The MCP server is on.",
     "disabledNow": "The MCP server is off.",
     "loadFailed": "Could not load the MCP setting."
+  },
+  "anomaly": {
+    "explain": "Alerts when a value leaves its usual range for this hour of the week. The usual value is learned from the series itself: its hourly averages at the same hour of the same weekday, and the hours either side, over the past 4 weeks.",
+    "historyHint": "A series needs at least 2 weeks of history before it is judged. Until then it raises no alert.",
+    "floorHint": "Small wobbles are ignored: the spread is never taken below 5% of the usual value, nor below a minimum for the unit (2 points for percentages, 0.5 for load, 128 KiB/s for rates). A nearly idle series therefore does not alert on a tiny rise.",
+    "metricRefused": "Anomaly detection cannot judge this metric: it is a state, or it only grows or counts down. Use a metric rule.",
+    "sensitivity": "Sensitivity",
+    "sensitivityHelp": "How many standard deviations from the usual value count as abnormal, 1 to 10. Lower is more sensitive; the default is 3. The alert clears once the value is back within (sensitivity − 1) standard deviations.",
+    "sensitivityInvalid": "Sensitivity must be between 1 and 10.",
+    "duration": "For at least (minutes)",
+    "durationHelp": "The value must stay outside its usual range this long before the alert fires. The default is 15 minutes.",
+    "durationInvalid": "The duration must be between 1 and 1440 minutes.",
+    "direction": "Direction",
+    "directions": {
+      "high": "Unusually high only",
+      "low": "Unusually low only",
+      "both": "Both directions"
+    },
+    "cond": {
+      "high": "{metric} unusually high (sensitivity {sensitivity}) for {duration}",
+      "low": "{metric} unusually low (sensitivity {sensitivity}) for {duration}",
+      "both": "{metric} outside its usual range (sensitivity {sensitivity}) for {duration}"
+    }
   }
 }

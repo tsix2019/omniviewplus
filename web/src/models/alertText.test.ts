@@ -60,6 +60,28 @@ describe('alertDetail', () => {
     expect(render(odd, 'en')).toBe('smtp mx failed 2 times in a row')
   })
 
+  it('phrases an anomaly alert with its usual range', () => {
+    const a = alert({
+      kind: 'anomaly', value: 91.237,
+      facts: { metric: 'cpu.usage', label: '', op: '>', duration_sec: 900, sensitivity: 3, mean: 20.5, lo: 8.5, hi: 32.5 },
+    })
+    expect(render(a, 'en')).toBe('cpu.usage = 91.24, outside its usual range 8.5 to 32.5 for 900s (baseline mean 20.5, sensitivity 3)')
+    expect(render(a, 'zh-CN')).toBe('cpu.usage 当前为 91.24，超出平时范围 8.5 至 32.5，持续 900 秒（基线均值 20.5，灵敏度 3）')
+    // A label is shown like a metric alert's; lo may be negative and 0 is a value.
+    const both = alert({
+      kind: 'anomaly', value: 0,
+      facts: { metric: 'net.rx_bps', label: 'eth0\u202e', op: '>', direction_both: true, sensitivity: 2.5, mean: 1000, lo: -250, hi: 2250 },
+    })
+    expect(render(both, 'en')).toBe('net.rx_bps{eth0} = 0, outside its usual range -250 to 2,250 (baseline mean 1,000, sensitivity 2.5)')
+  })
+
+  it('shows the hub text for an anomaly alert without its numbers', () => {
+    const facts = { metric: 'cpu.usage', op: '>' as const, sensitivity: 3, mean: 20, lo: 8, hi: 32 }
+    expect(render(alert({ kind: 'anomaly', value: null, facts }), 'zh-CN')).toBe('hub text')
+    expect(render(alert({ kind: 'anomaly', value: 50, facts: { ...facts, hi: undefined } }), 'zh-CN')).toBe('hub text')
+    expect(render(alert({ kind: 'anomaly', value: 50, facts: { ...facts, sensitivity: undefined } }), 'zh-CN')).toBe('hub text')
+  })
+
   it('falls back to the hub text without facts or for an unknown kind', () => {
     expect(render(alert({ facts: null }), 'zh-CN')).toBe('hub text')
     expect(render(alert({ kind: 'other' as Alert['kind'], facts: { threshold: 1 } }), 'zh-CN')).toBe('hub text')

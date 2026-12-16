@@ -36,12 +36,13 @@ export function alertDetail(a: Alert, t: Translate, locale: string): string {
   if (f === null) return a.detail
   const nf = numberFormat(locale)
   const num = (v: number | null | undefined) => (v === null || v === undefined ? '' : nf.format(v))
+  // metric, anomaly: how long the condition had to hold; nothing for 0.
+  const duration = f.duration_sec ? t('alerts.text.duration', { n: num(f.duration_sec) }) : ''
   switch (a.kind) {
     case 'metric': {
       if (a.value === null) return a.detail
       const label = plain(f.label)
       const metric = plain(f.metric) + (label === '' ? '' : `{${label}}`)
-      const duration = f.duration_sec ? t('alerts.text.duration', { n: num(f.duration_sec) }) : ''
       return t('alerts.text.metric', { metric, value: num(a.value), op: f.op ?? '', threshold: num(f.threshold), duration })
     }
     case 'offline':
@@ -58,6 +59,16 @@ export function alertDetail(a: Alert, t: Translate, locale: string): string {
         else if (kind === 'icmp') text += t('alerts.text.loss', { v: num(a.value) })
       }
       return text
+    }
+    case 'anomaly': {
+      // The value left its usual range, baseline mean -+ sensitivity x sigma.
+      const known = (v: number | null | undefined): v is number => typeof v === 'number' && Number.isFinite(v)
+      if (!known(a.value) || !known(f.lo) || !known(f.hi) || !known(f.mean) || !known(f.sensitivity)) return a.detail
+      const label = plain(f.label)
+      const metric = plain(f.metric) + (label === '' ? '' : `{${label}}`)
+      return t('alerts.text.anomaly', {
+        metric, value: num(a.value), lo: num(f.lo), hi: num(f.hi), duration, mean: num(f.mean), sensitivity: num(f.sensitivity),
+      })
     }
     default:
       return a.detail

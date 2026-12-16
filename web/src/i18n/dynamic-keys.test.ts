@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
+import { ANOMALY_DIRECTIONS } from '@/models/anomalyRule'
 import { DETAIL_KEYS, KINDS as ATTENTION_KINDS, SEVERITIES as ATTENTION_SEVERITIES } from '@/models/attention'
 import { BOARD_METRICS } from '@/models/board'
 import { byInstallType, DEEP_TABS, grantHintKey } from '@/models/capabilities'
@@ -44,6 +45,7 @@ describe('keys built at run time', () => {
       ...ATTENTION_SEVERITIES.map((s) => `attention.group.${s}`),
       ...DETAIL_KEYS,
       ...RULE_KINDS.map((k) => `rules.kind.${k}`),
+      ...ANOMALY_DIRECTIONS.flatMap((d) => [`anomaly.directions.${d}`, `anomaly.cond.${d}`]),
       ...SCOPE_TYPES.map((s) => `rules.scope.${s}`),
       ...RULE_METRICS.flatMap((m) => [metricLabelKey(m.metric), `rules.unit.${m.unit}`]),
       ...SORT_KEYS.map((k) => `overview.sort.${k}`),

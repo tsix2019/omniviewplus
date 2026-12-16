@@ -10,6 +10,8 @@ import {
 import { hasErrors } from '@/models/validation'
 import EscalationFields from '@/components/alerting/EscalationFields.vue'
 import { validateEscalation } from '@/models/escalation'
+import AnomalyRuleFields from '@/components/alerting/AnomalyRuleFields.vue'
+import { ANOMALY_DEFAULTS, anomalyMetrics, fieldsFromRule, usesMetric, validateAnomaly, type AnomalyFields } from '@/models/anomalyRule'
 import { useOverviewStore } from '@/stores/overview'
 import { useSettingsStore } from '@/stores/settings'
 import Dialog from '../Dialog.vue'
@@ -30,6 +32,15 @@ const errors = computed(() => (tried.value ? validateRuleForm(form) : {}))
 const escalationInvalid = ref(false)
 const escalationErrors = computed(() => (tried.value ? validateEscalation(form.escalate_after_sec, form.escalate_channel_ids) : []))
 const unitKey = computed(() => `rules.unit.${metricUnit(form.metric)}`)
+const anomaly = ref<AnomalyFields>({ ...ANOMALY_DEFAULTS })
+// Anomaly rules are offered only the metrics the hub accepts for them (P5-m).
+// A metric the list lacks (a rule made through the API) is kept as an extra
+// option under its own name, so the select never shows it blank.
+const metricOptions = computed(() => {
+  const list = form.kind === 'anomaly' ? anomalyMetrics(RULE_METRICS) : [...RULE_METRICS]
+  const known = list.map((m) => ({ metric: m.metric, text: t(metricLabelKey(m.metric)) }))
+  return list.some((m) => m.metric === form.metric) || form.metric === '' ? known : [...known, { metric: form.metric, text: form.metric }]
+})
 
 watch(
   () => props.open,
@@ -39,6 +50,7 @@ watch(
     escalationInvalid.value = false
     tried.value = false
     error.value = ''
+    anomaly.value = props.rule?.kind === 'anomaly' ? fieldsFromRule(props.rule) : { ...ANOMALY_DEFAULTS }
   },
   { immediate: true },
 )
@@ -63,9 +75,13 @@ async function submit(): Promise<void> {
   tried.value = true
   error.value = ''
   if (hasErrors(validateRuleForm(form)) || escalationInvalid.value || validateEscalation(form.escalate_after_sec, form.escalate_channel_ids).length > 0) return
+  // AnomalyRuleFields already shows what is wrong.
+  if (form.kind === 'anomaly' && validateAnomaly(anomaly.value).length > 0) return
   busy.value = true
   try {
-    await store.saveRule(formToRuleInput(form), props.rule?.id)
+    const input = formToRuleInput(form)
+    if (form.kind === 'anomaly') Object.assign(input, anomaly.value, { recover_threshold: null })
+    await store.saveRule(input, props.rule?.id)
     pushToast({ kind: 'success', message: t('common.saved') })
     emit('update:open', false)
   } catch (e) {
@@ -105,18 +121,19 @@ async function submit(): Promise<void> {
         </select>
       </FormField>
 
-      <template v-if="form.kind === 'metric'">
+      <template v-if="usesMetric(form.kind)">
         <div class="grid rule__two">
           <FormField v-slot="f" :label="t('rules.metric')" :error="fe(errors.metric)" required>
-            <select :id="f.id" v-model="form.metric" class="select">
-              <option v-for="m in RULE_METRICS" :key="m.metric" :value="m.metric">{{ t(metricLabelKey(m.metric)) }}</option>
+            <select :id="f.id" v-model="form.metric" class="select" data-field="metric" :aria-describedby="f.describedby" :aria-invalid="f.invalid">
+              <option v-for="m in metricOptions" :key="m.metric" :value="m.metric">{{ m.text }}</option>
             </select>
           </FormField>
           <FormField v-slot="f" :label="t('rules.label')" :hint="t('rules.labelHint')" :error="fe(errors.label)">
             <input :id="f.id" v-model="form.label" class="input mono" :aria-describedby="f.describedby" :aria-invalid="f.invalid" />
           </FormField>
         </div>
-        <div class="grid rule__three">
+        <AnomalyRuleFields v-if="form.kind === 'anomaly'" v-model="anomaly" />
+        <div v-else class="grid rule__three">
           <FormField v-slot="f" :label="t('rules.op')">
             <select :id="f.id" v-model="form.op" class="select">
               <option value=">">&gt;</option>
@@ -139,7 +156,7 @@ async function submit(): Promise<void> {
       </FormField>
 
       <div class="grid rule__three">
-        <FormField v-slot="f" :label="t('rules.duration')" :hint="t('rules.durationHint')" :error="fe(errors.duration_sec)">
+        <FormField v-if="form.kind !== 'anomaly'" v-slot="f" :label="t('rules.duration')" :hint="t('rules.durationHint')" :error="fe(errors.duration_sec)">
           <input :id="f.id" v-model="form.duration_sec" class="input" inputmode="numeric" :aria-describedby="f.describedby" :aria-invalid="f.invalid" />
         </FormField>
         <FormField v-slot="f" :label="t('common.severity')">
