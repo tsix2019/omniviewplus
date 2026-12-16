@@ -25,8 +25,11 @@ type ClientsOptions struct {
 const DefaultLeasesFile = "/tmp/dhcp.leases"
 
 const (
-	clientsInterval   = 60 * time.Second
-	maxTrackedClients = 4096
+	clientsInterval = 60 * time.Second
+	// maxTrackedClients bounds the baselines kept between readings. It is
+	// the parser's cap, so every MAC of a reading keeps its baseline; update
+	// still enforces it, should the two ever differ.
+	maxTrackedClients = maxParsedClients
 )
 
 var (
@@ -65,6 +68,9 @@ type clientEntry struct {
 	Hostname string `json:"hostname"`
 }
 
+// clientsSnapshot is the "clients" snapshot: the reported clients, and the
+// number of clients in this reading. Total is capped at maxParsedClients
+// (4096): parseNlbw keeps no more MACs than that from one nlbw run.
 type clientsSnapshot struct {
 	Clients []clientEntry `json:"clients"`
 	Total   int           `json:"total"`
@@ -143,7 +149,7 @@ func (c *clientsCollector) UnsupportedReason() string {
 	if len(c.Unsupported()) == 0 {
 		return ""
 	}
-	return "nlbw not found (install the nlbwmon package)"
+	return "nlbw not found (OpenWrt routers: install nlbwmon)"
 }
 
 func (c *clientsCollector) SnapshotKind() string { return capability.KindClients }

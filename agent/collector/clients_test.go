@@ -510,3 +510,24 @@ func TestClientsMemoryAtTheCap(t *testing.T) {
 		t.Errorf("snapshot total %d, %d clients", s.Total, len(s.Clients))
 	}
 }
+
+// The collector's own bound holds even past the parser's cap (Task 3
+// review): update keeps at most maxTrackedClients baselines, the busiest.
+func TestClientsUpdateKeepsAtMostMaxTrackedClients(t *testing.T) {
+	r, clk := execxtest.New(), testClock()
+	c := newTestClients(r, clk, true)
+	rows := make([]nlbwClient, maxTrackedClients+500)
+	for i := range rows {
+		rows[i] = nlbwClient{MAC: fmt.Sprintf("02:00:00:00:%02x:%02x", i/256, i%256), RxBytes: uint64(i), TxBytes: 1}
+	}
+	c.update(rows, nil, clk.Now())
+	if len(c.prev) != maxTrackedClients {
+		t.Fatalf("tracking %d clients, want %d", len(c.prev), maxTrackedClients)
+	}
+	if _, ok := c.prev[rows[len(rows)-1].MAC]; !ok {
+		t.Error("the busiest client lost its baseline")
+	}
+	if _, ok := c.prev[rows[0].MAC]; ok {
+		t.Error("the lightest client kept its baseline past the cap")
+	}
+}
