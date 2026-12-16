@@ -58,6 +58,6 @@ func normalizeAnomaly(r *store.AlertRule) error {
 	if r.DurationSec < anomalyMinDuration {
 		return errors.New("duration_sec must be at least 60 for anomaly rules")
 	}
-	r.RecoverThreshold = nil // the recovery band is always threshold-1
+	r.RecoverThreshold = nil // the recovery band is always anomalyRecoveryK(threshold)
 	return nil
 }

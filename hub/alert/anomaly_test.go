@@ -43,9 +43,24 @@ func TestAnomalyVerdict(t *testing.T) {
 		{"both: low side", 31, 3, ">", true, true, false},
 		{"both: normal", 42, 3, ">", true, false, true},
 		{"both: between the bands on the high side", 50, 3, "<", true, false, false},
+		// Decision P5-q: the recovery band is max(T-1, T/2) sigma. At T=1
+		// it is half a sigma, [40.2520, 43.7480], not the mean alone.
 		{"T=1: breach just above one sigma", 45.5, 1, ">", false, true, false},
-		{"T=1: recovery needs the mean", 43, 1, ">", false, false, false},
+		{"T=1: within half a sigma recovers", 43.7, 1, ">", false, false, true},
+		{"T=1: beyond half a sigma does not", 43.8, 1, ">", false, false, false},
 		{"T=1: at the mean", 42, 1, ">", false, false, true},
+		{"T=1 both: breach below", 38.4, 1, ">", true, true, false},
+		{"T=1 both: breach above", 45.6, 1, "<", true, true, false},
+		{"T=1 both: near the mean recovers", 42.3, 1, ">", true, false, true},
+		{"T=1 both: just inside the low recovery edge", 40.3, 1, ">", true, false, true},
+		{"T=1 both: between the bands on the low side", 40.2, 1, ">", true, false, false},
+		{"T=1 both: between the bands on the high side", 43.8, 1, "<", true, false, false},
+		// T=1.5: max(0.5, 0.75) = 0.75 sigma, [39.3780, 44.6220].
+		{"T=1.5 both: inside the recovery band", 44.6, 1.5, ">", true, false, true},
+		{"T=1.5 both: outside the recovery band", 44.7, 1.5, ">", true, false, false},
+		// T=2 is unchanged: T-1 = 1 sigma, [38.5040, 45.4960].
+		{"T=2: inside the recovery band", 45.49, 2, ">", false, false, true},
+		{"T=2: outside the recovery band", 45.5, 2, ">", false, false, false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -442,6 +457,31 @@ func TestAnomalyBothDirectionsStepFiresAndRecovers(t *testing.T) {
 				t.Fatalf("alert rows %+v", al)
 			}
 		})
+	}
+}
+
+// Decision P5-q: at sensitivity 1 with both sides watched, a step fires and
+// resolves once it is over. A recovery band of T-1 = 0 sigma would have kept
+// the alert firing for good.
+func TestAnomalySensitivityOneBothSidesResolves(t *testing.T) {
+	a := newAnomEnv(t)
+	a.rule(store.AlertRule{Name: "CPU anomaly", Kind: "anomaly", Metric: "cpu.usage", Label: "",
+		Op: ">", Threshold: 1, DurationSec: 900, DirectionBoth: true})
+	a.bump("", anomStep, anomStep+40, 40)
+	a.load("cpu.usage", "", 0, 4*anomWeekHour, anomStep-30, anomStep+90)
+
+	firedAt, resolvedAt, events := a.run(anomStep-10, anomStep+90, anomStep)
+	if len(events) < 2 || events[0] != "fired" || events[len(events)-1] != "resolved" || firedAt < 0 || resolvedAt <= 40 {
+		t.Fatalf("notifications = %v (fired at %d, resolved at %d), want fired during and resolved after the step",
+			events, firedAt, resolvedAt)
+	}
+	if len(a.eng.states) != 0 {
+		t.Fatalf("%d states left after the step, want none", len(a.eng.states))
+	}
+	for _, al := range a.all() {
+		if al.ResolvedAt == nil {
+			t.Fatalf("alert %d is still firing", al.ID)
+		}
 	}
 }
 

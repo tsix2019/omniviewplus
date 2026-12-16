@@ -23,16 +23,25 @@ const anomalyWindow = 5 * time.Minute
 // anomalyVerdict compares the current value with the baseline. The high side
 // is watched when op is ">" or both is set, the low side when op is "<" or
 // both is set. A watched side is breached strictly beyond mean ± threshold
-// sigma and has recovered once the value is back within mean ± (threshold-1)
-// sigma, inclusive. In between neither holds.
+// sigma and has recovered once the value is back within mean ±
+// anomalyRecoveryK(threshold) sigma, inclusive. In between neither holds.
 func anomalyVerdict(cur float64, b baseline.Baseline, threshold float64, op string, both bool) (breach, recovered bool) {
 	lo, hi := b.Band(threshold)
-	rlo, rhi := b.Band(math.Max(threshold-1, 0))
+	rlo, rhi := b.Band(anomalyRecoveryK(threshold))
 	high := both || op != "<"
 	low := both || op == "<"
 	breach = (high && cur > hi) || (low && cur < lo)
 	recovered = (!high || cur <= rhi) && (!low || cur >= rlo)
 	return breach, recovered
+}
+
+// anomalyRecoveryK is the width, in sigmas, of the recovery band of a rule
+// with sensitivity threshold: max(T-1, T/2) (decision P5-q). That is T-1
+// for T >= 2. Below 2 it keeps the band from shrinking to (nearly) the mean
+// itself: at T=1 a band of T-1 = 0 sigma would need the 5-minute average to
+// equal the mean exactly, so a rule watching both sides would never resolve.
+func anomalyRecoveryK(threshold float64) float64 {
+	return math.Max(threshold-1, threshold/2)
 }
 
 // anomalyDetail states the current value, the baseline mean and the expected range.
