@@ -211,7 +211,7 @@ func send(t *testing.T, c *http.Client, base, method, path, body string) (int, s
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Origin", base)
-	if strings.HasSuffix(path, "/logs") {
+	if strings.HasSuffix(path, "/logs") || strings.HasSuffix(path, "/logs/journal") {
 		req.Header.Set("Accept", "text/event-stream") // as the panel's EventSource
 	}
 	resp, err := c.Do(req)

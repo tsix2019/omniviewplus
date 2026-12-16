@@ -1343,6 +1343,97 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
         default: { $ref: "#/components/responses/Error" }
 
+  /api/v1/devices/{id}/logs/journal:
+    get:
+      operationId: streamJournalLogs
+      summary: Live systemd journal of one device (server-sent events)
+      description: |
+        Minimum role operator; read-scope API tokens are refused (`403 read_only_token`). With a session
+        cookie the request must come from the panel's own `EventSource`: it must send
+        `Accept: text/event-stream`, and `Sec-Fetch-Site`, when present, must be `same-origin`; otherwise
+        `403 event_stream_required`. Only works when the device's agent announces the `logs.journal`
+        capability, which it does only with `OVP_SYSTEM_LOGS=true` on the full Linux agent. Every opened
+        stream is written to the audit log (action `journal.logs`). The response is a
+        `text/event-stream` with two event types: `log` (data: `JournalEntry`, one journal entry per
+        event; no reassembly needed) and `eof` (data: `LogEof`, then the connection is closed). A comment
+        line `: ping` is sent every 20 seconds; the caller's credentials and role are checked again
+        before each one, and once they no longer allow the stream it ends with an `eof`. A stream is
+        closed by the server after 30 minutes. Container and journal streams share the limit of 4
+        streams per agent. `EventSource` reconnects after the connection closes: close it yourself
+        after `eof`.
+
+        `eof.error` is empty on a normal end (`follow=false` finished); otherwise one of
+        `time limit reached`, `agent disconnected`, `agent reconnected`, `client too slow`,
+        `too many streams`, `hub shutting down`, `credentials no longer valid`,
+        `credentials could not be checked`, or the agent's reason, which is shown to the user as it is:
+        `system logs are disabled`, `system logs are not available in this build (…)`,
+        `system logs are unavailable: …` (for example, the agent user may not read the journal), or the
+        error text of `journalctl`.
+      tags: [devices]
+      x-min-role: operator
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: unit
+          in: query
+          required: false
+          schema: { type: string }
+          description: systemd unit name, ^[a-zA-Z0-9_@:.\\][a-zA-Z0-9_@:.\\-]{0,254}$; empty or missing for all units.
+        - name: priority
+          in: query
+          required: false
+          schema: { type: string }
+          description: One of emerg, alert, crit, err, warning, notice, info, debug; that level and more important ones. Empty or missing for all levels.
+        - name: tail
+          in: query
+          required: false
+          schema: { type: string }
+          description: Number of existing entries to send first, 0 to 1000. Default 100.
+        - name: follow
+          in: query
+          required: false
+          schema: { type: string }
+          description: true or 1 (default) keeps streaming new entries; false or 0 ends after the existing ones.
+      responses:
+        "200":
+          description: Event stream.
+          content:
+            text/event-stream:
+              schema: { type: string }
+        "400":
+          description: "`bad_request`: invalid unit, priority, tail or follow."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401":
+          description: Not authenticated.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "403":
+          description: "`forbidden`: the role is below operator. `read_only_token`: the API token has the read scope. `event_stream_required`: a session request that is not the panel's EventSource (no `Accept: text/event-stream`, or `Sec-Fetch-Site` other than `same-origin`)."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: "`not_found`: no such device."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: "`capability_missing`: the agent does not offer system logs (OVP_SYSTEM_LOGS is not set, not the full Linux agent, or no journalctl). `agent_offline`: the agent is not connected."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429":
+          description: "`too_many_streams`: the agent already serves 4 log streams (container and journal together)."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
   /api/v1/push/{token}:
     parameters:
       - name: token
@@ -3612,12 +3703,30 @@ components:
           description: Raw log text. May hold several lines or end in the middle of one; concatenate the events, then split at newlines.
     LogEof:
       type: object
-      description: Data of the "eof" event of the container log stream.
+      description: Data of the "eof" event of the container and journal log streams.
       required: [error]
       properties:
         error:
           type: string
           description: Empty on a normal end, otherwise the reason.
+    JournalEntry:
+      type: object
+      description: Data of the "log" event of the journal stream.
+      required: [ts, unit, priority, text]
+      properties:
+        ts:
+          type: integer
+          format: int64
+          description: Time of the entry, Unix milliseconds (when the hub received it if the agent could not tell).
+        unit:
+          type: string
+          description: Unit the entry belongs to, or the program name; may be empty.
+        priority:
+          type: string
+          enum: [emerg, alert, crit, err, warning, notice, info, debug]
+        text:
+          type: string
+          description: Message text without control characters (newlines and tabs kept), at most 8 KiB; a longer text is cut and ends in "…".
     PushAck:
       type: object
       required: [ok]

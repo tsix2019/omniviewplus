@@ -41,6 +41,19 @@ func (f *fakeLogs) OpenLog(_ context.Context, deviceID int64, name string, tail 
 	return &ingest.LogStream{ID: 1, DeviceID: deviceID, C: f.ch}, nil
 }
 
+// OpenJournalLog records "<device>/journal/<unit>/<priority>/<tail>/<follow>"
+// in opened and shares err, ch and closed with OpenLog.
+func (f *fakeLogs) OpenJournalLog(_ context.Context, deviceID int64, unit, priority string, tail uint32, follow bool) (*ingest.LogStream, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return nil, f.err
+	}
+	f.opened = append(f.opened, fmt.Sprintf("%d/journal/%s/%s/%d/%t", deviceID, unit, priority, tail, follow))
+	f.ch = make(chan ingest.LogEvent, 16)
+	return &ingest.LogStream{ID: 1, DeviceID: deviceID, C: f.ch}, nil
+}
+
 func (f *fakeLogs) CloseLog(*ingest.LogStream) {
 	f.mu.Lock()
 	f.closed++

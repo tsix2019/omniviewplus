@@ -1,6 +1,7 @@
 package deep
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -169,34 +170,49 @@ func eventSourceRequest(r *http.Request) bool {
 	return site == "" || site == "same-origin"
 }
 
-func (s *Service) containerLogs(w http.ResponseWriter, r *http.Request) error {
+// checkLogAccess applies the rules every log stream shares before anything
+// else is looked at: the caller is authenticated, a read-scope token is
+// refused (what names the logs in the message), and a session request must
+// be the panel's own EventSource.
+func checkLogAccess(r *http.Request, what string) error {
 	p, ok := auth.FromContext(r.Context())
 	if !ok {
 		// Handle has authenticated the request; this cannot happen.
 		return api.Error(http.StatusUnauthorized, "unauthorized", "sign in or send a valid API token")
 	}
-	// Container logs may hold secrets: a read-scope token never gets them,
-	// whatever its user's role (user decision D3).
+	// Logs may hold secrets: a read-scope token never gets them, whatever
+	// its user's role (user decision D3).
 	if p.ReadOnly {
-		return api.Error(http.StatusForbidden, "read_only_token", "container logs need a session or an API token with the write scope")
+		return api.Error(http.StatusForbidden, "read_only_token", what+" need a session or an API token with the write scope")
 	}
 	if !p.ViaToken && !eventSourceRequest(r) {
 		return api.Error(http.StatusForbidden, "event_stream_required",
 			"with a session, open the log stream from the panel (EventSource: Accept: text/event-stream, same origin)")
 	}
-	name := r.PathValue("name")
-	if !validate.ContainerName(name) {
-		return api.Error(http.StatusBadRequest, "bad_request", "invalid container name")
-	}
-	tail, follow, err := parseLogQuery(r)
-	if err != nil {
-		return err
-	}
-	id, err := s.deviceID(r)
-	if err != nil {
-		return err
-	}
+	return nil
+}
 
+// logStreamRequest is what one kind of log stream adds to serveLogStream.
+type logStreamRequest struct {
+	// open asks the agent for the stream.
+	open func(ctx context.Context) (*ingest.LogStream, error)
+	// noCapability is the message of 409 capability_missing.
+	noCapability string
+	// auditAction and auditDetail describe the audit entry written once the
+	// stream is open.
+	auditAction string
+	auditDetail map[string]any
+	// decode turns one event of the agent stream into the data of zero or
+	// more "log" events. It is called for every event in order, including
+	// the final one (EOF set), and may keep state between calls.
+	decode func(ev ingest.LogEvent) []any
+}
+
+// serveLogStream opens a log stream of device id and relays it as server-sent
+// events: "log" events, ": ping" comments that also re-check the caller's
+// credentials, and a final "eof". The request has passed checkLogAccess and
+// its parameters have been validated.
+func (s *Service) serveLogStream(w http.ResponseWriter, r *http.Request, id int64, req logStreamRequest) error {
 	select {
 	case <-s.done:
 		// The hub is stopping: end at once, without bothering the agent.
@@ -206,13 +222,15 @@ func (s *Service) containerLogs(w http.ResponseWriter, r *http.Request) error {
 	default:
 	}
 
-	stream, err := s.logs.OpenLog(r.Context(), id, name, tail, follow)
+	stream, err := req.open(r.Context())
 	switch {
 	case err == nil:
+	case errors.Is(err, ingest.ErrInvalidLogRequest):
+		return api.Error(http.StatusBadRequest, "bad_request", "invalid log request")
 	case errors.Is(err, store.ErrNotFound):
 		return errDeviceNotFound()
 	case errors.Is(err, ingest.ErrNoCapability):
-		return api.Error(http.StatusConflict, "capability_missing", "the agent does not support container logs")
+		return api.Error(http.StatusConflict, "capability_missing", req.noCapability)
 	case errors.Is(err, ingest.ErrAgentOffline):
 		return api.Error(http.StatusConflict, "agent_offline", "the agent is offline")
 	case errors.Is(err, ingest.ErrTooManyStreams):
@@ -222,8 +240,7 @@ func (s *Service) containerLogs(w http.ResponseWriter, r *http.Request) error {
 	}
 	defer s.logs.CloseLog(stream)
 
-	s.srv.Audit(r, "container.logs", "device:"+strconv.FormatInt(id, 10),
-		map[string]any{"container": name, "tail": tail, "follow": follow})
+	s.srv.Audit(r, req.auditAction, "device:"+strconv.FormatInt(id, 10), req.auditDetail)
 
 	// From here on the response is a stream: errors can no longer be
 	// reported as JSON, so the handler always returns nil.
@@ -234,7 +251,6 @@ func (s *Service) containerLogs(w http.ResponseWriter, r *http.Request) error {
 
 	ping := s.clk.NewTicker(ssePing)
 	defer ping.Stop()
-	var carry []byte
 	for {
 		select {
 		case <-r.Context().Done():
@@ -263,24 +279,63 @@ func (s *Service) containerLogs(w http.ResponseWriter, r *http.Request) error {
 			if !ok {
 				return nil
 			}
-			buf := append(carry, ev.Data...)
-			text := buf
-			carry = nil
-			if !ev.EOF {
-				var rest []byte
-				text, rest = splitUTF8(buf)
-				carry = append([]byte(nil), rest...)
-			}
-			if len(text) > 0 {
-				d := logEvent{TS: s.clk.Now().UnixMilli(), Text: strings.ToValidUTF8(string(text), string(utf8.RuneError))}
+			for _, d := range req.decode(ev) {
 				if !out.event("log", d) {
 					return nil
 				}
 			}
 			if ev.EOF {
+				// The agent's reason (a refusal such as "system logs are
+				// disabled", or a runtime error) reaches the viewer here;
+				// ingest has cleaned it.
 				out.event("eof", eofEvent{Error: ev.Err})
 				return nil
 			}
 		}
 	}
+}
+
+func (s *Service) containerLogs(w http.ResponseWriter, r *http.Request) error {
+	if err := checkLogAccess(r, "container logs"); err != nil {
+		return err
+	}
+	name := r.PathValue("name")
+	if !validate.ContainerName(name) {
+		return api.Error(http.StatusBadRequest, "bad_request", "invalid container name")
+	}
+	tail, follow, err := parseLogQuery(r)
+	if err != nil {
+		return err
+	}
+	id, err := s.deviceID(r)
+	if err != nil {
+		return err
+	}
+
+	// Container output is passed on as it comes, except that a UTF-8
+	// sequence split between two chunks is held back until it is complete.
+	var carry []byte
+	decode := func(ev ingest.LogEvent) []any {
+		buf := append(carry, ev.Data...)
+		text := buf
+		carry = nil
+		if !ev.EOF {
+			var rest []byte
+			text, rest = splitUTF8(buf)
+			carry = append([]byte(nil), rest...)
+		}
+		if len(text) == 0 {
+			return nil
+		}
+		return []any{logEvent{TS: s.clk.Now().UnixMilli(), Text: strings.ToValidUTF8(string(text), string(utf8.RuneError))}}
+	}
+	return s.serveLogStream(w, r, id, logStreamRequest{
+		open: func(ctx context.Context) (*ingest.LogStream, error) {
+			return s.logs.OpenLog(ctx, id, name, tail, follow)
+		},
+		noCapability: "the agent does not support container logs",
+		auditAction:  "container.logs",
+		auditDetail:  map[string]any{"container": name, "tail": tail, "follow": follow},
+		decode:       decode,
+	})
 }

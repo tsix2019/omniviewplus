@@ -1,5 +1,5 @@
 // Package deep serves the v0.2 device endpoints: state snapshots and live
-// container logs.
+// container logs; since phase 5 also the live systemd journal.
 package deep
 
 import (
@@ -16,9 +16,11 @@ import (
 	"github.com/tsix2019/omniviewplus/internal/clock"
 )
 
-// LogOpener is the part of *ingest.Hub the log endpoint needs.
+// LogOpener is the part of *ingest.Hub the log endpoints need. Container
+// and journal streams are both closed with CloseLog.
 type LogOpener interface {
 	OpenLog(ctx context.Context, deviceID int64, name string, tail uint32, follow bool) (*ingest.LogStream, error)
+	OpenJournalLog(ctx context.Context, deviceID int64, unit, priority string, tail uint32, follow bool) (*ingest.LogStream, error)
 	CloseLog(s *ingest.LogStream)
 }
 
@@ -37,11 +39,12 @@ func New(st *store.Store, logs LogOpener, clk clock.Clock) *Service {
 	return &Service{st: st, logs: logs, clk: clk, done: make(chan struct{})}
 }
 
-// RegisterRoutes adds the snapshot and container-log routes to srv.
+// RegisterRoutes adds the snapshot, container-log and journal routes to srv.
 func (s *Service) RegisterRoutes(srv *api.Server) {
 	s.srv = srv
 	srv.Handle("GET /api/v1/devices/{id}/snapshots/{kind}", auth.RoleViewer, s.getSnapshot)
 	srv.Handle("GET /api/v1/devices/{id}/containers/{name}/logs", auth.RoleOperator, s.containerLogs)
+	srv.Handle("GET /api/v1/devices/{id}/logs/journal", auth.RoleOperator, s.journalLogs)
 }
 
 // Shutdown ends every open log stream with the eof reason "hub shutting
