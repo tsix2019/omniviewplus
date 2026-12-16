@@ -28,7 +28,7 @@
 
 | # | 检查 | 做法 | 期望 | 结果 |
 |---|---|---|---|---|
-| 2.1 | 固定值为全零时跳过 | `mobile/release-cert.sha256` 仍是 64 个 0 时打标签 | `Mobile app / Release certificate pin` 给出 `::warning::Mobile app skipped`；`mobile` 的其他作业都是 skipped；`publish` 照常运行并发布；`SHA256SUMS` 只有 GoReleaser 的 28 行（加上有 OpenWrt 包时的 openwrt- 行），release 上没有 `OmniViewPlus_` 文件 | 未验证 |
+| 2.1 | 固定值为全零时跳过 | `mobile/release-cert.sha256` 仍是 64 个 0 时打标签 | `Mobile app / Release certificate pin` 给出 `::warning::Mobile app skipped`；`mobile` 的其他作业都是 skipped；`publish` 照常运行并发布；`SHA256SUMS` 只有 GoReleaser 的 30 行（v0.7.0 起，见 `release.yml` 的 `GORELEASER_SUMS`；v0.6.0 时为 28 行），有 OpenWrt 包时再加 openwrt- 行，release 上没有 `OmniViewPlus_` 文件 | 未验证 |
 | 2.2 | 固定值格式错误 | 在一个 PR 里把固定值改成大写或少一位 | PR 的 `gate` 作业失败，报 `must hold one line` | 未验证 |
 | 2.3 | 设置固定值后必需 | 按 `docs/maintainers/mobile.md` 设置密钥库机密和固定值，再打标签 | `check`、`Android release build (unsigned)`、`Sign the Android release (apksigner only)`、`iOS archive (direct, ad hoc signed)` 都运行；`check` 中的 `Jest` 步骤显示为 skipped（发布路径不重跑 Jest，由 PR 与 `main` 的运行把关），其余检查照常运行；任一失败时 `publish` 被跳过，release 保持草稿 | 未验证 |
 | 2.4 | 不签名的 release 构建 | 看 `Android release build (unsigned)` | Gradle 接受 `signingConfig(null)`，产物是 `app-release-unsigned.apk`（p4-04 Task 0-1 报告的未验证项）；作业日志里没有任何 `OVP_ANDROID_KEY*` 机密 | 未验证 |
@@ -39,7 +39,7 @@
 | 2.9 | 环境机密在被调用的工作流中可读 | 看 2.3 的运行 | `android-sign` 显示部署到环境 `release`，能读到四个 `OVP_ANDROID_*` 机密；`release.yml` 没有传任何机密（预检 D16） | 未验证 |
 | 2.10 | iOS 归档与权限 | 看 iOS 作业的 `Sign ad hoc and check the entitlements` | `macos-26` 上 Xcode 26.6 归档成功（预检 D22）；`PlugIns/` 只有 `ExpoWidgetsTarget.appex`；App 与小组件扩展最后的权限都只有 `com.apple.security.application-groups`（`group.com.tsix2019.omniviewplus`），没有 `aps-environment` 和时效通知权限；`codesign --verify --deep --strict` 通过 | 未验证 |
 | 2.11 | 预发布版本号 | 用 `v0.6.0-rc.1` 这样的标签 | APK 的 `versionName` 为 `0.6.0-rc.1`、`versionCode` 为 600；IPA 的 `CFBundleShortVersionString` 带 `-rc.1` 时 Xcode 是否接受、侧载工具是否接受，写进结果栏 | 未验证 |
-| 2.12 | 并入 SHA256SUMS 与重签 | 看 `publish` | `SHA256SUMS` 为 GoReleaser 的 28 行、OpenWrt 行（如有）、最后两行 `OmniViewPlus_<版本>_android.apk` 与 `OmniViewPlus_<版本>_ios_unsigned.ipa`；`verify` 打印 `28 GoReleaser lines, N OpenWrt files and 2 mobile files`；`relsign verify` 通过 | 未验证 |
+| 2.12 | 并入 SHA256SUMS 与重签 | 看 `publish` | `SHA256SUMS` 为 GoReleaser 的 30 行、OpenWrt 行（如有）、最后两行 `OmniViewPlus_<版本>_android.apk` 与 `OmniViewPlus_<版本>_ios_unsigned.ipa`；`verify` 打印 `30 GoReleaser lines, N OpenWrt files and 2 mobile files`；`relsign verify` 通过 | 未验证 |
 | 2.13 | 重跑 | 在 2.3 的运行中让 `publish` 之后的作业失败一次，再「Re-run failed jobs」 | `state` 输出 `published=true`，不修改已发布的 release | 未验证 |
 | 2.14 | App 的检查更新 | 用发布出来的 APK 装上上一个版本，再在 App 里检查更新 | App 用内置公钥验证新的 `SHA256SUMS.sig`，找到 APK 行并通过 SHA-256 核对（与 `docs/verification/p4-app.md` 第 23 节一起做） | 未验证 |
 | 2.15 | 安装与升级 | 在真机上装发布的 APK，再装下一个版本 | 直接覆盖升级，不需要卸载（证书相同） | 未验证 |

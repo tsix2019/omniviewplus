@@ -252,7 +252,7 @@ sh scripts/embed-web.sh
 goreleaser release --snapshot --clean --skip=sign,docker,publish
 ls dist/homebrew/Casks/ovp-agent.rb dist/scoop/ovp-agent.json
 find dist/winget -name '*.yaml'
-wc -l < dist/SHA256SUMS   # 28, as without the manifests
+wc -l < dist/SHA256SUMS   # 30 (GORELEASER_SUMS in release.yml), as without the manifests
 sh scripts/check-pkg-manifests.sh dist/SHA256SUMS "$(jq -r .tag dist/metadata.json)" \
   "$(jq -r .version dist/metadata.json)" dist/homebrew/Casks/ovp-agent.rb \
   dist/scoop/ovp-agent.json dist/winget

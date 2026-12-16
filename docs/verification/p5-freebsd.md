@@ -11,7 +11,7 @@ FreeBSD 采集端（第 5 期 p5-03 的 F 部分：平台细节、rc.d 服务、
 - 虚拟网卡前缀（`bridge`、`epair`、`tap`、`vm-`、`pflog`、`pfsync`、`ipfw`、`enc0`）只在 `GOOS=freebsd` 生效，Linux、macOS、Windows 的行为不变（P5-n）。
 - 官网：`pnpm --dir site run check`、`test`、`build`、`zh-tw:check` 通过（结构、中英对照、概览表、侧栏）。
 
-没有做过的：下面第 1 至 9 节的全部内容。CI 任务已经写好：`.github/workflows/freebsd.yml`（FreeBSD 14.3 虚拟机，用 `vmactions/freebsd-vm`，已按提交 SHA 固定；只在手动触发或 PR 改动 FreeBSD 相关文件时运行），在虚拟机里跑采集端的单元测试、`diagnose`、`scripts/freebsd-service-check.sh`（rc.d 安装、启动、被杀后由 `daemon(8)` 拉起、卸载）和上线端到端测试。**这个任务还没有运行过（未验证）**：GitHub Actions 额度用完，所以它的步骤、`pkg install go` 与 `vmactions/freebsd-vm` 的参数都没有实际执行；`actionlint` 和 `check-action-pins.sh` 只检查语法与固定。不作为验证依据；它第一次通过后，也只能在第 9.2 项附上运行链接，其余各节仍要在真机上做。
+没有做过的：下面第 1 至 9 节的全部内容。CI 任务已经写好：`.github/workflows/freebsd.yml`（FreeBSD 14.3 虚拟机，用 `vmactions/freebsd-vm`，已按提交 SHA 固定；虚拟机里的 Go 固定为 `GOTOOLCHAIN=go1.26.12`；只在手动触发时运行（**Actions → FreeBSD → Run workflow**），推送和 PR 都不会触发），在虚拟机里跑采集端的单元测试、`diagnose`、`scripts/freebsd-service-check.sh`（rc.d 安装、启动、被杀后由 `daemon(8)` 拉起、卸载）和上线端到端测试。**这个任务还没有运行过（未验证）**：GitHub Actions 额度用完，所以它的步骤、`pkg install go`、工具链下载与 `vmactions/freebsd-vm` 的参数都没有实际执行；`actionlint` 和 `check-action-pins.sh` 只检查语法与固定。不作为验证依据；它第一次通过后，也只能在第 9.2 项附上运行链接，其余各节仍要在真机上做。
 
 编写时的代码：phase-5 分支，见提交 dd01d23 之后的版本
 编写日期：2026-12-17
