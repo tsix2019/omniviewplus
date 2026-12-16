@@ -15,13 +15,15 @@
 | 2 | 深度监控 | 计划的 v0.2–v0.4 合为 v0.4.0 一次发布 | 1 |
 | 3 | 平台打包 | 软路由和各 NAS 可一键安装；已实施，随 v0.5.0 发布，真机验证待做 | 1（采集器部分依赖 2） |
 | 4 | 手机 App | 已实施，尚未发布（计划作为 v0.6.0）；真机验收全部未验证 | 1（小组件内容依赖 2） |
-| 5 | 进阶 | 按反馈排序 | 2 |
+| 5 | 进阶 | 已实施，计划作为 v0.7.0 发布；需要真机、浏览器、模型或真实邮件客户端的验收未验证 | 2（按设备流量依赖 3） |
 
 > 修订（2026-12-12）：第 1、2 期均已完成，但原计划的 v0.1–v0.3 一个都没有发布。两期一起作为首次公开发布 **v0.4.0**（第 2 期决定 D49，见[第 2 期规格](superpowers/specs/2026-12-10-phase-2-deep-monitoring-spec.md)附录 A）。发布前还需在真实环境中完成的检查列在 [`docs/verification/v0.4-carryovers.md`](verification/v0.4-carryovers.md) 的完整核对清单中。
 
 > 修订（2026-12-13）：第 3 期已实施完成，作为 **v0.5.0** 发布（用户决定，2026-12-13；各项决定记在[第 3 期规格](superpowers/specs/2026-12-10-phase-3-packaging-spec.md)中）。真机验证还没有做：各平台安装页一律标「未验证」，符合下文「如实标注」的要求；逐台设备的实测步骤在 [`docs/verification/`](verification/) 的 `p3-openwrt-agent.md`、`p3-luci-feed.md`、`p3-nas.md`、`p3-platforms.md` 与 `p3-first-run.md` 中，发布说明与发布前核对在 [`v0.5.0-release-notes.md`](verification/v0.5.0-release-notes.md)。
 
 > 修订（2026-12-14）：第 4 期已实施，计划作为 **v0.6.0** 发布，但**尚未发布**，验收标准都没有在设备上验证过（用户决定：暂不做原生构建、不准备推送条件）。详见下面「第 4 期」一节和 [`verification/v0.6.0-release-notes.md`](verification/v0.6.0-release-notes.md)。
+
+> 修订（2026-12-17）：第 5 期已实施，计划作为 **v0.7.0** 发布，**尚未发布**（用户决定，2026-12-16；各项决定记在[第 5 期规格](superpowers/specs/2026-12-10-phase-5-advanced-spec.md)附录 A）。系统日志、MCP 服务、异常检测、定期报告、路由器按设备流量、FreeBSD 采集端和繁体中文、日语都已完成，但凡是需要真实主机、路由器、FreeBSD 机器、手机、浏览器、模型或真实邮件客户端的验收都没有做，第 5 期的 GitHub Actions 也一次都没有运行过（额度用完）。详见下面「第 5 期」一节和 [`verification/v0.7.0-release-notes.md`](verification/v0.7.0-release-notes.md)。
 
 第 3 期和第 4 期互不依赖，第 1 期完成后可并行推进。
 
@@ -196,19 +198,30 @@
 
 ---
 
-## 第 5 期：进阶
+## 第 5 期：进阶（已实施，尚未发布，部分验收未验证，计划随 v0.7.0 发布）
 
-按用户反馈决定顺序，候选项：
+原候选项，按[第 5 期规格](superpowers/specs/2026-12-10-phase-5-advanced-spec.md)实施：
 
-- 告警：容器异常（容器停止、重启过多、健康检查失败的默认规则；从第 2 期推迟，D50）
-- 告警合并摘要（同一时间段的多条告警合并为一条通知；从第 2 期推迟，D50）
-- 系统日志查看：按需查看 systemd 日志（实时流，不集中存储）
-- MCP 服务：只读查询设备、指标、告警
-- 异常检测：基于历史基线的偏离检测
-- 定期报告：周报与月报
-- 路由器按设备流量统计（基于 conntrack 记账，可选开启）
-- FreeBSD 采集端
-- 更多语言
+- 系统日志查看：按需查看 systemd 日志（实时流，不集中存储）。默认关闭，安装时用 `--enable-journal` 授权（决定 P5-a）
+- MCP 服务：只读查询设备、指标、告警（官方 Go SDK，只链接进服务端，决定 P5-c）
+- 异常检测：基于历史基线的偏离检测，作为告警规则的一种类型
+- 定期报告：周报与月报，发到邮件和聊天渠道（`app` 渠道不发，决定 P5-f）
+- 路由器按设备流量统计：实际基于 nlbwmon，作为可选软件包 `omniviewplus-agent-clients`，默认关闭
+- FreeBSD 采集端（amd64，rc.d），以及 pfSense、OPNsense 的安装步骤
+- 更多语言：繁体中文（OpenCC 由简体生成）和日语（机器翻译草稿，用户决定 3）
+
+**没有做、仍然开放的两项**（从第 2 期推迟，D50）：
+
+- 告警：容器异常（容器停止、重启过多、健康检查失败的默认规则）
+- 告警合并摘要（同一时间段的多条告警合并为一条通知）
+
+**当前状态（2026-12-17）**：代码、自动化测试和文档都已完成，但
+
+- 第 5 期的 GitHub Actions 一次都没有运行过（账户额度用完），包括新增的 `freebsd.yml`（只能手动触发）。验证全部来自本机的 Go 测试、Docker 里的 Linux 与 `-race` 测试、OpenWrt 根文件系统容器、交叉编译和 Docker 中的 mailpit。
+- 采集端体积上限：linux/amd64 改为 11 MiB（决定 P5-j），linux/mips 与 linux/mipsle 改为 12 MiB（决定 P5-o）；windows/amd64 距 10 MiB 上限只剩 0 字节。
+- 规格第 9 节的验收标准 1（系统日志 2 秒内出现）、2（Claude 通过 MCP 回答「哪台机器磁盘最满」）、3（日夜周期明显的真实 CPU 序列一周不误报）、4（周报按设定时区的时间送达；数字与面板一致只由自动化测试覆盖）、5（路由器内存增加不超过约 3MB）、6（FreeBSD 上安装为服务并上线）都**未验证**。MCP 只确认了 Claude Code 能连接并列出七个工具，模型作答一步没有做（决定 P5-b）。
+- 繁体中文和日语都要母语者审校。
+- 发布前要做的事和全部未验证项都列在 [`verification/v0.7.0-release-notes.md`](verification/v0.7.0-release-notes.md)，各部分的清单是 `verification/` 下的 `p5-journal.md`、`p5-mcp.md`、`p5-anomaly.md`、`p5-reports.md`、`p5-clients.md` 和 `p5-freebsd.md`。
 
 ---
 
