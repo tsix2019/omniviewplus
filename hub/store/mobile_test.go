@@ -92,7 +92,9 @@ func TestMigration5UpgradeKeepsData(t *testing.T) {
 	if err != nil {
 		t.Fatalf("raw open: %v", err)
 	}
-	for _, q := range []string{`DROP TABLE IF EXISTS mobile_devices`, `PRAGMA user_version = 4`} {
+	// Rewinding to version 4 also drops the tables of the later migrations
+	// (reports: migration 7), which run again on the reopen.
+	for _, q := range []string{`DROP TABLE IF EXISTS mobile_devices`, `DROP TABLE IF EXISTS reports`, `PRAGMA user_version = 4`} {
 		if _, err := db.ExecContext(ctx, q); err != nil {
 			t.Fatalf("%s: %v", q, err)
 		}

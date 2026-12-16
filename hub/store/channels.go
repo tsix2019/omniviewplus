@@ -65,8 +65,9 @@ func (s *Store) UpdateChannel(ctx context.Context, c *Channel) error {
 }
 
 // DeleteChannel removes the channel and strips its id from every rule's
-// channel_ids and escalate_channel_ids, so that no rule keeps pointing at a
-// channel that no longer exists.
+// channel_ids and escalate_channel_ids and from every report's channel_ids,
+// so that no rule or report keeps pointing at a channel that no longer exists
+// (or, once SQLite reuses the id, at somebody else's new channel).
 func (s *Store) DeleteChannel(ctx context.Context, id int64) error {
 	return s.Write(ctx, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, `DELETE FROM channels WHERE id=?`, id)
@@ -76,8 +77,10 @@ func (s *Store) DeleteChannel(ctx context.Context, id int64) error {
 		if n, _ := res.RowsAffected(); n == 0 {
 			return ErrNotFound
 		}
-		for _, col := range []string{"channel_ids", "escalate_channel_ids"} {
-			if err := stripChannelID(ctx, tx, col, id); err != nil {
+		for _, ref := range []struct{ table, col string }{
+			{"alert_rules", "channel_ids"}, {"alert_rules", "escalate_channel_ids"}, {"reports", "channel_ids"},
+		} {
+			if err := stripChannelID(ctx, tx, ref.table, ref.col, id); err != nil {
 				return err
 			}
 		}
@@ -85,10 +88,10 @@ func (s *Store) DeleteChannel(ctx context.Context, id int64) error {
 	})
 }
 
-// stripChannelID removes id from the JSON id list in column col of every rule.
-// col is one of the two fixed column names above, never user input.
-func stripChannelID(ctx context.Context, tx *sql.Tx, col string, id int64) error {
-	rows, err := tx.QueryContext(ctx, `SELECT id, `+col+` FROM alert_rules WHERE `+col+` <> '[]'`)
+// stripChannelID removes id from the JSON id list in column col of every row
+// of table. table and col are the fixed names above, never user input.
+func stripChannelID(ctx context.Context, tx *sql.Tx, table, col string, id int64) error {
+	rows, err := tx.QueryContext(ctx, `SELECT id, `+col+` FROM `+table+` WHERE `+col+` <> '[]'`)
 	if err != nil {
 		return err
 	}
@@ -105,8 +108,8 @@ func stripChannelID(ctx context.Context, tx *sql.Tx, col string, id int64) error
 			return err
 		}
 		var ids []int64
-		// A rule with a malformed list is skipped (left unchanged) so that one
-		// corrupt rule cannot block deleting a channel.
+		// A row with a malformed list is skipped (left unchanged) so that one
+		// corrupt rule or report cannot block deleting a channel.
 		if err := json.Unmarshal([]byte(raw), &ids); err != nil {
 			continue
 		}
@@ -127,7 +130,7 @@ func stripChannelID(ctx context.Context, tx *sql.Tx, col string, id int64) error
 	}
 	rows.Close()
 	for _, u := range updates {
-		if _, err := tx.ExecContext(ctx, `UPDATE alert_rules SET `+col+`=? WHERE id=?`, u.ids, u.ruleID); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE `+table+` SET `+col+`=? WHERE id=?`, u.ids, u.ruleID); err != nil {
 			return err
 		}
 	}

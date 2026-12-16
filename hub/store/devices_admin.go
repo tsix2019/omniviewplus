@@ -24,7 +24,8 @@ func (s *Store) SetDeviceTokenHash(ctx context.Context, id int64, tokenHash stri
 
 // DeleteDevice removes the device together with its samples, probe results,
 // the silences scoped to it or to its probes, its device-scoped alert rules
-// and its status page items and those of its probes. Series, probes,
+// and reports (with their stored history) and its status page items and
+// those of its probes. Series, probes,
 // inventory and alerts follow through ON DELETE CASCADE; the sample and
 // probe-result tables have no foreign keys, silence and rule scopes are text
 // and status page items are JSON, so they are cleared explicitly first.
@@ -41,6 +42,9 @@ func (s *Store) DeleteDevice(ctx context.Context, id int64) error {
 			return (it.Type == "device" && it.ID == id) || (it.Type == "probe" && probes[it.ID])
 		})
 		if err != nil {
+			return err
+		}
+		if err := deleteDeviceReports(ctx, tx, id); err != nil {
 			return err
 		}
 		for _, q := range []string{

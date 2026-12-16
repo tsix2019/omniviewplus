@@ -196,7 +196,12 @@ func (s *Store) SyncOIDCRole(ctx context.Context, userID int64, role string) (ch
 
 // SettingsByPrefix returns every settings row whose key starts with prefix.
 func (s *Store) SettingsByPrefix(ctx context.Context, prefix string) (map[string]string, error) {
-	rows, err := s.Reader().QueryContext(ctx,
+	return settingsByPrefix(ctx, s.Reader(), prefix)
+}
+
+// settingsByPrefix is SettingsByPrefix on a reader or inside a write transaction.
+func settingsByPrefix(ctx context.Context, q querier, prefix string) (map[string]string, error) {
+	rows, err := q.QueryContext(ctx,
 		`SELECT key, value FROM settings WHERE substr(key, 1, length(?)) = ?`, prefix, prefix)
 	if err != nil {
 		return nil, err

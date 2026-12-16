@@ -245,3 +245,47 @@ func TestPruneStatusPageItemsEdgeCases(t *testing.T) {
 		t.Errorf("malformed page was rewritten: updated_at = %d", p.UpdatedAt)
 	}
 }
+
+// Deleting a device deletes the reports scoped to it, with their stored
+// history (B2): a new device that takes the freed id must not silently become
+// the subject of somebody's weekly report.
+func TestDeleteDeviceDeletesItsReports(t *testing.T) {
+	st, _ := openDisplayStore(t)
+	ctx := context.Background()
+	displayExec(t, st, `INSERT INTO devices(id, name, token_hash, created_at) VALUES (1, 'keep', 'h1', 1), (2, 'gone', 'h2', 1)`)
+	displayExec(t, st, `INSERT INTO reports(id, name, period, scope_type, scope_value, created_at) VALUES
+		(1, 'gone weekly',  'weekly',  'device', '2', 1),
+		(2, 'keep weekly',  'weekly',  'device', '1', 1),
+		(3, 'all',          'monthly', 'global', '',  1),
+		(4, 'group two',    'weekly',  'group',  '2', 1),
+		(5, 'gone monthly', 'monthly', 'device', '2', 1)`)
+	for _, id := range []int64{1, 2, 4, 5} {
+		if err := st.SaveReportDoc(ctx, id, 1000, `{}`); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := st.DeleteDevice(ctx, 2); err != nil {
+		t.Fatalf("delete device: %v", err)
+	}
+	if n := queryInt(t, st, `SELECT COUNT(*) FROM reports WHERE scope_type = 'device' AND scope_value = '2'`); n != 0 {
+		t.Errorf("%d reports of the deleted device survive", n)
+	}
+	if n := queryInt(t, st, `SELECT COUNT(*) FROM reports WHERE id IN (2, 3, 4)`); n != 3 {
+		t.Errorf("reports of other scopes: %d of 3 left", n)
+	}
+	for id, want := range map[int64]int{1: 0, 5: 0, 2: 1, 4: 1} {
+		if docs, err := st.ListReportDocs(ctx, id); err != nil || len(docs) != want {
+			t.Errorf("report %d: %d stored documents (%v), want %d", id, len(docs), err, want)
+		}
+	}
+
+	// A new device takes the freed id and inherits no report.
+	displayExec(t, st, `INSERT INTO devices(name, token_hash, created_at) VALUES ('new', 'h3', 2)`)
+	if id := queryInt(t, st, `SELECT id FROM devices WHERE name = 'new'`); id != 2 {
+		t.Fatalf("new device id = %d, want the reused id 2", id)
+	}
+	if n := queryInt(t, st, `SELECT COUNT(*) FROM reports WHERE scope_type = 'device' AND scope_value = '2'`); n != 0 {
+		t.Errorf("the new device inherits %d reports", n)
+	}
+}

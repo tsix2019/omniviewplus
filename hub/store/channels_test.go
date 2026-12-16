@@ -259,3 +259,46 @@ func TestDeleteChannelStripsEscalationReferences(t *testing.T) {
 		}
 	}
 }
+
+// A deleted channel is also removed from every report's channel list (B2), so
+// a new channel that takes the freed id does not start receiving the report.
+// As for rules, a list that becomes empty means every enabled channel, and a
+// malformed list is left unchanged.
+func TestDeleteChannelStripsReportReferences(t *testing.T) {
+	st := p5Store(t)
+	ctx := context.Background()
+	a, _ := st.CreateChannel(ctx, &Channel{Name: "a", Type: "email", ConfigEnc: []byte{1}, Enabled: true, MinSeverity: "info", CreatedAt: 1})
+	b, _ := st.CreateChannel(ctx, &Channel{Name: "b", Type: "email", ConfigEnc: []byte{1}, Enabled: true, MinSeverity: "info", CreatedAt: 1})
+	if a != 1 || b != 2 {
+		t.Fatalf("unexpected ids %d %d", a, b)
+	}
+	mustExec(t, st, `INSERT INTO reports(name, period, scope_type, channel_ids, created_at) VALUES
+		('both', 'weekly', 'global', '[1,2]', 1), ('only', 'weekly', 'global', '[2]', 1),
+		('other', 'monthly', 'global', '[1]', 1), ('bad', 'weekly', 'global', 'not json', 1)`)
+	seedRules(t, st, `('r','global','offline','[1,2]',1)`)
+	// b is the newest channel, so SQLite hands its id to the next one.
+	if err := st.DeleteChannel(ctx, b); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	for name, want := range map[string]string{"both": "[1]", "only": "[]", "other": "[1]", "bad": "not json"} {
+		var got string
+		if err := st.Reader().QueryRowContext(ctx, `SELECT channel_ids FROM reports WHERE name = ?`, name).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Errorf("report %s: channel_ids = %s, want %s", name, got, want)
+		}
+	}
+	if got := ruleChannelIDs(t, st, "r"); got != "[1]" {
+		t.Errorf("rule channel_ids = %s, want [1]", got)
+	}
+
+	// The next channel reuses id 2 and is not on any report.
+	c, _ := st.CreateChannel(ctx, &Channel{Name: "c", Type: "email", ConfigEnc: []byte{1}, Enabled: true, MinSeverity: "info", CreatedAt: 2})
+	if c != b {
+		t.Fatalf("new channel id = %d, want the reused id %d", c, b)
+	}
+	if n := queryInt(t, st, `SELECT COUNT(*) FROM reports WHERE channel_ids LIKE '%2%'`); n != 0 {
+		t.Errorf("%d reports address the new channel", n)
+	}
+}
