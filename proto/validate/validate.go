@@ -61,6 +61,15 @@ func CleanString(s string, max int) string {
 	return b.String()
 }
 
+// IsBidiControl reports whether r is a Unicode bidirectional embedding,
+// override or isolate control (U+202A–U+202E, U+2066–U+2069). In a name
+// they can make text display reversed or reorder the text around it
+// ("Trojan Source"), so a device could pose as another in a list. The hub
+// (hub/display) and the agent (lease host names) strip the same set.
+func IsBidiControl(r rune) bool {
+	return r >= 0x202A && r <= 0x202E || r >= 0x2066 && r <= 0x2069
+}
+
 // isClean reports whether CleanString(s, max) would return s unchanged.
 func isClean(s string, max int) bool {
 	n := 0

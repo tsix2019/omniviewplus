@@ -17,6 +17,8 @@ import (
 	"testing"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/tsix2019/omniviewplus/proto/validate"
 )
 
 func TestParseNlbwGroupedByMAC(t *testing.T) {
@@ -134,7 +136,9 @@ func TestParseNlbwCounters(t *testing.T) {
 		want   *nlbwClient
 	}{
 		{"max uint64", "18446744073709551615", "0", &nlbwClient{RxBytes: math.MaxUint64}},
-		{"exponent", "1e3", "2E2", &nlbwClient{RxBytes: 1000, TxBytes: 200}},
+		{"zero", "0", "0", &nlbwClient{}},
+		{"exponent", "1e3", "2", nil}, // nlbwmon prints PRIu64: integers only
+		{"float", "1.0", "2", nil},
 		{"beyond uint64", "18446744073709551616", "1", nil},
 		{"negative", "-1", "1", nil},
 		{"fraction", "1.5", "1", nil},
@@ -144,14 +148,15 @@ func TestParseNlbwCounters(t *testing.T) {
 	} {
 		in := head + `["a4:83:e7:12:34:56",` + tc.rx + `,` + tc.tx + `]]}`
 		rows, err := parseNlbw([]byte(in))
-		if err != nil {
-			t.Errorf("%s: %v", tc.name, err)
+		if tc.want == nil {
+			// The only row is unusable, so the output is an error.
+			if err == nil {
+				t.Errorf("%s: rows = %+v, want the row rejected", tc.name, rows)
+			}
 			continue
 		}
-		if tc.want == nil {
-			if len(rows) != 0 {
-				t.Errorf("%s: rows = %+v, want the row skipped", tc.name, rows)
-			}
+		if err != nil {
+			t.Errorf("%s: %v", tc.name, err)
 			continue
 		}
 		tc.want.MAC = "a4:83:e7:12:34:56"
@@ -187,6 +192,37 @@ func TestParseNlbwSkipsMalformedRows(t *testing.T) {
 	}
 	if len(rows) != 1 || rows[0] != (nlbwClient{MAC: "b8:27:eb:01:02:03", RxBytes: 3, TxBytes: 4}) {
 		t.Fatalf("rows = %+v", rows)
+	}
+}
+
+func TestParseNlbwNoUsableRows(t *testing.T) {
+	// A changed format (here: counters as strings, or another MAC form) must
+	// fail rather than look like a router without clients.
+	for name, in := range map[string]string{
+		"string counters": `{"columns":["mac","rx_bytes","tx_bytes"],"data":[["a4:83:e7:12:34:56","1","2"]]}`,
+		"other MAC form":  `{"columns":["mac","rx_bytes","tx_bytes"],"data":[["a483.e712.3456",1,2],["00:00:00:00:00:00",1,2]]}`,
+		"short rows":      `{"columns":["mac","rx_bytes","tx_bytes"],"data":[["a4:83:e7:12:34:56",1],null]}`,
+		"row not array":   `{"columns":["mac","rx_bytes","tx_bytes"],"data":[{"mac":"a4:83:e7:12:34:56"}]}`,
+	} {
+		rows, err := parseNlbw([]byte(in))
+		if err == nil {
+			t.Errorf("%s: rows = %+v, want an error", name, rows)
+		} else if strings.Contains(err.Error(), "a4:83") || strings.Contains(err.Error(), "a483") {
+			t.Errorf("%s: error %q repeats the MAC", name, err)
+		}
+	}
+	// Only nlbwmon's unknown (all-zero) MAC is not an error: no clients yet.
+	rows, err := parseNlbw([]byte(`{"columns":["mac","rx_bytes","tx_bytes"],"data":[["00:00:00:00:00:00",1,2]]}`))
+	if err != nil || len(rows) != 0 {
+		t.Errorf("all-zero MAC only = %+v, %v; want no rows and no error", rows, err)
+	}
+}
+
+func TestParseNlbwWhitespace(t *testing.T) {
+	in := "{ \"columns\" : [ \"mac\" , \"rx_bytes\" , \"tx_bytes\" ] ,\n \"data\" : [ [ \"a4:83:e7:12:34:56\" , 10 , 20 ] ] }\n"
+	rows, err := parseNlbw([]byte(in))
+	if err != nil || len(rows) != 1 || rows[0] != (nlbwClient{MAC: "a4:83:e7:12:34:56", RxBytes: 10, TxBytes: 20}) {
+		t.Fatalf("rows = %+v, %v", rows, err)
 	}
 }
 
@@ -241,7 +277,10 @@ func TestParseNlbwBoundsTheClients(t *testing.T) {
 	// Rows for MACs already seen still count after the bound is reached.
 	in := `{"columns":["mac","rx_bytes","tx_bytes"],"data":[` + strings.TrimSuffix(strings.TrimPrefix(b.String(),
 		`{"columns":["mac","rx_bytes","tx_bytes"],"data":[`), `]}`) + `,["02:00:00:00:00:00",5,5]]}`
-	rows, _ = parseNlbw([]byte(in))
+	rows, err = parseNlbw([]byte(in))
+	if err != nil {
+		t.Fatal(err)
+	}
 	if rows[0].RxBytes != 6 {
 		t.Errorf("first MAC rx = %d after a late duplicate, want 6", rows[0].RxBytes)
 	}
@@ -294,9 +333,9 @@ func TestParseDHCPLeasesDropsAnUnterminatedLastLine(t *testing.T) {
 
 func TestParseDHCPLeasesCleansHostNames(t *testing.T) {
 	long := strings.Repeat("h", 300)
-	in := "1 02:00:00:00:00:01 10.0.0.1 evil\x1b[31m‮exe.txt *\n" +
+	in := "1 02:00:00:00:00:01 10.0.0.1 evil\x1b[31m\u202eexe.txt *\n" +
 		"1 02:00:00:00:00:02 10.0.0.2 " + long + " *\n" +
-		"1 02:00:00:00:00:03 10.0.0.3 bad\xffutf8⁦x *\n"
+		"1 02:00:00:00:00:03 10.0.0.3 bad\xffutf8\u2066x *\n"
 	got := parseDHCPLeases(strings.NewReader(in))
 	checkLeases(t, got)
 	for mac, want := range map[string]string{
@@ -350,15 +389,15 @@ func TestParseDHCPLeasesBounds(t *testing.T) {
 
 func TestNormalizeMACForms(t *testing.T) {
 	for in, want := range map[string]string{
-		" a4:83:e7:12:34:56 ": "a4:83:e7:12:34:56",
-		"a483.e712.3456":      "a4:83:e7:12:34:56",
-		"ff:ff:ff:ff:ff:ff":   "ff:ff:ff:ff:ff:ff",
+		"Ff:fF:ff:ff:ff:ff": "ff:ff:ff:ff:ff:ff",
+		"02-00-5E-10-00-01": "02:00:5e:10:00:01",
 	} {
 		if got, ok := normalizeMAC(in); !ok || got != want {
 			t.Errorf("normalizeMAC(%q) = %q, %v", in, got, ok)
 		}
 	}
-	for _, bad := range []string{"T2343781", "fd00::1", "a4:83:e7:12:34", "a4:83:e7:12:34:56:", "00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00"} {
+	for _, bad := range []string{"T2343781", "fd00::1", " a4:83:e7:12:34:56", "a483.e712.3456",
+		"a4:83-e7:12:34:56", "a4.83.e7.12.34.56", "a4:83:e7:12:34:5g", "00-00-00-00-00-00", "a4:83:e7:12:34", "a4:83:e7:12:34:56:", "00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00"} {
 		if _, ok := normalizeMAC(bad); ok {
 			t.Errorf("normalizeMAC(%q) accepted a bad address", bad)
 		}
@@ -382,7 +421,7 @@ func checkLeases(t *testing.T, got map[string]dhcpLease) {
 			t.Fatalf("host name %q is not clean", l.Hostname)
 		}
 		for _, r := range l.Hostname {
-			if unicode.IsControl(r) || isBidiControl(r) || unicode.IsSpace(r) {
+			if unicode.IsControl(r) || validate.IsBidiControl(r) || unicode.IsSpace(r) {
 				t.Fatalf("host name %q has %U", l.Hostname, r)
 			}
 		}
@@ -422,7 +461,7 @@ func FuzzParseDHCPLeases(f *testing.F) {
 		f.Fatal(err)
 	}
 	f.Add(b)
-	f.Add([]byte("1 02:00:00:00:00:01 10.0.0.1 a‮b *\n"))
+	f.Add([]byte("1 02:00:00:00:00:01 10.0.0.1 a\u202eb *\n"))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		checkLeases(t, parseDHCPLeases(bytes.NewReader(b)))
 	})

@@ -95,3 +95,16 @@ func TestUpgradeLimits(t *testing.T) {
 		t.Errorf("an Upgrade at the limits (%d bytes) is too close to MaxFrameBytes", MaxUpgradeSums+MaxUpgradeSig+4<<10)
 	}
 }
+
+func TestIsBidiControl(t *testing.T) {
+	for _, r := range []rune{'\u202a', '\u202b', '\u202c', '\u202d', '\u202e', '\u2066', '\u2067', '\u2068', '\u2069'} {
+		if !IsBidiControl(r) {
+			t.Errorf("IsBidiControl(%U) = false", r)
+		}
+	}
+	for _, r := range []rune{'a', ' ', '\u2029', '\u2065', '\u206a', '\u200e', '\u200f'} {
+		if IsBidiControl(r) {
+			t.Errorf("IsBidiControl(%U) = true", r)
+		}
+	}
+}

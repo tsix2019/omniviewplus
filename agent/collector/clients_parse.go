@@ -2,13 +2,11 @@ package collector
 
 import (
 	"bufio"
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"math"
-	"net"
 	"net/netip"
 	"os"
 	"strconv"
@@ -25,7 +23,6 @@ const (
 	maxLeaseLine     = 2048    // longer lease lines are skipped
 	maxHostnameLen   = 63      // characters kept of a lease's host name
 	maxParsedClients = 4096    // distinct MACs kept from one nlbw run or lease file
-	maxExactCounter  = 1 << 53 // larger float64 values are not exact integers
 )
 
 // nlbwClient is one row of "nlbw -c json -g mac".
@@ -37,24 +34,32 @@ type nlbwClient struct {
 
 // parseNlbw reads the JSON written by "nlbw -c json -g mac":
 // {"columns":["mac","conns","rx_bytes","rx_pkts","tx_bytes","tx_pkts"],"data":[[...],...]}.
-// Columns are located by name. Rows come back in output order. Rows with an
-// unusable MAC (including the all-zero address nlbwmon uses when it cannot
-// resolve one) or counter are skipped, repeated MACs are summed (saturating
-// at the uint64 maximum) and at most maxParsedClients distinct MACs are kept.
+// Columns are located by name; nlbwmon's client.c prints the MAC as a string
+// and every counter as an unsigned integer (PRIu64).
+//
+// Rows come back in output order. The all-zero MAC (nlbwmon's "unknown") is
+// skipped. Rows of the wrong length or with an unusable MAC or counter are
+// skipped too, but when data rows exist and none of them is usable while
+// some were malformed, parseNlbw fails: a changed output format must not
+// look like "no clients". Repeated MACs are summed, saturating at the uint64
+// maximum. At most maxParsedClients distinct MACs are kept: rows of further
+// MACs are dropped in output order, whatever their traffic, so the caller's
+// top-N selection only sees the first maxParsedClients MACs.
+//
 // The counters are raw: they restart from zero when nlbwmon starts a new
 // accounting period and can go back after it restarts, which the caller has
 // to handle.
 func parseNlbw(b []byte) ([]nlbwClient, error) {
 	var doc struct {
-		Columns []string            `json:"columns"`
-		Data    [][]json.RawMessage `json:"data"`
+		Columns []string          `json:"columns"`
+		Data    []json.RawMessage `json:"data"` // rows, decoded one at a time
 	}
 	if err := json.Unmarshal(b, &doc); err != nil {
 		var se *json.SyntaxError
 		if errors.As(err, &se) {
 			return nil, fmt.Errorf("nlbw: output is not JSON (offset %d)", se.Offset)
 		}
-		return nil, errors.New("nlbw: output is not the expected JSON")
+		return nil, errNlbwShape
 	}
 	col := map[string]int{}
 	for i, c := range doc.Columns {
@@ -67,22 +72,31 @@ func parseNlbw(b []byte) ([]nlbwClient, error) {
 		return nil, errors.New("nlbw: output lacks the mac, rx_bytes or tx_bytes column")
 	}
 	index := map[string]int{} // MAC -> position in out
-	var out []nlbwClient
-	for _, row := range doc.Data {
-		if len(row) != len(doc.Columns) {
+	out := []nlbwClient{}
+	var cells []json.RawMessage // reused for every row
+	bad := false
+	for _, rawRow := range doc.Data {
+		if json.Unmarshal(rawRow, &cells) != nil {
+			return nil, errNlbwShape // a row that is not an array
+		}
+		if len(cells) != len(doc.Columns) {
+			bad = true
 			continue
 		}
 		var raw string
-		if json.Unmarshal(row[mi], &raw) != nil {
+		if json.Unmarshal(cells[mi], &raw) != nil {
+			bad = true
 			continue
 		}
 		mac, ok := normalizeMAC(raw)
 		if !ok {
+			bad = bad || raw != "00:00:00:00:00:00"
 			continue
 		}
-		rx, okRx := nlbwCount(row[ri])
-		tx, okTx := nlbwCount(row[ti])
-		if !okRx || !okTx {
+		rx, errRx := strconv.ParseUint(string(cells[ri]), 10, 64)
+		tx, errTx := strconv.ParseUint(string(cells[ti]), 10, 64)
+		if errRx != nil || errTx != nil {
+			bad = true
 			continue
 		}
 		i, seen := index[mac]
@@ -97,24 +111,13 @@ func parseNlbw(b []byte) ([]nlbwClient, error) {
 		out[i].RxBytes = addSat(out[i].RxBytes, rx)
 		out[i].TxBytes = addSat(out[i].TxBytes, tx)
 	}
-	if out == nil {
-		out = []nlbwClient{}
+	if bad && len(out) == 0 {
+		return nil, errors.New("nlbw: no usable rows")
 	}
 	return out, nil
 }
 
-// nlbwCount reads a non-negative integer byte counter.
-func nlbwCount(raw json.RawMessage) (uint64, bool) {
-	s := string(bytes.TrimSpace(raw))
-	if v, err := strconv.ParseUint(s, 10, 64); err == nil {
-		return v, true
-	}
-	f, err := strconv.ParseFloat(s, 64)
-	if err != nil || f < 0 || f > maxExactCounter || f != math.Trunc(f) {
-		return 0, false
-	}
-	return uint64(f), true
-}
+var errNlbwShape = errors.New("nlbw: output is not the expected JSON")
 
 func addSat(a, b uint64) uint64 {
 	if a > math.MaxUint64-b {
@@ -123,17 +126,39 @@ func addSat(a, b uint64) uint64 {
 	return a + b
 }
 
-// normalizeMAC returns a 6-byte Ethernet address as "aa:bb:cc:dd:ee:ff".
-// The all-zero address and every other length are rejected.
+// normalizeMAC returns a 6-octet Ethernet address written as
+// "aa:bb:cc:dd:ee:ff" or "aa-bb-cc-dd-ee-ff" (either case, one separator)
+// in lower case with colons. Every other form and the all-zero address are
+// rejected.
 func normalizeMAC(s string) (string, bool) {
-	hw, err := net.ParseMAC(strings.TrimSpace(s))
-	if err != nil || len(hw) != 6 {
+	if len(s) != 17 || s[2] != ':' && s[2] != '-' {
 		return "", false
 	}
-	if bytes.Equal(hw, make(net.HardwareAddr, 6)) {
+	var b [17]byte
+	zero := true
+	for i := 0; i < len(b); i++ {
+		c := s[i]
+		if i%3 == 2 {
+			if c != s[2] {
+				return "", false
+			}
+			b[i] = ':'
+			continue
+		}
+		switch {
+		case '0' <= c && c <= '9', 'a' <= c && c <= 'f':
+		case 'A' <= c && c <= 'F':
+			c += 'a' - 'A'
+		default:
+			return "", false
+		}
+		zero = zero && c == '0'
+		b[i] = c
+	}
+	if zero {
 		return "", false
 	}
-	return hw.String(), true
+	return string(b[:]), true
 }
 
 // dhcpLease is what the dnsmasq lease file says about one client.
@@ -208,23 +233,18 @@ func readDHCPLeases(path string) map[string]dhcpLease {
 }
 
 // cleanHostname removes control characters, invalid UTF-8 and the bidi
-// controls (the same set hub/display strips) and keeps maxHostnameLen
-// characters. Host names come from any device on the LAN.
+// controls (validate.IsBidiControl, the set hub/display strips too) and
+// keeps maxHostnameLen characters. Host names come from any device on the
+// LAN.
 func cleanHostname(s string) string {
 	s = validate.CleanString(s, maxHostnameLen)
-	if !strings.ContainsFunc(s, isBidiControl) {
+	if !strings.ContainsFunc(s, validate.IsBidiControl) {
 		return s
 	}
 	return strings.Map(func(r rune) rune {
-		if isBidiControl(r) {
+		if validate.IsBidiControl(r) {
 			return -1
 		}
 		return r
 	}, s)
-}
-
-// isBidiControl reports whether r is a bidirectional embedding, override or
-// isolate control (U+202A–U+202E, U+2066–U+2069).
-func isBidiControl(r rune) bool {
-	return r >= 0x202A && r <= 0x202E || r >= 0x2066 && r <= 0x2069
 }
