@@ -53,7 +53,7 @@ FreeBSD 采集端（第 5 期 p5-03 的 F 部分：平台细节、rc.d 服务、
 | 3.8 | syslog | `tail /var/log/messages`；`grep ovp-agent /var/log/messages` | 采集端输出带标签 `ovp-agent`；没有令牌 | 未验证 |
 | 3.9 | 开机启动 | 重启机器 | 服务自动启动，设备回到「在线」 | 未验证 |
 | 3.10 | umask 027 | 采集端运行时 `procstat -h <pid>`，或 `ps -o umask`（如有）；看它新建文件的权限 | 记下采集端进程的实际 umask。`daemon -u` 调用 setusercontext(LOGIN_SETALL)，可能按登录类（默认 022）重置 `ovp_agent_umask=027`，也要记录 | 未验证 |
-| 3.11 | 不安全路径 | `ovp-agent install --config '/tmp/a b/config.yaml'`（以服务用户之外的方式不要在 root 下运行已安装的二进制；用刚下载的那个） | 被拒，什么都不写；`$`、反引号、引号、`;` 同理 | 未验证 |
+| 3.11 | 不安全路径 | 用刚下载的新二进制（不是已安装的那个，root 不应运行已安装的）执行 `ovp-agent install --config '/tmp/a b/config.yaml'` | 被拒，什么都不写；字母、数字和 `/ . _ - + @ ,` 以外的字符都一样（`$`、反引号、引号、`;`、`(`、`&` 等） | 未验证 |
 | 3.12 | 保留已有用户 | 第二次运行安装命令 | 不重复创建用户；服务停止、替换、启动 | 未验证 |
 | 3.13 | 授权参数 | 带 `--enable-docker` 安装 | 不给任何权限；配置里保存选择；`id ovp-agent` 没有多出组 | 未验证 |
 

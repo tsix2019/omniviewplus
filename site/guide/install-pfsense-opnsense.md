@@ -27,7 +27,7 @@ The installer enables the service with `sysrc ovp_agent_enable=YES`. Both system
 
 ### Start at boot on OPNsense
 
-OPNsense reads the enabled rc.d services from `/etc/rc.conf.d/`:
+According to the OPNsense documentation (not verified), OPNsense reads the enabled rc.d services from `/etc/rc.conf.d/`:
 
 ```sh
 sysrc -f /etc/rc.conf.d/ovp_agent ovp_agent_enable=YES
@@ -36,7 +36,7 @@ service ovp_agent restart
 
 ### Start at boot on pfSense
 
-pfSense runs the executable scripts ending in `.sh` in `/usr/local/etc/rc.d/` when it starts:
+According to the pfSense documentation (not verified), pfSense runs the executable scripts ending in `.sh` in `/usr/local/etc/rc.d/` when it starts:
 
 ```sh
 printf '#!/bin/sh\n/usr/local/etc/rc.d/ovp_agent onestart\n' > /usr/local/etc/rc.d/ovp_agent_boot.sh

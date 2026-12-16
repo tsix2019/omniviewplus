@@ -2,7 +2,7 @@
 
 服务端提供两个采集端安装脚本，脚本里已经填好服务端自己的地址：
 
-- `https://<服务端>/install.sh`：用于 Linux 和 macOS（POSIX `sh`）
+- `https://<服务端>/install.sh`：用于 Linux、macOS 和 FreeBSD（POSIX `sh`）
 - `https://<服务端>/install.ps1`：用于 Windows（PowerShell）
 
 获得完整命令最简单的办法，是在面板的**设置 → 设备 → 添加设备**中复制。
@@ -31,7 +31,7 @@ curl -fsSL https://mon.example.com/install.sh | sh -s -- --hub https://mon.examp
 
 ### 已测试的平台
 
-systemd 和 Docker 路径由 CI 与自动化测试覆盖。Windows 服务、launchd、procd 和 OpenRC 的安装路径，在本版本中尚未在真实系统上测试过。在 OpenWrt 上，这既包括从软件源安装（有一项自动测试在 OpenWrt x86_64 容器中运行它），也包括安装采集端二进制：两者都还没有在真实路由器上测试过（见[验证状态](/zh/guide/install-openwrt#验证状态)）。欢迎反馈（请提交 issue）。
+systemd 和 Docker 路径由 CI 与自动化测试覆盖。Windows 服务、launchd、procd、OpenRC 和 FreeBSD rc.d 的安装路径，在本版本中尚未在真实系统上测试过。在 OpenWrt 上，这既包括从软件源安装（有一项自动测试在 OpenWrt x86_64 容器中运行它），也包括安装采集端二进制：两者都还没有在真实路由器上测试过（见[验证状态](/zh/guide/install-openwrt#验证状态)）。欢迎反馈（请提交 issue）。
 
 ### 脚本参数
 
@@ -100,6 +100,7 @@ export OVP_TOKEN
 | procd（OpenWrt，采集端二进制） | `/etc/init.d/ovp-agent`，带自动重启 | `root` |
 | procd（OpenWrt，软件包） | 软件包 `omniviewplus-agent` 提供的 `/etc/init.d/omniviewplus`，带自动重启 | `root` |
 | launchd（macOS） | `/Library/LaunchDaemons/com.tsix2019.omniviewplus.agent.plist` | `root` |
+| rc.d（FreeBSD） | `/usr/local/etc/rc.d/ovp_agent`，经 `daemon(8)` 运行采集端，见 [FreeBSD](/zh/guide/install-freebsd) | 专用用户 `ovp-agent` |
 
 ### 文件的位置
 
@@ -110,6 +111,7 @@ export OVP_TOKEN
 | procd（OpenWrt，采集端二进制） | `/usr/bin/ovp-agent` | `/etc/ovp-agent/config.yaml` | `/etc/ovp-agent`（这样重启后不会丢失） |
 | procd（OpenWrt，软件包） | `/usr/bin/ovp-agent` | `/etc/config/omniviewplus`（UCI） | `/etc/omniviewplus` |
 | launchd（macOS） | `/usr/local/bin/ovp-agent` | `/usr/local/etc/ovp-agent/config.yaml` | `/usr/local/var/ovp-agent` |
+| rc.d（FreeBSD） | `/opt/ovp-agent/ovp-agent`，属主为服务用户（同时链接为 `/usr/local/bin/ovp-agent`） | `/usr/local/etc/ovp-agent/config.yaml` | `/var/db/ovp-agent` |
 
 配置文件里保存着令牌，所以只有 `root` 可读；在 systemd 和 OpenRC 上，服务用户也可读。如果系统没有受支持的服务管理器，`ovp-agent install` 会给出提示并停止；这时请用自己的守护程序运行 `ovp-agent run`。
 

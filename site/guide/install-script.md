@@ -2,7 +2,7 @@
 
 The hub serves two install scripts for the agent, with its own address already filled in:
 
-- `https://<hub>/install.sh` for Linux and macOS (POSIX `sh`)
+- `https://<hub>/install.sh` for Linux, macOS and FreeBSD (POSIX `sh`)
 - `https://<hub>/install.ps1` for Windows (PowerShell)
 
 The easiest way to get a complete command is **Settings → Devices → Add device** in the panel.
@@ -31,7 +31,7 @@ On OpenWrt the script installs the packages `omniviewplus-agent` and, with LuCI,
 
 ### Tested platforms
 
-The systemd and Docker paths are exercised by CI and automated tests. The Windows service, launchd, procd and OpenRC install paths have not yet been tested on real systems for this release. On OpenWrt, this holds for both the install from the package feed, which an automated test runs in OpenWrt x86_64 containers, and the plain binary: neither has been tested on a real router (see [Verification status](/guide/install-openwrt#verification-status)). Reports are welcome: please open an issue.
+The systemd and Docker paths are exercised by CI and automated tests. The Windows service, launchd, procd, OpenRC and FreeBSD rc.d install paths have not yet been tested on real systems for this release. On OpenWrt, this holds for both the install from the package feed, which an automated test runs in OpenWrt x86_64 containers, and the plain binary: neither has been tested on a real router (see [Verification status](/guide/install-openwrt#verification-status)). Reports are welcome: please open an issue.
 
 ### Script options
 
@@ -100,6 +100,7 @@ In a root shell, export `OVP_TOKEN` and run `sh -s -- --hub ...` without sudo. T
 | procd (OpenWrt, plain binary) | `/etc/init.d/ovp-agent`, with respawn | `root` |
 | procd (OpenWrt, package) | `/etc/init.d/omniviewplus` from the package `omniviewplus-agent`, with respawn | `root` |
 | launchd (macOS) | `/Library/LaunchDaemons/com.tsix2019.omniviewplus.agent.plist` | `root` |
+| rc.d (FreeBSD) | `/usr/local/etc/rc.d/ovp_agent`, which runs the agent under `daemon(8)`; see [FreeBSD](/guide/install-freebsd) | dedicated user `ovp-agent` |
 
 ### Where the files go
 
@@ -110,6 +111,7 @@ In a root shell, export `OVP_TOKEN` and run `sh -s -- --hub ...` without sudo. T
 | procd (OpenWrt, plain binary) | `/usr/bin/ovp-agent` | `/etc/ovp-agent/config.yaml` | `/etc/ovp-agent` (so that it survives a reboot) |
 | procd (OpenWrt, package) | `/usr/bin/ovp-agent` | `/etc/config/omniviewplus` (UCI) | `/etc/omniviewplus` |
 | launchd (macOS) | `/usr/local/bin/ovp-agent` | `/usr/local/etc/ovp-agent/config.yaml` | `/usr/local/var/ovp-agent` |
+| rc.d (FreeBSD) | `/opt/ovp-agent/ovp-agent`, owned by the service user (also linked as `/usr/local/bin/ovp-agent`) | `/usr/local/etc/ovp-agent/config.yaml` | `/var/db/ovp-agent` |
 
 The configuration file holds the token, so it is readable only by `root` and, on systemd and OpenRC, by the service user. If the system has no supported service manager, `ovp-agent install` stops with a message; run `ovp-agent run` from your own supervisor in that case.
 

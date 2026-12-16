@@ -27,7 +27,7 @@ fetch -qo - https://mon.example.com/install.sh | sh -s -- --hub https://mon.exam
 
 ### OPNsense 开机启动
 
-OPNsense 从 `/etc/rc.conf.d/` 读取启用的 rc.d 服务：
+按 OPNsense 的文档（未验证），OPNsense 从 `/etc/rc.conf.d/` 读取启用的 rc.d 服务：
 
 ```sh
 sysrc -f /etc/rc.conf.d/ovp_agent ovp_agent_enable=YES
@@ -36,7 +36,7 @@ service ovp_agent restart
 
 ### pfSense 开机启动
 
-pfSense 启动时执行 `/usr/local/etc/rc.d/` 里以 `.sh` 结尾的可执行脚本：
+按 pfSense 的文档（未验证），pfSense 启动时执行 `/usr/local/etc/rc.d/` 里以 `.sh` 结尾的可执行脚本：
 
 ```sh
 printf '#!/bin/sh\n/usr/local/etc/rc.d/ovp_agent onestart\n' > /usr/local/etc/rc.d/ovp_agent_boot.sh

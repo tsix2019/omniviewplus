@@ -87,6 +87,7 @@ Default alert rules exist from the start. Add a channel under **Settings → Cha
 | Proxmox VE (from v0.5.0) | Hub in an LXC container, created by a script that verifies the release first; the agent on the node with the install script |
 | Kubernetes (from v0.5.0) | Helm chart `oci://ghcr.io/tsix2019/charts/omniviewplus`: hub as a StatefulSet, agent as a DaemonSet |
 | Package managers (from v0.5.0) | Agent: Homebrew (macOS and Linux, command-line tool only), Scoop and WinGet (Windows) |
+| FreeBSD (from v0.7.0) | Agent: `amd64` as an rc.d service; pfSense and OPNsense with a start-at-boot step |
 | Mobile app (from v0.6.0, not verified on a device) | Android APK (`direct` channel, attached to a release once the maintainer has set up app signing) and an unsigned iPhone IPA that you sign yourself. Not in any app store. Needs a hub of v0.6.0 or newer |
 | Push relay (from v0.6.0) | `ovp-relay`: one Go binary and `deploy/Dockerfile.relay`, for people who build the app with their own Apple and Firebase credentials. No public relay is run |
 
@@ -98,6 +99,8 @@ The NAS packages and templates (from v0.5.0) have not been tested on a real NAS 
 
 The other ways to install that are new in v0.5.0 have not been tested on real devices either, and their pages say "Not verified" too: the OpenWrt packages and the LuCI app (tested only in OpenWrt root file system containers on x86_64), the Proxmox VE script, the Helm chart, and the Homebrew, Scoop and WinGet packages. The OpenWrt feed goes live only once the maintainer has set its signing keys; until then the install script installs the plain binary on routers.
 
+The FreeBSD agent (v0.7.0) and the pfSense and OPNsense steps have not run on a FreeBSD, pfSense or OPNsense machine: the rc.d service, `install.sh` on FreeBSD, self-upgrade and the metrics are checked only with cross-compiles, Linux tests and stubs. Their pages say "Not verified"; the checklist is `docs/verification/p5-freebsd.md`.
+
 The mobile app (v0.6.0) has been checked with automated tests, type checks and `expo prebuild` only. It **has not run on any phone, emulator, iPhone or simulator yet**. This covers installing and updating the APK, signing the IPA, the widgets, the Live Activity, the app lock and push. The push relay has been tested only against simulated APNs and FCM servers. Delivery of a push within 30 seconds after the app was killed is **not verified**.
 
 ## Documentation
@@ -108,7 +111,7 @@ The mobile app (v0.6.0) has been checked with automated tests, type checks and `
 - [Install with the script](https://tsix2019.github.io/omniviewplus/guide/install-script.html)
 - [OpenWrt, ImmortalWrt and iStoreOS](https://tsix2019.github.io/omniviewplus/guide/install-openwrt.html)
 - NAS: [Synology](https://tsix2019.github.io/omniviewplus/guide/install-synology.html), [QNAP](https://tsix2019.github.io/omniviewplus/guide/install-qnap.html), [fnOS](https://tsix2019.github.io/omniviewplus/guide/install-fnos.html), [unRAID](https://tsix2019.github.io/omniviewplus/guide/install-unraid.html), [CasaOS and ZimaOS](https://tsix2019.github.io/omniviewplus/guide/install-casaos.html), [TrueNAS SCALE](https://tsix2019.github.io/omniviewplus/guide/install-truenas.html)
-- [Proxmox VE](https://tsix2019.github.io/omniviewplus/guide/install-proxmox.html), [Kubernetes](https://tsix2019.github.io/omniviewplus/guide/install-kubernetes.html), [Package managers](https://tsix2019.github.io/omniviewplus/guide/install-packages.html) (Homebrew, Scoop, WinGet)
+- [Proxmox VE](https://tsix2019.github.io/omniviewplus/guide/install-proxmox.html), [Kubernetes](https://tsix2019.github.io/omniviewplus/guide/install-kubernetes.html), [Package managers](https://tsix2019.github.io/omniviewplus/guide/install-packages.html) (Homebrew, Scoop, WinGet), [FreeBSD](https://tsix2019.github.io/omniviewplus/guide/install-freebsd.html), [pfSense and OPNsense](https://tsix2019.github.io/omniviewplus/guide/install-pfsense-opnsense.html)
 - [Hub configuration](https://tsix2019.github.io/omniviewplus/reference/hub-config.html) and [agent configuration](https://tsix2019.github.io/omniviewplus/reference/agent-config.html)
 - [Alerts and notifications](https://tsix2019.github.io/omniviewplus/guide/alerts.html), including probes and the traffic ledger
 - [Needs attention](https://tsix2019.github.io/omniviewplus/guide/attention.html)

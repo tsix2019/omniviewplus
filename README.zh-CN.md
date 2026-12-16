@@ -87,6 +87,7 @@ curl -fsSL https://mon.example.com/install.sh | sh -s -- --hub https://mon.examp
 | Proxmox VE（v0.5.0 起） | 服务端运行在 LXC 容器中，由先校验发布物的脚本创建；节点上的采集端用安装脚本 |
 | Kubernetes（v0.5.0 起） | Helm chart `oci://ghcr.io/tsix2019/charts/omniviewplus`：服务端为 StatefulSet，采集端为 DaemonSet |
 | 包管理器（v0.5.0 起） | 采集端：Homebrew（macOS 与 Linux，只提供命令行工具）、Scoop 和 WinGet（Windows） |
+| FreeBSD（v0.7.0 起） | 采集端：`amd64`，作为 rc.d 服务；pfSense 与 OPNsense 另需设置开机启动 |
 | 手机 App（v0.6.0 起，未在设备上验证） | 安卓 APK（`direct` 渠道，维护者配置好 App 签名后随发布提供）和需要自己签名的未签名 iPhone IPA。不在任何应用商店上架。需要 v0.6.0 及以上的服务端 |
 | 推送中继（v0.6.0 起） | `ovp-relay`：单个 Go 二进制和 `deploy/Dockerfile.relay`，供用自己的 Apple、Firebase 凭据构建 App 的人使用。项目不运行公共中继 |
 
@@ -98,6 +99,8 @@ NAS 软件包和模板（v0.5.0 起）尚未在真实 NAS 上测试过：群晖�
 
 v0.5.0 新增的其他安装方式同样没有在真实设备上测试过，页面同样标着「未验证」：OpenWrt 软件包与 LuCI 应用（只在 x86_64 的 OpenWrt 根文件系统容器中测试过）、Proxmox VE 脚本、Helm chart，以及 Homebrew、Scoop 与 WinGet 软件包。OpenWrt 软件源要等维护者设置好签名密钥后才上线；在此之前，安装脚本在路由器上安装纯二进制。
 
+FreeBSD 采集端（v0.7.0）以及 pfSense 与 OPNsense 的步骤没有在 FreeBSD、pfSense 或 OPNsense 机器上运行过：rc.d 服务、FreeBSD 上的 `install.sh`、自升级和各项指标只用交叉编译、Linux 测试和替身检查过。它们的页面都标着「未验证」，清单见 `docs/verification/p5-freebsd.md`。
+
 手机 App（v0.6.0）只经过自动化测试、类型检查和 `expo prebuild` 的检查，**还没有在任何手机、模拟器、iPhone 或 iOS 模拟器上运行过**，包括 APK 的安装与升级、IPA 的签名、小组件、实时活动、App 锁和推送。推送中继只在模拟的 APNs、FCM 服务上测试过。「App 被杀后 30 秒内收到推送」**未验证**。
 
 ## 文档
@@ -108,7 +111,7 @@ v0.5.0 新增的其他安装方式同样没有在真实设备上测试过，页�
 - [脚本安装](https://tsix2019.github.io/omniviewplus/zh/guide/install-script.html)
 - [OpenWrt、ImmortalWrt 与 iStoreOS](https://tsix2019.github.io/omniviewplus/zh/guide/install-openwrt.html)
 - NAS：[群晖](https://tsix2019.github.io/omniviewplus/zh/guide/install-synology.html)、[威联通](https://tsix2019.github.io/omniviewplus/zh/guide/install-qnap.html)、[飞牛 fnOS](https://tsix2019.github.io/omniviewplus/zh/guide/install-fnos.html)、[unRAID](https://tsix2019.github.io/omniviewplus/zh/guide/install-unraid.html)、[CasaOS 与 ZimaOS](https://tsix2019.github.io/omniviewplus/zh/guide/install-casaos.html)、[TrueNAS SCALE](https://tsix2019.github.io/omniviewplus/zh/guide/install-truenas.html)
-- [Proxmox VE](https://tsix2019.github.io/omniviewplus/zh/guide/install-proxmox.html)、[Kubernetes](https://tsix2019.github.io/omniviewplus/zh/guide/install-kubernetes.html)、[包管理器](https://tsix2019.github.io/omniviewplus/zh/guide/install-packages.html)（Homebrew、Scoop、WinGet）
+- [Proxmox VE](https://tsix2019.github.io/omniviewplus/zh/guide/install-proxmox.html)、[Kubernetes](https://tsix2019.github.io/omniviewplus/zh/guide/install-kubernetes.html)、[包管理器](https://tsix2019.github.io/omniviewplus/zh/guide/install-packages.html)（Homebrew、Scoop、WinGet）、[FreeBSD](https://tsix2019.github.io/omniviewplus/zh/guide/install-freebsd.html)、[pfSense 与 OPNsense](https://tsix2019.github.io/omniviewplus/zh/guide/install-pfsense-opnsense.html)
 - [服务端配置](https://tsix2019.github.io/omniviewplus/zh/reference/hub-config.html)与[采集端配置](https://tsix2019.github.io/omniviewplus/zh/reference/agent-config.html)
 - [告警与通知](https://tsix2019.github.io/omniviewplus/zh/guide/alerts.html)，包括探测和流量账本
 - [需要关注](https://tsix2019.github.io/omniviewplus/zh/guide/attention.html)

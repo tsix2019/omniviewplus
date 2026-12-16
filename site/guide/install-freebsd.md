@@ -10,13 +10,13 @@ The agent runs on FreeBSD as an rc.d service. There is no hub for FreeBSD: run t
 
 ## Install
 
-Run this as root. FreeBSD's base system has `fetch(1)`, which checks certificates by default; the script uses it, or `curl` if you have installed that:
+Run this as root. FreeBSD's base system has `fetch(1)` but no `curl`; the script uses `curl` if you have installed it and `fetch` otherwise. `fetch(3)` is documented to check certificates by default, but that has not been tried on a real system (see the [verification status](#verification-status)):
 
 ```sh
 fetch -qo - https://mon.example.com/install.sh | sh -s -- --hub https://mon.example.com --token <token>
 ```
 
-**Settings → Devices → Add device** in the panel gives you a complete command. The script:
+**Settings → Devices → Add device** in the panel gives you a complete command, but it starts with `curl`, which FreeBSD's base system does not have. Replace `curl -fsSL` with `fetch -qo -`, as above. The script:
 
 1. Detects FreeBSD and the architecture. It stops on anything but amd64.
 2. Downloads the `freebsd_amd64` agent from your hub (`/dl/`), or from GitHub Releases when that fails, and checks its SHA-256 with `sha256(1)`.
@@ -40,7 +40,7 @@ rc.d uses the same layout as OpenRC: the **service user owns `/opt/ovp-agent`**.
 
 `/usr/local/bin/ovp-agent` is on root's `PATH` and points into a directory that the service user owns. Anyone who gets control of the `ovp-agent` user could replace that binary. So **do not run `ovp-agent` as root** (for example `ovp-agent update` or `ovp-agent diagnose`): run it as the service user instead, `su -m ovp-agent -c 'ovp-agent diagnose'`. The installer's checks only protect a genuine binary.
 
-The installer refuses a state directory or configuration path that contains a space, `$`, a backtick, a quote or `;` (the paths end up in a shell script). It also refuses to hand over shared system directories, such as `/var/db`, `/usr/local/etc`, `/usr/local/bin` and the directories that rc(8) runs as root (`/etc/rc.d`, `/etc/rc.conf.d`, `/usr/local/etc/rc.d`, `/usr/local/etc/rc.conf.d`).
+The installer refuses a state directory or configuration path that contains anything other than letters, digits and `/ . _ - + @ ,` (the paths end up in a shell script). It also refuses to hand over shared system directories, such as `/var/db`, `/usr/local/etc`, `/usr/local/bin` and the directories that rc(8) runs as root (`/etc/rc.d`, `/etc/rc.conf.d`, `/usr/local/etc/rc.d`, `/usr/local/etc/rc.conf.d`).
 
 ## Configuration
 
@@ -66,9 +66,12 @@ The agent replaces its own binary in place, because the service user owns the di
 
 ```sh
 su -m ovp-agent -c 'ovp-agent update'
+service ovp_agent restart
 ```
 
-You can also run the install command again: the script downloads a fresh binary, runs that one (not the installed one), and `ovp-agent install` stops the service, copies it and starts the service again.
+The running agent keeps the old binary until the restart.
+
+You can also run the install command again: the script downloads a fresh binary, runs that one (not the installed one), and `ovp-agent install` replaces the binary and restarts the service.
 
 ## Uninstall
 
@@ -106,4 +109,4 @@ Nobody has run this page on a FreeBSD machine. What has been checked is the code
 - the rc.d script passes `shellcheck` and runs correctly against a stub of `rc.subr`;
 - `install.sh` is tested on Linux with stubs for `uname`, `fetch(1)`, `sha256(1)` and `su`, passes `shellcheck`, and checks the ELF OS/ABI bytes of the downloaded file against the release binaries.
 
-The list of what is still open, with the manual steps, is in `docs/verification/p5-freebsd.md` in the repository. Reports from a FreeBSD machine are welcome: please open an issue.
+Not verified in particular: that `fetch(1)` checks certificates by default and finds a CA store, and the other steps listed under [Install](#install) that need a real FreeBSD system. The list of what is still open, with the manual steps, is in `docs/verification/p5-freebsd.md` in the repository. Reports from a FreeBSD machine are welcome: please open an issue.

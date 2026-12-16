@@ -10,13 +10,13 @@
 
 ## 安装步骤
 
-以 root 执行。FreeBSD 基础系统自带 `fetch(1)`，它默认校验证书；脚本优先使用它，装了 `curl` 时也可用 `curl`：
+以 root 执行。FreeBSD 基础系统有 `fetch(1)`，没有 `curl`；装了 `curl` 时脚本用 `curl`，否则用 `fetch`。`fetch(3)` 的文档说它默认校验证书，但没有在真实系统上试过（见[验证状态](#验证状态)）：
 
 ```sh
 fetch -qo - https://mon.example.com/install.sh | sh -s -- --hub https://mon.example.com --token <token>
 ```
 
-在面板的 **设置 → 设备 → 添加设备** 里可以得到完整的命令。脚本会：
+在面板的 **设置 → 设备 → 添加设备** 里可以得到完整的命令，但它以 `curl` 开头，而 FreeBSD 基础系统没有 `curl`。请像上面那样，把 `curl -fsSL` 换成 `fetch -qo -`。脚本会：
 
 1. 识别 FreeBSD 与 CPU 架构，遇到 amd64 以外的架构就停止。
 2. 从你的服务端（`/dl/`）下载 `freebsd_amd64` 采集端，失败时改从 GitHub Releases 下载，并用 `sha256(1)` 校验 SHA-256。
@@ -40,7 +40,7 @@ rc.d 沿用 OpenRC 的布局：**服务用户拥有 `/opt/ovp-agent`**。采集�
 
 `/usr/local/bin/ovp-agent` 在 root 的 `PATH` 里，却指向服务用户拥有的目录。谁控制了 `ovp-agent` 用户，就能替换这个二进制。所以**不要以 root 运行 `ovp-agent`**（例如 `ovp-agent update`、`ovp-agent diagnose`）：改用服务用户，`su -m ovp-agent -c 'ovp-agent diagnose'`。安装器的检查只能保护真正的二进制。
 
-状态目录或配置路径里有空格、`$`、反引号、引号或 `;` 时，安装器会拒绝（这些路径会写进 shell 脚本）。它也拒绝把共享的系统目录交给服务用户，例如 `/var/db`、`/usr/local/etc`、`/usr/local/bin`，以及 rc(8) 以 root 执行的目录（`/etc/rc.d`、`/etc/rc.conf.d`、`/usr/local/etc/rc.d`、`/usr/local/etc/rc.conf.d`）。
+状态目录或配置路径里出现字母、数字和 `/ . _ - + @ ,` 以外的字符时，安装器会拒绝（这些路径会写进 shell 脚本）。它也拒绝把共享的系统目录交给服务用户，例如 `/var/db`、`/usr/local/etc`、`/usr/local/bin`，以及 rc(8) 以 root 执行的目录（`/etc/rc.d`、`/etc/rc.conf.d`、`/usr/local/etc/rc.d`、`/usr/local/etc/rc.conf.d`）。
 
 ## 配置
 
@@ -66,9 +66,12 @@ CPU、内存、交换区、负载、运行时间、磁盘用量、磁盘读写�
 
 ```sh
 su -m ovp-agent -c 'ovp-agent update'
+service ovp_agent restart
 ```
 
-也可以再执行一次安装命令：脚本下载新的二进制并运行这个新文件（不是已安装的那个），`ovp-agent install` 会停止服务、复制文件、再启动服务。
+重启之前，运行中的采集端仍用旧的二进制。
+
+也可以再执行一次安装命令：脚本下载新的二进制并运行这个新文件（不是已安装的那个），`ovp-agent install` 会替换二进制并重启服务。
 
 ## 卸载
 
@@ -106,4 +109,4 @@ pw userdel ovp-agent
 - rc.d 脚本通过了 `shellcheck`，并针对 `rc.subr` 的替身运行正确；
 - `install.sh` 在 Linux 上用 `uname`、`fetch(1)`、`sha256(1)` 和 `su` 的替身测试过，通过了 `shellcheck`，并且把下载文件的 ELF OS/ABI 字节与发布的二进制对照检查过。
 
-仍未完成的事项和手动步骤在仓库的 `docs/verification/p5-freebsd.md` 里。欢迎在 FreeBSD 机器上试用并反馈：请提交 issue。
+特别是：`fetch(1)` 默认是否校验证书、能否找到 CA 证书库，以及[安装步骤](#安装步骤)里其他需要真实 FreeBSD 系统的环节，都没有验证。仍未完成的事项和手动步骤在仓库的 `docs/verification/p5-freebsd.md` 里。欢迎在 FreeBSD 机器上试用并反馈：请提交 issue。
