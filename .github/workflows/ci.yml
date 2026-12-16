@@ -461,3 +461,21 @@ jobs:
             echo "::error::the packaged chart contains ci/"
             exit 1
           fi
+
+  i18n:
+    name: Locale files (en and zh-CN must be complete; zh-TW and ja warn)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: node --test scripts/i18n-check.test.mjs
+      - name: Web panel
+        run: node scripts/i18n-check.mjs web/src/i18n --placeholders vue
+      - name: Mobile app
+        run: node scripts/i18n-check.mjs mobile/src/i18n --placeholders i18next

@@ -122,9 +122,35 @@ pnpm --dir site run build    # production build, fails on dead internal links
 
 ### Languages
 
-- The web panel is bilingual. Every user-visible string goes into both `web/src/i18n/en.json` and `web/src/i18n/zh-CN.json`; a test checks that the keys match.
+- The web panel, the mobile app and the website are available in English, Simplified Chinese, Traditional Chinese and Japanese. English and Simplified Chinese are complete in every pull request; see [Translations](#translations) for the other two.
+- Every user-visible string goes into both `en.json` and `zh-CN.json` of the web panel (`web/src/i18n/`) and of the mobile app (`mobile/src/i18n/`); parity tests in both check that the keys match, and `scripts/i18n-check.mjs` runs the same rules plus the optional locales in CI.
 - The documentation is bilingual. A change to a page under `site/` must update the English page and its counterpart under `site/zh/` in the same pull request.
 - A platform or feature that has not been verified in a real environment is marked as unverified in the documentation (see "Tested platforms" in the README and the install-script page).
+
+## Translations
+
+User interfaces are translated with plain JSON files; logs and command-line output of `ovp-hub` and `ovp-agent` stay in English.
+
+| Part | Files | Placeholders |
+|---|---|---|
+| Web panel | `web/src/i18n/<locale>.json` | `{name}` |
+| Mobile app | `mobile/src/i18n/<locale>.json` | `{{name}}` |
+| Website | `site/<locale>/…` pages and `site/.vitepress/locales/` | — |
+
+Locales: `en` (the source), `zh-CN`, `zh-TW`, `ja`.
+
+**Rules checked by CI** (`node scripts/i18n-check.mjs <dir> --placeholders vue|i18next`):
+
+- `en` and `zh-CN` must contain exactly the same keys. A pull request that adds a string adds it to both.
+- `zh-TW` and `ja` may lack keys; the app shows English for them and CI prints a warning. Keys that do not exist in `en.json`, empty strings and placeholders that differ from English fail.
+
+**Traditional Chinese** is generated from Simplified Chinese with [OpenCC](https://github.com/nk2028/opencc-js) (Taiwan standard with phrase conversion). Do not edit `zh-TW.json` directly: put corrections in `zh-TW.overrides.json` next to it (same nesting, only the keys you correct) and run `pnpm --dir site run zh-tw:json`. Website pages under `site/zh-TW/` are generated from `site/zh/` at build time.
+
+**Japanese** was drafted by machine translation and is labelled as a draft. Corrections by native speakers are very welcome: edit `ja.json` or the pages under `site/ja/`. Pages that do not exist in `site/ja/` link to the English page.
+
+**A new language**: open an issue first. It needs a locale file per part, an entry in the locale lists (`web/src/i18n/index.ts`, `mobile/src/i18n/index.ts`, `site/.vitepress/config.ts`, `scripts/i18n-check.mjs`) and the hub's accepted values for the account language.
+
+Both generated and machine-drafted translations need review by native speakers; until a language has been reviewed, the release notes say so.
 
 ## License
 
