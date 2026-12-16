@@ -64,7 +64,27 @@ const (
 	mgrOpenRC  = "openrc"
 	mgrProcd   = "procd"
 	mgrLaunchd = "launchd"
+	mgrRCD     = "rcd"
 )
+
+// rcdService is FreeBSD's rc.d service (package agent/internal/rcd). Only
+// FreeBSD builds register it (service_rcd.go); elsewhere it stays nil, so
+// that the rc.d code and text stay out of the router and Windows binaries.
+var rcdService interface {
+	ScriptPath() string
+	AddUser(run func(string, ...string) error, user string) error
+	Install(write func(string, string, os.FileMode) error, run func(string, ...string) error, exe, cfgPath, user, tag string) error
+	Remove(run func(string, ...string) error)
+}
+
+// usesOwnedDir reports whether the manager runs the agent as the dedicated
+// user from /opt/ovp-agent. Under systemd root owns that directory and
+// upgrades go through the root helper (D34); under OpenRC and rc.d the
+// service user owns it, so that the self-upgrade can rename files there
+// (D35; FreeBSD has no equivalent of the helper's path unit, preflight A11).
+func usesOwnedDir(mgr string) bool {
+	return mgr == mgrSystemd || mgr == mgrOpenRC || mgr == mgrRCD
+}
 
 func init() {
 	installService = func(cfg *config.Config, exe string, force bool) (string, error) {
@@ -186,9 +206,10 @@ func lookupIDs(owner, group string) (uid, gid int, err error) {
 // preflight runs before install, uninstall, update and diagnose do anything
 // else. install and uninstall need root. Run as root, every one of them
 // refuses a binary that another account may have modified (see privCheck)
-// unless --force is given: under systemd and OpenRC the installed binary and
-// its directory belong to the service user, so a compromised service could
-// have replaced the file that "sudo ovp-agent" now executes. Without root,
+// unless --force is given: under OpenRC and rc.d (and in systemd installs of
+// the old layout) the installed binary and its directory belong to the
+// service user, so a compromised service could have replaced the file that
+// "sudo ovp-agent" now executes. Without root,
 // update and diagnose run with the rights of their user and are not checked.
 // Before all that, install refuses a binary from Homebrew unless --force:
 // Homebrew provides only the command-line tool (P3-k).
@@ -213,7 +234,7 @@ func (s *system) preflight(exe string, c privCheck) (warning string, err error) 
 	}
 	who := "another account"
 	switch s.ownedLayout(exe) {
-	case mgrOpenRC:
+	case mgrOpenRC, mgrRCD:
 		who = fmt.Sprintf("another account (such as the %s service user, which owns %s so that the agent can upgrade itself)", serviceUser, ownedBinDir)
 	case mgrSystemd:
 		who = fmt.Sprintf("another account (such as the %s service user, which owns %s in installs made before the root-owned layout)", serviceUser, ownedBinDir)
@@ -224,14 +245,14 @@ func (s *system) preflight(exe string, c privCheck) (warning string, err error) 
 }
 
 // ownedLayout returns the service manager when exe is the binary of a
-// service user install: mgrOpenRC, where the service user owns
+// service user install: mgrOpenRC or mgrRCD, where the service user owns
 // /opt/ovp-agent, or mgrSystemd, where only installs made before the
 // root-owned layout are so (plan p2-07, D36). Otherwise it returns "": the
 // agent runs as root under procd and launchd, and other paths are not the
 // service's.
 func (s *system) ownedLayout(exe string) string {
 	mgr, err := s.manager()
-	if err != nil || (mgr != mgrSystemd && mgr != mgrOpenRC) || !within(filepath.Clean(exe), ownedBinDir) {
+	if err != nil || !usesOwnedDir(mgr) || !within(filepath.Clean(exe), ownedBinDir) {
 		return ""
 	}
 	return mgr
@@ -246,7 +267,7 @@ func (s *system) ownedLayout(exe string) string {
 // shell.
 func (s *system) advice(cmd, exe string) string {
 	layout := s.ownedLayout(exe)
-	asService := layout == mgrOpenRC
+	asService := layout == mgrOpenRC || layout == mgrRCD
 	switch {
 	case cmd == "uninstall":
 		return `Remove the agent with "install.sh --uninstall" instead, which does not run the installed binary.`
@@ -273,13 +294,16 @@ func (s *system) advice(cmd, exe string) string {
 // as the service user: through sudo, else su, which runs it with sh -c (the
 // service user has no login shell), else doas. su comes before doas
 // because root may always use su, while doas usually has no rule that
-// permits root. With none of them found the su form is given.
+// permits root. With none of them found the su form is given. FreeBSD's su
+// has no -s option: -m runs root's own shell as the service user instead.
 func (s *system) asServiceUser(cmd string) string {
 	switch {
 	case s.has("sudo"):
 		return "sudo -u " + serviceUser + " " + cmd
 	case !s.has("su") && s.has("doas"):
 		return "doas -u " + serviceUser + " " + cmd
+	case s.goos == "freebsd":
+		return "su -m " + serviceUser + " -c " + shellquote.Quote(cmd)
 	}
 	return "su -s /bin/sh " + serviceUser + " -c " + shellquote.Quote(cmd)
 }
@@ -333,12 +357,15 @@ func (s *system) existsL(p string) bool {
 	return err == nil
 }
 
-// manager detects the service manager. OpenWrt is checked before systemd and
-// OpenRC because it is identified by its own marker files.
+// manager detects the service manager. macOS and FreeBSD are recognised by
+// the operating system; OpenWrt is checked before systemd and OpenRC because
+// it is identified by its own marker files.
 func (s *system) manager() (string, error) {
 	switch {
 	case s.goos == "darwin":
 		return mgrLaunchd, nil
+	case s.goos == "freebsd" && rcdService != nil:
+		return mgrRCD, nil
 	case s.exists("/etc/openwrt_release"), s.exists("/sbin/procd"):
 		return mgrProcd, nil
 	case s.exists("/run/systemd/system"):
@@ -346,7 +373,7 @@ func (s *system) manager() (string, error) {
 	case s.exists("/sbin/openrc-run"), s.exists("/usr/sbin/openrc-run"):
 		return mgrOpenRC, nil
 	}
-	return "", errors.New(`no supported service manager found (systemd, OpenRC, procd, launchd); start "ovp-agent run" from your own supervisor instead`)
+	return "", errors.New(`no supported service manager found (systemd, OpenRC, procd, launchd, rc.d); start "ovp-agent run" from your own supervisor instead`)
 }
 
 func (s *system) write(p, content string, mode os.FileMode) error {
@@ -372,8 +399,8 @@ func (s *system) install(cfg *config.Config, exe string) (string, error) {
 		return "", fmt.Errorf("%s is Homebrew's link to its ovp-agent, and the service's binary goes there; "+
 			`remove it from Homebrew first ("%s"; Homebrew provides only the command-line tool), or run the command again with --force to replace the link`, localBinPath, brew)
 	}
-	dedicatedUser := mgr == mgrSystemd || mgr == mgrOpenRC
-	rootOwned := mgr == mgrSystemd // plan p2-07, D34-D36; OpenRC keeps the phase 1 layout (D35)
+	dedicatedUser := usesOwnedDir(mgr)
+	rootOwned := mgr == mgrSystemd // plan p2-07, D34-D36; OpenRC and rc.d keep the phase 1 layout (D35)
 	if mgr == mgrProcd && cfg.StateDir == config.DefaultStateDir() {
 		cfg.StateDir = openwrtStateDir
 	}
@@ -502,6 +529,10 @@ func (s *system) install(cfg *config.Config, exe string) (string, error) {
 				return "", err
 			}
 		}
+	case mgrRCD:
+		if err := rcdService.Install(s.write, s.run, exe, cfg.Path, serviceUser, serviceName); err != nil {
+			return "", err
+		}
 	case mgrLaunchd:
 		if err := s.write(launchdPlistPath, launchdPlist(exe, cfg.Path), 0o644); err != nil {
 			return "", err
@@ -521,8 +552,10 @@ func (s *system) install(cfg *config.Config, exe string) (string, error) {
 // privilegeNotes explains what --enable-docker, --enable-smart and
 // --enable-journal did under mgr. Only the systemd unit grants anything:
 // OpenRC gets none of them (the service user would have to join the groups
-// system-wide, and capabilities depend on how OpenRC was built), and procd
-// and launchd run the agent as root anyway.
+// system-wide, and capabilities depend on how OpenRC was built), nor does
+// rc.d (daemon(8) only drops to the service user; FreeBSD has no
+// per-service grants of this kind), and procd and launchd run the agent as
+// root anyway.
 func (s *system) privilegeNotes(mgr string, p deep.Privileges) []string {
 	if !p.Docker && !p.Smart && !p.Journal {
 		return nil
@@ -541,8 +574,12 @@ func (s *system) privilegeNotes(mgr string, p deep.Privileges) []string {
 	opts := strings.Join(flags, " and ")
 	switch mgr {
 	case mgrSystemd:
-	case mgrOpenRC:
-		return []string{"note: " + opts + " only apply to systemd; under OpenRC the agent runs without these grants, so containers, SMART and the system journal are reported as unsupported"}
+	case mgrOpenRC, mgrRCD:
+		name := "OpenRC"
+		if mgr == mgrRCD {
+			name = "rc.d"
+		}
+		return []string{"note: " + opts + " only apply to systemd; under " + name + " the agent runs without these grants, so containers, SMART and the system journal are reported as unsupported"}
 	default:
 		return []string{"note: the agent runs as root under " + mgr + ", so " + opts + " change nothing"}
 	}
@@ -607,7 +644,7 @@ func (s *system) handOver(f *os.File) error {
 // binaryPath is where the service binary lives under the given manager.
 func binaryPath(mgr string) string {
 	switch mgr {
-	case mgrSystemd, mgrOpenRC:
+	case mgrSystemd, mgrOpenRC, mgrRCD:
 		return ownedBinPath
 	case mgrProcd:
 		return openwrtBinPath
@@ -847,13 +884,14 @@ func checkPaths(mgr, cfgPath, stateDir string) error {
 		if !utf8.ValidString(p.path) || strings.ContainsFunc(p.path, unicode.IsControl) {
 			return fmt.Errorf("the %s path %q contains control characters", p.what, p.path)
 		}
-		// systemd expands % and $ even inside quotes, and OpenRC scripts are
-		// shell code; keep to characters that mean nothing to either.
-		if (mgr == mgrSystemd || mgr == mgrOpenRC) && strings.ContainsFunc(p.path, unsafeServiceRune) {
+		// systemd expands % and $ even inside quotes, and OpenRC and rc.d
+		// scripts are shell code; keep to characters that mean nothing to
+		// either (preflight A11 for rc.d).
+		if usesOwnedDir(mgr) && strings.ContainsFunc(p.path, unsafeServiceRune) {
 			return fmt.Errorf("the %s path %q may only contain letters, digits and / . _ - + @ , under %s", p.what, p.path, mgr)
 		}
 	}
-	if mgr != mgrSystemd && mgr != mgrOpenRC {
+	if !usesOwnedDir(mgr) {
 		return nil
 	}
 	// The state directory is made private to the service user, and uninstall
@@ -879,6 +917,7 @@ func unsafeServiceRune(r rune) bool {
 func within(p, dir string) bool { return p == dir || strings.HasPrefix(p, dir+"/") }
 
 // sharedDirs are two-level directories that hold other software's files.
+// FreeBSD builds add FreeBSD's (service_rcd.go).
 var sharedDirs = map[string]bool{
 	"/var/lib": true, "/var/cache": true, "/var/log": true, "/var/tmp": true, "/var/run": true,
 	"/usr/bin": true, "/usr/sbin": true, "/usr/lib": true, "/usr/local": true, "/usr/share": true,
@@ -898,13 +937,13 @@ func (s *system) link(target, linkName string) error {
 	return os.Symlink(target, full)
 }
 
-// removeBinary deletes the binary copy made by install, and under systemd
-// and OpenRC the whole install directory plus the symlink to it. os.RemoveAll
-// works through descriptors and never follows a symlink, so a directory the
-// service user still owns (OpenRC, or a systemd install of the old layout)
-// is safe to remove.
+// removeBinary deletes the binary copy made by install, and under systemd,
+// OpenRC and rc.d the whole install directory plus the symlink to it.
+// os.RemoveAll works through descriptors and never follows a symlink, so a
+// directory the service user still owns (OpenRC, rc.d, or a systemd install
+// of the old layout) is safe to remove.
 func (s *system) removeBinary(mgr string) error {
-	if mgr != mgrSystemd && mgr != mgrOpenRC {
+	if !usesOwnedDir(mgr) {
 		err := os.Remove(s.path(binaryPath(mgr)))
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
@@ -923,6 +962,9 @@ func (s *system) removeBinary(mgr string) error {
 func (s *system) ensureUser() error {
 	if s.run("id", "-u", serviceUser) == nil {
 		return nil
+	}
+	if s.goos == "freebsd" && rcdService != nil {
+		return rcdService.AddUser(s.run, serviceUser)
 	}
 	if s.has("useradd") {
 		return s.run("useradd", "--system", "--user-group", "--no-create-home",
@@ -949,6 +991,8 @@ func (s *system) uninstall() (string, error) {
 		file = systemdUnitPath
 	case mgrLaunchd:
 		file = launchdPlistPath
+	case mgrRCD:
+		file = rcdService.ScriptPath()
 	}
 	if !s.exists(file) {
 		return "", fmt.Errorf("the ovp-agent service is not installed (%s not found)", file)
@@ -975,6 +1019,8 @@ func (s *system) uninstall() (string, error) {
 	case mgrProcd:
 		s.run(initScriptPath, "stop")
 		s.run(initScriptPath, "disable")
+	case mgrRCD:
+		rcdService.Remove(s.run)
 	case mgrLaunchd:
 		s.run("launchctl", "bootout", "system/"+launchdLabel)
 	}
