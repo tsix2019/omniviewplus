@@ -12,6 +12,7 @@ import { MOBILE_PLATFORMS } from '@/models/mobilePairing'
 import { SORT_KEYS } from '@/models/overview'
 import { KINDS, PROBE_STATUSES } from '@/models/probeWizard'
 import { INCIDENT_STATUSES, ITEM_TYPES, THEMES } from '@/models/statusPages'
+import { FORM_ERRORS as REPORT_FORM_ERRORS, PERIODS as REPORT_PERIODS, REPORT_LOCALE_LABEL_KEYS, REPORT_SCOPES, SEND_NOW_ERRORS } from '@/models/reports'
 import { metricLabelKey, RULE_KINDS, RULE_METRICS, SCOPE_TYPES } from '@/models/rules'
 import { OIDC_ERROR_CODES, SETTINGS_ERRORS } from '@/models/sso'
 import { CYCLE_KINDS, DIRECTIONS } from '@/models/traffic'
@@ -74,6 +75,12 @@ describe('keys built at run time', () => {
       ...CHANNEL_TYPES.flatMap((c) => [`channels.type.${c}`, `channels.help.${c}`, ...CHANNEL_FIELDS[c].map((f) => `channels.field.${f.key}`)]),
       ...CHANNEL_TYPES.flatMap((c) => CHANNEL_FIELDS[c].flatMap((f) => (f.hintKey ? [f.hintKey] : []))),
       ...MOBILE_PLATFORMS.map((p) => `mobileDevices.platform.${p}`),
+      ...REPORT_PERIODS.map((p) => `reports.period.${p}`),
+      ...REPORT_SCOPES.map((s) => `reports.scopeType.${s}`),
+      ...REPORT_FORM_ERRORS.map((e) => `reports.errors.${e}`),
+      ...SEND_NOW_ERRORS.map((c) => `reports.sendErrors.${c}`),
+      ...Object.values(REPORT_LOCALE_LABEL_KEYS),
+      ...['cpu', 'mem', 'disk'].map((k) => `reports.doc.${k}`),
     ]
     expect(need.filter((k) => !EN.has(k))).toEqual([])
   })

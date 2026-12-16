@@ -30,6 +30,7 @@ export const TAB_NAV: readonly NavItem[] = MAIN_NAV.filter((i) => TAB_NAMES.incl
 export const SETTINGS_NAV: readonly NavItem[] = [
   { name: 'settings-devices', labelKey: 'settings.nav.devices', minRole: 'operator', icon: 'gear' },
   { name: 'settings-rules', labelKey: 'settings.nav.rules', minRole: 'operator', icon: 'gear' },
+  { name: 'settings-reports', labelKey: 'reports.nav', minRole: 'operator', icon: 'gear' },
   { name: 'settings-channels', labelKey: 'settings.nav.channels', minRole: 'operator', icon: 'gear' },
   { name: 'settings-silences', labelKey: 'settings.nav.silences', minRole: 'operator', icon: 'gear' },
   { name: 'settings-status-pages', labelKey: 'statusPages.nav', minRole: 'operator', icon: 'gear' },

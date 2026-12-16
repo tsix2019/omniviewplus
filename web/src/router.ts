@@ -1,4 +1,4 @@
-import { createRouter, createWebHistory, type RouteRecordRaw, type Router, type RouterHistory } from 'vue-router'
+import { createRouter, createWebHistory, type LocationQueryValue, type RouteRecordRaw, type Router, type RouterHistory } from 'vue-router'
 import type { Role } from '@/api/types'
 import { pushToast } from '@/components/toast'
 import { errorText } from '@/composables/useErrorText'
@@ -14,6 +14,12 @@ declare module 'vue-router' {
     minRole?: Role
     titleKey?: string
   }
+}
+
+// periodParam reads ?period=<period_start> of a report history link: a
+// non-negative integer in Unix ms, anything else is no choice.
+export function periodParam(v: LocationQueryValue | LocationQueryValue[] | undefined): number | null {
+  return typeof v === 'string' && /^\d{1,16}$/.test(v) ? Number(v) : null
 }
 
 export const routes: RouteRecordRaw[] = [
@@ -44,6 +50,17 @@ export const routes: RouteRecordRaw[] = [
     children: [
       { path: 'devices', name: 'settings-devices', component: () => import('./views/SettingsDevicesView.vue'), meta: { minRole: 'operator', titleKey: 'settings.nav.devices' } },
       { path: 'rules', name: 'settings-rules', component: () => import('./views/SettingsRulesView.vue'), meta: { minRole: 'operator', titleKey: 'settings.nav.rules' } },
+      { path: 'reports', name: 'settings-reports', component: () => import('./views/SettingsReportsView.vue'), meta: { minRole: 'operator', titleKey: 'reports.nav' } },
+      // The panel link of a report notification (hub/report/service.go):
+      // /settings/reports/<id>/history?period=<period_start>. Canonical ids
+      // only, as the hub's api.ParseID accepts.
+      {
+        path: 'reports/:id([1-9]\\d*)/history',
+        name: 'settings-report-history',
+        component: () => import('./views/ReportHistoryView.vue'),
+        props: (route) => ({ id: Number(route.params.id), period: periodParam(route.query.period) }),
+        meta: { minRole: 'operator', titleKey: 'reports.historyTitle' },
+      },
       { path: 'channels', name: 'settings-channels', component: () => import('./views/SettingsChannelsView.vue'), meta: { minRole: 'operator', titleKey: 'settings.nav.channels' } },
       { path: 'silences', name: 'settings-silences', component: () => import('./views/SettingsSilencesView.vue'), meta: { minRole: 'operator', titleKey: 'settings.nav.silences' } },
       { path: 'status-pages', name: 'settings-status-pages', component: () => import('./views/StatusPagesView.vue'), meta: { minRole: 'operator', titleKey: 'statusPages.nav' } },

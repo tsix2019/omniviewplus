@@ -5,7 +5,7 @@ import { ApiError, apiFetch } from '@/api/client'
 import type { Role } from '@/api/types'
 import { dismissToast, toasts } from '@/components/toast'
 import { handleApiError } from './apiErrorRouting'
-import { createAppRouter, installChunkReload } from './router'
+import { createAppRouter, installChunkReload, periodParam } from './router'
 import { useAuthStore } from './stores/auth'
 import { hardNavigate } from './utils/navigation'
 
@@ -29,10 +29,12 @@ vi.mock('./views/LoginView.vue', page)
 vi.mock('./views/NotFoundView.vue', page)
 vi.mock('./views/OverviewView.vue', page)
 vi.mock('./views/ProbesView.vue', page)
+vi.mock('./views/ReportHistoryView.vue', page)
 vi.mock('./views/SettingsAuditView.vue', page)
 vi.mock('./views/SettingsChannelsView.vue', page)
 vi.mock('./views/SettingsDevicesView.vue', page)
 vi.mock('./views/SettingsLayout.vue', page)
+vi.mock('./views/SettingsReportsView.vue', page)
 vi.mock('./views/SettingsRulesView.vue', page)
 vi.mock('./views/SettingsSilencesView.vue', page)
 vi.mock('./views/SettingsSystemView.vue', page)
@@ -73,6 +75,8 @@ describe('role-based route guards', () => {
     expect((await go('/settings/devices')).name).toBe('overview')
     expect((await go('/settings/status-pages')).name).toBe('overview')
     expect((await go('/settings/users')).name).toBe('overview')
+    expect((await go('/settings/reports')).name).toBe('overview')
+    expect((await go('/settings/reports/7/history?period=1803254400000')).name).toBe('overview')
     expect((await go('/account')).name).toBe('account')
     expect((await go('/about')).name).toBe('about')
   })
@@ -82,6 +86,8 @@ describe('role-based route guards', () => {
     expect((await go('/settings')).name).toBe('settings-devices')
     expect((await go('/settings/silences')).name).toBe('settings-silences')
     expect((await go('/settings/status-pages')).name).toBe('settings-status-pages')
+    expect((await go('/settings/reports')).name).toBe('settings-reports')
+    expect((await go('/settings/reports/7/history')).name).toBe('settings-report-history')
     expect((await go('/settings/audit')).name).toBe('overview')
     expect((await go('/settings/system')).name).toBe('overview')
   })
@@ -134,6 +140,28 @@ describe('role-based route guards', () => {
     expect(props(route)).toEqual({ id: 12, startEditing: true })
     const plain = router.resolve('/dashboards/12')
     expect(props(plain)).toEqual({ id: 12, startEditing: false })
+  })
+})
+
+describe('report history links', () => {
+  it('open by canonical report id only, as the hub does', async () => {
+    signedIn('operator')
+    expect((await go('/settings/reports/12/history?period=1803254400000')).name).toBe('settings-report-history')
+    for (const p of ['/settings/reports/0/history', '/settings/reports/007/history', '/settings/reports/x/history']) expect((await go(p)).name, p).toBe('not-found')
+  })
+
+  it('hand the report id and the period of the notification link to the page', () => {
+    const router = createAppRouter(createMemoryHistory())
+    const route = router.resolve('/settings/reports/12/history?period=1803254400000')
+    const record = route.matched[route.matched.length - 1]!
+    const props = record.props.default as (r: typeof route) => unknown
+    expect(props(route)).toEqual({ id: 12, period: 1803254400000 })
+    expect(props(router.resolve('/settings/reports/12/history'))).toEqual({ id: 12, period: null })
+  })
+
+  it('ignore a period that is not a plain number', () => {
+    expect(periodParam('1803254400000')).toBe(1803254400000)
+    for (const v of ['', '-1', '1e3', '0x10', ' 1', '12345678901234567', null, undefined, ['1']]) expect(periodParam(v as never), String(v)).toBeNull()
   })
 })
 
@@ -191,7 +219,7 @@ describe('route names used in the source', () => {
 
   it('define every route the plan lists', () => {
     const router = createAppRouter(createMemoryHistory())
-    const all = ['setup', 'login', 'overview', 'device', 'container-detail', 'board', 'alerts', 'settings', 'settings-devices', 'settings-rules', 'settings-channels', 'settings-silences', 'settings-status-pages', 'settings-users', 'settings-audit', 'settings-system', 'account', 'about', 'public-status', 'not-found']
+    const all = ['setup', 'login', 'overview', 'device', 'container-detail', 'board', 'alerts', 'settings', 'settings-devices', 'settings-rules', 'settings-reports', 'settings-report-history', 'settings-channels', 'settings-silences', 'settings-status-pages', 'settings-users', 'settings-audit', 'settings-system', 'account', 'about', 'public-status', 'not-found']
     expect(all.filter((n) => !router.hasRoute(n))).toEqual([])
   })
 })
