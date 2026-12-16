@@ -110,8 +110,13 @@ func TestDiagnoseNeverPrintsClientIdentifiers(t *testing.T) {
 		// Past the collector's 60-second interval: the second reading runs
 		// nlbw again, so client samples reach the sample list too.
 		clk.Advance(61 * time.Second)
-		if code := <-done; code != 0 {
-			t.Errorf("exit code %d", code)
+		select {
+		case code := <-done:
+			if code != 0 {
+				t.Errorf("exit code %d", code)
+			}
+		case <-time.After(30 * time.Second):
+			t.Fatal("diagnose did not finish")
 		}
 		fmt.Print(out.String())
 		return
@@ -168,5 +173,31 @@ func TestServeOffersTheClientsSnapshot(t *testing.T) {
 	}
 	if _, ok := inChild(t, t.Name()); !ok {
 		t.Skip("the clients collector is built on Linux only, without ovp_no_router")
+	}
+}
+
+// Builds whose diagnose does not hide client samples (diagnose_clients_other.go)
+// must not have a clients collector that can produce them: porting the
+// collector to another platform has to move the redaction along with it.
+func TestClientsRedactionFollowsTheCollector(t *testing.T) {
+	if hiddenSample(metrics.ClientRxBPS) {
+		return // diagnose_clients.go: diagnose hides them
+	}
+	if got := clientsSummary([]byte(`{"clients":[{"mac":"a4:83:e7:12:34:56"}],"total":1}`)); strings.Contains(got, "a4:83") {
+		t.Errorf("clientsSummary = %q", got)
+	}
+	for _, c := range collector.Enabled("clients") {
+		if _, ok := c.(collector.Snapshotter); ok {
+			t.Errorf("collector %q offers a snapshot, but diagnose does not hide clients snapshots in this build", c.Name())
+		}
+		out, _ := c.Collect(context.Background(), time.Second, nil)
+		for _, s := range out {
+			if metrics.IsClient(s.Metric) {
+				t.Errorf("collector %q produced %s, but diagnose does not hide client samples in this build", c.Name(), s.Metric)
+			}
+		}
+		if got := strings.Join(c.Unsupported(), ","); got != strings.Join(metrics.ClientNames(), ",") {
+			t.Errorf("collector %q: Unsupported() = %q, want every client metric", c.Name(), got)
+		}
 	}
 }
