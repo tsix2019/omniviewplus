@@ -4,7 +4,7 @@ import { hasRouterMetrics } from '@/models/router'
 export type Device = Schemas['Device']
 export type LatestValue = Schemas['LatestValue']
 
-// Capability strings announced by agents (phase 2 spec, section 3.1).
+// Capability strings announced by agents (phase 2 spec, section 3.1; phase 5 spec, section 2).
 export const CAP = {
   probeIcmp: 'probe.icmp',
   probeDns: 'probe.dns',
@@ -17,9 +17,10 @@ export const CAP = {
   snapshotPools: 'snapshot.pools',
   snapshotServices: 'snapshot.services',
   logsContainer: 'logs.container',
+  logsJournal: 'logs.journal',
 } as const
 
-export const DEEP_TABS = ['sensors', 'gpu', 'disks', 'containers', 'services', 'traffic', 'router'] as const
+export const DEEP_TABS = ['sensors', 'gpu', 'disks', 'containers', 'services', 'traffic', 'router', 'journal'] as const
 export type DeepTab = (typeof DEEP_TABS)[number]
 export type TabState = 'ok' | 'needs_upgrade' | 'unsupported' | 'no_data'
 export type DeviceCaps = Pick<Device, 'capabilities' | 'unsupported' | 'agent_version'>
@@ -93,6 +94,12 @@ export function deepTabState(tab: DeepTab, device: DeviceCaps, latest: LatestVal
     case 'services':
       return snapshotState(device, latest, [CAP.snapshotServices])
     case 'traffic':
+      return 'ok'
+    case 'journal':
+      // Without logs.journal the tab itself explains how to turn it on
+      // (OVP_SYSTEM_LOGS), so it is not "unsupported" here.
+      if (device.agent_version === '') return 'no_data'
+      if (isPhase1Agent(device, latest)) return 'needs_upgrade'
       return 'ok'
   }
 }

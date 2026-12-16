@@ -5,7 +5,7 @@ import { BOARD_METRICS } from '@/models/board'
 import { byInstallType, DEEP_TABS, grantHintKey } from '@/models/capabilities'
 import { CHANNEL_FIELDS, CHANNEL_TYPES } from '@/models/channels'
 import { WIDGET_TYPES } from '@/models/dashboards'
-import { END_REASONS, FAIL_CODES } from '@/models/logStream'
+import { END_REASONS, FAIL_CODES, JOURNAL_END_REASONS, JOURNAL_FAIL_CODES } from '@/models/logStream'
 import { WINDOW_SCOPES } from '@/models/maintenance'
 import { MOBILE_PLATFORMS } from '@/models/mobilePairing'
 import { SORT_KEYS } from '@/models/overview'
@@ -53,6 +53,9 @@ describe('keys built at run time', () => {
       ...['probeHub.wizard.kindNotAvailable', 'probeHub.errors.notAvailable'].flatMap((k) => ['binary', 'package', 'docker'].map((i) => byInstallType(k, i))),
       ...Object.values(END_REASONS).map((k) => `containerLogs.reason.${k}`),
       ...FAIL_CODES.map((c) => `containerLogs.fail.${c}`),
+      ...Object.values(JOURNAL_END_REASONS).map((k) => `journal.reason.${k}`),
+      ...JOURNAL_FAIL_CODES.map((c) => `journal.fail.${c}`),
+      ...['binary', 'package', 'docker'].map((i) => byInstallType('journal.disabled', i)),
       ...CYCLE_KINDS.map((k) => `traffic.form.kinds.${k}`),
       ...DIRECTIONS.map((d) => `traffic.form.directions.${d}`),
       ...['cycleDay', 'cycleDays', 'quota', 'anchor', 'expires', 'tz', 'price', 'iface'].map((e) => `traffic.errors.${e}`),

@@ -894,7 +894,8 @@
       "containers": "Containers",
       "services": "Services",
       "traffic": "Traffic",
-      "router": "Router"
+      "router": "Router",
+      "journal": "Logs"
     },
     "updatedAt": "Updated {time}",
     "sensors": {
@@ -1603,5 +1604,50 @@
     "userIdsRequired": "Choose at least one user, or send to every user.",
     "userIdsTooMany": "Choose at most {max} users.",
     "relayHint": "Only an administrator can set this. Leave it empty to use the relay configured for this hub. If the hub has none, the channel cannot be saved (\"push relay is not configured\"): run your own relay (see deploy/RELAY.md) or use ntfy or Bark instead."
+  },
+  "journal": {
+    "title": "System logs",
+    "unit": "Unit",
+    "unitPlaceholder": "All units",
+    "unitInvalid": "Not a valid systemd unit name. The stream keeps the previous unit.",
+    "priority": "Level",
+    "allPriorities": "All levels",
+    "tail": "Start with the last",
+    "tailEntries": "{n} entries",
+    "filter": "Filter by keyword",
+    "pause": "Pause",
+    "resume": "Resume",
+    "autoScroll": "Auto-scroll",
+    "download": "Download",
+    "reconnect": "Reconnect",
+    "region": "System log entries",
+    "status": {
+      "connecting": "Connecting…",
+      "live": "Live",
+      "paused": "Paused",
+      "endedNormally": "The stream ended.",
+      "ended": "The stream ended: {reason}",
+      "lost": "The connection was lost.",
+      "failed": "Could not open the log stream ({code}).",
+      "hidden": "The stream was closed while the tab was hidden. It reopens when you come back.",
+      "stopped": "The stream was closed while the tab was hidden. Reconnect to continue."
+    },
+    "count": "Showing {shown} of {total} entries",
+    "dropped": "{n} older entries were dropped from the buffer.",
+    "notLinux": "System logs are only available on Linux devices that use systemd.",
+    "needsOperator": "Viewing system logs requires the operator role. Every opened stream is recorded in the audit log.",
+    "disabled": "System logs are off for this device. Logs can contain sensitive data, so the agent only serves them when you allow it. To turn them on (agent 0.7 or later, full Linux build, systemd only): set OVP_SYSTEM_LOGS=true in the agent configuration (system_logs: true in its configuration file), re-run the install script with --enable-journal so that the agent user joins the systemd-journal group, then restart the agent.",
+    "disabledPackage": "System logs are off for this device. Logs can contain sensitive data, so the agent only serves them when you allow it with OVP_SYSTEM_LOGS=true (agent 0.7 or later, full Linux build, systemd only). This agent was installed as a package, so the package decides whether the agent may read the journal; the install script's options do not apply. See the package's install page in the docs.",
+    "disabledDocker": "System logs are not available for an agent that runs in a container: the container cannot read the host's journal. To view them, install the agent on the host with the install script and --enable-journal, and set OVP_SYSTEM_LOGS=true.",
+    "reason": {
+      "disabled": "system logs are turned off on the agent. Set OVP_SYSTEM_LOGS=true in the agent configuration and restart the agent.",
+      "notBuilt": "this agent build cannot read the journal. System logs need the full Linux agent, not the low-resource build.",
+      "unavailable": "the agent cannot read the journal: {detail}",
+      "exitStatus": "journalctl failed on the agent (exit status {status}). The agent's own log on that host may say why."
+    },
+    "fail": {
+      "read_only_token": "Read-only API tokens cannot view system logs.",
+      "bad_request": "The hub refused the unit, the level or the number of entries."
+    }
   }
 }

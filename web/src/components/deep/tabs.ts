@@ -8,6 +8,7 @@ import ServicesTab from './ServicesTab.vue'
 import TrafficTab from './TrafficTab.vue'
 import { hasRouterMetrics } from '@/models/router'
 import RouterTab from './RouterTab.vue'
+import JournalTab from './JournalTab.vue'
 
 export interface DeepTabEntry {
   key: DeepTab
@@ -30,4 +31,6 @@ export const DEEP_TAB_COMPONENTS: DeepTabEntry[] = [
   { key: 'traffic', component: TrafficTab },
   // Phase 3 plan 1: listed only when the device reports router metrics.
   { key: 'router', component: RouterTab, visible: hasRouterMetrics },
+  // Phase 5 plan 1: always listed; the tab explains itself when journal access is off.
+  { key: 'journal', component: JournalTab },
 ]

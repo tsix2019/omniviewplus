@@ -894,7 +894,8 @@
       "containers": "容器",
       "services": "服务",
       "traffic": "流量账本",
-      "router": "路由器"
+      "router": "路由器",
+      "journal": "日志"
     },
     "updatedAt": "更新于 {time}",
     "sensors": {
@@ -1603,5 +1604,50 @@
     "userIdsRequired": "请至少选择一个用户，或改为发送给所有用户。",
     "userIdsTooMany": "最多选择 {max} 个用户。",
     "relayHint": "只有管理员可以设置。留空则使用本服务端配置的中继；服务端没有配置中继时，渠道无法保存（服务端提示「push relay is not configured」）：请自建中继（见 deploy/RELAY.md），或改用 ntfy、Bark 等渠道。"
+  },
+  "journal": {
+    "title": "系统日志",
+    "unit": "单元",
+    "unitPlaceholder": "全部单元",
+    "unitInvalid": "不是合法的 systemd 单元名。日志流仍使用之前的单元。",
+    "priority": "级别",
+    "allPriorities": "全部级别",
+    "tail": "起始显示最近",
+    "tailEntries": "{n} 条",
+    "filter": "按关键字过滤",
+    "pause": "暂停",
+    "resume": "继续",
+    "autoScroll": "自动滚动",
+    "download": "下载",
+    "reconnect": "重新连接",
+    "region": "系统日志条目",
+    "status": {
+      "connecting": "连接中…",
+      "live": "实时",
+      "paused": "已暂停",
+      "endedNormally": "日志流已结束。",
+      "ended": "日志流已结束：{reason}",
+      "lost": "连接已断开。",
+      "failed": "无法打开日志流（{code}）。",
+      "hidden": "标签页隐藏期间日志流已关闭，回到此页面时会自动重新打开。",
+      "stopped": "标签页隐藏期间日志流已关闭。点击「重新连接」继续。"
+    },
+    "count": "显示 {shown} / 共 {total} 条",
+    "dropped": "缓冲区已丢弃 {n} 条较早的日志。",
+    "notLinux": "系统日志只在使用 systemd 的 Linux 设备上可用。",
+    "needsOperator": "查看系统日志需要 operator 角色。每次打开日志流都会记入审计日志。",
+    "disabled": "这台设备未开启系统日志。日志可能包含敏感信息，所以采集端只在你允许时才提供。开启方法（需要 0.7 及以上的完整版 Linux 采集端，且系统使用 systemd）：在采集端配置里设置 OVP_SYSTEM_LOGS=true（配置文件中为 system_logs: true），带 --enable-journal 重新运行安装脚本，让采集端用户加入 systemd-journal 组，然后重启采集端。",
+    "disabledPackage": "这台设备未开启系统日志。日志可能包含敏感信息，所以采集端只在你用 OVP_SYSTEM_LOGS=true 允许时才提供（需要 0.7 及以上的完整版 Linux 采集端，且系统使用 systemd）。此采集端以软件包方式安装，能否读取系统日志由软件包决定，安装脚本的选项不适用。详见文档中该软件包的安装页面。",
+    "disabledDocker": "在容器中运行的采集端无法提供系统日志：容器读不到宿主机的日志。如需查看，请用安装脚本在宿主机上安装采集端并带上 --enable-journal，同时设置 OVP_SYSTEM_LOGS=true。",
+    "reason": {
+      "disabled": "采集端已关闭系统日志。请在采集端配置里设置 OVP_SYSTEM_LOGS=true 并重启采集端。",
+      "notBuilt": "此版本的采集端无法读取系统日志。系统日志需要完整版 Linux 采集端，低资源版不支持。",
+      "unavailable": "采集端无法读取系统日志：{detail}",
+      "exitStatus": "采集端上的 journalctl 执行失败（退出状态 {status}）。可以查看该主机上采集端自己的日志了解原因。"
+    },
+    "fail": {
+      "read_only_token": "只读 API 令牌不能查看系统日志。",
+      "bad_request": "服务端拒绝了所选的单元、级别或条数。"
+    }
   }
 }
