@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -87,7 +89,7 @@ func TestServeMountsMCPDisabled(t *testing.T) {
 			t.Fatal(err)
 		}
 		req.Header.Set("Content-Type", "application/json")
-		resp, err := http.DefaultClient.Do(req)
+		resp, err := (&http.Client{Timeout: waitTimeout}).Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -162,10 +164,11 @@ func TestServeMCPEndToEnd(t *testing.T) {
 	}
 }
 
-// A subscriptions/listen request (protocol 2026-07-28) holds its response
-// open as an event stream; shutdown ends it instead of waiting out the
-// grace period for it.
-func TestServeShutdownEndsMCPStreams(t *testing.T) {
+// Through the real serve, a subscriptions/listen request (protocol
+// 2026-07-28) is acknowledged with no notifications and ends at once: the
+// hub advertises no list changes, so no listen stream holds a connection,
+// or shutdown, open.
+func TestServeMCPListenEndsAtOnce(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "data")
 	s := startServe(t, dir)
 	base := "http://" + s.addr
@@ -177,51 +180,71 @@ func TestServeShutdownEndsMCPStreams(t *testing.T) {
 		`"io.modelcontextprotocol/clientInfo":{"name":"test","version":"1"},` +
 		`"io.modelcontextprotocol/clientCapabilities":{}},` +
 		`"notifications":{"toolsListChanged":true}}}`
-	req, err := http.NewRequest("POST", base+"/mcp", strings.NewReader(listen))
+	start := time.Now()
+	// mcpPost's client times out after waitTimeout: a listen that stayed
+	// open would fail there.
+	code, body := mcpPost(t, base, token, listen, map[string]string{
+		"Mcp-Protocol-Version": version,
+		"Mcp-Method":           "subscriptions/listen",
+	})
+	if code != 200 || !strings.Contains(body, "notifications/subscriptions/acknowledged") ||
+		strings.Contains(body, `"toolsListChanged":true`) || !strings.Contains(body, `"id":7`) {
+		t.Fatalf("subscriptions/listen = %d %s; want an acknowledgement of no notifications and the result", code, body)
+	}
+	if took := time.Since(start); took >= shutdownGrace {
+		t.Fatalf("subscriptions/listen took %v", took)
+	}
+	if code := s.stop(t); code != 0 {
+		t.Fatalf("serve exited with code %d:\n%s", code, s.logs.String())
+	}
+}
+
+// An event stream on /mcp, as a later SDK might hold open, is ended when
+// the HTTP server's shutdown begins instead of holding it for the grace
+// period. mountMCP is what wireMCP mounts the MCP handler with; the server
+// registers a.onShutdown as listenAndServe does.
+func TestMountMCPEndsEventStreamsAtShutdown(t *testing.T) {
+	a := &app{mux: http.NewServeMux()}
+	a.mountMCP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(200)
+		io.WriteString(w, ": open\n")
+		http.NewResponseController(w).Flush()
+		<-r.Context().Done()
+	}))
+	srv := &http.Server{Handler: a.mux}
+	for _, fn := range a.onShutdown {
+		srv.RegisterOnShutdown(fn)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json, text/event-stream")
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Mcp-Protocol-Version", version)
-	req.Header.Set("Mcp-Method", "subscriptions/listen")
-	resp, err := (&http.Client{}).Do(req)
+	served := make(chan error, 1)
+	go func() { served <- srv.Serve(ln) }()
+	t.Cleanup(func() { srv.Close() })
+
+	resp, err := (&http.Client{Timeout: waitTimeout}).Post("http://"+ln.Addr().String()+"/mcp", "application/json", strings.NewReader(`{}`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != 200 || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
-		b, _ := io.ReadAll(resp.Body)
-		t.Fatalf("subscriptions/listen = %d %q %s", resp.StatusCode, resp.Header.Get("Content-Type"), b)
-	}
-	// The acknowledgement shows the stream is open and subscribed.
-	rd := bufio.NewReader(resp.Body)
-	for {
-		line, err := rd.ReadString('\n')
-		if err != nil {
-			t.Fatalf("listen stream ended before its acknowledgement: %v", err)
-		}
-		if strings.Contains(line, "notifications/subscriptions/acknowledged") {
-			if !strings.Contains(line, `"toolsListChanged":true`) {
-				t.Fatalf("acknowledgement %s; want toolsListChanged (else the stream would not stay open)", line)
-			}
-			break
-		}
+	line, err := bufio.NewReader(resp.Body).ReadString('\n')
+	if err != nil || line != ": open\n" {
+		t.Fatalf("first stream line = %q, %v", line, err)
 	}
 
 	start := time.Now()
-	if code := s.stop(t); code != 0 {
-		t.Fatalf("serve exited with code %d:\n%s", code, s.logs.String())
+	ctx, cancel := context.WithTimeout(context.Background(), shutdownGrace)
+	defer cancel()
+	if err := srv.Shutdown(ctx); err != nil {
+		t.Fatalf("shutdown: %v (after %v); the event stream held it", err, time.Since(start))
 	}
 	if took := time.Since(start); took >= shutdownGrace {
-		t.Fatalf("shutdown took %v; the listen stream held it for the grace period\n%s", took, s.logs.String())
+		t.Fatalf("shutdown took %v", took)
 	}
-	if strings.Contains(s.logs.String(), "did not finish in time") {
-		t.Fatalf("shutdown waited for the listen stream:\n%s", s.logs.String())
-	}
-	if _, err := io.Copy(io.Discard, rd); err != nil {
-		t.Logf("listen stream after shutdown: %v", err)
+	if err := <-served; !errors.Is(err, http.ErrServerClosed) {
+		t.Fatalf("Serve returned %v", err)
 	}
 }
 
@@ -344,7 +367,7 @@ func TestMCPStreamsEndOnlyEventStreams(t *testing.T) {
 	if got := wait(plain); got != "finished" {
 		t.Fatalf("JSON response at shutdown: %q; want it left to finish", got)
 	}
-	if len(s.open) != 0 {
-		t.Fatalf("%d streams still tracked after their requests ended", len(s.open))
+	if n := s.openCount(); n != 0 {
+		t.Fatalf("%d streams still tracked after their requests ended", n)
 	}
 }

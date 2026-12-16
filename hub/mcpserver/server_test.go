@@ -930,3 +930,51 @@ func TestInternalErrorsAreNotShown(t *testing.T) {
 		t.Fatalf("info records: %s", logs)
 	}
 }
+
+// The tool list never changes, so tools are not advertised as listChanged.
+// A subscriptions/listen request (protocol 2026-07-28) then agrees to no
+// notifications and ends at once instead of holding an event stream open
+// for as long as the client likes; the same request under an older protocol
+// version ends at once too.
+func TestNoListChangedAndListenEndsAtOnce(t *testing.T) {
+	r := newRig(t, true)
+	if _, body := r.post(t, r.Token(hubtest.ReadOnly), ""); !strings.Contains(body, `"tools":{}`) || strings.Contains(body, "listChanged") {
+		t.Fatalf("initialize advertises %s; want \"tools\":{} without listChanged", body)
+	}
+
+	c := &http.Client{Timeout: 10 * time.Second} // a listen that stays open fails here
+	listen := func(version string) (int, string) {
+		t.Helper()
+		meta := `"_meta":{"io.modelcontextprotocol/protocolVersion":"` + version + `",` +
+			`"io.modelcontextprotocol/clientInfo":{"name":"test","version":"1"},` +
+			`"io.modelcontextprotocol/clientCapabilities":{}},`
+		if version < "2026-07-28" {
+			meta = ""
+		}
+		body := `{"jsonrpc":"2.0","id":7,"method":"subscriptions/listen","params":{` + meta +
+			`"notifications":{"toolsListChanged":true}}}`
+		req, _ := http.NewRequest("POST", r.url, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		req.Header.Set("Authorization", "Bearer "+r.Token(hubtest.ReadOnly))
+		req.Header.Set("Mcp-Protocol-Version", version)
+		req.Header.Set("Mcp-Method", "subscriptions/listen")
+		resp, err := c.Do(req)
+		if err != nil {
+			t.Fatalf("listen (%s): %v", version, err)
+		}
+		defer resp.Body.Close()
+		b, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatalf("listen (%s) did not end: %v", version, err)
+		}
+		return resp.StatusCode, string(b)
+	}
+
+	code, body := listen("2026-07-28")
+	if code != 200 || !strings.Contains(body, "notifications/subscriptions/acknowledged") ||
+		strings.Contains(body, `"toolsListChanged":true`) || !strings.Contains(body, `"id":7`) {
+		t.Fatalf("listen (2026-07-28) = %d %s; want an acknowledgement of no notifications and the result", code, body)
+	}
+	listen("2025-06-18") // whatever the answer, it must end
+}

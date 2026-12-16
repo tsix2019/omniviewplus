@@ -50,18 +50,27 @@ func (a *app) wireMCP(att *attention.Service) {
 		PublicURL: a.cfg.PublicURL,
 		Logger:    a.log,
 	})
+	a.mountMCP(srv.Handler())
+}
+
+// mountMCP mounts h at /mcp on the root mux, behind mcpStreams, whose
+// Shutdown runs when the HTTP server's shutdown begins. "/mcp" is more
+// specific than the "/" of a.api and the web panel.
+func (a *app) mountMCP(h http.Handler) {
 	streams := newMCPStreams()
 	a.onShutdown = append(a.onShutdown, streams.Shutdown)
-	// "/mcp" is more specific than the "/" of a.api and the web panel.
-	a.mux.Handle("/mcp", streams.Wrap(srv.Handler()))
+	a.mux.Handle("/mcp", streams.Wrap(h))
 }
 
 // mcpStreams ends the event streams open on /mcp when shutdown begins, like
-// a.api.CloseStreams does for /api/v1/stream. Most MCP requests get one JSON
-// response, which srv.Shutdown lets finish. A subscriptions/listen request
-// (protocol 2026-07-28 and later) is answered with an event stream that stays
-// open until the client goes away, and would hold srv.Shutdown for the whole
-// grace period.
+// a.api.CloseStreams does for /api/v1/stream. MCP requests get one JSON
+// response, which srv.Shutdown lets finish. The SDK answers some requests
+// with an event stream all the same: subscriptions/listen (protocol
+// 2026-07-28 and later) does, and it would stay open until the client goes
+// away if the server advertised list changes. hub/mcpserver advertises none,
+// so today such a stream ends at once; this guard keeps any event stream a
+// later SDK may hold open from keeping srv.Shutdown for the whole grace
+// period.
 type mcpStreams struct {
 	mu     sync.Mutex
 	closed bool
@@ -101,6 +110,13 @@ func (s *mcpStreams) track(mw *mcpWatch) {
 		return
 	}
 	s.open[mw] = struct{}{}
+}
+
+// openCount is the number of event streams being tracked.
+func (s *mcpStreams) openCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.open)
 }
 
 func (s *mcpStreams) forget(mw *mcpWatch) {

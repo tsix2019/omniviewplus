@@ -88,7 +88,20 @@ func New(d Deps) *Server {
 	s := &Server{d: d, limiter: newCallLimiter(d.Clock)}
 	s.mcp = mcp.NewServer(
 		&mcp.Implementation{Name: "omniviewplus", Title: "OmniViewPlus", Version: meta.Version},
-		&mcp.ServerOptions{Instructions: instructions, Logger: s.sdkLogger()},
+		&mcp.ServerOptions{
+			Instructions: instructions,
+			Logger:       s.sdkLogger(),
+			// Explicit, so that tools are not advertised as listChanged, as
+			// the SDK would infer from registered tools: the list never
+			// changes. A subscriptions/listen request then agrees to no
+			// notifications and ends at once, instead of holding an event
+			// stream open outside the call budget and past token revocation.
+			// Logging is what the SDK offers by default.
+			Capabilities: &mcp.ServerCapabilities{
+				Logging: &mcp.LoggingCapabilities{},
+				Tools:   &mcp.ToolCapabilities{},
+			},
+		},
 	)
 	s.registerTools()
 	return s
