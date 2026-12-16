@@ -649,7 +649,7 @@ iOS 各行需要 Mac。iOS 模拟器访问本机服务端用 `localhost`：服�
 | 31.1 | 准备测试服务端 | 在仓库根目录用 Git Bash 运行 `bash mobile/scripts/e2e-hub.sh "$HOME/ovp-e2e"`（目录要在仓库之外、不存在或为空） | 最后两行是 `e2e hub ready: maestro-device is online …` 和 `flow variables: …/maestro.env`；`curl http://127.0.0.1:4399/healthz` 返回 `{"status":"ok"}` | 未验证（服务端部分见上，已在本机验证过；这一行是用户自己再跑一次） |
 | 31.2 | 模拟器能连到服务端 | 启动模拟器，在模拟器的浏览器里打开 `http://10.0.2.2:4399/healthz` | 显示 `{"status":"ok"}`（`10.0.2.2` 是模拟器看到的宿主机回环地址；服务端只监听 `127.0.0.1`，局域网内的别的机器连不上） | 未验证 |
 | 31.3 | 跑整条流程 | `MAESTRO=<maestro 路径> bash mobile/scripts/e2e-android.sh <apk 路径> "$HOME/ovp-e2e"` | 先装好 APK，Maestro 逐条命令都是 `COMPLETED`，最后是流程通过，退出码 0；整个过程中没有出现锁屏（`lock-gate`），因为 App 锁默认关闭 | 未验证 |
-| 31.4 | 流程里各步骤的选择器 | 31.3 不通过时，看 Maestro 停在哪条命令。特别留意：①点「Server address」「Username」「Password」这几个标签能否让对应输入框获得焦点（输入框的无障碍名称是这些标签，上面另有一份只作显示的同名文字；如果点到的是文字而不是输入框，需要给输入框加 `testID` 并改用 `id`）；②设备卡片是一个整体按钮，名称包含在它的无障碍标签里，所以用正则 `.*maestro-device.*` 断言；③点「About」用 `index: 1` 选第二个匹配（第一个是分区标题）；④设置标签、返回键 `back` | 每一条要么通过，要么给出需要改的选择器；偏差记在「结果」里，不要靠放宽断言来通过 | 未验证 |
+| 31.4 | 流程里各步骤的选择器 | 31.3 不通过时，看 Maestro 停在哪条命令。特别留意：①点「Server address」「Username」「Password」这几个标签能否让对应输入框获得焦点（输入框的无障碍名称是这些标签，上面另有一份只作显示的同名文字；如果点到的是文字而不是输入框，需要给输入框加 `testID` 并改用 `id`）；②设备卡片是一个整体按钮，名称包含在它的无障碍标签里，所以用正则 `.*maestro-device.*` 断言；③点「About」用 `index: 1` 选第二个匹配（第一个是分区标题）；④设置标签、返回键 `back` | 每一条要么通过，要么给出需要改的选择器；偏差记在「结果」里，不要靠放宽断言来通过 | 部分（CI，2026-12-14，运行 49240680862）：①的三个标签点了之后都输入成功，到点「Sign in」为止各条都 `COMPLETED`；在等 `device-card-1` 时失败，原因是卡片在模拟器屏幕下方而流程没有滚动，已改为 `scrollUntilVisible`（6c80d5d），②③④未验证 |
 | 31.5 | 流程走过的界面 | 31.3 通过时用 `maestro studio` 或人工核对：手动输入 → 服务端地址（`http://10.0.2.2:4399`，出现明文确认）→ 密码方式 → 登录 → 总览出现 `maestro-device` → 设备详情有「Open in the web panel」→ 设置 → 关于页有「App version」和「Check for updates」 | 与流程一致。管理员密码登录走的是 `/api/v1/mobile/login`，服务端的手机设备列表里多出一台名为本 App 的设备 | 未验证 |
 | 31.6 | 清理 | 31.3 之后运行 `bash mobile/scripts/e2e-hub.sh --stop "$HOME/ovp-e2e"` | 打印 `e2e hub stopped`；4399 端口不再应答，`$HOME/ovp-e2e` 已删除（里面有随机的管理员密码和设备令牌） | 未验证 |
 
@@ -661,6 +661,8 @@ bash mobile/scripts/e2e-hub.sh --run "$RUNNER_TEMP/ovp-e2e" -- \
 ```
 
 （`MAESTRO` 指向已校验的 `bin/maestro`；`<apk>` 需要是能安装的构建，也就是用一次性调试密钥签名的 release 或 debug APK。）
+
+CI 上的第一次运行结果见 `docs/verification/p4-release.md` 第 1.7 行。流程失败时，`e2e-android.sh` 会把屏幕上各视图的文字、id 和无障碍描述（不含密码框）以及 App 的 JavaScript 日志打到作业日志里，因为 Maestro 自己的调试输出含密码，不作为构件保存。
 
 
 ## 32. 网页面板的手机设备卡片与 `app` 渠道表单（p4-01 Task 16 Step 9）
