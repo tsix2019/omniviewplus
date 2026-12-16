@@ -200,18 +200,24 @@ func deleteReportDocs(ctx context.Context, tx *sql.Tx, id int64) error {
 	return err
 }
 
+// storedReportDoc is a ReportDoc with the settings key it was read from.
+type storedReportDoc struct {
+	key string
+	ReportDoc
+}
+
 // parseReportDocs turns the settings rows of one report (as returned by
 // settingsByPrefix) into documents, newest period first. The order is numeric:
 // the key suffix is parsed, not compared as text. Keys whose suffix is not an
 // integer were not written by SaveReportDoc and are skipped.
-func parseReportDocs(prefix string, kv map[string]string) []ReportDoc {
-	out := make([]ReportDoc, 0, len(kv))
+func parseReportDocs(prefix string, kv map[string]string) []storedReportDoc {
+	out := make([]storedReportDoc, 0, len(kv))
 	for key, value := range kv {
 		ps, err := strconv.ParseInt(strings.TrimPrefix(key, prefix), 10, 64)
 		if err != nil {
 			continue
 		}
-		out = append(out, ReportDoc{PeriodStart: ps, JSON: value})
+		out = append(out, storedReportDoc{key: key, ReportDoc: ReportDoc{PeriodStart: ps, JSON: value}})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].PeriodStart > out[j].PeriodStart })
 	return out
@@ -219,10 +225,20 @@ func parseReportDocs(prefix string, kv map[string]string) []ReportDoc {
 
 // SaveReportDoc stores (or replaces) the document of one period under the
 // settings key "report:<id>:<period_start>" and deletes all but the
-// ReportHistoryKeep documents with the largest period_start.
+// ReportHistoryKeep documents with the largest period_start. ErrNotFound if
+// the report no longer exists: a document generated while the report was
+// being deleted must not be inherited by the next report that reuses the id.
 func (s *Store) SaveReportDoc(ctx context.Context, reportID, periodStart int64, doc string) error {
 	prefix := reportDocPrefix(reportID)
 	return s.Write(ctx, func(tx *sql.Tx) error {
+		var one int
+		err := tx.QueryRowContext(ctx, `SELECT 1 FROM reports WHERE id = ?`, reportID).Scan(&one)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO settings (key, value) VALUES (?, ?)
 			ON CONFLICT(key) DO UPDATE SET value = excluded.value`, prefix+strconv.FormatInt(periodStart, 10), doc); err != nil {
 			return err
@@ -232,9 +248,8 @@ func (s *Store) SaveReportDoc(ctx context.Context, reportID, periodStart int64, 
 			return err
 		}
 		docs := parseReportDocs(prefix, kv)
-		for i := ReportHistoryKeep; i < len(docs); i++ {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM settings WHERE key = ?`,
-				prefix+strconv.FormatInt(docs[i].PeriodStart, 10)); err != nil {
+		for _, d := range docs[min(ReportHistoryKeep, len(docs)):] {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM settings WHERE key = ?`, d.key); err != nil {
 				return err
 			}
 		}
@@ -250,7 +265,12 @@ func (s *Store) ListReportDocs(ctx context.Context, reportID int64) ([]ReportDoc
 	if err != nil {
 		return nil, err
 	}
-	return parseReportDocs(prefix, kv), nil
+	stored := parseReportDocs(prefix, kv)
+	out := make([]ReportDoc, len(stored))
+	for i, d := range stored {
+		out[i] = d.ReportDoc
+	}
+	return out, nil
 }
 
 // AlertCount is the number of alerts of one severity fired on one device.

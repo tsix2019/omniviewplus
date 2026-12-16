@@ -68,6 +68,12 @@ func (s *Store) UpdateChannel(ctx context.Context, c *Channel) error {
 // channel_ids and escalate_channel_ids and from every report's channel_ids,
 // so that no rule or report keeps pointing at a channel that no longer exists
 // (or, once SQLite reuses the id, at somebody else's new channel).
+//
+// A rule whose list becomes empty falls back to every enabled channel (an
+// alert that reaches too many channels beats one that reaches none). A report
+// whose list becomes empty is disabled instead (decision P5-l): reports skip
+// the min_severity filter, so "every enabled channel" would silently send it
+// to pagers and chat groups nobody picked.
 func (s *Store) DeleteChannel(ctx context.Context, id int64) error {
 	return s.Write(ctx, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, `DELETE FROM channels WHERE id=?`, id)
@@ -77,10 +83,13 @@ func (s *Store) DeleteChannel(ctx context.Context, id int64) error {
 		if n, _ := res.RowsAffected(); n == 0 {
 			return ErrNotFound
 		}
-		for _, ref := range []struct{ table, col string }{
-			{"alert_rules", "channel_ids"}, {"alert_rules", "escalate_channel_ids"}, {"reports", "channel_ids"},
+		for _, ref := range []struct {
+			table, col       string
+			disableWhenEmpty bool
+		}{
+			{"alert_rules", "channel_ids", false}, {"alert_rules", "escalate_channel_ids", false}, {"reports", "channel_ids", true},
 		} {
-			if err := stripChannelID(ctx, tx, ref.table, ref.col, id); err != nil {
+			if err := stripChannelID(ctx, tx, ref.table, ref.col, ref.disableWhenEmpty, id); err != nil {
 				return err
 			}
 		}
@@ -89,15 +98,18 @@ func (s *Store) DeleteChannel(ctx context.Context, id int64) error {
 }
 
 // stripChannelID removes id from the JSON id list in column col of every row
-// of table. table and col are the fixed names above, never user input.
-func stripChannelID(ctx context.Context, tx *sql.Tx, table, col string, id int64) error {
+// of table. table and col are the fixed names above, never user input. With
+// disableWhenEmpty, a row whose list loses its last id also gets enabled=0 in
+// the same UPDATE.
+func stripChannelID(ctx context.Context, tx *sql.Tx, table, col string, disableWhenEmpty bool, id int64) error {
 	rows, err := tx.QueryContext(ctx, `SELECT id, `+col+` FROM `+table+` WHERE `+col+` <> '[]'`)
 	if err != nil {
 		return err
 	}
 	type update struct {
-		ruleID int64
-		ids    string
+		ruleID  int64
+		ids     string
+		disable bool
 	}
 	var updates []update
 	for rows.Next() {
@@ -121,7 +133,7 @@ func stripChannelID(ctx context.Context, tx *sql.Tx, table, col string, id int64
 		}
 		if len(kept) != len(ids) {
 			b, _ := json.Marshal(kept)
-			updates = append(updates, update{ruleID, string(b)})
+			updates = append(updates, update{ruleID, string(b), disableWhenEmpty && len(kept) == 0})
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -130,7 +142,11 @@ func stripChannelID(ctx context.Context, tx *sql.Tx, table, col string, id int64
 	}
 	rows.Close()
 	for _, u := range updates {
-		if _, err := tx.ExecContext(ctx, `UPDATE `+table+` SET `+col+`=? WHERE id=?`, u.ids, u.ruleID); err != nil {
+		q := `UPDATE ` + table + ` SET ` + col + `=? WHERE id=?`
+		if u.disable {
+			q = `UPDATE ` + table + ` SET ` + col + `=?, enabled=0 WHERE id=?`
+		}
+		if _, err := tx.ExecContext(ctx, q, u.ids, u.ruleID); err != nil {
 			return err
 		}
 	}

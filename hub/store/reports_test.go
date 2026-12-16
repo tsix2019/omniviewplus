@@ -244,3 +244,61 @@ func TestAlertCountsFired(t *testing.T) {
 		t.Fatalf("empty range = %+v (%v)", got, err)
 	}
 }
+
+// A document saved after its report was deleted (the scheduler racing an
+// operator's delete) is refused, so the next report that reuses the id does
+// not inherit it.
+func TestSaveReportDocAfterDeleteIsRefused(t *testing.T) {
+	st := reportStore(t)
+	ctx := context.Background()
+	r := store.Report{Name: "A", Period: "weekly", SendWeekday: 1, SendDay: 1, SendMinute: 540, TZ: "UTC",
+		ScopeType: "device", ScopeValue: "1", Locale: "en", Enabled: true, CreatedAt: 1}
+	id, err := st.CreateReport(ctx, &r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DeleteReport(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveReportDoc(ctx, id, 1000, `{"late":true}`); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("save after delete: err = %v, want ErrNotFound", err)
+	}
+	var keys int
+	if err := st.Reader().QueryRow(`SELECT COUNT(*) FROM settings WHERE key LIKE 'report:%'`).Scan(&keys); err != nil || keys != 0 {
+		t.Fatalf("%d report keys after the refused save (%v), want 0", keys, err)
+	}
+
+	r.Name, r.ScopeValue = "B", "2"
+	reused, err := st.CreateReport(ctx, &r)
+	if err != nil || reused != id {
+		t.Fatalf("new report id = %d (%v), want the reused id %d", reused, err, id)
+	}
+	if docs, err := st.ListReportDocs(ctx, reused); err != nil || len(docs) != 0 {
+		t.Fatalf("history of the new report = %+v (%v), want empty", docs, err)
+	}
+}
+
+// Pruning deletes the keys as they are stored: a key whose suffix parses as a
+// number but is not written the canonical way is pruned too.
+func TestReportDocsPruneByStoredKey(t *testing.T) {
+	st := reportStore(t)
+	ctx := context.Background()
+	if err := p502Exec(t, st, `INSERT INTO reports (id, name, period, scope_type, created_at) VALUES (5, 'five', 'weekly', 'global', 1)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := p502Exec(t, st, `INSERT INTO settings (key, value) VALUES ('report:5:007', 'old'), ('report:5:+8', 'old')`); err != nil {
+		t.Fatal(err)
+	}
+	for ps := int64(100); ps < 100+store.ReportHistoryKeep; ps++ {
+		if err := st.SaveReportDoc(ctx, 5, ps, `{}`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var keys int
+	if err := st.Reader().QueryRow(`SELECT COUNT(*) FROM settings WHERE key IN ('report:5:007', 'report:5:+8')`).Scan(&keys); err != nil || keys != 0 {
+		t.Fatalf("%d non-canonical keys left (%v), want 0", keys, err)
+	}
+	if docs, err := st.ListReportDocs(ctx, 5); err != nil || len(docs) != store.ReportHistoryKeep || docs[len(docs)-1].PeriodStart != 100 {
+		t.Fatalf("kept documents = %+v (%v)", docs, err)
+	}
+}

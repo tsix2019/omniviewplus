@@ -5,6 +5,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
+	"reflect"
 	"testing"
 )
 
@@ -262,8 +264,8 @@ func TestDeleteChannelStripsEscalationReferences(t *testing.T) {
 
 // A deleted channel is also removed from every report's channel list (B2), so
 // a new channel that takes the freed id does not start receiving the report.
-// As for rules, a list that becomes empty means every enabled channel, and a
-// malformed list is left unchanged.
+// Unlike a rule, a report whose list becomes empty is disabled (P5-l) rather
+// than widened to every enabled channel; a malformed list is left unchanged.
 func TestDeleteChannelStripsReportReferences(t *testing.T) {
 	st := p5Store(t)
 	ctx := context.Background()
@@ -275,22 +277,35 @@ func TestDeleteChannelStripsReportReferences(t *testing.T) {
 	mustExec(t, st, `INSERT INTO reports(name, period, scope_type, channel_ids, created_at) VALUES
 		('both', 'weekly', 'global', '[1,2]', 1), ('only', 'weekly', 'global', '[2]', 1),
 		('other', 'monthly', 'global', '[1]', 1), ('bad', 'weekly', 'global', 'not json', 1)`)
-	seedRules(t, st, `('r','global','offline','[1,2]',1)`)
+	seedRules(t, st, `('r','global','offline','[1,2]',1), ('r-only','global','offline','[2]',1)`)
 	// b is the newest channel, so SQLite hands its id to the next one.
 	if err := st.DeleteChannel(ctx, b); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
-	for name, want := range map[string]string{"both": "[1]", "only": "[]", "other": "[1]", "bad": "not json"} {
-		var got string
-		if err := st.Reader().QueryRowContext(ctx, `SELECT channel_ids FROM reports WHERE name = ?`, name).Scan(&got); err != nil {
+	type state struct {
+		ids     string
+		enabled int64
+	}
+	for name, want := range map[string]state{
+		"both": {"[1]", 1}, "only": {"[]", 0}, "other": {"[1]", 1}, "bad": {"not json", 1},
+	} {
+		var got state
+		if err := st.Reader().QueryRowContext(ctx, `SELECT channel_ids, enabled FROM reports WHERE name = ?`, name).
+			Scan(&got.ids, &got.enabled); err != nil {
 			t.Fatal(err)
 		}
 		if got != want {
-			t.Errorf("report %s: channel_ids = %s, want %s", name, got, want)
+			t.Errorf("report %s: (channel_ids, enabled) = %v, want %v", name, got, want)
 		}
 	}
-	if got := ruleChannelIDs(t, st, "r"); got != "[1]" {
-		t.Errorf("rule channel_ids = %s, want [1]", got)
+	// Rules keep failing open: an emptied list means every enabled channel.
+	for name, want := range map[string]string{"r": "[1]", "r-only": "[]"} {
+		if got := ruleChannelIDs(t, st, name); got != want {
+			t.Errorf("rule %s: channel_ids = %s, want %s", name, got, want)
+		}
+	}
+	if n := queryInt(t, st, `SELECT COUNT(*) FROM alert_rules WHERE enabled = 0`); n != 0 {
+		t.Errorf("%d rules were disabled by the channel delete", n)
 	}
 
 	// The next channel reuses id 2 and is not on any report.
@@ -300,5 +315,36 @@ func TestDeleteChannelStripsReportReferences(t *testing.T) {
 	}
 	if n := queryInt(t, st, `SELECT COUNT(*) FROM reports WHERE channel_ids LIKE '%2%'`); n != 0 {
 		t.Errorf("%d reports address the new channel", n)
+	}
+}
+
+// A report that keeps at least one channel after a channel delete stays
+// enabled; only one whose list loses its last id is disabled (P5-l). A report
+// that never named the channel is not touched, even when its list is empty.
+func TestDeleteChannelKeepsReportsWithChannelsLeftEnabled(t *testing.T) {
+	st := p5Store(t)
+	ctx := context.Background()
+	for _, name := range []string{"a", "b", "c"} {
+		if _, err := st.CreateChannel(ctx, &Channel{Name: name, Type: "email", ConfigEnc: []byte{1}, Enabled: true, MinSeverity: "info", CreatedAt: 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustExec(t, st, `INSERT INTO reports(name, period, scope_type, channel_ids, enabled, created_at) VALUES
+		('two left', 'weekly', 'global', '[1,2,3]', 1, 1), ('all channels', 'weekly', 'global', '[]', 1, 1),
+		('last one', 'weekly', 'global', '[2]', 1, 1)`)
+	if err := st.DeleteChannel(ctx, 2); err != nil {
+		t.Fatal(err)
+	}
+	reports, err := st.ListReports(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, r := range reports {
+		got[r.Name] = fmt.Sprintf("%v %v", r.ChannelIDs, r.Enabled)
+	}
+	want := map[string]string{"two left": "[1 3] true", "all channels": "[] true", "last one": "[] false"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("reports after the delete = %v\nwant %v", got, want)
 	}
 }
