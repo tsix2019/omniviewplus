@@ -1,6 +1,6 @@
 # Privacy policy
 
-OmniViewPlus is self-hosted software. Your hub, your agents and the data they collect stay on machines you run; the project never receives them. This policy covers the parts that talk to anything other than your own hub: the mobile app (from v0.6.0), the update checks and the push relay.
+OmniViewPlus is self-hosted software. Your hub, your agents and the data they collect stay on machines you run; the project never receives them. This policy covers the parts that talk to anything other than your own hub: the mobile app (from v0.6.0), the update checks and the push relay. It also covers the hub features that send monitoring data to services you choose, or that collect data about other devices on your network (from v0.7.0).
 
 The same text is in the repository as [PRIVACY.md](https://github.com/tsix2019/omniviewplus/blob/main/PRIVACY.md) and [on the website](https://tsix2019.github.io/omniviewplus/privacy), also [in Chinese](https://tsix2019.github.io/omniviewplus/zh/privacy).
 
@@ -9,6 +9,7 @@ The same text is in the repository as [PRIVACY.md](https://github.com/tsix2019/o
 - No analytics, no telemetry, no crash reporting, no advertising and no tracking, in the app, the hub or the agents.
 - The app talks to your own hubs. It talks to GitHub only for update checks (Android and iPhone builds of the `direct` channel), to Apple or Google only to get a push token when you turn push on, and to nobody else unless you open a link or a mail draft yourself.
 - The push relay is used only when a hub has a push channel. It forwards notifications and stores nothing. With the Generic setting it never sees the alert's text, only which kind of event happened and the alert number.
+- Some hub features send monitoring data to services you choose: the MCP server to an AI assistant and its model provider, notification channels and periodic reports to mail and chat providers. Per-client router traffic keeps the MAC addresses, IP addresses and host names of other devices on your network on your hub. All of them are off until you set them up; see [Hub features that send or collect more data](#hub-features-that-send-or-collect-more-data).
 
 ## The mobile app
 
@@ -81,6 +82,35 @@ The relay forwards each message to Apple Push Notification service or Firebase C
 The relay does not authenticate who sends to it. Anyone who holds a phone's push token, which means the administrators of the hubs the phone is paired with and the operator of the relay a hub uses, can send that phone notifications with any text. The app shows such text as plain text and opens no link in it.
 
 You can avoid the relay entirely by using an [ntfy, Bark or Telegram channel](https://tsix2019.github.io/omniviewplus/guide/alerts), or [run your own relay](https://tsix2019.github.io/omniviewplus/guide/mobile-app#running-your-own-relay).
+
+## Hub features that send or collect more data
+
+These features are part of the hub (from v0.7.0) and are all off until you set them up. The project still receives nothing. But with them, monitoring data leaves your machines, or the hub holds data about devices that are not yours.
+
+### The MCP server
+
+- An administrator turns it on. An AI client with a personal API token can then read device names, metrics, alerts, probes (names and targets, without credentials or query strings) and the needs-attention list. See [MCP server](https://tsix2019.github.io/omniviewplus/guide/mcp).
+- What the client reads, it normally sends to its model provider as part of the conversation: for Claude Code and Claude Desktop that is Anthropic. That provider's privacy policy applies to it, not this one.
+- With a custom connector in Claude Desktop, Anthropic's cloud connects to your hub itself, so the hub must be reachable from the internet.
+- Kept out of every answer: API tokens, users and sessions, channel settings, device notes, machine fingerprints, IP and MAC addresses, the extra parameters of probes, system logs and per-client traffic.
+- Every tool call is written to the hub's audit log.
+
+### Periodic reports and notification channels
+
+- Alerts go to the notification channels you set up, as before. A periodic report, once you create one, sends more on a schedule: device names, availability, alert counts, CPU, memory and disk figures, disks filling up, expiring certificates and domain names, and traffic. Email channels receive the full report, chat channels a short summary with a link to the panel. See [Periodic reports](https://tsix2019.github.io/omniviewplus/guide/reports).
+- The providers behind those channels (your mail provider, Feishu, Telegram, Slack and the others) receive this and may store it. Their policies apply.
+- `app` (phone push) channels never receive reports.
+
+### Per-client traffic on OpenWrt routers
+
+- When you turn it on, the router's agent reports the MAC address, IP address and host name of every device on the network, and how much each one transfers. These devices may belong to other people. Turn it on only if you are allowed to monitor them.
+- The data stays on your hub. It is kept for 30 days by default (`OVP_RETENTION_CLIENTS`), and only operators and administrators see it.
+- Masking hides only the last three parts of a MAC address in what the hub shows. Host names and IP addresses stay visible, and the database and every backup, S3 uploads included, keep the full addresses.
+- It never appears on status pages, in the Prometheus export, through the MCP server, in the phone app or in reports. See [Per-client traffic](https://tsix2019.github.io/omniviewplus/guide/router-clients).
+
+### System logs
+
+- When an agent allows it (`OVP_SYSTEM_LOGS`), an operator can open a machine's system log. It passes from the agent through the hub to the browser and is not stored on the hub. Each opening is written to the audit log. System logs can contain personal data and secrets.
 
 ## Contacting the author
 
