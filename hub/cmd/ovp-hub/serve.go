@@ -280,6 +280,9 @@ func (a *app) serve(ctx context.Context) (err error) {
 	if msg := proxyStartupWarning(cfg); msg != "" {
 		a.log.Warn("ovp-hub: " + msg)
 	}
+	if msg := retentionStartupWarning(cfg); msg != "" {
+		a.log.Warn("ovp-hub: " + msg)
+	}
 	// Precompute the unknown-user login hash without delaying startup; the
 	// task returns as soon as it is done.
 	a.background(func(context.Context) { a.api.WarmAuth() })
