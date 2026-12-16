@@ -19,6 +19,19 @@ import (
 // that every later migration runs against existing data.
 func openUpgraded(t *testing.T) *store.Store {
 	t.Helper()
+	return openUpgradedWith(t,
+		`INSERT INTO devices (id, name, token_hash, created_at) VALUES (1, 'd1', 'h1', 1)`,
+		`INSERT INTO alert_rules (id, name, scope_type, kind, metric, created_at)
+		 VALUES (1, 'cpu', 'global', 'metric', 'cpu.usage', 1)`,
+		`INSERT INTO alerts (id, rule_id, device_id, key, kind, severity, title, detail, fired_at)
+		 VALUES (1, 1, 1, 'rule:1:dev:1:', 'metric', 'warning', 't', 'd', 1)`)
+}
+
+// openUpgradedWith builds a phase-1 (user_version=1) database, runs the
+// fixture statements on it and opens it through store.Open, so every later
+// migration runs against existing data.
+func openUpgradedWith(t *testing.T, fixture ...string) *store.Store {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), "ovp.db")
 	schema, err := os.ReadFile("testdata/schema_v1.sql")
 	if err != nil {
@@ -28,15 +41,7 @@ func openUpgraded(t *testing.T) *store.Store {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, q := range []string{
-		string(schema),
-		`PRAGMA user_version = 1`,
-		`INSERT INTO devices (id, name, token_hash, created_at) VALUES (1, 'd1', 'h1', 1)`,
-		`INSERT INTO alert_rules (id, name, scope_type, kind, metric, created_at)
-		 VALUES (1, 'cpu', 'global', 'metric', 'cpu.usage', 1)`,
-		`INSERT INTO alerts (id, rule_id, device_id, key, kind, severity, title, detail, fired_at)
-		 VALUES (1, 1, 1, 'rule:1:dev:1:', 'metric', 'warning', 't', 'd', 1)`,
-	} {
+	for _, q := range append([]string{string(schema), `PRAGMA user_version = 1`}, fixture...) {
 		if _, err := raw.Exec(q); err != nil {
 			t.Fatalf("fixture: %v", err)
 		}

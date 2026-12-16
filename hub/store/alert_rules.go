@@ -14,8 +14,8 @@ type AlertRule struct {
 	Name             string
 	ScopeType        string // global | group | device
 	ScopeValue       string // "" | group name | device id as decimal string
-	Kind             string // offline | metric | probe
-	Metric           string // empty unless Kind == "metric"
+	Kind             string // offline | metric | probe | anomaly
+	Metric           string // empty unless Kind is "metric" or "anomaly"
 	Label            string // "*" = every label separately
 	Op               string // ">" | "<"
 	Threshold        float64
@@ -32,10 +32,11 @@ type AlertRule struct {
 	// EscalateChannelIDs receive the escalation; empty = all enabled
 	// channels; never nil when read back.
 	EscalateChannelIDs []int64
+	DirectionBoth      bool // kind "anomaly" only: report deviations above and below the baseline
 }
 
 const alertRuleCols = `id,name,scope_type,scope_value,kind,metric,label,op,threshold,recover_threshold,` +
-	`duration_sec,severity,repeat_sec,channel_ids,enabled,created_at,escalate_after_sec,escalate_channel_ids`
+	`duration_sec,severity,repeat_sec,channel_ids,enabled,created_at,escalate_after_sec,escalate_channel_ids,direction_both`
 
 func channelIDsJSON(ids []int64) string {
 	if len(ids) == 0 {
@@ -50,7 +51,7 @@ func scanAlertRule(sc interface{ Scan(dest ...any) error }) (AlertRule, error) {
 	var ids, escIDs string
 	err := sc.Scan(&r.ID, &r.Name, &r.ScopeType, &r.ScopeValue, &r.Kind, &r.Metric, &r.Label, &r.Op, &r.Threshold,
 		&r.RecoverThreshold, &r.DurationSec, &r.Severity, &r.RepeatSec, &ids, &r.Enabled, &r.CreatedAt,
-		&r.EscalateAfterSec, &escIDs)
+		&r.EscalateAfterSec, &escIDs, &r.DirectionBoth)
 	if err != nil {
 		return r, err
 	}
@@ -75,11 +76,11 @@ func (s *Store) CreateAlertRule(ctx context.Context, r *AlertRule) (int64, error
 	err := s.Write(ctx, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx,
 			`INSERT INTO alert_rules(name,scope_type,scope_value,kind,metric,label,op,threshold,recover_threshold,
-				duration_sec,severity,repeat_sec,channel_ids,enabled,created_at,escalate_after_sec,escalate_channel_ids)
-			 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+				duration_sec,severity,repeat_sec,channel_ids,enabled,created_at,escalate_after_sec,escalate_channel_ids,direction_both)
+			 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 			r.Name, r.ScopeType, r.ScopeValue, r.Kind, r.Metric, r.Label, r.Op, r.Threshold, r.RecoverThreshold,
 			r.DurationSec, r.Severity, r.RepeatSec, channelIDsJSON(r.ChannelIDs), r.Enabled, r.CreatedAt,
-			r.EscalateAfterSec, channelIDsJSON(r.EscalateChannelIDs))
+			r.EscalateAfterSec, channelIDsJSON(r.EscalateChannelIDs), r.DirectionBoth)
 		if err != nil {
 			return err
 		}
@@ -95,10 +96,10 @@ func (s *Store) UpdateAlertRule(ctx context.Context, r *AlertRule) error {
 		res, err := tx.ExecContext(ctx,
 			`UPDATE alert_rules SET name=?,scope_type=?,scope_value=?,kind=?,metric=?,label=?,op=?,threshold=?,
 				recover_threshold=?,duration_sec=?,severity=?,repeat_sec=?,channel_ids=?,enabled=?,
-				escalate_after_sec=?,escalate_channel_ids=? WHERE id=?`,
+				escalate_after_sec=?,escalate_channel_ids=?,direction_both=? WHERE id=?`,
 			r.Name, r.ScopeType, r.ScopeValue, r.Kind, r.Metric, r.Label, r.Op, r.Threshold, r.RecoverThreshold,
 			r.DurationSec, r.Severity, r.RepeatSec, channelIDsJSON(r.ChannelIDs), r.Enabled,
-			r.EscalateAfterSec, channelIDsJSON(r.EscalateChannelIDs), r.ID)
+			r.EscalateAfterSec, channelIDsJSON(r.EscalateChannelIDs), r.DirectionBoth, r.ID)
 		if err != nil {
 			return err
 		}
