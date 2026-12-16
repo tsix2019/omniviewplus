@@ -2,9 +2,9 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import en from './en.json'
-import { isLocale, LOCALE_LABEL_KEYS, LOCALES, pickLocale } from './index'
+import { createAppI18n, isLocale, LOCALE_LABEL_KEYS, LOCALES, pickLocale } from './index'
 import ja from './ja.json'
 import zh from './zh-CN.json'
 import zhTW from './zh-TW.json'
@@ -74,8 +74,10 @@ describe('message files', () => {
     for (const key of Object.values(LOCALE_LABEL_KEYS)) {
       expect(EN.has(key), key).toBe(true)
       expect(ZH.has(key), key).toBe(true)
-      expect(OPTIONAL[0]![1].has(key), key).toBe(true)
-      expect(OPTIONAL[0]![1].get(key), key).toBe(EN.get(key))
+      for (const [name, m] of OPTIONAL) {
+        expect(m.has(key), `${name}: ${key}`).toBe(true)
+        expect(m.get(key), `${name}: ${key}`).toBe(EN.get(key))
+      }
     }
   })
 })
@@ -118,6 +120,25 @@ describe('locales', () => {
     expect(pickLocale(undefined, ['fr-FR'])).toBe('en')
     expect(pickLocale('de', [])).toBe('en')
     expect(pickLocale('fr', ['ja'])).toBe('ja')
+  })
+
+  it('falls back to English for keys an optional locale lacks, without warnings', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      for (const [locale, tree] of [['ja', ja], ['zh-TW', zhTW]] as const) {
+        const i18n = createAppI18n(locale)
+        // A copy of the pack without nav.about: that key exists only in English.
+        const nav = { ...(tree as Tree).nav as Tree }
+        delete nav.about
+        i18n.global.setLocaleMessage(locale, { ...(tree as Tree), nav } as unknown as typeof en)
+        expect(i18n.global.t('nav.about'), locale).toBe(EN.get('nav.about'))
+        expect(i18n.global.t('nav.overview'), locale).toBe(nav.overview)
+        expect(i18n.global.t('nav.overview'), locale).not.toBe(EN.get('nav.overview'))
+      }
+      expect(warn).not.toHaveBeenCalled()
+    } finally {
+      warn.mockRestore()
+    }
   })
 
   it('splits Chinese by script first, then by region', () => {
