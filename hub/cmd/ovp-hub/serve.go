@@ -347,7 +347,11 @@ func (a *app) serve(ctx context.Context) (err error) {
 	// v0.4 display features (phase-2 plan 4): needs-attention list,
 	// dashboards, status pages. A device counts as online while its agent is
 	// connected, not only by last_seen.
-	attention.New(a.st, a.clk, meta.Version, a.ing.Online).RegisterRoutes(a.api)
+	att := attention.New(a.st, a.clk, meta.Version, a.ing.Online)
+	att.RegisterRoutes(a.api)
+	// Phase 5: the read-only MCP endpoint on the root mux and its admin
+	// setting; off until an admin enables it. It shares att's cache.
+	a.wireMCP(att)
 	dashboard.RegisterRoutes(a.api, a.st, a.clk)
 	a.statusPublic = statuspage.NewPublic(statuspage.PublicOptions{
 		Store:  a.st,
