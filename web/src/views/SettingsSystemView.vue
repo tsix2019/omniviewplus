@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import type { Backup } from '@/api/types'
 import DataTable from '@/components/DataTable.vue'
 import GlassCard from '@/components/GlassCard.vue'
+import McpSettingsCard from '@/components/mcp/McpSettingsCard.vue'
 import OidcSettingsCard from '@/components/sso/OidcSettingsCard.vue'
 import S3StatusCard from '@/components/sso/S3StatusCard.vue'
 import type { Column } from '@/components/table'
@@ -84,4 +85,6 @@ async function backup(): Promise<void> {
   </GlassCard>
 
   <OidcSettingsCard />
+
+  <McpSettingsCard />
 </template>

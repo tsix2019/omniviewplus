@@ -1649,5 +1649,18 @@
       "read_only_token": "Read-only API tokens cannot view system logs.",
       "bad_request": "The hub refused the unit, the level or the number of entries."
     }
+  },
+  "mcp": {
+    "title": "MCP server",
+    "description": "Lets AI assistants such as Claude Desktop and Claude Code query devices, metrics, alerts and probes through the Model Context Protocol. Read only: nothing can be changed through it. It is off by default.",
+    "enable": "Enable the MCP server",
+    "endpoint": "Endpoint",
+    "command": "Add it to Claude Code",
+    "tokenHint": "The server only accepts personal API tokens (ovp_pat_). Create a separate token with the read scope for each AI client (Account → API tokens) and use it as the Bearer token. Mobile and widget tokens are refused. Every tool call is written to the audit log; each token may make 60 calls per minute.",
+    "notOnStatusDomains": "The endpoint is exactly /mcp and is not served on status-page custom domains.",
+    "docs": "Setup guide for Claude Desktop and Claude Code",
+    "enabledNow": "The MCP server is on.",
+    "disabledNow": "The MCP server is off.",
+    "loadFailed": "Could not load the MCP setting."
   }
 }

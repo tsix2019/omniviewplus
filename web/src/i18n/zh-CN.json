@@ -1649,5 +1649,18 @@
       "read_only_token": "只读 API 令牌不能查看系统日志。",
       "bad_request": "服务端拒绝了所选的单元、级别或条数。"
     }
+  },
+  "mcp": {
+    "title": "MCP 服务",
+    "description": "让 Claude Desktop、Claude Code 等 AI 助手通过 Model Context Protocol 查询设备、指标、告警和探测。只读：不能通过它修改任何东西。默认关闭。",
+    "enable": "开启 MCP 服务",
+    "endpoint": "接入地址",
+    "command": "添加到 Claude Code",
+    "tokenHint": "服务只接受个人 API 令牌（ovp_pat_）。请为每个 AI 客户端单独创建一个 read 范围的令牌（账号 → API 令牌），作为 Bearer 令牌使用。手机令牌和小组件令牌会被拒绝。每次工具调用都会写入审计日志；每个令牌每分钟最多调用 60 次。",
+    "notOnStatusDomains": "接入地址就是 /mcp，状态页的自定义域名上不提供该服务。",
+    "docs": "Claude Desktop 与 Claude Code 的配置说明",
+    "enabledNow": "MCP 服务已开启。",
+    "disabledNow": "MCP 服务已关闭。",
+    "loadFailed": "无法读取 MCP 设置。"
   }
 }
