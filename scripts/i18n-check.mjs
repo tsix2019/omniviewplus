@@ -94,7 +94,7 @@ export function checkDir(dir, style) {
   const errors = []
   const warnings = []
   const enPath = join(dir, 'en.json')
-  if (!existsSync(enPath)) return { errors: [{ file: 'en.json', message: `en.json: missing }], warnings }
+  if (!existsSync(enPath)) return { errors: [{ file: 'en.json', message: `en.json: missing` }], warnings }
   let base
   try {
     base = load(enPath)
