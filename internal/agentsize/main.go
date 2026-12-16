@@ -8,9 +8,11 @@
 // values in ldflags ({{ .Version }} and the like) are replaced by a fixed
 // ten-character stand-in, close to the length of the real values.
 //
-// Limits: 11 MiB for linux/mips and linux/mipsle (their code is larger) and
-// for darwin, a desktop target (decision D48); 10 MiB for every other target,
-// which includes the small-flash routers and NAS devices the limit is for.
+// Limits: 11 MiB for linux/mips and linux/mipsle (their code is larger), for
+// darwin, a desktop target (decision D48), and for linux/amd64, a PC and
+// server target that outgrew 10 MiB with the phase-5 system logs (P5 user
+// decision 2); 10 MiB for every other target, which includes the small-flash
+// routers and NAS devices the limit is for.
 package main
 
 import (
@@ -83,7 +85,8 @@ func (t target) File() string {
 // Limit is the largest size the target's agent may have (see the package doc).
 func (t target) Limit() int64 {
 	switch {
-	case t.GOOS == "darwin", t.GOARCH == "mips", t.GOARCH == "mipsle":
+	case t.GOOS == "darwin", t.GOARCH == "mips", t.GOARCH == "mipsle",
+		t.GOOS == "linux" && t.GOARCH == "amd64":
 		return limitLarge
 	default:
 		return limitSmall

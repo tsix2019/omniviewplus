@@ -160,8 +160,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends qemu-user
-      # Acceptance criterion 4 with decision D48: linux/mips, linux/mipsle and
-      # darwin at most 11 MiB, every other target at most 10 MiB. The targets,
+      # Acceptance criterion 4 with decision D48 and P5 user decision 2:
+      # linux/mips, linux/mipsle, darwin and linux/amd64 at most 11 MiB, every
+      # other target at most 10 MiB. The targets,
       # flags and ldflags are read from the agent build in .goreleaser.yaml,
       # so all 11 release agents are built and checked.
       - name: Build every release agent and check its size
