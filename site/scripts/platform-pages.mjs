@@ -221,10 +221,11 @@ export function withoutLinkTargets(text) {
 // other languages in zh/, zh-TW/ and ja/. Chinese pairs with English both
 // ways; zh-TW mirrors zh exactly (it is generated from it); a Japanese page
 // must translate an English one, but English pages without a Japanese page
-// are only reported as `missingJa` (a warning, not a problem).
+// are only reported as `missingJa` (a warning, not a problem), except the
+// pages listed in requiredJa, which must exist in Japanese.
 export const LOCALE_DIRS = ['zh/', 'zh-TW/', 'ja/']
 
-export function localePairing(paths) {
+export function localePairing(paths, requiredJa = []) {
   const inLocale = (dir) => new Set(paths.filter((p) => p.startsWith(dir)).map((p) => p.slice(dir.length)))
   const en = new Set(paths.filter((p) => !LOCALE_DIRS.some((d) => p.startsWith(d))))
   const zh = inLocale('zh/')
@@ -236,6 +237,7 @@ export function localePairing(paths) {
   for (const p of zh) if (!zhTW.has(p)) problems.push(`zh-TW/${p}: missing; run pnpm run zh-tw:pages`)
   for (const p of zhTW) if (!zh.has(p)) problems.push(`zh-TW/${p}: stale; run pnpm run zh-tw:pages`)
   for (const p of ja) if (!en.has(p)) problems.push(`ja/${p}: no English counterpart at ${p}`)
+  for (const p of requiredJa) if (!ja.has(p)) problems.push(`ja/${p}: missing; this Japanese page is required`)
   const missingJa = [...en].filter((p) => !ja.has(p)).sort()
   return { en, zh, zhTW, ja, problems, missingJa }
 }

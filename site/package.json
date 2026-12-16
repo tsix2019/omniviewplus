@@ -10,7 +10,7 @@
   "scripts": {
     "sync": "node scripts/sync-openapi.mjs",
     "dev": "node scripts/sync-openapi.mjs && node scripts/gen-zh-tw.mjs pages && vitepress dev",
-    "build": "node scripts/sync-openapi.mjs && node scripts/gen-zh-tw.mjs pages && vitepress build",
+    "build": "node scripts/sync-openapi.mjs && node scripts/gen-zh-tw.mjs pages && vitepress build && node scripts/check-dist.mjs",
     "preview": "vitepress preview",
     "check": "node scripts/check-meta.mjs && node scripts/gen-zh-tw.mjs pages && node scripts/check-docs.mjs",
     "test": "node --test \"scripts/*.test.mjs\"",

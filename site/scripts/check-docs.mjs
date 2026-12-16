@@ -2,8 +2,8 @@
 // docs: it fails when a page is missing in one language, when a configuration key
 // from the phase 1 spec is not documented, or when a page shows a foreign email.
 // Usage: node scripts/check-docs.mjs   (run from /site; exits 1 on problems)
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { dirname, join, relative, resolve } from 'node:path'
+import { existsSync, readFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   GENERIC_INSTALL_PAGES,
@@ -19,6 +19,7 @@ import {
   localePairing,
   withoutLinkTargets,
 } from './platform-pages.mjs'
+import { JA_REQUIRED, codeBlockProblems, listSitePages, noticeProblems } from './ja-pages.mjs'
 
 const siteDir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -309,16 +310,6 @@ const PRIVACY_COPY = ['../PRIVACY.md', 'privacy.md']
 
 const problems = []
 
-function listMarkdown(dir) {
-  const out = []
-  for (const name of readdirSync(dir)) {
-    if (name === 'node_modules' || name === '.vitepress' || name === 'scripts' || name === 'public') continue
-    const p = join(dir, name)
-    if (statSync(p).isDirectory()) out.push(...listMarkdown(p))
-    else if (name.endsWith('.md')) out.push(relative(siteDir, p).replaceAll('\\', '/'))
-  }
-  return out
-}
 
 function read(page) {
   const p = resolve(siteDir, page)
@@ -334,13 +325,27 @@ for (const page of PAGES) {
 
 // 2. No page exists in only one language.
 // zh-TW/ is generated from zh/ (gen-zh-tw.mjs pages) and mirrors it exactly;
-// ja/ pages are optional one by one (a warning), but each translates an English page.
-const all = listMarkdown(siteDir)
-const pairing = localePairing(all)
+// ja/ pages are optional one by one (a warning), except the core pages in
+// JA_REQUIRED (ja-pages.mjs), but each translates an English page. Dynamic
+// route templates (ja/[page].md, the stubs of untranslated pages) are skipped.
+const all = listSitePages(siteDir)
+const pairing = localePairing(all, JA_REQUIRED)
 const { en } = pairing
 problems.push(...pairing.problems)
 if (pairing.missingJa.length > 0) {
-  console.warn(`check-docs: warning: ${pairing.missingJa.length} English page(s) have no Japanese page yet (they link to English)`)
+  console.warn(
+    `check-docs: warning: ${pairing.missingJa.length} of ${en.size} English pages have no Japanese page yet ` +
+      `(the sidebar links to English, /ja/ shows a stub): ${pairing.missingJa.join(', ')}`,
+  )
+}
+
+// 2b. Every Japanese page says it is a machine-translated draft (decision 3)
+// and keeps the code blocks of its English page.
+for (const page of pairing.ja) {
+  const text = read(`ja/${page}`)
+  for (const problem of noticeProblems(text, page)) problems.push(`ja/${page}: ${problem}`)
+  const enText = read(page)
+  if (enText !== null) for (const problem of codeBlockProblems(enText, text)) problems.push(`ja/${page}: ${problem}`)
 }
 
 // 3. Every key, flag and channel type appears as inline code in both languages.
@@ -503,4 +508,4 @@ if (problems.length > 0) {
   console.error(`check-docs: ${problems.length} problem(s)`)
   process.exit(1)
 }
-console.log(`check-docs: OK (${all.length} pages, ${PAGES.length} required per language)`)
+console.log(`check-docs: OK (${all.length} pages, ${PAGES.length} required per language, ${JA_REQUIRED.length} in Japanese)`)

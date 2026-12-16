@@ -38,7 +38,9 @@ const LABELS: Record<string, string> = {
   'Privacy policy': 'プライバシーポリシー',
 }
 
-// A link goes to the Japanese page when it exists, otherwise to English.
+// A link goes to the Japanese page when it exists, otherwise to English. The
+// stub at /ja/<page> of an untranslated page (site/ja/[page].md) only links
+// to English, so the sidebar skips it.
 function jaLink(link: string): string {
   if (!link.startsWith('/')) return link
   const page = link === '/' ? 'index' : link.slice(1).replace(/\/$/, '/index')
@@ -62,7 +64,7 @@ function convert<T>(value: T): T {
 
 export const ja: LocaleSpecificConfig<DefaultTheme.Config> = {
   description:
-    '軽量なセルフホスト型サーバー監視：Go のハブ、小さな Go エージェント、Web パネル。メトリクス、プローブ、アラート、通知を単一のバイナリで。',
+    '軽量なセルフホスト型サーバー監視：Go のハブ、小さな Go エージェント、Web パネル。メトリクス、プローブ、アラート、通知を単一のバイナリで。日本語版は機械翻訳の下書きです。',
   themeConfig: {
     ...convert(en.themeConfig),
     editLink: { pattern: en.themeConfig?.editLink?.pattern ?? '', text: 'GitHub でこのページを編集' },

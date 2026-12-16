@@ -286,3 +286,9 @@ test('locale pairing: zh-TW mirrors zh, ja pages are optional but need an Englis
   ])
   assert.deepEqual(bad.missingJa, ['b.md'])
 })
+
+test('locale pairing: required Japanese pages must exist', () => {
+  const got = localePairing(['a.md', 'b.md', 'zh/a.md', 'zh/b.md', 'zh-TW/a.md', 'zh-TW/b.md', 'ja/a.md'], ['a.md', 'b.md'])
+  assert.deepEqual(got.problems, ['ja/b.md: missing; this Japanese page is required'])
+  assert.deepEqual(got.missingJa, ['b.md'])
+})

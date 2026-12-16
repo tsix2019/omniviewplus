@@ -148,7 +148,15 @@ Locales: `en` (the source), `zh-CN`, `zh-TW`, `ja`.
 
 **Japanese** was drafted by machine translation and is labelled as a draft. Corrections by native speakers are very welcome: edit `ja.json` or the pages under `site/ja/`. Pages that do not exist in `site/ja/` link to the English page.
 
-**A new language**: open an issue first. It needs a locale file per part, an entry in the locale lists (`web/src/i18n/index.ts`, `mobile/src/i18n/index.ts`, `site/.vitepress/config.ts`, `scripts/i18n-check.mjs`) and the hub's accepted values for the account language.
+On the website, the core pages listed in `JA_REQUIRED` (`site/scripts/ja-pages.mjs`) must exist in Japanese; `pnpm --dir site run check` fails without them and only warns about the other missing ones. A Japanese page translates the English page at the same path and follows these rules, which `check` and `build` enforce:
+
+- The first line after the title is the notice `::: info 機械翻訳` with a link to this section (the home page has it as `ovp.hero.notice`).
+- Code blocks, commands, configuration keys, URLs and anchors stay as in English. Every heading ends with the English heading's anchor, for example `## 必要なもの {#what-you-need}`, so that links to `#what-you-need` work in both languages.
+- Links point to `/ja/…` where a Japanese page exists, otherwise to the English page.
+
+For an English page without a Japanese page, the build creates a stub at `/ja/<page>` (`site/ja/[page].md`) that links to the English page, so that the language menu never leads to a missing page. Translating a page means creating `site/ja/<page>.md`; the stub then disappears by itself.
+
+**A new language**: open an issue first. It needs a locale file per part, an entry in the locale lists (`web/src/i18n/index.ts`, `mobile/src/i18n/index.ts`, `site/.vitepress/config.ts` with a file in `site/.vitepress/locales/`, `LOCALE_DIRS` in `site/scripts/platform-pages.mjs` and `BUILD_LOCALES` in `site/scripts/ja-pages.mjs`, `scripts/i18n-check.mjs`) and the hub's accepted values for the account language.
 
 Both generated and machine-drafted translations need review by native speakers; until a language has been reviewed, the release notes say so.
 

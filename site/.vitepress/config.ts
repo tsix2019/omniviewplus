@@ -56,6 +56,7 @@ export default defineConfig({
     root: { label: 'English', lang: 'en-US', ...en },
     zh: { label: '简体中文', lang: 'zh-CN', link: '/zh/', ...zh },
     'zh-TW': { label: '繁體中文', lang: 'zh-TW', link: '/zh-TW/', ...zhTW },
-    ja: { label: '日本語', lang: 'ja-JP', link: '/ja/', ...ja },
+    // The language menu marks Japanese as a machine-translated draft (phase 5 decision 3).
+    ja: { label: '日本語（機械翻訳の下書き）', lang: 'ja-JP', link: '/ja/', ...ja },
   },
 })
