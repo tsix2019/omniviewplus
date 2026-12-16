@@ -160,3 +160,4 @@ CREATE TABLE reports (
 - **P5-m** 异常检测规则拒绝状态类指标（如 `wan.up`、`pool.health`）和只增或只减的指标（如 `uptime`、`net.*_total`、`smart.power_on_hours`、`traffic.used`），并要求灵敏度不小于 1。
 - **P5-n** FreeBSD 网卡的虚拟接口前缀（`bridge`、`tap`、`enc0` 等）只在 FreeBSD 上生效，其他系统上的流量、资产与设备指纹保持不变（计划原文要求对所有系统生效，已改）。
 - **P5-o** linux/mips 与 linux/mipsle 的采集端上限由 11 MiB 改为 12 MiB（12,582,912 字节）。加入按设备流量采集器后实测 11,534,529 字节（提交 be7cb28、ed6fb14）。mips 构建的文件以 64 KiB 为单位增长，解析器本身就要约 6 KB，而余量只剩一百多字节，精简无法避免；不采用 `-ldflags -R 0x1000`，因为它在 16/64 KiB 页的 mips 内核上会失效。总体设计 §4.4 和第 1 期规格验收标准 4 有对应的修订说明。
+- **P5-p** 按设备流量的接口（设备客户端列表与历史）拒绝只读范围的 API 令牌（403 `read_only_token`），与系统日志（D3）一致；否则运营人员给 MCP 用的只读令牌可以经 REST 取得客户端数据，绕开「MCP 不携带客户端数据」。计划原文的测试要求允许，已改。
