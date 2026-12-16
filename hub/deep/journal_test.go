@@ -134,11 +134,13 @@ func TestJournalCookieNeedsEventSource(t *testing.T) {
 		{"Accept": {"text/event-stream"}, "Sec-Fetch-Site": {"same-site"}},
 	} {
 		h.Set("Cookie", cookie)
-		resp, _ := e.openSSEWith(t, ctx, journalPath(e, ""), h)
+		// openRaw, not openSSEWith: the body is read here, by one reader only.
+		resp := e.openRaw(t, ctx, journalPath(e, ""), h)
 		var body struct {
 			Error struct{ Code string } `json:"error"`
 		}
 		err := json.NewDecoder(resp.Body).Decode(&body)
+		resp.Body.Close()
 		if resp.StatusCode != 403 || err != nil || body.Error.Code != "event_stream_required" {
 			t.Errorf("headers %v: status %d code %q (%v), want 403 event_stream_required", h, resp.StatusCode, body.Error.Code, err)
 		}

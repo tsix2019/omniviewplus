@@ -245,8 +245,11 @@ func (e *env) openSSE(t *testing.T, ctx context.Context, role auth.Role, path st
 	return e.openSSEWith(t, ctx, path, http.Header{"Authorization": {"Bearer " + e.Token(role)}})
 }
 
-// openSSEWith is openSSE with the request headers given in full.
-func (e *env) openSSEWith(t *testing.T, ctx context.Context, path string, h http.Header) (*http.Response, <-chan sse) {
+// openRaw sends a GET with the request headers given in full and returns
+// the response with its body unread; the caller reads and closes it. Use it
+// to read a refused request's error body: openSSEWith hands the body to its
+// own reader goroutine, and a second reader would race with it.
+func (e *env) openRaw(t *testing.T, ctx context.Context, path string, h http.Header) *http.Response {
 	t.Helper()
 	req, err := http.NewRequestWithContext(ctx, "GET", e.srv.URL+path, nil)
 	if err != nil {
@@ -257,6 +260,14 @@ func (e *env) openSSEWith(t *testing.T, ctx context.Context, path string, h http
 	if err != nil {
 		t.Fatal(err)
 	}
+	return resp
+}
+
+// openSSEWith is openSSE with the request headers given in full. The body
+// belongs to the returned channel's reader: do not read it yourself.
+func (e *env) openSSEWith(t *testing.T, ctx context.Context, path string, h http.Header) (*http.Response, <-chan sse) {
+	t.Helper()
+	resp := e.openRaw(t, ctx, path, h)
 	out := make(chan sse, 64)
 	go func() {
 		defer close(out)
