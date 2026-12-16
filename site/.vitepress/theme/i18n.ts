@@ -23,7 +23,27 @@ const zh: ThemeStrings = {
   copied: '已复制',
 }
 
-// lang is the page language from useData(), e.g. "en-US" or "zh-CN".
+const zhTW: ThemeStrings = {
+  footerLicense: '授權條款',
+  footerSource: 'GitHub 原始碼',
+  footerContact: '聯絡',
+  copy: '複製',
+  copied: '已複製',
+}
+
+const ja: ThemeStrings = {
+  footerLicense: 'ライセンス',
+  footerSource: 'GitHub のソースコード',
+  footerContact: '連絡先',
+  copy: 'コピー',
+  copied: 'コピーしました',
+}
+
+// lang is the page language from useData(), e.g. "en-US", "zh-CN", "zh-TW" or "ja-JP".
 export function themeStrings(lang: string): ThemeStrings {
-  return lang.toLowerCase().startsWith('zh') ? zh : en
+  const l = lang.toLowerCase()
+  if (l.startsWith('zh-tw') || l.startsWith('zh-hk') || l.startsWith('zh-hant')) return zhTW
+  if (l.startsWith('zh')) return zh
+  if (l.startsWith('ja')) return ja
+  return en
 }

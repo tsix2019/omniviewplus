@@ -2,6 +2,8 @@ import { defineConfig } from 'vitepress'
 import meta from '../meta.json'
 import { en } from './locales/en'
 import { zh, zhSearch } from './locales/zh'
+import { ja, jaSearch } from './locales/ja'
+import { zhTW, zhTWSearch } from './locales/zh-tw'
 
 // '/omniviewplus/' — derived from the site URL so it cannot drift from proto/meta.
 const base = new URL(meta.siteUrl).pathname
@@ -44,6 +46,8 @@ export default defineConfig({
         },
         locales: {
           zh: zhSearch,
+          'zh-TW': zhTWSearch,
+          ja: jaSearch,
         },
       },
     },
@@ -51,5 +55,7 @@ export default defineConfig({
   locales: {
     root: { label: 'English', lang: 'en-US', ...en },
     zh: { label: '简体中文', lang: 'zh-CN', link: '/zh/', ...zh },
+    'zh-TW': { label: '繁體中文', lang: 'zh-TW', link: '/zh-TW/', ...zhTW },
+    ja: { label: '日本語', lang: 'ja-JP', link: '/ja/', ...ja },
   },
 })

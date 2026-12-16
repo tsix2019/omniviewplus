@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import {
   PLATFORM_SECTIONS,
   codeBlocks,
+  localePairing,
   overviewStatus,
   pageLink,
   pageStatus,
@@ -271,4 +272,17 @@ test('pageStatus finds the status under a Verification status heading that is no
   assert.equal(pageStatus(text, 'en'), 'Not verified')
   assert.equal(pageStatus(text.replace('**Not verified.**', 'Not verified.'), 'en'), null)
   assert.equal(pageStatus(['# 应用', '', '## 验证状态', '', '**未验证。**'].join('\n'), 'zh'), '未验证')
+})
+
+test('locale pairing: zh-TW mirrors zh, ja pages are optional but need an English page', () => {
+  const ok = localePairing(['a.md', 'zh/a.md', 'zh-TW/a.md', 'ja/b.md'])
+  assert.deepEqual(ok.problems, ['ja/b.md: no English counterpart at b.md'])
+  assert.deepEqual(ok.missingJa, ['a.md'])
+
+  const bad = localePairing(['a.md', 'b.md', 'zh/a.md', 'zh/b.md', 'zh-TW/a.md', 'zh-TW/c.md', 'ja/a.md'])
+  assert.deepEqual(bad.problems, [
+    'zh-TW/b.md: missing; run pnpm run zh-tw:pages',
+    'zh-TW/c.md: stale; run pnpm run zh-tw:pages',
+  ])
+  assert.deepEqual(bad.missingJa, ['b.md'])
 })

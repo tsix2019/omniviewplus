@@ -16,6 +16,7 @@ import {
   platformPageProblems,
   sidebarGroupLinks,
   unlistedInstallPages,
+  localePairing,
   withoutLinkTargets,
 } from './platform-pages.mjs'
 
@@ -332,13 +333,15 @@ for (const page of PAGES) {
 }
 
 // 2. No page exists in only one language.
-// zh-TW/ is generated from zh/ (scripts/gen-zh-tw.mjs pages) and not checked
-// here until the site registers the zh-TW locale.
-const all = listMarkdown(siteDir).filter((p) => !p.startsWith('zh-TW/'))
-const en = new Set(all.filter((p) => !p.startsWith('zh/')))
-const zh = new Set(all.filter((p) => p.startsWith('zh/')).map((p) => p.slice(3)))
-for (const p of en) if (!zh.has(p)) problems.push(`${p}: no Chinese counterpart at zh/${p}`)
-for (const p of zh) if (!en.has(p)) problems.push(`zh/${p}: no English counterpart at ${p}`)
+// zh-TW/ is generated from zh/ (gen-zh-tw.mjs pages) and mirrors it exactly;
+// ja/ pages are optional one by one (a warning), but each translates an English page.
+const all = listMarkdown(siteDir)
+const pairing = localePairing(all)
+const { en } = pairing
+problems.push(...pairing.problems)
+if (pairing.missingJa.length > 0) {
+  console.warn(`check-docs: warning: ${pairing.missingJa.length} English page(s) have no Japanese page yet (they link to English)`)
+}
 
 // 3. Every key, flag and channel type appears as inline code in both languages.
 function requireCode(page, tokens) {
