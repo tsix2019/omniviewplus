@@ -34,6 +34,7 @@ Durations use Go syntax such as `30s`, `15m` or `24h`. There is no day unit: 7 d
 | `OVP_RETENTION_1H` | `retention.h1` | `--retention-1h` | `8760h` | How long 1-hour averages are kept. Not shorter than `retention.m1` |
 | `OVP_RETENTION_ALERTS` | `retention.alerts` | `--retention-alerts` | `2160h` | How long resolved alerts are kept. Must be greater than zero |
 | `OVP_RETENTION_AUDIT` | `retention.audit` | `--retention-audit` | `4320h` | How long audit log entries are kept. Must be greater than zero |
+| `OVP_RETENTION_CLIENTS` | `retention.clients` | `--retention-clients` | `720h` | How long per-client router traffic is kept: the `client.*` series and the client list of a router. A client not seen for this long is deleted with its MAC address. At least `1h`. It can only shorten the history: the samples are never kept longer than `retention.raw`, `retention.m1` and `retention.h1` allow. See [Per-client traffic on OpenWrt](/guide/router-clients#retention) |
 | `OVP_MIN_FREE_MB` | `min_free_mb` | `--min-free-mb` | `200` | When free disk space falls below this many megabytes, the hub pauses writing samples. Device online status is still tracked. `0` turns the check off |
 
 The minimums exist because charts for the last 2 hours read raw samples and charts for up to 48 hours read 1-minute averages.
@@ -152,6 +153,7 @@ Notification channel secrets, two-step verification secrets and the OIDC client 
   ```
 
 - The key is never included in database backups. Store a copy of it separately. If it is lost, the database still opens, but channel secrets and the OIDC client secret have to be entered again and users have to set up two-step verification again. Until then, users with two-step verification cannot sign in at all: an administrator first turns it off for each of them with `ovp-hub user disable-totp <name>`.
+- The masked client keys of [per-client traffic](/guide/router-clients#mac-masking) are computed with a secret derived from the master key. With another master key they change, so a key a script saved earlier no longer works.
 
 ## Backups
 

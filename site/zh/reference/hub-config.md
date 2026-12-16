@@ -34,6 +34,7 @@
 | `OVP_RETENTION_1H` | `retention.h1` | `--retention-1h` | `8760h` | 1 小时均值的保留时间，不得短于 `retention.m1` |
 | `OVP_RETENTION_ALERTS` | `retention.alerts` | `--retention-alerts` | `2160h` | 已恢复告警的保留时间，必须大于 0 |
 | `OVP_RETENTION_AUDIT` | `retention.audit` | `--retention-audit` | `4320h` | 审计日志的保留时间，必须大于 0 |
+| `OVP_RETENTION_CLIENTS` | `retention.clients` | `--retention-clients` | `720h` | 路由器按设备流量的保留时间，包括 `client.*` 序列和路由器的客户端列表。超过这个时间没有出现的客户端连同其 MAC 地址一起删除。至少 `1h`。它只会缩短历史：样本保留的时间不会超过 `retention.raw`、`retention.m1` 和 `retention.h1` 允许的长度。见 [OpenWrt 按设备流量](/zh/guide/router-clients#保留期) |
 | `OVP_MIN_FREE_MB` | `min_free_mb` | `--min-free-mb` | `200` | 磁盘可用空间低于这个值（MB）时，服务端暂停写入样本，但仍然跟踪设备在线状态。`0` 表示不检查 |
 
 设置下限，是因为最近 2 小时的曲线读取原始样本，最长 48 小时的曲线读取 1 分钟均值。
@@ -152,6 +153,7 @@ log_level: info
   ```
 
 - 主密钥不会包含在数据库备份中，请另行保存一份。如果丢失，数据库仍能打开，但渠道密钥和 OIDC 客户端密钥需要重新填写，用户需要重新设置两步验证。在此之前，启用了两步验证的用户完全无法登录：管理员要先用 `ovp-hub user disable-totp <name>` 为他们逐个关闭两步验证。
+- [按设备流量](/zh/guide/router-clients#mac-masking)中隐藏 MAC 后的客户端标识，用从主密钥派生的密钥计算。换了主密钥，这些标识就会改变，脚本之前保存的标识随之失效。
 
 ## 备份
 

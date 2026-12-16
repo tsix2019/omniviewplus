@@ -33,6 +33,7 @@ const LABELS: Record<string, string> = {
   'Single sign-on (OIDC)': 'シングルサインオン（OIDC）',
   'Update checks': '更新の確認',
   'MCP server': 'MCP サーバー',
+  'Per-client traffic on OpenWrt': 'OpenWrt のクライアント別トラフィック',
   FAQ: 'よくある質問',
   'Mobile app': 'モバイルアプリ',
   'Privacy policy': 'プライバシーポリシー',

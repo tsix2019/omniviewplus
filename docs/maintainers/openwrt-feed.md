@@ -1,6 +1,7 @@
 # OpenWrt package feed: keys and secrets
 
-The OpenWrt packages (`omniviewplus-agent`, `luci-app-omniviewplus`) are served
+The OpenWrt packages (`omniviewplus-agent`, `luci-app-omniviewplus` and the
+optional `omniviewplus-agent-clients`) are served
 from a signed package feed under <https://tsix2019.github.io/omniviewplus/openwrt/>.
 `.github/workflows/release.yml` builds and signs it for every `vX.Y.Z` release
 whose install.sh pins the feed keys (see "One-time setup"; pre-releases get
@@ -43,7 +44,7 @@ All five live in `packaging/openwrt/scripts/`.
 | `pins.sh print` | Prints the two install.sh lines to replace and the values to put in their place, computed from the files in `packaging/openwrt/keys/`, and what `sha256sum` prints for the installed keys on a router. |
 | `pins.sh check` | Fails unless install.sh pins exactly the key files in `packaging/openwrt/keys/`. `test.sh` runs it once those files exist. |
 | `check-keys.sh` | Fails unless the secrets, given as the environment variables `OVP_OPENWRT_USIGN_KEY` and `OVP_OPENWRT_APK_KEY`, belong to the committed public keys, and runs `pins.sh check`. |
-| `sdk-build.sh SERIES ARCH SRC DL OUT` | Builds both packages for one line of `targets.txt` in the pinned OpenWrt SDK image, without any key, then signs the index in a separate container with the key of the series, given as `KEY_BUILD` (24.10) or `PRIVATE_KEY` (25.12). The agent archives come from `DL` and must match the hashes in the agent Makefile. Used by the workflows. |
+| `sdk-build.sh SERIES ARCH SRC DL OUT` | Builds the three packages (`omniviewplus-agent`, `luci-app-omniviewplus`, `omniviewplus-agent-clients`) for one line of `targets.txt` in the pinned OpenWrt SDK image, without any key, then signs the index in a separate container with the key of the series, given as `KEY_BUILD` (24.10) or `PRIVATE_KEY` (25.12). The agent archives come from `DL` and must match the hashes in the agent Makefile. Used by the workflows. |
 | `verify-feed.sh FEED KEYS [COUNT]` | Verifies every index of an assembled feed against the public keys in `KEYS` (usign for 24.10, apk for 25.12, pinned SDK images, no network) and that each `Packages.gz` is its signed `Packages`. Used by the workflows before publishing. |
 
 `gen-keys.sh` and `check-keys.sh` need a local Docker daemon and openssl.
@@ -184,6 +185,38 @@ outside the repository; `gen-keys.sh` refuses anything else.
 
 The hub serves the install.sh it was built with, so routers start using the
 feed with the first hub release after this commit.
+
+## The optional package `omniviewplus-agent-clients`
+
+Per-client traffic (site page `guide/router-clients.md`) ships as a third
+package, `packaging/openwrt/omniviewplus-agent-clients/`. It holds no
+program: only `/etc/uci-defaults/90-omniviewplus-clients`, which adds
+`omniviewplus.main.clients='0'` when the option is missing and never turns
+the feature on. `DEPENDS:=+omniviewplus-agent +nlbwmon`, `PKGARCH:=all`.
+
+- nlbwmon comes from OpenWrt's own `packages` feed, not from ours. The SDKs
+  have no `packages` feed and warn that the dependency does not exist; the
+  dependency still lands in the package metadata, and nlbwmon is not built.
+- Being architecture independent, it is one single file per series, named
+  like the LuCI packages: `openwrt-<series>_omniviewplus-agent-clients…`
+  (`assemble-feed.sh` and `scripts/check-openwrt-assets.sh` share the rule).
+  A release with OpenWrt packages therefore has `builds + 3*series + 1`
+  OpenWrt assets (the `+ 1` is `openwrt-feed.tar.gz`); `openwrt.yml` and
+  `release.yml` check that count.
+- `set-versions.sh`, `sdk-build.sh` (Makefile check, feed copy, `feeds
+  install`, compile, output check), the `cp -R` and version steps of both
+  workflows, `rootfs-test.sh` and `tests/clients.sh` all name the package.
+  A new OpenWrt package must be added to the same places.
+- The prerm deletes the switch on removal, but exits early on an opkg upgrade
+  (`PKG_UPGRADE=1`: opkg runs the old package's prerm when upgrading, apk
+  does not), so an upgrade keeps a switched-on `clients=1`.
+- `install.sh --uninstall` removes it before `omniviewplus-agent`, which
+  opkg and apk otherwise refuse to remove while it depends on the agent.
+- The iStore meta package (`META_DEPENDS`) does not pull it in on purpose:
+  the feature is opt-in and must not bring nlbwmon along.
+- The upgrade path from a real published feed has not been tried (the
+  rootfs tests use a feed with one version); see
+  docs/verification/p5-clients.md.
 
 ## Rules for the workflow (binding)
 

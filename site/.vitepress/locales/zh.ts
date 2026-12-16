@@ -66,6 +66,7 @@ export const zh: LocaleSpecificConfig<DefaultTheme.Config> = {
           { text: 'Prometheus', link: '/zh/guide/prometheus' },
           { text: '检查更新', link: '/zh/guide/update-checks' },
           { text: 'MCP 服务', link: '/zh/guide/mcp' },
+          { text: 'OpenWrt 按设备流量', link: '/zh/guide/router-clients' },
           { text: '常见问题', link: '/zh/guide/faq' },
         ],
       },

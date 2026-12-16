@@ -66,6 +66,7 @@ export const en: LocaleSpecificConfig<DefaultTheme.Config> = {
           { text: 'Prometheus', link: '/guide/prometheus' },
           { text: 'Update checks', link: '/guide/update-checks' },
           { text: 'MCP server', link: '/guide/mcp' },
+          { text: 'Per-client traffic on OpenWrt', link: '/guide/router-clients' },
           { text: 'FAQ', link: '/guide/faq' },
         ],
       },

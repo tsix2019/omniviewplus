@@ -185,7 +185,7 @@ fi
 
 ### 单个软件包文件 {#single-files}
 
-每个带 OpenWrt 软件包的发布版本，也把这些包作为单个文件附带，供无法访问软件源的路由器使用，例如 `openwrt-24.10_mipsel_24kc_omniviewplus-agent_0.5.0-r1_mipsel_24kc.ipk`、`openwrt-25.12_mipsel_24kc_omniviewplus-agent-0.5.0-r1.apk`，以及名称以 `openwrt-24.10_luci-` 和 `openwrt-25.12_luci-` 开头、与架构无关的 LuCI 软件包。只有软件源的索引用软件源密钥签名，这些文件本身没有签名，opkg 和 apk 安装本地文件时也不检查签名。能为它们担保的是发布版本中用发布密钥签名的 `SHA256SUMS`。由于镜像会同时提供这些文件和 `SHA256SUMS`，安装之前必须先检查这个签名。
+每个带 OpenWrt 软件包的发布版本，也把这些包作为单个文件附带，供无法访问软件源的路由器使用，例如 `openwrt-24.10_mipsel_24kc_omniviewplus-agent_0.5.0-r1_mipsel_24kc.ipk`、`openwrt-25.12_mipsel_24kc_omniviewplus-agent-0.5.0-r1.apk`，以及名称以 `openwrt-24.10_luci-` 和 `openwrt-25.12_luci-` 开头、与架构无关的 LuCI 软件包，和名称以 `openwrt-24.10_omniviewplus-agent-clients` 和 `openwrt-25.12_omniviewplus-agent-clients` 开头的可选[按设备流量](/zh/guide/router-clients)软件包。只有软件源的索引用软件源密钥签名，这些文件本身没有签名，opkg 和 apk 安装本地文件时也不检查签名。能为它们担保的是发布版本中用发布密钥签名的 `SHA256SUMS`。由于镜像会同时提供这些文件和 `SHA256SUMS`，安装之前必须先检查这个签名。
 
 这项检查在电脑上进行，而不是在路由器上（OpenWrt 默认没有 OpenSSL）。需要 Linux（Windows 上可用 WSL），以及 OpenSSL 3.0 或更新的版本（`openssl version`）和 GNU `sha256sum`。把以下文件放进同一个空目录：
 
@@ -252,11 +252,13 @@ OmniViewPlus 目前还不在 iStore 应用商店中。在 iStoreOS 上，请使�
 | 下载镜像 | `github_mirror` | `OVP_GITHUB_MIRROR` | 空 |
 | WAN 探测目标 | `wan_ping_targets` | `OVP_WAN_PING_TARGETS` | `223.5.5.5,1.1.1.1` |
 | 日志级别 | `log_level` | `OVP_LOG_LEVEL` | `info` |
+| 上报按设备流量（只在装了可选包 `omniviewplus-agent-clients` 时出现） | `clients` | 为 `1` 时设置 `OVP_CLIENTS=true`，否则为 `OVP_CLIENTS=false` | `0` |
 
 - 服务总会设置 `OVP_INSTALL_TYPE=package`、`OVP_STATE_DIR=/etc/omniviewplus` 和 `OVP_STATUS_FILE=/var/run/ovp-agent/status.json`。令牌不放进服务的环境变量，因为 `ubus call service list` 会显示环境变量：init 脚本把令牌写入 `/var/run/ovp-agent/credentials.yaml`（权限 `0600`，位于内存中），再用 `ovp-agent run --config` 加上这个文件启动采集端。
 - 令牌字段从不显示已保存的令牌。占位文字说明是否已保存令牌；输入新值会替换它，留空则保留它，字段下方的复选框用来删除它。
 - 路由器登记之后（状态区的**登记状态**一行会显示），采集端使用它保存在 `/etc/omniviewplus` 中的设备令牌，这时两个令牌字段都为空也可以勾选**启用**。如果设备令牌保存在**设备令牌**字段中、没有状态文件，这一行显示**已登记：设备令牌保存在下方的设置中**；这时清除该字段后就不能勾选启用。
 - 服务端地址必须以 `http://` 或 `https://` 开头，不能含有 `@`：采集端用令牌登录，不用用户名和密码。
+- **上报按设备流量**会采集你网络中设备的 MAC 地址、IP 地址和主机名，默认关闭。它及其隐私规则见 [OpenWrt 按设备流量](/zh/guide/router-clients)。
 - WAN 探测目标只能是 IP 地址，最多 4 个。哪些接口算作 WAN，以及作为接入点使用的路由器该怎么处理，见[路由器的 WAN](/zh/reference/agent-config#router-wan)。
 
 **这个页面只应由管理员访问。** 任何能修改 UCI 配置 `omniviewplus` 的人（通过 LuCI 或 `uci`），都可以把 `hub` 指向另一台服务器并拿到令牌。不要给其他 LuCI 用户访问 `luci-app-omniviewplus` 的权限或 UCI 的写权限。

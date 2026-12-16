@@ -74,6 +74,8 @@ const PAGES = [
   'guide/mcp.md',
   // v0.7 (phase 5, plan 2): periodic reports.
   'guide/reports.md',
+  // v0.7 (phase 5, plan 3): per-client traffic on OpenWrt routers.
+  'guide/router-clients.md',
   ...PLATFORM_PAGES,
 ]
 
@@ -111,6 +113,8 @@ const HUB_CODE_EXTRA = [
   'OVP_S3_ALLOW_HTTP', 's3_allow_http', '--s3-allow-http',
   'backup.s3_upload_fail', 'backup.s3_prune_fail', 'GET /api/v1/system/s3', 'SSL_CERT_FILE',
   'AbortIncompleteMultipartUpload',
+  // phase 5, plan 3: the separate retention of per-client router traffic.
+  'OVP_RETENTION_CLIENTS', 'retention.clients', '--retention-clients',
 ]
 
 // Phase 1 spec, section 7.2.
@@ -143,6 +147,9 @@ const AGENT_CODE_EXTRA = [
   // phase 5, plan 1: system logs (the systemd journal) and the install-time group grant.
   'OVP_SYSTEM_LOGS', '--system-logs', 'system_logs', '--enable-journal', 'enable_journal',
   'logs.journal', 'journal.logs', 'GET /api/v1/devices/{id}/logs/journal',
+  // phase 5, plan 3: per-client traffic on OpenWrt (nlbwmon) and its lease file.
+  'OVP_CLIENTS', '--clients', 'clients', 'OVP_CLIENTS_LEASES', '--clients-leases', 'clients_leases',
+  'omniviewplus-agent-clients',
 ]
 
 // Options of hub/installer/install.sh that take no value (the ones with a
@@ -297,11 +304,24 @@ const REPORT_TOKENS = [
   'report.create', 'report.update', 'report.delete', 'report.send_now', 'OVP_PUBLIC_URL', '/settings/reports',
 ]
 
+// v0.7 (phase 5, plan 3): per-client router traffic. The package and its
+// switch, the metrics, the routes, the error code of read-scope tokens, the
+// audit actions, the masking setting and the retention keys users must find.
+const CLIENTS_TOKENS = [
+  'omniviewplus-agent-clients', 'nlbwmon', 'omniviewplus.main.clients', 'OVP_CLIENTS', 'OVP_CLIENTS_LEASES',
+  '/tmp/dhcp.leases', 'client.rx_bps', 'client.tx_bps', 'client.rx_total', 'client.tx_total',
+  'GET /api/v1/devices/{id}/clients', 'GET /api/v1/devices/{id}/clients/history?key=&from=&to=',
+  'GET /api/v1/system/clients', 'PUT /api/v1/system/clients', 'mask_mac', 'retention_hours',
+  'read_only_token', 'not_found', 'clients.view', 'clients.history', 'clients.settings',
+  'OVP_RETENTION_CLIENTS', 'retention.clients', '--retention-clients', 'OVP_METRICS_LISTEN',
+  'refresh_interval', 'ovp-agent diagnose',
+]
+
 // Pages that are not platform pages but state their verification status in
 // the platform pages' fixed form (p4-04 preflight B6): the first line under a
 // "## Verification status" / "## 验证状态" heading, which here need not be the
 // last section, in both languages and with the same status.
-const STATUS_PAGES = ['guide/mobile-app.md', 'guide/mcp.md', 'guide/reports.md']
+const STATUS_PAGES = ['guide/mobile-app.md', 'guide/mcp.md', 'guide/reports.md', 'guide/router-clients.md']
 
 // Names that no longer exist. OVP_IOS_PERSONAL_TEAM was replaced by its
 // opposite, OVP_IOS_PUSH=1 (decision P4-r): iOS builds leave the push
@@ -377,6 +397,7 @@ requireCode('privacy.md', PRIVACY_TOKENS)
 requireCode('guide/mcp.md', MCP_TOKENS)
 requireCode('guide/alerts.md', ANOMALY_TOKENS)
 requireCode('guide/reports.md', REPORT_TOKENS)
+requireCode('guide/router-clients.md', CLIENTS_TOKENS)
 
 // 4. The only real email address on the site is the project contact address.
 // The root PRIVACY.md is held to the same rule: check 9 compares it with the

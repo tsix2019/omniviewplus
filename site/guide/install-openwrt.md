@@ -185,7 +185,7 @@ With either package manager, leave out `luci-i18n-omniviewplus-zh-cn` if you do 
 
 ### Single package files {#single-files}
 
-Every release that has OpenWrt packages also carries them as single files, for routers that cannot reach the feed. Examples are `openwrt-24.10_mipsel_24kc_omniviewplus-agent_0.5.0-r1_mipsel_24kc.ipk` and `openwrt-25.12_mipsel_24kc_omniviewplus-agent-0.5.0-r1.apk`. The architecture-independent LuCI packages have names that start with `openwrt-24.10_luci-` and `openwrt-25.12_luci-`. Only the feed's index is signed with the feed key, not these files, and neither opkg nor apk checks a signature when it installs a local file. What vouches for them is the release's `SHA256SUMS`, signed with the release key. Check that signature before you install anything, because a mirror serves both the files and `SHA256SUMS`.
+Every release that has OpenWrt packages also carries them as single files, for routers that cannot reach the feed. Examples are `openwrt-24.10_mipsel_24kc_omniviewplus-agent_0.5.0-r1_mipsel_24kc.ipk` and `openwrt-25.12_mipsel_24kc_omniviewplus-agent-0.5.0-r1.apk`. The architecture-independent LuCI packages have names that start with `openwrt-24.10_luci-` and `openwrt-25.12_luci-`, and the optional [per-client traffic](/guide/router-clients) package names that start with `openwrt-24.10_omniviewplus-agent-clients` and `openwrt-25.12_omniviewplus-agent-clients`. Only the feed's index is signed with the feed key, not these files, and neither opkg nor apk checks a signature when it installs a local file. What vouches for them is the release's `SHA256SUMS`, signed with the release key. Check that signature before you install anything, because a mirror serves both the files and `SHA256SUMS`.
 
 The check runs on a computer, not on the router: OpenWrt has no OpenSSL by default. It needs Linux, or WSL on Windows, with OpenSSL 3.0 or newer (`openssl version`) and GNU `sha256sum`. Put these files in one empty directory:
 
@@ -259,11 +259,13 @@ Open **Services → OmniViewPlus** in LuCI, enter the hub address and a device t
 | Download mirror | `github_mirror` | `OVP_GITHUB_MIRROR` | empty |
 | WAN probe targets | `wan_ping_targets` | `OVP_WAN_PING_TARGETS` | `223.5.5.5,1.1.1.1` |
 | Log level | `log_level` | `OVP_LOG_LEVEL` | `info` |
+| Report per-client traffic (only with the optional package `omniviewplus-agent-clients`) | `clients` | `OVP_CLIENTS=true` when `1`, otherwise `OVP_CLIENTS=false` | `0` |
 
 - The service always sets `OVP_INSTALL_TYPE=package`, `OVP_STATE_DIR=/etc/omniviewplus` and `OVP_STATUS_FILE=/var/run/ovp-agent/status.json`. The tokens do not go into the service's environment, which `ubus call service list` would show: the init script writes them to `/var/run/ovp-agent/credentials.yaml` (mode `0600`, in RAM) and starts `ovp-agent run --config` with that file.
 - The token fields never show a stored token. Their placeholder says whether one is stored; a value you type replaces it, an empty field keeps it, and the check box below the field removes it.
 - Once the router has enrolled (the status box says so under **Enrollment**), the agent uses the device token it saved in `/etc/omniviewplus`, and **Enable** can be on with both token fields empty. A router whose device token is stored in the **Device token** field instead, with no state file, shows **Enrolled: device token stored in the settings below**; clearing that field then stops Enable.
 - The hub address must start with `http://` or `https://` and must not contain `@`: the agent signs in with its token, not with a user name or password.
+- **Report per-client traffic** collects the MAC addresses, IP addresses and host names of the devices on your network and is off by default. It is described, with its privacy rules, under [Per-client traffic on OpenWrt](/guide/router-clients).
 - WAN probe targets are IP addresses only, at most four. Which interfaces count as WANs, and what to do on a router used as an access point, is described under [Router WANs](/reference/agent-config#router-wan).
 
 **Access to this page is for administrators only.** Anyone who can change the UCI configuration `omniviewplus`, in LuCI or with `uci`, can point `hub` at another server and receive the token. Do not give other LuCI users access to `luci-app-omniviewplus` or write access to UCI.
