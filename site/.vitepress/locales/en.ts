@@ -50,6 +50,8 @@ export const en: LocaleSpecificConfig<DefaultTheme.Config> = {
           { text: 'Proxmox VE', link: '/guide/install-proxmox' },
           { text: 'Kubernetes', link: '/guide/install-kubernetes' },
           { text: 'Package managers', link: '/guide/install-packages' },
+          { text: 'FreeBSD', link: '/guide/install-freebsd' },
+          { text: 'pfSense and OPNsense (not verified)', link: '/guide/install-pfsense-opnsense' },
         ],
       },
       {

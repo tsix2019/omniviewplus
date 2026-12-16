@@ -15,6 +15,7 @@
 | Linux | `/etc/ovp-agent/config.yaml` |
 | Windows | `%ProgramData%\OmniViewPlus\agent\config.yaml` |
 | macOS | `/usr/local/etc/ovp-agent/config.yaml` |
+| FreeBSD | `/usr/local/etc/ovp-agent/config.yaml` |
 
 可以用参数 `--config <path>` 指定其他文件；用这种方式指定的文件必须存在，默认位置的文件则不是必需的。文件里出现采集端不认识的键会报错。`ovp-agent install` 创建的服务以 `run --config <path>` 启动采集端。
 
@@ -27,7 +28,7 @@
 | `OVP_TOKEN_FILE` | `--token-file` | `token_file` | 空 | 从这个文件读取设备令牌 |
 | `OVP_ENROLL_TOKEN` | `--enroll-token` | `enroll_token` | 空 | 注册令牌，用于首次连接时登记本机 |
 | `OVP_NAME` | `--name` | `name` | 空 | 设备首次登记时使用的显示名 |
-| `OVP_STATE_DIR` | `--state-dir` | `state_dir` | Linux 为 `/var/lib/ovp-agent`，macOS 为 `/usr/local/var/ovp-agent`，Windows 为 `%ProgramData%\OmniViewPlus\agent` | 采集端状态文件所在的目录。在 OpenWrt 上，`ovp-agent install` 改用 `/etc/ovp-agent`，因为那里的 `/var` 在内存中；OpenWrt 软件包 `omniviewplus-agent` 使用 `/etc/omniviewplus` |
+| `OVP_STATE_DIR` | `--state-dir` | `state_dir` | Linux 为 `/var/lib/ovp-agent`，macOS 为 `/usr/local/var/ovp-agent`，FreeBSD 为 `/var/db/ovp-agent`，Windows 为 `%ProgramData%\OmniViewPlus\agent` | 采集端状态文件所在的目录。在 OpenWrt 上，`ovp-agent install` 改用 `/etc/ovp-agent`，因为那里的 `/var` 在内存中；OpenWrt 软件包 `omniviewplus-agent` 使用 `/etc/omniviewplus` |
 | `OVP_COLLECTORS` | `--collectors` | `collectors` | `all` | 逗号分隔的采集器列表。名称前加 `-` 表示禁用，例如 `all,-diskio`。未知的名称会以警告提示 |
 | `OVP_PROBE_ALLOW` | `--probe-allow` | `probe_allow` | `local` | 本采集端允许探测哪些目标，见[探测白名单](#探测白名单) |
 | `OVP_CA_FILE` | `--ca-file` | `ca_file` | 空 | 包含额外 CA 证书的 PEM 文件，用于服务端使用私有或自签证书的情况。它会被加入系统信任的证书中，HTTPS 探测也会信任它 |

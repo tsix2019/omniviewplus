@@ -50,6 +50,8 @@ export const zh: LocaleSpecificConfig<DefaultTheme.Config> = {
           { text: 'Proxmox VE', link: '/zh/guide/install-proxmox' },
           { text: 'Kubernetes', link: '/zh/guide/install-kubernetes' },
           { text: '包管理器', link: '/zh/guide/install-packages' },
+          { text: 'FreeBSD', link: '/zh/guide/install-freebsd' },
+          { text: 'pfSense 与 OPNsense（未验证）', link: '/zh/guide/install-pfsense-opnsense' },
         ],
       },
       {

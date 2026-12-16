@@ -15,6 +15,7 @@
 | Linux | `/etc/ovp-agent/config.yaml` |
 | Windows | `%ProgramData%\OmniViewPlus\agent\config.yaml` |
 | macOS | `/usr/local/etc/ovp-agent/config.yaml` |
+| FreeBSD | `/usr/local/etc/ovp-agent/config.yaml` |
 
 Use the flag `--config <path>` to load a different file. A file named this way must exist; the default file is optional. A key in the file that the agent does not know is an error. The service created by `ovp-agent install` starts the agent with `run --config <path>`.
 
@@ -27,7 +28,7 @@ Use the flag `--config <path>` to load a different file. A file named this way m
 | `OVP_TOKEN_FILE` | `--token-file` | `token_file` | empty | Read the device token from this file |
 | `OVP_ENROLL_TOKEN` | `--enroll-token` | `enroll_token` | empty | Enrollment token, used to register the machine on first contact |
 | `OVP_NAME` | `--name` | `name` | empty | Display name used when the device registers for the first time |
-| `OVP_STATE_DIR` | `--state-dir` | `state_dir` | `/var/lib/ovp-agent` on Linux, `/usr/local/var/ovp-agent` on macOS, `%ProgramData%\OmniViewPlus\agent` on Windows | Directory for the agent's state file. On OpenWrt, `ovp-agent install` uses `/etc/ovp-agent` instead, because `/var` is in RAM there, and the OpenWrt package `omniviewplus-agent` uses `/etc/omniviewplus` |
+| `OVP_STATE_DIR` | `--state-dir` | `state_dir` | `/var/lib/ovp-agent` on Linux, `/usr/local/var/ovp-agent` on macOS, `/var/db/ovp-agent` on FreeBSD, `%ProgramData%\OmniViewPlus\agent` on Windows | Directory for the agent's state file. On OpenWrt, `ovp-agent install` uses `/etc/ovp-agent` instead, because `/var` is in RAM there, and the OpenWrt package `omniviewplus-agent` uses `/etc/omniviewplus` |
 | `OVP_COLLECTORS` | `--collectors` | `collectors` | `all` | Comma-separated list of collectors. Prefix a name with `-` to disable it, for example `all,-diskio`. Unknown names are reported as a warning |
 | `OVP_PROBE_ALLOW` | `--probe-allow` | `probe_allow` | `local` | Which targets this agent may probe. See [Probe allowlist](#probe-allowlist) |
 | `OVP_CA_FILE` | `--ca-file` | `ca_file` | empty | PEM file with an additional CA certificate to trust, for a hub that uses a private or self-signed certificate. It is added to the system's trusted certificates, and HTTPS probes trust it too |

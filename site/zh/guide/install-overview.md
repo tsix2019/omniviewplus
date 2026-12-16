@@ -20,8 +20,10 @@ OmniViewPlus 有两个程序。**服务端**（`ovp-hub`）是带网页面板的
 | Proxmox VE | 支持（LXC 容器） | 支持（宿主机上用安装脚本） | 先校验发布、再创建容器的脚本 | 服务端自行替换（`ovp-hub update`） | 未验证 | [Proxmox VE](/zh/guide/install-proxmox) |
 | Kubernetes | 支持（StatefulSet） | 支持（DaemonSet） | Helm chart | 新版本 chart | 未验证 | [Kubernetes](/zh/guide/install-kubernetes) |
 | macOS、Linux（Homebrew）；Windows（Scoop、WinGet） | 不支持 | 支持（Homebrew 只有命令行工具） | 软件包 | 包管理器 | 未验证 | [包管理器](/zh/guide/install-packages) |
+| FreeBSD（`amd64`） | 不支持 | 支持 | 安装脚本（`fetch`、rc.d 服务） | 采集端自行替换 | 未验证 | [FreeBSD](/zh/guide/install-freebsd) |
+| pfSense、OPNsense | 不支持 | 支持（即 FreeBSD 采集端） | 安装脚本，外加开机启动的设置 | 采集端自行替换 | 未验证 | [pfSense 与 OPNsense](/zh/guide/install-pfsense-opnsense) |
 
-Docker 和安装脚本在每个版本中都提供。其他方式自 OmniViewPlus v0.5.0 起提供；各页面写明了发布中包含哪些文件。
+Docker 和安装脚本在每个版本中都提供。其他方式自 OmniViewPlus v0.5.0 起提供（FreeBSD 与 pfSense/OPNsense 自 v0.7.0 起）；各页面写明了发布中包含哪些文件。
 
 「由谁升级」指由谁替换程序。安装脚本放置的二进制和 Proxmox VE 容器中的服务端会用签名的发布替换自己；其他方式都把自己报告为软件包安装或 Docker 安装，面板只提示有新版本，`ovp-hub update` 和 `ovp-agent update` 只说明在该平台上如何升级，不替换任何东西。
 

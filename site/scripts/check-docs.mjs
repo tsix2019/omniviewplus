@@ -43,6 +43,9 @@ const PLATFORM_PAGES = [
   'guide/install-proxmox.md',
   'guide/install-kubernetes.md',
   'guide/install-packages.md',
+  // Phase 5, plan 3: FreeBSD.
+  'guide/install-freebsd.md',
+  'guide/install-pfsense-opnsense.md',
 ]
 
 // Every page must exist at <path> (English) and zh/<path> (Chinese).

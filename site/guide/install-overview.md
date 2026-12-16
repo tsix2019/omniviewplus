@@ -20,8 +20,10 @@ If you are unsure, start with the [Quick start](/guide/quick-start): the hub in 
 | Proxmox VE | Yes (LXC container) | Yes (on the node, with the install script) | Script that verifies the release and creates the container | The hub replaces itself (`ovp-hub update`) | Not verified | [Proxmox VE](/guide/install-proxmox) |
 | Kubernetes | Yes (StatefulSet) | Yes (DaemonSet) | Helm chart | New chart version | Not verified | [Kubernetes](/guide/install-kubernetes) |
 | macOS, Linux (Homebrew); Windows (Scoop, WinGet) | No | Yes (Homebrew: command-line tool only) | Packages | The package manager | Not verified | [Package managers](/guide/install-packages) |
+| FreeBSD (`amd64`) | No | Yes | Install script (`fetch`, rc.d service) | The agent replaces itself | Not verified | [FreeBSD](/guide/install-freebsd) |
+| pfSense, OPNsense | No | Yes (the FreeBSD agent) | Install script, plus a start-at-boot step | The agent replaces itself | Not verified | [pfSense and OPNsense](/guide/install-pfsense-opnsense) |
 
-Docker and the install script are available in every release. The other ways are available from OmniViewPlus v0.5.0; each page says what its release contains.
+Docker and the install script are available in every release. The other ways are available from OmniViewPlus v0.5.0 (FreeBSD and pfSense/OPNsense from v0.7.0); each page says what its release contains.
 
 "Upgrades" says who replaces the program. The plain binaries of the install script and the hub in the Proxmox VE container replace themselves with signed releases. Every other way reports itself as a package or Docker install: the panel then shows when a new version is out, and `ovp-hub update` or `ovp-agent update` tells you how to upgrade on that platform instead of replacing anything.
 
