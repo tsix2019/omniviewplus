@@ -92,13 +92,16 @@ func New(o Options) *Extension {
 	}
 	var systemLogs JournalBackend
 	e.journalOff = systemLogsDisabled
-	if o.SystemLogs && o.Journal == nil {
-		e.journalOff = systemLogsNotBuilt
-	} else if o.SystemLogs {
-		if o.Journal.Available() {
+	if o.SystemLogs {
+		switch {
+		case o.Journal == nil: // a lite or non-Linux build
+			e.journalOff = systemLogsNotBuilt
+		case o.Journal.Available():
 			systemLogs, e.journalOff = o.Journal, ""
-		} else {
+		default:
 			e.journalOff = journalUnavailable(o.Journal)
+		}
+		if e.journalOff != "" {
 			o.Logger.Warn("OVP_SYSTEM_LOGS is on, but the journal cannot be served", "reason", e.journalOff)
 		}
 	}

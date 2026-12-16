@@ -18,7 +18,9 @@ var systemdService = func() bool {
 	return err == nil
 }
 
-// grantHint says what would give the service the rights a collector lacks.
+// grantHint says what would give the service the rights a collector (or,
+// for "journal", the system log reader) lacks. cfg is not used for
+// "journal" and may be nil there.
 // A package (spk, qpkg, the OpenWrt package) or a container decides those
 // rights itself (the agent's image has no smartctl at all), so for them it never names the install script's options,
 // not even on a systemd host such as DSM 7 (pre-flight B3). Otherwise the
@@ -26,7 +28,8 @@ var systemdService = func() bool {
 // run the agent as root) it says nothing. Other systems have no grants (see
 // diagnose_other.go).
 func grantHint(name string, cfg *config.Config) string {
-	if name != "smart" && name != "containers" {
+	const containerRights = "the container's settings decide the agent's rights"
+	if name != "smart" && name != "containers" && name != "journal" {
 		return ""
 	}
 	switch typ, _ := installType(); typ {
@@ -37,10 +40,20 @@ func grantHint(name string, cfg *config.Config) string {
 		if name == "smart" {
 			return "the agent's Docker image has no smartctl; see " + meta.SiteURL + "guide/install-docker.html"
 		}
-		return "the container's settings decide the agent's rights; see " + meta.SiteURL + "guide/install-docker.html"
+		if name == "journal" {
+			// Kept short: it follows the refusal of a log stream, whose
+			// error is cut at 200 bytes.
+			return containerRights
+		}
+		return containerRights + "; see " + meta.SiteURL + "guide/install-docker.html"
 	}
 	if !systemdService() {
 		return ""
+	}
+	if name == "journal" {
+		// Also right when the flag is set already: then the group was
+		// created after the install, and a re-run adds it to the unit.
+		return "for the service, re-run the install script with --enable-journal"
 	}
 	if name == "smart" {
 		if cfg.EnableSmart {

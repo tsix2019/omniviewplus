@@ -190,3 +190,80 @@ func TestStartEndKillsGrandchildren(t *testing.T) {
 		})
 	}
 }
+
+// A command that fails on its own must not end like an empty stream: after
+// its output, Read reports the exit status (and only that, not its standard
+// error), again on every later Read, and Close still works.
+func TestStartReportsNonZeroExit(t *testing.T) {
+	t.Setenv("EXECX_HELPER", "exit3")
+	rc, err := OS{}.Start(context.Background(), self())
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := io.ReadAll(rc)
+	if string(out) != "partial" {
+		t.Fatalf("output = %q, want the output before the exit", out)
+	}
+	if err == nil || err.Error() != self()+": exit status 3" {
+		t.Fatalf("err = %v, want the exit status", err)
+	}
+	if _, again := rc.Read(make([]byte, 8)); again == nil || again.Error() != err.Error() {
+		t.Fatalf("second Read: %v, want %v", again, err)
+	}
+	if err := rc.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Status 0 ends with plain io.EOF, also on a Read after the end.
+func TestStartCleanExitIsEOF(t *testing.T) {
+	t.Setenv("EXECX_HELPER", "echo")
+	rc, err := OS{}.Start(context.Background(), self(), "x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rc.Close()
+	buf := make([]byte, 64)
+	for err == nil {
+		_, err = rc.Read(buf)
+	}
+	if err != io.EOF {
+		t.Fatalf("err = %v, want io.EOF", err)
+	}
+	if _, err := rc.Read(buf); err != io.EOF {
+		t.Fatalf("Read after the end: %v, want io.EOF", err)
+	}
+}
+
+// A process killed by Close or by cancelling its context is not a failure:
+// its stream ends with io.EOF, never with the status of the kill.
+func TestStartKilledStreamEndsWithEOF(t *testing.T) {
+	for _, how := range []string{"close", "cancel"} {
+		t.Run(how, func(t *testing.T) {
+			t.Setenv("EXECX_HELPER", "hang")
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			rc, err := OS{}.Start(ctx, self())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer rc.Close()
+			br := bufio.NewReader(rc)
+			if _, err := br.ReadString('\n'); err != nil {
+				t.Fatal(err)
+			}
+			end := make(chan error, 1)
+			go func() { _, err := io.Copy(io.Discard, br); end <- err }()
+			if how == "close" {
+				rc.Close()
+			} else {
+				cancel()
+			}
+			var got error
+			done(t, "Read after "+how, func() { got = <-end })
+			if got != nil { // io.Copy reports io.EOF as nil
+				t.Fatalf("stream ended with %v, want io.EOF", got)
+			}
+		})
+	}
+}

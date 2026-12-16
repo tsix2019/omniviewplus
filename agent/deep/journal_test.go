@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"reflect"
 	"strings"
 	"sync"
@@ -302,4 +303,45 @@ func (o *oddReader) Read(p []byte) (int, error) {
 		p = p[:o.n]
 	}
 	return o.r.Read(p)
+}
+
+// A journalctl that exits non-zero (agent/execx reports the status once the
+// output is drained) ends the stream with that error after the data, not
+// with the empty error of a normal end.
+func TestJournalExitStatusEndsTheStream(t *testing.T) {
+	s := newChanSink()
+	failed := errors.New("journalctl exited with status 1")
+	j := &fakeJournal{available: true, out: `{"ts":1,"unit":"a.service","priority":"err","text":"x"}` + "\n",
+		wrap: func(r io.Reader) io.Reader { return io.MultiReader(r, iotest.ErrReader(failed)) }}
+	e := New(Options{SystemLogs: true, Journal: j, Send: s.send, Clock: testClock()})
+	e.HandleHub(journalRequest(11, "", ""))
+	if c := s.next(t); c.GetEof() || string(c.GetData()) != j.out {
+		t.Fatalf("chunk = %v", c)
+	}
+	if c := s.next(t); !c.GetEof() || c.GetError() != failed.Error() {
+		t.Fatalf("eof chunk = %v", c)
+	}
+}
+
+// OVP_SYSTEM_LOGS=true on a build without a journal reader is logged at
+// start-up, like an unreadable journal; off or available logs nothing.
+func TestSystemLogsWarnWhenNotServable(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		on   bool
+		j    JournalBackend
+		want string
+	}{
+		{"not built", true, nil, JournalNotBuilt},
+		{"unreadable", true, statusJournal{&fakeJournal{status: "no access"}}, "no access"},
+		{"off", false, nil, ""},
+		{"available", true, &fakeJournal{available: true}, ""},
+	} {
+		var buf bytes.Buffer
+		New(Options{SystemLogs: c.on, Journal: c.j, Logger: slog.New(slog.NewTextHandler(&buf, nil)), Clock: testClock()})
+		got := buf.String()
+		if c.want == "" && got != "" || c.want != "" && (strings.Count(got, "\n") != 1 || !strings.Contains(got, "level=WARN") || !strings.Contains(got, c.want)) {
+			t.Errorf("%s: logged %q", c.name, got)
+		}
+	}
 }

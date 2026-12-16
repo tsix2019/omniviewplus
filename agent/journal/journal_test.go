@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/tsix2019/omniviewplus/agent/execx/execxtest"
@@ -259,12 +260,21 @@ func TestReaderStatus(t *testing.T) {
 	if r := (&Reader{Runner: &execxtest.FakeStreamer{Missing: true}, CanRead: yes}); r.Available() || r.Status() != "journalctl not found" {
 		t.Fatalf("missing journalctl: %q", r.Status())
 	}
-	// Under P5-a only the install flag grants the group, so the remedy names it.
-	if r := (&Reader{Runner: &execxtest.FakeStreamer{}, CanRead: no}); r.Available() ||
-		!strings.Contains(r.Status(), "systemd-journal") || !strings.Contains(r.Status(), "--enable-journal") {
+	// The remedy depends on the install type (the caller's Hint); without one
+	// the text still names the group.
+	if r := (&Reader{Runner: &execxtest.FakeStreamer{}, CanRead: no}); r.Available() || r.Status() != ErrNoAccess.Error() ||
+		!strings.Contains(r.Status(), "systemd-journal") {
 		t.Fatalf("no permission: %q", r.Status())
 	}
-	if r := (&Reader{Runner: &execxtest.FakeStreamer{}, CanRead: yes}); !r.Available() || r.Status() != StatusAvailable {
+	hint := func() string { return "re-run the install script with --enable-journal" }
+	if r := (&Reader{Runner: &execxtest.FakeStreamer{}, CanRead: no, Hint: hint}); r.Available() ||
+		r.Status() != ErrNoAccess.Error()+": re-run the install script with --enable-journal" {
+		t.Fatalf("no permission, with hint: %q", r.Status())
+	}
+	if r := (&Reader{Runner: &execxtest.FakeStreamer{}, CanRead: no, Hint: func() string { return "" }}); r.Status() != ErrNoAccess.Error() {
+		t.Fatalf("no permission, empty hint: %q", r.Status())
+	}
+	if r := (&Reader{Runner: &execxtest.FakeStreamer{}, CanRead: yes, Hint: func() string { panic("hint asked although readable") }}); !r.Available() || r.Status() != StatusAvailable {
 		t.Fatalf("available: %q", r.Status())
 	}
 	if r := (&Reader{Runner: &execxtest.FakeStreamer{}}); !r.Available() {
@@ -281,17 +291,18 @@ func TestReaderStatus(t *testing.T) {
 func TestReaderRefusesWithoutAccess(t *testing.T) {
 	fs := fixtureStreamer(t, "")
 	readable := false
-	r := &Reader{Runner: fs, CanRead: func() bool { return readable }}
+	r := &Reader{Runner: fs, CanRead: func() bool { return readable }, Hint: func() string { return "fix it" }}
 	for _, follow := range []bool{false, true} {
-		if _, err := r.Logs(context.Background(), "", "", 10, follow); !errors.Is(err, ErrNoAccess) {
-			t.Fatalf("follow=%v: err = %v, want ErrNoAccess", follow, err)
+		_, err := r.Logs(context.Background(), "", "", 10, follow)
+		if err == nil || err.Error() != ErrNoAccess.Error()+": fix it" {
+			t.Fatalf("follow=%v: err = %v, want ErrNoAccess's text with the hint", follow, err)
 		}
+	}
+	if _, err := (&Reader{Runner: fs, CanRead: func() bool { return false }}).Logs(context.Background(), "", "", 10, false); err != ErrNoAccess {
+		t.Fatalf("without a hint: err = %v, want ErrNoAccess", err)
 	}
 	if n := len(fs.Calls()); n != 0 {
 		t.Fatalf("%d commands started without access", n)
-	}
-	if msg := ErrNoAccess.Error(); !strings.Contains(msg, "--enable-journal") || len(msg) > 200 {
-		t.Fatalf("ErrNoAccess = %q: must name the remedy and fit the 200-byte error of a log chunk", msg)
 	}
 	readable = true
 	rc, err := r.Logs(context.Background(), "", "", 10, false)
@@ -464,5 +475,31 @@ func TestReaderBatchesBursts(t *testing.T) {
 	got := readLines(t, &all)
 	if n := strings.Count(in.String(), "\n") + 1; len(got) != n || got[n-1].Text != "last" {
 		t.Fatalf("got %d lines, want %d ending with \"last\"", len(got), n)
+	}
+}
+
+// journalctl failing (execx reports its exit status after the output) ends
+// the converted stream with that error, after the entries it did print, so
+// the viewer sees a failure instead of an empty or complete-looking log.
+func TestReaderPassesOnExitStatus(t *testing.T) {
+	failed := errors.New("journalctl exited with status 1")
+	fs := &execxtest.FakeStreamer{Open: func(string, []string) (io.ReadCloser, error) {
+		first := append(fixtureLines(t)[0], '\n')
+		return io.NopCloser(io.MultiReader(bytes.NewReader(first), iotest.ErrReader(failed))), nil
+	}}
+	rc, err := (&Reader{Runner: fs}).Logs(context.Background(), "", "", 10, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rc.Close()
+	out, err := io.ReadAll(rc)
+	if !errors.Is(err, failed) {
+		t.Fatalf("err = %v, want the exit status", err)
+	}
+	if got := readLines(t, bytes.NewReader(out)); !reflect.DeepEqual(got, fixtureWant[:1]) {
+		t.Fatalf("lines before the error = %+v", got)
+	}
+	if _, again := rc.Read(make([]byte, 8)); !errors.Is(again, failed) {
+		t.Fatalf("Read after the error: %v", again)
 	}
 }

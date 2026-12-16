@@ -17,10 +17,15 @@ type JournalBackend interface {
 	Logs(ctx context.Context, unit, priority string, tail uint32, follow bool) (io.ReadCloser, error)
 }
 
+// JournalNotBuilt says that this build has no journal reader (Options.Journal
+// is nil: a lite or non-Linux agent). diagnose shows it as it is; journal
+// requests are refused with it after "system logs are ".
+const JournalNotBuilt = "not available in this build (needs the full Linux agent)"
+
 const (
 	containerLogsDisabled = "container logs are disabled"
 	systemLogsDisabled    = "system logs are disabled"
-	systemLogsNotBuilt    = "system logs are not available in this build (needs the full Linux agent)"
+	systemLogsNotBuilt    = "system logs are " + JournalNotBuilt
 )
 
 // journalUnavailable is the reason sent for journal requests when system

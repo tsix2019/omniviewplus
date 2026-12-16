@@ -73,7 +73,7 @@ func journalStatus(s deepSettings) string {
 	}
 	b := journalBackend()
 	if b == nil {
-		return "not available in this build (needs the full Linux agent)"
+		return deep.JournalNotBuilt
 	}
 	if st, ok := b.(interface{ Status() string }); ok {
 		return st.Status()

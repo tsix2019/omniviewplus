@@ -39,8 +39,10 @@ var ErrInvalid = errors.New("journal: invalid unit or priority")
 // ErrNoAccess is returned by Logs when this process may not read the system
 // journal. journalctl would then show only the agent user's own entries
 // (none) and end like an empty journal, so the stream is refused instead.
-// The text is shown to the user as it is, so it names the remedy.
-var ErrNoAccess = errors.New("the agent user may not read the system journal (it needs the systemd-journal group: re-run the install script with --enable-journal)")
+// The text is shown to the user as it is. With a Reader.Hint (the remedy,
+// which depends on how the agent was installed) Logs returns a new error
+// with this text, ": " and the hint.
+var ErrNoAccess = errors.New("the agent user may not read the system journal (it needs the systemd-journal group)")
 
 // Args builds the journalctl argument list. unit and priority must already
 // be validated; empty values leave the option out.
@@ -207,6 +209,21 @@ type Reader struct {
 	// CanRead reports whether this process may read the system journal.
 	// nil means yes.
 	CanRead func() bool
+	// Hint, when set, says how to grant the access for this kind of install
+	// (for example "re-run the install script with --enable-journal"). It is
+	// asked only when CanRead says no, and its text follows ErrNoAccess's in
+	// Status and in the error of Logs.
+	Hint func() string
+}
+
+// noAccess is ErrNoAccess, or its text followed by the Hint.
+func (r *Reader) noAccess() error {
+	if r.Hint != nil {
+		if h := r.Hint(); h != "" {
+			return errors.New(ErrNoAccess.Error() + ": " + h)
+		}
+	}
+	return ErrNoAccess
 }
 
 // Status returns StatusAvailable, or the reason the journal cannot be read.
@@ -215,7 +232,7 @@ func (r *Reader) Status() string {
 		return "journalctl not found"
 	}
 	if r.CanRead != nil && !r.CanRead() {
-		return ErrNoAccess.Error()
+		return r.noAccess().Error()
 	}
 	return StatusAvailable
 }
@@ -235,7 +252,7 @@ func (r *Reader) Logs(ctx context.Context, unit, priority string, tail uint32, f
 		return nil, ErrInvalid
 	}
 	if r.CanRead != nil && !r.CanRead() {
-		return nil, ErrNoAccess
+		return nil, r.noAccess()
 	}
 	if tail > validate.MaxLogTail {
 		tail = validate.MaxLogTail

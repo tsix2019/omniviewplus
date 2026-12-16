@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/tsix2019/omniviewplus/agent/collector"
+	"github.com/tsix2019/omniviewplus/agent/deep"
 	"github.com/tsix2019/omniviewplus/internal/clock"
 	ovpv1 "github.com/tsix2019/omniviewplus/proto/ovp/v1"
 )
@@ -56,7 +57,7 @@ func TestJournalBackendPerBuild(t *testing.T) {
 		t.Fatalf("journalBackend() = %v, want a reader only in the full Linux build", b)
 	}
 	got := journalStatus(deepSettings{SystemLogs: true})
-	if !full && got != "not available in this build (needs the full Linux agent)" {
+	if !full && got != deep.JournalNotBuilt {
 		t.Fatalf("journalStatus = %q", got)
 	}
 	if full && got != "available" && !strings.HasPrefix(got, "the agent user may not read the system journal") && got != "journalctl not found" {
