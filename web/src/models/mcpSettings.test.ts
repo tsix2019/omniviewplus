@@ -25,6 +25,8 @@ describe('mcpSettings', () => {
       'claude mcp add --transport http omniviewplus https://mon.example.com/mcp --header "Authorization: Bearer YOUR_API_TOKEN"',
     )
     expect(docsUrl('zh-CN')).toBe('https://tsix2019.github.io/omniviewplus/zh/guide/mcp.html')
+    expect(docsUrl('zh-TW')).toBe('https://tsix2019.github.io/omniviewplus/zh-TW/guide/mcp.html')
+    expect(docsUrl('ja')).toBe('https://tsix2019.github.io/omniviewplus/guide/mcp.html')
     expect(docsUrl('en')).toBe('https://tsix2019.github.io/omniviewplus/guide/mcp.html')
   })
   it('keeps the site address equal to proto/meta SiteURL', () => {

@@ -5,6 +5,7 @@ import { useRouter } from 'vue-router'
 import FormField from '@/components/FormField.vue'
 import AuthFrame from '@/components/layout/AuthFrame.vue'
 import { errorText } from '@/composables/useErrorText'
+import { isLocale } from '@/i18n'
 import { useAuthStore } from '@/stores/auth'
 
 const USERNAME = /^[A-Za-z0-9_.-]{1,64}$/
@@ -35,7 +36,7 @@ async function submit(): Promise<void> {
     await auth.setup({
       username: form.username,
       password: form.password,
-      locale: locale.value === 'zh-CN' ? 'zh-CN' : 'en',
+      locale: isLocale(locale.value) ? locale.value : 'en',
       setup_code: form.code.trim(),
     })
     await router.replace({ name: 'overview' })

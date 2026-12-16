@@ -25,6 +25,12 @@ export function claudeCodeCommand(endpoint: string): string {
   return `claude mcp add --transport http omniviewplus ${endpoint} --header "Authorization: Bearer YOUR_API_TOKEN"`
 }
 
+// zh-TW has its own pages on the site; ja has none yet and falls back to English.
+function docsLocaleDir(locale: string): string {
+  if (locale === 'zh-TW') return 'zh-TW/'
+  return locale.startsWith('zh') ? 'zh/' : ''
+}
+
 export function docsUrl(locale: string): string {
-  return `${SITE_URL}${locale.startsWith('zh') ? 'zh/' : ''}guide/mcp.html`
+  return `${SITE_URL}${docsLocaleDir(locale)}guide/mcp.html`
 }

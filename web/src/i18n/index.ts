@@ -1,24 +1,54 @@
 import { createI18n } from 'vue-i18n'
 import en from './en.json'
+import ja from './ja.json'
 import zhCN from './zh-CN.json'
+import zhTW from './zh-TW.json'
 
-export const LOCALES = ['en', 'zh-CN'] as const
+// English is the source language. zh-TW is generated from zh-CN with OpenCC
+// and ja is machine-drafted; both may lack keys, which fall back to English.
+export const LOCALES = ['en', 'zh-CN', 'zh-TW', 'ja'] as const
 export type Locale = (typeof LOCALES)[number]
 
-// Each language is named in its own language, in both message files.
-export const LOCALE_LABEL_KEYS: Record<Locale, string> = { en: 'lang.en', 'zh-CN': 'lang.zhCN' }
+// Each language is named in its own language, in every message file.
+export const LOCALE_LABEL_KEYS: Record<Locale, string> = {
+  en: 'lang.en',
+  'zh-CN': 'lang.zhCN',
+  'zh-TW': 'lang.zhTW',
+  ja: 'lang.ja',
+}
 
-// pickLocale: the user's setting first, then the browser languages, then English.
+export function isLocale(v: string | null | undefined): v is Locale {
+  return (LOCALES as readonly string[]).includes(v ?? '')
+}
+
+// browserLocale maps one BCP 47 tag. Chinese is split by script first
+// (zh-Hans-HK is Simplified), then by region (zh-TW, zh-HK, zh-MO).
+function browserLocale(tag: string): Locale | null {
+  const parts = tag.toLowerCase().split('-')
+  switch (parts[0]) {
+    case 'zh':
+      if (parts.includes('hant')) return 'zh-TW'
+      if (parts.includes('hans')) return 'zh-CN'
+      return parts.some((p) => p === 'tw' || p === 'hk' || p === 'mo') ? 'zh-TW' : 'zh-CN'
+    case 'ja':
+      return 'ja'
+    case 'en':
+      return 'en'
+    default:
+      return null
+  }
+}
+
+// pickLocale: the user's setting first ("" follows the browser), then the
+// browser languages in order, then English.
 export function pickLocale(user: string | null | undefined, browser: readonly string[]): Locale {
-  if (user === 'en' || user === 'zh-CN') return user
+  if (isLocale(user)) return user
   for (const tag of browser) {
-    const l = tag.toLowerCase()
-    if (l.startsWith('zh')) return 'zh-CN'
-    if (l.startsWith('en')) return 'en'
+    const l = browserLocale(tag)
+    if (l) return l
   }
   return 'en'
 }
-
 export function browserLanguages(): readonly string[] {
   if (typeof navigator === 'undefined') return []
   return navigator.languages && navigator.languages.length > 0 ? navigator.languages : [navigator.language]
@@ -29,7 +59,10 @@ export function createAppI18n(locale: Locale) {
     legacy: false,
     locale,
     fallbackLocale: 'en',
-    messages: { en, 'zh-CN': zhCN },
+    messages: { en, 'zh-CN': zhCN, 'zh-TW': zhTW, ja },
+    // zh-TW and ja may lack keys on purpose: they fall back to English.
+    missingWarn: false,
+    fallbackWarn: false,
   })
 }
 

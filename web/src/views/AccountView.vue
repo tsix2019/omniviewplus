@@ -21,7 +21,7 @@ import { confirmAction } from '@/composables/useConfirm'
 import { errorText, notifyError } from '@/composables/useErrorText'
 import { useFieldErrors } from '@/composables/useFieldErrors'
 import { setTheme, themePref, type ThemePref } from '@/composables/useTheme'
-import { LOCALE_LABEL_KEYS } from '@/i18n'
+import { LOCALE_LABEL_KEYS, LOCALES } from '@/i18n'
 import { readOidcQuery } from '@/models/sso'
 import { hasErrors, intInRange, maxLength, required, type FormErrors } from '@/models/validation'
 import { useAuthStore } from '@/stores/auth'
@@ -256,8 +256,7 @@ onMounted(() => {
         <FormField v-slot="f" :label="t('account.language')" :hint="t('account.languageHint')">
           <select :id="f.id" v-model="localeChoice" class="select" :aria-describedby="f.describedby">
             <option value="">{{ t('account.languageAuto') }}</option>
-            <option value="en">{{ t(LOCALE_LABEL_KEYS.en) }}</option>
-            <option value="zh-CN">{{ t(LOCALE_LABEL_KEYS['zh-CN']) }}</option>
+            <option v-for="l in LOCALES" :key="l" :value="l">{{ t(LOCALE_LABEL_KEYS[l]) }}</option>
           </select>
         </FormField>
         <div class="stack">
