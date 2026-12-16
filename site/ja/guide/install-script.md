@@ -6,7 +6,7 @@
 
 ハブは、自身のアドレスを埋め込んだエージェント用のインストールスクリプトを 2 つ配信します。
 
-- `https://<hub>/install.sh`：Linux と macOS 用（POSIX `sh`）
+- `https://<hub>/install.sh`：Linux、macOS、FreeBSD 用（POSIX `sh`）
 - `https://<hub>/install.ps1`：Windows 用（PowerShell）
 
 完全なコマンドをいちばん簡単に得るには、パネルの **Settings → Devices → Add device** を使います。
@@ -35,7 +35,7 @@ OpenWrt では、スクリプトは既定で、署名付きの OmniViewPlus パ�
 
 ### 検証済みのプラットフォーム {#tested-platforms}
 
-systemd と Docker の経路は CI と自動テストで動作を確認しています。Windows サービス、launchd、procd、OpenRC のインストール経路は、このリリースではまだ実際のシステムでテストしていません。OpenWrt では、パッケージフィードからのインストール（自動テストが OpenWrt x86_64 のコンテナで実行します）と単体のバイナリのどちらも、実際のルーターではテストしていません（[検証状況](/guide/install-openwrt#verification-status) を参照）。報告を歓迎します。Issue を作成してください。
+systemd と Docker の経路は CI と自動テストで動作を確認しています。Windows サービス、launchd、procd、OpenRC、FreeBSD rc.d のインストール経路は、このリリースではまだ実際のシステムでテストしていません。OpenWrt では、パッケージフィードからのインストール（自動テストが OpenWrt x86_64 のコンテナで実行します）と単体のバイナリのどちらも、実際のルーターではテストしていません（[検証状況](/guide/install-openwrt#verification-status) を参照）。報告を歓迎します。Issue を作成してください。
 
 ### スクリプトのオプション {#script-options}
 
@@ -104,6 +104,7 @@ root のシェルでは、`OVP_TOKEN` を export して sudo なしで `sh -s --
 | procd（OpenWrt、単体のバイナリ） | `/etc/init.d/ovp-agent`（respawn 付き） | `root` |
 | procd（OpenWrt、パッケージ） | パッケージ `omniviewplus-agent` の `/etc/init.d/omniviewplus`（respawn 付き） | `root` |
 | launchd（macOS） | `/Library/LaunchDaemons/com.tsix2019.omniviewplus.agent.plist` | `root` |
+| rc.d（FreeBSD） | `/usr/local/etc/rc.d/ovp_agent`。エージェントを `daemon(8)` の下で実行します。[FreeBSD](/guide/install-freebsd) を参照 | 専用ユーザー `ovp-agent` |
 
 ### ファイルの配置場所 {#where-the-files-go}
 
@@ -114,6 +115,7 @@ root のシェルでは、`OVP_TOKEN` を export して sudo なしで `sh -s --
 | procd（OpenWrt、単体のバイナリ） | `/usr/bin/ovp-agent` | `/etc/ovp-agent/config.yaml` | `/etc/ovp-agent`（再起動後も残るように） |
 | procd（OpenWrt、パッケージ） | `/usr/bin/ovp-agent` | `/etc/config/omniviewplus`（UCI） | `/etc/omniviewplus` |
 | launchd（macOS） | `/usr/local/bin/ovp-agent` | `/usr/local/etc/ovp-agent/config.yaml` | `/usr/local/var/ovp-agent` |
+| rc.d（FreeBSD） | `/opt/ovp-agent/ovp-agent`、所有者はサービスユーザー（`/usr/local/bin/ovp-agent` としてもリンク） | `/usr/local/etc/ovp-agent/config.yaml` | `/var/db/ovp-agent` |
 
 設定ファイルにはトークンが含まれるので、読めるのは `root` と、systemd と OpenRC ではサービスユーザーだけです。システムに対応するサービスマネージャーがない場合、`ovp-agent install` はメッセージを表示して停止します。その場合は、自分で用意したスーパーバイザーから `ovp-agent run` を実行してください。
 

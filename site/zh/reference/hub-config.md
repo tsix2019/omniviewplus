@@ -31,7 +31,7 @@
 | `OVP_DATA_DIR` | `data_dir` | `--data-dir` | Linux 为 `/var/lib/ovp-hub`，Docker 为 `/data`，macOS 为 `/usr/local/var/ovp-hub`，Windows 为 `%ProgramData%\OmniViewPlus\hub` | 存放数据库、主密钥、备份和采集端二进制的目录；创建首个管理员之前还存放一次性安装码 |
 | `OVP_RETENTION_RAW` | `retention.raw` | `--retention-raw` | `24h` | 原始样本和原始探测结果的保留时间，不得短于 `2h` |
 | `OVP_RETENTION_1M` | `retention.m1` | `--retention-1m` | `168h` | 1 分钟均值的保留时间，不得短于 `48h` |
-| `OVP_RETENTION_1H` | `retention.h1` | `--retention-1h` | `8760h` | 1 小时均值的保留时间，不得短于 `retention.m1` |
+| `OVP_RETENTION_1H` | `retention.h1` | `--retention-1h` | `8760h` | 1 小时均值的保留时间，不得短于 `retention.m1`。[异常检测规则](/zh/guide/alerts#anomaly-rules)需要两周以上的小时均值，[定期报告](/zh/guide/reports#发送时间)要与上一周期比较，所以短于 15 天（`360h`）时两者都不完整，服务端启动时记一条警告 |
 | `OVP_RETENTION_ALERTS` | `retention.alerts` | `--retention-alerts` | `2160h` | 已恢复告警的保留时间，必须大于 0 |
 | `OVP_RETENTION_AUDIT` | `retention.audit` | `--retention-audit` | `4320h` | 审计日志的保留时间，必须大于 0 |
 | `OVP_RETENTION_CLIENTS` | `retention.clients` | `--retention-clients` | `720h` | 路由器按设备流量的保留时间，包括 `client.*` 序列和路由器的客户端列表。超过这个时间没有出现的客户端连同其 MAC 地址一起删除。至少 `1h`。它只会缩短历史：样本保留的时间不会超过 `retention.raw`、`retention.m1` 和 `retention.h1` 允许的长度。见 [OpenWrt 按设备流量](/zh/guide/router-clients#保留期) |

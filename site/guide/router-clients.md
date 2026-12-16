@@ -65,6 +65,7 @@ The label of each series is the client's MAC address. These metrics can be read 
 - Each reading reports the **64 busiest clients** of the router. The agent reads at most 4096 MAC addresses from one `nlbw` run, so the client count a router reports is at most 4096 as well.
 - The hub stores at most 1024 client series per router (256 clients, four series each). Beyond that, the series of new clients are not stored until older clients expire (see [Retention](#retention)). Ordinary metrics of the router are not affected.
 - The list holds the clients seen in the last 24 hours, at most 256, active ones first. A client whose last rate is older than 3 minutes counts as inactive.
+- Clients are told apart by their MAC address. Phones and laptops with a private (randomized) Wi-Fi address use a new MAC address per network and may change it from time to time, so one device can appear as several clients. On a busy network such devices fill the 256-client and 1024-series limits faster.
 
 ## MAC address masking {#mac-masking}
 

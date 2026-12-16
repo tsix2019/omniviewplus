@@ -17,7 +17,7 @@ A rule has these fields:
 | Label | For metrics that have several series (mount points, network interfaces, disks, CPU cores). Empty means the total or unlabelled series. `*` evaluates every label separately |
 | Operator | `>` or `<`. For `anomaly` rules: `>` watches for unusually high values, `<` for unusually low ones; `direction_both` watches both |
 | Threshold | The value that triggers the alert. For `offline` rules it is the number of seconds without a report; for `probe` rules it is the number of consecutive failures; for `anomaly` rules it is the sensitivity, 1 to 10 standard deviations (default 3) |
-| Recovery threshold | The value the metric must cross before the alert resolves. Empty means the alert resolves as soon as the threshold is no longer crossed. `anomaly` rules have none: they recover at the sensitivity minus 1 |
+| Recovery threshold | The value the metric must cross before the alert resolves. Empty means the alert resolves as soon as the threshold is no longer crossed. `anomaly` rules have none: they recover at the sensitivity minus 1, or at half the sensitivity when it is below 2 |
 | Duration | How many seconds the condition must hold before the alert fires |
 | Severity | `info`, `warning` or `critical` |
 | Repeat | Seconds between reminders while the alert stays active. `0` sends one notification only. The default rules use 1800 |
@@ -73,8 +73,9 @@ From v0.7 a rule can also alert when a value is unusual for the time of the week
 **The baseline.** The hub learns what is usual from the series itself: its hourly averages at the same hour of the same weekday, and the hour before and after it, in each of the past 4 weeks, so at most 12 values. From them it takes the mean and the standard deviation. The hours are UTC hours, so where daylight saving time applies, the local hour moves by one at a clock change; the neighbouring hours soften this. The baseline is computed once an hour and kept in memory; nothing new is stored.
 
 - A series needs at least 6 of these values before it is judged. One week gives at most 3, so a new series, or a new rule on a series without history, raises no alert for **about two weeks of hourly data**. Gaps in the history (a device that was off) make this longer.
+- The hourly averages must be kept long enough. The baseline reaches 4 weeks back, and a series needs more than two weeks of them before it is judged at all. With [`retention.h1`](/reference/hub-config#storage-and-retention) shorter than 15 days (`360h`), anomaly rules never judge anything. The hub accepts such a value, because small devices may need it, but logs a warning at startup.
 - The value that is judged is the mean of the last five complete minutes.
-- **Sensitivity** (the `threshold`, 1 to 10, default 3) says how many standard deviations count as unusual. The alert goes to pending when the value is outside mean ± sensitivity × σ, fires once that has held for the rule's duration (`duration_sec`, at least 60 seconds, default 900), and recovers once the value is back within mean ± (sensitivity − 1) × σ. Between the two bands nothing changes. A lower sensitivity alerts more often.
+- **Sensitivity** (the `threshold`, 1 to 10, default 3) says how many standard deviations count as unusual. The alert goes to pending when the value is outside mean ± sensitivity × σ, fires once that has held for the rule's duration (`duration_sec`, at least 60 seconds, default 900), and recovers once the value is back within mean ± (sensitivity − 1) × σ. Below sensitivity 2 the recovery band is mean ± (sensitivity ÷ 2) × σ instead, so at sensitivity 1 it is mean ± 0.5 × σ and the alert can still recover. Between the two bands nothing changes. A lower sensitivity alerts more often.
 - **Direction**: `op` `>` watches the high side only, `op` `<` the low side only, and `direction_both` `true` both sides. In the panel this is the **Direction** field (unusually high only, unusually low only, both directions).
 - `recover_threshold` is not used and is stored empty. Label, scope, severity, repeat, channels, escalation, silences and acknowledgement work as for metric rules.
 - With fewer than 6 values or no recent minute data, the series is not judged and its alert keeps its state: it neither fires nor resolves, as with **no data** for metric rules.
@@ -101,9 +102,11 @@ The floors are deliberately coarse: anomaly rules are for real changes of behavi
 - states: `wan.up`, `wan.mwan3_online`, `smart.health`, `pool.health`, `container.state`;
 - values that only grow or count down: `uptime`, `net.rx_total`, `net.tx_total`, `smart.power_on_hours`, `smart.reallocated`, `smart.media_errors`, `smart.wear_pct`, `container.restarts`, `traffic.used`, `traffic.days_left`.
 
-Use a metric rule for them. The panel's metric list is the same short list as for metric rules; other metrics can be watched through the API.
+Use a metric rule for them. The panel's metric list is the same short list as for metric rules; other metrics can be watched through the API. Per-client router metrics (`client.*`) are refused for every kind of rule (see [Per-client traffic](/guide/router-clients#what-is-protected)).
 
 **What an alert says.** An anomaly alert names the value, the expected range and the mean, for example `cpu.usage = 71.3 (baseline mean 42, expected 31.51 to 52.49, sensitivity 3)` in notifications. In the API its `facts` carry `sensitivity`, `mean`, `lo` and `hi` (rounded to two decimals) and `direction_both` when it is set, besides the metric, label, operator and duration; the **Alerts** page and the phone app phrase them in your language (see [Alert text and language](#alert-text)).
+
+**Not verified.** The baseline, the bands, the noise floors and the refusals are covered by automated tests. Not checked: anomaly rules on a real week or more of data, a small router's `mem.used`, the rule dialog in a browser, anomaly alerts in the phone app on a phone, and the first week after a daylight saving change. The checklist is [docs/verification/p5-anomaly.md](https://github.com/tsix2019/omniviewplus/blob/main/docs/verification/p5-anomaly.md) (in Chinese).
 
 ## How an alert moves through its states
 

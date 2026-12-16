@@ -13,7 +13,7 @@ These steps follow the FreeBSD build and the vendors' documentation, but **nobod
 | OPNsense 26.7 | FreeBSD 15.1 | Not verified |
 | pfSense CE 2.8 / 2.9 | FreeBSD 15.0 / 16.0 development snapshots | Not verified |
 
-Only amd64. The version numbers come from the vendors' release pages (see below) and may change; the agent needs FreeBSD 14 or 15 underneath.
+Only amd64. The version numbers come from the vendors' release pages (see below) and may change. The agent is built for FreeBSD 14 and 15. pfSense CE 2.9 is based on a FreeBSD 16.0 development snapshot, which is outside that range: the agent may or may not run there, so prefer pfSense CE 2.8.
 
 ## Install
 

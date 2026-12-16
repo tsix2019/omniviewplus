@@ -13,7 +13,7 @@ pfSense 和 OPNsense 是基于 FreeBSD 的防火墙发行版，所以要装的�
 | OPNsense 26.7 | FreeBSD 15.1 | 未验证 |
 | pfSense CE 2.8 / 2.9 | FreeBSD 15.0 / 16.0 开发快照 | 未验证 |
 
-只有 amd64。版本号来自厂商的发布页（见下），可能变化；采集端要求底层是 FreeBSD 14 或 15。
+只有 amd64。版本号来自厂商的发布页（见下），可能变化。采集端是为 FreeBSD 14 和 15 构建的。pfSense CE 2.9 基于 FreeBSD 16.0 的开发快照，不在这个范围内，采集端在上面能不能运行没有把握，能选时请用 pfSense CE 2.8。
 
 ## 安装步骤
 
