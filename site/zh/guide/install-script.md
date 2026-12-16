@@ -48,6 +48,7 @@ systemd 和 Docker 路径由 CI 与自动化测试覆盖。Windows 服务、laun
 | `--enable-docker` | 允许采集端使用容器运行时的套接字，用于容器指标和日志。只对 systemd 生效。会让采集端等同于 root，见[容器与 SMART 数据的访问权限](/zh/reference/agent-config#privileges) |
 | `--enable-smart` | 允许采集端用 `smartctl` 读取 SMART 数据。只对 systemd 生效。会让采集端等同于 root，见[容器与 SMART 数据的访问权限](/zh/reference/agent-config#privileges) |
 | `--disable-docker`、`--disable-smart` | 收回授权。选择保存在配置文件里，所以不带这几个参数运行时会保留之前的授权 |
+| `--enable-journal` | 让采集端的服务用户读取系统日志（加入 `systemd-journal` 组），用于「日志」标签页；采集端还要设置 `OVP_SYSTEM_LOGS=true`，服务端才能请求日志。只对 systemd 生效。可读取所有系统日志，但不会让采集端等同于 root，见[系统日志](/zh/reference/agent-config#system-logs)。`--enable-journal=false` 和 `--disable-journal` 收回授权 |
 | `--probe-write` | 允许多步骤探测发送 `POST`、`PUT`、`DELETE` 请求、请求体和提取的值；不开启时只发送 `GET` 和 `HEAD`。对所有服务管理器都生效。`--probe-write=false` 关闭；不带这个参数运行时保留已保存的选择。见[探测中的写请求](/zh/reference/agent-config#probe-write) |
 | `--insecure-download` | 允许用 BusyBox `wget` 下载 `https` 地址，它不校验证书。不推荐 |
 | `--dry-run` | 只打印将要执行的操作，不做任何改动 |

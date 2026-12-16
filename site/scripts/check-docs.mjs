@@ -131,6 +131,9 @@ const AGENT_CODE_EXTRA = [
   // phase 3, plan 1: the status file and the router collector's WAN ping targets.
   'OVP_STATUS_FILE', '--status-file', 'status_file',
   'OVP_WAN_PING_TARGETS', '--wan-ping-targets', 'wan_ping_targets',
+  // phase 5, plan 1: system logs (the systemd journal) and the install-time group grant.
+  'OVP_SYSTEM_LOGS', '--system-logs', 'system_logs', '--enable-journal', 'enable_journal',
+  'logs.journal', 'journal.logs', 'GET /api/v1/devices/{id}/logs/journal',
 ]
 
 // Options of hub/installer/install.sh that take no value (the ones with a
@@ -138,6 +141,8 @@ const AGENT_CODE_EXTRA = [
 // the reason for this list: the install-script page must name all of them.
 const INSTALL_SCRIPT_FLAGS = [
   '--no-service', '--enable-docker', '--enable-smart', '--disable-docker', '--disable-smart',
+  // phase 5, plan 1: the system log viewer (p5-01).
+  '--enable-journal', '--disable-journal',
   '--uninstall', '--insecure-download', '--dry-run', '--probe-write',
   // phase 3, plan 2: OpenWrt (install from the feed or not; remove the configuration too).
   '--no-feed', '--purge',

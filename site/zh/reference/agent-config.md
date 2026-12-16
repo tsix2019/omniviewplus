@@ -39,6 +39,7 @@
 | `OVP_DOCKER_HOST` | `--docker-host` | `docker_host` | `unix:///var/run/docker.sock` | `containers` 采集器和容器日志使用的容器运行时套接字。Podman 请填它的兼容套接字，例如 `unix:///run/podman/podman.sock`（尚未用 Podman 验证） |
 | `OVP_SMARTCTL` | `--smartctl` | `smartctl` | 空（在 `PATH` 中查找 `smartctl`） | `smart` 采集器使用的 `smartctl` 可执行文件路径 |
 | `OVP_CONTAINER_LOGS` | `--container-logs` | `container_logs` | `true` | 设为 `false` 时采集端不提供容器日志，并拒绝服务端的日志请求 |
+| `OVP_SYSTEM_LOGS` | `--system-logs` | `system_logs` | `false` | 允许服务端按需实时读取本机的 systemd 日志（设备详情页的「日志」标签页）。日志可能包含敏感信息，所以默认关闭。需要 Linux 上使用 systemd 的完整版（不是精简版）采集端。见[系统日志](#system-logs) |
 | `OVP_PROBE_WRITE` | `--probe-write` | `probe_write` | `false` | 允许多步骤探测发送 `POST`、`PUT`、`DELETE` 请求、请求体以及从前面步骤提取的值，见[探测中的写请求](#probe-write) |
 | `OVP_STATUS_FILE` | `--status-file` | `status_file` | 空 | 每 30 秒及状态变化时把采集端的连接状态以 JSON 写入该文件；为空时不写。OpenWrt 包设为 `/var/run/ovp-agent/status.json`。Windows 不支持：在 Windows 上该设置被忽略并记录一条警告。见[运行状态文件](#status-file) |
 | `OVP_WAN_PING_TARGETS` | `--wan-ping-targets` | `wan_ping_targets` | `223.5.5.5,1.1.1.1` | 路由器采集器：每 30 秒经每个 WAN 接口 ping 这些 IP（最多 4 个，每个 3 包）；不接受主机名。只在 Linux 上使用和校验 |
@@ -151,6 +152,19 @@ log_level: info
 - 一个采集端同时最多提供 4 路日志，每路最长 30 分钟，`tail` 最多先发送 1000 行已有的日志。日志被关闭后，采集端停止读取。
 - 采集端只读：它只对 Docker Engine API 发送 `GET` 请求，服务端给出的容器名经过校验后才会出现在请求路径中。
 - 设为 `OVP_CONTAINER_LOGS=false` 时，采集端不提供日志，服务端返回 `409 capability_missing`。
+
+## 系统日志 {#system-logs}
+
+设置 `OVP_SYSTEM_LOGS=true` 后，operator 可以在服务端实时查看一台机器的 systemd 日志：`GET /api/v1/devices/{id}/logs/journal` 返回 server-sent events，设备详情页在「日志」标签页里显示它们。采集端自己执行 `journalctl -o json --no-pager`（不经过 shell）并转发条目，服务端清洗后再转给浏览器，不保存任何内容。系统日志目前只在 Docker 容器里测试过，还没有在真实主机上验证（见[验证清单](https://github.com/tsix2019/omniviewplus/blob/main/docs/verification/p5-journal.md)）；需要真机的部分在清单里标为未验证。
+
+- **默认关闭。** 不设 `OVP_SYSTEM_LOGS=true` 时采集端不提供系统日志（`ovp-agent diagnose` 输出 `system logs: disabled (set OVP_SYSTEM_LOGS=true to enable)`，能力里没有 `logs.journal`），服务端返回 `409 capability_missing`。这个设置由 `ovp-agent run` 读取，不能从服务端打开。
+- **读取日志需要一个组。** 只有 `systemd-journal` 组里的用户才能读取系统日志。安装时带上 `--enable-journal`（安装脚本接受 `--enable-journal`、`--enable-journal=<true|false>` 和 `--disable-journal`；`ovp-agent install` 接受 `--enable-journal` 和 `--enable-journal=false`），该组存在时会在 systemd 单元里加上 `SupplementaryGroups=systemd-journal`。选择以 `enable_journal` 保存在配置文件里，之后的安装会保留它，用 `--disable-journal` 收回。这和 `OVP_SYSTEM_LOGS` 是两项独立的授权：设置决定服务端能不能请求，组决定采集端读不读得到。没有这个组时，`diagnose` 输出 `system logs: the agent user may not read the system journal (it needs the systemd-journal group: …)`，并且不提供该能力。以 root 运行 `diagnose` 时，即使服务用户不在这个组里也会显示 `available`，所以请以该用户检查，或用 `systemctl cat ovp-agent` 查看单元。
+- **这个组允许什么。** 这个组可以读取本机的所有系统日志，其中可能有密钥，例如命令行里的令牌或连接串。它不会像 `--enable-docker`、`--enable-smart` 那样让采集端等同于 root。这个参数只改 systemd 单元：OpenRC 下采集端不带这项权限，procd（OpenWrt）和 launchd 下采集端本来就以 root 运行。软件包安装和 Docker 镜像里，由软件包或容器的设置决定采集端能读什么，这些参数不适用。
+- **不支持：** 精简版（`ovp_lite`），以及 Linux 以外系统上的采集端。这时 `diagnose` 输出 `system logs: not available in this build (needs the full Linux agent)`。机器上需要有 systemd 和 `journalctl`。
+- **谁能打开。** operator 角色，通过已登录的会话或带 `write` 范围的 API 令牌；viewer 和 `read` 令牌会被拒绝（`403`）。和容器日志一样，会话只能从面板本身使用（否则 `403 event_stream_required`），脚本和 `curl` 要用 `write` 范围的令牌。每次打开都写入审计日志（动作 `journal.logs`，含 unit、priority、tail、follow）。
+- **与容器日志共用的限制：** 每个采集端同时最多 4 个日志流，容器日志与系统日志合计（超出时 `429 too_many_streams`）；一个流最长 30 分钟；`tail` 最多先发送 1000 条已有的日志。流关闭后采集端停止读取。
+- **过滤。** 查询参数 `unit`（单元名，例如 `ssh.service`）、`priority`（`emerg` 到 `debug`，表示该级别及更严重的级别）、`tail` 和 `follow`。单元名在服务端和采集端各按严格的规则检查一次，不可能变成 `journalctl` 的选项。
+- 采集端需要带这个功能的版本（0.7 及以上），服务端也要是对应版本。`system_logs` 和 `enable_journal` 为 `false` 时不写进配置文件，和其他需要授权的键一样（见[配置文件与旧版采集端](#older-agents)）。
 
 ## 探测白名单
 
