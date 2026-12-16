@@ -3174,15 +3174,20 @@ components:
         Structured facts of an alert. Fields that do not apply to the alert's kind are absent.
         metric, label and probe_target come from users or agents and must be shown as plain text.
       properties:
-        metric: { type: string, description: 'metric: the rule''s metric.' }
-        label: { type: string, description: 'metric: the series label; absent for the unlabelled series.' }
-        op: { type: string, enum: ['>', '<'], description: 'metric: the comparison.' }
+        metric: { type: string, description: 'metric, anomaly: the rule''s metric.' }
+        label: { type: string, description: 'metric, anomaly: the series label; absent for the unlabelled series.' }
+        op: { type: string, enum: ['>', '<'], description: 'metric: the comparison; anomaly: the side watched (high for >, low for <) unless direction_both.' }
         threshold: { type: number, format: double, description: 'metric: the value threshold; offline: the effective threshold in seconds.' }
-        duration_sec: { type: integer, description: 'metric: how long the condition had to hold; absent for 0.' }
+        duration_sec: { type: integer, description: 'metric, anomaly: how long the condition had to hold; absent for 0.' }
         gap_sec: { type: integer, format: int64, description: 'offline: seconds without a report when the alert fired.' }
         probe_kind: { type: string, description: 'probe: the probe kind.' }
         probe_target: { type: string, description: 'probe: the probe target; absent for kinds without one.' }
         failures: { type: integer, description: 'probe: failures in a row.' }
+        direction_both: { type: boolean, description: 'anomaly: true when deviations on both sides of the baseline are reported; absent otherwise.' }
+        sensitivity: { type: number, format: double, description: 'anomaly: the rule''s sensitivity, in standard deviations.' }
+        mean: { type: number, format: double, description: 'anomaly: the baseline mean, rounded to two decimals.' }
+        lo: { type: number, format: double, description: 'anomaly: the low end of the expected range (mean - sensitivity x sigma), rounded to two decimals.' }
+        hi: { type: number, format: double, description: 'anomaly: the high end of the expected range (mean + sensitivity x sigma), rounded to two decimals.' }
     AlertList:
       type: object
       required: [items, next_cursor]

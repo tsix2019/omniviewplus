@@ -48,6 +48,12 @@ func (e *Engine) evalOnce(ctx context.Context) error {
 		probesByDev[p.DeviceID] = append(probesByDev[p.DeviceID], p)
 	}
 	inGrace := now.Sub(e.startedAt) < startupGrace
+	effs := make([][]store.AlertRule, len(devices))
+	for i := range devices {
+		effs[i] = effectiveRules(rules, &devices[i])
+	}
+	// Anomaly rules read SQLite; do it before taking the lock (C6).
+	anomalies := e.prefetchAnomalies(ctx, nowMS, devices, effs)
 
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -55,8 +61,8 @@ func (e *Engine) evalOnce(ctx context.Context) error {
 	for i := range devices {
 		dev := &devices[i]
 		sil := silenced(silences, dev, 0, now)
-		eff := effectiveRules(rules, dev)
-		// Metric rules are evaluated one by one. Offline and probe alerts have
+		eff := effs[i]
+		// Metric and anomaly rules are evaluated one by one. Offline and probe alerts have
 		// dedup keys without a rule id (one alert per device or per probe), so
 		// of several such rules at the same level the strictest one decides.
 		var offline, probe *store.AlertRule
@@ -65,6 +71,8 @@ func (e *Engine) evalOnce(ctx context.Context) error {
 			switch r.Kind {
 			case "metric":
 				e.evalMetric(ctx, nowMS, dev, r, sil, live)
+			case "anomaly":
+				e.evalAnomaly(ctx, nowMS, dev, r, sil, live, anomalies)
 			case "offline":
 				offline = stricter(offline, r)
 			case "probe":

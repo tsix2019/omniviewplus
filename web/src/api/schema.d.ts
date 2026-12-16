@@ -2293,12 +2293,12 @@ export interface components {
         };
         /** @description Structured facts of an alert. Fields that do not apply to the alert's kind are absent. metric, label and probe_target come from users or agents and must be shown as plain text. */
         AlertFacts: {
-            /** @description metric: the rule's metric. */
+            /** @description metric, anomaly: the rule's metric. */
             metric?: string;
-            /** @description metric: the series label; absent for the unlabelled series. */
+            /** @description metric, anomaly: the series label; absent for the unlabelled series. */
             label?: string;
             /**
-             * @description metric: the comparison.
+             * @description metric: the comparison; anomaly: the side watched (high for >, low for <) unless direction_both.
              * @enum {string}
              */
             op?: ">" | "<";
@@ -2307,7 +2307,7 @@ export interface components {
              * @description metric: the value threshold; offline: the effective threshold in seconds.
              */
             threshold?: number;
-            /** @description metric: how long the condition had to hold; absent for 0. */
+            /** @description metric, anomaly: how long the condition had to hold; absent for 0. */
             duration_sec?: number;
             /**
              * Format: int64
@@ -2320,6 +2320,28 @@ export interface components {
             probe_target?: string;
             /** @description probe: failures in a row. */
             failures?: number;
+            /** @description anomaly: true when deviations on both sides of the baseline are reported; absent otherwise. */
+            direction_both?: boolean;
+            /**
+             * Format: double
+             * @description anomaly: the rule's sensitivity, in standard deviations.
+             */
+            sensitivity?: number;
+            /**
+             * Format: double
+             * @description anomaly: the baseline mean, rounded to two decimals.
+             */
+            mean?: number;
+            /**
+             * Format: double
+             * @description anomaly: the low end of the expected range (mean - sensitivity x sigma), rounded to two decimals.
+             */
+            lo?: number;
+            /**
+             * Format: double
+             * @description anomaly: the high end of the expected range (mean + sensitivity x sigma), rounded to two decimals.
+             */
+            hi?: number;
         };
         AlertList: {
             items: components["schemas"]["Alert"][];

@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tsix2019/omniviewplus/hub/baseline"
 	"github.com/tsix2019/omniviewplus/hub/ingest"
 	"github.com/tsix2019/omniviewplus/hub/notify"
 	"github.com/tsix2019/omniviewplus/hub/store"
@@ -48,6 +49,12 @@ type Engine struct {
 	listSilences  func(ctx context.Context) ([]store.Silence, error)
 	listProbes    func(ctx context.Context, deviceID int64) ([]store.Probe, error)
 	recentProbeOK func(ctx context.Context, probeID int64, n int) ([]bool, error)
+	// minuteAvgs reads the current value of anomaly rules (store.MinuteAvgs).
+	minuteAvgs func(ctx context.Context, deviceID int64, metric, label string, fromMS, toMS int64) ([]float64, error)
+
+	// base holds the anomaly baselines of the current hour. It is safe for
+	// concurrent use and read before evalOnce takes mu (prefetchAnomalies).
+	base *baseline.Cache
 
 	mu     sync.Mutex
 	loaded bool
@@ -95,6 +102,8 @@ func NewEngine(st *store.Store, ing *ingest.Hub, n *notify.Dispatcher, bus *stre
 		listSilences:   st.ListSilences,
 		listProbes:     st.ListProbes,
 		recentProbeOK:  st.RecentProbeOK,
+		minuteAvgs:     st.MinuteAvgs,
+		base:           newBaselineCache(st),
 		states:         map[string]*state{},
 	}
 	// The escalator sends through e.n at the time of sending, so a sender

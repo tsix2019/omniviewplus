@@ -12,15 +12,23 @@ import (
 // Label, metric and probe target come from agents or users: the panel shows
 // them as plain text only.
 type Facts struct {
-	Metric      string   `json:"metric,omitempty"`       // metric
-	Label       string   `json:"label,omitempty"`        // metric
-	Op          string   `json:"op,omitempty"`           // metric: > or <
+	Metric      string   `json:"metric,omitempty"`       // metric, anomaly
+	Label       string   `json:"label,omitempty"`        // metric, anomaly
+	Op          string   `json:"op,omitempty"`           // metric: > or <; anomaly: the side watched unless direction_both
 	Threshold   *float64 `json:"threshold,omitempty"`    // metric; offline: seconds
-	DurationSec int      `json:"duration_sec,omitempty"` // metric
+	DurationSec int      `json:"duration_sec,omitempty"` // metric, anomaly
 	GapSec      int64    `json:"gap_sec,omitempty"`      // offline: seconds without a report
 	ProbeKind   string   `json:"probe_kind,omitempty"`   // probe
 	ProbeTarget string   `json:"probe_target,omitempty"` // probe
 	Failures    int      `json:"failures,omitempty"`     // probe: failures in a row
+
+	// Anomaly rules (phase 5): the baseline the value was judged against,
+	// rounded to two decimals as the detail text rounds them.
+	DirectionBoth bool     `json:"direction_both,omitempty"` // anomaly: both sides watched
+	Sensitivity   *float64 `json:"sensitivity,omitempty"`    // anomaly: the rule's threshold, in standard deviations
+	Mean          *float64 `json:"mean,omitempty"`           // anomaly: the baseline mean
+	Lo            *float64 `json:"lo,omitempty"`             // anomaly: the low end of the expected range
+	Hi            *float64 `json:"hi,omitempty"`             // anomaly: the high end of the expected range
 }
 
 // metricFacts describes a metric rule's alert on one label; the value itself
