@@ -25,7 +25,7 @@ import (
 	"github.com/tsix2019/omniviewplus/internal/probe"
 )
 
-type Retention struct{ Raw, M1, H1, Alerts, Audit time.Duration }
+type Retention struct{ Raw, M1, H1, Alerts, Audit, Clients time.Duration }
 
 type Backup struct {
 	Dir      string
@@ -155,6 +155,7 @@ var keys = []key{
 	{"retention.h1", "OVP_RETENTION_1H", "retention-1h", "retention of 1-hour samples (default 8760h)", setDuration(func(c *Config) *time.Duration { return &c.Retention.H1 })},
 	{"retention.alerts", "OVP_RETENTION_ALERTS", "retention-alerts", "retention of resolved alerts (default 2160h)", setDuration(func(c *Config) *time.Duration { return &c.Retention.Alerts })},
 	{"retention.audit", "OVP_RETENTION_AUDIT", "retention-audit", "retention of the audit log (default 4320h)", setDuration(func(c *Config) *time.Duration { return &c.Retention.Audit })},
+	{"retention.clients", "OVP_RETENTION_CLIENTS", "retention-clients", "retention of per-client router traffic (default 720h)", setDuration(func(c *Config) *time.Duration { return &c.Retention.Clients })},
 	{"min_free_mb", "OVP_MIN_FREE_MB", "min-free-mb", "pause sample writes below this much free disk space (default 200)", setInt(func(c *Config) *int { return &c.MinFreeMB })},
 	{"backup.dir", "OVP_BACKUP_DIR", "backup-dir", "backup directory (default <data_dir>/backups)", setString(func(c *Config) *string { return &c.Backup.Dir })},
 	{"backup.interval", "OVP_BACKUP_INTERVAL", "backup-interval", "scheduled backup interval, 0 disables (default 24h)", setDuration(func(c *Config) *time.Duration { return &c.Backup.Interval })},
@@ -200,7 +201,7 @@ func defaults(getenv func(string) string) *Config {
 		ReportInterval: 30 * time.Second,
 		Retention: Retention{
 			Raw: 24 * time.Hour, M1: 168 * time.Hour, H1: 8760 * time.Hour,
-			Alerts: 2160 * time.Hour, Audit: 4320 * time.Hour,
+			Alerts: 2160 * time.Hour, Audit: 4320 * time.Hour, Clients: 720 * time.Hour,
 		},
 		MinFreeMB:     200,
 		Backup:        Backup{Interval: 24 * time.Hour, Keep: 7},
@@ -368,6 +369,9 @@ func (c *Config) validate() error {
 	}
 	if c.Retention.Alerts <= 0 || c.Retention.Audit <= 0 {
 		return errors.New("retention.alerts and retention.audit must be positive")
+	}
+	if c.Retention.Clients < time.Hour {
+		return errors.New("retention.clients must be at least 1h")
 	}
 	if c.MinFreeMB < 0 {
 		return errors.New("min_free_mb must not be negative")

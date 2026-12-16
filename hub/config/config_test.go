@@ -30,7 +30,7 @@ func TestDefaults(t *testing.T) {
 	if c.ReportInterval != 30*time.Second {
 		t.Fatalf("ReportInterval = %v", c.ReportInterval)
 	}
-	want := Retention{Raw: 24 * time.Hour, M1: 168 * time.Hour, H1: 8760 * time.Hour, Alerts: 2160 * time.Hour, Audit: 4320 * time.Hour}
+	want := Retention{Raw: 24 * time.Hour, M1: 168 * time.Hour, H1: 8760 * time.Hour, Alerts: 2160 * time.Hour, Audit: 4320 * time.Hour, Clients: 720 * time.Hour}
 	if c.Retention != want {
 		t.Fatalf("Retention = %+v", c.Retention)
 	}

@@ -56,6 +56,9 @@ type Options struct {
 
 	// A retention of 0 keeps that data forever.
 	RetentionRaw, RetentionM1, RetentionH1, RetentionAlerts, RetentionAudit time.Duration
+	// RetentionClients is the separate retention of per-client router
+	// traffic (client.* series and the clients snapshot); 0 skips the step.
+	RetentionClients time.Duration
 
 	BackupDir      string
 	BackupInterval time.Duration // 0 disables scheduled backups
@@ -348,6 +351,11 @@ func (r *Runner) retention(ctx context.Context, now time.Time) error {
 	if r.o.RetentionAudit > 0 {
 		if _, err := st.DeleteAuditBefore(ctx, cutoff(r.o.RetentionAudit), retentionBatch); err != nil {
 			errs = append(errs, fmt.Errorf("maintenance: retention audit_log: %w", err))
+		}
+	}
+	if r.o.RetentionClients > 0 {
+		if _, err := st.DeleteClientDataBefore(ctx, cutoff(r.o.RetentionClients), retentionBatch); err != nil {
+			errs = append(errs, fmt.Errorf("maintenance: retention clients: %w", err))
 		}
 	}
 	return errors.Join(errs...)

@@ -484,19 +484,20 @@ func (a *app) serve(ctx context.Context) (err error) {
 	installer.New(installer.Options{Repo: agentRepo, PublicURL: cfg.PublicURL, Version: meta.Version}).Register(a.mux)
 
 	m := maintenance.New(maintenance.Options{
-		Store:           st,
-		Clock:           a.clk,
-		Logger:          a.log,
-		DataDir:         cfg.DataDir,
-		MinFreeMB:       cfg.MinFreeMB,
-		RetentionRaw:    cfg.Retention.Raw,
-		RetentionM1:     cfg.Retention.M1,
-		RetentionH1:     cfg.Retention.H1,
-		RetentionAlerts: cfg.Retention.Alerts,
-		RetentionAudit:  cfg.Retention.Audit,
-		BackupDir:       cfg.Backup.Dir,
-		BackupInterval:  cfg.Backup.Interval,
-		BackupKeep:      cfg.Backup.Keep,
+		Store:            st,
+		Clock:            a.clk,
+		Logger:           a.log,
+		DataDir:          cfg.DataDir,
+		MinFreeMB:        cfg.MinFreeMB,
+		RetentionRaw:     cfg.Retention.Raw,
+		RetentionM1:      cfg.Retention.M1,
+		RetentionH1:      cfg.Retention.H1,
+		RetentionAlerts:  cfg.Retention.Alerts,
+		RetentionAudit:   cfg.Retention.Audit,
+		RetentionClients: cfg.Retention.Clients,
+		BackupDir:        cfg.Backup.Dir,
+		BackupInterval:   cfg.Backup.Interval,
+		BackupKeep:       cfg.Backup.Keep,
 	})
 	a.background(m.Run)
 	// The report scheduler checks every minute. It starts after the

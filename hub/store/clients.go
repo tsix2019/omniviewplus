@@ -67,7 +67,7 @@ type clientSeriesRow struct {
 // DeleteClientDataBefore applies the separate retention of per-client data:
 // it deletes client samples older than cutoffMS from all three sample tables
 // and then the client series (with their MAC labels) that were not updated
-// since cutoffMS, at most batch rows (or series) per transaction. It returns
+// since cutoffMS, and the stored clients snapshots not updated since cutoffMS, at most batch rows (or series) per transaction. It returns
 // the number of sample rows deleted directly. Other metrics are untouched:
 // they keep the general retention (DeleteSamplesBefore).
 func (s *Store) DeleteClientDataBefore(ctx context.Context, cutoffMS int64, batch int) (int64, error) {
@@ -85,6 +85,16 @@ func (s *Store) DeleteClientDataBefore(ctx context.Context, cutoffMS int64, batc
 		if err != nil {
 			return total, err
 		}
+	}
+
+	// The stored clients snapshot (one row per device) follows the same
+	// retention: a router that stopped reporting clients keeps no stale list.
+	if err := s.Write(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `DELETE FROM device_inventory WHERE kind = ? AND updated_at < ?`,
+			capability.KindClients, cutoffMS)
+		return err
+	}); err != nil {
+		return total, err
 	}
 
 	stale, err := s.staleClientSeries(ctx, cutoffMS)
