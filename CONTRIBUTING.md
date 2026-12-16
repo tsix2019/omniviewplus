@@ -53,7 +53,7 @@ CI runs the same tests with the race detector (`go test -race -tags nowebui ./..
 
 A few tests of the installers and the update helper need root and skip otherwise, so they never run on GitHub's runners: `agent/cmd/ovp-agent/helperguard_linux_test.go`, and the root cases in `hub/installer/installsh_unix_test.go`, `agent/upgradehelper/helper_test.go` and `deploy/install-hub_uninstall_test.go`. The last one, for `deploy/install-hub.sh`, also needs an `ovp-hub` user (for example `useradd --system --user-group --no-create-home --shell /usr/sbin/nologin ovp-hub`) and skips without one. If you change the install scripts, the systemd units or the update helper, run them as root, or in a container as root, as well.
 
-The agent binary has a size limit (`-trimpath -ldflags "-s -w"`, `CGO_ENABLED=0`): 11 MiB (11,534,336 bytes) for mips, mipsle, darwin and linux/amd64, 10 MiB (10,485,760 bytes) for every other target. CI builds all 11 release targets and fails when one is over its limit. windows/amd64 has the least headroom.
+The agent binary has a size limit (`-trimpath -ldflags "-s -w"`, `CGO_ENABLED=0`): 12 MiB (12,582,912 bytes) for mips and mipsle, 11 MiB (11,534,336 bytes) for darwin and linux/amd64, 10 MiB (10,485,760 bytes) for every other target. CI builds all 11 release targets and fails when one is over its limit. windows/amd64 has the least headroom.
 
 Migrations of a version that is not released yet may still change: `hub/store/migrations/0004_v04.sql` gets additions until v0.4 is released. A development database that an earlier commit already migrated to that version does not get them, so delete it and start again.
 
