@@ -114,14 +114,16 @@ func NewCache(src Source, percent func(metric string) bool) *Cache {
 // ok is false when the series has too little history; that result is cached
 // for the rest of the hour too. Errors of the source are not cached.
 //
-// A nowMS in an hour before the one cached (a caller racing the hour boundary,
-// or a clock set back) is answered from the source without touching the cache.
+// A nowMS in the hour just before the one cached (a caller racing the hour
+// boundary) is answered from the source without touching the cache. An
+// earlier one means the clock was set back: the cache starts over at that
+// hour, as it does when the hour moves forward.
 func (c *Cache) Get(ctx context.Context, deviceID int64, metric, label string, nowMS int64) (Baseline, bool, error) {
 	hour := nowMS - nowMS%HourMS
 	k := seriesKey{deviceID, metric, label}
 
 	c.mu.Lock()
-	if hour > c.hour {
+	if hour > c.hour || hour < c.hour-HourMS {
 		c.hour, c.entries = hour, map[seriesKey]entry{}
 	}
 	if hour == c.hour {

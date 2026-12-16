@@ -175,6 +175,28 @@ func TestCacheOlderHourDoesNotResetTheCache(t *testing.T) {
 	if len(src.calls) != 3 || !reflect.DeepEqual(src.slots[1], SlotTimes(h)) || c.Len() != 1 {
 		t.Fatalf("calls=%v len=%d, want the newer hour still cached", src.calls, c.Len())
 	}
+
+	// A clock set back by more than an hour is no boundary race: the cache
+	// starts over at the earlier hour and is used again.
+	back := h - 2*HourMS // three hours before the cached hour
+	for i := 0; i < 3; i++ {
+		if b, ok, err := c.Get(ctx, 1, "load.1", "", back+int64(i)); err != nil || !ok || b.Mean != 1 {
+			t.Fatalf("after the clock was set back: %+v ok=%v err=%v", b, ok, err)
+		}
+	}
+	if len(src.calls) != 4 || !reflect.DeepEqual(src.slots[3], SlotTimes(back)) || c.Len() != 1 {
+		t.Fatalf("calls=%v len=%d, want one query for the earlier hour, then cached", src.calls, c.Len())
+	}
+	// And forward again: the hour after it is a new hour as usual.
+	if _, _, err := c.Get(ctx, 1, "load.1", "", h+HourMS); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := c.Get(ctx, 1, "load.1", "", h+HourMS); err != nil {
+		t.Fatal(err)
+	}
+	if len(src.calls) != 5 || c.Len() != 1 {
+		t.Fatalf("calls=%v len=%d, want one more query", src.calls, c.Len())
+	}
 }
 
 // hourSource answers with values that identify the series and the hour asked
@@ -245,7 +267,19 @@ func synthCPU(idx int) float64 {
 	if (idx/1440)%7 >= 5 {
 		amp = 15
 	}
-	return 40 + amp*math.Sin(2*math.Pi*float64(idx%1440)/1440) + float64((idx*7919)%5-2)
+	return 40 + amp*math.Sin(2*math.Pi*float64(idx%1440)/1440) + synthNoise(idx)
+}
+
+// synthNoise is deterministic noise in {-2, ..., 2}: a splitmix64 hash of
+// idx (the alert engine's anomNoise). The plan's (idx*7919)%5-2 takes each
+// value once in every five consecutive minutes, so it cancels exactly in the
+// 5-minute current value and in every hourly average; this does not.
+func synthNoise(idx int) float64 {
+	z := uint64(idx+1) * 0x9e3779b97f4a7c15
+	z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9
+	z = (z ^ (z >> 27)) * 0x94d049bb133111eb
+	z ^= z >> 31
+	return float64(int(z%5) - 2)
 }
 
 // synthSource holds four weeks of hourly averages of synthCPU, starting at synthT0.
@@ -317,6 +351,11 @@ func TestSyntheticWeekStaysInsideTheBand(t *testing.T) {
 func TestSyntheticStepLeavesAndReentersTheBand(t *testing.T) {
 	// Wednesday 10:00 of the fifth week; the step lasts 40 minutes.
 	const start, length = 4*synthWeekMin + 2*1440 + 600, 40
+	// The minutes are deterministic for this curve and noise; a band half or
+	// one and a quarter times as wide moves them, so they are exact. The step
+	// down leaves a minute later: at 10:00 the daily curve is still rising.
+	wantOut := map[float64]int{40: 2, -40: 3}
+	const wantIn = length + 4 // the window holds one minute of the step
 	for _, size := range []float64{40, -40} {
 		src := newSynthSource()
 		c := NewCache(src, func(string) bool { return true })
@@ -348,11 +387,11 @@ func TestSyntheticStepLeavesAndReentersTheBand(t *testing.T) {
 			}
 		}
 		t.Logf("step %+v: leaves Band(3) at minute %d, back inside Band(2) at minute %d", size, out, in)
-		if out < 1 || out > 5 {
-			t.Fatalf("step %+v left the band at minute %d, want 1-5", size, out)
+		if out != wantOut[size] {
+			t.Fatalf("step %+v left the band at minute %d, want %d", size, out, wantOut[size])
 		}
-		if in < length+1 || in > length+5 {
-			t.Fatalf("step %+v came back at minute %d, want %d-%d", size, in, length+1, length+5)
+		if in != wantIn {
+			t.Fatalf("step %+v came back at minute %d, want %d", size, in, wantIn)
 		}
 	}
 }
