@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/tsix2019/omniviewplus/hub/display"
+	"github.com/tsix2019/omniviewplus/proto/metrics"
 	"github.com/tsix2019/omniviewplus/proto/validate"
 )
 
@@ -243,6 +244,10 @@ func (o *TextOptions) check() error {
 func checkSeries(metric string, label *string) error {
 	if !validate.MetricName(metric) {
 		return errors.New("metric: not a valid metric name")
+	}
+	if metrics.IsClient(metric) {
+		// Viewers create dashboards and shared ones are shown to everyone.
+		return errors.New("metric: client traffic metrics cannot be shown on dashboards")
 	}
 	*label = cleanLine(*label, maxLabel)
 	if utf8.RuneCountInString(*label) > maxLabel {

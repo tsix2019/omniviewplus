@@ -153,6 +153,11 @@ func (b *Bridge) OnReport(deviceID int64, tsMS int64, samples []*ovpv1.Sample) {
 	if topic := DeviceTopic(deviceID); b.bus.HasSubscribers(topic) {
 		ev := MetricsEvent{TS: tsMS, Samples: make([]SampleEvent, 0, len(samples))}
 		for _, s := range samples {
+			if metrics.IsClient(s.Metric) {
+				// The device topic is open to viewers; per-client data
+				// (LAN MAC addresses) is served only by hub/clients.
+				continue
+			}
 			ev.Samples = append(ev.Samples, SampleEvent{Metric: s.Metric, Label: s.Label, Value: s.Value})
 		}
 		b.bus.Publish(topic, "metrics", ev)

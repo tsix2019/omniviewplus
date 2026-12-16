@@ -2312,6 +2312,7 @@ export interface components {
             rx_bps: number | null;
             tx_bps: number | null;
         };
+        /** @description Data of the SSE event "metrics" on topic device:<id>. Per-client samples (client.*) of OpenWrt routers are never included. */
         StreamMetrics: {
             /** Format: int64 */
             ts: number;
@@ -2507,7 +2508,10 @@ export interface components {
              * @enum {string}
              */
             kind: "offline" | "metric" | "probe" | "anomaly";
-            /** @default  */
+            /**
+             * @description Per-client metrics (client.*) are refused (400) for every kind.
+             * @default
+             */
             metric: string;
             /** @default  */
             label: string;
@@ -3217,6 +3221,7 @@ export interface components {
         };
         DashboardChartOptions: {
             devices: number[];
+            /** @description Per-client metrics (client.*) are refused (400). */
             metric: string;
             label: string;
             /** @enum {string} */
@@ -3227,6 +3232,7 @@ export interface components {
         DashboardStatOptions: {
             /** Format: int64 */
             device: number;
+            /** @description Per-client metrics (client.*) are refused (400). */
             metric: string;
             label: string;
         };

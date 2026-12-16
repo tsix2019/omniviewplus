@@ -12,6 +12,7 @@ import (
 	"github.com/tsix2019/omniviewplus/hub/display"
 	"github.com/tsix2019/omniviewplus/hub/notify"
 	"github.com/tsix2019/omniviewplus/hub/store"
+	"github.com/tsix2019/omniviewplus/proto/metrics"
 	"github.com/tsix2019/omniviewplus/proto/validate"
 )
 
@@ -130,6 +131,11 @@ func (e *Engine) buildRule(ctx context.Context, in *ruleInput, prev *store.Alert
 		return r, badRequest("threshold must be a finite number")
 	}
 
+	if metrics.IsClient(r.Metric) {
+		// Alerts are visible to viewers and go out to channels. Checked
+		// before the kind switch, so it covers anomaly rules too.
+		return r, badRequest("client traffic metrics cannot be used in alert rules")
+	}
 	switch r.Kind {
 	case "metric":
 		if !validate.MetricName(r.Metric) {

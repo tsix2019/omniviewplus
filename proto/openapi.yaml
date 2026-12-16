@@ -3273,6 +3273,7 @@ components:
 
     StreamMetrics:
       type: object
+      description: Data of the SSE event "metrics" on topic device:<id>. Per-client samples (client.*) of OpenWrt routers are never included.
       required: [ts, samples]
       properties:
         ts: { type: integer, format: int64 }
@@ -3405,7 +3406,7 @@ components:
             smart.health, pool.health, container.state) and for metrics that only grow or
             count down (for example uptime, net.rx_total, net.tx_total, smart.power_on_hours);
             use a metric rule for those.
-        metric: { type: string, default: '' }
+        metric: { type: string, default: '', description: 'Per-client metrics (client.*) are refused (400) for every kind.' }
         label: { type: string, default: '', maxLength: 128 }
         op: { type: string, enum: ['>', '<'], default: '>' }
         threshold: { type: number, format: double, description: 'Anomaly rules: the sensitivity in standard deviations, 1-10; 0 means the default of 3.' }
@@ -4143,7 +4144,7 @@ components:
           minItems: 1
           maxItems: 20
           items: { type: integer, format: int64, minimum: 1 }
-        metric: { type: string, pattern: '^[a-z][a-z0-9_.]{0,63}$' }
+        metric: { type: string, pattern: '^[a-z][a-z0-9_.]{0,63}$', description: 'Per-client metrics (client.*) are refused (400).' }
         label: { type: string, maxLength: 128 }
         range: { type: string, enum: [1h, 6h, 24h, 7d, 30d, 1y] }
         stat: { type: string, enum: [avg, max] }
@@ -4153,7 +4154,7 @@ components:
       required: [device, metric, label]
       properties:
         device: { type: integer, format: int64, minimum: 1 }
-        metric: { type: string, pattern: '^[a-z][a-z0-9_.]{0,63}$' }
+        metric: { type: string, pattern: '^[a-z][a-z0-9_.]{0,63}$', description: 'Per-client metrics (client.*) are refused (400).' }
         label: { type: string, maxLength: 128 }
     DashboardStatusListOptions:
       type: object
