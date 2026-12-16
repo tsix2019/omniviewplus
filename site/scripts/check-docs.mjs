@@ -65,6 +65,8 @@ const PAGES = [
   // v0.6 (phase 4, plan 4): the phone app and the privacy policy.
   'guide/mobile-app.md',
   'privacy.md',
+  // v0.7 (phase 5, plan 1): the read-only MCP server.
+  'guide/mcp.md',
   ...PLATFORM_PAGES,
 ]
 
@@ -261,11 +263,19 @@ const PRIVACY_TOKENS = [
   'User-Agent: OmniViewPlus', 'ovp-agent update', 'collapse_key', 'OVP_UPDATE_CHECK=false',
 ]
 
+// v0.7 (phase 5, plan 1): the MCP server. Its tools, the token kinds it
+// accepts and refuses, its error codes, audit actions and settings route.
+const MCP_TOKENS = [
+  'list_devices', 'get_device', 'query_metric', 'list_alerts', 'list_probes', 'get_attention', 'list_metrics',
+  '/mcp', 'ovp_pat_…', 'ovp_mob_…', 'ovp_wgt_…', 'mcp.enabled', 'mcp.call', 'mcp.settings',
+  'mcp_disabled', 'forbidden_origin', 'too_large', 'GET /api/v1/system/mcp', 'PUT /api/v1/system/mcp',
+]
+
 // Pages that are not platform pages but state their verification status in
 // the platform pages' fixed form (p4-04 preflight B6): the first line under a
 // "## Verification status" / "## 验证状态" heading, which here need not be the
 // last section, in both languages and with the same status.
-const STATUS_PAGES = ['guide/mobile-app.md']
+const STATUS_PAGES = ['guide/mobile-app.md', 'guide/mcp.md']
 
 // Names that no longer exist. OVP_IOS_PERSONAL_TEAM was replaced by its
 // opposite, OVP_IOS_PUSH=1 (decision P4-r): iOS builds leave the push
@@ -330,6 +340,7 @@ for (const [page, paths] of Object.entries(PANEL_PATHS)) requireCode(page, paths
 for (const [page, tokens] of Object.entries(P207_TOKENS)) requireCode(page, tokens)
 requireCode('guide/mobile-app.md', MOBILE_APP_TOKENS)
 requireCode('privacy.md', PRIVACY_TOKENS)
+requireCode('guide/mcp.md', MCP_TOKENS)
 
 // 4. The only real email address on the site is the project contact address.
 // The root PRIVACY.md is held to the same rule: check 9 compares it with the

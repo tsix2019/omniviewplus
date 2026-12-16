@@ -62,6 +62,7 @@ export const en: LocaleSpecificConfig<DefaultTheme.Config> = {
           { text: 'Single sign-on (OIDC)', link: '/guide/sso' },
           { text: 'Prometheus', link: '/guide/prometheus' },
           { text: 'Update checks', link: '/guide/update-checks' },
+          { text: 'MCP server', link: '/guide/mcp' },
           { text: 'FAQ', link: '/guide/faq' },
         ],
       },

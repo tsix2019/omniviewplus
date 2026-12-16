@@ -62,6 +62,7 @@ export const zh: LocaleSpecificConfig<DefaultTheme.Config> = {
           { text: '单点登录（OIDC）', link: '/zh/guide/sso' },
           { text: 'Prometheus', link: '/zh/guide/prometheus' },
           { text: '检查更新', link: '/zh/guide/update-checks' },
+          { text: 'MCP 服务', link: '/zh/guide/mcp' },
           { text: '常见问题', link: '/zh/guide/faq' },
         ],
       },

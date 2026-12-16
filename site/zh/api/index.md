@@ -11,6 +11,7 @@ outline: false
 ## 基本约定
 
 - 所有路径都以服务端上的 `/api/v1` 开头，例如 `https://mon.example.com/api/v1/overview`。唯一的例外是存活检查 `/healthz`。
+- 供 AI 助手使用的只读 MCP 接入地址 `/mcp` 不属于这套接口，也不在下面的参考里，见 [MCP 服务](/zh/guide/mcp)。它的管理员开关是 REST 接口 `GET /api/v1/system/mcp` / `PUT /api/v1/system/mcp`。
 - 请求和响应均为 JSON。
 - 使用 API 令牌认证：在面板的**账户**页创建令牌，以 `Authorization: Bearer ovp_pat_…` 请求头发送。手机 App 使用手机令牌 `ovp_mob_…`，权限等同所属用户；小组件令牌 `ovp_wgt_…` 只能用于 `GET /api/v1/mobile/summary`。`read` 范围的令牌只能发 `GET` 请求；`write` 范围的令牌可以执行其所属用户的角色允许的全部操作。
 - 错误格式为 `{"error": {"code": "not_found", "message": "…"}}`。
