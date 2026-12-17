@@ -1,5 +1,7 @@
 import { defineConfig } from 'vitepress'
+import { fileURLToPath } from 'node:url'
 import meta from '../meta.json'
+import { hreflangHead, translatedJaPages, withoutJaStubs } from '../scripts/hreflang.mjs'
 import { en } from './locales/en'
 import { zh, zhSearch } from './locales/zh'
 import { ja, jaSearch } from './locales/ja'
@@ -7,6 +9,10 @@ import { zhTW, zhTWSearch } from './locales/zh-tw'
 
 // '/omniviewplus/' — derived from the site URL so it cannot drift from proto/meta.
 const base = new URL(meta.siteUrl).pathname
+
+// The English pages that have a real Japanese translation: only they get a
+// Japanese alternate, and only the stubs of the others leave the sitemap.
+const translatedJa = translatedJaPages(fileURLToPath(new URL('..', import.meta.url)))
 
 // Tokenizer for the local search index and for search queries. The default
 // tokenizer splits on spaces and punctuation only, so a Chinese sentence would
@@ -30,7 +36,9 @@ export default defineConfig({
   title: meta.name,
   base,
   lastUpdated: true,
-  sitemap: { hostname: meta.siteUrl },
+  sitemap: { hostname: meta.siteUrl, transformItems: (items) => withoutJaStubs(items, translatedJa) },
+  // hreflang alternates for search engines (phase 6 item 10).
+  transformHead: ({ pageData }) => (pageData.isNotFound ? [] : hreflangHead(pageData.relativePath, meta.siteUrl, translatedJa)),
   head: [
     ['link', { rel: 'icon', type: 'image/svg+xml', href: `${base}logo.svg` }],
     ['meta', { name: 'theme-color', content: '#2f6feb' }],

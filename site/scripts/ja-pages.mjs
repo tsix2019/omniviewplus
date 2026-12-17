@@ -31,11 +31,14 @@ export const TRANSLATION_GUIDE = 'https://github.com/tsix2019/omniviewplus/blob/
 export const JA_NOTICE = '::: info 機械翻訳'
 
 // listSitePages returns the Markdown pages under siteDir, relative with
-// forward slashes. Dynamic route templates such as ja/[page].md are not pages.
+// forward slashes. Dynamic route templates such as ja/[page].md are not
+// pages, and zh-TW/ is not a source: it is generated from zh/ before every
+// dev and build run (gen-zh-tw.mjs) and never committed.
 export function listSitePages(siteDir, dir = siteDir) {
   const out = []
   for (const name of readdirSync(dir)) {
     if (name === 'node_modules' || name === '.vitepress' || name === 'scripts' || name === 'public') continue
+    if (dir === siteDir && name === 'zh-TW') continue
     const p = join(dir, name)
     if (statSync(p).isDirectory()) out.push(...listSitePages(siteDir, p))
     else if (name.endsWith('.md') && !name.includes('[')) out.push(relative(siteDir, p).replaceAll('\\', '/'))

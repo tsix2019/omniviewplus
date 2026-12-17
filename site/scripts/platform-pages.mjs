@@ -219,25 +219,24 @@ export function withoutLinkTargets(text) {
 // Language pairing of the site's Markdown pages. paths are relative to the
 // site directory with forward slashes. English pages live at the root, the
 // other languages in zh/, zh-TW/ and ja/. Chinese pairs with English both
-// ways; zh-TW mirrors zh exactly (it is generated from it); a Japanese page
-// must translate an English one, but English pages without a Japanese page
-// are only reported as `missingJa` (a warning, not a problem), except the
-// pages listed in requiredJa, which must exist in Japanese.
+// ways; a Japanese page must translate an English one, but English pages
+// without a Japanese page are only reported as `missingJa` (a warning, not a
+// problem), except the pages listed in requiredJa, which must exist in
+// Japanese. zh-TW/ is generated from zh/ and not judged here: a check run
+// right after the generation could never fail, and check-dist checks the
+// built pages of every language.
 export const LOCALE_DIRS = ['zh/', 'zh-TW/', 'ja/']
 
 export function localePairing(paths, requiredJa = []) {
   const inLocale = (dir) => new Set(paths.filter((p) => p.startsWith(dir)).map((p) => p.slice(dir.length)))
   const en = new Set(paths.filter((p) => !LOCALE_DIRS.some((d) => p.startsWith(d))))
   const zh = inLocale('zh/')
-  const zhTW = inLocale('zh-TW/')
   const ja = inLocale('ja/')
   const problems = []
   for (const p of en) if (!zh.has(p)) problems.push(`${p}: no Chinese counterpart at zh/${p}`)
   for (const p of zh) if (!en.has(p)) problems.push(`zh/${p}: no English counterpart at ${p}`)
-  for (const p of zh) if (!zhTW.has(p)) problems.push(`zh-TW/${p}: missing; run pnpm run zh-tw:pages`)
-  for (const p of zhTW) if (!zh.has(p)) problems.push(`zh-TW/${p}: stale; run pnpm run zh-tw:pages`)
   for (const p of ja) if (!en.has(p)) problems.push(`ja/${p}: no English counterpart at ${p}`)
   for (const p of requiredJa) if (!ja.has(p)) problems.push(`ja/${p}: missing; this Japanese page is required`)
   const missingJa = [...en].filter((p) => !ja.has(p)).sort()
-  return { en, zh, zhTW, ja, problems, missingJa }
+  return { en, zh, ja, problems, missingJa }
 }

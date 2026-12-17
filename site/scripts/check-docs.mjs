@@ -356,10 +356,11 @@ for (const page of PAGES) {
 }
 
 // 2. No page exists in only one language.
-// zh-TW/ is generated from zh/ (gen-zh-tw.mjs pages) and mirrors it exactly;
-// ja/ pages are optional one by one (a warning), except the core pages in
-// JA_REQUIRED (ja-pages.mjs), but each translates an English page. Dynamic
-// route templates (ja/[page].md, the stubs of untranslated pages) are skipped.
+// zh-TW/ is generated from zh/ and skipped by listSitePages (check-dist
+// checks the built pages of every language); ja/ pages are optional one by
+// one (a warning), except the core pages in JA_REQUIRED (ja-pages.mjs), but
+// each translates an English page. Dynamic route templates (ja/[page].md,
+// the stubs of untranslated pages) are skipped.
 const all = listSitePages(siteDir)
 const pairing = localePairing(all, JA_REQUIRED)
 const { en } = pairing

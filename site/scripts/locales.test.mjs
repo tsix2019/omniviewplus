@@ -2,7 +2,8 @@
 // them from .vitepress/config.ts: every internal link must reach a page, and
 // the derived zh-TW and ja menus must stay in their language where they can.
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -129,4 +130,22 @@ test('translated Japanese pages give each heading its English anchor', () => {
       if (!fence && /^#{1,6} /.test(line)) assert.match(line, /\{#[^}]+\}\s*$/, `${p}: ${line}`)
     }
   }
+})
+
+test('listSitePages skips the generated zh-TW pages', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ovp-site-'))
+  for (const p of ['a.md', 'zh/a.md', 'zh-TW/a.md', 'ja/a.md']) {
+    mkdirSync(join(dir, p, '..'), { recursive: true })
+    writeFileSync(join(dir, p), '# A\n')
+  }
+  assert.deepEqual(listSitePages(dir), ['a.md', 'ja/a.md', 'zh/a.md'])
+})
+
+test('the config adds hreflang links and keeps Japanese stubs out of the sitemap', async () => {
+  const uc = config.userConfig
+  const head = await uc.transformHead({ pageData: { relativePath: 'guide/alerts.md' } })
+  const langs = head.filter(([tag, a]) => tag === 'link' && a.rel === 'alternate').map(([, a]) => a.hreflang)
+  assert.deepEqual(langs, ['en', 'zh-CN', 'zh-TW', 'x-default'])
+  const items = await uc.sitemap.transformItems([{ url: 'ja/guide/alerts.html' }, { url: 'guide/alerts.html' }])
+  assert.deepEqual(items.map((i) => i.url), ['guide/alerts.html'])
 })
