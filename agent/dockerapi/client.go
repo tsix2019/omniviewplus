@@ -179,13 +179,26 @@ type Inspect struct {
 		Status    string `json:"Status"`
 		ExitCode  int    `json:"ExitCode"`  // of the last run; 0 while the first run has not ended
 		OOMKilled bool   `json:"OOMKilled"` // the last run was killed for running out of memory
-		Health    *struct {
+		// FinishedAt is when the last run ended, RFC 3339 with nanoseconds;
+		// Docker writes "0001-01-01T00:00:00Z" for a container that never ran.
+		FinishedAt string `json:"FinishedAt"`
+		Health     *struct {
 			Status string `json:"Status"`
 		} `json:"Health"`
 	} `json:"State"`
 	Config struct {
 		Tty bool `json:"Tty"`
 	} `json:"Config"`
+}
+
+// FinishedTime parses State.FinishedAt. The zero time is returned for a
+// missing, unparsable or "never" value.
+func (i *Inspect) FinishedTime() time.Time {
+	t, err := time.Parse(time.RFC3339Nano, i.State.FinishedAt)
+	if err != nil || t.Year() <= 1 {
+		return time.Time{}
+	}
+	return t
 }
 
 func (c *Client) Inspect(ctx context.Context, idOrName string) (*Inspect, error) {

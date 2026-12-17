@@ -66,6 +66,7 @@ type ctrPrev struct {
 	health     string
 	oomKilled  bool // of the last run, for container.crashed
 	exitCode   int
+	finishedAt time.Time
 
 	restartLog restartHistory // for container.restarts_recent
 }
@@ -321,6 +322,7 @@ func (c *containersCollector) refresh(ctx context.Context) {
 				cur.health = clipString(h.Status, 32)
 			}
 			cur.oomKilled, cur.exitCode = d.ins.State.OOMKilled, d.ins.State.ExitCode
+			cur.finishedAt = d.ins.FinishedTime()
 		}
 		if cur.hasInspect {
 			info.Restarts, info.Health = cur.restarts, cur.health
@@ -329,7 +331,7 @@ func (c *containersCollector) refresh(ctx context.Context) {
 			var recent int
 			cur.restartLog, recent = cur.restartLog.observe(now, cur.restarts)
 			add(metrics.ContainerRestartsRecent, float64(recent))
-			add(metrics.ContainerCrashed, containerCrashedValue(s.State, cur.oomKilled, cur.exitCode))
+			add(metrics.ContainerCrashed, containerCrashedValue(s.State, cur.oomKilled, cur.exitCode, cur.finishedAt, now))
 			health := cur.health
 			if health == "" {
 				health = "none"

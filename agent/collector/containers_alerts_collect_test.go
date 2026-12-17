@@ -25,22 +25,25 @@ func TestContainersMetricsListTheAlertMetrics(t *testing.T) {
 // docker kill (137) report 0; running, restarting and never-started
 // containers report 0; a crashed container that runs again goes back to 0.
 func TestContainersReportCrashes(t *testing.T) {
+	clk := testClock()
+	fin := clk.Now().Add(-time.Hour)
 	f := dockertest.New(
 		&dockertest.Container{ID: "id-app", Name: "app", Image: "busybox", State: "running"},
-		&dockertest.Container{ID: "id-stopped", Name: "stopped", Image: "busybox", State: "exited", ExitCode: 143},
-		&dockertest.Container{ID: "id-killed", Name: "killed", Image: "busybox", State: "exited", ExitCode: 137},
-		&dockertest.Container{ID: "id-oom", Name: "oom", Image: "busybox", State: "exited", ExitCode: 137, OOMKilled: true},
-		&dockertest.Container{ID: "id-failed", Name: "failed", Image: "busybox", State: "exited", ExitCode: 1},
+		&dockertest.Container{ID: "id-stopped", Name: "stopped", Image: "busybox", State: "exited", ExitCode: 143, FinishedAt: fin},
+		&dockertest.Container{ID: "id-killed", Name: "killed", Image: "busybox", State: "exited", ExitCode: 137, FinishedAt: fin},
+		&dockertest.Container{ID: "id-oom", Name: "oom", Image: "busybox", State: "exited", ExitCode: 137, OOMKilled: true, FinishedAt: fin},
+		&dockertest.Container{ID: "id-failed", Name: "failed", Image: "busybox", State: "exited", ExitCode: 1, FinishedAt: fin},
+		&dockertest.Container{ID: "id-old", Name: "old", Image: "busybox", State: "exited", ExitCode: 1, FinishedAt: clk.Now().Add(-25 * time.Hour)},
+		&dockertest.Container{ID: "id-nofin", Name: "nofin", Image: "busybox", State: "exited", ExitCode: 1},
 		&dockertest.Container{ID: "id-fresh", Name: "fresh", Image: "busybox", State: "created"},
 		&dockertest.Container{ID: "id-looping", Name: "looping", Image: "busybox", State: "restarting", ExitCode: 1},
 	)
 	defer f.Close()
-	clk := testClock()
 	c := newTestContainers(f.Host(), clk)
 	ctx := context.Background()
 
 	out, _ := c.Collect(ctx, 0, nil)
-	want := map[string]float64{"app": 0, "stopped": 0, "killed": 0, "oom": 1, "failed": 1, "fresh": 0, "looping": 0}
+	want := map[string]float64{"app": 0, "stopped": 0, "killed": 0, "oom": 1, "failed": 1, "old": 0, "nofin": 0, "fresh": 0, "looping": 0}
 	for name, w := range want {
 		if got := sampleValue(t, out, metrics.ContainerCrashed, name); got != w {
 			t.Errorf("container.crashed{%s} = %v, want %v", name, got, w)
@@ -53,6 +56,13 @@ func TestContainersReportCrashes(t *testing.T) {
 	out, _ = c.Collect(ctx, 0, nil)
 	if got := sampleValue(t, out, metrics.ContainerCrashed, "failed"); got != 0 {
 		t.Errorf("container.crashed{failed} after a restart = %v, want 0", got)
+	}
+
+	// A crash ages out: 24 h after it finished the metric is back to 0.
+	clk.Advance(24 * time.Hour)
+	out, _ = c.Collect(ctx, 0, nil)
+	if got := sampleValue(t, out, metrics.ContainerCrashed, "oom"); got != 0 {
+		t.Errorf("container.crashed{oom} a day later = %v, want 0", got)
 	}
 }
 

@@ -11,10 +11,15 @@ import "time"
 // killed for running out of memory or with an exit code other than 0, 137 and
 // 143 (user decision 3: 137 and 143 are SIGKILL and SIGTERM, which a
 // "docker stop" or "docker kill" sends). A container that never ran
-// ("created") is 0.
-func containerCrashedValue(state string, oomKilled bool, exitCode int) float64 {
+// ("created") is 0. Decision P6-y: only an exit that finished within the last
+// crashedWindow of the collector's clock counts, so upgrading the agent does not
+// raise an alert for every long-dead container; a zero finishedAt is old.
+func containerCrashedValue(state string, oomKilled bool, exitCode int, finishedAt, now time.Time) float64 {
 	switch state {
 	case "running", "restarting", "paused", "created":
+		return 0
+	}
+	if finishedAt.IsZero() || now.Sub(finishedAt) > crashedWindow {
 		return 0
 	}
 	if oomKilled {
@@ -26,6 +31,9 @@ func containerCrashedValue(state string, oomKilled bool, exitCode int) float64 {
 	}
 	return 1
 }
+
+// crashedWindow is how long an abnormal exit keeps container.crashed at 1.
+const crashedWindow = 24 * time.Hour
 
 // containerHealthValue is container.health (preflight C1, decision P6-a).
 // For a running container: 1 for "healthy", 0 for "unhealthy", nothing for

@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/tsix2019/omniviewplus/agent/dockerapi"
 )
@@ -28,8 +29,9 @@ type Container struct {
 	Ports                  []dockerapi.Port
 	RestartCount           int
 	TTY                    bool
-	ExitCode               int  // State.ExitCode of inspect
-	OOMKilled              bool // State.OOMKilled of inspect
+	ExitCode               int       // State.ExitCode of inspect
+	OOMKilled              bool      // State.OOMKilled of inspect
+	FinishedAt             time.Time // State.FinishedAt of inspect; zero is reported as Docker's "never"
 
 	CPUTotal                            uint64 // nanoseconds
 	MemUsage, MemInactiveFile, MemLimit uint64
@@ -178,7 +180,7 @@ func (f *Fake) inspect(w http.ResponseWriter, r *http.Request) {
 		notFound(w, id)
 		return
 	}
-	state := map[string]any{"Status": c.State, "Running": c.State == "running", "ExitCode": c.ExitCode, "OOMKilled": c.OOMKilled}
+	state := map[string]any{"Status": c.State, "Running": c.State == "running", "ExitCode": c.ExitCode, "OOMKilled": c.OOMKilled, "FinishedAt": finishedAt(c.FinishedAt)}
 	if c.Health != "" {
 		state["Health"] = map[string]any{"Status": c.Health, "FailingStreak": 0}
 	}
@@ -273,4 +275,11 @@ func (f *Fake) logs(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+}
+
+func finishedAt(t time.Time) string {
+	if t.IsZero() {
+		return "0001-01-01T00:00:00Z"
+	}
+	return t.UTC().Format(time.RFC3339Nano)
 }
