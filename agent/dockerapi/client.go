@@ -176,8 +176,10 @@ func (c *Client) List(ctx context.Context) ([]Summary, error) {
 type Inspect struct {
 	RestartCount int `json:"RestartCount"`
 	State        struct {
-		Status string `json:"Status"`
-		Health *struct {
+		Status    string `json:"Status"`
+		ExitCode  int    `json:"ExitCode"`  // of the last run; 0 while the first run has not ended
+		OOMKilled bool   `json:"OOMKilled"` // the last run was killed for running out of memory
+		Health    *struct {
 			Status string `json:"Status"`
 		} `json:"Health"`
 	} `json:"State"`

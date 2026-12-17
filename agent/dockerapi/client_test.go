@@ -38,6 +38,24 @@ func client(t *testing.T, f *dockertest.Fake) *dockerapi.Client {
 	return c
 }
 
+// Phase 6: Inspect carries how the last run ended, for container.crashed.
+func TestInspectExitState(t *testing.T) {
+	f := dockertest.New(
+		&dockertest.Container{ID: "1111", Name: "oom", Image: "busybox", State: "exited", ExitCode: 137, OOMKilled: true},
+		&dockertest.Container{ID: "2222", Name: "fail", Image: "busybox", State: "exited", ExitCode: 1},
+	)
+	defer f.Close()
+	c, ctx := client(t, f), context.Background()
+	ins, err := c.Inspect(ctx, "oom")
+	if err != nil || ins.State.ExitCode != 137 || !ins.State.OOMKilled || ins.State.Status != "exited" {
+		t.Fatalf("oom: %+v, %v", ins, err)
+	}
+	ins, err = c.Inspect(ctx, "fail")
+	if err != nil || ins.State.ExitCode != 1 || ins.State.OOMKilled {
+		t.Fatalf("fail: %+v, %v", ins, err)
+	}
+}
+
 func TestListInspectStats(t *testing.T) {
 	f := dockertest.New(web(), &dockertest.Container{ID: "1111", Name: "db", Image: "postgres:17", State: "exited", NoNetwork: true})
 	defer f.Close()

@@ -28,6 +28,8 @@ type Container struct {
 	Ports                  []dockerapi.Port
 	RestartCount           int
 	TTY                    bool
+	ExitCode               int  // State.ExitCode of inspect
+	OOMKilled              bool // State.OOMKilled of inspect
 
 	CPUTotal                            uint64 // nanoseconds
 	MemUsage, MemInactiveFile, MemLimit uint64
@@ -176,7 +178,7 @@ func (f *Fake) inspect(w http.ResponseWriter, r *http.Request) {
 		notFound(w, id)
 		return
 	}
-	state := map[string]any{"Status": c.State, "Running": c.State == "running", "ExitCode": 0}
+	state := map[string]any{"Status": c.State, "Running": c.State == "running", "ExitCode": c.ExitCode, "OOMKilled": c.OOMKilled}
 	if c.Health != "" {
 		state["Health"] = map[string]any{"Status": c.Health, "FailingStreak": 0}
 	}
