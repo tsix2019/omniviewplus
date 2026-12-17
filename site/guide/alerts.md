@@ -60,11 +60,29 @@ Version 0.3 adds seven more global rules, on new installations and once when an 
 
 All of them repeat every 1800 seconds. The two quota rules are at the same level, so at 96% both are firing. `traffic.days_left` turns negative once the service has expired, so the expiry reminder keeps repeating every 30 minutes until you change the plan's expiry date or the rule. The `traffic.*` metrics exist only for devices with a [traffic plan](#traffic-ledger), and the other four only where the agent collects them, so the new rules stay quiet on the other devices.
 
+Version 0.8 adds three global rules for containers, in the same way: on new installations, and once when an existing hub is upgraded.
+
+| Rule | Condition | Duration | Severity |
+|---|---|---|---|
+| Container crashed | `container.crashed` > 0 on any container | 60 seconds | critical |
+| Container restarting repeatedly | `container.restarts_recent` > 2 on any container (3 or more restarts in 10 minutes) | none | warning |
+| Container unhealthy | `container.health` < 1 on any container | 60 seconds | warning |
+
+They repeat every 1800 seconds too and resolve as soon as the threshold is no longer crossed. The agent's `containers` collector computes the three metrics every 10 seconds, with the container name as the label, so each container alerts on its own (see [Collectors](/reference/agent-config#collectors)):
+
+- `container.crashed` is 1 when a container that is not running, restarting or paused ended its last run abnormally: it was killed for running out of memory, or it exited with a code other than `0`, `137` and `143`. Those three are a normal end, `docker stop` (SIGTERM) and `docker kill` or a stop that timed out (SIGKILL), so a container you stop yourself does not alert. A container that never started is 0, and so is one that its restart policy is restarting. An application that exits with another code when it is stopped (some return `1` on SIGTERM) does alert; edit the rule or create a more specific one for that machine (see [Which rule applies](#which-rule-applies)).
+- `container.restarts_recent` is how often the container's restart count went up in the last 10 minutes. Docker raises that count when the restart policy restarts the container, not on `docker restart`. The agent keeps the counts in memory, so after the agent itself restarts it counts from 0 again.
+- `container.health` is 1 while a running container's health check passes and 0 while it fails. A running container without a health check, or whose check is still `starting`, has no value. A container that has a health check but is not running is 1: Docker marks the check of a stopped container as unhealthy, which is no failure. So stopping a container resolves its health alert and raises no new one; a container that stopped abnormally alerts through `container.crashed` instead.
+
+When a container is removed (`docker rm`) while one of its alerts is firing, its metrics stop and the alert has **no data**: it neither fires nor resolves (see [How an alert moves through its states](#how-an-alert-moves-through-its-states)). Acknowledge it to stop the reminders. Agents older than 0.8 do not send the three metrics, so the rules stay quiet for them. Anomaly rules cannot use them (see [Anomaly rules](#anomaly-rules)).
+
+**Not verified** with real containers: the collector and the rules are tested against a fake Docker API only. The steps for a real Docker host are in [docs/verification/p6-containers.md](https://github.com/tsix2019/omniviewplus/blob/main/docs/verification/p6-containers.md) (in Chinese).
+
 ### Names of the default rules {#default-rule-names}
 
 The default rules are named in the language chosen in the setup wizard when the first administrator was created: English or Simplified Chinese (on a Chinese hub, for example, `High CPU usage` is called `CPU 使用率过高`). The hub records that language once, as `install.locale`; on a hub upgraded to v0.4 it takes the language of the administrator with the lowest id. It never changes afterwards, also not when that administrator changes their own language.
 
-Default rules that existed before the language was known are renamed once. Only a global rule that still has exactly the default name, kind, metric, label, operator and threshold is renamed; changes to its severity, recovery threshold, duration, repeat interval, channels or enabled state do not count, so such a rule is renamed too, while a rule whose name or threshold you changed keeps its name. Rule names need not be unique, so a renamed default can end up with the same name as a rule of your own. Default rules added later, such as the v0.3 rules on an upgraded hub, are created in that language directly.
+Default rules that existed before the language was known are renamed once. Only a global rule that still has exactly the default name, kind, metric, label, operator and threshold is renamed; changes to its severity, recovery threshold, duration, repeat interval, channels or enabled state do not count, so such a rule is renamed too, while a rule whose name or threshold you changed keeps its name. Rule names need not be unique, so a renamed default can end up with the same name as a rule of your own. Default rules added later, such as the v0.3 or v0.8 rules on an upgraded hub, are created in that language directly.
 
 ### Anomaly rules {#anomaly-rules}
 
@@ -99,8 +117,9 @@ The floors are deliberately coarse: anomaly rules are for real changes of behavi
 
 **Metrics that cannot be judged.** The API refuses an anomaly rule with `400` `bad_request`, and the panel shows a field error, for metrics whose weekly baseline means nothing:
 
-- states: `wan.up`, `wan.mwan3_online`, `smart.health`, `pool.health`, `container.state`;
-- values that only grow or count down: `uptime`, `net.rx_total`, `net.tx_total`, `smart.power_on_hours`, `smart.reallocated`, `smart.media_errors`, `smart.wear_pct`, `container.restarts`, `traffic.used`, `traffic.days_left`.
+- states: `wan.up`, `wan.mwan3_online`, `smart.health`, `pool.health`, `container.state`, `container.crashed`, `container.health`;
+- values that only grow or count down: `uptime`, `net.rx_total`, `net.tx_total`, `smart.power_on_hours`, `smart.reallocated`, `smart.media_errors`, `smart.wear_pct`, `container.restarts`, `traffic.used`, `traffic.days_left`;
+- counts of recent events, which are 0 almost always: `container.restarts_recent`.
 
 Use a metric rule for them. The panel's metric list is the same short list as for metric rules; other metrics can be watched through the API. Per-client router metrics (`client.*`) are refused for every kind of rule (see [Per-client traffic](/guide/router-clients#what-is-protected)).
 

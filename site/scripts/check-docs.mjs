@@ -317,6 +317,10 @@ const CLIENTS_TOKENS = [
   'refresh_interval', 'ovp-agent diagnose',
 ]
 
+// v0.8 (phase 6, plan 1): the container alert metrics, in the alerts guide
+// (default rules, anomaly refusals) and in the agent's collector table.
+const CONTAINER_ALERT_TOKENS = ['container.crashed', 'container.health', 'container.restarts_recent']
+
 // Pages that are not platform pages but state their verification status in
 // the platform pages' fixed form (p4-04 preflight B6): the first line under a
 // "## Verification status" / "## 验证状态" heading, which here need not be the
@@ -398,6 +402,8 @@ requireCode('guide/mcp.md', MCP_TOKENS)
 requireCode('guide/alerts.md', ANOMALY_TOKENS)
 requireCode('guide/reports.md', REPORT_TOKENS)
 requireCode('guide/router-clients.md', CLIENTS_TOKENS)
+requireCode('guide/alerts.md', [...CONTAINER_ALERT_TOKENS, 'docker stop', 'docker rm', '0', '137', '143'])
+requireCode('reference/agent-config.md', CONTAINER_ALERT_TOKENS)
 
 // 4. The only real email address on the site is the project contact address.
 // The root PRIVACY.md is held to the same rule: check 9 compares it with the

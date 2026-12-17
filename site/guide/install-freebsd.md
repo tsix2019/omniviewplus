@@ -105,7 +105,7 @@ Finally delete the device in the panel under **Settings → Devices**.
 
 Nobody has run this page on a FreeBSD machine. What has been checked is the code, on other systems:
 
-- the agent cross-compiles for freebsd/amd64 (10,055,852 bytes, within its 10 MiB limit) and its unit tests, including the rc.d installation with a fake system, run on Linux in Docker with `-race` and on Windows;
+- the agent cross-compiles for freebsd/amd64 (10,055,852 bytes; the size limit is 16 MiB) and its unit tests, including the rc.d installation with a fake system, run on Linux in Docker with `-race` and on Windows;
 - the rc.d script passes `shellcheck` and runs correctly against a stub of `rc.subr`;
 - `install.sh` is tested on Linux with stubs for `uname`, `fetch(1)`, `sha256(1)` and `su`, passes `shellcheck`, and checks the ELF OS/ABI bytes of the downloaded file against the release binaries.
 

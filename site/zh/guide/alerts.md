@@ -34,7 +34,7 @@
 
 删除设备时，范围是这台设备的规则（`scope_type` 为 `device`）也一并删除，之后新添加的设备即使恰好分到相同的 ID，也不会继承它们。
 
-### 默认规则
+### 默认规则 {#default-rules}
 
 全新安装自带以下全局规则，可以修改、停用或删除；删除的默认规则在重启后不会回来。规则名称按初始化时选择的语言保存，见[默认规则的名称](#default-rule-names)：下表给出中文名称，括号里是英文名称。
 
@@ -60,11 +60,29 @@
 
 它们的重发间隔都是 1800 秒。两条配额规则处于同一级，所以用量 96% 时两条同时触发。服务到期后 `traffic.days_left` 变为负数，到期提醒会每 30 分钟重复一次，直到你修改套餐的到期时间或这条规则。`traffic.*` 指标只在设置了[流量套餐](#traffic-ledger)的设备上存在，其余四个指标只在采集端采集它们的设备上存在，所以其他设备不会触发这些新规则。
 
+0.8 版以同样的方式新增三条容器的全局规则：新安装时创建，已有的服务端在升级时也会添加一次。
+
+| 规则 | 条件 | 持续时间 | 级别 |
+|---|---|---|---|
+| 容器异常退出（Container crashed） | 任一容器 `container.crashed` > 0 | 60 秒 | critical |
+| 容器频繁重启（Container restarting repeatedly） | 任一容器 `container.restarts_recent` > 2（10 分钟内重启 3 次及以上） | 无 | warning |
+| 容器健康检查失败（Container unhealthy） | 任一容器 `container.health` < 1 | 60 秒 | warning |
+
+它们的重发间隔同样是 1800 秒，不再越过阈值就恢复。这三个指标由采集端的 `containers` 采集器每 10 秒算出，标签是容器名，所以每个容器各自告警（见[采集器](/zh/reference/agent-config#采集器)）：
+
+- `container.crashed`：容器不在运行、重启中或暂停状态，并且上一次运行异常结束（因内存不足被终止，或退出码不是 `0`、`137`、`143`）时为 1。这三个退出码对应正常结束、`docker stop`（SIGTERM）以及 `docker kill` 或停止超时（SIGKILL），所以你自己停止的容器不会告警。从未启动过的容器为 0，正在被重启策略重启的容器也为 0。有的程序在被停止时以别的退出码退出（例如收到 SIGTERM 时返回 `1`），这样的容器会告警；可以修改这条规则，或者为那台机器建一条更具体的规则（见[哪条规则生效](#哪条规则生效)）。
+- `container.restarts_recent`：最近 10 分钟内容器重启次数增加了多少。Docker 只在重启策略重启容器时增加这个次数，`docker restart` 不算。采集端只在内存里记录这些次数，所以采集端自己重启后从 0 重新计数。
+- `container.health`：正在运行的容器健康检查通过时为 1，失败时为 0。正在运行但没有配置健康检查、或检查结果还是 `starting` 的容器没有这个值。配置了健康检查但不在运行的容器为 1：Docker 会把停止的容器的健康检查标为 unhealthy，那不是故障。所以停止容器会让它的健康检查告警恢复，也不会产生新的健康检查告警；异常停止的容器由 `container.crashed` 告警。
+
+告警触发期间容器被删除（`docker rm`）时，它的指标不再上报，告警变为**无数据**：既不触发也不恢复（见[告警的状态流转](#告警的状态流转)）。确认这条告警即可停止重复提醒。0.8 之前的采集端不发送这三个指标，这些规则对它们不会触发。异常检测规则不能使用这三个指标（见[异常检测规则](#anomaly-rules)）。
+
+**未验证**：采集器和规则只用模拟的 Docker 接口测试过。在真实 Docker 主机上的检查步骤见 [docs/verification/p6-containers.md](https://github.com/tsix2019/omniviewplus/blob/main/docs/verification/p6-containers.md)。
+
 ### 默认规则的名称 {#default-rule-names}
 
 默认规则按创建首个管理员时在初始化向导中选择的语言命名：英文或简体中文（例如中文的服务端上，`High CPU usage` 叫作 `CPU 使用率过高`）。服务端只记录一次这个语言，保存为 `install.locale`；升级到 v0.4 的服务端取 id 最小的管理员的语言。之后它不再改变，即使这位管理员改了自己的语言也一样。
 
-在语言确定之前就已存在的默认规则会被改名一次。只有名称、类型、指标、标签、比较符和阈值都仍与默认值完全一致的全局规则才会改名；级别、恢复阈值、持续时间、重发间隔、渠道和启用状态的修改不计在内，所以只改过这些的规则也会改名，而改过名称或阈值的规则保留原名。规则名称不要求唯一，所以改名后的默认规则可能与你自己的某条规则同名。之后才添加的默认规则（例如升级上来的服务端上的 v0.3 规则）直接以该语言创建。
+在语言确定之前就已存在的默认规则会被改名一次。只有名称、类型、指标、标签、比较符和阈值都仍与默认值完全一致的全局规则才会改名；级别、恢复阈值、持续时间、重发间隔、渠道和启用状态的修改不计在内，所以只改过这些的规则也会改名，而改过名称或阈值的规则保留原名。规则名称不要求唯一，所以改名后的默认规则可能与你自己的某条规则同名。之后才添加的默认规则（例如升级上来的服务端上的 v0.3 或 v0.8 规则）直接以该语言创建。
 
 ### 异常检测规则 {#anomaly-rules}
 
@@ -99,8 +117,9 @@
 
 **不能判定的指标。**对于每周基线没有意义的指标，接口以 `400` `bad_request` 拒绝异常检测规则，面板在字段上提示错误：
 
-- 状态值：`wan.up`、`wan.mwan3_online`、`smart.health`、`pool.health`、`container.state`；
-- 只增不减或只减不增的值：`uptime`、`net.rx_total`、`net.tx_total`、`smart.power_on_hours`、`smart.reallocated`、`smart.media_errors`、`smart.wear_pct`、`container.restarts`、`traffic.used`、`traffic.days_left`。
+- 状态值：`wan.up`、`wan.mwan3_online`、`smart.health`、`pool.health`、`container.state`、`container.crashed`、`container.health`；
+- 只增不减或只减不增的值：`uptime`、`net.rx_total`、`net.tx_total`、`smart.power_on_hours`、`smart.reallocated`、`smart.media_errors`、`smart.wear_pct`、`container.restarts`、`traffic.used`、`traffic.days_left`；
+- 近期事件的次数，几乎总是 0：`container.restarts_recent`。
 
 这些指标请用指标规则。面板的指标列表与指标规则相同，是一份简短的列表；其他指标可以通过接口监视。路由器按设备流量的指标（`client.*`）任何类型的规则都不接受（见[按设备流量](/zh/guide/router-clients#保护措施)）。
 

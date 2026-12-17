@@ -105,7 +105,7 @@ pw userdel ovp-agent
 
 没有人在 FreeBSD 机器上跑过本页。已经检查过的是代码，在其他系统上做的：
 
-- 采集端能交叉编译为 freebsd/amd64（10,055,852 字节，在 10 MiB 的限制之内）；它的单元测试，包括用模拟系统测试 rc.d 安装，在 Docker 的 Linux 里带 `-race` 运行过，在 Windows 上也运行过；
+- 采集端能交叉编译为 freebsd/amd64（10,055,852 字节；体积上限为 16 MiB）；它的单元测试，包括用模拟系统测试 rc.d 安装，在 Docker 的 Linux 里带 `-race` 运行过，在 Windows 上也运行过；
 - rc.d 脚本通过了 `shellcheck`，并针对 `rc.subr` 的替身运行正确；
 - `install.sh` 在 Linux 上用 `uname`、`fetch(1)`、`sha256(1)` 和 `su` 的替身测试过，通过了 `shellcheck`，并且把下载文件的 ELF OS/ABI 字节与发布的二进制对照检查过。
 

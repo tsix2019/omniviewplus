@@ -101,7 +101,7 @@ Untick the option in LuCI, or run `uci set omniviewplus.main.clients=0 && uci co
 
 ## Resource use
 
-The agent runs `nlbw` once a minute. With the feature on, its resident memory is expected to grow by at most about 3 MB; in tests the collector keeps about 0.2 MB for 2,000 clients and 0.4 MB at the 4096-client cap. This has not been measured on a router yet. On mips and mipsle routers the agent binary is up to 12 MiB, because the collector is part of every Linux build.
+The agent runs `nlbw` once a minute. With the feature on, its resident memory is expected to grow by at most about 3 MB; in tests the collector keeps about 0.2 MB for 2,000 clients and 0.4 MB at the 4096-client cap. This has not been measured on a router yet. Because the collector is part of every Linux build, the agent binary on mips and mipsle routers is about 11.5 MB (11,534,529 bytes when the collector was added); the size check allows 16 MiB for every target.
 
 ## Verification status
 
