@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 import ConfirmHost from '@/components/ConfirmHost.vue'
@@ -10,7 +10,8 @@ import TopBar from '@/components/layout/TopBar.vue'
 import { openDialogCount } from '@/components/modal'
 import ToastHost from '@/components/ToastHost.vue'
 import { notifyError } from '@/composables/useErrorText'
-import { browserLanguages, pickLocale, setLocale } from '@/i18n'
+import { browserLanguages, currentLocale, pickLocale, setLocale } from '@/i18n'
+import { applyTitle } from '@/router'
 import { useAboutStore } from '@/stores/about'
 import { useAlertsStore } from '@/stores/alerts'
 import { useAuthStore } from '@/stores/auth'
@@ -47,13 +48,25 @@ function skipToMain(): void {
   document.getElementById('main')?.focus()
 }
 
+// The account's language applies once signed in. Its pack may still have to
+// load (phase 6 item 11), so the shell waits for the first switch to settle
+// rather than render in the browser's language and flip; setLocale never
+// rejects, and a pack that fails to load leaves the language as it was.
+const accountLocaleSettled = ref(false)
 watch(
   () => auth.user?.locale,
   (locale) => {
-    if (auth.user) void setLocale(pickLocale(locale, browserLanguages()))
+    if (!auth.user) return
+    void setLocale(pickLocale(locale, browserLanguages())).then(() => {
+      accountLocaleSettled.value = true
+    })
   },
   { immediate: true },
 )
+
+// The router names the page after each navigation; name it again when the
+// language changes, which can happen after the navigation that named it.
+watch(currentLocale, () => applyTitle(route))
 </script>
 
 <template>
@@ -62,7 +75,7 @@ watch(
   <div class="app-root" :inert="openDialogCount > 0 ? true : undefined">
     <a class="skip" href="#main" @click.prevent="skipToMain">{{ t('a11y.skip') }}</a>
     <RouterView v-if="bare" />
-    <div v-else class="shell">
+    <div v-else-if="accountLocaleSettled" class="shell">
       <TopBar class="shell__top" />
       <SideNav class="shell__side" />
       <main id="main" class="shell__main" tabindex="-1">

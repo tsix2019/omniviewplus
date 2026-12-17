@@ -22,12 +22,37 @@ describe('locale packs load on demand', () => {
   })
 
   it('lets the last of overlapping switches win', async () => {
-    const c = createAppI18n('en').global
-    const first = switchLocale(c, 'ja')
-    const second = switchLocale(c, 'zh-CN')
-    await Promise.all([first, second])
-    expect(c.locale.value).toBe('zh-CN')
-    expect(c.t('nav.overview')).toBe(zhCN.nav.overview)
+    // The ja pack is held back until the later switches have finished, so
+    // the earlier switch completes last and must not take over.
+    vi.resetModules()
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    vi.doMock('./ja.json', async () => {
+      await gate
+      return { default: ja }
+    })
+    try {
+      const fresh = await import('./index')
+      const toZh = fresh.createAppI18n('en').global
+      const toEn = fresh.createAppI18n('zh-CN', { 'zh-CN': zhCN }).global
+      const slowZh = fresh.switchLocale(toZh, 'ja')
+      const slowEn = fresh.switchLocale(toEn, 'ja')
+      await fresh.switchLocale(toZh, 'zh-CN')
+      await fresh.switchLocale(toEn, 'en')
+      expect(toZh.locale.value).toBe('zh-CN')
+      expect(toEn.locale.value).toBe('en')
+      release()
+      await Promise.all([slowZh, slowEn])
+      expect(toZh.availableLocales).toContain('ja')
+      expect(toZh.locale.value).toBe('zh-CN')
+      expect(toZh.t('nav.overview')).toBe(zhCN.nav.overview)
+      expect(toEn.locale.value).toBe('en')
+      expect(document.documentElement.lang).toBe('en')
+    } finally {
+      vi.doUnmock('./ja.json')
+    }
   })
 
   it('switches the panel through setLocale', async () => {

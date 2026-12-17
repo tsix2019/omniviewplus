@@ -1,4 +1,4 @@
-import { createRouter, createWebHistory, type LocationQueryValue, type RouteRecordRaw, type Router, type RouterHistory } from 'vue-router'
+import { createRouter, createWebHistory, type LocationQueryValue, type RouteMeta, type RouteRecordRaw, type Router, type RouterHistory } from 'vue-router'
 import type { Role } from '@/api/types'
 import { pushToast } from '@/components/toast'
 import { errorText } from '@/composables/useErrorText'
@@ -91,6 +91,15 @@ export const routes: RouteRecordRaw[] = [
   { path: '/:pathMatch(.*)*', name: 'not-found', component: () => import('./views/NotFoundView.vue'), meta: { minRole: 'viewer', titleKey: 'notFound.title' } },
 ]
 
+// applyTitle names the page after the route's titleKey in the current
+// language. installGuards calls it after every navigation and App.vue again
+// whenever the language changes: a pack that loads on demand (phase 6 item
+// 11) may arrive after the navigation that named the page.
+export function applyTitle(to: { meta: RouteMeta }): void {
+  const key = to.meta.titleKey
+  document.title = key ? `${translate(key)} · OmniViewPlus` : 'OmniViewPlus'
+}
+
 export function installGuards(router: Router): void {
   // signedIn records that this document has held a session. Once it has, the
   // way to the login page is a full page load, which drops the stores of the
@@ -114,10 +123,7 @@ export function installGuards(router: Router): void {
     if (result.reason === 'forbidden') pushToast({ kind: 'error', message: translate('errors.forbidden') })
     return result.to
   })
-  router.afterEach((to) => {
-    const key = to.meta.titleKey
-    document.title = key ? `${translate(key)} · OmniViewPlus` : 'OmniViewPlus'
-  })
+  router.afterEach((to) => applyTitle(to))
 }
 
 // A lazy view that fails to load with one of these messages (Chromium,

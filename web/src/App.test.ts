@@ -1,9 +1,13 @@
 import { flushPromises, mount } from '@vue/test-utils'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { h } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { ApiError, apiFetch } from '@/api/client'
 import { confirmAction, settleConfirm } from '@/composables/useConfirm'
 import { dismissToast, toasts } from '@/components/toast'
+import { setLocale, translate } from '@/i18n'
+import ja from '@/i18n/ja.json'
+import { applyTitle } from '@/router'
 import { useAuthStore } from '@/stores/auth'
 import { mountOptions } from '@/test/mount'
 import App from './App.vue'
@@ -84,6 +88,45 @@ describe('App shell', () => {
     expect(ev.defaultPrevented).toBe(true)
     expect(document.activeElement).toBe(w.get('#main').element)
     expect(router.currentRoute.value.fullPath).toBe(before)
+    w.unmount()
+  })
+})
+
+// The account's pack loads on demand (phase 6 item 11): the shell and the
+// page title must not show the browser's language first and stay or flip.
+describe('App shell language', () => {
+  afterEach(async () => {
+    await setLocale('en')
+    document.title = ''
+  })
+
+  it('renders the shell and names the page in the account language once its pack loads', async () => {
+    const View = { render: () => h('p', { id: 'view' }, translate('nav.overview')) }
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/alerts', name: 'alerts', component: View, meta: { titleKey: 'nav.alerts' } }] })
+    router.afterEach((to) => applyTitle(to))
+    await router.push('/alerts')
+    expect(document.title).toBe('Alerts · OmniViewPlus')
+    const opts = mountOptions()
+    useAuthStore().replaceUser({ id: 1, username: 'u', role: 'viewer', locale: 'ja', totp_enabled: false, must_change_password: false, disabled: false, created_at: 1 })
+    const w = mount(App, {
+      attachTo: document.body,
+      global: {
+        ...opts.global,
+        plugins: [...opts.global.plugins, router],
+        stubs: { ...opts.global.stubs, TopBar: true, SideNav: true, TabBar: true },
+      },
+    })
+    // The first text the view shows is already Japanese.
+    const first = await vi.waitFor(
+      () => {
+        const p = w.find('#view')
+        expect(p.exists()).toBe(true)
+        return p.text()
+      },
+      { timeout: 5000 },
+    )
+    expect(first).toBe(ja.nav.overview)
+    await vi.waitFor(() => expect(document.title).toBe(`${ja.nav.alerts} · OmniViewPlus`), { timeout: 5000 })
     w.unmount()
   })
 })
