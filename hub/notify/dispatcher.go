@@ -32,9 +32,17 @@ type Dispatcher struct {
 	sendTimeout time.Duration
 	backoff     []time.Duration
 
-	// afterSuppress, when set, is called each time the rate limiter folds a
-	// message into the digest or holds (or, past the bound, refuses) a report.
+	// afterSuppress, when set, is called each time a worker folds a message
+	// into the rate-limit summary or the channel's digest, or holds (or,
+	// past the bound, refuses) a report or digest. Tests use it.
 	afterSuppress func()
+
+	// publicURL is the panel's address digests link to (SetPublicURL); empty
+	// when OVP_PUBLIC_URL is not set.
+	publicURL string
+	// loc is the time zone of the times listed in a digest; nil means the
+	// hub's local time zone. Tests set UTC.
+	loc *time.Location
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -127,14 +135,38 @@ func (d *Dispatcher) Types() []string {
 }
 
 // Close stops every worker, including ones waiting to retry or blocked in a
-// send, and waits for them. Queued messages are discarded. Send after Close
-// does nothing. Close may be called more than once.
+// send, and waits for them. Queued messages and open digests are discarded;
+// Shutdown sends the digests first. Send after Close does nothing. Close may
+// be called more than once.
 func (d *Dispatcher) Close() {
 	d.mu.Lock()
 	d.closed = true // under mu, so no worker() call can wg.Add after Wait starts
 	d.mu.Unlock()
 	d.cancel()
 	d.wg.Wait()
+}
+
+// SetPublicURL sets the panel address digests link to (OVP_PUBLIC_URL).
+// Call it before the dispatcher is used, like Use.
+func (d *Dispatcher) SetPublicURL(u string) { d.publicURL = u }
+
+// location is the time zone of the times listed in a digest: the hub's own.
+func (d *Dispatcher) location() *time.Location {
+	if d.loc != nil {
+		return d.loc
+	}
+	return time.Local
+}
+
+// serverLang is the language of digests and rate-limit summaries: the
+// install language (user decision 5), English when it is not set or cannot
+// be read.
+func (d *Dispatcher) serverLang() string {
+	v, _, err := d.st.GetSetting(d.ctx, store.InstallLocaleKey)
+	if err != nil {
+		return "en"
+	}
+	return langOf(v)
 }
 
 // SealConfig encrypts a channel config for storage.
@@ -168,6 +200,7 @@ func (d *Dispatcher) Send(channelIDs []int64, msg Message) {
 	}
 	var targets []int64
 	others := []int64{}
+	digest := map[int64]time.Duration{} // digest_sec of each target, read now
 	for _, c := range all {
 		if !c.Enabled {
 			continue
@@ -180,6 +213,7 @@ func (d *Dispatcher) Send(channelIDs []int64, msg Message) {
 		}
 		if len(want) == 0 || want[c.ID] {
 			targets = append(targets, c.ID)
+			digest[c.ID] = time.Duration(c.DigestSec) * time.Second
 		} else {
 			others = append(others, c.ID)
 		}
@@ -192,7 +226,7 @@ func (d *Dispatcher) Send(channelIDs []int64, msg Message) {
 	}
 	del := &delivery{msg: msg, pending: len(targets), fallback: others}
 	for _, id := range targets {
-		d.enqueue(id, job{msg: msg, del: del, retry: true})
+		d.enqueue(id, job{msg: msg, del: del, retry: true, digest: digest[id]})
 	}
 }
 
@@ -233,7 +267,7 @@ func (d *Dispatcher) worker(channelID int64) *worker {
 	}
 	w, ok := d.workers[channelID]
 	if !ok {
-		w = &worker{d: d, id: channelID, queue: make(chan job, queueSize)}
+		w = &worker{d: d, id: channelID, queue: make(chan job, queueSize), flushc: make(chan flushReq, 1)}
 		d.workers[channelID] = w
 		d.wg.Add(1)
 		go func() {
