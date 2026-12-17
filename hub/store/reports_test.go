@@ -303,3 +303,47 @@ func TestReportDocsPruneByStoredKey(t *testing.T) {
 		t.Fatalf("kept documents = %+v (%v)", docs, err)
 	}
 }
+
+// Each scheduled send moves the period recorded before it to prev_period_*
+// (phase 6 item 13); an edit keeps both periods.
+func TestSetReportSentKeepsThePreviousPeriod(t *testing.T) {
+	st := reportStore(t)
+	ctx := context.Background()
+	id, err := st.CreateReport(ctx, &store.Report{Name: "R", Period: "weekly", SendWeekday: 1, SendDay: 1, SendMinute: 540,
+		TZ: "UTC", ScopeType: "global", Locale: "en", Enabled: true, CreatedAt: 1000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetReportSent(ctx, id, 5000, 400, 4000); err != nil {
+		t.Fatal(err)
+	}
+	r, err := st.GetReport(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.PrevPeriodStart != nil || r.PrevPeriodEnd != nil {
+		t.Fatalf("after the first send prev = %v, %v; want none", r.PrevPeriodStart, r.PrevPeriodEnd)
+	}
+	if err := st.SetReportSent(ctx, id, 9000, 4000, 8000); err != nil {
+		t.Fatal(err)
+	}
+	check := func(when string) {
+		t.Helper()
+		r, err := st.GetReport(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.LastSentAt == nil || *r.LastSentAt != 9000 || r.LastPeriodStart == nil || *r.LastPeriodStart != 4000 ||
+			r.LastPeriodEnd == nil || *r.LastPeriodEnd != 8000 || r.PrevPeriodStart == nil || *r.PrevPeriodStart != 400 ||
+			r.PrevPeriodEnd == nil || *r.PrevPeriodEnd != 4000 {
+			t.Fatalf("%s: %+v", when, r)
+		}
+	}
+	check("after the second send")
+	upd := store.Report{ID: id, Name: "R2", Period: "monthly", SendWeekday: 1, SendDay: 2, SendMinute: 600, TZ: "UTC",
+		ScopeType: "global", Locale: "en", Enabled: true}
+	if err := st.UpdateReport(ctx, &upd); err != nil {
+		t.Fatal(err)
+	}
+	check("after an edit")
+}
