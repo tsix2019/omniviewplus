@@ -70,11 +70,11 @@
 
 它们的重发间隔同样是 1800 秒，不再越过阈值就恢复。这三个指标由采集端的 `containers` 采集器每 10 秒算出，标签是容器名，所以每个容器各自告警（见[采集器](/zh/reference/agent-config#采集器)）：
 
-- `container.crashed`：容器不在运行、重启中或暂停状态，并且上一次运行异常结束（因内存不足被终止，或退出码不是 `0`、`137`、`143`）时为 1。这三个退出码对应正常结束、`docker stop`（SIGTERM）以及 `docker kill` 或停止超时（SIGKILL），所以你自己停止的容器不会告警。从未启动过的容器为 0，正在被重启策略重启的容器也为 0。有的程序在被停止时以别的退出码退出（例如收到 SIGTERM 时返回 `1`），这样的容器会告警；可以修改这条规则，或者为那台机器建一条更具体的规则（见[哪条规则生效](#哪条规则生效)）。
+- `container.crashed`：容器不在运行、重启中或暂停状态，并且上一次运行异常结束（因内存不足被终止，或退出码不是 `0`、`137`、`143`）时为 1。这三个退出码对应正常结束、`docker stop`（SIGTERM）以及 `docker kill` 或停止超时（SIGKILL），所以你自己停止的容器不会告警。只计最近 24 小时内的结束（按 Docker 记录的结束时间）：更早异常结束的容器为 0，所以升级采集端不会为早已停掉的容器告警；异常退出后一直留在主机上的容器，它的告警在结束 24 小时后自动恢复。从未启动过的容器为 0，正在被重启策略重启的容器也为 0。有的程序在被停止时以别的退出码退出（例如收到 SIGTERM 时返回 `1`），这样的容器会告警；可以修改这条规则，或者为那台机器建一条更具体的规则（见[哪条规则生效](#哪条规则生效)）。
 - `container.restarts_recent`：最近 10 分钟内容器重启次数增加了多少。Docker 只在重启策略重启容器时增加这个次数，`docker restart` 不算。采集端只在内存里记录这些次数，所以采集端自己重启后从 0 重新计数。
-- `container.health`：正在运行的容器健康检查通过时为 1，失败时为 0。正在运行但没有配置健康检查、或检查结果还是 `starting` 的容器没有这个值。配置了健康检查但不在运行的容器为 1：Docker 会把停止的容器的健康检查标为 unhealthy，那不是故障。所以停止容器会让它的健康检查告警恢复，也不会产生新的健康检查告警；异常停止的容器由 `container.crashed` 告警。
+- `container.health`：正在运行的容器健康检查通过时为 1，失败时为 0。正在运行但没有配置健康检查、或检查结果还是 `starting` 的容器没有这个值。配置了健康检查但不在运行（已停止或已暂停）的容器为 1：Docker 会把停止的容器的健康检查标为 unhealthy，那不是故障。所以停止容器会让它的健康检查告警恢复，也不会产生新的健康检查告警；异常停止的容器由 `container.crashed` 告警。
 
-告警触发期间容器被删除（`docker rm`）时，它的指标不再上报，告警变为**无数据**：既不触发也不恢复（见[告警的状态流转](#告警的状态流转)）。确认这条告警即可停止重复提醒。0.8 之前的采集端不发送这三个指标，这些规则对它们不会触发。异常检测规则不能使用这三个指标（见[异常检测规则](#anomaly-rules)）。
+告警触发期间容器被删除（`docker rm`）时，它的指标不再上报，告警变为**无数据**：既不触发也不恢复，过了 24 小时也不会恢复（见[告警的状态流转](#告警的状态流转)）。它会一直重复提醒，直到你确认它；所以删除容器时请同时确认它的告警。0.8 之前的采集端不发送这三个指标，这些规则对它们不会触发。异常检测规则不能使用这三个指标（见[异常检测规则](#anomaly-rules)）。
 
 **未验证**：采集器和规则只用模拟的 Docker 接口测试过。在真实 Docker 主机上的检查步骤见 [docs/verification/p6-containers.md](https://github.com/tsix2019/omniviewplus/blob/main/docs/verification/p6-containers.md)。
 
@@ -368,7 +368,7 @@ curl -fsS "https://mon.example.com/api/v1/push/ovp_hb_xxxxxxxxxxxxxxxxxxxxxxxxxx
 {"event":"fired","severity":"critical","title":"Device offline: web-1","body":"No report for 95s (threshold 90s)","device":"web-1","url":"https://mon.example.com/devices/12","at":1800000000000}
 ```
 
-`event` 为 `fired`、`resolved`、`repeat`、`escalated`、`test`、`security`、从 v0.7 起的 `report`，或者从 v0.8 起的 `digest`（以后的版本可能增加取值，接收方应忽略不认识的值）；`digest` 的级别是其中最严重的告警级别，`title` 和 `body` 见[合并通知](#digests)，`device` 为空，`url` 指向**告警**页；`severity` 为 `info`、`warning` 或 `critical`，`report` 总是 `info`，它的 `title` 是报告标题，`body` 是五行摘要，`url` 是面板中这份报告的链接（见[定期报告](/zh/guide/reports)），HTML 版本只发给邮件渠道；`device` 和 `url` 可能为空；`at` 是 Unix 毫秒时间。
+`event` 为 `fired`、`resolved`、`repeat`、`escalated`、`test`、`security`、从 v0.7 起的 `report`，或者从 v0.8 起的 `digest`（以后的版本可能增加取值，接收方应忽略不认识的值）；`digest` 的级别是其中最严重的告警级别，`title` 和 `body` 见[合并通知](#digests)，`device` 为空，设置了 `OVP_PUBLIC_URL` 时 `url` 指向**告警**页；`severity` 为 `info`、`warning` 或 `critical`，`report` 总是 `info`，它的 `title` 是报告标题，`body` 是五行摘要，`url` 是面板中这份报告的链接（见[定期报告](/zh/guide/reports)），HTML 版本只发给邮件渠道；`device` 和 `url` 可能为空；`at` 是 Unix 毫秒时间。
 
 ### 校验 Webhook 请求
 

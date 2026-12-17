@@ -20,7 +20,7 @@
 | 5 | 报告调度器在第一次汇总之后才开始 | `hub/cmd/ovp-hub`：`TestServeStartsReportsAfterTheFirstRollup`（对回归是概率性的：p6-03 Task 4 用 `-overlay` 去掉等待后，Windows 上 20 次里失败 16 次） | 通过 |
 | 6 | `install.sh --uninstall` 的 rc.d 块只在 FreeBSD 上执行 | `hub/installer`：`TestInstallShUninstallLeavesRcdAloneOffFreeBSD`、`TestInstallShFreeBSDUninstall`（需要 Linux 的 `uname`，在 Windows 上跳过）。p6-03 Task 6 在 Git Bash 里用假的 `uname`、`service`、`sysrc` 手动运行过一次：报告 Linux 时不调用 `service`/`sysrc`、rc.d 文件保留；报告 FreeBSD 时执行 `service ovp_agent onestop` 与 `sysrc -x ovp_agent_enable` | **未执行**（Docker 不可用，待补跑）；`./hub/installer` 包在 Windows 上通过 |
 | 7 | `clients_leases` 只接受绝对路径 | `agent/config`：`TestValidateClientsLeasesMustBeAbsolute` | 通过 |
-| 8 | 采集端启动的每条外部命令都去掉 `OVP_*` | `internal/childenv`：`TestScrubDropsOVPVariables`、`TestEveryCommandGetsAScrubbedEnvironment`；`agent/execx` 原有的 `TestRunScrubsOVPEnvironment`、`TestStartScrubsOVPEnvironment`；`agent/cmd/ovp-agent`：`TestHostRunDropsOVPVariables`（`//go:build !windows`，只在 Linux 上运行） | `childenv` 与 `execx` 通过；`TestHostRunDropsOVPVariables` **未执行**（Docker 不可用，待补跑；`service_unix.go` 只由交叉编译的 `go vet` 覆盖） |
+| 8 | 采集端启动的每条外部命令都去掉 `OVP_*` | `internal/childenv`：`TestScrubDropsOVPVariables`、`TestEveryCommandGetsAScrubbedEnvironment`；`agent/execx` 原有的 `TestRunScrubsOVPEnvironment`、`TestStartScrubsOVPEnvironment`；`agent/cmd/ovp-agent`：`TestHostRunDropsOVPVariables`（`//go:build !windows`，在 Windows 以外的系统上运行，本机只有 Windows） | `childenv` 与 `execx` 通过；`TestHostRunDropsOVPVariables` **未执行**（Docker 不可用，待补跑；`service_unix.go` 只由交叉编译的 `go vet` 覆盖） |
 | 9 | 告警指南（en、zh）的噪声下限表与 `anomaly_floor.go` 一致；网页 `ANOMALY_REFUSED` 与服务端拒绝的指标一致 | `hub/alert`：`TestAnomalyFloorDocsMatchTheCode`、`TestWebAnomalyRefusalsMatchTheHub`（p6-03 Task 5 在仓库外的副本上各用一处临时改动确认能失败：改 en 文档的 64 MiB、删 zh 文档的一个指标、删网页列表的 `uptime`、换掉 `container.restarts_recent`、改 `client.` 前缀） | 通过 |
 | 10 | 页面带 `hreflang`；站点地图没有日语占位页；check-docs 不再判断生成的 zh-TW 页 | `site/scripts`：`hreflang.test.mjs`、`locales.test.mjs`（配置接线、`listSitePages`）、`platform-pages.test.mjs`；构建产物：`zh/guide/alerts.html` 带 `en`、`zh-CN`、`zh-TW`、`x-default`，`ja/guide/faq.html` 另带 `ja`，日语占位页 `ja/guide/alerts.html` 没有 `hreflang`，`sitemap.xml` 的日语条目只有 6 个有译文的页面；`check-dist: OK (137 HTML files, every page in every language)` | 通过 |
 | 11 | 网页面板只打包英文，其他语言包各成一块、按需加载；登录后等账户语言的语言包加载完再显示界面，并按新语言改页面标题 | `web`：`src/i18n/lazy.test.ts`、`src/components/layout/AuthFrame.test.ts`、`src/localeChunksGuard.test.ts`、`src/App.test.ts`（账户语言与浏览器语言不同）；构建时的 `ovp-locale-chunks-guard` | 通过 |
@@ -62,17 +62,17 @@ sh scripts/check-action-pins.sh                                    # all 146 use
 
 ## 待补跑（Docker 恢复后）
 
-Docker 不可用，下面这些没有运行，结果一律「未执行」。Docker 恢复后在仓库根目录运行（Docker Desktop 挂载 E 盘失败时，按 `p6-containers.md` 的做法用 `git archive HEAD` 后 `docker cp` 进容器）：
+Docker 不可用，下面这些没有运行，结果一律「未执行」。Docker 恢复后在仓库根目录运行（Docker Desktop 挂载仓库所在的磁盘失败时，按 `p6-containers.md` 的做法用 `git archive HEAD` 后 `docker cp` 进容器）：
 
 ```bash
-MSYS_NO_PATHCONV=1 docker run --rm -v "E:/OmniViewPlus:/src:ro" -v ovp-gomod:/go/pkg/mod -v ovp-gocache:/root/.cache/go-build -w /src -e GOFLAGS=-buildvcs=false golang:1.26 \
+MSYS_NO_PATHCONV=1 docker run --rm -v "$(pwd -W):/src:ro" -v ovp-gomod:/go/pkg/mod -v ovp-gocache:/root/.cache/go-build -w /src -e GOFLAGS=-buildvcs=false golang:1.26 \
   go test -race -tags nowebui ./hub/store/ ./hub/report/ ./hub/notify/ ./hub/cmd/ovp-hub/ ./hub/installer/ ./agent/... ./internal/...
 ```
 
 | 内容 | 结果 |
 |---|---|
-| `-race`：`./hub/report/`、`./hub/store/`、`./hub/notify/`、`./hub/cmd/ovp-hub/`、`./agent/...`（计划 3 改过的包；计划 2 结束时 `hub/notify`、`hub/alert`、`hub/store`、`hub/cmd/...` 在 Docker 中跑过 `-race`） | 未执行（Docker 不可用） |
-| 第 8 项 `TestHostRunDropsOVPVariables`（Linux） | 未执行（Docker 不可用） |
+| `-race`：`./hub/store/`、`./hub/report/`、`./hub/notify/`、`./hub/cmd/ovp-hub/`、`./hub/installer/`、`./agent/...`、`./internal/...`（上面命令里的全部包，含计划 3 改过的 `internal/selfupdate` 与新增的 `internal/childenv`；计划 2 结束时 `hub/notify`、`hub/alert`、`hub/store`、`hub/cmd/...` 在 Docker 中跑过 `-race`） | 未执行（Docker 不可用） |
+| 第 8 项 `TestHostRunDropsOVPVariables`（Linux；Windows 以外的系统都会运行） | 未执行（Docker 不可用） |
 | 第 6 项 `TestInstallShUninstallLeavesRcdAloneOffFreeBSD`、`TestInstallShFreeBSDUninstall` 与整个 `./hub/installer` 包在 Linux 上 | 未执行（Docker 不可用） |
 | `shellcheck -s sh hub/installer/install.sh …`（ci.yml 的 shellcheck 步骤；本机没有 shellcheck，原本在 Docker 中运行） | 未执行（Docker 不可用） |
 

@@ -107,6 +107,6 @@ Nobody has run this page on a FreeBSD machine. What has been checked is the code
 
 - the agent cross-compiles for freebsd/amd64 (10,055,852 bytes; the size limit is 16 MiB) and its unit tests, including the rc.d installation with a fake system, run on Linux in Docker with `-race` and on Windows;
 - the rc.d script passes `shellcheck` and runs correctly against a stub of `rc.subr`;
-- `install.sh` is tested on Linux with stubs for `uname`, `fetch(1)`, `sha256(1)` and `su`, passes `shellcheck`, and checks the ELF OS/ABI bytes of the downloaded file against the release binaries.
+- `install.sh` is tested on Linux with stubs for `uname`, `fetch(1)`, `sha256(1)` and `su`, passes `shellcheck`, and checks the ELF OS/ABI bytes of the downloaded file against the release binaries. The v0.8.0 change to `--uninstall` (the rc.d service is removed on FreeBSD only) has not yet run in those Linux tests or through `shellcheck`; it was only tried by hand with stubs.
 
 Not verified in particular: that `fetch(1)` checks certificates by default and finds a CA store, and the other steps listed under [Install](#install) that need a real FreeBSD system. The list of what is still open, with the manual steps, is in `docs/verification/p5-freebsd.md` in the repository. Reports from a FreeBSD machine are welcome: please open an issue.

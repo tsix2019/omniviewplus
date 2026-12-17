@@ -107,6 +107,6 @@ pw userdel ovp-agent
 
 - 采集端能交叉编译为 freebsd/amd64（10,055,852 字节；体积上限为 16 MiB）；它的单元测试，包括用模拟系统测试 rc.d 安装，在 Docker 的 Linux 里带 `-race` 运行过，在 Windows 上也运行过；
 - rc.d 脚本通过了 `shellcheck`，并针对 `rc.subr` 的替身运行正确；
-- `install.sh` 在 Linux 上用 `uname`、`fetch(1)`、`sha256(1)` 和 `su` 的替身测试过，通过了 `shellcheck`，并且把下载文件的 ELF OS/ABI 字节与发布的二进制对照检查过。
+- `install.sh` 在 Linux 上用 `uname`、`fetch(1)`、`sha256(1)` 和 `su` 的替身测试过，通过了 `shellcheck`，并且把下载文件的 ELF OS/ABI 字节与发布的二进制对照检查过。v0.8.0 对 `--uninstall` 的改动（只在 FreeBSD 上移除 rc.d 服务）还没有在这些 Linux 测试中运行，也没有经过 `shellcheck`，只用替身手动试过。
 
 特别是：`fetch(1)` 默认是否校验证书、能否找到 CA 证书库，以及[安装步骤](#安装步骤)里其他需要真实 FreeBSD 系统的环节，都没有验证。仍未完成的事项和手动步骤在仓库的 `docs/verification/p5-freebsd.md` 里。欢迎在 FreeBSD 机器上试用并反馈：请提交 issue。

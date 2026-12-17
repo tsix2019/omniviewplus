@@ -34,7 +34,7 @@ ovp:
       - title: Service probes
         details: HTTP with JSON conditions, TCP, process, ICMP, DNS, TLS certificate, container and multistep checks run by the agent next to the services they watch, plus probes the hub runs itself, including domain expiry and heartbeat checks. Allowlists on each agent and on the hub decide what may be probed.
       - title: Alerts that do not flap
-        details: Offline, metric threshold and probe failure rules with a hold duration and a separate recovery threshold, anomaly rules, three severities, repeat reminders, escalation of unacknowledged alerts, silences and recurring maintenance windows.
+        details: Offline, metric threshold and probe failure rules with a hold duration and a separate recovery threshold, anomaly rules, three severities, repeat reminders, escalation of unacknowledged alerts, silences and recurring maintenance windows. Default rules for crashed, restarting and unhealthy containers, and digests that merge alerts below critical per channel; neither has been checked with real containers or real notification services yet.
       - title: Traffic ledger
         details: Traffic per device and billing cycle, with a quota, an expiry date and calibration to your provider's figure, and alerts on both.
       - title: Fourteen notification channels

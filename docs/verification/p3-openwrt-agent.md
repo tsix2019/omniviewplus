@@ -217,7 +217,7 @@ tcpdump -ni <wanb 的三层设备> -c 12 'icmp and (host 223.5.5.5 or host 1.1.1
 |---|---|---|---|
 | 常驻内存，启动 10 分钟后 | `grep -E 'VmRSS\|VmHWM' /proc/$(pidof ovp-agent)/status` | MIPS / ARMv7 上 VmRSS ≤ 约 15 MB | |
 | 常驻内存，运行 24 小时后 | 同上 | 与 10 分钟时相比没有持续增长；VmHWM 记下 | |
-| 二进制大小 | `ls -l /usr/bin/ovp-agent` | 不超过体积检查的上限：mips / mipsle 11,534,336 字节，其他 10,485,760 字节（文末有本机构建的数字，本地构建的版本信息较短，会小几十字节） | |
+| 二进制大小 | `ls -l /usr/bin/ovp-agent` | 不超过体积检查的上限：第 6 期起 12 个目标一律 16 MiB（16,777,216 字节，`internal/agentsize`）（文末有本机构建的数字，本地构建的版本信息较短，会小几十字节） | |
 
 ## 7. 闪存写入（验收标准 2）
 

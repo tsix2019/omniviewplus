@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- 分支 `phase-6`（E:\OmniViewPlus）；不切换分支，不 push，不建远端，不发布到任何仓库或商店。
+- 分支 `phase-6`（仓库根目录）；不切换分支，不 push，不建远端，不发布到任何仓库或商店。
 - Go 模块 `github.com/tsix2019/omniviewplus`，单一模块，`go 1.26`，`CGO_ENABLED=0`。服务端相关的 `go build` / `go test` / `go vet` 一律带 `-tags nowebui`。
 - **不新增任何依赖**（Go、网页、手机端、官网都不加）。
 - **本计划不需要数据库迁移。** 下一个空闲编号 `0009_v08.sql` 留给计划 2。
@@ -39,7 +39,7 @@
 - 没有路由器、手机、真实主机。验证靠 Go 测试（假 Docker 接口）、Docker 中的 Linux 与 `-race`、交叉编译；本机 Docker Desktop 上的真实容器步骤写进 `docs/verification/p6-containers.md`，没做的标「未验证」。GitHub Actions 额度用完，不依赖 CI。
 - 工具链：
   - Go：每条命令前 `export PATH="/c/Program Files/Go/bin:$HOME/go/bin:$PATH"`。
-  - Linux 与 `-race`：`MSYS_NO_PATHCONV=1 docker run --rm -v "E:/OmniViewPlus:/src:ro" -v ovp-gomod:/go/pkg/mod -v ovp-gocache:/root/.cache/go-build -w /src -e GOFLAGS=-buildvcs=false golang:1.26 go test -race <包>`。
+  - Linux 与 `-race`：`MSYS_NO_PATHCONV=1 docker run --rm -v "$(pwd -W):/src:ro" -v ovp-gomod:/go/pkg/mod -v ovp-gocache:/root/.cache/go-build -w /src -e GOFLAGS=-buildvcs=false golang:1.26 go test -race <包>`。
   - 网页：`pnpm --dir web run check:api|typecheck|test|build`，单个文件 `pnpm --dir web exec vitest run <文件>`。
   - 手机端（在 `mobile/` 下，带 `EXPO_NO_TELEMETRY=1`）：`pnpm typecheck|lint|test|check:api`。
   - 官网：`pnpm --dir site run test|check|build`。
@@ -97,7 +97,7 @@
 - [ ] **Step 1: 分支与迁移**
 
 ```bash
-cd /e/OmniViewPlus
+cd "$(git rev-parse --show-toplevel)"
 git rev-parse --abbrev-ref HEAD
 ls hub/store/migrations/
 ```
@@ -1225,7 +1225,7 @@ Expected: `gofmt` 无输出；`ok`。
 Run: `GOOS=linux go vet ./agent/... && GOOS=linux go vet -tags ovp_lite ./agent/collector/`
 Expected: 无输出（Linux 完整构建与精简构建都能编译；精简构建用 `containersMetrics` 的桩）。
 
-Run（Linux 与 `-race`）: `MSYS_NO_PATHCONV=1 docker run --rm -v "E:/OmniViewPlus:/src:ro" -v ovp-gomod:/go/pkg/mod -v ovp-gocache:/root/.cache/go-build -w /src -e GOFLAGS=-buildvcs=false golang:1.26 go test -race ./agent/collector/ ./agent/dockerapi/...`
+Run（Linux 与 `-race`）: `MSYS_NO_PATHCONV=1 docker run --rm -v "$(pwd -W):/src:ro" -v ovp-gomod:/go/pkg/mod -v ovp-gocache:/root/.cache/go-build -w /src -e GOFLAGS=-buildvcs=false golang:1.26 go test -race ./agent/collector/ ./agent/dockerapi/...`
 Expected: `ok`（含 Unix 套接字的测试在 Linux 上运行）。
 
 Run: `go run ./internal/agentsize -config .goreleaser.yaml -out "$(cygpath -m /tmp)/ovp-p6-size"`

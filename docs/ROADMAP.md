@@ -241,7 +241,7 @@
 
 - 第 6 期的 GitHub Actions 一次都没有运行过（账户额度用完）。验证来自本机的 Go 测试、网页与手机端测试、官网检查、交叉编译和 `agentsize`（12 个目标都在 16 MiB 之内）。
 - 开发机上的 Docker Desktop 在本期中途停止工作：计划 1、2 的 `-race` 在 Docker 中跑过，计划 3 的 `-race`、只能在 Linux 上运行的测试（`TestHostRunDropsOVPVariables`、install.sh 的 rc.d 测试与 `./hub/installer`）和 `shellcheck` 待补跑。
-- 规格第 6 节的验收标准 1–3（真实 Docker 中的容器告警，[`verification/p6-containers.md`](verification/p6-containers.md) D1–D10）未验证；验收 5 的摘要只用模拟渠道测过，不向真实通知服务发送；第 5 节打磨中需要浏览器、手机、FreeBSD 或真实邮件服务的部分未验证（[`verification/p6-polish.md`](verification/p6-polish.md)）。
+- 规格第 6 节的验收标准 1–3（真实 Docker 中的容器告警，[`verification/p6-containers.md`](verification/p6-containers.md) D1–D11）未验证；验收 5 的摘要只用模拟渠道测过，不向真实通知服务发送；第 5 节打磨中需要浏览器、手机、FreeBSD 或真实邮件服务的部分未验证（[`verification/p6-polish.md`](verification/p6-polish.md)）。
 - 发布前要做的事和全部未验证项都列在 [`verification/v0.8.0-release-notes.md`](verification/v0.8.0-release-notes.md)。v0.7.0 也还没有发布。
 
 ---

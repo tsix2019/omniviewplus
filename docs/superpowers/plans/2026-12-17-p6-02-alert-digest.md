@@ -74,7 +74,7 @@
 - [ ] **Step 1: 确认要整体改写或精确替换的文件自 `a8d83c0` 起没有变化**
 
 ```bash
-cd /e/OmniViewPlus
+cd "$(git rev-parse --show-toplevel)"
 git log --oneline a8d83c0..HEAD -- hub/notify hub/store/channels.go hub/store/misc.go hub/alert/routes_channels.go hub/alert/locale.go hub/cmd/ovp-hub/serve.go proto/openapi.yaml web/src/components/settings/ChannelDialog.vue web/src/models/channels.ts mobile/src/push/payload.ts site/guide/alerts.md site/zh/guide/alerts.md
 ```
 
@@ -85,7 +85,7 @@ Expected: 没有输出。若有输出（例如计划 1 碰过其中某个文件�
 逐条运行，期望每条恰好一处匹配：
 
 ```bash
-cd /e/OmniViewPlus
+cd "$(git rev-parse --show-toplevel)"
 grep -n 'func NewDispatcher(st \*store.Store, box \*secret.Box, clk clock.Clock) \*Dispatcher' hub/notify/dispatcher.go
 grep -n 'func (d \*Dispatcher) Send(channelIDs \[\]int64, msg Message)' hub/notify/dispatcher.go
 grep -n 'func (d \*Dispatcher) Close()' hub/notify/dispatcher.go
@@ -1710,7 +1710,7 @@ Expected: `ok`。原有的限流测试（`TestRateLimitDigest` 断言英文标�
 Run（竞态，Docker）：
 
 ```bash
-MSYS_NO_PATHCONV=1 docker run --rm -v "E:/OmniViewPlus:/src:ro" -v ovp-gomod:/go/pkg/mod -v ovp-gocache:/root/.cache/go-build -w /src -e GOFLAGS=-buildvcs=false golang:1.26 go test -race -tags nowebui -count=3 ./hub/notify/
+MSYS_NO_PATHCONV=1 docker run --rm -v "$(pwd -W):/src:ro" -v ovp-gomod:/go/pkg/mod -v ovp-gocache:/root/.cache/go-build -w /src -e GOFLAGS=-buildvcs=false golang:1.26 go test -race -tags nowebui -count=3 ./hub/notify/
 ```
 
 Expected: `ok`，没有 `DATA RACE`。
@@ -1962,7 +1962,7 @@ Expected: 恰好两行：`disp.Shutdown(fctx)` 与 `disp.SetPublicURL(a.cfg.Publ
 Run（竞态，Docker）：
 
 ```bash
-MSYS_NO_PATHCONV=1 docker run --rm -v "E:/OmniViewPlus:/src:ro" -v ovp-gomod:/go/pkg/mod -v ovp-gocache:/root/.cache/go-build -w /src -e GOFLAGS=-buildvcs=false golang:1.26 go test -race -tags nowebui -count=3 ./hub/notify/
+MSYS_NO_PATHCONV=1 docker run --rm -v "$(pwd -W):/src:ro" -v ovp-gomod:/go/pkg/mod -v ovp-gocache:/root/.cache/go-build -w /src -e GOFLAGS=-buildvcs=false golang:1.26 go test -race -tags nowebui -count=3 ./hub/notify/
 ```
 
 Expected: `ok`。
@@ -2242,7 +2242,7 @@ Expected: `ok` ×3（`hubtest` 按新的 OpenAPI 校验所有渠道响应；现�
 
 ```
 
-Run: `cd /e/OmniViewPlus/mobile && EXPO_NO_TELEMETRY=1 pnpm test -- src/push/__tests__/payload.test.ts`
+Run: `cd mobile && EXPO_NO_TELEMETRY=1 pnpm test -- src/push/__tests__/payload.test.ts`
 Expected: FAIL，`event: null` 而不是 `'digest'`。
 
 在 `mobile/src/push/payload.ts` 把
@@ -2271,13 +2271,13 @@ const EVENTS: readonly string[] = ['fired', 'resolved', 'repeat', 'escalated', '
 
 （摘要推送没有 `alert_id`，`response.ts` 已有的「没有告警 id 就打开告警列表」分支直接适用，不需要改。）
 
-Run: `cd /e/OmniViewPlus/mobile && EXPO_NO_TELEMETRY=1 pnpm test -- src/push/__tests__/payload.test.ts`
+Run: `cd mobile && EXPO_NO_TELEMETRY=1 pnpm test -- src/push/__tests__/payload.test.ts`
 Expected: PASS。
 
 - [ ] **Step 7: 重新生成两份 TS 客户端并检查**
 
 ```bash
-cd /e/OmniViewPlus
+cd "$(git rev-parse --show-toplevel)"
 pnpm --dir web run gen:api
 pnpm --dir mobile run gen:api
 pnpm --dir web run check:api
@@ -2434,7 +2434,7 @@ Expected: `ok`（连跑 5 次确认没有时序依赖）。
 Run（竞态，Docker）：
 
 ```bash
-MSYS_NO_PATHCONV=1 docker run --rm -v "E:/OmniViewPlus:/src:ro" -v ovp-gomod:/go/pkg/mod -v ovp-gocache:/root/.cache/go-build -w /src -e GOFLAGS=-buildvcs=false golang:1.26 go test -race -tags nowebui -count=3 -run 'TestDigestEndToEnd|TestChannelDigestSetting' ./hub/alert/
+MSYS_NO_PATHCONV=1 docker run --rm -v "$(pwd -W):/src:ro" -v ovp-gomod:/go/pkg/mod -v ovp-gocache:/root/.cache/go-build -w /src -e GOFLAGS=-buildvcs=false golang:1.26 go test -race -tags nowebui -count=3 -run 'TestDigestEndToEnd|TestChannelDigestSetting' ./hub/alert/
 ```
 
 Expected: `ok`。
@@ -2692,7 +2692,7 @@ export function digestLabelKey(sec: DigestSec): string {
 生成繁体中文语言包：
 
 ```bash
-cd /e/OmniViewPlus
+cd "$(git rev-parse --show-toplevel)"
 pnpm --dir site run zh-tw:json
 pnpm --dir site run zh-tw:check
 git diff --stat -- web/src/i18n/zh-TW.json mobile/
@@ -3084,13 +3084,13 @@ Expected: 全部通过（`check` 会重新生成 `site/zh-TW/`，它不入库）
 - [ ] **Step 6: 全量验证**
 
 ```bash
-cd /e/OmniViewPlus
+cd "$(git rev-parse --show-toplevel)"
 export PATH="/c/Program Files/Go/bin:$HOME/go/bin:$PATH"
 gofmt -l hub/ | tee /dev/stderr | wc -l
 go vet -tags nowebui ./hub/...
 go build -tags nowebui ./...
 go test -tags nowebui ./... -count=1
-MSYS_NO_PATHCONV=1 docker run --rm -v "E:/OmniViewPlus:/src:ro" -v ovp-gomod:/go/pkg/mod -v ovp-gocache:/root/.cache/go-build -w /src -e GOFLAGS=-buildvcs=false golang:1.26 go test -race -tags nowebui ./hub/notify/ ./hub/alert/ ./hub/store/ ./hub/cmd/...
+MSYS_NO_PATHCONV=1 docker run --rm -v "$(pwd -W):/src:ro" -v ovp-gomod:/go/pkg/mod -v ovp-gocache:/root/.cache/go-build -w /src -e GOFLAGS=-buildvcs=false golang:1.26 go test -race -tags nowebui ./hub/notify/ ./hub/alert/ ./hub/store/ ./hub/cmd/...
 pnpm --dir web run check:api && pnpm --dir web run test && pnpm --dir web run typecheck && pnpm --dir web run build
 cd mobile && EXPO_NO_TELEMETRY=1 pnpm check:api && EXPO_NO_TELEMETRY=1 pnpm typecheck && EXPO_NO_TELEMETRY=1 pnpm lint && EXPO_NO_TELEMETRY=1 pnpm test && cd ..
 pnpm --dir site run check && pnpm --dir site run test

@@ -5,7 +5,7 @@
 - 日期：2026-12-17
 - 验证人：实施代理（p6-01 文档任务）
 - 代码：`phase-6` @ `8662214`（只差本文件所在的文档提交）
-- 环境：Windows 11、Go 1.26.12（`-tags nowebui`）；Linux 与 `-race` 在 Docker `golang:1.26` 中运行（Docker Desktop 挂载 E 盘失败，改用 `git archive HEAD` 后 `docker cp` 进容器）；容器的判断只用 `agent/dockerapi/dockertest` 的假 Docker 接口测过。
+- 环境：Windows 11、Go 1.26.12（`-tags nowebui`）；Linux 与 `-race` 在 Docker `golang:1.26` 中运行（Docker Desktop 挂载仓库所在的磁盘失败，改用 `git archive HEAD` 后 `docker cp` 进容器）；容器的判断只用 `agent/dockerapi/dockertest` 的假 Docker 接口测过。
 
 > 「结果」列写「通过」「未验证」或「未执行」加原因。
 
@@ -23,6 +23,7 @@
 | 8 | 指标名、`ExpectedInterval`、Prometheus 注册表同步 | `TestContainerAlertMetricNames`、`TestRegistryMatchesProtoMetrics` | 通过 |
 | 9 | 网页：规则对话框的指标名与单位、告警说明（中英文）；手机端告警说明（中英文） | `web/src/models/rules.test.ts`、`alertText.test.ts`、`src/i18n`；`mobile/src/data/__tests__/alertText.test.ts`、`mobile/src/i18n` | 通过 |
 | 10 | `agentsize` 对 12 个目标都以 16 MiB 判定并通过（验收 6） | `TestLimits`；`go run ./internal/agentsize -config .goreleaser.yaml -out <仓库外目录>`，体积表见下 | 通过 |
+| 11 | 最终修复（P6-y，`b9319da`）：`container.crashed` 只计 Docker `State.FinishedAt` 在最近 24 小时内的异常结束；更早的、以及没有结束时间的为 0；异常退出 24 小时后回到 0。`dockerapi` 读出 `FinishedAt` | `TestContainerCrashedValueWindow`、`TestContainersReportCrashes`（含 25 小时前退出的容器与时钟前进 24 小时）、`TestInspectExitState`；Windows 上 `go test -count=1 -run 'TestContainerCrashedValue\|TestContainersReportCrashes\|TestInspectExitState' ./agent/collector/ ./agent/dockerapi/` | 通过（Windows；`-race` 未运行，Docker 不可用） |
 
 运行的命令（Windows，除注明的以外）：
 
@@ -91,14 +92,15 @@ MSYS_NO_PATHCONV=1 docker run -d --name ovp-p6-agent --user 0 -v /var/run/docker
 | D8 | 再 `docker exec p6-health touch /tmp/bad`，等「容器健康检查失败」再次触发后 `docker stop p6-health` | 停止后 `container.health` 为 1，告警在下一个评估周期恢复，之后不出现新的健康检查告警（P6-a）；`sleep` 不处理 SIGTERM，停止超时后以 137 退出，也不出现「容器异常退出」 | 未验证 |
 | D9 | 「容器异常退出」触发期间 `docker rm p6-oom` | 告警保持触发、不再变化（无数据，P6-d）；确认后不再提醒 | 未验证 |
 | D10 | 告警页面与通知里三种告警的说明文字（中英文） | 与网页测试中的句子一致 | 未验证 |
+| D11 | 升级场景（P6-y、P6-d）：先停掉 `ovp-p6-agent`；准备一个异常退出超过 24 小时的容器（提前一天 `docker run --name p6-old alpine sh -c 'exit 1'`）和一个刚异常退出的容器（`docker run --name p6-new alpine sh -c 'exit 1'`），然后 `docker start ovp-p6-agent`；`p6-new` 告警后 `docker rm p6-new` | `p6-old` 的 `container.crashed` 为 0，**不**告警；`p6-new` 为 1，约 60–75 秒后「容器异常退出」；删除后告警保持触发（无数据），过 24 小时也不恢复，确认后不再提醒 | 未验证 |
 
-清理：`docker rm -f ovp-p6-hub ovp-p6-agent p6-exit1 p6-oom p6-stop p6-kill p6-loop p6-health`、`docker volume rm ovp-p6-data`、`rm -rf "$P6"`（`scripts/embed-web.sh` 生成的 `web/dist/`、`hub/webui/dist/` 已被 `.gitignore` 忽略，不提交）。
+清理：`docker rm -f ovp-p6-hub ovp-p6-agent p6-exit1 p6-oom p6-stop p6-kill p6-loop p6-health p6-old`、`docker volume rm ovp-p6-data`、`rm -rf "$P6"`（`scripts/embed-web.sh` 生成的 `web/dist/`、`hub/webui/dist/` 已被 `.gitignore` 忽略，不提交）。
 
 ## 未验证
 
 | # | 内容 | 原因 / 维护者怎么做 |
 |---|---|---|
-| U1 | 上表 D1–D10 | **未验证**：本文件写成时还没有在真实 Docker 中运行；做法见上 |
+| U1 | 上表 D1–D11 | **未验证**：本文件写成时还没有在真实 Docker 中运行；做法见上 |
 | U2 | 以 systemd 安装、带 `--enable-docker` 的采集端在真实主机上的同样检查 | **未验证**：没有装 Docker 的真实 Linux 主机 |
 | U3 | Podman（`OVP_DOCKER_HOST=unix:///run/podman/podman.sock`）的退出码、OOM 与健康检查字段 | **未验证**：Podman 的兼容接口未测过 |
 | U4 | 手机 App 在真机上显示三种容器告警 | **未验证**：没有手机，只有 Jest 测试 |
@@ -106,4 +108,4 @@ MSYS_NO_PATHCONV=1 docker run -d --name ovp-p6-agent --user 0 -v /var/run/docker
 
 ## 结论
 
-采集端的三个指标、服务端的第 4 套默认规则和两端的文字由自动化测试覆盖并通过；体积检查对 12 个目标都以 16 MiB 判定并通过。真实 Docker（D1–D10）与真实主机、Podman、手机（U2–U4）未验证。
+采集端的三个指标、服务端的第 4 套默认规则和两端的文字由自动化测试覆盖并通过；体积检查对 12 个目标都以 16 MiB 判定并通过。真实 Docker（D1–D11）与真实主机、Podman、手机（U2–U4）未验证。
