@@ -146,6 +146,34 @@ func (d *Dispatcher) Close() {
 	d.wg.Wait()
 }
 
+// Shutdown is the graceful stop (phase 6 spec, section 3.2): every worker
+// sends its open digest at once, one attempt each and whatever its rate
+// limit, then the dispatcher closes like Close. ctx bounds the wait for the
+// digests; what has not gone out when it ends is dropped by Close. After
+// Close, Shutdown returns at once.
+func (d *Dispatcher) Shutdown(ctx context.Context) {
+	var reqs []flushReq
+	d.mu.Lock()
+	if !d.closed {
+		for _, w := range d.workers {
+			req := flushReq{ctx: ctx, done: make(chan struct{})}
+			select {
+			case w.flushc <- req:
+				reqs = append(reqs, req)
+			default: // a request is already waiting
+			}
+		}
+	}
+	d.mu.Unlock()
+	for _, req := range reqs {
+		select {
+		case <-req.done:
+		case <-ctx.Done():
+		}
+	}
+	d.Close()
+}
+
 // SetPublicURL sets the panel address digests link to (OVP_PUBLIC_URL).
 // Call it before the dispatcher is used, like Use.
 func (d *Dispatcher) SetPublicURL(u string) { d.publicURL = u }

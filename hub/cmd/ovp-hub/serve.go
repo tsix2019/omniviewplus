@@ -50,6 +50,11 @@ import (
 // when the hub stops. It is an I/O deadline and uses real time.
 const shutdownGrace = 5 * time.Second
 
+// digestFlushGrace bounds how long a graceful stop waits for the open alert
+// digests to be sent (one attempt each). It is an I/O deadline and uses
+// real time.
+const digestFlushGrace = 15 * time.Second
+
 // idleTimeout closes keep-alive connections that sit idle this long.
 const idleTimeout = 120 * time.Second
 
@@ -305,7 +310,15 @@ func (a *app) serve(ctx context.Context) (err error) {
 	// wire:alert - plan 5 creates notify.NewDispatcher and alert.NewEngine
 	// here, calls RegisterRoutes and a.background(engine.Run).
 	disp := notify.NewDispatcher(a.st, a.box, a.clk)
-	defer disp.Close()
+	// A graceful stop sends the open alert digests before closing (phase 6
+	// spec, section 3.2). This runs after the background tasks have stopped
+	// and before the store closes (the store's defer is registered earlier).
+	defer func() {
+		fctx, cancel := context.WithTimeout(context.Background(), digestFlushGrace)
+		defer cancel()
+		disp.Shutdown(fctx)
+	}()
+	disp.SetPublicURL(a.cfg.PublicURL)
 	// Phase 4: the app channel pushes to paired phones through the relay.
 	// It holds the store, so it belongs to this dispatcher (Use), not to the
 	// global channel registry: serve can run more than once in a process
