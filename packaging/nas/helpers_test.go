@@ -62,6 +62,9 @@ type composeService struct {
 	Environment   map[string]string `yaml:"environment"`
 	EnvFile       []string          `yaml:"env_file"`
 	Volumes       []string          `yaml:"volumes"`
+	// StopGracePeriod is the hub's only: room for the graceful stop
+	// (decision P6-z).
+	StopGracePeriod string `yaml:"stop_grace_period"`
 	// Not allowed in a file (see allowedServiceKeys). They are decoded so
 	// that the struct-level checks name them if the allowlist ever grows.
 	GroupAdd    []string `yaml:"group_add"`
@@ -81,7 +84,7 @@ var (
 	allowedTopKeys     = []string{"name", "services", "volumes"}
 	allowedServiceKeys = []string{
 		"image", "container_name", "restart", "user", "network_mode", "pid",
-		"ports", "environment", "env_file", "volumes",
+		"ports", "environment", "env_file", "volumes", "stop_grace_period",
 	}
 )
 
@@ -220,6 +223,7 @@ var namedVolume = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
 //     host path);
 //   - every service runs the hub or the agent image and passes checkHub or
 //     checkAgent, and every named volume a service uses is declared;
+//   - every hub service sets stop_grace_period: 30s (decision P6-z);
 //   - no string anywhere looks like a token, and every secret variable of
 //     every service is empty or a ${...} reference without a default.
 //
@@ -272,6 +276,11 @@ func checkCompose(t testing.TB, file string, c composeFile, doc *yaml.Node) {
 		switch {
 		case strings.HasPrefix(s.Image, hubImage):
 			checkHub(t, where, s)
+			// Room for the graceful stop past Docker's default 10 s
+			// (decision P6-z). unRAID templates have no such field.
+			if s.StopGracePeriod != "30s" {
+				t.Errorf("%s: stop_grace_period = %q, want 30s", where, s.StopGracePeriod)
+			}
 		case strings.HasPrefix(s.Image, agentImage):
 			checkAgent(t, where, s)
 		default:

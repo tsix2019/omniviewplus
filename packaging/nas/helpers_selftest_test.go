@@ -118,6 +118,7 @@ const goodCompose = `services:
   hub:
     image: ghcr.io/tsix2019/omniviewplus-hub:latest
     restart: unless-stopped
+    stop_grace_period: 30s
     ports:
       - "4399:4399"
     environment:
@@ -225,6 +226,9 @@ func TestCheckComposeRejectsBadFiles(t *testing.T) {
 		"alias key named x-": func(s string) string { return "x-k: &x-k userns_mode\n" + after(pidLine, "    *x-k : host\n")(s) },
 		"second document":    func(s string) string { return s + "---\nservices:\n  agent:\n    privileged: true\n" },
 		"services null":      func(string) string { return "services:\nvolumes:\n  state:\n" },
+
+		// Hub settings.
+		"hub without stop_grace_period": replace("    stop_grace_period: 30s\n", ""),
 	}
 	// The reason each case must fail for: a substring of one reported error.
 	notAllowed := func(key string) string { return `key "` + key + `" is not allowed` }
@@ -250,6 +254,7 @@ func TestCheckComposeRejectsBadFiles(t *testing.T) {
 		"other password": secretValue, "token in x-casaos": token, "token in hub variable": token,
 		"services alias": "anchors and aliases", "alias key named x-": "anchors and aliases",
 		"second document": "more than one YAML document", "services null": "services is not a mapping",
+		"hub without stop_grace_period": "want 30s",
 	}
 	for name, mutate := range cases {
 		text := mutate(goodCompose)

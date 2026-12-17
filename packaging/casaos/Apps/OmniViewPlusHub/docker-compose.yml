@@ -10,6 +10,9 @@ services:
     image: ghcr.io/tsix2019/omniviewplus-hub:latest
     container_name: omniviewplus-hub
     restart: unless-stopped
+    # A graceful stop sends the open alert digests and closes the database;
+    # it takes well under 10 s. This leaves room before Docker kills it.
+    stop_grace_period: 30s
     # The image's own user; the hub never runs as root.
     user: "10001:10001"
     ports:
