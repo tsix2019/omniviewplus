@@ -88,12 +88,16 @@ func TestNormalizeAnomalyRefusesStatesAndCounters(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), "only grows") {
 				t.Errorf("monotonic metric %s: err = %v, want a refusal", m, err)
 			}
+		case anomalyWindowCounts[m]:
+			if err == nil || !strings.Contains(err.Error(), "last few minutes") {
+				t.Errorf("window count %s: err = %v, want a refusal", m, err)
+			}
 		case err != nil:
 			t.Errorf("metric %s: %v, want it accepted", m, err)
 		}
 	}
-	if states != 5 {
-		t.Errorf("%d state metrics in the floor table, want 5 (wan.up, wan.mwan3_online, smart.health, pool.health, container.state)", states)
+	if states != 7 {
+		t.Errorf("%d state metrics in the floor table, want 7 (wan.up, wan.mwan3_online, smart.health, pool.health, container.state, container.crashed, container.health)", states)
 	}
 	// A metric outside the catalog has an unknown unit and is allowed.
 	r := store.AlertRule{Metric: "custom.queue_depth", Op: ">"}

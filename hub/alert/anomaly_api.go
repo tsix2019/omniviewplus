@@ -40,6 +40,9 @@ func normalizeAnomaly(r *store.AlertRule) error {
 	if anomalyMonotonic[r.Metric] {
 		return fmt.Errorf("metric %s only grows or counts down over time, so its weekly baseline says nothing: anomaly rules cannot judge it; use a metric rule", r.Metric)
 	}
+	if anomalyWindowCounts[r.Metric] {
+		return fmt.Errorf("metric %s counts the events of the last few minutes and is almost always 0, so its weekly baseline says nothing: anomaly rules cannot judge it; use a metric rule", r.Metric)
+	}
 	if len(r.Label) > 128 {
 		return errors.New("label must be at most 128 bytes")
 	}

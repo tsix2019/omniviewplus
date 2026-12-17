@@ -77,6 +77,15 @@ var anomalyMonotonic = map[string]bool{
 	metrics.TrafficDaysLeft:   true, // counts down to the expiry
 }
 
+// anomalyWindowCounts lists the catalog metrics that count events in a short
+// sliding window. Such a value is 0 at almost every hour of the week, so its
+// baseline is 0 with the noise floor as sigma, and an anomaly rule would only
+// say what a threshold rule says more simply. Anomaly rules refuse them for
+// the same reason as states and monotonic counters (phase 6 spec 2.1, P5-m).
+var anomalyWindowCounts = map[string]bool{
+	metrics.ContainerRestartsRecent: true, // restarts in the last 10 minutes
+}
+
 // metricUnits is the unit class of every metric of the catalog in proto/metrics.
 var metricUnits = map[string]unitClass{
 	metrics.CPUUsage: unitPercent, metrics.CPUCoreUsage: unitPercent,
@@ -102,7 +111,9 @@ var metricUnits = map[string]unitClass{
 	metrics.ContainerMem: unitBytes, metrics.ContainerMemLimit: unitBytes,
 	metrics.ContainerRxBps: unitBytesPerSec, metrics.ContainerTxBps: unitBytesPerSec,
 	metrics.ContainerRestarts: unitCount,
-	metrics.SvcFailed:         unitCount, metrics.PkgUpdates: unitCount,
+	metrics.ContainerCrashed:  unitState, metrics.ContainerHealth: unitState,
+	metrics.ContainerRestartsRecent: unitCount,
+	metrics.SvcFailed:               unitCount, metrics.PkgUpdates: unitCount,
 
 	metrics.WANUp: unitState, metrics.WANLatencyMS: unitMillis, metrics.WANLossPct: unitPercent,
 	metrics.WANMwan3Online: unitState, metrics.ConntrackCount: unitCount, metrics.ConntrackMax: unitCount,

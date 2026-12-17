@@ -2592,7 +2592,7 @@ export interface components {
             /** @default  */
             scope_value: string;
             /**
-             * @description anomaly compares a metric with its baseline for the same hour of the week over the last 1-4 weeks. It is refused (400) for state metrics (wan.up, wan.mwan3_online, smart.health, pool.health, container.state) and for metrics that only grow or count down (for example uptime, net.rx_total, net.tx_total, smart.power_on_hours); use a metric rule for those. A baseline needs more than two weeks + 1 h of hourly data, so with retention.h1 below 15 days (the advised minimum, which leaves a margin) anomaly rules may not have enough history to be judged; the hub logs a warning at startup.
+             * @description anomaly compares a metric with its baseline for the same hour of the week over the last 1-4 weeks. It is refused (400) for state metrics (wan.up, wan.mwan3_online, smart.health, pool.health, container.state, container.crashed, container.health), for metrics that only grow or count down (for example uptime, net.rx_total, net.tx_total, smart.power_on_hours) and for counts of recent events (container.restarts_recent); use a metric rule for those. A baseline needs more than two weeks + 1 h of hourly data, so with retention.h1 below 15 days (the advised minimum, which leaves a margin) anomaly rules may not have enough history to be judged; the hub logs a warning at startup.
              * @enum {string}
              */
             kind: "offline" | "metric" | "probe" | "anomaly";

@@ -131,7 +131,8 @@ func TestAnomalyNoiseFloors(t *testing.T) {
 		metrics.SmartReallocated, metrics.SmartPending, metrics.SmartWearPct, metrics.SmartMediaErrors,
 		metrics.PoolHealth, metrics.PoolUsed, metrics.PoolTotal, metrics.ContainerState, metrics.ContainerCPU,
 		metrics.ContainerMem, metrics.ContainerMemLimit, metrics.ContainerRxBps, metrics.ContainerTxBps,
-		metrics.ContainerRestarts, metrics.SvcFailed, metrics.PkgUpdates)
+		metrics.ContainerRestarts, metrics.ContainerCrashed, metrics.ContainerHealth, metrics.ContainerRestartsRecent,
+		metrics.SvcFailed, metrics.PkgUpdates)
 	for _, m := range catalog {
 		if _, ok := metricUnits[m]; !ok {
 			t.Errorf("metric %q has no unit class", m)

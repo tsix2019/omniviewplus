@@ -27,14 +27,17 @@ export function usesMetric(kind: string): boolean {
 }
 
 // P5-m: the hub refuses anomaly rules on states (hub/alert/anomaly_floor.go,
-// unitState in metricUnits) and on metrics that only move one way over the
-// weeks a baseline spans (anomalyMonotonic). Keep both lists in step with it.
+// unitState in metricUnits), on metrics that only move one way over the
+// weeks a baseline spans (anomalyMonotonic) and on counts of recent events
+// (anomalyWindowCounts, phase 6). Keep the lists in step with it.
 const ANOMALY_REFUSED = new Set([
   // states
-  'smart.health', 'pool.health', 'container.state', 'wan.up', 'wan.mwan3_online',
+  'smart.health', 'pool.health', 'container.state', 'container.crashed', 'container.health', 'wan.up', 'wan.mwan3_online',
   // cumulative counters and countdowns
   'uptime', 'net.rx_total', 'net.tx_total', 'smart.power_on_hours', 'smart.reallocated', 'smart.media_errors', 'smart.wear_pct',
   'container.restarts', 'traffic.used', 'traffic.days_left',
+  // counts of recent events
+  'container.restarts_recent',
 ])
 
 /** Whether the hub accepts an anomaly rule on metric. */

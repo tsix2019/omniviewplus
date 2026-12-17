@@ -65,6 +65,8 @@ describe('anomaly rule fields', () => {
 describe('anomaly metrics (P5-m)', () => {
   it('refuses states and one-way metrics as the hub does', () => {
     for (const m of ['smart.health', 'pool.health', 'container.state', 'wan.up', 'wan.mwan3_online']) expect(anomalyMetricAllowed(m), m).toBe(false)
+    // phase 6: the container alert metrics are two states and a count of recent events
+    for (const m of ['container.crashed', 'container.health', 'container.restarts_recent']) expect(anomalyMetricAllowed(m), m).toBe(false)
     for (const m of [
       'uptime', 'net.rx_total', 'net.tx_total', 'smart.power_on_hours', 'smart.reallocated', 'smart.media_errors', 'smart.wear_pct',
       'container.restarts', 'traffic.used', 'traffic.days_left',
