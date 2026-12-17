@@ -10,8 +10,8 @@ import (
 	"github.com/tsix2019/omniviewplus/hub/store"
 )
 
-const installLocaleKey = "install.locale" // "en" | "zh-CN", written once
-const seedLocalizedKey = "seed.localized" // locale the seeds were renamed to
+const installLocaleKey = store.InstallLocaleKey // "en" | "zh-CN", written once
+const seedLocalizedKey = "seed.localized"       // locale the seeds were renamed to
 
 // localizeErrLogEvery limits how often a failing maybeLocalize is logged.
 const localizeErrLogEvery = 10 * time.Minute

@@ -6,6 +6,12 @@ import (
 	"errors"
 )
 
+// InstallLocaleKey is the settings key of the language chosen at setup
+// ("en" or "zh-CN"; hub/alert writes it once, D39). Hub-written text that
+// follows the install language reads it: default rule names (hub/alert) and
+// alert digests and rate-limit summaries (hub/notify).
+const InstallLocaleKey = "install.locale"
+
 // SaveInventory stores the latest document of one kind for a device: a
 // hardware or netinfo inventory, or a containers, smart, pools or services
 // state snapshot (schema version 2). It returns ErrNotFound if the device does not exist (for example because

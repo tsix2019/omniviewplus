@@ -16,7 +16,10 @@ type Channel struct {
 	ConfigEnc   []byte
 	Enabled     bool
 	MinSeverity string
-	CreatedAt   int64
+	// DigestSec is the merge period in seconds: 0 (off), 60, 300, 900 or
+	// 1800. A CHECK constraint refuses other values.
+	DigestSec int
+	CreatedAt int64
 }
 
 // ErrChannelNameTaken is returned when a channel name violates the UNIQUE constraint.
@@ -30,8 +33,8 @@ func (s *Store) CreateChannel(ctx context.Context, c *Channel) (int64, error) {
 	var id int64
 	err := s.Write(ctx, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx,
-			`INSERT INTO channels(name,type,config_enc,enabled,min_severity,created_at) VALUES(?,?,?,?,?,?)`,
-			c.Name, c.Type, c.ConfigEnc, c.Enabled, c.MinSeverity, c.CreatedAt)
+			`INSERT INTO channels(name,type,config_enc,enabled,min_severity,digest_sec,created_at) VALUES(?,?,?,?,?,?,?)`,
+			c.Name, c.Type, c.ConfigEnc, c.Enabled, c.MinSeverity, c.DigestSec, c.CreatedAt)
 		if err != nil {
 			return err
 		}
@@ -44,12 +47,13 @@ func (s *Store) CreateChannel(ctx context.Context, c *Channel) (int64, error) {
 	return id, err
 }
 
-// UpdateChannel updates name, config, enabled and min_severity. The type is immutable.
+// UpdateChannel updates name, config, enabled, min_severity and digest_sec.
+// The type is immutable.
 func (s *Store) UpdateChannel(ctx context.Context, c *Channel) error {
 	err := s.Write(ctx, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx,
-			`UPDATE channels SET name=?, config_enc=?, enabled=?, min_severity=? WHERE id=?`,
-			c.Name, c.ConfigEnc, c.Enabled, c.MinSeverity, c.ID)
+			`UPDATE channels SET name=?, config_enc=?, enabled=?, min_severity=?, digest_sec=? WHERE id=?`,
+			c.Name, c.ConfigEnc, c.Enabled, c.MinSeverity, c.DigestSec, c.ID)
 		if err != nil {
 			return err
 		}
@@ -153,11 +157,11 @@ func stripChannelID(ctx context.Context, tx *sql.Tx, table, col string, disableW
 	return nil
 }
 
-const channelCols = `id,name,type,config_enc,enabled,min_severity,created_at`
+const channelCols = `id,name,type,config_enc,enabled,min_severity,digest_sec,created_at`
 
 func scanChannel(sc interface{ Scan(dest ...any) error }) (Channel, error) {
 	var c Channel
-	err := sc.Scan(&c.ID, &c.Name, &c.Type, &c.ConfigEnc, &c.Enabled, &c.MinSeverity, &c.CreatedAt)
+	err := sc.Scan(&c.ID, &c.Name, &c.Type, &c.ConfigEnc, &c.Enabled, &c.MinSeverity, &c.DigestSec, &c.CreatedAt)
 	return c, err
 }
 
