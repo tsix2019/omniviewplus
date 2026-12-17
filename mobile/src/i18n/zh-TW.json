@@ -182,7 +182,10 @@
     "textProbe_one": "{{what}} 連續失敗 {{count}} 次",
     "textProbe_other": "{{what}} 連續失敗 {{count}} 次",
     "textDaysLeft": "（剩餘 {{v}} 天）",
-    "textLoss": "（丟包 {{v}}%）"
+    "textLoss": "（丟包 {{v}}%）",
+    "textContainerCrashed": "容器 {{name}} 異常退出（記憶體不足被終止，或退出碼不是 0、137、143）",
+    "textContainerRestarts": "容器 {{name}} 最近 10 分鐘內重啟了 {{n}} 次",
+    "textContainerUnhealthy": "容器 {{name}} 健康檢查失敗"
   },
   "attention": {
     "emptyTitle": "一切正常",

@@ -182,7 +182,10 @@
     "textProbe_one": "{{what}} 连续失败 {{count}} 次",
     "textProbe_other": "{{what}} 连续失败 {{count}} 次",
     "textDaysLeft": "（剩余 {{v}} 天）",
-    "textLoss": "（丢包 {{v}}%）"
+    "textLoss": "（丢包 {{v}}%）",
+    "textContainerCrashed": "容器 {{name}} 异常退出（内存不足被终止，或退出码不是 0、137、143）",
+    "textContainerRestarts": "容器 {{name}} 最近 10 分钟内重启了 {{n}} 次",
+    "textContainerUnhealthy": "容器 {{name}} 健康检查失败"
   },
   "attention": {
     "emptyTitle": "一切正常",

@@ -177,7 +177,10 @@
     "textOffline": "{{gap}} 秒間報告なし（しきい値 {{threshold}} 秒）",
     "textProbe_other": "{{what}} が {{count}} 回連続で失敗",
     "textDaysLeft": "（残り {{v}} 日）",
-    "textLoss": "（パケットロス {{v}}%）"
+    "textLoss": "（パケットロス {{v}}%）",
+    "textContainerCrashed": "コンテナ {{name}} が異常終了しました（メモリ不足、または終了コードが 0、137、143 以外）",
+    "textContainerRestarts": "コンテナ {{name}} が直近 10 分間に {{n}} 回再起動しました",
+    "textContainerUnhealthy": "コンテナ {{name}} のヘルスチェックが失敗しています"
   },
   "attention": {
     "emptyTitle": "問題なし",

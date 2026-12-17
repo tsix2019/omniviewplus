@@ -47,6 +47,32 @@ function numberFormat(locale: string): (n: number) => string {
 export type Translate = TFunction;
 
 /**
+ * The alerts of the container default rules (phase 6), as in
+ * web/src/models/alertText.ts: the label is the container name, and only the
+ * value decides the sentence, so a rule the user edited still reads right.
+ * null means the generic metric text.
+ */
+function containerText(
+  metric: string,
+  name: string,
+  value: number,
+  t: Translate,
+  num: (value: unknown) => string,
+): string | null {
+  if (name === '') return null;
+  switch (metric) {
+    case 'container.crashed':
+      return value >= 1 ? t('alerts.textContainerCrashed', { name }) : null;
+    case 'container.health':
+      return value < 1 ? t('alerts.textContainerUnhealthy', { name }) : null;
+    case 'container.restarts_recent':
+      return t('alerts.textContainerRestarts', { name, n: num(value) });
+    default:
+      return null;
+  }
+}
+
+/**
  * Phrases `alert` in the language `locale` that `t` translates to. Alerts
  * without facts (fired before the hub stored them, or with facts the hub could
  * not read) and kinds the app does not know show the hub's own detail. Every
@@ -62,6 +88,8 @@ export function alertDetail(alert: Alert, t: Translate, locale: string): string 
     case 'metric': {
       if (!finite(alert.value)) return alert.detail;
       const label = plain(facts.label);
+      const container = containerText(plain(facts.metric), label, alert.value, t, num);
+      if (container !== null) return container;
       const metric = plain(facts.metric) + (label === '' ? '' : `{${label}}`);
       const seconds = facts.duration_sec;
       const duration = finite(seconds) && seconds > 0 ? t('alerts.textDuration', { n: num(seconds) }) : '';

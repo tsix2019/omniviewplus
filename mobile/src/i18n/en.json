@@ -182,7 +182,10 @@
     "textProbe_one": "{{what}} failed {{count}} time in a row",
     "textProbe_other": "{{what}} failed {{count}} times in a row",
     "textDaysLeft": " (days left: {{v}})",
-    "textLoss": " (packet loss: {{v}}%)"
+    "textLoss": " (packet loss: {{v}}%)",
+    "textContainerCrashed": "Container {{name}} exited abnormally (out of memory, or an exit code other than 0, 137 or 143)",
+    "textContainerRestarts": "Container {{name}} restarted {{n}} times in the last 10 minutes",
+    "textContainerUnhealthy": "Container {{name}} fails its health check"
   },
   "attention": {
     "emptyTitle": "All clear",
