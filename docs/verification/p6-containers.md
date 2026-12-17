@@ -23,7 +23,7 @@
 | 8 | 指标名、`ExpectedInterval`、Prometheus 注册表同步 | `TestContainerAlertMetricNames`、`TestRegistryMatchesProtoMetrics` | 通过 |
 | 9 | 网页：规则对话框的指标名与单位、告警说明（中英文）；手机端告警说明（中英文） | `web/src/models/rules.test.ts`、`alertText.test.ts`、`src/i18n`；`mobile/src/data/__tests__/alertText.test.ts`、`mobile/src/i18n` | 通过 |
 | 10 | `agentsize` 对 12 个目标都以 16 MiB 判定并通过（验收 6） | `TestLimits`；`go run ./internal/agentsize -config .goreleaser.yaml -out <仓库外目录>`，体积表见下 | 通过 |
-| 11 | 最终修复（P6-y，`b9319da`）：`container.crashed` 只计 Docker `State.FinishedAt` 在最近 24 小时内的异常结束；更早的、以及没有结束时间的为 0；异常退出 24 小时后回到 0。`dockerapi` 读出 `FinishedAt` | `TestContainerCrashedValueWindow`、`TestContainersReportCrashes`（含 25 小时前退出的容器与时钟前进 24 小时）、`TestInspectExitState`；Windows 上 `go test -count=1 -run 'TestContainerCrashedValue\|TestContainersReportCrashes\|TestInspectExitState' ./agent/collector/ ./agent/dockerapi/` | 通过（Windows；`-race` 未运行，Docker 不可用） |
+| 11 | 最终修复（P6-y，`b9319da`、`20951e3`）：`container.crashed` 只计 Docker `State.FinishedAt` 不早于采集器启动前 24 小时的异常结束；更早的、以及没有结束时间的为 0；采集端运行期间的异常退出一直为 1（时钟前进 3 天仍为 1）。`dockerapi` 读出 `FinishedAt` | `TestContainerCrashedValueWindow`、`TestContainersReportCrashes`（含启动前 25 小时退出的容器与时钟前进 3 天）、`TestInspectExitState`；Windows 上 `go test -count=1 -run 'TestContainerCrashedValue\|TestContainersReportCrashes\|TestInspectExitState' ./agent/collector/ ./agent/dockerapi/` | 通过（Windows；`-race` 未运行，Docker 不可用） |
 
 运行的命令（Windows，除注明的以外）：
 
