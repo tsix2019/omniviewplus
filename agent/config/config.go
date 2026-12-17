@@ -304,6 +304,13 @@ func (c *Config) Validate() error {
 	if err := validateMetricsListen(c.MetricsListen); err != nil {
 		return err
 	}
+	// The clients collector reads the lease file as root; a relative path
+	// would be resolved against the service's working directory. A path
+	// starting with "/" also counts on Windows, where the collector never
+	// runs, so that one configuration file validates everywhere.
+	if c.ClientsLeases != "" && !filepath.IsAbs(c.ClientsLeases) && !strings.HasPrefix(c.ClientsLeases, "/") {
+		return fmt.Errorf("clients_leases %q must be an absolute path", c.ClientsLeases)
+	}
 	if err := c.validatePingTargets(); err != nil {
 		return err
 	}

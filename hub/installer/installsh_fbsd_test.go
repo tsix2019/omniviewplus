@@ -292,6 +292,42 @@ func freebsdStubs(t *testing.T, logPath string) string {
 	return dir
 }
 
+// The rc.d block of --uninstall runs on FreeBSD only (phase 6 item 6): on
+// Linux a file at /usr/local/etc/rc.d/ovp_agent is not the agent's service,
+// so neither service(8) nor sysrc(8) runs and the file stays.
+func TestInstallShUninstallLeavesRcdAloneOffFreeBSD(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("needs uname to report Linux")
+	}
+	sh := lookSh(t)
+	root := t.TempDir()
+	rcd := filepath.Join(root, "usr", "local", "etc", "rc.d", "ovp_agent")
+	if err := os.MkdirAll(filepath.Dir(rcd), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(rcd, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	toolLog := filepath.Join(t.TempDir(), "tools.log")
+	script := filepath.Join(t.TempDir(), "install.sh")
+	if err := os.WriteFile(script, []byte(render(installSh, "")), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(sh, script, "--uninstall")
+	cmd.Env = append(os.Environ(), "OVP_INSTALL_DIR="+filepath.Join(root, "custom"), "OVP_TEST_ROOT="+root,
+		"PATH="+freebsdStubs(t, toolLog)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if b, _ := os.ReadFile(toolLog); strings.Contains(string(b), "service ") || strings.Contains(string(b), "sysrc ") {
+		t.Errorf("--uninstall on Linux ran the rc.d steps: %q\n%s", b, out)
+	}
+	if _, err := os.Lstat(rcd); err != nil {
+		t.Errorf("--uninstall on Linux removed %s: %v\n%s", rcd, err, out)
+	}
+}
+
 // --uninstall on FreeBSD stops the rc.d service, even one rc.conf no longer
 // enables, takes ovp_agent_enable out of rc.conf, and removes the script,
 // the /usr/local/bin link and /opt/ovp-agent, as "ovp-agent uninstall" does,

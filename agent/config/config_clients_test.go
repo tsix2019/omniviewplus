@@ -82,3 +82,24 @@ func TestSaveOmitsDefaultClientsSettings(t *testing.T) {
 		t.Errorf("clients settings did not load back: %+v", back)
 	}
 }
+
+// clients_leases is read by the collector running as root; a relative path
+// would be resolved against the service's working directory, so only an
+// absolute path is accepted (phase 6 item 7). Empty means the default.
+func TestValidateClientsLeasesMustBeAbsolute(t *testing.T) {
+	base := Config{Hub: "https://mon.example.com", LogLevel: "info", ProbeAllow: "local"}
+	for _, p := range []string{"", "/tmp/dhcp.leases", "/var/lib/misc/dnsmasq.leases"} {
+		c := base
+		c.ClientsLeases = p
+		if err := c.Validate(); err != nil {
+			t.Errorf("clients_leases %q rejected: %v", p, err)
+		}
+	}
+	for _, p := range []string{"dhcp.leases", "./dhcp.leases", "../tmp/dhcp.leases", "tmp/dhcp.leases"} {
+		c := base
+		c.ClientsLeases = p
+		if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "absolute path") {
+			t.Errorf("clients_leases %q: err = %v, want an absolute-path error", p, err)
+		}
+	}
+}

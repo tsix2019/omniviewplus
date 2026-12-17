@@ -695,7 +695,9 @@ remove_service() {
   initscript="$1/etc/init.d/ovp-agent"
   plist="$1/Library/LaunchDaemons/com.tsix2019.omniviewplus.agent.plist"
   rcd="$1/usr/local/etc/rc.d/ovp_agent"
-  if [ -f "$rcd" ] || [ -L "$rcd" ]; then
+  # The rc.d script is FreeBSD's: elsewhere a file at that path is not the
+  # agent's service, and service(8) and sysrc(8) are not run.
+  if [ "$OS" = freebsd ] && { [ -f "$rcd" ] || [ -L "$rcd" ]; }; then
     # onestop stops it also when rc.conf no longer enables it.
     try service ovp_agent onestop
     try sysrc -x ovp_agent_enable
