@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { ALL_USERS, CHANNEL_FIELDS, CHANNEL_TYPES, configToForm, emptyChannelForm, formToConfig, isMasked, MASK, validateChannelForm } from './channels'
+import { ALL_USERS, CHANNEL_FIELDS, CHANNEL_TYPES, configToForm, DIGEST_PERIODS, digestLabelKey, emptyChannelForm, formToConfig, isMasked, MASK, validateChannelForm } from './channels'
 
 describe('channel forms', () => {
+  it('lists the merge periods the hub accepts', () => {
+    expect(DIGEST_PERIODS).toEqual([0, 60, 300, 900, 1800])
+    expect(DIGEST_PERIODS.map(digestLabelKey)).toEqual([
+      'channels.digestOff', 'channels.digestPeriod.m1', 'channels.digestPeriod.m5', 'channels.digestPeriod.m15', 'channels.digestPeriod.m30',
+    ])
+  })
+
   it('covers the fourteen channel types', () => {
     expect(CHANNEL_TYPES).toEqual(['feishu', 'wecom', 'dingtalk', 'bark', 'telegram', 'ntfy', 'webhook', 'email', 'discord', 'slack', 'gotify', 'serverchan', 'pushplus', 'app'])
     expect(CHANNEL_FIELDS.gotify.map((f) => f.key)).toEqual(['server', 'token', 'priority'])

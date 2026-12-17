@@ -69,7 +69,7 @@ describe('ChannelDialog', () => {
     await w.get('form').trigger('submit')
     await flushPromises()
     expect(apiFetch).toHaveBeenCalledWith('POST', '/api/v1/channels', {
-      name: 'Phones', type: 'app', config: { user_ids: [2], relay: 'https://relay.example.com' }, enabled: true, min_severity: 'info',
+      name: 'Phones', type: 'app', config: { user_ids: [2], relay: 'https://relay.example.com' }, enabled: true, min_severity: 'info', digest_sec: 0,
     })
   })
 
@@ -103,7 +103,7 @@ describe('ChannelDialog', () => {
     await w.get('form').trigger('submit')
     await flushPromises()
     expect(apiFetch).toHaveBeenCalledWith('PUT', '/api/v1/channels/5', {
-      name: 'Phones', type: 'app', config: { user_ids: [3] }, enabled: true, min_severity: 'warning',
+      name: 'Phones', type: 'app', config: { user_ids: [3] }, enabled: true, min_severity: 'warning', digest_sec: 0,
     })
     expect(w.get('.notice--crit').text()).toContain('push relay is not configured')
   })
@@ -121,7 +121,46 @@ describe('ChannelDialog', () => {
     await w.get('form').trigger('submit')
     await flushPromises()
     expect(apiFetch).toHaveBeenCalledWith('PUT', '/api/v1/channels/5', {
-      name: 'Phones', type: 'app', config: { user_ids: [], relay: 'https://relay.example.com' }, enabled: true, min_severity: 'warning',
+      name: 'Phones', type: 'app', config: { user_ids: [], relay: 'https://relay.example.com' }, enabled: true, min_severity: 'warning', digest_sec: 0,
     })
+  })
+})
+
+describe('ChannelDialog merge period', () => {
+  it('offers the merge periods and says critical alerts are not merged', async () => {
+    vi.mocked(apiFetch).mockImplementation(async (method: string, _path: string, body?: unknown) => {
+      if (method === 'POST') return { id: 9, ...(body as object) }
+      throw new Error(`unexpected ${method}`)
+    })
+    const w = mount(ChannelDialog, { ...mountOptions(), props: { open: true, channel: null } })
+    await flushPromises()
+    const digest = () => w.get('select[data-test="channel-digest"]')
+    expect(digest().findAll('option').map((o) => o.text())).toEqual(['Off', '1 minute', '5 minutes', '15 minutes', '30 minutes'])
+    expect((digest().element as HTMLSelectElement).value).toBe('0')
+    expect(w.text()).toContain('Critical alerts are still sent at once, on their own.')
+
+    await w.get('input.input').setValue('Ops')
+    await w.get('input[placeholder^="https://open.feishu.cn"]').setValue('https://open.feishu.cn/open-apis/bot/v2/hook/abc')
+    await digest().setValue('300')
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    expect(apiFetch).toHaveBeenCalledWith('POST', '/api/v1/channels', expect.objectContaining({ name: 'Ops', type: 'feishu', digest_sec: 300 }))
+  })
+
+  it('shows and keeps the saved period when editing', async () => {
+    vi.mocked(apiFetch).mockImplementation(async (method: string, _path: string, body?: unknown) => {
+      if (method === 'PUT') return { id: 4, ...(body as object) }
+      throw new Error(`unexpected ${method}`)
+    })
+    const channel = {
+      id: 4, name: 'Ops', type: 'wecom', config: { webhook: 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=abc' },
+      enabled: true, min_severity: 'info', digest_sec: 900, created_at: 1,
+    } as Channel
+    const w = mount(ChannelDialog, { ...mountOptions(), props: { open: true, channel } })
+    await flushPromises()
+    expect((w.get('select[data-test="channel-digest"]').element as HTMLSelectElement).value).toBe('900')
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    expect(apiFetch).toHaveBeenCalledWith('PUT', '/api/v1/channels/4', expect.objectContaining({ digest_sec: 900 }))
   })
 })

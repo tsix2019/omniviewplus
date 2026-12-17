@@ -521,6 +521,15 @@
     "typeLabel": "类型",
     "minSeverity": "最低级别",
     "minSeverityHint": "低于此级别的告警不发送到该渠道。",
+    "digest": "合并通知",
+    "digestHint": "严重告警仍立即单独发送。",
+    "digestOff": "关闭",
+    "digestPeriod": {
+      "m1": "1 分钟",
+      "m5": "5 分钟",
+      "m15": "15 分钟",
+      "m30": "30 分钟"
+    },
     "test": "测试发送",
     "testOk": "已通过 {name} 发送测试消息。",
     "testFailed": "通过 {name} 发送失败：{error}",

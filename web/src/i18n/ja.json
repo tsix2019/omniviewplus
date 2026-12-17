@@ -521,6 +521,15 @@
     "typeLabel": "種類",
     "minSeverity": "最小重大度",
     "minSeverityHint": "この重大度より低いアラートは送信されません。",
+    "digest": "通知のまとめ",
+    "digestHint": "重大なアラートは引き続きすぐに個別に送信されます。",
+    "digestOff": "オフ",
+    "digestPeriod": {
+      "m1": "1 分",
+      "m5": "5 分",
+      "m15": "15 分",
+      "m30": "30 分"
+    },
     "test": "テスト送信",
     "testOk": "{name} 経由でテストメッセージを送信しました。",
     "testFailed": "{name} 経由での送信に失敗しました: {error}",

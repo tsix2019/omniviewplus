@@ -521,6 +521,15 @@
     "typeLabel": "Type",
     "minSeverity": "Minimum severity",
     "minSeverityHint": "Alerts below this severity are not sent.",
+    "digest": "Merge notifications",
+    "digestHint": "Critical alerts are still sent at once, on their own.",
+    "digestOff": "Off",
+    "digestPeriod": {
+      "m1": "1 minute",
+      "m5": "5 minutes",
+      "m15": "15 minutes",
+      "m30": "30 minutes"
+    },
     "test": "Send test",
     "testOk": "Test message sent through {name}.",
     "testFailed": "Sending through {name} failed: {error}",

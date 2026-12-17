@@ -4,7 +4,10 @@ import { useI18n } from 'vue-i18n'
 import type { Channel, ChannelType, Severity } from '@/api/types'
 import { errorText } from '@/composables/useErrorText'
 import { useFieldErrors } from '@/composables/useFieldErrors'
-import { CHANNEL_FIELDS, CHANNEL_TYPES, configToForm, emptyChannelForm, formToConfig, isMasked, validateChannelForm, type ChannelForm, type FieldSpec } from '@/models/channels'
+import {
+  CHANNEL_FIELDS, CHANNEL_TYPES, configToForm, DIGEST_PERIODS, digestLabelKey, emptyChannelForm, formToConfig, isMasked, validateChannelForm,
+  type ChannelForm, type DigestSec, type FieldSpec,
+} from '@/models/channels'
 import { hasErrors } from '@/models/validation'
 import { useAuthStore } from '@/stores/auth'
 import { useSettingsStore } from '@/stores/settings'
@@ -21,7 +24,7 @@ const store = useSettingsStore()
 const auth = useAuthStore()
 const SEVERITIES: Severity[] = ['info', 'warning', 'critical']
 
-const state = reactive({ name: '', type: 'feishu' as ChannelType, enabled: true, minSeverity: 'info' as Severity })
+const state = reactive({ name: '', type: 'feishu' as ChannelType, enabled: true, minSeverity: 'info' as Severity, digestSec: 0 as DigestSec })
 const config = ref<ChannelForm>(emptyChannelForm('feishu'))
 const tried = ref(false)
 const busy = ref(false)
@@ -38,14 +41,16 @@ watch(
     if (!open) {
       // Drop typed secrets (bot tokens, SMTP passwords, webhook secrets).
       config.value = emptyChannelForm('feishu')
-      Object.assign(state, { name: '', type: 'feishu', enabled: true, minSeverity: 'info' })
+      Object.assign(state, { name: '', type: 'feishu', enabled: true, minSeverity: 'info', digestSec: 0 })
       tried.value = false
       busy.value = false
       error.value = ''
       return
     }
     const c = props.channel
-    Object.assign(state, { name: c?.name ?? '', type: c?.type ?? 'feishu', enabled: c?.enabled ?? true, minSeverity: c?.min_severity ?? 'info' })
+    Object.assign(state, {
+      name: c?.name ?? '', type: c?.type ?? 'feishu', enabled: c?.enabled ?? true, minSeverity: c?.min_severity ?? 'info', digestSec: c?.digest_sec ?? 0,
+    })
     config.value = c ? configToForm(c.type, c.config) : emptyChannelForm(state.type)
     tried.value = false
     error.value = ''
@@ -65,7 +70,10 @@ async function submit(): Promise<void> {
   busy.value = true
   try {
     await store.saveChannel(
-      { name: state.name.trim(), type: state.type, config: formToConfig(state.type, config.value), enabled: state.enabled, min_severity: state.minSeverity },
+      {
+        name: state.name.trim(), type: state.type, config: formToConfig(state.type, config.value), enabled: state.enabled,
+        min_severity: state.minSeverity, digest_sec: state.digestSec,
+      },
       props.channel?.id,
     )
     pushToast({ kind: 'success', message: t('common.saved') })
@@ -100,6 +108,11 @@ function hint(key: string, kind: string, hintKey?: string): string {
         <FormField v-slot="f" :label="t('channels.minSeverity')" :hint="t('channels.minSeverityHint')">
           <select :id="f.id" v-model="state.minSeverity" class="select" :aria-describedby="f.describedby">
             <option v-for="s in SEVERITIES" :key="s" :value="s">{{ t(`severity.${s}`) }}</option>
+          </select>
+        </FormField>
+        <FormField v-slot="f" :label="t('channels.digest')" :hint="t('channels.digestHint')">
+          <select :id="f.id" v-model="state.digestSec" class="select" data-test="channel-digest" :aria-describedby="f.describedby">
+            <option v-for="s in DIGEST_PERIODS" :key="s" :value="s">{{ t(digestLabelKey(s)) }}</option>
           </select>
         </FormField>
       </div>

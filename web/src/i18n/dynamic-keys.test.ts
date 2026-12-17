@@ -4,7 +4,7 @@ import { ANOMALY_DIRECTIONS } from '@/models/anomalyRule'
 import { DETAIL_KEYS, KINDS as ATTENTION_KINDS, SEVERITIES as ATTENTION_SEVERITIES } from '@/models/attention'
 import { BOARD_METRICS } from '@/models/board'
 import { byInstallType, DEEP_TABS, grantHintKey } from '@/models/capabilities'
-import { CHANNEL_FIELDS, CHANNEL_TYPES } from '@/models/channels'
+import { CHANNEL_FIELDS, CHANNEL_TYPES, DIGEST_PERIODS, digestLabelKey } from '@/models/channels'
 import { WIDGET_TYPES } from '@/models/dashboards'
 import { END_REASONS, FAIL_CODES, JOURNAL_END_REASONS, JOURNAL_FAIL_CODES } from '@/models/logStream'
 import { WINDOW_SCOPES } from '@/models/maintenance'
@@ -74,6 +74,7 @@ describe('keys built at run time', () => {
       ...['no_password', 'oidc_disabled', 'oidc_provider_unreachable', 'public_url_required', 'password_login_disabled'].map((c) => `errors.${c}`),
       ...CHANNEL_TYPES.flatMap((c) => [`channels.type.${c}`, `channels.help.${c}`, ...CHANNEL_FIELDS[c].map((f) => `channels.field.${f.key}`)]),
       ...CHANNEL_TYPES.flatMap((c) => CHANNEL_FIELDS[c].flatMap((f) => (f.hintKey ? [f.hintKey] : []))),
+      ...DIGEST_PERIODS.map((s) => digestLabelKey(s)),
       ...MOBILE_PLATFORMS.map((p) => `mobileDevices.platform.${p}`),
       ...REPORT_PERIODS.map((p) => `reports.period.${p}`),
       ...REPORT_SCOPES.map((s) => `reports.scopeType.${s}`),

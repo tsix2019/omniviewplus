@@ -13,6 +13,15 @@ export const MAX_USER_IDS = 100
 
 export const CHANNEL_TYPES: readonly ChannelType[] = ['feishu', 'wecom', 'dingtalk', 'bark', 'telegram', 'ntfy', 'webhook', 'email', 'discord', 'slack', 'gotify', 'serverchan', 'pushplus', 'app']
 
+// A channel's merge period in seconds (hub/notify DigestPeriods); 0 is off.
+export type DigestSec = Schemas['Channel']['digest_sec']
+export const DIGEST_PERIODS: readonly DigestSec[] = [0, 60, 300, 900, 1800]
+
+// The language key of a merge period's label.
+export function digestLabelKey(sec: DigestSec): string {
+  return sec === 0 ? 'channels.digestOff' : `channels.digestPeriod.m${sec / 60}`
+}
+
 interface ConfigMap {
   feishu: Schemas['ChannelConfigFeishu']
   wecom: Schemas['ChannelConfigWecom']

@@ -521,6 +521,15 @@
     "typeLabel": "類型",
     "minSeverity": "最低級別",
     "minSeverityHint": "低於此級別的告警不傳送到該渠道。",
+    "digest": "合併通知",
+    "digestHint": "嚴重告警仍立即單獨傳送。",
+    "digestOff": "關閉",
+    "digestPeriod": {
+      "m1": "1 分鐘",
+      "m5": "5 分鐘",
+      "m15": "15 分鐘",
+      "m30": "30 分鐘"
+    },
     "test": "測試傳送",
     "testOk": "已通過 {name} 傳送測試訊息。",
     "testFailed": "通過 {name} 傳送失敗：{error}",
