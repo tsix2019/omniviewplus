@@ -36,6 +36,11 @@ const (
 	ContainerTxBps    = "container.tx_bps"    // bytes/second
 	ContainerRestarts = "container.restarts"
 
+	// Phase 6 (v0.8): computed by the agent for the container default rules.
+	ContainerCrashed        = "container.crashed"         // 1 exited abnormally (OOM kill, or an exit code other than 0, 137 and 143), 0 otherwise
+	ContainerHealth         = "container.health"          // 1 healthy, 0 unhealthy; running containers with a health check (stopped ones report 1)
+	ContainerRestartsRecent = "container.restarts_recent" // increase of the restart count over the last 10 minutes
+
 	SvcFailed  = "svc.failed"  // no label; number of failed units
 	PkgUpdates = "pkg.updates" // no label; number of upgradable packages
 )

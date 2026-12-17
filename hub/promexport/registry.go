@@ -18,6 +18,7 @@ func registryNames() []string {
 		metrics.PoolHealth, metrics.PoolUsed, metrics.PoolTotal,
 		metrics.ContainerState, metrics.ContainerCPU, metrics.ContainerMem, metrics.ContainerMemLimit,
 		metrics.ContainerRxBps, metrics.ContainerTxBps, metrics.ContainerRestarts,
+		metrics.ContainerCrashed, metrics.ContainerHealth, metrics.ContainerRestartsRecent,
 		metrics.SvcFailed, metrics.PkgUpdates,
 		metrics.WANUp, metrics.WANLatencyMS, metrics.WANLossPct, metrics.WANMwan3Online,
 		metrics.ConntrackCount, metrics.ConntrackMax, metrics.WiFiClients, metrics.DHCPLeases,
