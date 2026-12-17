@@ -156,3 +156,13 @@
 - **P6-o** 客户端范围：手机端不编辑渠道，只重新生成 TS 客户端，并让推送数据解析认识 `digest` 事件（摘要推送没有告警 id，沿用已有逻辑打开告警列表）。
 - **P6-p** 文档范围：官网只改英文与简体中文的告警指南；繁体中文页面由脚本从简体中文生成且不入库，日语站点没有告警页。网页语言包除 en、zh-CN 外，ja 同步加键，zh-TW 由脚本生成。
 - **P6-q** 渠道被删时的待发摘要：到期发送时 `sendOnce` 返回「channel no longer exists」（永久失败，不重试），按 P6-h 写一条 `notify.failed` 审计。规格没提，不另作处理。
+
+计划 3（打磨）：
+
+- **P6-r** 第 5 节第 13 项：新列 `reports.prev_period_start`、`reports.prev_period_end` 放在迁移 `0010_v08.sql`（计划 2 的 `0009_v08.sql` 之后），不改已合入 main 的 `0007_v07.sql`。只多记一期（「最近两次」）：发送新一期前把 `last_period_*` 移到 `prev_period_*`，两期用同一个规则判断是否已报告。
+- **P6-s** 第 5 节第 8 项：除 `ovp-agent install`/`uninstall` 的服务命令外，Windows 的 `icacls`、macOS 的 `ioreg` 与自更新试运行（`internal/selfupdate`，服务端也用）同样去掉 `OVP_*`；`internal/agentsize`（开发者运行的构建工具）除外。守卫测试 `internal/childenv` 检查 `agent/` 与 `internal/` 下每条外部命令。
+- **P6-t** 第 5 节第 10 项「check-docs 的恒真判断」：`site/zh-TW/` 是生成物、不提交，`pnpm check` 在 check-docs 之前生成它，所以「zh-TW 缺页 / 多页」永远不会失败。check-docs 不再看 `zh-TW/`，`check` 也不再生成它；各语言页是否齐全由构建后的 `check-dist.mjs` 检查。
+- **P6-u** 第 5 节第 12 项：`Message-ID` 加在每封邮件上（不只是报告），取发件地址的域名，域名不是普通主机名时用 `omniviewplus.invalid`。中文报告只把时间行改为中文；其他渠道文字中的 `Severity: info` 等标签仍是英文。
+- **P6-v** 第 5 节第 2 项：只改推送的通用文字（`zh-TW` 账户用简体中文）。第 5 期 ui 评审里的另两处——网页报告对话框对 zh-TW 默认 `en`、服务端 `normLocale` 对种子规则名称——不在第 2 项里，不改。
+- **P6-w** 第 5 节第 12 项的报告语言：沿用计划 2 为摘要加的 `notify.Message.Lang`，不另加 `Message.Locale`。
+- **P6-x** 第 5 节第 1 项：只判断因这次删除而改变了渠道列表的报告；删除后列表为空，或剩下的都是 `app` 渠道，报告停用。没有指向被删渠道、原本就只有 `app` 渠道的报告（接口不允许这样保存）不动。

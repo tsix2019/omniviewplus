@@ -16,7 +16,7 @@
 | 3 | 平台打包 | 软路由和各 NAS 可一键安装；已实施，随 v0.5.0 发布，真机验证待做 | 1（采集器部分依赖 2） |
 | 4 | 手机 App | 已实施，尚未发布（计划作为 v0.6.0）；真机验收全部未验证 | 1（小组件内容依赖 2） |
 | 5 | 进阶 | 已实施，计划作为 v0.7.0 发布；需要真机、浏览器、模型或真实邮件客户端的验收未验证 | 2（按设备流量依赖 3） |
-| 6 | 告警收尾与打磨 | 实施中，计划作为 v0.8.0 发布 | 5 |
+| 6 | 告警收尾与打磨 | 已实施，计划作为 v0.8.0 发布；需要真实 Docker、浏览器或真实通知服务的验收未验证 | 5 |
 
 > 修订（2026-12-12）：第 1、2 期均已完成，但原计划的 v0.1–v0.3 一个都没有发布。两期一起作为首次公开发布 **v0.4.0**（第 2 期决定 D49，见[第 2 期规格](superpowers/specs/2026-12-10-phase-2-deep-monitoring-spec.md)附录 A）。发布前还需在真实环境中完成的检查列在 [`docs/verification/v0.4-carryovers.md`](verification/v0.4-carryovers.md) 的完整核对清单中。
 
@@ -25,6 +25,8 @@
 > 修订（2026-12-14）：第 4 期已实施，计划作为 **v0.6.0** 发布，但**尚未发布**，验收标准都没有在设备上验证过（用户决定：暂不做原生构建、不准备推送条件）。详见下面「第 4 期」一节和 [`verification/v0.6.0-release-notes.md`](verification/v0.6.0-release-notes.md)。
 
 > 修订（2026-12-17）：第 5 期已实施，计划作为 **v0.7.0** 发布，**尚未发布**（用户决定，2026-12-16；各项决定记在[第 5 期规格](superpowers/specs/2026-12-10-phase-5-advanced-spec.md)附录 A）。系统日志、MCP 服务、异常检测、定期报告、路由器按设备流量、FreeBSD 采集端和繁体中文、日语都已完成，但凡是需要真实主机、路由器、FreeBSD 机器、手机、浏览器、模型或真实邮件客户端的验收都没有做，第 5 期的 GitHub Actions 也一次都没有运行过（额度用完）。详见下面「第 5 期」一节和 [`verification/v0.7.0-release-notes.md`](verification/v0.7.0-release-notes.md)。
+
+> 修订（2026-12-17）：第 6 期已实施，计划作为 **v0.8.0** 发布，**尚未发布**（各项决定记在[第 6 期规格](superpowers/specs/2026-12-17-phase-6-alerting-polish-spec.md)附录 A）。容器异常默认规则、16 MiB 体积上限、告警合并摘要和 13 项打磨都已完成；真实 Docker、浏览器、手机、FreeBSD 与真实通知服务的验收未验证，GitHub Actions 没有运行过，计划 3 的 `-race` 与 Linux 专属测试因 Docker 不可用待补跑。详见下面「第 6 期」一节和 [`verification/v0.8.0-release-notes.md`](verification/v0.8.0-release-notes.md)。
 
 第 3 期和第 4 期互不依赖，第 1 期完成后可并行推进。
 
@@ -226,16 +228,21 @@
 
 ---
 
-## 第 6 期：告警收尾与打磨（实施中，计划随 v0.8.0 发布）
+## 第 6 期：告警收尾与打磨（已实施，尚未发布，部分验收未验证，计划随 v0.8.0 发布）
 
 按[第 6 期规格](superpowers/specs/2026-12-17-phase-6-alerting-polish-spec.md)实施，分三份计划：
 
 - 容器异常默认规则（计划 1）：容器异常退出、频繁重启、健康检查失败，即第 2 期推迟的「容器异常」（D50）。采集端新增 `container.crashed`、`container.health`、`container.restarts_recent`，规则仍是普通的指标规则，升级时只插入一次（`seed.rules.v4`）
 - 采集端体积上限（计划 1）：全部 12 个目标统一为 16 MiB（16,777,216 字节；用户决定 2），取代 10/11/12 MiB 三档
 - 告警合并摘要（计划 2）：每个通知渠道可选的合并时间段，critical 告警仍立即单独发送
-- 第 5 期评审留下的一批后续项（计划 3）
+- 第 5 期评审留下的一批后续项（计划 3）：规格第 5 节的 13 项打磨，报告记住上一次的周期用迁移 `0010_v08.sql`
 
-**当前状态（计划 1 完成时）**：容器规则与体积上限的代码、自动化测试和文档已完成；在真实 Docker 中的验收 1–3 见 [`verification/p6-containers.md`](verification/p6-containers.md)，标「未验证」的项还没有做。
+**当前状态（2026-12-17，三份计划都已完成）**：代码、自动化测试和文档都已完成，但
+
+- 第 6 期的 GitHub Actions 一次都没有运行过（账户额度用完）。验证来自本机的 Go 测试、网页与手机端测试、官网检查、交叉编译和 `agentsize`（12 个目标都在 16 MiB 之内）。
+- 开发机上的 Docker Desktop 在本期中途停止工作：计划 1、2 的 `-race` 在 Docker 中跑过，计划 3 的 `-race`、只能在 Linux 上运行的测试（`TestHostRunDropsOVPVariables`、install.sh 的 rc.d 测试与 `./hub/installer`）和 `shellcheck` 待补跑。
+- 规格第 6 节的验收标准 1–3（真实 Docker 中的容器告警，[`verification/p6-containers.md`](verification/p6-containers.md) D1–D10）未验证；验收 5 的摘要只用模拟渠道测过，不向真实通知服务发送；第 5 节打磨中需要浏览器、手机、FreeBSD 或真实邮件服务的部分未验证（[`verification/p6-polish.md`](verification/p6-polish.md)）。
+- 发布前要做的事和全部未验证项都列在 [`verification/v0.8.0-release-notes.md`](verification/v0.8.0-release-notes.md)。v0.7.0 也还没有发布。
 
 ---
 
