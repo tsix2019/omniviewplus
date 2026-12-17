@@ -325,7 +325,7 @@ The default rules above alert on them. They are stored like every other metric a
 
 ## Notification channels
 
-Every channel has a name, a type, an enabled switch and a **minimum severity**. Messages below the minimum severity are not sent to that channel, which is how you route only critical alerts to a noisy channel.
+Every channel has a name, a type, an enabled switch, a **minimum severity** and a **merge period** (see [Merging notifications](#digests)). Messages below the minimum severity are not sent to that channel, which is how you route only critical alerts to a noisy channel.
 
 Use **Send test** after creating a channel to send a test message. A test also works on a disabled channel, so you can try it before you enable it. A channel can be tested once every 10 seconds; a test sooner than that is refused with HTTP 429 and the code `rate_limited`.
 
@@ -368,7 +368,7 @@ A `webhook` channel sends a `POST` request with `Content-Type: application/json;
 {"event":"fired","severity":"critical","title":"Device offline: web-1","body":"No report for 95s (threshold 90s)","device":"web-1","url":"https://mon.example.com/devices/12","at":1800000000000}
 ```
 
-`event` is `fired`, `resolved`, `repeat`, `escalated`, `test`, `security` or, from v0.7, `report` (later versions may add values; ignore the ones you do not know). `severity` is `info`, `warning` or `critical`; a `report` is always `info`, its `title` is the report's title, its `body` the five-line summary and its `url` the link to the report in the panel (see [Reports](/guide/reports)); the HTML version is sent to email channels only. `device` and `url` can be empty. `at` is the time in Unix milliseconds.
+`event` is `fired`, `resolved`, `repeat`, `escalated`, `test`, `security`, from v0.7 `report` or, from v0.8, `digest` (later versions may add values; ignore the ones you do not know). A `digest` carries the highest severity among the alerts it merges, its `title` and `body` are described in [Merging notifications](#digests), its `device` is empty and its `url` links to the **Alerts** page. `severity` is `info`, `warning` or `critical`; a `report` is always `info`, its `title` is the report's title, its `body` the five-line summary and its `url` the link to the report in the panel (see [Reports](/guide/reports)); the HTML version is sent to email channels only. `device` and `url` can be empty. `at` is the time in Unix milliseconds.
 
 ### Verifying webhook requests
 
@@ -391,6 +391,7 @@ The value is the HMAC-SHA256 of the raw request body, keyed with the secret. Com
 | Test | You clicked **Send test** |
 | Security | A login was locked after repeated failures, or an administrator's password was reset. Sent to all enabled channels, whatever their minimum severity |
 | Report | A weekly or monthly [report](/guide/reports) is due, or an operator chose **Send now**. Sent to the report's channels, whatever their minimum severity, but never to `app` channels |
+| Digest | A channel's merge period has passed since the first alert it merged (see [Merging notifications](#digests)) |
 
 Messages contain a link to the device page when `OVP_PUBLIC_URL` is set; escalation messages link to the **Alerts** page instead, or to the probes page for probes the hub runs itself.
 
@@ -400,15 +401,30 @@ The **Alerts** page writes the description of each alert in your own language, f
 
 The phone app shows anomaly alerts from v0.7, phrased the same way. Older versions of the app leave alerts of the kind `anomaly` out of their alert lists; push notifications, whose text comes from the hub, are not affected. The app's behaviour has only been checked with automated tests, not on a phone (**not verified**).
 
-Everything else uses the hub's text, which is English: the messages sent to notification channels, and the alert entries of the [Attention](/guide/attention) page (their `detail`). The rule name in a message title is the rule's name as stored, so default rules appear in the language of the hub (see [Names of the default rules](#default-rule-names)).
+Everything else uses the hub's text, which is English: the messages sent to notification channels, and the alert entries of the [Attention](/guide/attention) page (their `detail`). Digests and rate-limit summaries are the exception: they are written in the language chosen when the hub was set up (see [Merging notifications](#digests)). The rule name in a message title is the rule's name as stored, so default rules appear in the language of the hub (see [Names of the default rules](#default-rule-names)).
+
+### Merging notifications (digests) {#digests}
+
+Each channel has a **merge period** (`digest_sec`): off (`0`, the default), 1, 5, 15 or 30 minutes (`60`, `300`, `900`, `1800`). Set it with **Merge notifications** in the channel form or with `PUT /api/v1/channels/{id}`; it takes the same role as editing the channel, and any other value is refused with HTTP 400.
+
+When a period is set:
+
+- Notifications of alerts below critical (fired, resolved, repeat and escalated) are not sent at once. The first one opens a digest; when the period has passed since then, the channel gets one message with all of them, and the next alert opens a new digest.
+- Critical alerts are still sent at once and on their own, and so are their recovery and escalation messages. Security events, reports and test messages are never merged.
+- The digest's title is `N alerts in the last M minutes` (`最近 M 分钟内 N 条告警` on a Chinese hub). Its body has one line per alert, oldest first: severity, title, device, `firing` or `resolved`, and the time as `HH:MM` in the hub's time zone. It lists at most 20 alerts and counts the rest as `and K more`. Its severity is the highest among the merged alerts, and with `OVP_PUBLIC_URL` set it links to the **Alerts** page.
+- Digests are written in the language chosen when the hub was set up (`install.locale`): Chinese for `zh-CN`, English otherwise. Pushes to the phone app (`app` channels) keep their generic text in each user's own language; a digest is one push.
+- Channels show a digest like a fired alert, tagged `[DIGEST]` (`[摘要]` on a Chinese hub). Webhooks receive it with the `event` `digest`.
+- A digest takes one of the channel's 20 messages per minute; when the minute is full it waits for the next one. It is retried like any message. If every attempt fails, the failure is written to the audit log (`notify.failed`) and the digest is not sent to other channels. Alerts merged into a digest never cause that fallback either.
+- Changing or turning off the period does not move a digest that is already open: it is sent at its original time, and the new period applies from the next digest.
+- When the hub stops normally it sends every open digest at once (one attempt each, at most 15 seconds in all). If the hub crashes or is killed, open digests are lost.
 
 ### Delivery
 
 - Each channel has its own queue, so a slow channel does not hold up the others.
 - A send times out after 10 seconds and is retried 3 times, after 2, 8 and 30 seconds.
-- A channel sends at most 20 messages per minute. Anything beyond that is merged into one summary message at the start of the next minute. Security events are summarised in a message of their own, so they do not get lost in "more alerts".
+- A channel sends at most 20 messages per minute. Anything beyond that is merged into one summary message at the start of the next minute; it lists the titles of up to 20 merged alerts and is written in the hub's language, like a [digest](#digests). Security events are summarised in a message of their own, so they do not get lost in "more alerts".
 - If a message fails on all of the channels it was meant for, it is sent once to each of the other enabled channels whose minimum severity it meets, and the failure is written to the audit log.
-- Reports are the exception to the last two rules: a report is never merged into a summary but waits for the next minute (at most 50 reports per channel; beyond that it fails and is written to the audit log), and a report that fails is not sent to other channels. Queued and waiting messages are kept in memory only, so they are lost when the hub stops.
+- Reports are the exception to the last two rules: a report is never merged into a summary but waits for the next minute (at most 50 reports per channel; beyond that it fails and is written to the audit log), and a report that fails is not sent to other channels. Queued and waiting messages are kept in memory only, so they are lost when the hub stops; open digests are the exception when it stops normally (see [Merging notifications](#digests)).
 - Redirects are never followed, so a channel address must be the final one. When a service reports an error, the error shown under **Send test** carries only its status and a short message the service (or the mail server) returned, cleaned of control characters and with the channel's secrets removed, never the raw response. This holds for every channel type.
 
 ### Secrets

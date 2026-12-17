@@ -321,6 +321,11 @@ const CLIENTS_TOKENS = [
 // (default rules, anomaly refusals) and in the agent's collector table.
 const CONTAINER_ALERT_TOKENS = ['container.crashed', 'container.health', 'container.restarts_recent']
 
+// v0.8 (phase 6, plan 2): alert digests. The field, the event, the setting
+// the language comes from, the audit action of a failed digest and the
+// route that sets the field.
+const DIGEST_TOKENS = ['digest_sec', 'digest', 'install.locale', 'notify.failed', 'PUT /api/v1/channels/{id}']
+
 // Pages that are not platform pages but state their verification status in
 // the platform pages' fixed form (p4-04 preflight B6): the first line under a
 // "## Verification status" / "## 验证状态" heading, which here need not be the
@@ -400,6 +405,7 @@ requireCode('guide/mobile-app.md', MOBILE_APP_TOKENS)
 requireCode('privacy.md', PRIVACY_TOKENS)
 requireCode('guide/mcp.md', MCP_TOKENS)
 requireCode('guide/alerts.md', ANOMALY_TOKENS)
+requireCode('guide/alerts.md', DIGEST_TOKENS)
 requireCode('guide/reports.md', REPORT_TOKENS)
 requireCode('guide/router-clients.md', CLIENTS_TOKENS)
 requireCode('guide/alerts.md', [...CONTAINER_ALERT_TOKENS, 'docker stop', 'docker rm', '0', '137', '143'])
