@@ -92,7 +92,7 @@ MSYS_NO_PATHCONV=1 docker run -d --name ovp-p6-agent --user 0 -v /var/run/docker
 | D8 | 再 `docker exec p6-health touch /tmp/bad`，等「容器健康检查失败」再次触发后 `docker stop p6-health` | 停止后 `container.health` 为 1，告警在下一个评估周期恢复，之后不出现新的健康检查告警（P6-a）；`sleep` 不处理 SIGTERM，停止超时后以 137 退出，也不出现「容器异常退出」 | 未验证 |
 | D9 | 「容器异常退出」触发期间 `docker rm p6-oom` | 告警保持触发、不再变化（无数据，P6-d）；确认后不再提醒 | 未验证 |
 | D10 | 告警页面与通知里三种告警的说明文字（中英文） | 与网页测试中的句子一致 | 未验证 |
-| D11 | 升级场景（P6-y、P6-d）：先停掉 `ovp-p6-agent`；准备一个异常退出超过 24 小时的容器（提前一天 `docker run --name p6-old alpine sh -c 'exit 1'`）和一个刚异常退出的容器（`docker run --name p6-new alpine sh -c 'exit 1'`），然后 `docker start ovp-p6-agent`；`p6-new` 告警后 `docker rm p6-new` | `p6-old` 的 `container.crashed` 为 0，**不**告警；`p6-new` 为 1，约 60–75 秒后「容器异常退出」；删除后告警保持触发（无数据），过 24 小时也不恢复，确认后不再提醒 | 未验证 |
+| D11 | 升级场景（P6-y、P6-d）：先停掉 `ovp-p6-agent`；准备一个异常退出超过 24 小时的容器（提前一天 `docker run --name p6-old alpine sh -c 'exit 1'`）和一个刚异常退出的容器（`docker run --name p6-new alpine sh -c 'exit 1'`），然后 `docker start ovp-p6-agent`；`p6-new` 告警后 `docker rm p6-new` | `p6-old` 的 `container.crashed` 为 0，**不**告警；`p6-new` 为 1，约 60–75 秒后「容器异常退出」；删除后告警保持触发（无数据），过 24 小时也不恢复，确认后不再提醒。另：留着一个异常退出的容器，24 小时以后重启采集端，它的告警恢复并发出恢复通知（P6-y 的已知行为） | 未验证 |
 
 清理：`docker rm -f ovp-p6-hub ovp-p6-agent p6-exit1 p6-oom p6-stop p6-kill p6-loop p6-health p6-old`、`docker volume rm ovp-p6-data`、`rm -rf "$P6"`（`scripts/embed-web.sh` 生成的 `web/dist/`、`hub/webui/dist/` 已被 `.gitignore` 忽略，不提交）。
 
