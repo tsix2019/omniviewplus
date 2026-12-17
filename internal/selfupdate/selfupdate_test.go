@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-const helperEnv = "OVP_SELFUPDATE_TEST_OUTPUT"
+const helperEnv = "SELFUPDATE_TEST_OUTPUT"
 
 func TestMain(m *testing.M) {
 	if out := os.Getenv(helperEnv); out != "" {

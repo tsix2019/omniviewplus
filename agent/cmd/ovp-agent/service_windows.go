@@ -19,6 +19,7 @@ import (
 
 	"github.com/tsix2019/omniviewplus/agent/config"
 	"github.com/tsix2019/omniviewplus/agent/state"
+	"github.com/tsix2019/omniviewplus/internal/childenv"
 	"github.com/tsix2019/omniviewplus/internal/clock"
 	"github.com/tsix2019/omniviewplus/internal/installtype"
 	"github.com/tsix2019/omniviewplus/proto/meta"
@@ -759,7 +760,9 @@ func stopService(s *mgr.Service, clk clock.Clock) error {
 }
 
 func icacls(path string, args ...string) error {
-	out, err := exec.Command("icacls", append([]string{path}, args...)...).CombinedOutput()
+	cmd := exec.Command("icacls", append([]string{path}, args...)...)
+	cmd.Env = childenv.Scrub(os.Environ()) // no OVP_* tokens for the child
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("icacls %s: %w: %s", path, err, strings.TrimSpace(string(out)))
 	}

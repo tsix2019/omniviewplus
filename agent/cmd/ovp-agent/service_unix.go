@@ -20,6 +20,7 @@ import (
 
 	"github.com/tsix2019/omniviewplus/agent/config"
 	"github.com/tsix2019/omniviewplus/agent/deep"
+	"github.com/tsix2019/omniviewplus/internal/childenv"
 	"github.com/tsix2019/omniviewplus/internal/installtype"
 	"github.com/tsix2019/omniviewplus/internal/selfupdate"
 	"github.com/tsix2019/omniviewplus/internal/shellquote"
@@ -134,7 +135,11 @@ func hostSystem() *system {
 		goos: runtime.GOOS,
 		euid: os.Geteuid(),
 		run: func(name string, args ...string) error {
-			out, err := exec.Command(name, args...).CombinedOutput()
+			// No OVP_* variables: install runs with the tokens in its
+			// environment, and the service tools do not need them.
+			cmd := exec.Command(name, args...)
+			cmd.Env = childenv.Scrub(os.Environ())
+			out, err := cmd.CombinedOutput()
 			if err != nil {
 				return fmt.Errorf("%s %s: %w: %s", name, strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 			}

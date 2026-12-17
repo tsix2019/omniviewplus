@@ -14,6 +14,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/tsix2019/omniviewplus/internal/childenv"
 )
 
 // Exit codes that tell the service manager what happened.
@@ -47,6 +49,7 @@ var (
 		ctx, cancel := context.WithTimeout(context.Background(), trialTimeout)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, path, "version")
+		cmd.Env = childenv.Scrub(os.Environ()) // the trial run needs no OVP_* settings or tokens
 		w := &limitedWriter{max: maxTrialOutput}
 		cmd.Stdout, cmd.Stderr = w, w
 		cmd.WaitDelay = trialWaitDelay

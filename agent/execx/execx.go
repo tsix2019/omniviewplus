@@ -11,8 +11,9 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
-	"strings"
 	"time"
+
+	"github.com/tsix2019/omniviewplus/internal/childenv"
 )
 
 const (
@@ -137,14 +138,7 @@ func lookPath(name string) (string, error) {
 // childEnv copies env without the agent's own OVP_* settings (tokens, enroll
 // tokens) and forces the C locale, because parsers rely on untranslated output.
 func childEnv(env []string) []string {
-	out := make([]string, 0, len(env)+2)
-	for _, kv := range env {
-		if len(kv) >= 4 && strings.EqualFold(kv[:4], "OVP_") {
-			continue
-		}
-		out = append(out, kv)
-	}
-	return append(out, "LC_ALL=C", "LANG=C")
+	return append(childenv.Scrub(env), "LC_ALL=C", "LANG=C")
 }
 
 // capWriter keeps at most max bytes and silently discards the rest so the
