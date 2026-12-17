@@ -16,23 +16,26 @@ const seedLocalizedKey = "seed.localized" // locale the seeds were renamed to
 // localizeErrLogEvery limits how often a failing maybeLocalize is logged.
 const localizeErrLogEvery = 10 * time.Minute
 
-// seedNames maps every English seed name (defaults.go and seed_v2.go) to its
+// seedNames maps every English seed name (defaults.go and seed_v*.go) to its
 // zh-CN name. A test keeps it complete.
 var seedNames = map[string]string{
-	"Device offline":                "设备离线",
-	"High CPU usage":                "CPU 使用率过高",
-	"High memory usage":             "内存使用率过高",
-	"Disk almost full":              "磁盘空间不足",
-	"Probe failed":                  "探测失败",
-	"Traffic quota above 80%":       "流量用量超过 80%",
-	"Traffic quota above 95%":       "流量用量超过 95%",
-	"Service expires within 7 days": "服务将在 7 天内到期",
-	"Disk SMART health failed":      "磁盘 SMART 健康检查未通过",
-	"Storage pool degraded":         "存储池降级",
-	"Failed system services":        "系统服务失败",
-	"Temperature high":              "温度过高",
-	"WAN down":                      "WAN 断开",
-	"WAN packet loss high":          "WAN 丢包率过高",
+	"Device offline":                  "设备离线",
+	"High CPU usage":                  "CPU 使用率过高",
+	"High memory usage":               "内存使用率过高",
+	"Disk almost full":                "磁盘空间不足",
+	"Probe failed":                    "探测失败",
+	"Traffic quota above 80%":         "流量用量超过 80%",
+	"Traffic quota above 95%":         "流量用量超过 95%",
+	"Service expires within 7 days":   "服务将在 7 天内到期",
+	"Disk SMART health failed":        "磁盘 SMART 健康检查未通过",
+	"Storage pool degraded":           "存储池降级",
+	"Failed system services":          "系统服务失败",
+	"Temperature high":                "温度过高",
+	"WAN down":                        "WAN 断开",
+	"WAN packet loss high":            "WAN 丢包率过高",
+	"Container crashed":               "容器异常退出",
+	"Container restarting repeatedly": "容器频繁重启",
+	"Container unhealthy":             "容器健康检查失败",
 }
 
 // SeedName returns the name of an English seed in loc.
@@ -96,6 +99,9 @@ func seedDefs() []seedDef {
 		out = append(out, seedDef{r.name, "metric", r.metric, "*", r.op, r.threshold})
 	}
 	for _, r := range seedRulesV3() {
+		out = append(out, seedDef{r.name, "metric", r.metric, "*", r.op, r.threshold})
+	}
+	for _, r := range seedRulesV4() {
 		out = append(out, seedDef{r.name, "metric", r.metric, "*", r.op, r.threshold})
 	}
 	return out

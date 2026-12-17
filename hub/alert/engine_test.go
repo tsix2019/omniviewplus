@@ -232,8 +232,8 @@ func TestLoadSeedsDefaultRulesOnce(t *testing.T) {
 	e.eng.tick(context.Background())
 	e.eng.tick(context.Background())
 	rules, _ := e.st.ListAlertRules(context.Background())
-	// The phase-1, v0.3 and router defaults, each set written once.
-	if want := 5 + len(seedRulesV2()) + len(seedRulesV3()); len(rules) != want {
+	// The phase-1, v0.3, router and container defaults, each set written once.
+	if want := 5 + len(seedRulesV2()) + len(seedRulesV3()) + len(seedRulesV4()); len(rules) != want {
 		t.Fatalf("%d rules after two loads, want %d", len(rules), want)
 	}
 }

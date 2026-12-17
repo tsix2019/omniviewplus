@@ -64,6 +64,8 @@ type Engine struct {
 	seededV2 bool
 	// seededV3 is the same for SeedRulesV3 (router default rules).
 	seededV3 bool
+	// seededV4 is the same for SeedRulesV4 (container default rules).
+	seededV4 bool
 	// localized is set once the default rules carry the install language's
 	// names (maybeLocalize); localizeErrLog rate-limits its failure log.
 	// Only the goroutine that runs tick reads or writes them.
@@ -157,6 +159,7 @@ func (e *Engine) Run(ctx context.Context) {
 	} else {
 		e.trySeedV2(ctx)
 		e.trySeedV3(ctx)
+		e.trySeedV4(ctx)
 	}
 	t := e.clk.NewTicker(evalInterval)
 	defer t.Stop()
@@ -224,6 +227,7 @@ func (e *Engine) tick(ctx context.Context) {
 	}
 	e.trySeedV2(ctx)
 	e.trySeedV3(ctx)
+	e.trySeedV4(ctx)
 	e.maybeLocalize(ctx) // after the seeds, so that new ones are renamed too
 	if err := e.evalOnce(ctx); err != nil {
 		slog.Error("alert: evaluation failed", "err", err)
@@ -273,5 +277,25 @@ func (e *Engine) seedV3(ctx context.Context) error {
 		return err
 	}
 	e.seededV3 = true
+	return nil
+}
+
+// trySeedV4 runs seedV4 and only logs a failure: the seed is retried on the
+// next pass, and evaluation goes on without the container rules meanwhile.
+func (e *Engine) trySeedV4(ctx context.Context) {
+	if err := e.seedV4(ctx); err != nil {
+		slog.Error("alert: writing the container default rules failed, will retry", "err", err)
+	}
+}
+
+// seedV4 writes the container default rules unless an earlier pass already did.
+func (e *Engine) seedV4(ctx context.Context) error {
+	if e.seededV4 {
+		return nil
+	}
+	if err := SeedRulesV4(ctx, e.st, e.clk); err != nil {
+		return err
+	}
+	e.seededV4 = true
 	return nil
 }

@@ -24,6 +24,9 @@ func TestSeedNamesComplete(t *testing.T) {
 	for _, r := range seedRulesV3() {
 		seeds[r.name] = true
 	}
+	for _, r := range seedRulesV4() {
+		seeds[r.name] = true
+	}
 	for name := range seeds {
 		if seedNames[name] == "" {
 			t.Errorf("seed %q has no zh-CN name in seedNames", name)
