@@ -58,11 +58,14 @@ func TestContainersReportCrashes(t *testing.T) {
 		t.Errorf("container.crashed{failed} after a restart = %v, want 0", got)
 	}
 
-	// A crash ages out: 24 h after it finished the metric is back to 0.
-	clk.Advance(24 * time.Hour)
+	// The window is anchored to the collector start, so a crash that is still
+	// down keeps reporting 1 days later; the 25 h old one stays 0.
+	clk.Advance(3 * 24 * time.Hour)
 	out, _ = c.Collect(ctx, 0, nil)
-	if got := sampleValue(t, out, metrics.ContainerCrashed, "oom"); got != 0 {
-		t.Errorf("container.crashed{oom} a day later = %v, want 0", got)
+	for name, w := range map[string]float64{"oom": 1, "old": 0} {
+		if got := sampleValue(t, out, metrics.ContainerCrashed, name); got != w {
+			t.Errorf("container.crashed{%s} 3 days later = %v, want %v", name, got, w)
+		}
 	}
 }
 

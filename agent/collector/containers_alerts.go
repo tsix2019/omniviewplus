@@ -11,15 +11,16 @@ import "time"
 // killed for running out of memory or with an exit code other than 0, 137 and
 // 143 (user decision 3: 137 and 143 are SIGKILL and SIGTERM, which a
 // "docker stop" or "docker kill" sends). A container that never ran
-// ("created") is 0. Decision P6-y: only an exit that finished within the last
-// crashedWindow of the collector's clock counts, so upgrading the agent does not
-// raise an alert for every long-dead container; a zero finishedAt is old.
-func containerCrashedValue(state string, oomKilled bool, exitCode int, finishedAt, now time.Time) float64 {
+// ("created") is 0. Decision P6-y (revised): only an exit that finished at or
+// after (collector start - crashedWindow) counts, so upgrading the agent does
+// not raise an alert for every long-dead container, while a crash alert keeps
+// firing for as long as the container stays down. A zero finishedAt is old.
+func containerCrashedValue(state string, oomKilled bool, exitCode int, finishedAt, start time.Time) float64 {
 	switch state {
 	case "running", "restarting", "paused", "created":
 		return 0
 	}
-	if finishedAt.IsZero() || now.Sub(finishedAt) > crashedWindow {
+	if finishedAt.IsZero() || finishedAt.Before(start.Add(-crashedWindow)) {
 		return 0
 	}
 	if oomKilled {
@@ -32,7 +33,7 @@ func containerCrashedValue(state string, oomKilled bool, exitCode int, finishedA
 	return 1
 }
 
-// crashedWindow is how long an abnormal exit keeps container.crashed at 1.
+// crashedWindow is how far before the collector start an exit still counts.
 const crashedWindow = 24 * time.Hour
 
 // containerHealthValue is container.health (preflight C1, decision P6-a).

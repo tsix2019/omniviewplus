@@ -76,6 +76,7 @@ type containersCollector struct {
 	ref      refresher
 	probeRef refresher // gates (re-)probing of the daemon socket
 	cache    sampleCache
+	started  time.Time // the collector's first Collect, the anchor of container.crashed
 
 	detect sync.Once
 	cli    *dockerapi.Client // nil when the host string is invalid
@@ -273,6 +274,9 @@ func gather(ctx context.Context, cli *dockerapi.Client, list []dockerapi.Summary
 func (c *containersCollector) refresh(ctx context.Context) {
 	cli := c.cli
 	now := c.opts().Clock.Now()
+	if c.started.IsZero() {
+		c.started = now
+	}
 
 	list, err := cli.List(ctx)
 	if err != nil {
@@ -331,7 +335,7 @@ func (c *containersCollector) refresh(ctx context.Context) {
 			var recent int
 			cur.restartLog, recent = cur.restartLog.observe(now, cur.restarts)
 			add(metrics.ContainerRestartsRecent, float64(recent))
-			add(metrics.ContainerCrashed, containerCrashedValue(s.State, cur.oomKilled, cur.exitCode, cur.finishedAt, now))
+			add(metrics.ContainerCrashed, containerCrashedValue(s.State, cur.oomKilled, cur.exitCode, cur.finishedAt, c.started))
 			health := cur.health
 			if health == "" {
 				health = "none"

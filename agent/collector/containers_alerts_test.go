@@ -8,8 +8,8 @@ import (
 // User decision 3: only abnormal exits count; docker stop (143), docker kill
 // and a stop that timed out (137) do not.
 func TestContainerCrashedValue(t *testing.T) {
-	now := time.UnixMilli(1790000000000)
-	recent := now.Add(-time.Hour)
+	start := time.UnixMilli(1790000000000)
+	recent := start.Add(-time.Hour)
 	cases := []struct {
 		state string
 		oom   bool
@@ -31,29 +31,31 @@ func TestContainerCrashedValue(t *testing.T) {
 		{"created", false, 0, 0}, // never started
 	}
 	for _, c := range cases {
-		if got := containerCrashedValue(c.state, c.oom, c.exit, recent, now); got != c.want {
+		if got := containerCrashedValue(c.state, c.oom, c.exit, recent, start); got != c.want {
 			t.Errorf("containerCrashedValue(%q, %v, %d) = %v, want %v", c.state, c.oom, c.exit, got, c.want)
 		}
 	}
 }
 
-// P6-y: only an abnormal exit within the last 24 hours counts.
+// P6-y: only an abnormal exit at or after (collector start - 24 h) counts, and
+// it keeps counting however long the collector runs.
 func TestContainerCrashedValueWindow(t *testing.T) {
-	now := time.UnixMilli(1790000000000)
+	start := time.UnixMilli(1790000000000)
 	cases := []struct {
 		name  string
 		state string
 		fin   time.Time
 		want  float64
 	}{
-		{"recent crash", "exited", now.Add(-time.Hour), 1},
-		{"just inside 24 h", "exited", now.Add(-24 * time.Hour), 1},
-		{"25 h old crash", "exited", now.Add(-25 * time.Hour), 0},
+		{"crash 1 h before start", "exited", start.Add(-time.Hour), 1},
+		{"crash just inside 24 h before start", "exited", start.Add(-24 * time.Hour), 1},
+		{"crash 25 h before start", "exited", start.Add(-25 * time.Hour), 0},
+		{"crash after start", "exited", start.Add(3 * 24 * time.Hour), 1},
 		{"zero time", "exited", time.Time{}, 0},
-		{"running", "running", now.Add(-time.Hour), 0},
+		{"running", "running", start.Add(-time.Hour), 0},
 	}
 	for _, c := range cases {
-		if got := containerCrashedValue(c.state, false, 1, c.fin, now); got != c.want {
+		if got := containerCrashedValue(c.state, false, 1, c.fin, start); got != c.want {
 			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
 		}
 	}
