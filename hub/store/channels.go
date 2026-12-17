@@ -25,6 +25,12 @@ type Channel struct {
 // ErrChannelNameTaken is returned when a channel name violates the UNIQUE constraint.
 var ErrChannelNameTaken = errors.New("store: channel name taken")
 
+// AppChannelType is the type of the phone app's push channel (notify.AppType
+// is this constant). The store names it because reports never go to that
+// channel (decision P5-f): a report left with app channels only reaches
+// nobody.
+const AppChannelType = "app"
+
 func channelNameConflict(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed: channels.name")
 }
@@ -75,9 +81,10 @@ func (s *Store) UpdateChannel(ctx context.Context, c *Channel) error {
 //
 // A rule whose list becomes empty falls back to every enabled channel (an
 // alert that reaches too many channels beats one that reaches none). A report
-// whose list becomes empty is disabled instead (decision P5-l): reports skip
-// the min_severity filter, so "every enabled channel" would silently send it
-// to pagers and chat groups nobody picked.
+// whose list becomes empty, or keeps only app channels, which never receive
+// reports (P5-f), is disabled instead (decision P5-l, phase 6 item 1):
+// reports skip the min_severity filter, so "every enabled channel" would
+// silently send it to pagers and chat groups nobody picked.
 func (s *Store) DeleteChannel(ctx context.Context, id int64) error {
 	return s.Write(ctx, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, `DELETE FROM channels WHERE id=?`, id)
@@ -87,13 +94,14 @@ func (s *Store) DeleteChannel(ctx context.Context, id int64) error {
 		if n, _ := res.RowsAffected(); n == 0 {
 			return ErrNotFound
 		}
+		reportsOff := func(kept []int64) (bool, error) { return reportReachesNobody(ctx, tx, kept) }
 		for _, ref := range []struct {
-			table, col       string
-			disableWhenEmpty bool
+			table, col string
+			disable    func(kept []int64) (bool, error)
 		}{
-			{"alert_rules", "channel_ids", false}, {"alert_rules", "escalate_channel_ids", false}, {"reports", "channel_ids", true},
+			{"alert_rules", "channel_ids", nil}, {"alert_rules", "escalate_channel_ids", nil}, {"reports", "channel_ids", reportsOff},
 		} {
-			if err := stripChannelID(ctx, tx, ref.table, ref.col, ref.disableWhenEmpty, id); err != nil {
+			if err := stripChannelID(ctx, tx, ref.table, ref.col, ref.disable, id); err != nil {
 				return err
 			}
 		}
@@ -101,25 +109,41 @@ func (s *Store) DeleteChannel(ctx context.Context, id int64) error {
 	})
 }
 
+// reportReachesNobody reports whether a report left with the channel ids
+// kept would reach nobody: none is left (decision P5-l), or every one left
+// is an app channel (P5-f). An id with no channel behind it reaches nobody
+// either. It runs inside DeleteChannel's transaction, after the delete.
+func reportReachesNobody(ctx context.Context, tx *sql.Tx, kept []int64) (bool, error) {
+	for _, id := range kept {
+		var n int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM channels WHERE id = ? AND type <> ?`, id, AppChannelType).Scan(&n); err != nil {
+			return false, err
+		}
+		if n > 0 {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
 // stripChannelID removes id from the JSON id list in column col of every row
 // of table. table and col are the fixed names above, never user input. With
-// disableWhenEmpty, a row whose list loses its last id also gets enabled=0 in
-// the same UPDATE.
-func stripChannelID(ctx context.Context, tx *sql.Tx, table, col string, disableWhenEmpty bool, id int64) error {
+// disable, a row whose list changed also gets enabled=0 in the same UPDATE
+// when disable says so for the ids the row keeps.
+func stripChannelID(ctx context.Context, tx *sql.Tx, table, col string, disable func(kept []int64) (bool, error), id int64) error {
 	rows, err := tx.QueryContext(ctx, `SELECT id, `+col+` FROM `+table+` WHERE `+col+` <> '[]'`)
 	if err != nil {
 		return err
 	}
 	type update struct {
-		ruleID  int64
-		ids     string
-		disable bool
+		rowID int64
+		kept  []int64
 	}
 	var updates []update
 	for rows.Next() {
-		var ruleID int64
+		var rowID int64
 		var raw string
-		if err := rows.Scan(&ruleID, &raw); err != nil {
+		if err := rows.Scan(&rowID, &raw); err != nil {
 			rows.Close()
 			return err
 		}
@@ -136,8 +160,7 @@ func stripChannelID(ctx context.Context, tx *sql.Tx, table, col string, disableW
 			}
 		}
 		if len(kept) != len(ids) {
-			b, _ := json.Marshal(kept)
-			updates = append(updates, update{ruleID, string(b), disableWhenEmpty && len(kept) == 0})
+			updates = append(updates, update{rowID, kept})
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -146,11 +169,18 @@ func stripChannelID(ctx context.Context, tx *sql.Tx, table, col string, disableW
 	}
 	rows.Close()
 	for _, u := range updates {
+		off := false
+		if disable != nil {
+			if off, err = disable(u.kept); err != nil {
+				return err
+			}
+		}
+		b, _ := json.Marshal(u.kept)
 		q := `UPDATE ` + table + ` SET ` + col + `=? WHERE id=?`
-		if u.disable {
+		if off {
 			q = `UPDATE ` + table + ` SET ` + col + `=?, enabled=0 WHERE id=?`
 		}
-		if _, err := tx.ExecContext(ctx, q, u.ids, u.ruleID); err != nil {
+		if _, err := tx.ExecContext(ctx, q, string(b), u.rowID); err != nil {
 			return err
 		}
 	}

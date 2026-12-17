@@ -5400,7 +5400,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Deleted. The id is also removed from the channel_ids of every rule. */
+            /** @description Deleted. The id is also removed from the channel_ids and escalate_channel_ids of every rule and from the channel_ids of every report. A report that is left with no channel, or only with app channels (which never receive reports), is disabled; a rule left with no channel goes to every enabled channel. */
             204: {
                 headers: {
                     [name: string]: unknown;

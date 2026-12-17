@@ -19,7 +19,7 @@ import (
 )
 
 // AppType is the channel type of the phone app channel.
-const AppType = "app"
+const AppType = store.AppChannelType
 
 const (
 	appBatch      = 100 // the relay accepts at most 100 messages per request

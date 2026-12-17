@@ -48,7 +48,7 @@ A report always covers the last **complete** period: a calendar week from Monday
 - `app` (phone push) channels never receive reports. A list that names only `app` channels is refused with `400`.
 - The channels' minimum severity does not apply: a report is always sent, with the severity `info`.
 - A report that fails on its channels is not sent to other channels, and a report is never merged into a "more alerts" summary when a channel is over its 20 messages per minute; it waits for the next minute instead. See [Delivery](/guide/alerts#delivery).
-- **When the last channel goes.** Deleting a channel removes it from every report. If it was the only channel of a report, the report is **disabled** and its list is left empty. Choose its channels again before you enable it: enabled with an empty list, it goes to every enabled channel. The panel asks you to choose channels, or to confirm every enabled channel, before it enables such a report.
+- **When the last channel goes.** Deleting a channel removes it from every report. If it was the only channel of a report, or only app channels are left (the phone app never receives reports), the report is **disabled**; a list that became empty is left empty. Choose its channels again before you enable it: enabled with an empty list, it goes to every enabled channel, and a list of app channels only is refused. The panel asks you to choose channels, or to confirm every enabled channel, before it enables a report with an empty list.
 
 `locale` is the language of the email and of the chat summary: `en` (default) or `zh-CN`. The panel shows stored reports in your own language, whatever the report's language.
 
