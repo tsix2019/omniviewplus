@@ -68,7 +68,7 @@ func TestRetentionDeletesOldClientData(t *testing.T) {
 		`SELECT COUNT(*) FROM samples_1h r JOIN series s ON s.id = r.series_id WHERE s.metric LIKE 'client.%'`:  0,
 		`SELECT COUNT(*) FROM samples_raw r JOIN series s ON s.id = r.series_id WHERE s.metric LIKE 'client.%'`: 1,
 		`SELECT COUNT(*) FROM device_inventory WHERE kind = 'clients'`:                                          1,
-		`SELECT COUNT(*) FROM device_inventory WHERE kind = 'hardware'`:                                           1,
+		`SELECT COUNT(*) FROM device_inventory WHERE kind = 'hardware'`:                                         1,
 	} {
 		if got := count(t, st, q); got != want {
 			t.Errorf("%s = %d, want %d", q, got, want)
