@@ -20,6 +20,12 @@ const queueSize = 200
 var (
 	errQueueFull = errors.New("queue full")
 	errPermanent = errors.New("permanent failure")
+	// errChannelGone fails what was waiting for a channel that has been
+	// deleted, or deleted and replaced by a new channel with the same id.
+	errChannelGone = fmt.Errorf("%w: channel no longer exists", errPermanent)
+	// errStopping marks a send or retry wait cut short by Shutdown or
+	// Close: the outcome is unknown, so it is neither audited nor resent.
+	errStopping = errors.New("dispatcher stopping")
 )
 
 // Dispatcher fans messages out to channels. Each channel has its own queue and
@@ -46,7 +52,11 @@ type Dispatcher struct {
 
 	ctx    context.Context
 	cancel context.CancelFunc
-	wg     sync.WaitGroup
+	// stopCtx ends when Shutdown starts (or Close): every ordinary send and
+	// retry wait is cut short, so only the open digests are still sent.
+	stopCtx context.Context
+	stop    context.CancelFunc
+	wg      sync.WaitGroup
 
 	mu      sync.Mutex
 	workers map[int64]*worker
@@ -75,15 +85,20 @@ type delivery struct {
 	ok       bool
 	tried    []int64
 	fallback []int64
+	// born is the created_at of each fallback channel when the message was
+	// queued, so a fallback never reaches a new channel that reuses the id.
+	born map[int64]int64
 }
 
 func NewDispatcher(st *store.Store, box *secret.Box, clk clock.Clock) *Dispatcher {
 	ctx, cancel := context.WithCancel(context.Background())
+	stopCtx, stop := context.WithCancel(ctx)
 	return &Dispatcher{
 		st: st, box: box, clk: clk,
 		sendTimeout: 10 * time.Second,
 		backoff:     []time.Duration{2 * time.Second, 8 * time.Second, 30 * time.Second},
 		ctx:         ctx, cancel: cancel,
+		stopCtx: stopCtx, stop: stop,
 		workers: map[int64]*worker{},
 	}
 }
@@ -146,16 +161,24 @@ func (d *Dispatcher) Close() {
 	d.wg.Wait()
 }
 
-// Shutdown is the graceful stop (phase 6 spec, section 3.2): every worker
-// sends its open digest at once, one attempt each and whatever its rate
-// limit, then the dispatcher closes like Close. ctx bounds the wait for the
+// Shutdown is the graceful stop (phase 6 spec, section 3.2, decision
+// P6-z). It first cuts short every ordinary send and retry wait: those
+// messages are dropped as Close would drop them, unaudited. Then every
+// worker with an open digest (or a digest held by the rate limit, or one
+// whose send or retry was just cut short) sends it at once, one attempt
+// each and whatever its rate limit, and the dispatcher closes like Close.
+// Workers without a digest are not waited for. ctx bounds the wait for the
 // digests; what has not gone out when it ends is dropped by Close. After
-// Close, Shutdown returns at once.
+// Close, Shutdown returns at once. Send does nothing once Shutdown started.
 func (d *Dispatcher) Shutdown(ctx context.Context) {
 	var reqs []flushReq
 	d.mu.Lock()
 	if !d.closed {
+		d.stop()
 		for _, w := range d.workers {
+			if !w.hasDigest() {
+				continue
+			}
 			req := flushReq{ctx: ctx, done: make(chan struct{})}
 			select {
 			case w.flushc <- req:
@@ -169,9 +192,34 @@ func (d *Dispatcher) Shutdown(ctx context.Context) {
 		select {
 		case <-req.done:
 		case <-ctx.Done():
+		case <-d.ctx.Done(): // Close was called meanwhile
 		}
 	}
 	d.Close()
+}
+
+// Forget drops the channel's worker once the channel has been deleted
+// (hub I1). Whatever was still waiting for it fails at once, as a send to
+// the deleted channel would: the open digest fails once with one
+// notify.failed audit entry (P6-q), alerts still queued for it join it
+// first, and other queued or held messages, and one being sent or waiting
+// to retry, fail with their own delivery (audit and fallback as in phase
+// 4). Nothing of it can reach a new channel that SQLite later gives the
+// same id: that channel gets a new worker.
+func (d *Dispatcher) Forget(channelID int64) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if w, ok := d.workers[channelID]; ok {
+		d.retireLocked(w)
+	}
+}
+
+// retireLocked removes w from the worker map and stops it; the worker then
+// fails what it holds (worker.discard). d.mu must be held.
+func (d *Dispatcher) retireLocked(w *worker) {
+	delete(d.workers, w.id)
+	close(w.gone) // before cancel: an interrupted send sees the channel gone
+	w.cancel()
 }
 
 // SetPublicURL sets the panel address digests link to (OVP_PUBLIC_URL).
@@ -209,7 +257,7 @@ func (d *Dispatcher) OpenConfig(enc []byte) (json.RawMessage, error) { return d.
 // (push) channel (P5-f) and never fall back to channels they do not name:
 // the operator chose where a report goes.
 func (d *Dispatcher) Send(channelIDs []int64, msg Message) {
-	if d.ctx.Err() != nil {
+	if d.stopCtx.Err() != nil {
 		return
 	}
 	if msg.At.IsZero() {
@@ -229,6 +277,7 @@ func (d *Dispatcher) Send(channelIDs []int64, msg Message) {
 	var targets []int64
 	others := []int64{}
 	digest := map[int64]time.Duration{} // digest_sec of each target, read now
+	born := map[int64]int64{}           // created_at of each target and fallback
 	for _, c := range all {
 		if !c.Enabled {
 			continue
@@ -239,6 +288,7 @@ func (d *Dispatcher) Send(channelIDs []int64, msg Message) {
 		if msg.Event == EventReport && c.Type == AppType {
 			continue
 		}
+		born[c.ID] = c.CreatedAt
 		if len(want) == 0 || want[c.ID] {
 			targets = append(targets, c.ID)
 			digest[c.ID] = time.Duration(c.DigestSec) * time.Second
@@ -252,9 +302,9 @@ func (d *Dispatcher) Send(channelIDs []int64, msg Message) {
 	if msg.Event == EventReport {
 		others = []int64{}
 	}
-	del := &delivery{msg: msg, pending: len(targets), fallback: others}
+	del := &delivery{msg: msg, pending: len(targets), fallback: others, born: born}
 	for _, id := range targets {
-		d.enqueue(id, job{msg: msg, del: del, retry: true, digest: digest[id]})
+		d.enqueue(id, job{msg: msg, del: del, retry: true, digest: digest[id], born: born[id]})
 	}
 }
 
@@ -268,34 +318,65 @@ func (d *Dispatcher) Security(title, body string) {
 func (d *Dispatcher) Test(ctx context.Context, channelID int64) error {
 	msg := Message{Event: EventTest, Severity: "info", Title: "Test notification",
 		Body: "This is a test message from OmniViewPlus.", At: d.clk.Now()}
-	return d.sendOnce(ctx, channelID, msg, true)
+	return d.sendOnce(ctx, channelID, 0, msg, true)
 }
 
 // enqueue hands j to the channel's worker without blocking. A full queue counts
-// as a failed job; after Close the job is dropped.
+// as a failed job, and so does a job for a channel that has since been
+// replaced by a newer one with the same id; after Close the job is dropped.
+// The job is queued under d.mu, so it can never land in a worker that
+// Forget has already retired.
 func (d *Dispatcher) enqueue(channelID int64, j job) {
-	w := d.worker(channelID)
-	if w == nil {
-		return
+	var err error
+	d.mu.Lock()
+	w, stale := d.workerLocked(channelID, j.born)
+	switch {
+	case stale:
+		err = errChannelGone
+	case w != nil:
+		dig := digestible(j)
+		if dig {
+			w.digestJobs.Add(1) // before the send: Shutdown must not miss it
+		}
+		select {
+		case w.queue <- j:
+		default:
+			if dig {
+				w.digestJobs.Add(-1)
+			}
+			err = errQueueFull
+		}
 	}
-	select {
-	case w.queue <- j:
-	default:
-		d.finish(j.del, channelID, errQueueFull)
+	d.mu.Unlock()
+	if err != nil {
+		d.finish(j.del, channelID, err)
 	}
 }
 
-// worker returns the channel's worker, starting it on first use. It returns nil
-// once the dispatcher is closed.
-func (d *Dispatcher) worker(channelID int64) *worker {
-	d.mu.Lock()
-	defer d.mu.Unlock()
+// workerLocked returns the worker of the channel created at born, starting
+// it on first use. A worker serves one channel, not one id: when the id now
+// belongs to a newer channel (born later than the worker's, the old one was
+// deleted without Forget), the old worker is retired and a new one started;
+// a job for an older channel than the worker's reports stale. It returns
+// nil once the dispatcher is closed. d.mu must be held.
+func (d *Dispatcher) workerLocked(channelID, born int64) (w *worker, stale bool) {
 	if d.closed {
-		return nil
+		return nil, false
 	}
 	w, ok := d.workers[channelID]
+	if ok && born < w.born {
+		return nil, true
+	}
+	if ok && born > w.born {
+		d.retireLocked(w)
+		ok = false
+	}
 	if !ok {
-		w = &worker{d: d, id: channelID, queue: make(chan job, queueSize), flushc: make(chan flushReq, 1)}
+		ctx, cancel := context.WithCancel(d.stopCtx)
+		w = &worker{
+			d: d, id: channelID, born: born, ctx: ctx, cancel: cancel, gone: make(chan struct{}),
+			queue: make(chan job, queueSize), flushc: make(chan flushReq, 1),
+		}
 		d.workers[channelID] = w
 		d.wg.Add(1)
 		go func() {
@@ -303,14 +384,14 @@ func (d *Dispatcher) worker(channelID int64) *worker {
 			w.run()
 		}()
 	}
-	return w
+	return w, false
 }
 
 // finish records the outcome of one job. When every target of a delivery has
 // failed it writes an audit entry and sends once to each fallback channel.
 // During shutdown the outcome is unknown, so nothing is logged, audited or resent.
 func (d *Dispatcher) finish(del *delivery, channelID int64, err error) {
-	if d.ctx.Err() != nil {
+	if d.ctx.Err() != nil || errors.Is(err, errStopping) {
 		return
 	}
 	if err != nil {
@@ -338,15 +419,18 @@ func (d *Dispatcher) finish(del *delivery, channelID int64, err error) {
 		slog.Error("notify: audit failed", "err", err)
 	}
 	for _, id := range del.fallback {
-		d.enqueue(id, job{msg: del.msg, retry: false})
+		d.enqueue(id, job{msg: del.msg, retry: false, born: del.born[id]})
 	}
 }
 
-// sendOnce loads the channel fresh, decrypts its config and makes one attempt.
-func (d *Dispatcher) sendOnce(ctx context.Context, channelID int64, msg Message, allowDisabled bool) error {
+// sendOnce loads the channel fresh, decrypts its config and makes one
+// attempt. born, when not 0, is the created_at of the channel the message
+// was meant for: a different one means the channel was deleted and its id
+// reused by a new channel, which must not receive it.
+func (d *Dispatcher) sendOnce(ctx context.Context, channelID, born int64, msg Message, allowDisabled bool) error {
 	c, err := d.st.GetChannel(ctx, channelID)
-	if errors.Is(err, store.ErrNotFound) {
-		return fmt.Errorf("%w: channel no longer exists", errPermanent)
+	if errors.Is(err, store.ErrNotFound) || (err == nil && born != 0 && c.CreatedAt != born) {
+		return errChannelGone
 	}
 	if err != nil {
 		return err

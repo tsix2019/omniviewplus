@@ -50,10 +50,27 @@ import (
 // when the hub stops. It is an I/O deadline and uses real time.
 const shutdownGrace = 5 * time.Second
 
-// digestFlushGrace bounds how long a graceful stop waits for the open alert
-// digests to be sent (one attempt each). It is an I/O deadline and uses
-// real time.
-const digestFlushGrace = 15 * time.Second
+// A graceful stop (decision P6-z) must end well inside Docker's default 10 s
+// before SIGKILL, or the deferred st.Close never runs. stopBudget bounds it
+// from the moment the stop begins: in-flight requests get up to
+// shutdownGrace of it, and the open alert digests are sent (one attempt
+// each, notify.Dispatcher.Shutdown) in the time left, at most
+// digestFlushGrace and at least minDigestFlush. These are I/O deadlines and
+// use real time.
+const (
+	stopBudget       = 8 * time.Second
+	digestFlushGrace = 5 * time.Second
+	minDigestFlush   = 1 * time.Second
+)
+
+// digestFlushTime is how long the digest flush may take when it starts at
+// now, for a stop that began at began (zero when unknown).
+func digestFlushTime(began, now time.Time) time.Duration {
+	if began.IsZero() {
+		return digestFlushGrace
+	}
+	return max(minDigestFlush, min(digestFlushGrace, began.Add(stopBudget).Sub(now)))
+}
 
 // idleTimeout closes keep-alive connections that sit idle this long.
 const idleTimeout = 120 * time.Second
@@ -122,6 +139,10 @@ type app struct {
 	// confirmed a pending self-update (or none was pending). Its context is
 	// cancelled on shutdown and shutdown waits for it, like a.tasks.
 	afterSettle func(ctx context.Context)
+
+	// stopBegan is when listenAndServe began to shut down (real time); the
+	// digest flush uses the rest of stopBudget. Zero until then.
+	stopBegan time.Time
 }
 
 // background registers a goroutine that runs while the hub serves. Its
@@ -319,7 +340,7 @@ func (a *app) serve(ctx context.Context) (err error) {
 	// spec, section 3.2). This runs after the background tasks have stopped
 	// and before the store closes (the store's defer is registered earlier).
 	defer func() {
-		fctx, cancel := context.WithTimeout(context.Background(), digestFlushGrace)
+		fctx, cancel := context.WithTimeout(context.Background(), digestFlushTime(a.stopBegan, time.Now()))
 		defer cancel()
 		disp.Shutdown(fctx)
 	}()
@@ -648,6 +669,7 @@ func (a *app) listenAndServe(ctx context.Context) error {
 		a.log.Info("ovp-hub: shutting down")
 		err = nil
 	}
+	a.stopBegan = time.Now()
 	// Shutdown closes the listener and waits for plain requests; upgraded
 	// (hijacked) WebSocket connections are not tracked by it, so ing.Close
 	// then tells agents to go away and waits for their handlers, whose

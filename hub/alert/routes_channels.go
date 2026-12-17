@@ -325,6 +325,9 @@ func (e *Engine) deleteChannel(s *api.Server) api.HandlerFunc {
 			return err
 		}
 		e.testGates.Delete(id)
+		// The channel's open digest and other waiting messages fail now
+		// (P6-q), so none reaches a new channel that SQLite gives this id.
+		e.disp.Forget(id)
 		s.Audit(r, "channel.delete", strconv.FormatInt(id, 10), map[string]any{"name": old.Name, "type": old.Type})
 		w.WriteHeader(http.StatusNoContent)
 		return nil
