@@ -418,6 +418,8 @@ When a period is set:
 - Changing or turning off the period does not move a digest that is already open: it is sent at its original time, and the new period applies from the next digest.
 - When the hub stops normally it sends every open digest at once (one attempt each, at most 15 seconds in all). If the hub crashes or is killed, open digests are lost.
 
+**Not verified** with real notification services: digests are tested with simulated channels and test servers only, and the channel form has not been checked in a browser.
+
 ### Delivery
 
 - Each channel has its own queue, so a slow channel does not hold up the others.
