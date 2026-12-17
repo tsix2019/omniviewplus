@@ -108,7 +108,7 @@ func vendorTitle(msg Message) string {
 }
 
 // vendorLines returns the message as cleaned plain-text lines: the body lines,
-// then Device, Severity, optionally Time (UTC, RFC 3339) and the panel URL.
+// then Device, Severity, optionally the time (UTC, RFC 3339, labelled in a report's language) and the panel URL.
 // Empty fields are skipped.
 func vendorLines(msg Message, withTime, withURL bool) []string {
 	var lines []string
@@ -124,7 +124,7 @@ func vendorLines(msg Message, withTime, withURL bool) []string {
 		lines = append(lines, "Severity: "+vendorClean(msg.Severity))
 	}
 	if withTime && !msg.At.IsZero() {
-		lines = append(lines, "Time: "+msg.At.UTC().Format(time.RFC3339))
+		lines = append(lines, msg.timeLabel()+msg.At.UTC().Format(time.RFC3339))
 	}
 	if withURL && msg.URL != "" {
 		lines = append(lines, msg.URL)

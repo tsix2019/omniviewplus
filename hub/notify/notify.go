@@ -38,7 +38,7 @@ type Message struct {
 	At       time.Time
 	AlertID  int64  // the alert this message is about; 0 for test, security and digest messages
 	HTML     string // optional HTML body; only the email channel uses it (reports)
-	Lang     string // language of a digest: "zh-CN" or "en"; empty means English. Only digests set it.
+	Lang     string // language of a digest: "zh-CN" or "en"; empty means English. Digests and reports set it; a report's time line follows it.
 
 	// attemptAt is the time of the current delivery attempt, set by the
 	// dispatcher for each attempt. Channels that sign requests with a

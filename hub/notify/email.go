@@ -3,7 +3,9 @@ package notify
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/tls"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -97,6 +99,34 @@ func (email) Validate(raw json.RawMessage) error {
 	return err
 }
 
+// emailMessageID returns a new Message-ID (RFC 5322 section 3.6.4): 128
+// random bits at the domain of the From address. Tests replace it.
+var emailMessageID = func(from string) string {
+	var r [16]byte
+	_, _ = rand.Read(r[:])
+	return "<" + hex.EncodeToString(r[:]) + "@" + messageIDDomain(from) + ">"
+}
+
+// messageIDDomain is the domain of the From address when it is a plain host
+// name, else "omniviewplus.invalid" (RFC 2606), so that nothing from the
+// configuration can break the header.
+func messageIDDomain(from string) string {
+	const fallback = "omniviewplus.invalid"
+	a, err := parseAddr(from)
+	if err != nil {
+		return fallback
+	}
+	i := strings.LastIndexByte(a.Address, '@')
+	if i < 0 {
+		return fallback
+	}
+	d := a.Address[i+1:]
+	if d == "" || strings.Trim(d, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-") != "" {
+		return fallback
+	}
+	return d
+}
+
 // emailBoundary draws a random multipart boundary; tests replace it.
 var emailBoundary = func() string { return multipart.NewWriter(io.Discard).Boundary() }
 
@@ -127,6 +157,7 @@ func buildEmail(c emailConfig, msg Message) []byte {
 	header("To", strings.Join(to, ", "))
 	header("Subject", mime.QEncoding.Encode("utf-8", subject))
 	header("Date", msg.At.UTC().Format(time.RFC1123Z))
+	header("Message-ID", emailMessageID(c.From))
 	header("MIME-Version", "1.0")
 	if msg.HTML == "" {
 		header("Content-Type", "text/plain; charset=utf-8")

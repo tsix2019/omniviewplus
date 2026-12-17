@@ -125,6 +125,9 @@ func fakeSMTPMode(t *testing.T, mode string) (host string, port int, got <-chan 
 }
 
 func TestEmailSend(t *testing.T) {
+	old := emailMessageID
+	emailMessageID = func(string) string { return "<0123456789abcdef0123456789abcdef@example.com>" }
+	t.Cleanup(func() { emailMessageID = old })
 	ch := mustChannel(t, "email")
 	host, port, got := fakeSMTP(t)
 	cfg := json.RawMessage(`{"host":"` + host + `","port":` + strconv.Itoa(port) +
@@ -146,6 +149,7 @@ func TestEmailSend(t *testing.T) {
 		"To: <a@example.com>, \"Bob\" <b@example.com>\r\n" +
 		"Subject: [CRITICAL] Device offline: web-1\r\n" +
 		"Date: Fri, 15 Jan 2027 08:00:00 +0000\r\n" +
+		"Message-ID: <0123456789abcdef0123456789abcdef@example.com>\r\n" +
 		"MIME-Version: 1.0\r\n" +
 		"Content-Type: text/plain; charset=utf-8\r\n" +
 		"Content-Transfer-Encoding: quoted-printable\r\n" +

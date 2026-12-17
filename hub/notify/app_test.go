@@ -618,7 +618,7 @@ func TestAppRelayRefusalsArePermanent(t *testing.T) {
 func TestAppGenericTextLanguage(t *testing.T) {
 	f := newAppFixture(t)
 	for _, c := range []struct{ name, locale, token string }{
-		{"follows", "", "t-default"}, {"english", "en", "t-en"}, {"chinese", "zh-CN", "t-zh"},
+		{"follows", "", "t-default"}, {"english", "en", "t-en"}, {"chinese", "zh-CN", "t-zh"}, {"traditional", "zh-TW", "t-tw"},
 	} {
 		f.phone(f.user(c.name, "viewer", c.locale), "fcm", c.token, "", "info", "generic")
 	}
@@ -630,7 +630,7 @@ func TestAppGenericTextLanguage(t *testing.T) {
 	for _, m := range msgs {
 		got[m.Token] = m.Body
 	}
-	want := map[string]string{"t-default": "You have a new alert", "t-en": "You have a new alert", "t-zh": "有新的告警"}
+	want := map[string]string{"t-default": "You have a new alert", "t-en": "You have a new alert", "t-zh": "有新的告警", "t-tw": "有新的告警"}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("generic bodies = %v; want %v", got, want)
 	}

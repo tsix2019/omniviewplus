@@ -295,6 +295,7 @@ func (s *Service) prepare(ctx context.Context, r *store.Report, p Period, now ti
 	}
 	msg := notify.Message{
 		Event: notify.EventReport, Severity: "info", Title: out.Title, Body: out.Text, URL: link, HTML: out.HTML, At: now,
+		Lang: r.Locale,
 	}
 	return doc, msg, nil
 }

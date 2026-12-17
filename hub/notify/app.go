@@ -396,13 +396,14 @@ func buildPush(t store.PushTarget, msg Message, hub string) relayMessage {
 		m.CollapseKey = "alert-" + id
 	}
 	if t.Privacy != "full" {
-		// The account's language: Chinese for zh-CN, English otherwise. An
+		// The account's language: Simplified Chinese for zh-CN and zh-TW (phase 6
+		// item 2), English otherwise. An
 		// account that follows the browser (locale "") gets English, the web
 		// panel's default when the browser asks for neither language; the
 		// hub cannot see the browser.
 		m.Title = appGenericName
 		m.Body = appGenericEN
-		if t.UserLocale == "zh-CN" {
+		if t.UserLocale == "zh-CN" || t.UserLocale == "zh-TW" {
 			m.Body = appGenericZH
 		}
 		return m

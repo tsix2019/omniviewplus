@@ -30,6 +30,16 @@ func (m Message) Subject() string {
 	return "[" + tag + "] " + m.Title
 }
 
+// timeLabel labels the time line of the plain text: Chinese for a zh-CN
+// report, English otherwise. Digests also set Lang but keep the English line
+// (phase 6 item 12 covers reports only).
+func (m Message) timeLabel() string {
+	if m.Event == EventReport && m.Lang == "zh-CN" {
+		return "时间："
+	}
+	return "Time: "
+}
+
 // Details is the body, device and time, one per line, without the URL.
 func (m Message) Details() string {
 	var b strings.Builder
@@ -40,7 +50,7 @@ func (m Message) Details() string {
 	if m.Device != "" {
 		b.WriteString("Device: " + m.Device + "\n")
 	}
-	b.WriteString("Time: " + m.At.UTC().Format("2006-01-02 15:04:05") + " UTC")
+	b.WriteString(m.timeLabel() + m.At.UTC().Format("2006-01-02 15:04:05") + " UTC")
 	return b.String()
 }
 
