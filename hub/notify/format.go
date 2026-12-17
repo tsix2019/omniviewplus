@@ -22,6 +22,8 @@ func (m Message) Subject() string {
 		tag = "TEST"
 	case EventSecurity:
 		tag = "SECURITY"
+	case EventDigest:
+		tag = digestTag(m.Lang)
 	default:
 		tag = strings.ToUpper(m.Severity)
 	}

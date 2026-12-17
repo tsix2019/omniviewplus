@@ -21,11 +21,15 @@ const (
 	EventEscalated = "escalated"
 	// EventReport is a scheduled report (weekly or monthly summary).
 	EventReport = "report"
+	// EventDigest merges the non-critical alert notifications of one channel
+	// over its digest_sec into one message (phase 6). Channels render it
+	// like a fired alert.
+	EventDigest = "digest"
 )
 
 // Message is one notification, independent of any channel format.
 type Message struct {
-	Event    string // fired | resolved | repeat | escalated | test | security | report
+	Event    string // fired | resolved | repeat | escalated | test | security | report | digest
 	Severity string
 	Title    string
 	Body     string // plain text, may span lines
@@ -34,6 +38,7 @@ type Message struct {
 	At       time.Time
 	AlertID  int64  // the alert this message is about; 0 for test, security and digest messages
 	HTML     string // optional HTML body; only the email channel uses it (reports)
+	Lang     string // language of a digest: "zh-CN" or "en"; empty means English. Only digests set it.
 
 	// attemptAt is the time of the current delivery attempt, set by the
 	// dispatcher for each attempt. Channels that sign requests with a

@@ -98,6 +98,9 @@ func vendorClean(s string) string {
 func vendorTitle(msg Message) string {
 	title := strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ").Replace(msg.Title)
 	tag := vendorEventTag(msg.Event)
+	if msg.Event == EventDigest {
+		tag = digestTag(msg.Lang)
+	}
 	if tag == "" {
 		return vendorClean(title)
 	}
