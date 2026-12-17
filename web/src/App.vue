@@ -50,7 +50,7 @@ function skipToMain(): void {
 watch(
   () => auth.user?.locale,
   (locale) => {
-    if (auth.user) setLocale(pickLocale(locale, browserLanguages()))
+    if (auth.user) void setLocale(pickLocale(locale, browserLanguages()))
   },
   { immediate: true },
 )

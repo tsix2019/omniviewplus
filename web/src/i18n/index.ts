@@ -1,13 +1,22 @@
 import { createI18n } from 'vue-i18n'
 import en from './en.json'
-import ja from './ja.json'
-import zhCN from './zh-CN.json'
-import zhTW from './zh-TW.json'
 
 // English is the source language. zh-TW is generated from zh-CN with OpenCC
 // and ja is machine-drafted; both may lack keys, which fall back to English.
 export const LOCALES = ['en', 'zh-CN', 'zh-TW', 'ja'] as const
 export type Locale = (typeof LOCALES)[number]
+
+/** The English message tree: every pack is read as this type. */
+export type Messages = typeof en
+
+// The other packs load on demand, each as a chunk of its own
+// (locale-chunks-guard.ts checks the build): a user downloads English and
+// their own language only.
+const LOADERS: Record<Exclude<Locale, 'en'>, () => Promise<{ default: unknown }>> = {
+  'zh-CN': () => import('./zh-CN.json'),
+  'zh-TW': () => import('./zh-TW.json'),
+  ja: () => import('./ja.json'),
+}
 
 // Each language is named in its own language, in every message file.
 export const LOCALE_LABEL_KEYS: Record<Locale, string> = {
@@ -72,27 +81,69 @@ export function browserLanguages(): readonly string[] {
   return navigator.languages && navigator.languages.length > 0 ? navigator.languages : [navigator.language]
 }
 
-export function createAppI18n(locale: Locale) {
+// createAppI18n makes an i18n instance with the English messages and any
+// packs given; the panel passes none and loads the others on demand
+// (switchLocale), tests pass all of them (src/test/i18n.ts).
+export function createAppI18n(locale: Locale, packs: Partial<Record<Locale, unknown>> = {}) {
   return createI18n({
     legacy: false,
     locale,
     fallbackLocale: 'en',
-    messages: { en, 'zh-CN': zhCN, 'zh-TW': zhTW, ja },
+    messages: { ...packs, en } as Record<string, Messages>,
     // zh-TW and ja may lack keys on purpose: they fall back to English.
     missingWarn: false,
     fallbackWarn: false,
   })
 }
 
-export const i18n = createAppI18n(pickLocale(null, browserLanguages()))
+// The panel starts in English; boot-app.ts switches to the browser's
+// language before it mounts, App.vue to the account's after sign-in.
+export const i18n = createAppI18n('en')
 
-export function setLocale(locale: Locale): void {
-  i18n.global.locale.value = locale
+/** The part of a vue-i18n composer that switchLocale uses. */
+export interface LocaleTarget {
+  locale: { value: string }
+  availableLocales: readonly string[]
+  setLocaleMessage(locale: string, message: Messages): void
+}
+
+// loadLocaleMessages adds the messages of locale to target unless it has them.
+export async function loadLocaleMessages(target: LocaleTarget, locale: Locale): Promise<void> {
+  if (locale === 'en' || target.availableLocales.includes(locale)) return
+  const mod = await LOADERS[locale]()
+  target.setLocaleMessage(locale, mod.default as Messages)
+}
+
+const switches = new WeakMap<object, number>()
+
+// switchLocale loads the messages of locale when target lacks them, then
+// makes locale the language of target and of the page. When switches
+// overlap, the last one wins; a pack that fails to load (offline, a deploy
+// replaced the chunk) leaves the language as it was.
+export async function switchLocale(target: LocaleTarget, locale: Locale): Promise<void> {
+  const seq = (switches.get(target) ?? 0) + 1
+  switches.set(target, seq)
+  try {
+    await loadLocaleMessages(target, locale)
+  } catch (err) {
+    console.warn(`could not load the ${locale} messages; keeping the current language`, err)
+    return
+  }
+  if (switches.get(target) !== seq) return
+  target.locale.value = locale
   document.documentElement.lang = locale
 }
 
+// setLocale switches the panel's language (see switchLocale).
+export function setLocale(locale: Locale): Promise<void> {
+  return switchLocale(i18n.global, locale)
+}
+
 export function currentLocale(): Locale {
-  return i18n.global.locale.value
+  // The messages are keyed by string (packs load at run time), so the
+  // composer types its locale as string; switchLocale sets only a Locale.
+  const l = i18n.global.locale.value
+  return isLocale(l) ? l : 'en'
 }
 
 // translate is for code outside components (stores, router guards).

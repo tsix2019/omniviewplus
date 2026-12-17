@@ -1,19 +1,19 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { isLocale, localeOptionLabel, LOCALES, type Locale } from '@/i18n'
+import { isLocale, localeOptionLabel, LOCALES, switchLocale, type Locale } from '@/i18n'
 import SegmentedControl from '../SegmentedControl.vue'
 import DraftLocaleNote from './DraftLocaleNote.vue'
 
 withDefaults(defineProps<{ title: string; subtitle?: string }>(), { subtitle: '' })
-const { t, locale } = useI18n()
+const composer = useI18n()
+const { t, locale } = composer
 const options = computed(() => LOCALES.map((l) => ({ value: l, label: localeOptionLabel(t, l) })))
 // Changes the language of this page only; after sign-in the user's own setting applies.
 const lang = computed<Locale>({
   get: () => (isLocale(locale.value) ? locale.value : 'en'),
   set: (l) => {
-    locale.value = l
-    document.documentElement.lang = l
+    void switchLocale(composer, l)
   },
 })
 </script>

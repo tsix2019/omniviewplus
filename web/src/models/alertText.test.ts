@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { Alert } from '@/api/types'
-import { createAppI18n } from '@/i18n'
+import { testI18n } from '@/test/i18n'
 import { alertDetail } from './alertText'
 
 function alert(over: Partial<Alert>): Alert {
@@ -11,7 +11,7 @@ function alert(over: Partial<Alert>): Alert {
 }
 
 function render(a: Alert, locale: 'en' | 'zh-CN'): string {
-  const i18n = createAppI18n(locale)
+  const i18n = testI18n(locale)
   return alertDetail(a, i18n.global.t, locale)
 }
 
@@ -114,7 +114,7 @@ describe('alertDetail', () => {
   it('builds one number format per locale', () => {
     const spy = vi.spyOn(Intl, 'NumberFormat')
     try {
-      const t = createAppI18n('en').global.t
+      const t = testI18n('en').global.t
       // fr is not used by the other tests, so its format is not cached yet.
       expect(alertDetail(offline, t, 'fr')).toBe('No report for 320s (threshold 90s)')
       expect(alertDetail(metric, t, 'fr')).toBe('disk.usage{/data} = 95,46 (threshold > 90 for 60s)')

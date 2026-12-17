@@ -29,7 +29,7 @@ const ALLOWED: RegExp[] = [
 
 // moduleKey turns a module id into a normalized path relative to root with
 // forward slashes and no query; virtual ids keep their \0 prefix.
-function moduleKey(id: string, root: string): string {
+export function moduleKey(id: string, root: string): string {
   const slashed = id.replaceAll('\\', '/').replace(/\?.*$/, '')
   const path = slashed.startsWith('\0') ? slashed : posix.normalize(slashed)
   const base = posix.normalize(root.replaceAll('\\', '/')).replace(/\/$/, '') + '/'
