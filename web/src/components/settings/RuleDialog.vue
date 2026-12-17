@@ -32,6 +32,12 @@ const errors = computed(() => (tried.value ? validateRuleForm(form) : {}))
 const escalationInvalid = ref(false)
 const escalationErrors = computed(() => (tried.value ? validateEscalation(form.escalate_after_sec, form.escalate_channel_ids) : []))
 const unitKey = computed(() => `rules.unit.${metricUnit(form.metric)}`)
+// Every container series is labelled with the container name, so a rule on a
+// container.* metric with an empty label would never fire: offer `*` (each
+// container) when the user picks such a metric and has not typed a label.
+function onMetricChange() {
+  if (form.metric.startsWith('container.') && form.label === '') form.label = '*'
+}
 const anomaly = ref<AnomalyFields>({ ...ANOMALY_DEFAULTS })
 // Anomaly rules are offered only the metrics the hub accepts for them (P5-m).
 // A metric the list lacks (a rule made through the API) is kept as an extra
@@ -124,7 +130,7 @@ async function submit(): Promise<void> {
       <template v-if="usesMetric(form.kind)">
         <div class="grid rule__two">
           <FormField v-slot="f" :label="t('rules.metric')" :error="fe(errors.metric)" required>
-            <select :id="f.id" v-model="form.metric" class="select" data-field="metric" :aria-describedby="f.describedby" :aria-invalid="f.invalid">
+            <select :id="f.id" v-model="form.metric" class="select" data-field="metric" @change="onMetricChange" :aria-describedby="f.describedby" :aria-invalid="f.invalid">
               <option v-for="m in metricOptions" :key="m.metric" :value="m.metric">{{ m.text }}</option>
             </select>
           </FormField>

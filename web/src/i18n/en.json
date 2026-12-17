@@ -480,7 +480,7 @@
     },
     "metric": "Metric",
     "label": "Label",
-    "labelHint": "Empty: the total or unlabelled series. *: each label (mount point, interface, disk) separately.",
+    "labelHint": "Empty: the total or unlabelled series. *: each label (mount point, interface, disk, container) separately. Container metrics need *, or a container name.",
     "op": "Comparison",
     "threshold": "Threshold",
     "recover": "Recovery threshold",

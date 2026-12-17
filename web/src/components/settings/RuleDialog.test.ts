@@ -208,3 +208,19 @@ describe('RuleDialog anomaly rules', () => {
     expect(w.text()).toContain('Anomaly detection cannot judge this metric')
   })
 })
+
+describe('RuleDialog container metrics', () => {
+  it('prefills * in the empty label when a container metric is picked, and leaves a typed label alone', async () => {
+    const w = mountDialog(null)
+    await flushPromises()
+    const metric = w.find('[data-field="metric"]')
+    const label = () => w.find('input.mono').element as HTMLInputElement
+    await metric.setValue('cpu.usage')
+    expect(label().value).toBe('')
+    await metric.setValue('container.crashed')
+    expect(label().value).toBe('*')
+    await w.find('input.mono').setValue('web')
+    await metric.setValue('container.health')
+    expect(label().value).toBe('web')
+  })
+})
