@@ -69,6 +69,11 @@ var testOnAPI func(*api.Server)
 // bundled agents has finished (or was skipped).
 var testOnBundledImport func()
 
+// testOnReportsStart, when set by a test, is called right before the report
+// scheduler starts, with the store, so that the test can see what the
+// maintenance runner had done by then.
+var testOnReportsStart func(st *store.Store)
+
 // app is everything `ovp-hub serve` wires together. Later plans extend it at
 // the comments marked "app:fields" and "wire:...".
 type app struct {
@@ -529,6 +534,9 @@ func (a *app) serve(ctx context.Context) (err error) {
 	a.background(func(ctx context.Context) {
 		select {
 		case <-m.FirstRollup():
+			if testOnReportsStart != nil {
+				testOnReportsStart(a.st)
+			}
 			reports.Run(ctx)
 		case <-ctx.Done():
 		}

@@ -56,7 +56,7 @@ func TestAgentDoesNotLinkTheMCPSDK(t *testing.T) {
 		t.Fatal("hub/mcpserver does not link the MCP SDK: the check below proves nothing")
 	}
 	for _, c := range []struct{ goos, tags string }{
-		{"linux", ""}, {"linux", "ovp_lite"}, {"windows", ""}, {"darwin", ""},
+		{"linux", ""}, {"linux", "ovp_lite"}, {"windows", ""}, {"darwin", ""}, {"freebsd", ""},
 	} {
 		if p := linksSDK(deps(t, c.goos, c.tags, "agent/cmd/ovp-agent")); p != "" {
 			t.Errorf("GOOS=%s tags=%q: ovp-agent links %s", c.goos, c.tags, p)
