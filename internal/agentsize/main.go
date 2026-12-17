@@ -10,14 +10,10 @@
 // values in ldflags ({{ .Version }} and the like) are replaced by a fixed
 // ten-character stand-in, close to the length of the real values.
 //
-// Limits: 12 MiB for linux/mips and linux/mipsle (their code is larger:
-// 11 MiB in decision D48, raised under P5 user decision 2 when the phase-5
-// clients collector made them outgrow it, decision P5-o); 11 MiB for darwin,
-// a desktop target (decision D48), and for linux/amd64, a PC and server
-// target that outgrew 10 MiB with the phase-5 system logs (P5 user decision
-// 2); 10 MiB for every other target, which includes the small-flash routers
-// and NAS devices the limit is for, and freebsd/amd64 (10,055,852 bytes
-// when it was added in p5-03 Task 15).
+// Limit: 16 MiB (16,777,216 bytes) for every target (phase 6, user decision
+// 2). It replaced three tiers: 10 MiB for most targets, 11 MiB for darwin
+// and linux/amd64 (decisions D48 and P5-j) and 12 MiB for linux/mips and
+// linux/mipsle (decision P5-o).
 package main
 
 import (
@@ -35,10 +31,8 @@ import (
 )
 
 const (
-	mib        = 1 << 20
-	limitSmall = 10 * mib // 10,485,760
-	limitLarge = 11 * mib // 11,534,336
-	limitMIPS  = 12 * mib // 12,582,912
+	mib   = 1 << 20
+	limit = 16 * mib // 16,777,216 for every target (phase 6, user decision 2)
 )
 
 // grConfig is the part of .goreleaser.yaml this command reads.
@@ -89,16 +83,7 @@ func (t target) File() string {
 }
 
 // Limit is the largest size the target's agent may have (see the package doc).
-func (t target) Limit() int64 {
-	switch {
-	case t.GOARCH == "mips", t.GOARCH == "mipsle":
-		return limitMIPS
-	case t.GOOS == "darwin", t.GOOS == "linux" && t.GOARCH == "amd64":
-		return limitLarge
-	default:
-		return limitSmall
-	}
-}
+func (t target) Limit() int64 { return limit }
 
 func (t target) env() []string {
 	env := []string{"GOOS=" + t.GOOS, "GOARCH=" + t.GOARCH}

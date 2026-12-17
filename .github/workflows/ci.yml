@@ -160,12 +160,10 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends qemu-user
-      # Acceptance criterion 4 with decision D48 and P5 user decision 2:
-      # linux/mips and linux/mipsle at most 12 MiB (P5-o), darwin and
-      # linux/amd64 at most 11 MiB, every other target (freebsd/amd64 too) at
-      # most 10 MiB. The targets, flags and ldflags are read from the agent
-      # and agent-* builds in .goreleaser.yaml, so all 12 release agents are
-      # built and checked.
+      # Acceptance criterion 4 with phase-6 user decision 2: every agent
+      # target at most 16 MiB (16,777,216 bytes). The targets, flags and
+      # ldflags are read from the agent and agent-* builds in
+      # .goreleaser.yaml, so all 12 release agents are built and checked.
       - name: Build every release agent and check its size
         run: go run ./internal/agentsize -config .goreleaser.yaml -out build/agentsize
       - name: Run ovp-agent under QEMU

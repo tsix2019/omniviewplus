@@ -84,21 +84,16 @@ func TestTargetEnvAndFile(t *testing.T) {
 	}
 }
 
-// Decision D48: darwin, mips and mipsle may use 11 MiB; P5 user decision 2
-// adds linux/amd64, and raises mips and mipsle to 12 MiB for the clients
-// collector (decision P5-o); everything else 10 MiB, freebsd/amd64 included
-// (p5-03 Task 15: 10,055,852 bytes measured, so it fits).
+// Phase 6, user decision 2: one limit of 16 MiB (16,777,216 bytes) for all
+// 12 targets. It replaced the 10/11/12 MiB tiers of D48, P5-j and P5-o.
 func TestLimits(t *testing.T) {
-	want := map[string]int64{
-		"linux/amd64": 11534336, "linux/arm64": 10485760, "linux/armv7": 10485760, "linux/386": 10485760,
-		"linux/riscv64": 10485760, "linux/mipsle": 12582912, "linux/mips": 12582912,
-		"windows/amd64": 10485760, "windows/arm64": 10485760,
-		"darwin/amd64": 11534336, "darwin/arm64": 11534336,
-		"freebsd/amd64": 10485760,
+	targets := repoTargets(t)
+	if len(targets) != 12 {
+		t.Fatalf("%d targets, want 12", len(targets))
 	}
-	for _, tg := range repoTargets(t) {
-		if got := tg.Limit(); got != want[tg.Name()] {
-			t.Errorf("%s: limit %d, want %d", tg.Name(), got, want[tg.Name()])
+	for _, tg := range targets {
+		if got := tg.Limit(); got != 16777216 {
+			t.Errorf("%s: limit %d, want 16777216", tg.Name(), got)
 		}
 	}
 }
