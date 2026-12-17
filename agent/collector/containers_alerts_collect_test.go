@@ -100,6 +100,38 @@ func TestContainersReportRecentRestarts(t *testing.T) {
 	}
 }
 
+// A container created inside the window counts its restarts from zero at its
+// creation, not from the agent's first reading: a fast crash loop can restart
+// it before the agent first sees it (found on real Docker, where a new
+// container was first read at RestartCount 1 and topped out at 2). A
+// container created before the window keeps the first reading as its base.
+func TestContainersCountRestartsOfANewContainerFromCreation(t *testing.T) {
+	clk := testClock()
+	created := clk.Now().Add(-30 * time.Second).Unix()
+	old := clk.Now().Add(-20 * time.Minute).Unix()
+	f := dockertest.New(
+		&dockertest.Container{ID: "id-new", Name: "new", Image: "busybox", State: "running", Created: created, RestartCount: 3},
+		&dockertest.Container{ID: "id-old", Name: "old", Image: "busybox", State: "running", Created: old, RestartCount: 3},
+	)
+	defer f.Close()
+	c := newTestContainers(f.Host(), clk)
+	ctx := context.Background()
+
+	out, _ := c.Collect(ctx, 0, nil)
+	if got := sampleValue(t, out, metrics.ContainerRestartsRecent, "new"); got != 3 {
+		t.Errorf("container.restarts_recent{new} = %v, want 3 (counted from creation)", got)
+	}
+	if got := sampleValue(t, out, metrics.ContainerRestartsRecent, "old"); got != 0 {
+		t.Errorf("container.restarts_recent{old} = %v, want 0 (created before the window)", got)
+	}
+	// Ten minutes after its creation the new container's early restarts leave the window.
+	clk.Advance(10 * time.Minute)
+	out, _ = c.Collect(ctx, 0, nil)
+	if got := sampleValue(t, out, metrics.ContainerRestartsRecent, "new"); got != 0 {
+		t.Errorf("after the window: container.restarts_recent{new} = %v, want 0", got)
+	}
+}
+
 // Acceptance 3 (phase 6): container.health is 1 or 0 for running containers
 // whose health check says healthy or unhealthy, and absent for starting or no
 // health check; a stopped container with a health check reports 1 (correction

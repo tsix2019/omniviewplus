@@ -76,6 +76,19 @@ type restartPoint struct {
 // when the container leaves the list.
 type restartHistory []restartPoint
 
+// newRestartHistory starts the history of a container seen for the first
+// time at now. A container created inside the window had no restarts at its
+// creation, so its history starts at zero then: a fast crash loop may restart
+// it before the first reading, and those restarts must count. A container
+// created earlier (or with no creation time) starts empty, so its first
+// reading becomes the base and restarts from before the agent saw it do not.
+func newRestartHistory(now, created time.Time) restartHistory {
+	if created.Unix() <= 0 || created.After(now) || now.Sub(created) > restartWindow {
+		return nil
+	}
+	return restartHistory{{at: created, count: 0}}
+}
+
 // observe records the restart count read at now and returns the updated
 // history and how many restarts happened in the last restartWindow: count
 // minus the count at the window start, or at the first reading if that is

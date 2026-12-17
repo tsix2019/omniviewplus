@@ -333,6 +333,9 @@ func (c *containersCollector) refresh(ctx context.Context) {
 			add(metrics.ContainerRestarts, float64(cur.restarts))
 			// The alert metrics (phase 6 spec 2.1) need the Inspect data too.
 			var recent int
+			if len(cur.restartLog) == 0 {
+				cur.restartLog = newRestartHistory(now, time.Unix(s.Created, 0))
+			}
 			cur.restartLog, recent = cur.restartLog.observe(now, cur.restarts)
 			add(metrics.ContainerRestartsRecent, float64(recent))
 			add(metrics.ContainerCrashed, containerCrashedValue(s.State, cur.oomKilled, cur.exitCode, cur.finishedAt, c.started))
