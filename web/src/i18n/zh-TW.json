@@ -243,7 +243,10 @@
     "net_tx_bps": "網路上行",
     "diskio_read_bps": "磁碟讀",
     "diskio_write_bps": "磁碟寫",
-    "diskio_busy": "磁碟繁忙度"
+    "diskio_busy": "磁碟繁忙度",
+    "container_crashed": "容器異常退出（1 是，0 否）",
+    "container_restarts_recent": "容器最近 10 分鐘的重啟次數",
+    "container_health": "容器健康檢查（1 健康，0 不健康）"
   },
   "range": {
     "label": "時間範圍",
@@ -391,7 +394,10 @@
       "probe": "{what} 連續失敗 {n} 次",
       "daysLeft": "（剩餘 {v} 天）",
       "loss": "（丟包 {v}%）",
-      "anomaly": "{metric} 當前為 {value}，超出平時範圍 {lo} 至 {hi}{duration}（基線均值 {mean}，靈敏度 {sensitivity}）"
+      "anomaly": "{metric} 當前為 {value}，超出平時範圍 {lo} 至 {hi}{duration}（基線均值 {mean}，靈敏度 {sensitivity}）",
+      "containerCrashed": "容器 {name} 異常退出（記憶體不足被終止，或退出碼不是 0、137、143）",
+      "containerRestarts": "容器 {name} 最近 10 分鐘內重啟了 {n} 次",
+      "containerUnhealthy": "容器 {name} 健康檢查失敗"
     }
   },
   "settings": {

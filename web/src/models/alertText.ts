@@ -26,6 +26,25 @@ function numberFormat(locale: string): Intl.NumberFormat {
 // named values. Both useI18n().t and i18n.global.t fit it.
 export type Translate = (key: string, named: Record<string, unknown>) => string
 
+// containerText phrases the alerts of the container default rules (phase 6):
+// "Container web exited abnormally" says more than "container.crashed{web} = 1".
+// The label is the container name. Only the value decides the sentence, so a
+// rule the user edited (another operator or threshold) still reads right; a
+// value the sentence does not fit gets the generic text (null).
+function containerText(metric: string, name: string, value: number, t: Translate, num: (v: number) => string): string | null {
+  if (name === '') return null
+  switch (metric) {
+    case 'container.crashed':
+      return value >= 1 ? t('alerts.text.containerCrashed', { name }) : null
+    case 'container.health':
+      return value < 1 ? t('alerts.text.containerUnhealthy', { name }) : null
+    case 'container.restarts_recent':
+      return t('alerts.text.containerRestarts', { name, n: num(value) })
+    default:
+      return null
+  }
+}
+
 // alertDetail phrases an alert's detail in the reader's language from its
 // structured facts (D38). Alerts fired before the hub stored facts, and kinds
 // this panel does not know, show the hub's own English detail. Every value
@@ -42,6 +61,8 @@ export function alertDetail(a: Alert, t: Translate, locale: string): string {
     case 'metric': {
       if (a.value === null) return a.detail
       const label = plain(f.label)
+      const container = containerText(plain(f.metric), label, a.value, t, num)
+      if (container !== null) return container
       const metric = plain(f.metric) + (label === '' ? '' : `{${label}}`)
       return t('alerts.text.metric', { metric, value: num(a.value), op: f.op ?? '', threshold: num(f.threshold), duration })
     }

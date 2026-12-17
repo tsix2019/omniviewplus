@@ -29,6 +29,11 @@ export const RULE_METRICS: readonly RuleMetric[] = [
   { metric: 'diskio.read_bps', unit: 'bps' },
   { metric: 'diskio.write_bps', unit: 'bps' },
   { metric: 'diskio.busy', unit: 'percent' },
+  // The metrics of the container default rules (phase 6), so the rules list
+  // and the dialog name them.
+  { metric: 'container.crashed', unit: 'number' },
+  { metric: 'container.restarts_recent', unit: 'number' },
+  { metric: 'container.health', unit: 'number' },
 ]
 
 export function metricLabelKey(metric: string): string {

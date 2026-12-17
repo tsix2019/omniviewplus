@@ -243,7 +243,10 @@
     "net_tx_bps": "网络上行",
     "diskio_read_bps": "磁盘读",
     "diskio_write_bps": "磁盘写",
-    "diskio_busy": "磁盘繁忙度"
+    "diskio_busy": "磁盘繁忙度",
+    "container_crashed": "容器异常退出（1 是，0 否）",
+    "container_restarts_recent": "容器最近 10 分钟的重启次数",
+    "container_health": "容器健康检查（1 健康，0 不健康）"
   },
   "range": {
     "label": "时间范围",
@@ -391,7 +394,10 @@
       "probe": "{what} 连续失败 {n} 次",
       "daysLeft": "（剩余 {v} 天）",
       "loss": "（丢包 {v}%）",
-      "anomaly": "{metric} 当前为 {value}，超出平时范围 {lo} 至 {hi}{duration}（基线均值 {mean}，灵敏度 {sensitivity}）"
+      "anomaly": "{metric} 当前为 {value}，超出平时范围 {lo} 至 {hi}{duration}（基线均值 {mean}，灵敏度 {sensitivity}）",
+      "containerCrashed": "容器 {name} 异常退出（内存不足被终止，或退出码不是 0、137、143）",
+      "containerRestarts": "容器 {name} 最近 10 分钟内重启了 {n} 次",
+      "containerUnhealthy": "容器 {name} 健康检查失败"
     }
   },
   "settings": {

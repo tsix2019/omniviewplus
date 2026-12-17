@@ -53,6 +53,10 @@ describe('phase 2 i18n keys', () => {
       loss: ' (packet loss: {v}%)',
       // p5-02: anomaly alerts (preflight F, B6).
       anomaly: '{metric} = {value}, outside its usual range {lo} to {hi}{duration} (baseline mean {mean}, sensitivity {sensitivity})',
+      // p6-01: the container default rules.
+      containerCrashed: 'Container {name} exited abnormally (out of memory, or an exit code other than 0, 137 or 143)',
+      containerRestarts: 'Container {name} restarted {n} times in the last 10 minutes',
+      containerUnhealthy: 'Container {name} fails its health check',
     })
     expect(zh.alerts.text).toEqual({
       metric: '{metric} 当前为 {value}（阈值 {op} {threshold}{duration}）',
@@ -62,6 +66,9 @@ describe('phase 2 i18n keys', () => {
       daysLeft: '（剩余 {v} 天）',
       loss: '（丢包 {v}%）',
       anomaly: '{metric} 当前为 {value}，超出平时范围 {lo} 至 {hi}{duration}（基线均值 {mean}，灵敏度 {sensitivity}）',
+      containerCrashed: '容器 {name} 异常退出（内存不足被终止，或退出码不是 0、137、143）',
+      containerRestarts: '容器 {name} 最近 10 分钟内重启了 {n} 次',
+      containerUnhealthy: '容器 {name} 健康检查失败',
     })
     const used = [...(models['../models/alertText.ts'] ?? '').matchAll(/'(alerts\.text\.[A-Za-z]+)'/g)].map((m) => m[1]!)
     expect(used.sort()).toEqual(Object.keys(en.alerts.text).map((k) => `alerts.text.${k}`).sort())

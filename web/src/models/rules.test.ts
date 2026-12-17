@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Rule } from '@/api/types'
-import { emptyRuleForm, formToRuleInput, metricLabelKey, ruleCondition, ruleToForm, validateRuleForm } from './rules'
+import { emptyRuleForm, formToRuleInput, metricLabelKey, metricUnit, RULE_METRICS, ruleCondition, ruleToForm, validateRuleForm } from './rules'
 
 const rule: Rule = {
   id: 1, name: 'disk', scope_type: 'group', scope_value: 'home', kind: 'metric', metric: 'disk.usage', label: '*', op: '>', threshold: 90,
@@ -78,6 +78,15 @@ describe('ruleCondition', () => {
     expect(ruleCondition({ ...rule, kind: 'offline', threshold: 120 })).toEqual({ key: 'rules.cond.offline', params: { threshold: '2m', duration: '5m' } })
     expect(ruleCondition({ ...rule, kind: 'probe', threshold: 3 })).toEqual({ key: 'rules.cond.probe', params: { threshold: '3', duration: '5m' } })
     expect(metricLabelKey('net.rx_bps')).toBe('metricName.net_rx_bps')
+  })
+
+  it('names the metrics of the container default rules (phase 6)', () => {
+    for (const m of ['container.crashed', 'container.restarts_recent', 'container.health']) {
+      expect(RULE_METRICS.some((r) => r.metric === m), m).toBe(true)
+      expect(metricUnit(m), m).toBe('number')
+    }
+    const crashed: Rule = { ...rule, metric: 'container.crashed', label: '*', op: '>', threshold: 0, duration_sec: 60 }
+    expect(ruleCondition(crashed).params.metric).toBe('metricName.container_crashed')
   })
 
   it('describes an anomaly rule by its direction', () => {

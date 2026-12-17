@@ -243,7 +243,10 @@
     "net_tx_bps": "Network upload",
     "diskio_read_bps": "Disk read",
     "diskio_write_bps": "Disk write",
-    "diskio_busy": "Disk busy"
+    "diskio_busy": "Disk busy",
+    "container_crashed": "Container exited abnormally (1 yes, 0 no)",
+    "container_restarts_recent": "Container restarts in the last 10 minutes",
+    "container_health": "Container health check (1 healthy, 0 unhealthy)"
   },
   "range": {
     "label": "Time range",
@@ -391,7 +394,10 @@
       "probe": "{what} failed {n} times in a row",
       "daysLeft": " (days left: {v})",
       "loss": " (packet loss: {v}%)",
-      "anomaly": "{metric} = {value}, outside its usual range {lo} to {hi}{duration} (baseline mean {mean}, sensitivity {sensitivity})"
+      "anomaly": "{metric} = {value}, outside its usual range {lo} to {hi}{duration} (baseline mean {mean}, sensitivity {sensitivity})",
+      "containerCrashed": "Container {name} exited abnormally (out of memory, or an exit code other than 0, 137 or 143)",
+      "containerRestarts": "Container {name} restarted {n} times in the last 10 minutes",
+      "containerUnhealthy": "Container {name} fails its health check"
     }
   },
   "settings": {

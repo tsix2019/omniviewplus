@@ -243,7 +243,10 @@
     "net_tx_bps": "ネットワーク送信",
     "diskio_read_bps": "ディスク読み取り",
     "diskio_write_bps": "ディスク書き込み",
-    "diskio_busy": "ディスクビジー率"
+    "diskio_busy": "ディスクビジー率",
+    "container_crashed": "コンテナの異常終了（1 はい、0 いいえ）",
+    "container_restarts_recent": "直近 10 分間のコンテナ再起動回数",
+    "container_health": "コンテナのヘルスチェック（1 正常、0 異常）"
   },
   "range": {
     "label": "期間",
@@ -391,7 +394,10 @@
       "probe": "{what} が {n} 回連続で失敗しました",
       "daysLeft": "（残り日数: {v}）",
       "loss": "（パケットロス: {v}%）",
-      "anomaly": "{metric} = {value}、通常の範囲 {lo}〜{hi} の外{duration}（ベースライン平均 {mean}、感度 {sensitivity}）"
+      "anomaly": "{metric} = {value}、通常の範囲 {lo}〜{hi} の外{duration}（ベースライン平均 {mean}、感度 {sensitivity}）",
+      "containerCrashed": "コンテナ {name} が異常終了しました（メモリ不足、または終了コードが 0、137、143 以外）",
+      "containerRestarts": "コンテナ {name} が直近 10 分間に {n} 回再起動しました",
+      "containerUnhealthy": "コンテナ {name} のヘルスチェックが失敗しています"
     }
   },
   "settings": {

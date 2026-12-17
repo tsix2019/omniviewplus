@@ -31,6 +31,25 @@ describe('alertDetail', () => {
     expect(render(a, 'zh-CN')).toBe('cpu.usage 当前为 12（阈值 < 0.5）')
   })
 
+  it('phrases the alerts of the container default rules (phase 6)', () => {
+    const crashed = alert({ value: 1, facts: { metric: 'container.crashed', label: 'web', op: '>', threshold: 0, duration_sec: 60 } })
+    expect(render(crashed, 'en')).toBe('Container web exited abnormally (out of memory, or an exit code other than 0, 137 or 143)')
+    expect(render(crashed, 'zh-CN')).toBe('容器 web 异常退出（内存不足被终止，或退出码不是 0、137、143）')
+    const restarts = alert({ value: 3, facts: { metric: 'container.restarts_recent', label: 'web', op: '>', threshold: 2 } })
+    expect(render(restarts, 'en')).toBe('Container web restarted 3 times in the last 10 minutes')
+    expect(render(restarts, 'zh-CN')).toBe('容器 web 最近 10 分钟内重启了 3 次')
+    const sick = alert({ value: 0, facts: { metric: 'container.health', label: 'web', op: '<', threshold: 1, duration_sec: 60 } })
+    expect(render(sick, 'en')).toBe('Container web fails its health check')
+    expect(render(sick, 'zh-CN')).toBe('容器 web 健康检查失败')
+  })
+
+  it('uses the generic text where the container sentence does not fit', () => {
+    const edited = alert({ value: 1, facts: { metric: 'container.health', label: 'web', op: '>', threshold: 0 } })
+    expect(render(edited, 'en')).toBe('container.health{web} = 1 (threshold > 0)')
+    const noLabel = alert({ value: 1, facts: { metric: 'container.crashed', op: '>', threshold: 0 } })
+    expect(render(noLabel, 'en')).toBe('container.crashed = 1 (threshold > 0)')
+  })
+
   it('phrases an offline alert', () => {
     expect(render(offline, 'en')).toBe('No report for 320s (threshold 90s)')
     expect(render(offline, 'zh-CN')).toBe('320 秒没有上报（阈值 90 秒）')
