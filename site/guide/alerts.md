@@ -416,7 +416,7 @@ When a period is set:
 - Channels show a digest like a fired alert, tagged `[DIGEST]` (`[摘要]` on a Chinese hub). Webhooks receive it with the `event` `digest`.
 - A digest takes one of the channel's 20 messages per minute; when the minute is full it waits for the next one. It is retried like any message. If every attempt fails, the failure is written to the audit log (`notify.failed`) and the digest is not sent to other channels. Alerts merged into a digest never cause that fallback either.
 - Changing or turning off the period does not move a digest that is already open: it is sent at its original time, and the new period applies from the next digest.
-- When the hub stops normally it sends every open digest at once (one attempt each, at most 15 seconds in all). If the hub crashes or is killed, open digests are lost.
+- When the hub stops normally it sends every open digest at once (one attempt each, at most 5 seconds in all, so that it still exits within Docker's default 10-second stop timeout). If the hub crashes or is killed, open digests are lost.
 
 **Not verified** with real notification services: digests are tested with simulated channels and test servers only, and the channel form has not been checked in a browser.
 
