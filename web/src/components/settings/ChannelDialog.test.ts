@@ -16,7 +16,7 @@ function asRole(role: Role) {
 }
 
 function appChannel(config: Record<string, unknown>): Channel {
-  return { id: 5, name: 'Phones', type: 'app', config, enabled: true, min_severity: 'warning', created_at: 1, updated_at: 1 } as Channel
+  return { id: 5, name: 'Phones', type: 'app', config, enabled: true, min_severity: 'warning', digest_sec: 0, created_at: 1, updated_at: 1 } as Channel
 }
 
 describe('ChannelDialog', () => {

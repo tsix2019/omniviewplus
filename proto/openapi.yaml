@@ -3569,7 +3569,7 @@ components:
         next_cursor: { type: string, nullable: true, description: Always null; the list is not paginated. }
     Channel:
       type: object
-      required: [id, name, type, config, enabled, min_severity, created_at]
+      required: [id, name, type, config, enabled, min_severity, digest_sec, created_at]
       properties:
         id: { type: integer, format: int64 }
         name: { type: string }
@@ -3580,6 +3580,10 @@ components:
           description: 'The settings of this channel type, see the ChannelConfig* schemas. Secrets are shown as "********". In webhook, url, server and api_base fields the userinfo, the query string, the fragment and the last path segment are each shown as "********", for example ".../bot/v2/hook/********" or ".../robot/********?********".'
         enabled: { type: boolean }
         min_severity: { type: string, enum: [info, warning, critical], description: Alerts below this severity are not sent to the channel. }
+        digest_sec:
+          type: integer
+          enum: [0, 60, 300, 900, 1800]
+          description: 'Merge period in seconds; 0 sends every notification at once. Otherwise the fired, resolved, repeat and escalated notifications of alerts below critical wait in a digest that is sent once (notification event "digest") digest_sec after the first of them. Critical alerts with their recovery and escalation, security events, reports and test messages are always sent at once. A digest takes one slot of the 20-per-minute limit; open digests are sent when the hub stops normally and lost if it crashes.'
         created_at: { type: integer, format: int64 }
     ChannelInput:
       type: object
@@ -3594,6 +3598,7 @@ components:
           description: 'See the ChannelConfig* schema of the type. Keys must be spelled exactly as listed there. When updating, a masked value sent back exactly as it was returned keeps the stored value; a URL field that still contains a mask but differs from the returned form is rejected, and so is keeping a masked secret while changing where the channel sends (webhook, url, server, api_base, host, port or username). Masked values are rejected when creating.'
         enabled: { type: boolean, default: true }
         min_severity: { type: string, enum: [info, warning, critical], default: info }
+        digest_sec: { type: integer, enum: [0, 60, 300, 900, 1800], description: 'Merge period in seconds, see Channel. Omitted when creating means 0; omitted when updating keeps the stored value. Any other value is rejected with 400 bad_request. Changing it does not move a digest that is already open: that one is sent at its original time.' }
     ChannelList:
       type: object
       required: [items, next_cursor]

@@ -2668,6 +2668,11 @@ export interface components {
              * @enum {string}
              */
             min_severity: "info" | "warning" | "critical";
+            /**
+             * @description Merge period in seconds; 0 sends every notification at once. Otherwise the fired, resolved, repeat and escalated notifications of alerts below critical wait in a digest that is sent once (notification event "digest") digest_sec after the first of them. Critical alerts with their recovery and escalation, security events, reports and test messages are always sent at once. A digest takes one slot of the 20-per-minute limit; open digests are sent when the hub stops normally and lost if it crashes.
+             * @enum {integer}
+             */
+            digest_sec: 0 | 60 | 300 | 900 | 1800;
             /** Format: int64 */
             created_at: number;
         };
@@ -2689,6 +2694,11 @@ export interface components {
              * @enum {string}
              */
             min_severity: "info" | "warning" | "critical";
+            /**
+             * @description Merge period in seconds, see Channel. Omitted when creating means 0; omitted when updating keeps the stored value. Any other value is rejected with 400 bad_request. Changing it does not move a digest that is already open: that one is sent at its original time.
+             * @enum {integer}
+             */
+            digest_sec?: 0 | 60 | 300 | 900 | 1800;
         };
         ChannelList: {
             items: components["schemas"]["Channel"][];

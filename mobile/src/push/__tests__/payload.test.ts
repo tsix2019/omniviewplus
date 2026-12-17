@@ -36,6 +36,11 @@ describe('extractPushData', () => {
     expect(extractPushData(n)).toMatchObject({ hub: HUB, alertId: 3, event: 'ongoing' });
   });
 
+  it('reads digest pushes, which carry no alert id', () => {
+    const n = { request: { content: { data: { hub: HUB, event: 'digest', severity: 'warning' } }, trigger: null } };
+    expect(extractPushData(n)).toEqual({ hub: HUB, alertId: null, event: 'digest', severity: 'warning' });
+  });
+
   it('tolerates test and security pushes without an alert id, and garbage', () => {
     const test = { request: { content: { data: {} }, trigger: { type: 'push', payload: { hub: HUB, event: 'test' } } } };
     expect(extractPushData(test)).toEqual({ hub: HUB, alertId: null, event: 'test', severity: null });

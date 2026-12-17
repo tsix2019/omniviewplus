@@ -10,7 +10,7 @@ export interface PushData {
   /** Hub instance id (32 hex digits), matching HubRecord.instanceId. */
   hub: string | null;
   alertId: number | null;
-  /** fired | resolved | repeat | escalated | test | security, or "ongoing" for the local notification. */
+  /** fired | resolved | repeat | escalated | test | security | digest, or "ongoing" for the local notification. */
   event: string | null;
   severity: Severity | null;
 }
@@ -22,7 +22,7 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 const SEVERITIES: readonly Severity[] = ['info', 'warning', 'critical'];
 
 // hub/notify: the events a phone push carries, plus the app's own local one.
-const EVENTS: readonly string[] = ['fired', 'resolved', 'repeat', 'escalated', 'test', 'security', 'ongoing'];
+const EVENTS: readonly string[] = ['fired', 'resolved', 'repeat', 'escalated', 'test', 'security', 'digest', 'ongoing'];
 
 // The hub's instance id (hub/store HubInstanceID: 16 random bytes, hex).
 const HUB_ID = /^[0-9a-f]{32}$/;

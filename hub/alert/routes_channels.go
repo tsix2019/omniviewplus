@@ -59,6 +59,7 @@ type channelJSON struct {
 	Config      json.RawMessage `json:"config"` // always masked
 	Enabled     bool            `json:"enabled"`
 	MinSeverity string          `json:"min_severity"`
+	DigestSec   int             `json:"digest_sec"`
 	CreatedAt   int64           `json:"created_at"`
 }
 
@@ -68,6 +69,7 @@ type channelInput struct {
 	Config      json.RawMessage `json:"config"`
 	Enabled     *bool           `json:"enabled"`
 	MinSeverity string          `json:"min_severity"`
+	DigestSec   *int            `json:"digest_sec"` // nil keeps the stored value (0 for a new channel)
 }
 
 type channelTestJSON struct {
@@ -81,7 +83,7 @@ func (e *Engine) toChannelJSON(c *store.Channel) channelJSON {
 	cfg, _ := e.disp.OpenConfig(c.ConfigEnc)
 	return channelJSON{
 		ID: c.ID, Name: c.Name, Type: c.Type, Config: notify.MaskConfig(cfg),
-		Enabled: c.Enabled, MinSeverity: c.MinSeverity, CreatedAt: c.CreatedAt,
+		Enabled: c.Enabled, MinSeverity: c.MinSeverity, DigestSec: c.DigestSec, CreatedAt: c.CreatedAt,
 	}
 }
 
@@ -128,6 +130,18 @@ func (e *Engine) buildChannel(in *channelInput, old *store.Channel, admin bool) 
 	// An unknown min_severity would let every alert through.
 	if !notify.ValidSeverity(c.MinSeverity) {
 		return c, badRequest("min_severity must be info, warning or critical")
+	}
+	// digest_sec: omitted keeps the stored value (0 for a new channel), so a
+	// client that does not know the field cannot turn a digest off. Checked
+	// here so a bad value is a 400, never the database CHECK.
+	if old != nil {
+		c.DigestSec = old.DigestSec
+	}
+	if in.DigestSec != nil {
+		if !notify.ValidDigestSec(*in.DigestSec) {
+			return c, badRequest("digest_sec must be 0, 60, 300, 900 or 1800")
+		}
+		c.DigestSec = *in.DigestSec
 	}
 
 	var oldCfg json.RawMessage
@@ -252,7 +266,7 @@ func (e *Engine) createChannel(s *api.Server) api.HandlerFunc {
 			return err
 		}
 		c.ID = id
-		s.Audit(r, "channel.create", strconv.FormatInt(id, 10), map[string]any{"name": c.Name, "type": c.Type})
+		s.Audit(r, "channel.create", strconv.FormatInt(id, 10), map[string]any{"name": c.Name, "type": c.Type, "digest_sec": c.DigestSec})
 		api.WriteJSON(w, http.StatusCreated, e.toChannelJSON(&c))
 		return nil
 	}
@@ -287,7 +301,7 @@ func (e *Engine) updateChannel(s *api.Server) api.HandlerFunc {
 		case err != nil:
 			return err
 		}
-		s.Audit(r, "channel.update", strconv.FormatInt(id, 10), map[string]any{"name": c.Name, "type": c.Type})
+		s.Audit(r, "channel.update", strconv.FormatInt(id, 10), map[string]any{"name": c.Name, "type": c.Type, "digest_sec": c.DigestSec})
 		api.WriteJSON(w, http.StatusOK, e.toChannelJSON(&c))
 		return nil
 	}
