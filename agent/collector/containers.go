@@ -64,6 +64,10 @@ type ctrPrev struct {
 	hasInspect bool
 	restarts   int
 	health     string
+	oomKilled  bool // of the last run, for container.crashed
+	exitCode   int
+
+	restartLog restartHistory // for container.restarts_recent
 }
 
 type containersCollector struct {
@@ -316,10 +320,23 @@ func (c *containersCollector) refresh(ctx context.Context) {
 			if h := d.ins.State.Health; h != nil && h.Status != "none" {
 				cur.health = clipString(h.Status, 32)
 			}
+			cur.oomKilled, cur.exitCode = d.ins.State.OOMKilled, d.ins.State.ExitCode
 		}
 		if cur.hasInspect {
 			info.Restarts, info.Health = cur.restarts, cur.health
 			add(metrics.ContainerRestarts, float64(cur.restarts))
+			// The alert metrics (phase 6 spec 2.1) need the Inspect data too.
+			var recent int
+			cur.restartLog, recent = cur.restartLog.observe(now, cur.restarts)
+			add(metrics.ContainerRestartsRecent, float64(recent))
+			add(metrics.ContainerCrashed, containerCrashedValue(s.State, cur.oomKilled, cur.exitCode))
+			health := cur.health
+			if health == "" {
+				health = "none"
+			}
+			if v, ok := containerHealthValue(s.State, health); ok {
+				add(metrics.ContainerHealth, v)
+			}
 		}
 		if d.st != nil {
 			st := d.st

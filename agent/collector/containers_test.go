@@ -73,6 +73,21 @@ func TestContainersCollector(t *testing.T) {
 		t.Error("a stopped container must not report memory")
 	}
 
+	// Phase 6: the alert metrics. web is running and healthy, db exited normally.
+	alerts := map[string]float64{
+		metrics.ContainerCrashed + "|web": 0, metrics.ContainerHealth + "|web": 1, metrics.ContainerRestartsRecent + "|web": 0,
+		metrics.ContainerCrashed + "|db": 0, metrics.ContainerRestartsRecent + "|db": 0,
+	}
+	for k, w := range alerts {
+		m, label, _ := strings.Cut(k, "|")
+		if got := sampleValue(t, out, m, label); got != w {
+			t.Errorf("%s{%s} = %v, want %v", m, label, got, w)
+		}
+	}
+	if hasSample(out, metrics.ContainerHealth, "db") {
+		t.Error("a container without a health check must not report container.health")
+	}
+
 	// Collect again within 10 seconds (1-second boost): cache replay, no API calls.
 	clk.Advance(time.Second)
 	out, _ = c.Collect(ctx, time.Second, nil)
@@ -144,8 +159,8 @@ func TestContainersTruncatesAt200(t *testing.T) {
 	}
 	c := newTestContainers(f.Host(), testClock())
 	out, _ := c.Collect(context.Background(), 0, nil)
-	if len(out) != 400 {
-		t.Fatalf("samples = %d, want 400 (state + restarts for 200 containers)", len(out))
+	if len(out) != 800 {
+		t.Fatalf("samples = %d, want 800 (state, restarts, restarts_recent and crashed for 200 containers)", len(out))
 	}
 	var snap containersSnapshot
 	json.Unmarshal(c.Snapshot(), &snap)

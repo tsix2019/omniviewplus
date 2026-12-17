@@ -259,6 +259,7 @@ var (
 	containersMetrics = []string{
 		metrics.ContainerState, metrics.ContainerCPU, metrics.ContainerMem, metrics.ContainerMemLimit,
 		metrics.ContainerRxBps, metrics.ContainerTxBps, metrics.ContainerRestarts,
+		metrics.ContainerCrashed, metrics.ContainerHealth, metrics.ContainerRestartsRecent,
 	}
 	servicesMetrics = []string{metrics.SvcFailed, metrics.PkgUpdates}
 )
