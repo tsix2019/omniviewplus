@@ -93,6 +93,25 @@ updates:
       - dependency-name: "@types/node"
         update-types:
           - "version-update:semver-major"
+      # Native modules and tooling whose versions the Expo SDK pins
+      # (expo/bundledNativeModules.json) or that follow the React Native
+      # version: they move with the next Expo SDK upgrade, not on their own.
+      - dependency-name: "react-native-reanimated"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
+      - dependency-name: "react-native-worklets"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
+      - dependency-name: "@react-native/*"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
+      - dependency-name: "@react-native-async-storage/async-storage"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
 
   # The base images of the container images (deploy/Dockerfile.hub,
   # Dockerfile.agent and Dockerfile.relay), which the release job builds.
@@ -103,6 +122,13 @@ updates:
     commit-message:
       prefix: "chore(deps)"
     open-pull-requests-limit: 5
+    ignore:
+      # The Go toolchain moves in one change across go.mod, CI and every
+      # Dockerfile (go1.26.12 today, GOTOOLCHAIN=local); digest updates still come.
+      - dependency-name: "golang"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
 
   - package-ecosystem: "github-actions"
     directory: "/"
