@@ -7,4 +7,4 @@ package ghrelease
 // This file is generated. Regenerate it with:
 //
 //	go run ./internal/ghrelease/cmd/relsign keygen -write internal/ghrelease/pubkey.go
-const PublicKeyBase64 = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+const PublicKeyBase64 = "qxvBURMFv7+j62VpvVhCcizA2RokQ20SOs80nGYXEmA="

@@ -9,5 +9,5 @@ export const meta = {
   siteUrl: "https://tsix2019.github.io/omniviewplus/",
   contactEmail: "tsix2019@gmail.com",
   license: "Apache-2.0",
-  releasePublicKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+  releasePublicKey: "qxvBURMFv7+j62VpvVhCcizA2RokQ20SOs80nGYXEmA=",
 } as const;

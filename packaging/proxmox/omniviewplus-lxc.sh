@@ -39,7 +39,7 @@ GITHUB_WEB='https://github.com'
 # internal/ghrelease/pubkey.go by packaging/proxmox/proxmox_test.go.
 # BEGIN OVP RELEASE KEY
 RELEASE_KEY_PEM='-----BEGIN PUBLIC KEY-----
-MCowBQYDK2VwAyEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+MCowBQYDK2VwAyEAqxvBURMFv7+j62VpvVhCcizA2RokQ20SOs80nGYXEmA=
 -----END PUBLIC KEY-----'
 # END OVP RELEASE KEY
 

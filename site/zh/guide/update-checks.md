@@ -25,7 +25,7 @@ OmniViewPlus 通过 GitHub Releases 检查新版本。本页说明会发送什�
 安卓 App（自 v0.6.0 起）以同样的方式校验自己的更新：用 App 内置的发布公钥（与服务端相同）验证 `SHA256SUMS` 的签名，把下载的 `OmniViewPlus_<version>_android.apk` 与清单比对之后，才调起系统安装器。没有发布公钥的构建不提供安装。见[手机 App](/zh/guide/mobile-app#更新)；这一点尚未在设备上验证。
 
 ::: warning 发布公钥目前仍是占位值
-在维护者生成正式的发布签名密钥之前，源代码中的公钥是全零的占位值，任何签名都无法通过。使用它的构建属于开发构建：`ovp-hub update` 和 `ovp-agent update` 拒绝所有下载；推送的升级只按服务端公布的 SHA-256 校验（在 systemd 上则根本不会安装）；`install-hub.sh` 跳过签名校验，并拒绝 `--github-mirror`。在正式密钥就位之前，发布流程会拒绝发布（`relsign check`），所以本页所述的保护适用于用该密钥签名的发布。
+正式的发布签名公钥已于 2026-12-18 加入源代码。在那之前的源代码带的是全零的占位公钥，任何签名都无法通过，用它构建的属于开发构建：`ovp-hub update` 和 `ovp-agent update` 拒绝所有下载；推送的升级只按服务端公布的 SHA-256 校验（在 systemd 上则根本不会安装）；`install-hub.sh` 跳过签名校验，并拒绝 `--github-mirror`。没有正式密钥时发布流程会拒绝发布（`relsign check`），所以本页所述的保护适用于用该密钥签名的发布。
 :::
 
 ## 升级服务端
