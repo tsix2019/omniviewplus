@@ -141,9 +141,8 @@ describe('the embedded release key', () => {
     expect(meta.releasePublicKey).toBe(goKey);
   });
 
-  it('fails closed while it is the all-zero placeholder', () => {
-    if (meta.releasePublicKey !== ZERO_KEY) return; // a real release key is embedded
-    expect(reasonOf(() => verifySumsSignature(SUMS, signatureFile(SUMS), meta.releasePublicKey))).toBe('no_key');
+  it('fails closed with the all-zero placeholder of development builds', () => {
+    expect(reasonOf(() => verifySumsSignature(SUMS, signatureFile(SUMS), ZERO_KEY))).toBe('no_key');
   });
 });
 

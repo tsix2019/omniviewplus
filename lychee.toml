@@ -19,6 +19,8 @@ exclude = [
   # Example addresses used in the documentation.
   'example\.(com|org|net)',
   '^https?://localhost',
+  # npmjs.com answers automated clients with 403 Forbidden.
+  '^https://www\.npmjs\.com/',
 ]
 
 exclude_path = ['_linkcheck/omniviewplus/404\.html']

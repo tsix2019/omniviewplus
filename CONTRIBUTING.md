@@ -66,7 +66,7 @@ go run ./internal/ghrelease/cmd/relsign keygen -write internal/ghrelease/pubkey.
 go run ./internal/ghrelease/cmd/relsign pem   # in deploy/install-hub.sh and packaging/proxmox/omniviewplus-lxc.sh, make this the value of RELEASE_KEY_PEM (between the BEGIN/END OVP RELEASE KEY lines)
 ```
 
-Store the printed private key as the `OVP_RELEASE_SIGNING_KEY` secret of the `release` Environment (`gh secret set OVP_RELEASE_SIGNING_KEY --env release --repo tsix2019/omniviewplus`) and nowhere else; do not keep a repository-level secret of the same name. `deploy/install-hub_sig_test.go` fails until the key in `install-hub.sh` matches `pubkey.go`, and `TestReleaseKeyMatchesPubkeyGo` in `packaging/proxmox/` does the same for the Proxmox VE script.
+Store the printed private key as the `OVP_RELEASE_SIGNING_KEY` secret of the `release` Environment (`gh secret set OVP_RELEASE_SIGNING_KEY --env release --repo tsix2019/omniviewplus`) and nowhere else; do not keep a repository-level secret of the same name. `deploy/install-hub_sig_test.go` fails until the key in `install-hub.sh` matches `pubkey.go`, and `TestReleaseKeyMatchesPubkeyGo` in `packaging/proxmox/` does the same for the Proxmox VE script. The real key was generated on 2026-12-18. To build a development binary with the all-zero placeholder instead (the end-to-end tests do this, so a pushed upgrade is checked by SHA-256 only), add the build tag `ovp_devkey`; release builds never use it.
 
 ### NAS packages
 

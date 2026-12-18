@@ -259,12 +259,15 @@ func TestPublicFromSeedMatchesGenerateKey(t *testing.T) {
 
 func TestPubkeySourceContainsKey(t *testing.T) {
 	src := PubkeySource("QUJD")
-	if !strings.Contains(src, `const PublicKeyBase64 = "QUJD"`) || !strings.HasPrefix(src, "package ghrelease\n") {
+	if !strings.Contains(src, `const PublicKeyBase64 = "QUJD"`) || !strings.HasPrefix(src, "//go:build !ovp_devkey\n\npackage ghrelease\n") {
 		t.Fatalf("unexpected source:\n%s", src)
 	}
 }
 
 func TestPubkeySourceMatchesCommittedFile(t *testing.T) {
+	if PublicKeyBase64 == "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" {
+		t.Skip("built with ovp_devkey: pubkey.go is not compiled in")
+	}
 	src, err := os.ReadFile("pubkey.go")
 	if err != nil {
 		t.Fatal(err)

@@ -74,7 +74,7 @@ func buildAndRun(m *testing.M) int {
 		{&bins.agentV3, "ovp-agent-0.0.3", "./agent/cmd/ovp-agent", "0.0.3"},
 	} {
 		*b.out = filepath.Join(dir, exeName(b.name))
-		args := []string{"build", "-tags", "nowebui"}
+		args := []string{"build", "-tags", "nowebui,ovp_devkey"} // development key: pushed upgrades are checked by SHA-256 only
 		if b.ver != "" {
 			args = append(args, "-ldflags", "-X "+metaVersionVar+"="+b.ver)
 		}
