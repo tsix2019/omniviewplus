@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/tsix2019/omniviewplus/hub/ingest"
@@ -34,6 +35,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	interval := fs.Duration("interval", 30*time.Second, "report interval")
 	duration := fs.Duration("duration", 10*time.Minute, "how long to run")
 	seed := fs.Int64("seed", 1, "seed for fingerprints and values; the same seed reuses the same devices")
+	names := fs.String("names", "", "comma-separated host names for the first agents (default sim-0000, sim-0001, ...)")
+	platform := fs.String("platform", "", `platform the agents report (default "simulator")`)
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -58,7 +61,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 
-	fleet, err := sim.Dial(ctx, sim.Options{URL: sim.AgentURL(*hub), Agents: *agents, EnrollToken: token, Seed: *seed})
+	var hostNames []string
+	if *names != "" {
+		hostNames = strings.Split(*names, ",")
+	}
+	fleet, err := sim.Dial(ctx, sim.Options{URL: sim.AgentURL(*hub), Agents: *agents, EnrollToken: token, Seed: *seed,
+		Names: hostNames, Platform: *platform})
 	if err != nil {
 		fmt.Fprintf(stderr, "ovp-sim: %v\n", err)
 		return 1

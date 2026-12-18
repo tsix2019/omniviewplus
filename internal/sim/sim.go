@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"math/rand"
 	"net/http"
 	"strconv"
@@ -37,6 +38,19 @@ type Options struct {
 	Disks       int // default 2
 	NICs        int // default 2
 	Seed        int64
+	// Names are the host names of the first len(Names) agents (for demos and
+	// screenshots); the others are sim-0000, sim-0001 and so on.
+	Names []string
+	// Platform is the platform the agents report, default "simulator".
+	Platform string
+}
+
+// hostName is the host name agent idx reports.
+func (o *Options) hostName(idx int) string {
+	if idx < len(o.Names) && o.Names[idx] != "" {
+		return o.Names[idx]
+	}
+	return fmt.Sprintf("sim-%04d", idx)
 }
 
 type Stats struct {
@@ -70,6 +84,9 @@ type agent struct {
 	// Value generator state; used by Report only.
 	rng     *rand.Rand
 	cpu     float64
+	mem     float64 // used fraction of memory, a slow random walk
+	disk    float64 // used fraction of the first disk
+	uptime  float64 // seconds at the first report
 	rounds  int
 	rxTotal []float64
 	txTotal []float64
@@ -96,6 +113,9 @@ func (o *Options) normalize() error {
 	}
 	if o.NICs == 0 {
 		o.NICs = 2
+	}
+	if o.Platform == "" {
+		o.Platform = "simulator"
 	}
 	switch {
 	case o.URL == "":
@@ -184,6 +204,9 @@ func (f *Fleet) dialOne(ctx context.Context, idx int) (*agent, error) {
 		txTotal: make([]float64, o.NICs),
 	}
 	a.cpu = a.rng.Float64() * 60
+	a.mem = 0.3 + 0.4*a.rng.Float64()
+	a.disk = 0.15 + 0.6*a.rng.Float64()
+	a.uptime = float64(86400 * (1 + a.rng.Intn(90)))
 	if err := a.handshake(ctx, o); err != nil {
 		conn.CloseNow()
 		return nil, err
@@ -192,10 +215,10 @@ func (f *Fleet) dialOne(ctx context.Context, idx int) (*agent, error) {
 }
 
 func (a *agent) handshake(ctx context.Context, o Options) error {
-	name := fmt.Sprintf("sim-%04d", a.idx)
+	name := o.hostName(a.idx)
 	err := a.send(ctx, &ovpv1.AgentMessage{Body: &ovpv1.AgentMessage_Hello{Hello: &ovpv1.Hello{
 		Protocol: ovpv1.ProtocolVersion, AgentVersion: "0.1.0", InstallType: "binary",
-		Hostname: name, Os: "linux", Arch: "amd64", Platform: "simulator", Kernel: "0.0.0", NameHint: name,
+		Hostname: name, Os: "linux", Arch: "amd64", Platform: o.Platform, Kernel: "0.0.0", NameHint: name,
 	}}})
 	if err != nil {
 		return err
@@ -216,10 +239,10 @@ func (a *agent) handshake(ctx context.Context, o Options) error {
 		return errors.New("second hub message is not Config")
 	}
 
-	hw := fmt.Sprintf(`{"host":{"os":"linux","platform":"simulator","platform_version":"1","kernel":"0.0.0","virtualization":"sim"},`+
+	hw := fmt.Sprintf(`{"host":{"os":"linux","platform":%q,"platform_version":"1","kernel":"0.0.0","virtualization":"sim"},`+
 		`"cpu":{"model":"Simulated CPU","cores":%d,"threads":%d,"mhz":3000},`+
 		`"memory":{"total":8589934592,"swap_total":2147483648},"disks":[],"nics":[],`+
-		`"board":{"vendor":"sim","product":"sim","bios_version":"0"}}`, o.Cores, o.Cores)
+		`"board":{"vendor":"sim","product":"sim","bios_version":"0"}}`, o.Platform, o.Cores, o.Cores)
 	if err := a.send(ctx, &ovpv1.AgentMessage{Body: &ovpv1.AgentMessage_Hardware{Hardware: &ovpv1.Hardware{Json: []byte(hw)}}}); err != nil {
 		return err
 	}
@@ -383,7 +406,8 @@ func (a *agent) nextSamples(o Options) []*ovpv1.Sample {
 	}
 
 	const memTotal, swapTotal = float64(8 << 30), float64(2 << 30)
-	memUsed := memTotal * (0.3 + 0.4*r.Float64())
+	a.mem = clampFraction(a.mem+r.Float64()*0.02-0.01, 0.1, 0.95)
+	memUsed := memTotal * a.mem
 	add(metrics.MemUsed, "", memUsed)
 	add(metrics.MemTotal, "", memTotal)
 	add(metrics.MemUsage, "", memUsed/memTotal*100)
@@ -393,7 +417,7 @@ func (a *agent) nextSamples(o Options) []*ovpv1.Sample {
 	add(metrics.Load1, "", load)
 	add(metrics.Load5, "", load*0.9)
 	add(metrics.Load15, "", load*0.8)
-	add(metrics.Uptime, "", float64(a.rounds))
+	add(metrics.Uptime, "", a.uptime+float64(a.rounds))
 
 	for d := 0; d < o.Disks; d++ {
 		mount := "/"
@@ -401,7 +425,7 @@ func (a *agent) nextSamples(o Options) []*ovpv1.Sample {
 			mount = "/data" + strconv.Itoa(d)
 		}
 		const total = float64(512 << 30)
-		used := total * (0.2 + 0.02*float64(d))
+		used := total * clampFraction(a.disk*(1-0.3*float64(d))+0.00001*float64(a.rounds), 0.01, 0.99)
 		add(metrics.DiskUsed, mount, used)
 		add(metrics.DiskTotal, mount, total)
 		add(metrics.DiskUsage, mount, used/total*100)
@@ -429,4 +453,8 @@ func (a *agent) nextSamples(o Options) []*ovpv1.Sample {
 	add(metrics.NetRxTotal, "", rxAll)
 	add(metrics.NetTxTotal, "", txAll)
 	return out
+}
+
+func clampFraction(v, lo, hi float64) float64 {
+	return math.Max(lo, math.Min(hi, v))
 }
