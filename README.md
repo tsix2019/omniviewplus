@@ -11,6 +11,16 @@ Lightweight self-hosted server monitoring for individuals and small teams (1 to 
 
 Documentation: <https://tsix2019.github.io/omniviewplus/> ([中文](https://tsix2019.github.io/omniviewplus/zh/)) The website and the web panel are also available in Traditional Chinese (converted automatically from Simplified Chinese) and Japanese (machine-drafted); both still need review by native speakers.
 
+## Screenshots
+
+![The overview page with six devices in three groups](site/public/screenshots/overview.png)
+
+| Device detail | Alerts |
+|---|---|
+| ![The detail page of db-01 with its history charts](site/public/screenshots/device.png) | ![The alerts page with firing container alerts](site/public/screenshots/alerts.png) |
+
+Taken from a demo setup: web-01 is a real agent watching a few Docker containers, the other five devices are simulated with `ovp-sim`.
+
 ## Features
 
 - **Host metrics with history**: CPU (total and per core), memory, swap, load, uptime, disk usage per mount point, disk I/O and traffic per network interface. Raw samples are kept for 24 hours, 1-minute averages for 7 days and 1-hour averages for 1 year by default.

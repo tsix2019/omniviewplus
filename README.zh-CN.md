@@ -11,6 +11,16 @@
 
 文档：<https://tsix2019.github.io/omniviewplus/zh/>（[English](https://tsix2019.github.io/omniviewplus/)）官网与网页面板另提供繁体中文（由简体中文自动转换）与日语（机器翻译草稿），二者都尚待母语者审校。
 
+## 截图
+
+![总览页：三个分组共六台设备](site/public/screenshots/overview.png)
+
+| 设备详情 | 告警 |
+|---|---|
+| ![db-01 的设备详情页：历史图表](site/public/screenshots/device.png) | ![告警页：正在触发的容器告警](site/public/screenshots/alerts.png) |
+
+截图来自一个演示环境：web-01 是真实的采集端，监控几个 Docker 容器；其余五台设备是用 `ovp-sim` 模拟的。界面为英文，面板也支持简体中文、繁体中文和日文。
+
 ## 功能
 
 - **主机指标与历史**：CPU（总体与每核）、内存、交换、负载、运行时间、各挂载点磁盘用量、磁盘 IO、各网卡流量。默认原始样本保留 24 小时，1 分钟均值保留 7 天，1 小时均值保留 1 年。

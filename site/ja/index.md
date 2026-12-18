@@ -60,16 +60,16 @@ ovp:
         details: パネルとこのドキュメントは英語と簡体字中国語で管理しています。繁体字中国語は簡体字から自動変換し、日本語は機械翻訳の下書きです。ライトテーマとダークテーマ、スマートフォンでも使え、PWA としてインストールできます。
   screenshots:
     title: スクリーンショット
-    note: ここにあるのは仮の画像です。実際のスクリーンショットはまだありません。
+    note: 2026-12-18 にデモ環境で撮影しました（Web パネル、ダークテーマ）。web-01 は Docker コンテナを監視する実際のエージェントで、ほかの 5 台はシミュレーション（ovp-sim）です。画面は英語表示です。
     items:
-      - src: /screenshots/overview.svg
-        alt: 概要ページのスクリーンショットの仮画像
+      - src: /screenshots/overview.png
+        alt: 3 つのグループに分かれた 6 台のデバイスと、それぞれの CPU・メモリ・ディスク使用率を表示した概要ページ
         caption: 概要
-      - src: /screenshots/device.svg
-        alt: デバイス詳細ページのスクリーンショットの仮画像
+      - src: /screenshots/device.png
+        alt: CPU・メモリ・負荷・ネットワークの履歴グラフを表示した db-01 のデバイス詳細ページ
         caption: デバイス詳細
-      - src: /screenshots/alerts.svg
-        alt: アラートページのスクリーンショットの仮画像
+      - src: /screenshots/alerts.png
+        alt: 発生中のコンテナアラートを表示したアラートページ
         caption: アラート
   platforms:
     title: 対応プラットフォーム

@@ -57,16 +57,16 @@ ovp:
         details: 面板和本文档同时维护简体中文和英文。繁体中文由简体中文自动转换，日语是机器翻译草稿，二者都尚待母语者审校。支持浅色与深色主题，手机浏览器可用，可安装为 PWA。
   screenshots:
     title: 截图
-    note: 以下为占位图片，目前还没有真实截图。
+    note: 2026-12-18 在一个演示环境中截取（网页面板，深色主题）。web-01 是真实的采集端，监控几个 Docker 容器；其余五台设备是模拟的（ovp-sim）。截图中的界面为英文。
     items:
-      - src: /screenshots/overview.svg
-        alt: 总览页截图的占位图
+      - src: /screenshots/overview.png
+        alt: 总览页：三个分组共六台设备，各自显示 CPU、内存和磁盘占用
         caption: 总览
-      - src: /screenshots/device.svg
-        alt: 设备详情页截图的占位图
+      - src: /screenshots/device.png
+        alt: db-01 的设备详情页：CPU、内存、负载和网络的历史图表
         caption: 设备详情
-      - src: /screenshots/alerts.svg
-        alt: 告警页截图的占位图
+      - src: /screenshots/alerts.png
+        alt: 告警页：正在触发的容器告警
         caption: 告警
   platforms:
     title: 支持的平台

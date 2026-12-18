@@ -59,16 +59,16 @@ ovp:
         details: The panel and this documentation are maintained in English and Simplified Chinese. Traditional Chinese is converted automatically from Simplified Chinese, and Japanese is a machine-translated draft; both still need review by native speakers. Light and dark themes, usable on phones, installable as a PWA.
   screenshots:
     title: Screenshots
-    note: These are placeholder images; real screenshots are not available yet.
+    note: Taken from a demo setup on 2026-12-18 (web panel in the dark theme). web-01 is a real agent watching a few Docker containers; the other five devices are simulated (ovp-sim).
     items:
-      - src: /screenshots/overview.svg
-        alt: Placeholder for the overview page screenshot
+      - src: /screenshots/overview.png
+        alt: The overview page with six devices in three groups, each with its CPU, memory and disk use
         caption: Overview
-      - src: /screenshots/device.svg
-        alt: Placeholder for the device detail page screenshot
+      - src: /screenshots/device.png
+        alt: The detail page of db-01 with its CPU, memory, load and network history
         caption: Device detail
-      - src: /screenshots/alerts.svg
-        alt: Placeholder for the alerts page screenshot
+      - src: /screenshots/alerts.png
+        alt: The alerts page with firing container alerts
         caption: Alerts
   platforms:
     title: Supported platforms
