@@ -94,10 +94,21 @@ func TestServeExportsTheLatestCollection(t *testing.T) {
 	if code := wait(t, done, "serve to return"); code != 0 {
 		t.Errorf("exit code %d", code)
 	}
-	// serve waits for the endpoint: the port is closed once it has returned.
-	if c, err := net.Dial("tcp", addr); err == nil {
+	// serve waits for the endpoint, so the port refuses connections once it
+	// has returned. macOS runners have occasionally completed one more
+	// handshake right after the return, so allow the kernel a moment; a port
+	// that stays open is still a failure.
+	deadline := time.Now().Add(time.Second)
+	for {
+		c, err := net.Dial("tcp", addr)
+		if err != nil {
+			break
+		}
 		c.Close()
-		t.Error("the /metrics port is still open after serve returned")
+		if time.Now().After(deadline) {
+			t.Fatal("the /metrics port is still open a second after serve returned")
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
 

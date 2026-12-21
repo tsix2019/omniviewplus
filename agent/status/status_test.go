@@ -214,7 +214,7 @@ func TestLastErrorHasNoUserInfo(t *testing.T) {
 		w.Disconnected(err)
 		stop := w.Start(context.Background())
 		f := nextWrite(t, writes)
-		b, rerr := os.ReadFile(path)
+		b, rerr := readSettled(path)
 		stop()
 		if rerr != nil {
 			t.Fatal(rerr)
@@ -263,4 +263,19 @@ func TestNilWriterIsSafe(t *testing.T) {
 	w.Reported(t0)
 	stop := w.Start(context.Background())
 	stop()
+}
+
+// readSettled reads the status file, retrying briefly: the writer may replace
+// it again right away (a pending Disconnected triggers a second write), and on
+// Windows reading a file while it is renamed over fails with a sharing
+// violation.
+func readSettled(path string) ([]byte, error) {
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		b, err := os.ReadFile(path)
+		if err == nil || time.Now().After(deadline) {
+			return b, err
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
