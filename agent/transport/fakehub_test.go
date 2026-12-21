@@ -279,6 +279,12 @@ func (h *harness) connect() *hubConn {
 // dial reaches the hub, and returns that connection with Hello not yet
 // consumed. Use it when the moment of the next dial is not known exactly
 // (after a long outage with many failed attempts).
+//
+// Once the client is dialling or connected, the clock stands still: the hub
+// queues the connection a moment after the handshake, and advancing the clock
+// meanwhile could run past the client's Welcome timeout (seen on loaded CI
+// runners: "no Welcome within 15s of Hello", then the test wrote to a
+// connection the client had closed).
 func (h *harness) redial() *hubConn {
 	h.t.Helper()
 	deadline := time.Now().Add(5 * time.Second) // only to fail a stuck test
@@ -290,6 +296,14 @@ func (h *harness) redial() *hubConn {
 		}
 		if time.Now().After(deadline) {
 			h.t.Fatal("the client did not reconnect")
+		}
+		if s := h.sync(); s.Dialing || s.Connected {
+			select {
+			case hc := <-h.hub.conns:
+				return hc
+			case <-time.After(10 * time.Millisecond):
+			}
+			continue
 		}
 		h.advance(time.Second)
 	}
