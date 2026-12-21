@@ -15,8 +15,8 @@ importers:
         specifier: 1.6.4
         version: 1.6.4(@algolia/client-search@5.66.0)(postcss@8.5.34)(search-insights@2.17.3)
       vitepress-openapi:
-        specifier: 0.2.23
-        version: 0.2.23(vitepress@1.6.4(@algolia/client-search@5.66.0)(postcss@8.5.34)(search-insights@2.17.3))(vue@3.5.47)
+        specifier: 0.2.24
+        version: 0.2.24(vitepress@1.6.4(@algolia/client-search@5.66.0)(postcss@8.5.34)(search-insights@2.17.3))(vue@3.5.47)
       vue:
         specifier: ^3.5.13
         version: 3.5.47
@@ -309,8 +309,8 @@ packages:
   '@jridgewell/sourcemap-codec@1.6.0':
     resolution: {integrity: sha512-T7jf+5zgsZHwNJ4lvQ7/aezbyk0nNX+zJVWpmHA7VYsEx7a7qr5Rg5IbtJFqkgze5Y2sruq1RUY8Q837Od7iFw==}
 
-  '@lucide/vue@1.90.0':
-    resolution: {integrity: sha512-N+WSHIm3NRnQsKgiNEwhp9UTXfVxUq2DNjJmGCEbdN/UVHlNVQgTYwqtWoOr3FEWT0QLUoOrdozyECWAvrg+Cg==}
+  '@lucide/vue@1.94.0':
+    resolution: {integrity: sha512-p5Zn9teNLyrZqF3hC5ZnynqXqOOmw+Ax5d1aZ8QgqvkU1tQ9sI+m2M3AQdz4q2JwGWnkY6sz1q0CpD2jsGIfZQ==}
     peerDependencies:
       vue: '>=3.0.1'
 
@@ -484,11 +484,11 @@ packages:
   '@swc/helpers@0.5.24':
     resolution: {integrity: sha512-6tcXo4kA8HgGO7AVmawB57RYi/piBPYVHVcO6dXjX+SZw8GoHmi262sp4v2Ha2kNP9Cx84qei27yT+fjS1lxgg==}
 
-  '@tanstack/virtual-core@3.20.0':
-    resolution: {integrity: sha512-rCoZM0eKlBOwhpZu9Ai/RRyGV4E8z4IrPRYB4wikodOAm70Ty322FEILocX/ZFC8x4AwUBbD7nC4DSDO0gZ93A==}
+  '@tanstack/virtual-core@3.22.1':
+    resolution: {integrity: sha512-2J0eSn/KcSCY9uhKQ9FjCKX3itD2U3rHDbI1cJt6c+0VmQI8Al1urfRsUsRlSS7KuFB4iKNdxg870nazEGUW8A==}
 
-  '@tanstack/vue-virtual@3.13.60':
-    resolution: {integrity: sha512-mcGMc6mhsU/xH/8k9mDuP2JDsB0E0dZ+r9SWf6sRVe+oaOo4a5j8NLnnW7vgnA+ElmwNqX5Zg8Ku8MQKj/DCRw==}
+  '@tanstack/vue-virtual@3.14.3':
+    resolution: {integrity: sha512-uZIXKU/LmfX6iZhpT0GCv5RRNzQo5ZcRNkEngGeJv+aGsdvRc6gfJs+p2Mrio9UbBiMLSNQX2qYpCC7xlB8LHQ==}
     peerDependencies:
       vue: ^2.7.0 || ^3.0.0
 
@@ -907,8 +907,8 @@ packages:
       terser:
         optional: true
 
-  vitepress-openapi@0.2.23:
-    resolution: {integrity: sha512-2N9e8gb1/U9t+QonX5j+fNtLKGrKHv8sCI1f9SoMFdthjEF+iSqySGTdbSbkNKNIPjfbDlCXLlzwIU0HZYdutg==}
+  vitepress-openapi@0.2.24:
+    resolution: {integrity: sha512-6tudfEKiWLP/gwlyoz42Eq/VbIvy02b2OhCwxLbh7fPnBzpouwn4Z3VPABnL97eSHJc9ZAEQLto/gYv9463a/A==}
     engines: {node: ^22.13.0 || >=24.0.0}
     hasBin: true
     peerDependencies:
@@ -1205,7 +1205,7 @@ snapshots:
 
   '@jridgewell/sourcemap-codec@1.6.0': {}
 
-  '@lucide/vue@1.90.0(vue@3.5.47)':
+  '@lucide/vue@1.94.0(vue@3.5.47)':
     dependencies:
       vue: 3.5.47
 
@@ -1329,11 +1329,11 @@ snapshots:
 
   '@swc/helpers@0.5.24': {}
 
-  '@tanstack/virtual-core@3.20.0': {}
+  '@tanstack/virtual-core@3.22.1': {}
 
-  '@tanstack/vue-virtual@3.13.60(vue@3.5.47)':
+  '@tanstack/vue-virtual@3.14.3(vue@3.5.47)':
     dependencies:
-      '@tanstack/virtual-core': 3.20.0
+      '@tanstack/virtual-core': 3.22.1
       vue: 3.5.47
 
   '@types/estree@1.0.11': {}
@@ -1689,7 +1689,7 @@ snapshots:
       '@floating-ui/vue': 2.0.1(vue@3.5.47)
       '@internationalized/date': 3.12.4
       '@internationalized/number': 3.6.10
-      '@tanstack/vue-virtual': 3.13.60(vue@3.5.47)
+      '@tanstack/vue-virtual': 3.14.3(vue@3.5.47)
       '@vueuse/core': 14.4.0(vue@3.5.47)
       '@vueuse/shared': 14.4.0(vue@3.5.47)
       aria-hidden: 1.2.6
@@ -1806,9 +1806,9 @@ snapshots:
     optionalDependencies:
       fsevents: 2.3.3
 
-  vitepress-openapi@0.2.23(vitepress@1.6.4(@algolia/client-search@5.66.0)(postcss@8.5.34)(search-insights@2.17.3))(vue@3.5.47):
+  vitepress-openapi@0.2.24(vitepress@1.6.4(@algolia/client-search@5.66.0)(postcss@8.5.34)(search-insights@2.17.3))(vue@3.5.47):
     dependencies:
-      '@lucide/vue': 1.90.0(vue@3.5.47)
+      '@lucide/vue': 1.94.0(vue@3.5.47)
       '@vueuse/core': 15.1.0(vue@3.5.47)
       class-variance-authority: 0.7.1
       clsx: 2.1.1
