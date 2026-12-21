@@ -218,6 +218,8 @@ type Hub struct {
 
 	dbMu   sync.Mutex
 	dbConn *sql.DB
+
+	started bool // Start has succeeded once; later starts keep Addr
 }
 
 // NewHub prepares a hub 0.0.1 in its own directory; it is not started yet.
@@ -260,8 +262,28 @@ func (h *Hub) BundleAgent(version, src string) {
 	copyFile(h.t, src, filepath.Join(h.Dir, "agents", name))
 }
 
+// Start runs the hub and waits for /healthz. freeAddr only reserves a port
+// for a moment, so a parallel test can take it before the hub binds it; on
+// the first start, before anything knows the address, Start then moves the
+// hub to another port. Later starts (restarts) keep the address agents use.
 func (h *Hub) Start() {
 	h.t.Helper()
+	for attempt := 1; ; attempt++ {
+		if h.start(!h.started && attempt < 3) {
+			h.started = true
+			return
+		}
+		h.Addr = freeAddr(h.t)
+		h.URL = "http://" + h.Addr
+		h.t.Logf("hub port taken by another test; retrying on %s", h.Addr)
+	}
+}
+
+// start runs the hub once. It reports false if the hub exited because its
+// port was taken and retry is allowed; every other failure is fatal.
+func (h *Hub) start(retry bool) bool {
+	h.t.Helper()
+	logStart := h.log.String()
 	cmd, err := startCmd(func() *exec.Cmd {
 		cmd := exec.Command(h.exe(), "serve")
 		cmd.Env = cleanEnv(
@@ -289,9 +311,18 @@ func (h *Hub) Start() {
 	h.cmd, h.exited = cmd, exited
 	h.mu.Unlock()
 	probe := &http.Client{Timeout: 2 * time.Second}
+	portTaken := false
 	waitFor(h.t, 30*time.Second, "the hub to answer /healthz", func() bool {
 		select {
 		case <-exited: // e.g. the port was taken meanwhile, or a bad setting
+			out := strings.TrimPrefix(h.log.String(), logStart)
+			if retry && strings.Contains(out, "address already in use") {
+				h.mu.Lock()
+				h.cmd, h.exited = nil, nil
+				h.mu.Unlock()
+				portTaken = true
+				return true
+			}
 			h.logShown = true
 			h.t.Fatalf("the hub exited before answering /healthz: %v\n---- hub log ----\n%s", waitErr, h.log.String())
 		default:
@@ -303,6 +334,7 @@ func (h *Hub) Start() {
 		resp.Body.Close()
 		return resp.StatusCode == http.StatusOK
 	})
+	return !portTaken
 }
 
 // Kill stops the hub abruptly, like a crash or power loss.
